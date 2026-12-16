@@ -50,6 +50,7 @@ pub const MENU_BAR_ACTION_IDS: &[&str] = &[
     "palette.checkForUpdates",
     "openSettings",
     "quit",
+    "quitCompletely",
     "search.chats",
     "palette.newAgentChat",
     "agentActivity.open",
@@ -284,7 +285,11 @@ fn sections(state: &Value, strings: &Strings) -> Vec<Vec<Value>> {
         action("palette.checkForUpdates", None, "arrow.down.circle")
     };
     let app = vec![update, action("openSettings", None, "gear")];
-    let end = vec![action("quit", None, "power")];
+    let mut end = vec![action("quit", None, "power")];
+    // Quit Completely follows Quit while Stay Ready in the Background is on (`app.backgroundReady`).
+    if bool_field(state, "quitCompletely") {
+        end.push(action("quitCompletely", None, "power"));
+    }
     vec![computer_use, unread, running, account, agents, open, app, end]
 }
 

@@ -315,6 +315,11 @@
               "summary": "Keep background terminals and agents alive after cmux closes, or end them."
             },
             {
+              "key": "app.backgroundReady",
+              "title": "Stay Ready in the Background",
+              "summary": "Preload at login or keep cmux running after Quit"
+            },
+            {
               "key": "app.warnBeforeQuitShortcut",
               "title": "Warn before quitting with ⌘Q",
               "summary": "Require pressing ⌘Q a second time to confirm quitting."

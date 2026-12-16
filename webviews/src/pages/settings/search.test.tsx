@@ -332,6 +332,12 @@ test("smart search uses word boundaries, ranks title/section matches first, and 
   await changeValue(search(page), "bg");
   expect(resultKeys(page)[0]).toBe("appearance.background");
 
+  // The background preference remains searchable by its title and its opt-in choice.
+  await changeValue(search(page), "stay ready");
+  expect(resultKeys(page)[0]).toBe("app.backgroundReady");
+  await changeValue(search(page), "warm at login");
+  expect(resultKeys(page)).toContain("app.backgroundReady");
+
   // 1-edit transposition typo recovers cleanly.
   await changeValue(search(page), "shrotcut");
   expect(resultKeys(page)).toContain("app.shortcutLayout");
