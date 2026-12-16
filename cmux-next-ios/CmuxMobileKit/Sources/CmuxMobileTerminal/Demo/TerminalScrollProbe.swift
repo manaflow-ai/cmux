@@ -77,6 +77,10 @@ public final class TerminalScrollProbe {
         public var displaced = false
         /// The rows a frame holds beyond the page, on each side.
         public var spareRows = 0
+        /// It stands off its rows by fewer than those, with its last row at the document's end:
+        /// under a finger at the newest rows, the page shows the rows drawn so far above the
+        /// composer while the ones just parsed are drawn (what a following page waits for).
+        public var displacedToEnd = false
 
         public init(phase: Phase, skip: Bool, offsetY: CGFloat, bottomY: CGFloat, cellHeight: CGFloat, presentedTop: Int,
                     surfaceMinY: CGFloat, legibleTop: CGFloat, legibleBottom: CGFloat, immutableBelow: Int, blank: Bool,
@@ -463,12 +467,13 @@ public final class TerminalScrollProbe {
                 if recent.count > 10 { recent.removeFirst() }
             }
         }
-        // A frame may stand off its rows only while the page outruns it: moved further in a display
-        // frame than the rows a frame holds beyond the page. At any other speed it counts as blank.
+        // A frame may stand off its rows only while the page outruns it (moved further in a display
+        // frame than the rows a frame holds beyond the page) or at the document's end, ahead of
+        // rows not drawn yet. Anywhere else it counts as blank.
         let moved = lastOffsetY.map { Double(abs(sample.offsetY - $0) / sample.cellHeight) } ?? 0
         recentMoves.append(moved)
         if recentMoves.count > Self.recentFrames { recentMoves.removeFirst(recentMoves.count - Self.recentFrames) }
-        let strayed = sample.displaced && (recentMoves.max() ?? 0) <= Double(sample.spareRows)
+        let strayed = sample.displaced && !sample.displacedToEnd && (recentMoves.max() ?? 0) <= Double(sample.spareRows)
         if sample.displaced { bucket.displaced += 1 }
         if sample.blank || strayed {
             bucket.blank += 1

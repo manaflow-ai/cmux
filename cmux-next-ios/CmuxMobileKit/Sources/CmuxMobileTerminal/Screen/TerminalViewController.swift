@@ -455,8 +455,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.replaying = replayGate.isReplaying
         sample.held = freezeView != nil
         sample.contentHeight = scrollView.contentSize.height
-        sample.displaced = abs(surface.frame.minY - CGFloat(presentedTop - originRow) * cell.height) > 0.5
+        let displacement = surface.frame.minY - CGFloat(presentedTop - originRow) * cell.height
+        sample.displaced = abs(displacement) > 0.5
         sample.spareRows = max(0, (surfaceRows - Int(ceil(view.bounds.height / cell.height))) / 2)
+        // Down to the document's end, by fewer rows than a frame holds beyond the page: rows parsed and not drawn yet.
+        sample.displacedToEnd = displacement > 0.5 && displacement <= CGFloat(sample.spareRows) * cell.height
+            && surface.frame.maxY >= scrollView.contentSize.height - 0.5
         // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).
         if readRows {
             sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ await=%@ presents=%d place=%@",
