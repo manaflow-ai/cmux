@@ -2572,6 +2572,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                crate::api::CAPABILITY,
                 DAEMON_DEFLATE_STREAM
             ]
         );
@@ -2589,6 +2590,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                crate::api::CAPABILITY,
                 DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
