@@ -35,6 +35,7 @@ LEGACY: set = {
     "scripts/bench/tailnet-race-netlab.sh",
     "scripts/ci/acpmux_soak.py",
     "scripts/ci/fresh_home_launch_smoke.py",
+    "scripts/ci/launch_budget_gate.py",
     "scripts/ci/launch_tti_check.py",
     "scripts/ci/startup_paths.py",
     "scripts/ci/tui-tree-minutes-bench.py",
@@ -127,6 +128,7 @@ LEGACY: set = {
     "scripts/perf-bench/session_real.py",
 }
 WORDING_LEGACY: dict = {  # {path: load figures its strings still state}; each only goes down
+    "scripts/ci/launch_budget_gate.py": 3,
     "scripts/ci/launch_tti_check.py": 3,
     "scripts/ci/nightly_next_signer_pick.py": 2,
     "scripts/ci/startup_paths.py": 2,
