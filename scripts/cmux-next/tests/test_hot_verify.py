@@ -1630,7 +1630,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
                 unittest.mock.patch.object(hv, "starting_dev_server", return_value=True), \
                 unittest.mock.patch.object(hv.os, "killpg", side_effect=lambda pid, sig: order.append(("kill", pid))), \
                 unittest.mock.patch.object(hv.subprocess, "run",
-                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[2:4])))):
+                                           side_effect=lambda argv, **_kw: order.append(tuple(argv[2:4]))):
             self.assertEqual(side.stop(), [])
         self.assertEqual(order, [("kill", 99), ("server", "off")])
         self.assertIsNone(remember.call_args.kwargs["dev_server_starter_pid"])
