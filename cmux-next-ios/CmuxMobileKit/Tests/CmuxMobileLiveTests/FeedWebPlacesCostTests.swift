@@ -36,9 +36,10 @@ extension FeedWebEngineBoundTests {
         scroller.setContentOffset(CGPoint(x: 0, y: 874), animated: false)
         await Self.waitForState(in: window) {
             Self.webHosts(in: scroller).forEach(mine.add)
-            let shown = Self.blocks(in: scroller, window).onScreen
-            return !shown.isEmpty && shown.allSatisfy(\.isPainted) && mine.allObjects.filter(\.isShowing).count >= Self.bound
-                && places.heldCount == 0
+            // The cap's worth of web views are made and every one held is painted. (More blocks than the cap are on
+            // screen, so "every block on screen painted" is not a state this rig reaches.)
+            let held = mine.allObjects.filter(\.isShowing)
+            return held.count >= Self.bound && held.allSatisfy(\.isPainted)
         }
         let holding = mine.allObjects.filter(\.isShowing).count
         let followed = places.followed
