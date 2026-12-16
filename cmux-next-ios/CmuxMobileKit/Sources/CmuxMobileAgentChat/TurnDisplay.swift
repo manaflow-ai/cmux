@@ -228,7 +228,9 @@ public struct ToolWording: Sendable {
         // The unit is picked on the value as shown, to the tenth: 59.96 s printed "%.1f" is "60.0s".
         let tenths = (seconds * 10).rounded() / 10
         if tenths < 60 { return String(format: "%.1fs", tenths) }
-        return "\(Int(seconds) / 60)m \(Int(seconds) % 60)s"
+        // Whole seconds, rounded the same way: 59.96 s is "1m 0s", not "0m 59s".
+        let whole = Int(seconds.rounded())
+        return "\(whole / 60)m \(whole % 60)s"
     }
 }
 
