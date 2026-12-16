@@ -1,13 +1,13 @@
 import XCTest
 
-/// A workspace page is kept built over the Workspaces list instead of pushed (`KeptPageControl`):
-/// shown again it only slides in. What a push gave it must still work:
+/// The last workspaces' pages stay built between pushes (`KeptPages`): the row pushes the page it
+/// was left with, still the system's push, so its bar morphs, its Back and back swipe are UIKit's.
 ///
-/// 1. Back goes to the list, its bar and tab bar back, the page off screen and out of VoiceOver's
-///    reach.
-/// 2. The row opens the same page again, where it was left (its composer's draft still in it).
+/// 1. The system Back goes to the list, its bar and tab bar back, the page gone.
+/// 2. The row pushes the same page again, where it was left (its composer's draft still in it),
+///    with the system Back in its bar.
 /// 3. A back swipe from the left edge let go early springs back: the page stays.
-/// 4. A back swipe all the way goes to the list; the row opens the page again.
+/// 4. A back swipe all the way goes to the list; the row pushes the page again.
 ///
 ///     scripts/ios-live/ios-live test test ui=WorkspaceKeptPageUITests
 final class WorkspaceKeptPageUITests: XCTestCase {
@@ -33,31 +33,32 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         app.typeText("kept")
 
         // 1. Back.
-        let back = app.buttons["workspace.back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5), "the page's Back")
+        let back = systemBack(app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "the page's system Back")
         back.tap()
         let list = app.navigationBars["Workspaces"]
         XCTAssertTrue(list.waitForExistence(timeout: 5), "Back shows the list")
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5), "and the tab bar")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "no keyboard over the list")
         pause(0.8)
-        XCTAssertFalse(page.exists, "the kept page is out of reach off screen")
+        XCTAssertFalse(page.exists, "the page is popped")
 
         // 2. The same page again, as it was left.
         let row = app.buttons["workspace.row.ws-cmux"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 3), "the row shows the page again")
-        XCTAssertFalse(list.exists, "over the list")
+        XCTAssertTrue(gone(list), "over the list")
         let again = app.descendants(matching: .any)["chat.composer.field"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 3))
         XCTAssertTrue(((again.value as? String) ?? "").contains("kept"), "its draft is still in its composer: \(String(describing: again.value))")
+        XCTAssertTrue(systemBack(app).waitForExistence(timeout: 3), "pushed again: the system Back in its bar")
 
         // 3. A back swipe let go a quarter of the way: the page stays.
         let y = app.windows.firstMatch.frame.height * 0.45
         edgeSwipe(app, y: y, commit: false)
         pause(1.2)
-        XCTAssertTrue(page.exists && !list.exists, "a cancelled back swipe leaves the page up")
+        XCTAssertTrue(page.exists && gone(list), "a cancelled back swipe leaves the page up")
 
         // 4. All the way: the list; the row opens the page again.
         edgeSwipe(app, y: y, commit: true)
@@ -66,6 +67,12 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         XCTAssertFalse(page.exists)
         row.tap()
         XCTAssertTrue(page.waitForExistence(timeout: 3), "and the row the page again")
+    }
+
+    /// The navigation bar's Back (the system's: the bar's first button on a pushed page).
+    @MainActor
+    private func systemBack(_ app: XCUIApplication) -> XCUIElement {
+        app.navigationBars.buttons.element(boundBy: 0)
     }
 
     @MainActor
@@ -79,6 +86,11 @@ final class WorkspaceKeptPageUITests: XCTestCase {
         } else {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
         }
+    }
+
+    private func gone(_ element: XCUIElement) -> Bool {
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)],
+                       timeout: 3) == .completed
     }
 
     private func pause(_ seconds: TimeInterval) {

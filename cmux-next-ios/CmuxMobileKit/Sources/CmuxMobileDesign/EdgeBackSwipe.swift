@@ -97,33 +97,12 @@ public enum EdgeBackSwipe {
         guard leadingDistance(start.x, width: window.bounds.width, rightToLeft: rightToLeft) <= stripWidth else { return .untracked }
         var responder: UIResponder? = view
         while let current = responder, !(current is UINavigationController) { responder = current.next }
-        guard let navigation = responder as? UINavigationController else { return .untracked }
+        guard let navigation = responder as? UINavigationController, navigation.viewControllers.count > 1 else { return .untracked }
         var pops: [UIGestureRecognizer] = []
-        if navigation.viewControllers.count > 1 {
-            if let pop = navigation.interactivePopGestureRecognizer { pops.append(pop) }
-            if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer { pops.append(content) }
-        } else if let root = rootPop(of: navigation) {
-            // A kept page is its own stack's root: its back swipe is its own recognizer.
-            pops.append(root)
-        } else {
-            return .untracked
-        }
+        if let pop = navigation.interactivePopGestureRecognizer { pops.append(pop) }
+        if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer { pops.append(content) }
         let tracking = touch.gestureRecognizers ?? []
         return phase(pops.filter { pop in tracking.contains { $0 === pop } }.map(\.state))
-    }
-
-    private struct RootPop { weak var navigation: UINavigationController?; weak var recognizer: UIGestureRecognizer? }
-    private static var rootPops: [RootPop] = []
-
-    /// The back swipe of a page that is its navigation's root (a workspace page kept built over the
-    /// list, `KeptBackSwipe`): judged here as a pushed page's pops are.
-    public static func registerRootPop(_ recognizer: UIGestureRecognizer, for navigation: UINavigationController) {
-        rootPops.removeAll { $0.navigation == nil || $0.recognizer == nil || $0.navigation === navigation }
-        rootPops.append(RootPop(navigation: navigation, recognizer: recognizer))
-    }
-
-    public static func rootPop(of navigation: UINavigationController) -> UIGestureRecognizer? {
-        rootPops.first { $0.navigation === navigation }?.recognizer
     }
 
     /// The phase for the states of the back swipes that track a touch.

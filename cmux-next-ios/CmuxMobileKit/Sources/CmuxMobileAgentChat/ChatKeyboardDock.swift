@@ -370,15 +370,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.viewDidLoad()
         view.backgroundColor = .clear
         #if DEBUG
-        if ChatScrollBench.isRequested {
-            NotificationCenter.default.addObserver(forName: ChatScrollBench.pageShownNotification, object: nil, queue: .main) { [weak self] note in
-                let sender = (note.object as AnyObject?).map(ObjectIdentifier.init)
-                MainActor.assumeIsolated {
-                    guard let self, let stack = self.navigationController, ObjectIdentifier(stack) == sender else { return }
-                    ChatScrollBench.appearing(self.benchPort())
-                }
-            }
-        }
         drawnStackMarker.opacity = 0
         drawnStackMarker.actions = ["bounds": NSNull()]
         view.layer.addSublayer(drawnStackMarker)

@@ -1729,8 +1729,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return nil
     }
 
-    /// A kept page (``KeptPageControl``) slid in again: the tab an open asked for shows in place, as
-    /// a new screen of this workspace would have opened on it, then the page is on screen again.
+    /// A kept source (``KeptPages``) on screen again, under a new push: the tab an open asked for
+    /// shows in place, as a new screen of this workspace would have opened on it, then the page is on
+    /// screen again.
     public func shownAgain() {
         if let requested = store.requestedTabByWorkspace[store.resolvedWorkspaceID(workspaceID)] { showLinkedTab(requested) }
         opened()

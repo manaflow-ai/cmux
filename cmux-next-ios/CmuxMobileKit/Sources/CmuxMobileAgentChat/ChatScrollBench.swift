@@ -77,9 +77,6 @@ final class ChatScrollBench: NSObject {
     /// Posted (DEBUG) by the `open` pass to the app's shell (`ChatBenchLaunch`): `userInfo["leave"]` true goes
     /// back to the Workspaces list, false opens a stress chat again (`["chat"]`: which of the seeded chats).
     public static let reopenNotification = Notification.Name("cmux.chatbench.reopen")
-    /// A kept workspace page slid over the list again (object: its navigation controller): its transcript
-    /// never appears to UIKit, so the `open` pass binds to it on this.
-    public static let pageShownNotification = Notification.Name("cmux.chatbench.pageShown")
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
 
