@@ -928,7 +928,11 @@ struct AgentScreen {
     /// the rest of the screen's rows, then the live area. With the history rows it sent and left out.
     mutating func replay(historyRows: Int?, screenRows: Int, liveRows: Int) -> (text: String, rows: Int, omitted: Int) {
         forgetDrawn()
-        let screen = max(0, screenRows - liveRows - 1)
+        // A long session's screen is full: its newest lines above the live area as it is drawn now
+        // (counted at the live area's most rows, the replay left rows under the prompt empty, and a
+        // page the screen did not fill).
+        let live = throughRegion ? min(liveRows, screenRows - 1) : liveLines(rows: liveRows).lines.count
+        let screen = max(0, screenRows - live - 1)
         let kept = min(history.count, historyRows.map { $0 + screen } ?? history.count)
         let omitted = history.count - kept
         var out = history.suffix(kept).joined(separator: "\r\n")

@@ -122,6 +122,85 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap")
     }
 
+    /// The older rows arrive under a finger that is still down, moving.
+    ///
+    /// The agent thinks (its live area redrawn 30 times a second, a paragraph every 1.5 s), the
+    /// phone holds the screen alone, and a slow pull starts: the fetch goes out at the pull's first
+    /// frames and its replay lands about 360 ms later, the finger still moving. The rows under the
+    /// finger are the same ones after it: the fake's lines are numbered, and the line at the top of
+    /// the page when the still goes is within the pull's travel of the one there at the reset.
+    @MainActor
+    func testOlderRowsArriveUnderAMovingFinger() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "30",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "9000", "-CmuxMobileFloodBenchLinkMs", "90",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentHz", "30",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "under-a-finger-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func pull(holding: TimeInterval) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: .slow, thenHoldForDuration: holding)
+        }
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        hold(1)
+        keep("1-the-screen-alone")
+        pull(holding: 2)
+        hold(0.5)
+        keep("2-after-the-pull")
+        // The finger goes on over the rows that came.
+        pull(holding: 1)
+        pull(holding: 1)
+        hold(1)
+        keep("3-two-pulls-later")
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
+        print("UNDER_A_FINGER_BENCH \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "under-a-finger-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let timeline = scroll["timeline"] as? [String] ?? []
+        // The line number of the row a note names (`top row 110 '- 008985  let value85 = '`).
+        func line(_ note: String) -> Int? {
+            guard let quote = note.range(of: "top row ")?.upperBound, let open = note[quote...].firstIndex(of: "'") else { return nil }
+            let digits = note[note.index(after: open)...].drop { !$0.isNumber }.prefix { $0.isNumber }
+            return digits.count == 6 ? Int(digits) : nil
+        }
+        let reset = try XCTUnwrap(timeline.firstIndex { $0.contains("reset: finger down") }, "no replay landed under the finger: \(timeline)")
+        let released = try XCTUnwrap(timeline[reset...].first { $0.contains("still released") }, "no still over the rows rebuilt under the finger: \(timeline)")
+        let before = try XCTUnwrap(line(timeline[reset]), "no numbered line at the top at the reset: \(timeline[reset])")
+        let after = try XCTUnwrap(line(released), "no numbered line at the top when the still went: \(released)")
+        // The pull is under half a page: 30 rows at most. Lost, the place was the prompt or the oldest row, hundreds away.
+        XCTAssertLessThanOrEqual(abs(after - before), 40, "the rows under the finger changed: line \(before) at the reset, \(after) when the still went")
+        let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
+        XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
+        XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+        let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
+        for (key, stats) in phases {
+            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
+            XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
+            if key.hasPrefix("reading") {
+                XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
+            }
+        }
+    }
+
     /// "a weird large gap at the very top": the page of a terminal running Codex CLI started a
     /// screen or more above the first row written, and a reader could scroll up into it.
     ///

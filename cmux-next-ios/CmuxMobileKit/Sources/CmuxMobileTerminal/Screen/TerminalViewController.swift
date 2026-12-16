@@ -2776,7 +2776,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The new grid is presented: the area takes its rows in this pass,
         // with the still's removal (one commit).
         if areaSwapPending { swapArea() }
-        if freezeView != nil { probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state))") }
+        if freezeView != nil { probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state)); \(probeTopRow)") }
         freezeView?.removeFromSuperview()
         freezeView = nil
         stillScrolls = false
