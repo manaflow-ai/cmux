@@ -1198,15 +1198,16 @@ def _cmd_notarize_dmg(args: argparse.Namespace) -> int:
     variant = os.environ.get("NIGHTLY_VARIANT", "")
 
     env = dict(os.environ)
+    script = args.script
     if args.with_dmg_kit:
         kit = Path("scripts/create-dmg-kit.sh")
         if not kit.is_file():
             kit = Path(".nightly-signing-control") / kit
         env["PATH"] = f"{runner_temp / 'create-dmg-kit' / 'bin'}:{env.get('PATH', '')}"
-        cmd = ["bash", str(kit), "run", "./scripts/ci/notarize-nightly-dmg.sh", app_path, dmg_release, dmg_immutable]
+        cmd = ["bash", str(kit), "run", script, app_path, dmg_release, dmg_immutable]
         accept_file = runner_temp / f"accepted-dmg-{variant}-{build_num}"
     else:
-        cmd = ["./scripts/ci/notarize-nightly-dmg.sh", app_path, dmg_release, dmg_immutable]
+        cmd = [script, app_path, dmg_release, dmg_immutable]
         accept_file = runner_temp / f"accepted-dmg-{build_num}"
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, env=env)
@@ -1257,12 +1258,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     sub.add_parser("choose-build-commit").set_defaults(func=_cmd_choose_build_commit)
     sub.add_parser("pack-workflow-scripts").set_defaults(func=_cmd_pack_workflow_scripts)
-    sub.add_parser("pack-signing-inputs").set_defaults(func=_cmd_pack_signing_inputs)
+    p_psi = sub.add_parser("pack-signing-inputs")
+    p_psi.add_argument("--init-cmd", default="bash scripts/ci/init-submodule.sh ghostty-next")
+    p_psi.add_argument("--facts-cmd", default="bash scripts/verify-app-bundle-licenses.sh --source-facts")
+    p_psi.set_defaults(func=_cmd_pack_signing_inputs)
     sub.add_parser("parse-signing-scripts").set_defaults(func=_cmd_parse_signing_scripts)
     sub.add_parser("notary-paused-notice").set_defaults(func=_cmd_notary_paused_notice)
 
     p_not = sub.add_parser("notarize-dmg")
     p_not.add_argument("--with-dmg-kit", action="store_true")
+    p_not.add_argument("--script", default="./scripts/ci/notarize-nightly-dmg.sh")
     p_not.set_defaults(func=_cmd_notarize_dmg)
 
     sub.add_parser("package-signer-shadow").set_defaults(func=_cmd_package_signer_shadow)

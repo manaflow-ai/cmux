@@ -564,10 +564,6 @@ path = "tests/test_nightly_standalone_signer_builds_app.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_state_machine.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_status.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_status.py"

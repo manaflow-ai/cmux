@@ -2569,7 +2569,10 @@ jobs:
         timeout-minutes: 10
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
-        run: python3 -I .github/scripts/nightly/nightly_state_machine.py pack-signing-inputs
+        run: >-
+          python3 -I .github/scripts/nightly/nightly_state_machine.py pack-signing-inputs
+          --init-cmd "bash scripts/ci/init-submodule.sh ghostty-next"
+          --facts-cmd "bash scripts/verify-app-bundle-licenses.sh --source-facts"
       - name: Upload signing inputs
         id: upload-signing-inputs
         if: steps.signing-inputs.outcome == 'success'
@@ -3408,7 +3411,7 @@ jobs:
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
-        run: &nightly-notarize-dmg s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s; python3 -I "$s" notarize-dmg --with-dmg-kit
+        run: &nightly-notarize-dmg s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s; python3 -I "$s" notarize-dmg --with-dmg-kit --script ./scripts/ci/notarize-nightly-dmg.sh
       - &x68
         name: Finish the signed-app checks
         id: signed-app-checks
@@ -6834,7 +6837,7 @@ jobs:
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
           CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
-        run: python3 -I .github/scripts/nightly/nightly_state_machine.py notarize-dmg
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py notarize-dmg --script ./scripts/ci/notarize-nightly-dmg.sh
       - *x68
       - *x69
       - name: Seal the notarized Nightly checkpoint
