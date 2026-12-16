@@ -1280,11 +1280,13 @@ class WiringTests(unittest.TestCase):
         # re-run, which starts the gate beside this job, the queue budget plus the gate's own timeout.
         self.assertIn('budget=(--queue-budget-minutes 5 --hold-minutes 10 --since-job "Verify final nightly DMG")', verdict)
         self.assertIn("budget=(--queue-budget-minutes 15 --gate-timeout-minutes 75)", verdict)
-        self.assertIn("GATE_MODE: ${{ needs.route-visual-gate-nightly.outputs.mode }}", verdict)
+        # GATE_MODE is the *visual-gate-mode alias since #80506: read the parsed step env.
+        verdict_steps = self.parsed_jobs()["visual-gate-nightly-verdict"].get("steps") or []
+        self.assertIn("${{ needs.route-visual-gate-nightly.outputs.mode }}",
+                      [(step.get("env") or {}).get("GATE_MODE") for step in verdict_steps])
         self.assertIn("timeout-minutes: 75", gate)
-        # 100 min, or 220 in one-mini mode (132f7cef: one-mini jobs get 120 more for the capacity wait).
-        self.assertEqual(re.search(r"timeout-minutes: (.+)", verdict).group(1).strip(),
-                         "${{ vars.CI_NIGHTLY_MINI != '' && 220 || 100 }}")
+        # 100 min (#75070 folded CI_NIGHTLY_MINI, set nowhere, out of the one-mini 220).
+        self.assertEqual(re.search(r"timeout-minutes: (.+)", verdict).group(1).strip(), "${{ 100 }}")
         self.assertIn("persist-credentials: false", verdict)
         self.assertIn("sparse-checkout: |\n            scripts/ci/nightly_next_canary_mode.py\n", verdict)
         self.assertIn("blocks: ${{ steps.await.outputs.blocks }}", verdict)
