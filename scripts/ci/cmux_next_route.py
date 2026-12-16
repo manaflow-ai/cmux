@@ -451,7 +451,7 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ghosttykit-checksums.txt",
     "scripts/cmux-next/cmux-tui-tree-inputs.txt",
     "scripts/cmux-next/cef-license/LICENSE.txt",
-    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
+    "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/apfs_clone.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
     "scripts/ci/seed_derived_data.py", "scripts/ci/owned_build_state.py", "scripts/ci/r2-cache.sh",
