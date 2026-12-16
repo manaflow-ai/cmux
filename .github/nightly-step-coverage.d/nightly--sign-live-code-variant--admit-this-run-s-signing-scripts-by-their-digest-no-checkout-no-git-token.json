@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "sign-live-code-variant",
-  "step": "Admit this run's signing scripts by their digest (no checkout, no git token)",
-  "plumbing": true
-}

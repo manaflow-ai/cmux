@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Record the live signed app for the signer shadow compare",
-  "nightly_only": "records the live signed app's per-Mach-O manifest for the fleet signer shadow compare (RFD 0217); a pull request signs nothing; continue-on-error"
-}

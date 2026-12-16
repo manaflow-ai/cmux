@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-ghostty-cli-helper",
-  "step": "Stage the unstripped RC helper",
-  "nightly_only": "Only an upstream RC push with two freshly built Mac slices may attest and stage the unstripped binary. Pull requests exercise the exact-input and fallback contracts offline in tests/test_release_ghostty_stage.py."
-}

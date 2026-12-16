@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_failure_report_app_token.py"
-lane = "linux-guard"

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Join the Chromium fetch on checkpoint recovery",
-  "plumbing": true
-}

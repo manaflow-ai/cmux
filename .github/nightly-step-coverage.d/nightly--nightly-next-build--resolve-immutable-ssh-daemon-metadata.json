@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-build",
-  "step": "Resolve immutable SSH daemon metadata",
-  "nightly_only": "reads the compiled Release app version and checks the current nightly feed build floors"
-}

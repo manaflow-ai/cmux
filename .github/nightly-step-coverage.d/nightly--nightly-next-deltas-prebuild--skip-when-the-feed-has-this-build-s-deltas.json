@@ -1,7 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-deltas-prebuild",
-  "step": "Skip when the feed has this build's deltas",
-  "plumbing": true,
-  "note": "reads the live feed and skips the keyless delta build when the build already lists its deltas; tests/test_nightly_next_one_job.py"
-}

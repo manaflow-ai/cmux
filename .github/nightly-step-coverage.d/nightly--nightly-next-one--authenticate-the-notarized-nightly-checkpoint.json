@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Authenticate the notarized Nightly checkpoint",
-  "nightly_only": "Only the protected Nightly job holds the checkpoint key and the signed, stapled package."
-}

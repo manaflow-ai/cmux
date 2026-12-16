@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "visual-gate-nightly",
-  "step": "Download pre-built GhosttyKit.xcframework",
-  "plumbing": true
-}

@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "nightly-next-one",
-  "step": "Package unsigned app for signer shadow",
-  "plumbing": true
-}

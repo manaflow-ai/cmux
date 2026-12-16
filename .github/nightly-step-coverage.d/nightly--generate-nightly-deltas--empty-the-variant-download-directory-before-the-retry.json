@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "generate-nightly-deltas",
-  "step": "Empty the variant download directory before the retry",
-  "plumbing": true
-}

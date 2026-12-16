@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "early-nightly-webviews",
-  "step": "Check whether the clean tip result can be reused",
-  "nightly_only": "runs only on a nightly push's first attempt after clean webview checks and asks .github/scripts/nightly/early-webview-proof.py verify whether the same push's clean result can be reused (#83853); tests/test_nightly_early_webviews.py checks it"
-}

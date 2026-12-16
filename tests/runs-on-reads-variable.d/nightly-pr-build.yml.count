@@ -1,3 +1,0 @@
-# cmux#79940 (coordinator order: "Give nightly-pr-build.yml's jobs a label only the nightly uses"): the tip push's
-# coalesce and route take cmux-linux-nightly; CI_NIGHTLY_LINUX_RUNNER switches that label back without a PR.
-2
