@@ -15,6 +15,8 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     private let control = Mutex<RemoteDeviceChannel?>(nil)
     /// One subscription channel's pushes, for this app's hub socket.
     private let subscription = Mutex<RemoteDeviceChannel?>(nil)
+    private let subscriptionOwner = Mutex<UUID?>(nil)
+    private let subscriptionHandshake = RemoteSubscriptionLock()
 
     init(open: @escaping @Sendable () async throws -> Int32) {
         self.open = open
@@ -79,10 +81,17 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     /// and the acpmux daemon's share host (ShareHostDevice.swift) alike.
     @MainActor func makeHub(url: URL, identity: DeviceIdentity, bundleID: String, loginKeychain: LoginKeychain,
                             buildSpace: DeviceHubBuildSpace, tokens: @escaping @Sendable () async throws -> String) -> DeviceHub {
+        let owner = beginSubscription()
         let client = DeviceHubClient(baseURL: url, identity: identity, tokens: DeviceHubAccountToken(tokens), buildSpace: buildSpace)
-        return DeviceHub(client: client, socket: DeviceHubSocket(connector: RemotePushConnector(devices: self)),
+        return DeviceHub(client: client, socket: DeviceHubSocket(connector: RemotePushConnector(devices: self, owner: owner)),
                          secrets: KeychainRelaySecretStore(bundleIdentifier: bundleID, loginKeychain: loginKeychain), deviceName: MacScreenShareHost.computerName,
                          renewIdentity: { [self] in try blockingIdentity(renew: true) })
+    }
+
+    func beginSubscription() -> UUID {
+        let owner = UUID()
+        subscriptionOwner.store(owner)
+        return owner
     }
 
     private func makeIdentity(_ answer: [String: Any]) throws -> DeviceIdentity {
@@ -158,10 +167,22 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
 
     /// The hub's pushes from the worker's socket, as a socket this app's hub reads.
     func subscribe() async throws -> any DeviceHubSocketConnection {
+        try await subscribe(owner: beginSubscription())
+    }
+
+    func subscribe(owner: UUID) async throws -> any DeviceHubSocketConnection {
+        await subscriptionHandshake.acquire()
+        defer { subscriptionHandshake.release() }
+        guard subscriptionOwner.load() == owner else {
+            throw DeviceHubError.transport("cmux Remote subscription was replaced")
+        }
         let fresh = RemoteDeviceChannel(socket: try await open())
         do {
+            guard subscriptionOwner.load() == owner else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
             _ = try await fresh.call("host.mode", ["mode": "relay-only"])
+            guard subscriptionOwner.load() == owner else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
             _ = try await fresh.call("hub.subscribe")
+            guard subscriptionOwner.load() == owner else { throw DeviceHubError.transport("cmux Remote subscription was replaced") }
         } catch {
             fresh.close()
             throw error
@@ -172,6 +193,40 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
         }
         previous?.close()
         return RemotePushConnection(channel: fresh)
+    }
+}
+
+private final class RemoteSubscriptionLock: @unchecked Sendable {
+    private struct State {
+        var held = false
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    func acquire() async {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state -> Bool in
+                guard !state.held else {
+                    state.waiters.append(continuation)
+                    return false
+                }
+                state.held = true
+                return true
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let next = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            guard !state.waiters.isEmpty else {
+                state.held = false
+                return nil
+            }
+            return state.waiters.removeFirst()
+        }
+        next?.resume()
     }
 }
 

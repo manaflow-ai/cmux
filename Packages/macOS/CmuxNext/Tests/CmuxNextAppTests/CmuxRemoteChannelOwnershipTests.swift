@@ -6,6 +6,21 @@ import Testing
 /// A failed ownership handshake must release the worker's app-channel claim. Otherwise an old
 /// worker or a refused subscription leaves an orphan channel that disables standalone hosting.
 struct CmuxRemoteChannelOwnershipTests {
+    @Test func anObsoleteHubCannotOpenANewSubscription() async throws {
+        let opens = Locked(0)
+        let devices = CmuxRemoteDevices(open: {
+            opens.set(opens.value + 1)
+            throw DeviceHubError.transport("unexpected stale subscription open")
+        })
+        let oldOwner = devices.beginSubscription()
+        _ = devices.beginSubscription()
+
+        await #expect(throws: DeviceHubError.self) {
+            _ = try await devices.subscribe(owner: oldOwner)
+        }
+        #expect(opens.value == 0)
+    }
+
     @Test(arguments: [false, true])
     func rejectedHandshakeClosesTheAppChannel(subscription: Bool) async throws {
         var pair = [Int32](repeating: -1, count: 2)
