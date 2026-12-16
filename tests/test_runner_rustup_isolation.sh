@@ -39,7 +39,7 @@ export GITHUB_PATH="$tmp/github-path"
 # Source exactly as setup-cmux-tui-rust does. This proves the shared-runner
 # branch exports both homes before any Rustup command can run.
 source "$helper"
-expected_work="$tmp/runners/a/_work"
+expected_work="$(cd "$tmp/runners/a/_work" && pwd -P)"
 [[ "$RUSTUP_HOME" == "$expected_work/.rustup-home" ]]
 [[ "$CARGO_HOME" == "$expected_work/.cargo-home" ]]
 grep -Fxq "RUSTUP_HOME=$expected_work/.rustup-home" "$GITHUB_ENV"
