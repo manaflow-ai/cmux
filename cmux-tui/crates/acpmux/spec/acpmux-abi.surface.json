@@ -16962,6 +16962,9 @@
       "/_meta/acpmux/worktree": {
         "ty": "json"
       },
+      "/harnesses": {
+        "ty": "json"
+      },
       "/localOnly": {
         "ty": "json"
       },

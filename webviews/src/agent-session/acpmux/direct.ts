@@ -17832,9 +17832,13 @@ export class AcpmuxDirectClient {
     if (this.peerEvents.observed) this.applyPeerStates();
   }
   /// Re-probes every agent's live model list (`_acpmux/models {refresh: true}`): acpmux drops its
-  /// lists and asks each harness first (the picker's Refresh models).
-  refreshModels(): Promise<unknown> {
-    return this.request("_acpmux/models", { refresh: true });
+  /// lists and asks each harness first (the picker's Refresh models). `harnesses`: only these
+  /// harness ids are asked again (`_acpmux/models {refresh: true, harnesses}`), not every one.
+  refreshModels(harnesses?: readonly string[]): Promise<unknown> {
+    return this.request(
+      "_acpmux/models",
+      harnesses ? { refresh: true, harnesses: [...harnesses] } : { refresh: true },
+    );
   }
   /// The model catalog acpmux uses (`catalog.get`: fetched, stored or bundled copy plus the public
   /// feed's newer models); `refresh` fetches both first (`catalog.refresh`).

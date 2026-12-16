@@ -224,9 +224,15 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
-        let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
-            .await
-            .unwrap_or_default();
+        // The sign-in refusals a start skips are kept beside the lists (`probe_start_skip.rs`).
+        let signed_out_dir = dir.clone();
+        let (cached, signed_out) = tokio::task::spawn_blocking(move || {
+            let signed_out = probe_start_skip::load(&dir);
+            (AcpCache::new(dir).load_all(), signed_out)
+        })
+        .await
+        .unwrap_or_default();
+        self.keep_signed_out(signed_out_dir, signed_out);
         // Disk entries carry no effort option, so keep their model ids as saved.
         *self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner) =
             cached.into_iter().collect();
@@ -334,6 +340,22 @@ impl Hub {
         self.probe_models_with(true, true, None).await;
     }
 
+    /// [`Self::refresh_models`] of `harnesses` alone (`_acpmux/models {refresh: true,
+    /// harnesses}`): a picker that refreshes the tab it shows asks that harness again, as a
+    /// person (no background slot), and starts no other harness's CLI.
+    pub async fn refresh_models_of(
+        self: &Arc<Self>,
+        harnesses: std::collections::BTreeSet<String>,
+    ) {
+        if harnesses.is_empty() {
+            return;
+        }
+        for name in &harnesses {
+            self.model_lists.invalidate(ListTag::Profile(name.clone()));
+        }
+        self.probe_models_with(true, true, Some(harnesses)).await;
+    }
+
     /// `only`: probe these harnesses alone (`allow_probes`); None: every
     /// harness the probe list allows.
     pub(super) async fn probe_models_with(
@@ -378,11 +400,12 @@ impl Hub {
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
-        let agents: Vec<(String, HarnessProfile)> = {
+        let (agents, default): (Vec<(String, HarnessProfile)>, Option<String>) = {
             let cfg = self.config.read().await;
             // A stale list (served from disk, its profile changed) is probed again all the same
             // (stale while revalidating); a fresh one only when forced.
-            cfg.harnesses
+            let agents = cfg
+                .harnesses
                 .iter()
                 .filter(|(n, p)| {
                     p.kind == crate::config::HarnessKind::Acp
@@ -391,8 +414,12 @@ impl Hub {
                         && picked(n)
                 })
                 .map(|(n, p)| (n.clone(), p.clone()))
-                .collect()
+                .collect();
+            (agents, cfg.default_harness.clone())
         };
+        // Nobody waits on it: no probe that cannot answer (`probe_start_skip.rs`), and the
+        // person's own harnesses take the gate first (`probe_order.rs`).
+        let agents = self.probes_to_run(agents, default.as_deref(), wait, only.is_none()).await;
         if let Some(token) = retry
             && let Some(only) = only.as_ref()
         {
@@ -409,8 +436,11 @@ impl Hub {
             let only = only.clone();
             handles.push(tokio::spawn(async move { hub.probe_live_models(wait, only).await }));
         }
+        // Each probe joins the gate's queue after the one before it in `agents`' order.
+        let mut turns = probe_order::Turns::default();
         for (name, profile) in agents {
             let hub = self.clone();
+            let turn = turns.next();
             handles.push(tokio::spawn(async move {
                 // ProbeStarted, whichever entry point began it (`probe_retry.rs`): Checking until
                 // this task ends, and a fresh episode unless it is a retry's own.
@@ -423,7 +453,7 @@ impl Hub {
                 // Nobody waits on it: one of the daemon's background CLI slots, shared with the
                 // live lists, the harness check and auto-update (`background_cli`); its 60 s
                 // bound starts then. A refresh someone waits on takes none.
-                let _slot = crate::background_cli::GATE.slot(asker(wait)).await;
+                let _slot = turn.slot(asker(wait)).await;
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
                 hub.resolve_launcher(&profile.argv).await;
@@ -988,8 +1018,12 @@ mod early_options;
 mod efforts;
 #[path = "probe_errors.rs"]
 mod errors;
+#[path = "probe_order.rs"]
+mod probe_order;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
+#[path = "probe_start_skip.rs"]
+mod probe_start_skip;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_parity_tests.rs"]

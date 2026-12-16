@@ -17,6 +17,8 @@ pub(in crate::hub) struct ProbeStamps {
     /// The auth files each ACP probe saw before it ran: a signed-out Grok lists nothing, so its
     /// `grok login` (an `auth.json` written) probes it again on the next read, not only after Refresh.
     pub(in crate::hub) auths: StdMutex<HashMap<String, AuthFingerprint>>,
+    /// The sign-in refusals a daemon start skips while nothing changed (`probe_start_skip.rs`).
+    pub(in crate::hub) signed_out: super::probe_start_skip::SignedOutState,
 }
 
 impl Hub {

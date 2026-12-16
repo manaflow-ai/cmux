@@ -2767,7 +2767,19 @@ async fn dispatch_method(
                     hub.allow_probes(names).await;
                 }
             }
-            if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) {
+            let refresh = params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            // `harnesses` with `refresh`: only these are asked again (a picker's own tab), never
+            // every harness's CLI at once.
+            let only = params.get("harnesses").and_then(Value::as_array).map(|names| {
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<std::collections::BTreeSet<String>>()
+            });
+            if refresh && let Some(only) = only {
+                hub.refresh_models_of(only).await;
+            } else if refresh {
                 hub.refresh_models().await;
             } else {
                 // Old or changed-binary/auth lists are probed again behind this answer.
