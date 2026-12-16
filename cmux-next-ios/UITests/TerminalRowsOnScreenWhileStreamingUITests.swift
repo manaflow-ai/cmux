@@ -175,10 +175,26 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
     /// rows put above the reader's, to the point.
     @MainActor
     func testOlderRowsArriveUnderAReaderAtRest() throws {
+        try olderRowsArrive(linkMs: "900", pastTheOldestRow: false)
+    }
+
+    /// The same at the 400 ms link, where the rows land while the page is past the oldest row
+    /// held: under the finger that holds the indicator above its track, or in UIKit's spring
+    /// back from there. The first row held is below the top of the page then. The rows are put
+    /// under the page where it is: it moves by the rows put above the reader's, to the point,
+    /// so the reader's rows stand where they stood and the row above them takes the gap.
+    @MainActor
+    func testOlderRowsArriveWhileThePageIsPastTheOldestRow() throws {
+        try olderRowsArrive(linkMs: "400", pastTheOldestRow: true)
+    }
+
+    @MainActor
+    private func olderRowsArrive(linkMs: String, pastTheOldestRow: Bool) throws {
+        let tag = pastTheOldestRow ? "past-the-oldest" : "at-rest"
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "90",
-            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "4000", "-CmuxMobileFloodBenchLinkMs", "900",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "4000", "-CmuxMobileFloodBenchLinkMs", linkMs,
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentStyle", "wide", "-CmuxMobileFloodBenchThumb", "1",
             "-CmuxMobileFloodBenchAgentLines", "1", "-CmuxMobileFloodBenchAgentHz", "15",
         ]
@@ -189,7 +205,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
         func keep(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "at-rest-\(name)"
+            shot.name = "\(tag)-\(name)"
             shot.lifetime = .keepAlways
             add(shot)
         }
@@ -213,7 +229,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
         print("AT_REST_BENCH \(result.label)")
         let summary = XCTAttachment(string: result.label)
-        summary.name = "at-rest-bench-result"
+        summary.name = "\(tag)-bench-result"
         summary.lifetime = .keepAlways
         add(summary)
         let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
@@ -244,7 +260,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         // finger or a deceleration (the page in UIKit's spring at the oldest row: the first row is
         // below the top then, and the row above it takes that gap): the page moved by the rows
         // put above the reader's, so they stand where they stood.
-        var atRest = 0
+        var atRest = 0, underAPagePastTheTop = 0
         for (index, note) in timeline.enumerated() where note.contains("reset: ") {
             let resting = note.contains("reset: no finger state=reading")
             if resting { atRest += 1 }
@@ -263,6 +279,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
                 if let moved = placement(placed) {
                     XCTAssertEqual(moved.to - moved.from, moved.points, accuracy: 1.5,
                                    "the page did not move by the rows put above the reader's: \(Array(timeline[index...until]))")
+                    if note.contains(" off=-") { underAPagePastTheTop += 1 }
                 } else {
                     XCTFail("no offsets in the placement's note: \(placed)")
                 }
@@ -284,10 +301,14 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
                 || $0.contains("place check: the reader's rows are not within") && $0.contains(", 0 unread")
         }
         XCTAssertEqual(moved, [], "the reader's rows were put some rows from where they are")
-        XCTAssertGreaterThanOrEqual(atRest, 2, "older rows never arrived under a reader at rest: \(timeline.filter { $0.contains("reset: ") })")
-        // At the oldest row held too, where the recording's were: the reset's own note says where the page stood.
-        let atTheOldest = timeline.filter { $0.contains("reset: no finger state=reading") && $0.contains(" off=-") }
-        XCTAssertGreaterThanOrEqual(atTheOldest.count, 1, "older rows never arrived under a reader at rest at the oldest row held: \(timeline.filter { $0.contains("reset: ") })")
+        if pastTheOldestRow {
+            XCTAssertGreaterThanOrEqual(underAPagePastTheTop, 1, "older rows never arrived while the page was past the oldest row held: \(timeline.filter { $0.contains("reset: ") })")
+        } else {
+            XCTAssertGreaterThanOrEqual(atRest, 2, "older rows never arrived under a reader at rest: \(timeline.filter { $0.contains("reset: ") })")
+            // At the oldest row held too, where the recording's were: the reset's own note says where the page stood.
+            let atTheOldest = timeline.filter { $0.contains("reset: no finger state=reading") && $0.contains(" off=-") }
+            XCTAssertGreaterThanOrEqual(atTheOldest.count, 1, "older rows never arrived under a reader at rest at the oldest row held: \(timeline.filter { $0.contains("reset: ") })")
+        }
         let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
