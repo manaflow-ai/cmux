@@ -867,6 +867,12 @@ def fetch_bundle(p, data: bytes, want: str | None) -> tuple[str | None, str]:
 
 
 def cmd_push(args) -> int:
+    flag = getattr(args, "branch_flag", None)
+    if flag and args.branch and args.branch != flag:
+        raise SystemExit(f"loop push: two branches named ({args.branch!r} and --branch {flag!r}); name one")
+    args.branch = flag or args.branch
+    if args.sha and not args.branch and not args.diff:
+        raise SystemExit("loop push: --sha checks a branch's tip; name the branch: loop push --branch BRANCH --sha SHA")
     t0 = time.monotonic()
     phases: dict[str, float] = {}
     top = run(["git", "rev-parse", "--show-toplevel"], check=False)
@@ -1605,6 +1611,117 @@ def ensure_shim(p, state) -> None:
     state["_shim"] = True
 
 
+# ============================================================ the slot's stable signing identity
+# A side copy re-sealed ad hoc is a new app to macOS at every rebuild: its signature is only its cdhash, so the
+# Screen Recording grant a person gave the slot's app (System Settings, Privacy & Security) stops applying, its
+# next capture is denied and a prompt comes up with nobody to answer it. Each slot Mac gets one self-signed code
+# signing certificate, made here on the Mac, in a keychain of its own; the side copy's outer seal signs with it
+# (CMUX_SIDE_SIGN_IDENTITY, lib/adhoc-seal.sh), so its designated requirement (bundle id and certificate) stays the
+# same across rebuilds and a grant given once keeps applying. The certificate has no team (no OU), so the copy
+# still reads as unsigned to the daemon's install-key trust (CodeSigningTeam.current() is nil), as it did ad hoc.
+# Nothing Apple issued is used or copied. The keychain password is made on the Mac, kept 0600 beside the keychain's
+# folder, and never put on a command line or in a log: `security -i` reads it from stdin.
+SIGN_KEYCHAIN = Path.home() / "Library/Keychains/cmux-slot-sign.keychain-db"
+SIGN_SECRET = Path.home() / ".config/cmux-slot-sign/keychain-password"
+SIGN_CN = "cmux slot dev signing"
+SIGN_DAYS = 7300
+
+
+def _security_stdin(lines: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
+    """`security -i` with LINES on stdin: a password in them never reaches argv or ps."""
+    return subprocess.run(["security", "-i"], input="\n".join(lines) + "\n", capture_output=True, text=True,
+                          timeout=timeout)
+
+
+def _sign_secret() -> str:
+    if SIGN_SECRET.is_file():
+        return SIGN_SECRET.read_text().strip()
+    import secrets
+    SIGN_SECRET.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(SIGN_SECRET.parent, 0o700)
+    value = secrets.token_hex(24)
+    fd = os.open(str(SIGN_SECRET), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(value + "\n")
+    return value
+
+
+def _sign_hashes() -> list[str]:
+    """SHA-1s of the code signing identities in the slot keychain (trusted or not: a self-signed one never is)."""
+    res = subprocess.run(["security", "find-identity", "-p", "codesigning", str(SIGN_KEYCHAIN)],
+                         capture_output=True, text=True, timeout=30)
+    return re.findall(r"^\s*\d+\)\s+([0-9A-F]{40})\s+\"" + re.escape(SIGN_CN), res.stdout, re.M)
+
+
+def _make_sign_cert(secret: str) -> None:
+    """A self-signed code signing certificate and key, made with the system's openssl, imported for codesign only."""
+    import secrets
+    with tempfile.TemporaryDirectory(prefix="cmux-slot-sign.") as tmp:
+        t = Path(tmp)
+        os.chmod(tmp, 0o700)
+        (t / "req.cnf").write_text(
+            "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n"
+            f"[dn]\nCN={SIGN_CN}\n"
+            "[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\n"
+            "extendedKeyUsage=critical,codeSigning\nsubjectKeyIdentifier=hash\n")
+        run(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", str(SIGN_DAYS),
+             "-config", str(t / "req.cnf"), "-keyout", str(t / "key.pem"), "-out", str(t / "cert.pem")], timeout=60)
+        p12pass = secrets.token_hex(16)
+        (t / "p12pass").write_text(p12pass)
+        run(["/usr/bin/openssl", "pkcs12", "-export", "-inkey", str(t / "key.pem"), "-in", str(t / "cert.pem"),
+             "-name", SIGN_CN, "-out", str(t / "id.p12"), "-passout", f"file:{t / 'p12pass'}"], timeout=60)
+        # -T: codesign reads the key without a dialog; the partition list does the same for apple tools.
+        res = _security_stdin([f"import {shlex.quote(str(t / 'id.p12'))} -k {shlex.quote(str(SIGN_KEYCHAIN))} "
+                               f"-f pkcs12 -P {p12pass} -T /usr/bin/codesign",
+                               f"set-key-partition-list -S apple-tool:,apple:,codesign: -s -k {secret} "
+                               f"{shlex.quote(str(SIGN_KEYCHAIN))}"])
+        if res.returncode != 0 or "error" in (res.stdout + res.stderr).lower():
+            raise RuntimeError(f"importing the slot signing identity failed: "
+                               f"{(res.stderr or res.stdout).replace(secret, '***').replace(p12pass, '***')[-300:]}")
+
+
+def slot_sign_identity() -> dict:
+    """{"identity": SHA-1, "keychain": path} of this Mac's slot signing identity, made once and unlocked now, else
+    {"error": why}. Never raises: a slot that cannot have one seals ad hoc, as before, and says so."""
+    if sys.platform != "darwin" or os.environ.get("LOOP_SLOT_SIGN", "1") == "0":
+        return {"error": "off (not macOS, or LOOP_SLOT_SIGN=0)"}
+    try:
+        secret = _sign_secret()
+        kc = shlex.quote(str(SIGN_KEYCHAIN))
+        if not SIGN_KEYCHAIN.exists():
+            res = _security_stdin([f"create-keychain -p {secret} {kc}"])
+            if not SIGN_KEYCHAIN.exists():
+                return {"error": f"create-keychain failed: {(res.stderr or res.stdout).replace(secret, '***')[-200:]}"}
+        # No auto-lock timeout and no lock on sleep: a lease's seal never meets a locked keychain mid-day.
+        res = _security_stdin([f"unlock-keychain -p {secret} {kc}", f"set-keychain-settings {kc}"])
+        if res.returncode != 0 or "error" in (res.stdout + res.stderr).lower():
+            return {"error": f"unlocking {SIGN_KEYCHAIN.name} failed: "
+                             f"{(res.stderr or res.stdout).replace(secret, '***')[-200:]}"}
+        hashes = _sign_hashes()
+        if not hashes:
+            _make_sign_cert(secret)
+            hashes = _sign_hashes()
+        if not hashes:
+            return {"error": f"no '{SIGN_CN}' identity in {SIGN_KEYCHAIN} after making one"}
+        return {"identity": hashes[0], "keychain": str(SIGN_KEYCHAIN)}
+    except Exception as e:  # noqa: BLE001 - signing ad hoc is the fallback, never a failed lease
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def slot_sign_env() -> dict:
+    """The env that has side-instance.sh seal the slot's copy with the stable identity, or {} (ad hoc)."""
+    got = slot_sign_identity()
+    if not got.get("identity"):
+        log(f"slot signing identity: {got.get('error')}; the side copy is sealed ad hoc (a rebuild drops its "
+            "Screen Recording grant)")
+        return {}
+    return {"CMUX_SIDE_SIGN_IDENTITY": got["identity"], "CMUX_SIDE_SIGN_KEYCHAIN": got["keychain"]}
+
+
+# side-instance.sh verbs that seal a copy (make, and the spare, clone and rollback copies it keeps).
+SEALING_SIDE_VERBS = ("make", "clone", "spare", "rollback")
+
+
 def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedProcess:
     """side-instance.sh for the slot. touch=False: a call that is not use (status's health ping), so the app's
     cli-used mark, which the idle bound reads, stays as it was."""
@@ -1614,6 +1731,8 @@ def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedP
         env = dict(os.environ, CMUX_SIDE_ROOT=str(root))
     if not touch:
         env = dict(env or os.environ, CMUX_SIDE_NO_TOUCH="1")
+    if args and args[0] in SEALING_SIDE_VERBS and (sign := slot_sign_env()):
+        env = dict(env or os.environ, **sign)
     return run([str(p["checkout"] / "scripts/cmux-next/side-instance.sh"), *args], check=check, timeout=timeout,
                cwd=p["checkout"], env=env)
 
@@ -1987,8 +2106,15 @@ def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
         state["tui_key"] = env["CMUX_TUI_TREE_KEY"] = key
     res = None
     if verdict != "none":
-        res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
-                  check=False, env=env, cwd=p["checkout"], timeout=300)
+        try:
+            res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
+                      check=False, env=env, cwd=p["checkout"], timeout=300)
+        except subprocess.TimeoutExpired:
+            # The published-acpmux fetch can sit past the bound (a slot Mac, 2026-12-16: a lease died with
+            # "resolve-acpmux.sh timed out after 300 seconds" and no slot lease at all). A timeout is a miss: the
+            # slot builds the daemons itself, as it does for any tree nobody published.
+            log("resolve-acpmux timed out after 300 s; building the daemons locally")
+            res = None
     state.pop("acpmux_bin", None)
     if (res is None or res.returncode != 0) and key and (bin_ := substitute_acpmux(p, env)):
         # build-acpmux.sh seeds its commit cache from this commit's own tree only, so a cold cache misses: the
@@ -2092,6 +2218,44 @@ def pinned_commit(p, want: str) -> str | None:
             check=False, timeout=600)
         return resolve()
     return None
+
+
+def install_head_cli(p, state) -> dict:
+    """Make the slot's `cmux` CLI the CLI this checkout built, so a slot command is the head's: `cmux app inner` and
+    every verb a PR adds. `side-instance.sh cli` runs the side instance's COPY of the app (`side-instance.sh path`),
+    not the build product in state["app"], so the copy is the target that counts; the build product is kept in step.
+    The first version wrote only the build product: the copy kept the base's CLI and a slot's `app inner` answered with
+    the base's usage (2026-12-16)."""
+    built = cargo_out(p) / "cmux-tui"
+    if not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui"}
+    apps = []
+    if state.get("app"):
+        apps.append(Path(state["app"]))
+    try:
+        copy = side(p, "path", side_name(state["slot"]), check=False, touch=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        copy = ""
+    if copy and Path(copy) not in apps:
+        apps.append(Path(copy))
+    if not apps:
+        return {"installed": False, "why": "no app"}
+    out = {"installed": False, "targets": {}}
+    for app in apps:
+        target = app / "Contents/Resources/bin/cmux"
+        try:
+            if target.is_file() and target.stat().st_size == built.stat().st_size \
+                    and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+                out["targets"][str(app)] = "already the head's build"
+                continue
+            tmp = target.with_name(".cmux.loop-new")
+            shutil.copy2(built, tmp)
+            os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+            out["targets"][str(app)] = f"installed {target.stat().st_size} bytes"
+            out["installed"] = True
+        except OSError as e:
+            out["targets"][str(app)] = f"{type(e).__name__}: {e}"[:200]
+    return out
 
 
 def cargo_build(p, state, force: bool = False) -> float | None:
@@ -2550,18 +2714,23 @@ def web_reload(p, state, files: list[str]) -> dict:
     """The checkout already holds the change; Vite's watcher sends the HMR update to every open page. Asking the dev
     server for each changed module waits until it has transformed it (the update is out), bounded at 30 s."""
     import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
     port = state["web"]["port"]
     t = time.monotonic()
-    for f in files:
+
+    def wait_for_module(f: str) -> None:
         url = f"http://127.0.0.1:{port}/{f[len('webviews/'):]}"
         end = time.monotonic() + 30
         while time.monotonic() < end:
             try:
                 with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
-                break
+                return
             except OSError:
                 time.sleep(0.2)
+    if files:
+        with ThreadPoolExecutor(max_workers=len(files)) as executor:
+            list(executor.map(wait_for_module, files))
     return {"ok": True, "seconds": round(time.monotonic() - t, 2)}
 
 
@@ -3085,6 +3254,11 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
+        # The slot's stable signing identity, made once per Mac (slot_sign_identity): its side copy keeps one
+        # signature across rebuilds, so a Screen Recording grant survives them.
+        sign = slot_sign_identity()
+        state["sign_identity"] = sign.get("identity") or None
+        log(f"setup: slot signing identity {sign.get('identity') or 'none: ' + str(sign.get('error'))}")
         ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
@@ -3449,6 +3623,8 @@ def remote_apply(args) -> int:
             out["health"] = h
             out["ok"] = h["ok"]
             out["app_path"] = state.get("app")
+            if out["ok"]:
+                out["cli"] = install_head_cli(p, state)
         except CleanBuild:
             pass
         except DiskAdmissionRefused as e:
@@ -3556,7 +3732,11 @@ CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
-PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+# 28, not 12: a full slot try profile regrows to 20+ GiB in every tip build, so a 12 GiB cap dropped 9-10 GiB of
+# units at each pass (a slot Mac keep-warm.log, 2026-12-15: cargo try over 12 GiB: 1450 least recently
+# written entries, 9.9 GiB) and the next cargo took 835-2313 s (20 builds, median ~1250 s) against the 300 s
+# edit-to-running target. Under CARGO_CAP_GB (40), above a lean slot own 16.
+PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "28"))
 # Xcode's build database keeps a key set per configured target hash and never drops the old ones: a slot Mac,
 # 2026-12-12, dd-live's build.db at 5.7 GB (191,327 keys), grown by a link flag that changed per symbol set
 # (live-code/build.sh now alternates two names). Over the cap, XCBuildData goes; the next build plans again.
@@ -3577,7 +3757,7 @@ def apply_size_bounds() -> None:
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
-    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "28"))
     INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
@@ -4542,8 +4722,10 @@ def shot(p, slot: str, out_png: str) -> dict:
         refused = f"capture gate failed ({type(e).__name__}: {e})"[:300]
     if refused:
         return {"ok": False, "path": out_png, "seconds": 0.0, "detail": refused, "skipped": True}
-    res = side(p, "cli", side_name(slot), "--", "computer-use", "screenshot", "--out", out_png, "--window",
-               window_title(slot), check=False, timeout=90)
+    # side-instance.sh shot draws the slot's own window through the app's control socket (side_window.py): one window is
+    # chosen (a sheet or the key window first), so a stray second window no longer fails it with "2 windows match
+    # 'cmux warm a'" the way Computer Use's --window title match did.
+    res = side(p, "shot", side_name(slot), "--out", out_png, "--title", window_title(slot), check=False, timeout=90)
     ok = res.returncode == 0 and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
     detail = "" if ok else ((res.stderr or res.stdout or "").strip()[-300:])
     if ok:
@@ -5138,11 +5320,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("push")
     s.add_argument("branch", nargs="?")
+    # `warm-slot push --branch lane/X` takes the flag; two helpers in a row typed it here too and got "unrecognized
+    # arguments" (2026-12-16). Both spellings name the same ref.
+    s.add_argument("--branch", dest="branch_flag", metavar="BRANCH", help="the branch, as `loop push BRANCH`")
     s.add_argument("--diff", action="store_true")
     s.add_argument("--host")
     s.add_argument("--slot")
     s.add_argument("--rebuild", action="store_true")
-    s.add_argument("--sha", help="the commit REF must be at (checked on the slot)")
+    s.add_argument("--sha", help="the commit BRANCH must be at (checked on the slot)")
     s.add_argument("--bundle", action="store_true", help="an incremental build, never a live patch: app_path is a built app")
     s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--lease", help="the lease of a leased slot (loop lease prints it)")
