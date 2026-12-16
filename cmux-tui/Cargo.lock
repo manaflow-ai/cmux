@@ -4707,6 +4707,7 @@ dependencies = [
  "cmux-cas",
  "cmux-file-lock",
  "cmux-git",
+ "cmux-process",
  "flate2",
  "libc",
  "serde",
