@@ -3519,6 +3519,26 @@ def needs_clean(files: list[str]) -> list[str]:
 
 
 def remote_apply(args) -> int:
+    """A push's apply. A lease holder's push (`push --lease ID`) keeps that lease alive while it builds: its holder
+    waits on this build and cannot renew meanwhile, so a rebuild longer than the TTL lapsed the lease mid-push and
+    the slot read free to everyone else (2026-12-16: a lease with a 600 s TTL lapsed at 17:16:42Z in its holder's
+    rebuild that began 17:12:25Z). The lease's own setup (owner "lease ...") already beats in remote_lease."""
+    p = slot_paths(args.slot)
+    lease = live_lease(p) if getattr(args, "lease", None) else None
+    if not (lease and lease.get("id") == args.lease and not str(getattr(args, "owner", "") or "").startswith("lease ")):
+        return _remote_apply(args)
+    stop = threading.Event()
+    ttl = float(lease.get("ttl") or 600)
+    beat = threading.Thread(target=keep_initial_lease, args=(p, dict(lease), ttl, stop), name="push-lease-beat",
+                            daemon=True)
+    beat.start()
+    try:
+        return _remote_apply(args)
+    finally:
+        stop.set()
+
+
+def _remote_apply(args) -> int:
     # Read the pusher's bundle first, before any wait: ssh writes all of stdin before it reads our output.
     bundle_data = base64.b64decode(sys.stdin.read()) if getattr(args, "bundle_stdin", False) else None
     p = slot_paths(args.slot)
