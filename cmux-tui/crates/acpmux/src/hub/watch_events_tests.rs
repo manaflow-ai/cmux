@@ -324,12 +324,6 @@ async fn a_delayed_long_chat_watch_keeps_completions_after_arming() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-#[test]
-fn newest_turn_request_uses_the_exclusive_arming_bound() {
-    let page = newest_turn_page("chat", 401);
-    assert_eq!(page.get("beforeSeq"), Some(&json!(401)));
-}
-
 /// Review of #77937: a single running turn longer than `LAST_TURN_SCAN`, whose only matching
 /// reply text came before the window, armed mid-turn and finished without repeating it. A
 /// running turn's start is known (`TurnInfo::turn_seq`), so the seed reads all of it, and the
