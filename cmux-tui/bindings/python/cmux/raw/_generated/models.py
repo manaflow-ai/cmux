@@ -4110,6 +4110,12 @@ class DeleteWorkspaceGroupRequest:
 
 
 @dataclass(frozen=True)
+class DescribeApiRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/describe-api/request'
+    pass
+
+
+@dataclass(frozen=True)
 class DetachAttachedViewRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/detach-attached-view/request'
     surface: Id
@@ -7593,6 +7599,7 @@ __all__ = [
     'DeleteSavedTabGroupResult',
     'DeleteTerminalCommandsRequest',
     'DeleteWorkspaceGroupRequest',
+    'DescribeApiRequest',
     'DetachAttachedViewRequest',
     'DetachClientRequest',
     'DeviceSetupRequest',
