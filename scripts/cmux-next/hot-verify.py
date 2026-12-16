@@ -1963,9 +1963,15 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 ok, answer = False, {"error": f"a {kind} step needs the capture kit (--kit)"}
         except (OSError, ValueError, KeyError, LookError, subprocess.SubprocessError) as error:
             ok, answer = False, {"error": str(error)[:500]}
+        if not ok and kind in ("action", "rpc") and still_running(json.dumps(answer, default=str)):
+            # The app took the step and is still doing it (action.run answers in_progress after about 2 s), as
+            # arrive() already reads it: wait it out and go on. cmux#85486's look (2026-12-16) counted the default
+            # walk's Settings this way as failed, and captures-identical threw away the whole look.
+            ok, entry["in_progress"] = True, True
+            time.sleep(IN_PROGRESS_SETTLE)
         entry["ok"] = ok
         entry["ms"] = round((time.monotonic() - started) * 1000)
-        if answer is not None and (step.get("record") or not ok):
+        if answer is not None and (step.get("record") or not ok or entry.get("in_progress")):
             entry["answer"] = json.dumps(answer, default=str)[:4000]
         results.append(entry)
     return results

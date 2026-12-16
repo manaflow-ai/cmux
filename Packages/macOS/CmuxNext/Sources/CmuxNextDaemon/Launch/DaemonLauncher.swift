@@ -496,13 +496,9 @@ public struct DaemonLauncher: Sendable {
         return parsed
     }
 
-    /// Starts capturing the login environment now, so the first terminals
-    /// have it as early as possible and the next launch remembers it. Call
-    /// at the top of `main`; the capture runs off the main thread.
-    public static func prewarmLoginEnvironment() {
-        // task-owner: one-shot fill of the process-lifetime login-env cache; ends with the capture's own timeout.
-        Task.detached(priority: .userInitiated) { await LoginEnvironmentCache.shared.start() }
-    }
+    /// Prewarms login env in `main` if uncached, and refreshes it at utility priority after launch settles.
+    public static func prewarmLoginEnvironment() { Task.detached(priority: .userInitiated) { await LoginEnvironmentCache.shared.start() } } // task-owner: one-shot fill of the process-lifetime login-env cache; ends with the capture's own timeout.
+    public static func refreshLoginEnvironment() { Task.detached(priority: .utility) { await LoginEnvironmentCache.shared.refresh() } } // task-owner: one-shot background refresh of the process-lifetime login-env cache; ends with the capture's own timeout.
 
     static func parseEnsure(_ result: ProcessResult) throws -> EnsureResult {
         // The JSON object is the last non-empty stdout line.
