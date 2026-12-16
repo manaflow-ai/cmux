@@ -1,53 +1,95 @@
 import Foundation
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 
-/// When a terminal's page claims its size on the Mac (cmux-next-ios/PROTOCOL.md,
-/// "Terminal size claims"): only while the person looks at it. The page is on
-/// screen, settled and taking input (`pageShown`), the app is in the
-/// foreground (`appActive`), nothing of the app covers it (`covered`: a sheet,
-/// the terminal's own chat face) and nothing of the system does (`obscured`:
-/// the app switcher, Control Center, a system alert, the app lock). Pure:
-/// states and instants in, a change for the session and the next instant to
-/// look again out.
-///
-/// Leaving the page (back, another tab, the grid, a sheet, the app switcher)
-/// releases after `delay`, so switching away and back quickly never resizes
-/// the Mac's pane twice. The app going to the background (another app, the
-/// lock screen) releases at once, so the Mac's pane gets its own size back
-/// (Leo, 2026-11-12: "if I do completely switch away, I want to be gone"). So
-/// does a page beside the active one (`neighbour`) that was never shown: a
-/// tab nobody opened never resizes the Mac's pane. Coming back claims at
-/// once; the page from before holds until the reclaim's replay, so the Mac's
-/// wider grid is never painted (`TerminalViewController.appActiveChanged`).
+/// When a terminal's page claims its size on the Mac, it is on screen, settled and taking input
+/// (`pageShown`), the app is in the foreground (`appActive`), and no app or system UI covers it.
+/// The pure transitions run in `cmux-terminal-sizing` over the link FFI on iOS. The portable
+/// package keeps the same value semantics when the iOS FFI is unavailable.
 public struct TerminalSizeClaimDebounce<Instant: InstantProtocol>: Sendable where Instant.Duration == Duration {
     public static var defaultDelay: Duration { .seconds(1) }
 
     public let delay: Duration
+
+    #if canImport(CmuxMobileLinkFFI)
+    private var state: TerminalSizeClaimState
+    private var origin: Instant?
+
+    public var pageShown: Bool {
+        get { state.pageShown }
+        set { state.pageShown = newValue }
+    }
+    public var appActive: Bool {
+        get { state.appActive }
+        set { state.appActive = newValue }
+    }
+    public var covered: Bool {
+        get { state.covered }
+        set { state.covered = newValue }
+    }
+    public var obscured: Bool {
+        get { state.obscured }
+        set { state.obscured = newValue }
+    }
+    public var neighbour: Bool {
+        get { state.neighbour }
+        set { state.neighbour = newValue }
+    }
+    public var everShown: Bool { state.everShown }
+    public var claims: Bool { state.claims }
+    public var releaseAt: Instant? {
+        guard let origin, let at = state.releaseAtNs else { return nil }
+        return origin.advanced(by: .nanoseconds(at))
+    }
+    #else
     public var pageShown = false
     public var appActive = true
     public var covered = false
-    /// The system's UI is over the app in the foreground (the app switcher,
-    /// Control Center, Notification Center, a system alert or Face ID) or the
-    /// app lock covers it.
     public var obscured = false
-    /// A live page beside the active one (the horizontal tabs' warm
-    /// neighbours), not the page the person opened.
     public var neighbour = false
-    /// The page was wanted once: a page shown and then left waits `delay`.
     public private(set) var everShown = false
-    /// What the session was last told. A session starts claiming.
     public private(set) var claims = true
-    /// When a pending release goes out.
     public private(set) var releaseAt: Instant?
+    #endif
 
     public init(delay: Duration = .seconds(1)) {
         self.delay = delay
+        #if canImport(CmuxMobileLinkFFI)
+        state = TerminalSizeClaimState(
+            pageShown: false,
+            appActive: true,
+            covered: false,
+            obscured: false,
+            neighbour: false,
+            everShown: false,
+            claims: true,
+            releaseAtNs: nil
+        )
+        origin = nil
+        #else
+        releaseAt = nil
+        #endif
     }
 
     public var wanted: Bool { pageShown && appActive && !covered && !obscured }
 
-    /// The states at `now`: the session's new claim (nil: unchanged) and
-    /// when to call again (nil: nothing changes without a new state).
+    /// The session's new claim, if any, and when to call again.
     public mutating func update(at now: Instant) -> (claims: Bool?, recheck: Instant?) {
+        #if canImport(CmuxMobileLinkFFI)
+        let origin = self.origin ?? {
+            self.origin = now
+            return now
+        }()
+        let result = terminalSizeClaimUpdate(
+            state: state,
+            delayNs: Self.nanoseconds(delay),
+            nowNs: Self.nanoseconds(origin.duration(to: now))
+        )
+        state = result.state
+        let recheck = result.recheckAtNs.map { origin.advanced(by: .nanoseconds($0)) }
+        return (result.claims, recheck)
+        #else
         if wanted {
             everShown = true
             releaseAt = nil
@@ -59,8 +101,6 @@ public struct TerminalSizeClaimDebounce<Instant: InstantProtocol>: Sendable wher
             releaseAt = nil
             return (nil, nil)
         }
-        // The page left (or a sheet or the system's UI covers it): `delay`.
-        // The app left the foreground, or a neighbour never shown: now.
         let at = appActive && (everShown || !neighbour) ? (releaseAt ?? now.advanced(by: delay)) : now
         guard now < at else {
             releaseAt = nil
@@ -69,11 +109,22 @@ public struct TerminalSizeClaimDebounce<Instant: InstantProtocol>: Sendable wher
         }
         releaseAt = at
         return (nil, at)
+        #endif
     }
+
+    #if canImport(CmuxMobileLinkFFI)
+    private static func nanoseconds(_ duration: Duration) -> Int64 {
+        let components = duration.components
+        let seconds = components.seconds
+        if seconds > Int64.max / 1_000_000_000 { return Int64.max }
+        if seconds < Int64.min / 1_000_000_000 { return Int64.min }
+        return seconds * 1_000_000_000 + components.attoseconds / 1_000_000_000
+    }
+    #endif
 }
 
-/// Drives a `TerminalSizeClaimDebounce` with a clock: feed it the page's
-/// states; it tells the session through `apply`.
+/// Drives a `TerminalSizeClaimDebounce` with a clock. UIKit supplies page state; this class owns
+/// only the injected clock, the bounded release task and the session callback.
 @MainActor
 public final class TerminalSizeClaimer<C: Clock> where C.Duration == Duration {
     private var debounce: TerminalSizeClaimDebounce<C.Instant>
@@ -85,8 +136,6 @@ public final class TerminalSizeClaimer<C: Clock> where C.Duration == Duration {
         self.clock = clock
         self.apply = apply
         debounce = TerminalSizeClaimDebounce(delay: delay)
-        // A session starts claiming; a page that is never shown gives it up
-        // after the delay (its page's appearance sets it shown first).
         recheck()
     }
 
@@ -122,7 +171,7 @@ public final class TerminalSizeClaimer<C: Clock> where C.Duration == Duration {
         recheck()
     }
 
-    /// Stops a pending release (the page went away for good).
+    /// Stops a pending release.
     public func cancel() {
         pending?.cancel()
         pending = nil
@@ -134,8 +183,6 @@ public final class TerminalSizeClaimer<C: Clock> where C.Duration == Duration {
         pending = nil
         if let change { apply(change) }
         guard let next else { return }
-        // An intentional, bounded delay on the injected clock (the release
-        // debounce), not a synchronization wait.
         let clock = clock
         pending = Task { [weak self] in
             do { try await clock.sleep(until: next, tolerance: nil) } catch { return }
