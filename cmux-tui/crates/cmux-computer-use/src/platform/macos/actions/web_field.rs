@@ -96,7 +96,7 @@ pub(in crate::platform::macos) fn web_value_write(
             }
             let error = el.set("AXValue", &cf).err();
             if error.is_none() {
-                let caret = super::sys::CFRange {
+                let caret = super::super::sys::CFRange {
                     location: range.location + text.encode_utf16().count() as isize,
                     length: 0,
                 };
@@ -187,7 +187,7 @@ pub(super) enum WebWrite {
         check: readback::Check,
         at: isize,
         replaced: isize,
-        error: Option<super::sys::AXError>,
+        error: Option<super::super::sys::AXError>,
     },
     /// The value or selection changed between the reads: nothing written.
     Changed,
@@ -227,7 +227,7 @@ pub(super) fn web_field_in_view(
         return (Some(field), false);
     }
     let mut now = None;
-    super::menus::wait_for(SCROLL_WAIT, || {
+    super::super::menus::wait_for(SCROLL_WAIT, || {
         now = web_field(el, &t.window.frame);
         now.as_ref().is_some_and(|f| f.on_screen)
     });
@@ -459,7 +459,7 @@ pub(super) fn wait_focused(d: &MacDesktop, t: &Target, el: &Ax, before: &FocusBe
         })
     };
     let ok = || read().is_some_and(|f| roles::focus_guard(&f));
-    if !(ok() || super::menus::wait_for(FOCUS_WAIT, ok)) {
+    if !(ok() || super::super::menus::wait_for(FOCUS_WAIT, ok)) {
         return false;
     }
     // Settled: the host view (web content) keeps its focus over two reads.
@@ -467,7 +467,7 @@ pub(super) fn wait_focused(d: &MacDesktop, t: &Target, el: &Ax, before: &FocusBe
         Some(h) if in_web => {
             let focused = || h.try_bool("AXFocused").ok().flatten() == Some(true);
             let mut streak = 0;
-            super::menus::wait_for(FOCUS_SETTLE, || {
+            super::super::menus::wait_for(FOCUS_SETTLE, || {
                 streak = if focused() { streak + 1 } else { 0 };
                 streak >= 2
             })
@@ -497,7 +497,7 @@ pub(in crate::platform::macos) fn show_web_content(t: &Target, win: &Ax) {
     let (Some(app), Some(yes)) = (Ax::application(pid), Cf::boolean(true)) else { return };
     // Chromium answers "cannot complete" and turns it on all the same.
     let _ = app.set(attr, &yes); // caret-gate: not a field write (the app attribute a screen reader sets)
-    super::menus::wait_for(WEB_TREE_WAIT, || has_web_content(win));
+    super::super::menus::wait_for(WEB_TREE_WAIT, || has_web_content(win));
 }
 
 /// Whether `t`'s app draws its pages with Chromium, which paints (and
@@ -509,7 +509,7 @@ pub(in crate::platform::macos) fn chromium(t: &Target) -> bool {
 /// Waits (at most [`UNCOVER_WAIT`]) for a window just uncovered to paint
 /// its page and show it to accessibility, then one more frame for the paint.
 pub(in crate::platform::macos) fn wait_web_content(win: &Ax) {
-    if super::menus::wait_for(UNCOVER_WAIT, || has_web_content(win)) {
+    if super::super::menus::wait_for(UNCOVER_WAIT, || has_web_content(win)) {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 }
@@ -568,8 +568,10 @@ pub(super) fn web_focus(d: &MacDesktop, t: &Target, el: &Ax) -> DResult<Option<W
     // beforeinput events (live, Chrome 157: without the caret Lexical
     // dropped the keys once the address bar had held the keyboard).
     let Ok(text) = el.try_value_text() else { return Ok(None) };
-    let at =
-        super::sys::CFRange { location: roles::caret_at_end(&text.unwrap_or_default()), length: 0 };
+    let at = super::super::sys::CFRange {
+        location: roles::caret_at_end(&text.unwrap_or_default()),
+        length: 0,
+    };
     let wrote = match persons_caret_write(d, t, el, true, || match how {
         roles::WebFocusWrite::Focused => {
             let focused = Cf::boolean(true).is_some_and(|yes| el.set("AXFocused", &yes).is_ok());
@@ -585,7 +587,7 @@ pub(super) fn web_focus(d: &MacDesktop, t: &Target, el: &Ax) -> DResult<Option<W
             return Ok(Some(WebFocus { written: false, focused: false }));
         }
     };
-    let focused = wrote && (held() || super::menus::wait_for(FOCUS_WAIT, held));
+    let focused = wrote && (held() || super::super::menus::wait_for(FOCUS_WAIT, held));
     Ok(Some(WebFocus { written: true, focused }))
 }
 
@@ -677,7 +679,7 @@ pub(super) fn web_keys_ready(
     };
     let mut last = check();
     if last.is_err() {
-        super::menus::wait_for(FOCUS_WAIT, || {
+        super::super::menus::wait_for(FOCUS_WAIT, || {
             last = check();
             last.is_ok()
         });
@@ -687,7 +689,7 @@ pub(super) fn web_keys_ready(
     }
     // Settled: the guard holds over two reads in a row.
     let mut streak = 0;
-    let settled = super::menus::wait_for(FOCUS_SETTLE, || {
+    let settled = super::super::menus::wait_for(FOCUS_SETTLE, || {
         last = check();
         streak = if last.is_ok() { streak + 1 } else { 0 };
         streak >= 2
@@ -729,7 +731,7 @@ pub(super) fn settle_web_caret(
     // caret is read.
     let mut last = None;
     let mut steady = 0;
-    super::menus::wait_for(KEYS_SETTLE, || {
+    super::super::menus::wait_for(KEYS_SETTLE, || {
         let now = el.try_value_text().ok().flatten();
         if now.as_deref().is_some_and(|v| v.contains(typed)) {
             return true;
@@ -753,7 +755,7 @@ pub(super) fn settle_web_caret(
     }
     let Some(field) = el.frame() else { return Ok(roles::Autocorrection::NoneOffered) };
     let bubble = || {
-        super::cgwindows::all().into_iter().any(|w| {
+        super::super::cgwindows::all().into_iter().any(|w| {
             w.pid == t.window.pid
                 && roles::is_correction_bubble(
                     &w.title,
@@ -765,13 +767,13 @@ pub(super) fn settle_web_caret(
                 )
         })
     };
-    if !(bubble() || super::menus::wait_for(OFFER_WAIT, bubble)) {
+    if !(bubble() || super::super::menus::wait_for(OFFER_WAIT, bubble)) {
         return Ok(roles::Autocorrection::NoneOffered);
     }
     // Offered: the caret off the typed text and back dismisses it.
     // A refused write leaves the bubble up, and the wait below reports it.
     let _ = caret_off_and_back(d, t, el, at, typed_len).unwrap_or(false);
-    let gone = super::menus::wait_for(BUBBLE_GONE_WAIT, || !bubble());
+    let gone = super::super::menus::wait_for(BUBBLE_GONE_WAIT, || !bubble());
     Ok(roles::autocorrection(true, !gone))
 }
 
@@ -782,15 +784,15 @@ pub(super) fn caret_off_and_back(
     d: &MacDesktop,
     t: &Target,
     el: &Ax,
-    at: super::sys::CFRange,
+    at: super::super::sys::CFRange,
     typed_len: isize,
 ) -> DResult<bool> {
     let writes = roles::settle_caret_writes((at.location, at.length), typed_len);
     let wrote = persons_caret_write(d, t, el, true, || {
         writes.iter().all(|&(location, length)| {
-            let range = super::sys::CFRange { location, length };
+            let range = super::super::sys::CFRange { location, length };
             el.set_selected_range(range).is_ok()
-                && super::menus::wait_for(CARET_READ_WAIT, || {
+                && super::super::menus::wait_for(CARET_READ_WAIT, || {
                     el.try_selected_range().ok().flatten() == Some(range)
                 })
         })
@@ -801,7 +803,7 @@ pub(super) fn caret_off_and_back(
 /// The windows of `pid` now (ids): the baseline a correction bubble is new
 /// against.
 pub(super) fn app_window_ids(pid: i32) -> std::collections::HashSet<u32> {
-    super::cgwindows::all().into_iter().filter(|w| w.pid == pid).map(|w| w.id).collect()
+    super::super::cgwindows::all().into_iter().filter(|w| w.pid == pid).map(|w| w.id).collect()
 }
 
 /// How long the field is watched for WebKit's correction bubble after the
