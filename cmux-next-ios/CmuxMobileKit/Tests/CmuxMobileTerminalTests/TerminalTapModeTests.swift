@@ -163,10 +163,11 @@ import UIKit
         defer { page.close() }
         let screen = page.screen
         screen.model.setTapMode(true)
+        let requests = screen.model.composerFocusRequest
         screen.debugTapComposerShield()
         #expect(!screen.model.tapMode)
         #expect(screen.model.composerPresented)
-        #expect(screen.model.composerFocusOnAppear)
+        #expect(screen.model.composerFocusRequest == requests + 1, "the field was not asked to take focus")
     }
 
     @Test func turningItOnPutsTheKeyboardDown() async throws {
