@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "75d8d8b6f24dc991029d8e9992e3915e9f0dea1bead59d6cdae3454eba6bf7a1";
+inline constexpr std::string_view kProtocolIrSha256 = "73a3082220cae35faedfa6863fdcc7283c6511dabca24c72820ea215f94df2db";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -123,6 +123,7 @@ struct LayoutUndoConfirmationRequired;
 struct LayoutUndoResult;
 struct LayoutUndoUndone;
 struct ListAgentsResult;
+struct ListPersonalKnown;
 struct ListTerminalsResult;
 struct ListWorkspacesHave;
 struct ListWorkspacesKnown;
@@ -739,6 +740,7 @@ struct ScreenRenamedEvent;
 struct ScrollChangedEvent;
 struct SelectionChangedEvent;
 struct SettingsChangedEvent;
+struct SidebarDocChangedEvent;
 struct SizeStateEvent;
 struct StashChangedEvent;
 struct StatusEvent;
@@ -3911,7 +3913,14 @@ struct ListNotificationsRequest {
     friend bool operator==(const ListNotificationsRequest&, const ListNotificationsRequest&) = default;
 };
 
+struct ListPersonalKnown {
+    Field<std::uint64_t> personal_revision{};
+    Field<std::string> registry_id{};
+    friend bool operator==(const ListPersonalKnown&, const ListPersonalKnown&) = default;
+};
+
 struct ListPersonalRequest {
+    Field<ListPersonalKnown> known{};
     friend bool operator==(const ListPersonalRequest&, const ListPersonalRequest&) = default;
 };
 
@@ -6245,6 +6254,13 @@ struct ShutdownDaemonResult {
     friend bool operator==(const ShutdownDaemonResult&, const ShutdownDaemonResult&) = default;
 };
 
+struct SidebarDocChangedEvent {
+    std::vector<JsonValue> changes{};
+    std::string previous_revision{};
+    std::string revision{};
+    friend bool operator==(const SidebarDocChangedEvent&, const SidebarDocChangedEvent&) = default;
+};
+
 struct SidebarPluginRequest {
     std::uint16_t cols{};
     std::optional<bool> relaunch{};
@@ -7826,6 +7842,12 @@ template <>
 struct Codec<ListAgentsResult> {
     static Result<Json> encode(const ListAgentsResult& value);
     static Result<ListAgentsResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListPersonalKnown> {
+    static Result<Json> encode(const ListPersonalKnown& value);
+    static Result<ListPersonalKnown> decode(const Json& value);
 };
 
 template <>
@@ -11522,6 +11544,12 @@ template <>
 struct Codec<SettingsChangedEvent> {
     static Result<Json> encode(const SettingsChangedEvent& value);
     static Result<SettingsChangedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<SidebarDocChangedEvent> {
+    static Result<Json> encode(const SidebarDocChangedEvent& value);
+    static Result<SidebarDocChangedEvent> decode(const Json& value);
 };
 
 template <>

@@ -9,7 +9,7 @@ public final class Protocol {
     public static final String SDK_VERSION = "1.0.0";
     public static final int VERSION = 12;
     public static final int SCHEMA_VERSION = 2;
-    public static final String IR_SHA256 = "75d8d8b6f24dc991029d8e9992e3915e9f0dea1bead59d6cdae3454eba6bf7a1";
+    public static final String IR_SHA256 = "73a3082220cae35faedfa6863fdcc7283c6511dabca24c72820ea215f94df2db";
     private Protocol() {}
 
     public static ProtocolEvent decodeEvent(Object value) {
@@ -91,6 +91,7 @@ public final class Protocol {
             case "scroll-changed" -> ScrollChangedEvent.fromWire(value);
             case "selection-changed" -> SelectionChangedEvent.fromWire(value);
             case "settings-changed" -> SettingsChangedEvent.fromWire(value);
+            case "sidebar-doc-changed" -> SidebarDocChangedEvent.fromWire(value);
             case "size-state" -> SizeStateEvent.fromWire(value);
             case "stash-changed" -> StashChangedEvent.fromWire(value);
             case "status" -> StatusEvent.fromWire(value);
