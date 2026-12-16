@@ -11,7 +11,7 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from public_release_prepare import REPO, get, require  # noqa: E402
+from public_release_prepare import REPO, require  # noqa: E402
 
 FEEDS = ("appcast-arm64.xml", "appcast-x86_64.xml", "appcast.xml")
 TITLE = re.compile(r"Prepare public (v[0-9]+(?:\.[0-9]+){2,3}) draft ([1-9][0-9]*) (all|universal)")
@@ -26,9 +26,62 @@ def listing(page, key):
     return page[key]
 
 
+def _gh_api(args, env=None):
+    env = os.environ if env is None else env
+    app_token = env.get("GH_APP_TOKEN", "")
+    fallback_token = env.get("GH_TOKEN", "")
+    if app_token and app_token != fallback_token:
+        app_env = dict(env, GH_TOKEN=app_token)
+        try:
+            return subprocess.check_output(["gh", "api", *args], env=app_env, timeout=30)
+        except subprocess.CalledProcessError:
+            if not fallback_token:
+                raise
+    return subprocess.check_output(["gh", "api", *args], env=env, timeout=30)
+
+
+def get(path):
+    return json.loads(_gh_api(["--method", "GET", f"repos/{REPO}/{path}"]))
+
+
+_DEFAULT_GET = get
+
+
 def receipt_zip(ident):
-    return subprocess.check_output(["gh", "api", "--method", "GET", f"repos/{REPO}/actions/artifacts/{ident}/zip"],
-                                   timeout=30)
+    return _gh_api(["--method", "GET", f"repos/{REPO}/actions/artifacts/{ident}/zip"])
+
+
+def ls_remote_tag(tag):
+    out = subprocess.check_output(
+        ["git", "ls-remote", f"https://github.com/{REPO}.git", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"],
+        text=True,
+        timeout=30,
+    )
+    refs = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and re.fullmatch("[0-9a-f]{40}", parts[0]):
+            refs[parts[1]] = parts[0]
+    return refs
+
+
+def verify_tag_ref(ref, tag, event_after, sha, read, ls_remote=None):
+    if ls_remote is not None or read is _DEFAULT_GET:
+        remote_refs = (ls_remote or ls_remote_tag)(tag)
+        require(isinstance(remote_refs, dict), "cannot read release tags")
+        direct = remote_refs.get(ref)
+        peeled = remote_refs.get(f"{ref}^{{}}")
+        target = peeled or direct
+        require(direct == event_after and target == sha, "tag moved")
+        return
+    current = read("git/ref/tags/" + tag)
+    require(
+        current["ref"] == ref
+        and current["object"]["type"] in ("tag", "commit")
+        and current["object"]["sha"] == event_after
+        and read("commits/" + ref)["sha"] == sha,
+        "tag moved",
+    )
 
 
 def previous_pins(read):
@@ -93,7 +146,7 @@ def candidate(run, read, download):
     return dict(**pins, receipts=receipts, previous=previous_pins(read))
 
 
-def select(env, event, read=get, download=receipt_zip):
+def select(env, event, read=get, download=receipt_zip, ls_remote=None):
     ref, sha = env["GITHUB_REF"], env["GITHUB_SHA"]
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "push"
             and ref == event["ref"] and ref.startswith("refs/tags/v")
@@ -106,10 +159,7 @@ def select(env, event, read=get, download=receipt_zip):
     if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", tag):
         return None  # Other v* tags cannot be prepared.
     require(env["GITHUB_REF_PROTECTED"] == "true", "unprotected version tag")
-    current = read("git/ref/tags/" + tag)
-    require(current["ref"] == ref and current["object"]["type"] in ("tag", "commit")
-            and current["object"]["sha"] == event["after"]
-            and read("commits/" + ref)["sha"] == sha, "tag moved")
+    verify_tag_ref(ref, tag, event["after"], sha, read, ls_remote=ls_remote)
     page = read(f"actions/workflows/227907677/runs?event=workflow_dispatch&head_sha={sha}&per_page=100")
     staged = [r for r in listing(page, "workflow_runs")
               if r["display_title"].startswith(f"Prepare public {tag} draft ")]
@@ -214,7 +264,7 @@ def _validate_prepared_variant(arch, rid, attempt, sha, tag, draft, jobs, artifa
     }
 
 
-def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_VARIANTS):
+def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_VARIANTS, ls_remote=None):
     """Evaluate a tag push for full or partial reuse of a verified version-bound prepared candidate.
 
     Returns a plan dict with:
@@ -249,14 +299,7 @@ def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_V
     if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", tag):
         return {"route": "build", "prepared_variants": [], "missing_variants": list(required_variants)}
     require(env["GITHUB_REF_PROTECTED"] == "true", "unprotected version tag")
-    current = read("git/ref/tags/" + tag)
-    require(
-        current["ref"] == ref
-        and current["object"]["type"] in ("tag", "commit")
-        and current["object"]["sha"] == event["after"]
-        and read("commits/" + ref)["sha"] == sha,
-        "tag moved",
-    )
+    verify_tag_ref(ref, tag, event["after"], sha, read, ls_remote=ls_remote)
     page = read(f"actions/workflows/227907677/runs?event=workflow_dispatch&head_sha={sha}&per_page=100")
     all_runs = listing(page, "workflow_runs")
     staged = [r for r in all_runs if r["display_title"].startswith(f"Prepare public {tag} draft ")]
