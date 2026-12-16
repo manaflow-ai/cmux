@@ -46,6 +46,8 @@ final class WorkspacesVolatilityRig: NSObject {
     private let caseName: String
     private let usesFinger: Bool
     private let exitsWhenDone: Bool
+    /// `CMUX_MOBILE_VOLATILITY_FOLDED=1`: every other group starts folded.
+    private let foldsAtStart = ProcessInfo.processInfo.environment["CMUX_MOBILE_VOLATILITY_FOLDED"] == "1"
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "frames")
 
     private static var running: WorkspacesVolatilityRig?
@@ -115,6 +117,16 @@ final class WorkspacesVolatilityRig: NSObject {
                 return
             }
         }
+        if foldsAtStart {
+            // Every other group folded from the start (`-folded` cases).
+            var seen: [String] = []
+            for row in store.workspaces.sorted(by: { ($0.sidebarIndex ?? .max) < ($1.sidebarIndex ?? .max) }) {
+                guard let group = row.group, !seen.contains(group.id) else { continue }
+                seen.append(group.id)
+                if seen.count % 2 == 1 { store.setGroupCollapsed(group.id, on: row.macID, true) }
+            }
+            events["foldedAtStart", default: 0] += (seen.count + 1) / 2
+        }
         shell.tab = .workspaces
         for _ in 0..<100 where list == nil {
             try? await Task.sleep(for: .milliseconds(100))
@@ -143,6 +155,12 @@ final class WorkspacesVolatilityRig: NSObject {
         await phase("settle", measured: false, seconds: 0.5)
         await moving("fling-up", .fling(velocity: -5000))
         await phase("parked-2", seconds: 3)
+        // A tap on the status bar from far down the list, while the Mac keeps changing.
+        jump(toFraction: 0.85)
+        await phase("settle-2", measured: false, seconds: 0.5)
+        await scrollToTop()
+        jump(toFraction: 0.5)
+        await phase("settle-3", measured: false, seconds: 0.5)
         await fold()
         if usesFinger {
             setStatus("finger-ready")
@@ -183,6 +201,37 @@ final class WorkspacesVolatilityRig: NSObject {
         await withCheckedContinuation { motionDone = $0 }
         ListApplyProbe.shared.codeDrivenScroll = false
         end()
+    }
+
+    /// A tap on the status bar, as UIKit handles it: the list's delegate is asked, then the list
+    /// scrolls to its top with the system's animation. Measured until it rests there (3 s at most).
+    private func scrollToTop() async {
+        guard let list else { return }
+        begin("to-top", measured: true)
+        ListApplyProbe.shared.codeDrivenScroll = true
+        if list.delegate?.scrollViewShouldScrollToTop?(list) ?? true {
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: true)
+        }
+        toTopSince = CACurrentMediaTime()
+        await withCheckedContinuation { toTopDone = $0 }
+        ListApplyProbe.shared.codeDrivenScroll = false
+        end()
+    }
+
+    private var toTopSince: CFTimeInterval?
+    private var toTopDone: CheckedContinuation<Void, Never>?
+    private var toTopRestFrames = 0
+
+    /// While the list scrolls to its top: done after 3 frames resting there, or 3 s.
+    private func watchToTop(_ list: UICollectionView, now: CFTimeInterval) {
+        guard let since = toTopSince else { return }
+        let atTop = abs(list.contentOffset.y + list.adjustedContentInset.top) < 0.5
+        toTopRestFrames = atTop ? toTopRestFrames + 1 : 0
+        guard toTopRestFrames >= 3 || now - since > 3 else { return }
+        toTopSince = nil
+        toTopRestFrames = 0
+        toTopDone?.resume()
+        toTopDone = nil
     }
 
     /// Folds the group just above the row being read and the one just below it, then opens both:
@@ -355,6 +404,11 @@ final class WorkspacesVolatilityRig: NSObject {
         var valueRedraws = 0
         var valueAnimated = 0
         var cellAnimationFrames = 0
+        /// `ListMotionAudit`: rows that moved, grew, appeared or went on screen with no animation.
+        var motion: [String: Int] = [:]
+        var motionMax: [String: Double] = [:]
+        var motionFrames = 0
+        var motionExamples: [String] = []
         var applies = 0
         var applyMs: [Double] = []
         var writes = 0
@@ -425,7 +479,12 @@ final class WorkspacesVolatilityRig: NSObject {
         probe.onStructure = { [weak self] list, animated, _ in
             guard list == "workspaces", let self else { return }
             let moving = self.isMoving
-            if animated { self.lastAnimatedStructure = CACurrentMediaTime() }
+            if animated {
+                self.lastAnimatedStructure = CACurrentMediaTime()
+                // Not the live structure's own applies: those draw a leaving row out with a copy
+                // (`onLeaving`); UIKit's animated applies fade theirs out itself.
+                if !WorkspacesLiveStructure.isOn { self.lastSystemAnimation = CACurrentMediaTime() }
+            }
             self.record { ledger in
                 ledger.structure += 1
                 if animated {
@@ -442,6 +501,10 @@ final class WorkspacesVolatilityRig: NSObject {
             guard list == "workspaces" else { return }
             self?.record { $0.held += 1 }
         }
+        probe.onLeaving = { [weak self] list, id in
+            guard list == "workspaces" else { return }
+            self?.leavingSinceFrame.insert(id)
+        }
         probe.onValues = { [weak self] list, ids, animated in
             guard list == "workspaces" else { return }
             self?.record { ledger in
@@ -452,6 +515,10 @@ final class WorkspacesVolatilityRig: NSObject {
     }
 
     private var lastAnimatedStructure: CFTimeInterval = -.infinity
+    private var lastSystemAnimation: CFTimeInterval = -.infinity
+    /// Rows drawn out by a copy since the last frame (`ListApplyProbe.onLeaving`).
+    private var leavingSinceFrame: Set<String> = []
+    private var audit = ListMotionAudit()
     /// Rows on screen given a new look and not yet seen drawn with it: the earliest write each.
     private var pending: [String: CFTimeInterval] = [:]
     private var visible: Set<String> = []
@@ -499,7 +566,7 @@ final class WorkspacesVolatilityRig: NSObject {
 
     /// The rig moved the list in the last frame, or a finger moves it.
     private var isMoving: Bool {
-        if lastStep != nil || motion != nil { return true }
+        if lastStep != nil || motion != nil || toTopSince != nil { return true }
         guard let list else { return false }
         return list.isTracking || list.isDragging || list.isDecelerating
     }
@@ -519,11 +586,13 @@ final class WorkspacesVolatilityRig: NSObject {
     }
 
     private var lastTimestamp: CFTimeInterval?
+    private var lastInterval: CFTimeInterval?
 
     @objc private func frame(_ link: CADisplayLink) {
         guard let list else { return }
         let rigStart = CACurrentMediaTime()
         defer { record { $0.rigMs += (CACurrentMediaTime() - rigStart) * 1000 } }
+        lastInterval = lastTimestamp.map { link.timestamp - $0 }
         if let last = lastTimestamp {
             let interval = link.timestamp - last
             let expected = link.targetTimestamp - link.timestamp
@@ -538,12 +607,14 @@ final class WorkspacesVolatilityRig: NSObject {
         measureOrder(list)
         measureDrift(list)
         measureCellAnimations(list, now: link.timestamp)
+        measureMotion(list, interval: lastInterval, expected: link.targetTimestamp - link.timestamp)
         if link.timestamp - lastMemorySample > 1 {
             lastMemorySample = link.timestamp
             let memory = Usage.footprintMB()
             record { $0.memoryMax = max($0.memoryMax, memory) }
         }
         step(link)
+        watchToTop(list, now: link.timestamp)
     }
 
     /// Stale and placeholder frames, and receive → display. A cell is stale when it shows a look the
@@ -658,6 +729,57 @@ final class WorkspacesVolatilityRig: NSObject {
         }
     }
 
+    // MARK: Snaps, pops and vanishes
+
+    /// Every row cell on screen as the render draws it this frame (`ListMotionAudit`): its top in
+    /// the list's drawn bounds, its height and opacity, and which animations its layer runs.
+    private func measureMotion(_ list: UICollectionView, interval: CFTimeInterval?, expected: CFTimeInterval) {
+        guard let source = list.dataSource as? UICollectionViewDiffableDataSource<String, String> else { return }
+        let listLayer = list.layer.presentation() ?? list.layer
+        var rows: [ListMotionAudit.Row] = []
+        for path in list.indexPathsForVisibleItems {
+            guard let id = source.itemIdentifier(for: path), let cell = list.cellForItem(at: path), !cell.isHidden else { continue }
+            let layer = cell.layer.presentation() ?? cell.layer
+            let keys = cell.layer.animationKeys() ?? []
+            let paths = keys.compactMap { (cell.layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath }
+                + keys.compactMap { cell.layer.animation(forKey: $0) is CAAnimationGroup ? "position" : nil }
+            rows.append(ListMotionAudit.Row(
+                id: id, top: layer.frame.minY - listLayer.bounds.minY, height: layer.bounds.height, opacity: layer.opacity,
+                movesAnimated: paths.contains { $0.hasPrefix("position") || $0.hasPrefix("transform") || $0 == "frame" },
+                resizesAnimated: paths.contains { $0.hasPrefix("bounds") },
+                fadesAnimated: paths.contains("opacity")))
+        }
+        let now = CACurrentMediaTime()
+        // Not judged: a frame after a hitch (counted as one), a jump the rig made, the bars moving.
+        let hitch = interval.map { $0 > expected * 1.5 + 0.001 } ?? true
+        let judged = !hitch && !motionUnjudged && lastMotionInset == list.adjustedContentInset
+        motionUnjudged = false
+        lastMotionInset = list.adjustedContentInset
+        let frame = ListMotionAudit.Frame(
+            rows: rows, visibleTop: list.adjustedContentInset.top,
+            visibleBottom: list.bounds.height - list.adjustedContentInset.bottom, leaving: leavingSinceFrame,
+            systemAnimation: now - lastSystemAnimation < 0.4, judged: judged)
+        leavingSinceFrame = []
+        let findings = audit.add(frame)
+        guard !findings.isEmpty else { return }
+        let phase = current?.name ?? "-"
+        record { ledger in
+            ledger.motionFrames += 1
+            for finding in findings {
+                let kind = finding.kind.rawValue
+                ledger.motion[kind, default: 0] += 1
+                ledger.motionMax[kind] = max(ledger.motionMax[kind] ?? 0, Double(abs(finding.points)))
+                if ledger.motionExamples.count < 12 {
+                    ledger.motionExamples.append("\(phase) \(kind) \(finding.id) \(round1(Double(finding.points)))pt")
+                }
+            }
+        }
+    }
+
+    /// The next frame is not judged (the rig moved the list at once).
+    private var motionUnjudged = false
+    private var lastMotionInset: UIEdgeInsets?
+
     // MARK: Viewport drift
 
     /// The rows around the one being read last frame (up to 3 above it, it, and up to 3 after it):
@@ -697,7 +819,7 @@ final class WorkspacesVolatilityRig: NSObject {
             expected = -step
             scrolling = true
             quiet = 0
-        } else if insetChanged || list.isDecelerating || jumped {
+        } else if insetChanged || list.isDecelerating || jumped || toTopSince != nil {
             quiet = 0
         } else if state == .changed, lastPanState == .changed {
             expected = translation - lastTranslation
@@ -790,6 +912,7 @@ final class WorkspacesVolatilityRig: NSObject {
         let (top, bottom) = bounds(list)
         list.contentOffset.y = top + (bottom - top) * fraction
         jumped = true
+        motionUnjudged = true
     }
 
     private func bounds(_ list: UIScrollView) -> (CGFloat, CGFloat) {
@@ -880,6 +1003,7 @@ final class WorkspacesVolatilityRig: NSObject {
         probe.onStructure = nil
         probe.onHeld = nil
         probe.onValues = nil
+        probe.onLeaving = nil
         let result = json(error: error)
         let data = (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data()
         let text = String(data: data, encoding: .utf8) ?? "{}"
@@ -949,6 +1073,10 @@ final class WorkspacesVolatilityRig: NSObject {
             total.valueRedraws += l.valueRedraws
             total.valueAnimated += l.valueAnimated
             total.cellAnimationFrames += l.cellAnimationFrames
+            total.motion.merge(l.motion, uniquingKeysWith: +)
+            total.motionMax.merge(l.motionMax, uniquingKeysWith: max)
+            total.motionFrames += l.motionFrames
+            total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
             total.applies += l.applies
             total.applyMs += l.applyMs
             total.writes += l.writes
@@ -968,8 +1096,9 @@ final class WorkspacesVolatilityRig: NSObject {
         let t = Self.merged(measured)
         let frameMs = t.expected * 1000
         let latency = Self.percentiles(t.latencies)
-        let moving = measured.filter { ["scroll-down", "fling-down", "fling-up", "finger-fling"].contains($0.name) }
+        let moving = measured.filter { ["scroll-down", "fling-down", "fling-up", "to-top", "finger-fling"].contains($0.name) }
         let flingHitch = Self.stats(moving.flatMap(\.intervals), expected: t.expected)?.hitchMsPerSecond ?? 0
+        let all = Self.stats(t.intervals, expected: t.expected)
         let growth = t.memoryStart > 0 ? t.memoryMax / t.memoryStart - 1 : 0
         let apply = Self.percentiles(t.applyMs)
         func row(_ metric: String, _ target: String, _ value: Any, _ pass: Bool?) -> [String: Any] {
@@ -995,7 +1124,15 @@ final class WorkspacesVolatilityRig: NSObject {
             row("structure changes shown without animation", "0 (Reduce Motion apart)", t.structureUnanimated, t.structureUnanimated == 0),
             row("structure changes under Reduce Motion (unanimated by design)", "report", t.structureReduceMotion, nil),
             row("value changes animated", "0", valueAnimated, valueAnimated == 0),
-            row("hitches scrolling and flinging ms/s", "<= 10", round1(flingHitch), moving.isEmpty ? nil : flingHitch <= 10),
+            row("hitches scrolling and flinging ms/s", "0", round1(flingHitch), moving.isEmpty ? nil : flingHitch == 0),
+            row("hitches, every measured phase (frames over 1.5 frames)", "0", all?.hitches ?? 0, all.map { $0.hitches == 0 }),
+            row("dropped frames, every measured phase", "0", all?.droppedFrames ?? 0, all.map { $0.droppedFrames == 0 }),
+            row("worst frame ms", "<= 1.5 frames (\(round1(frameMs * 1.5)) ms)", round1(all?.maxMs ?? 0),
+                all.map { $0.maxMs <= frameMs * 1.5 + 0.5 }),
+            row("rows snapped on screen (moved with no animation)", "0", t.motion["snap", default: 0], t.motion["snap", default: 0] == 0),
+            row("rows resized with no animation", "0", t.motion["resize", default: 0], t.motion["resize", default: 0] == 0),
+            row("rows popped in with no fade", "0", t.motion["pop", default: 0], t.motion["pop", default: 0] == 0),
+            row("rows vanished with no fade", "0", t.motion["vanish", default: 0], t.motion["vanish", default: 0] == 0),
             row("main ms per apply p99", "< one frame (\(round1(frameMs)) ms)", round2(apply.p99), apply.n > 0 ? apply.p99 < frameMs : nil),
             row("memory growth over the run %", "<= 15", round1(growth * 100), growth <= 0.15),
             row("memory footprint max MB", "report", round1(t.memoryMax), nil),
@@ -1023,6 +1160,10 @@ final class WorkspacesVolatilityRig: NSObject {
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "heldWhileMoving": l.held],
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
+            "motion": ["frames": l.motionFrames, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
+                       "pop": l.motion["pop", default: 0], "vanish": l.motion["vanish", default: 0],
+                       "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
+            "droppedFrames": stats?.droppedFrames ?? 0,
             "writes": l.writes, "rigMsPerS": round2(l.rigMs / wall), "applies": l.applies, "appliesPerS": round1(Double(l.applies) / wall),
             "applyMs": ["n": apply.n, "p50": round2(apply.p50), "p99": round2(apply.p99), "max": round2(apply.max)],
             "memoryMB": ["start": round1(l.memoryStart), "max": round1(l.memoryMax), "end": round1(l.memoryEnd)],

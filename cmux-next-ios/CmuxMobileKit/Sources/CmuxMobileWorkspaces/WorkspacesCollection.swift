@@ -1468,6 +1468,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
                 target.origin.y += min(max(frame.minY - copy.frame.minY, -limit), limit)
             }
             liveLeavingRows += 1
+            #if DEBUG
+            ListApplyProbe.shared.onLeaving?("workspaces", id)
+            #endif
             leavingCopies.append((copy, CACurrentMediaTime() + Self.structureDuration))
             // A backstop for the completion below (a copy left in the list would show a row as it
             // was): a run-loop timer in the common modes, not the main dispatch queue, as `watchForRest`.

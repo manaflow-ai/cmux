@@ -20,6 +20,13 @@ import XCTest
 class WorkspacesVolatilityUITests: XCTestCase {
     /// A list variant's launch environment and its case suffix (`WorkspacesVolatilityLiveStructureUITests`).
     class var variant: (suffix: String, environment: [String: String]) { ("", [:]) }
+    /// The look a variant runs in: dark, and a text size (`UIContentSizeCategory` raw value; nil: the default).
+    class var look: (dark: Bool, textSize: String?) { (false, nil) }
+
+    /// Strict: every target the result measures must pass (`CMUX_MOBILE_VOLATILITY_GATE=1` in the
+    /// runner's environment, `TEST_RUNNER_CMUX_MOBILE_VOLATILITY_GATE=1` from xcodebuild; the CI
+    /// job `cmux-next-ios-volatility.yml` sets it).
+    static var gates: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_VOLATILITY_GATE"] == "1" }
 
     override func setUp() {
         continueAfterFailure = true
@@ -36,13 +43,20 @@ class WorkspacesVolatilityUITests: XCTestCase {
     @MainActor func testStressMock500() {
         bench("stress-mock", rows: 500, extra: ["CMUX_MOBILE_STRESS_MOCK": "500", "CMUX_MOBILE_STRESS_MOCK_RATE": "8"])
     }
+    /// A short list (a screen and a half: the list's end and its top both on screen in flings).
+    @MainActor func testBurst40() { bench("burst", rows: 40) }
+    /// The heaviest list: 10,000 workspaces at 200 changes a second.
+    @MainActor func testBurst10000() { bench("burst", rows: 10000) }
 
     @MainActor
     private func bench(_ profile: String, rows: Int, extra: [String: String] = [:]) {
         let variant = Self.variant
         let name = "\(profile)-\(rows)\(variant.suffix)"
         XCUIDevice.shared.orientation = .portrait
+        let look = Self.look
+        XCUIDevice.shared.appearance = look.dark ? .dark : .light
         let app = XCUIApplication()
+        if let size = look.textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_VOLATILITY"] = profile
         app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "\(rows)"
@@ -68,7 +82,7 @@ class WorkspacesVolatilityUITests: XCTestCase {
         // second takes longer to settle between them); this test waits without touching the app.
         let ready = XCTDarwinNotificationExpectation(notificationName: "dev.cmux.mobile.volatility.finger-ready")
         RigSignal.post("volatility-start")
-        let slack: TimeInterval = rows > 1000 ? 420 : 150
+        let slack: TimeInterval = rows > 5000 ? 600 : rows > 1000 ? 420 : 150
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: slack), .completed, "\(name): the rig never reached its finger phase")
 
         // A finger held on the list (a short drag, then 4 s still) while the Mac keeps changing.
@@ -78,8 +92,14 @@ class WorkspacesVolatilityUITests: XCTestCase {
                    thenHoldForDuration: 4)
         // Real flings both ways, and a slow drag back.
         RigSignal.post("volatility-fling")
-        for _ in 0..<3 { list.swipeUp(velocity: .fast) }
-        for _ in 0..<3 { list.swipeDown(velocity: .fast) }
+        // XCTest's own count of the scroll hitches (the render server's frames, which the rig's
+        // display link on the main thread cannot see), in the result bundle beside the rig's.
+        let options = XCTMeasureOptions()
+        options.iterationCount = 1
+        measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
+            for _ in 0..<3 { list.swipeUp(velocity: .fast) }
+            for _ in 0..<3 { list.swipeDown(velocity: .fast) }
+        }
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow,
                     thenHoldForDuration: 0.3)
@@ -97,7 +117,34 @@ class WorkspacesVolatilityUITests: XCTestCase {
         let total = result?["total"] as? [String: Any]
         XCTAssertGreaterThan(total?["frames"] as? Int ?? 0, 300, "\(name): the bench measured too few frames")
         XCTAssertGreaterThan(total?["writes"] as? Int ?? 0, 0, "\(name): nothing was written to the list")
+        guard Self.gates else { return }
+        // Every measured target (pass true or false; null rows only report).
+        let targets = result?["targets"] as? [[String: Any]] ?? []
+        XCTAssertFalse(targets.isEmpty, "\(name): the result has no targets")
+        for target in targets where (target["pass"] as? Bool) == false {
+            XCTFail("\(name): \(target["metric"] ?? "?") = \(target["value"] ?? "?") (target \(target["target"] ?? "?"))")
+        }
+        let examples = (total?["motion"] as? [String: Any])?["examples"] as? [String] ?? []
+        if !examples.isEmpty { print("VOLATILITY \(name) motion examples: \(examples.joined(separator: "; "))") }
     }
+}
+
+/// The cases in dark mode (`-dark`).
+final class WorkspacesVolatilityDarkUITests: WorkspacesVolatilityUITests {
+    override class var variant: (suffix: String, environment: [String: String]) { ("-dark", [:]) }
+    override class var look: (dark: Bool, textSize: String?) { (true, nil) }
+}
+
+/// The cases at an accessibility text size (`-ax3`): names and status lines wrap, rows are measured per row.
+final class WorkspacesVolatilityLargeTextUITests: WorkspacesVolatilityUITests {
+    override class var variant: (suffix: String, environment: [String: String]) { ("-ax3", [:]) }
+    override class var look: (dark: Bool, textSize: String?) { (false, "UICTContentSizeCategoryAccessibilityXXXL") }
+}
+
+/// The cases with every other group folded from the start (`-folded`): headers with no rows under
+/// them among open groups, and rows moving into and out of folded groups.
+final class WorkspacesVolatilityFoldedUITests: WorkspacesVolatilityUITests {
+    override class var variant: (suffix: String, environment: [String: String]) { ("-folded", ["CMUX_MOBILE_VOLATILITY_FOLDED": "1"]) }
 }
 
 /// The same cases with the Workspaces list's live structure on (DEV `workspaces.liveStructure`, the

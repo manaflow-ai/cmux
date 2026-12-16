@@ -111,6 +111,9 @@ public final class ListApplyProbe {
     /// Set by the volatility bench: rows on screen redrawn in place with a new value, and whether
     /// the redraw ran inside a UIKit animation.
     public var onValues: (@MainActor (_ list: String, _ ids: [String], _ animated: Bool) -> Void)?
+    /// Set by the volatility bench: a row that left the screen is drawn out by a copy of it (a fade
+    /// or a slide), so its cell going is no vanish (`ListMotionAudit`).
+    public var onLeaving: (@MainActor (_ list: String, _ id: String) -> Void)?
 
     /// One row cell on screen and the value it was last filled with (nil: none yet, a placeholder).
     public struct ShownRow {
