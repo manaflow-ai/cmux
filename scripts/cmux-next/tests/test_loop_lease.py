@@ -535,12 +535,13 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         for k, v in self.saved.items():
             setattr(loop, k, v)
 
-    def lease(self, answers):
+    def lease(self, answers, **kw):
         answers = iter(answers)
         loop.remote_json = lambda host, op, timeout=60: (lambda a: a(self.lease_ids[-1]) if callable(a) else a)(
             next(answers))
-        args = argparse.Namespace(host="slow", slot="a", pr=None, branch=None, sha="abc123", holder="x", ttl=60,
-                                  release=False, idle_release=None, json=True)
+        args = argparse.Namespace(**{"host": "slow", "slot": "a", "pr": None, "branch": None, "sha": "abc123",
+                                     "holder": "x", "ttl": 60, "release": False, "idle_release": None, "json": True,
+                                     **kw})
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = loop.cmd_lease(args)
@@ -556,8 +557,39 @@ class LostSshLeaseReadsTheHostRecord(unittest.TestCase):
         self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
         self.assertIn("release --lease", out["release"])
 
+    @staticmethod
+    def row(busy=False, sha="abc123", ok=True, error=None, lease_sha=None):
+        return lambda lid: {"slots": [{"slot": "a", "busy": busy, "lease": {"id": lid, "sha": lease_sha},
+                                        "last": {"sha": sha, "ok": ok, "rung": "rebuild", "error": error}}]}
+
+    def test_f1_a_sha_mismatch_or_a_running_build_exits_1(self):
+        code, out = self.lease([self.row(sha="old999")])
+        self.assertEqual((code, out["ok"]), (1, False))
+        with mock.patch.object(loop, "LOST_LEASE_BUILD_WAIT_S", 0.0):
+            code, out = self.lease([self.row(busy=True)])
+        self.assertEqual((code, out["ok"]), (1, False))
+        self.assertIn("still running", out["error"])
+
+    def test_f2_under_a_branch_the_lease_is_judged_by_the_sha_the_host_resolved(self):
+        code, out = self.lease([self.row(sha="old999", lease_sha="new111")], sha=None, branch="b")
+        self.assertEqual((code, out["want_sha"]), (1, "new111"))
+        self.assertIn("not the lease's new111", out["error"])
+        code, out = self.lease([self.row(sha="new111", lease_sha="new111")], sha=None, branch="b")
+        self.assertEqual((code, out["ok"]), (0, True))
+
+    def test_f3_one_read_without_the_lease_is_not_never_taken(self):
+        code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}, self.row()])
+        self.assertEqual((code, out["ok"]), (0, True))
+        self.assertEqual(out["lease"]["id"], self.lease_ids[-1])
+
+    def test_f4_a_failed_build_keeps_the_sha_mismatch_in_its_error(self):
+        code, out = self.lease([self.row(sha="old999", ok=False, error="cargo failed")])
+        self.assertEqual(code, 1)
+        self.assertIn("not the lease's abc123", out["error"])
+        self.assertIn("cargo failed", out["error"])
+
     def test_a_host_that_answers_without_the_lease_is_not_taken(self):
-        code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}])
+        code, out = self.lease([{"slots": [{"slot": "a", "lease": None}]}] * loop.LOST_LEASE_ABSENT_READS)
         self.assertEqual(code, loop.EXIT_NONE_FREE)
         self.assertNotIn("maybe_lease", out)
 
