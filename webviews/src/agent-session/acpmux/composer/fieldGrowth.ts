@@ -152,9 +152,14 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
     // The spring sampled as height keyframes (linearly interpolated), so every engine runs it the
     // same, with no `linear()` easing (WebKit before Safari 17.2 has none).
     const { durationMs, progress } = springCurve(spring);
+    // Do not leave a subpixel tail between two painted frames. WebKit can sample the last spring
+    // segment just before its final keyframe, paint a still frame, then paint the remaining tail as
+    // a second move. Holding the target for the final fifth of the sampled curve keeps the last
+    // visible step part of the same motion while preserving the spring's settled endpoint.
+    const settled = progress.map((value, index) => (index >= progress.length - 5 ? 1 : value));
     return {
-      progress,
-      keyframes: progress.map((value) => frame(from + (to - from) * value)),
+      progress: settled,
+      keyframes: settled.map((value) => frame(from + (to - from) * value)),
       // A retarget keeps the motion's end, but never runs longer than the arm's own move.
       duration: remaining === undefined ? durationMs : Math.max(remaining, Math.min(MOTION_MS.quick, durationMs)),
       easing: "linear",
