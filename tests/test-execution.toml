@@ -2923,5 +2923,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_glaeda_label_ratchet.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_glaeda_label_ratchet.py"
+lane = "linux-guard"
