@@ -42,6 +42,7 @@ helper = jobs["build-ghostty-cli-helper"]
 context = {
     "github.repository_owner": "manaflow-ai",
     "github.repository": "manaflow-ai/cmux",
+    "github.repository_id": "1144115288",
     "github.event_name": "workflow_dispatch",
     "github.ref": "refs/heads/rc/v2.0.0-latest",
     "github.run_attempt": 1,
@@ -50,6 +51,7 @@ context = {
 }
 for changes, expected in [
     ({}, ["cmux-mac", "xcode-27.2"]),
+    ({"github.repository_id": "12345"}, context["vars.RUNNER_POOLS.macos_15"]),
     ({"github.run_attempt": 2}, context["vars.RUNNER_POOLS.macos_15"]),
     ({"vars.CI_PAID_MACOS_OVERFLOW": "1"}, "override"),
     ({"github.repository_owner": "fork", "github.repository": "fork/cmux"}, "macos-15"),
