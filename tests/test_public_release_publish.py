@@ -14,6 +14,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import public_release_publish as p  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+from test_compose_stable_appcast import sparkle_pick  # noqa: E402
 
 
 def pin(data):
@@ -146,8 +148,22 @@ class Handoff(unittest.TestCase):
         self.promote()
         self.assertFalse(self.writes)
 
-    def test_check_is_read_only_and_fallback_downloads_only_missing_lane(self):
+    def test_latest_requires_universal_for_sparkle_281(self):
         self.lanes(["arm64", "x86_64"])
+        with self.assertRaisesRegex(ValueError, "universal"):
+            self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+        for arches in (["universal"], ["arm64", "x86_64", "universal"]):
+            self.release.update(draft=True, prerelease=True)
+            self.latest.update(id=18, tag_name="v2.0.0")
+            self.lanes(arches)
+            self.promote()
+            legacy = self.publish.call_args.args[0]["appcast.xml"]
+            self.assertEqual(sparkle_pick(legacy, sparkle_29=False, native_intel=True), "cmux-macos.dmg")
+
+    def test_check_is_read_only_and_fallback_downloads_only_missing_lane(self):
+        self.lanes(["arm64", "x86_64", "universal"])
         del self.files[p.DMGS["x86_64"]]
         plan = self.promote(False)
         self.assertIn(p.DMGS["x86_64"], plan["missing"])
@@ -158,7 +174,7 @@ class Handoff(unittest.TestCase):
         self.assertNotIn("actions/artifacts/100/zip", self.downloads)
         self.assertEqual(self.downloads.count("actions/artifacts/101/zip"), 1)
         self.assertEqual(self.writes[0], "cmux-macos-x86_64.dmg")
-        self.assertEqual(len(p.feeds._downloads(self.publish.call_args.args[0], "v2.0.1", "118")), 2)
+        self.assertEqual(len(p.feeds._downloads(self.publish.call_args.args[0], "v2.0.1", "118")), 3)
 
     def test_no_mutations_on_conflict_or_tamper(self):
         for obj, key, value in (
@@ -174,7 +190,7 @@ class Handoff(unittest.TestCase):
         ):
             with self.subTest(key=key), patch.dict(obj, {key: value}), self.assertRaises(ValueError):
                 self.promote()
-        self.lanes(["arm64", "x86_64"], conflict=True)
+        self.lanes(["arm64", "x86_64", "universal"], conflict=True)
         with self.assertRaises(ValueError):
             self.promote()
         self.assertFalse(self.writes)
