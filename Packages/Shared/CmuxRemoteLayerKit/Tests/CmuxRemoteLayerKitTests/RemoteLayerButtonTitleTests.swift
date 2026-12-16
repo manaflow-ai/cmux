@@ -47,9 +47,13 @@ struct RemoteLayerButtonTitleTests {
 
     @Test("the rule: only a label that describes the shown image gives way")
     func shownTitle() {
+        // The image's own description, set here: a symbol made with none has one on some macOS versions and none on
+        // others (a fleet Mac gave nil, and the rule had nothing to compare).
         let image = Self.symbol("circle")
+        image.accessibilityDescription = "circle"
         let button = NSButton(title: "Add Circle", image: image, target: nil, action: nil)
-        #expect(RemoteLayerAXElement.shownTitle(of: button, labelled: image.accessibilityDescription ?? "circle") == "Add Circle")
+        #expect(RemoteLayerAXElement.shownTitle(of: button, labelled: "circle") == "Add Circle")
+        #expect(RemoteLayerAXElement.shownTitle(of: button, labelled: "Circle") == "Add Circle")
         #expect(RemoteLayerAXElement.shownTitle(of: button, labelled: "Draw a circle") == nil)
         button.imagePosition = .imageOnly
         #expect(RemoteLayerAXElement.shownTitle(of: button, labelled: "circle") == nil)
