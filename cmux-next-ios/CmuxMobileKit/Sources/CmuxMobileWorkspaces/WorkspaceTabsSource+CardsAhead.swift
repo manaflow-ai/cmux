@@ -52,6 +52,17 @@ extension WorkspaceTabsSource {
         }
     }
 
+    /// The chat's file among the card pictures kept on disk; nil: none is kept (no account).
+    func cardPictureID(_ tabID: String, macID: String) -> AgentCardPictureID? {
+        AgentCardKeptPictures.id(accountID: sessions.accountID?(), macID: macID, tabID: tabID)
+    }
+
+    /// A chat tab closed: its card's picture on disk goes with it.
+    func dropCardPicture(_ tabID: String, macID: String?) {
+        guard let kept = rasterizer.kept, let id = cardPictureID(tabID, macID: macID ?? "") else { return }
+        kept.closed(id)
+    }
+
     /// The grid starts to show, or the screen or the app went away: nothing more is drawn ahead.
     func stopCardsAhead() {
         cardsAheadTask?.cancel()
@@ -66,8 +77,9 @@ extension WorkspaceTabsSource {
         }
     }
 
-    /// One step: the nearest agent card whose picture is not the chat as it is now is drawn (its
-    /// chat's store is made here if no card made it, so its transcript is read), and its card takes
+    /// One step: the nearest agent card whose picture is not the chat as it is now is drawn (one
+    /// of the `AgentCardsAhead.nearest` has its chat's store made here if no card made it, so its
+    /// transcript is read; past those only a chat already read in this launch), and its card takes
     /// the chat's turns in the same update, so a built card shows the picture and never lays the
     /// transcript out. A chat with nothing read yet is skipped: its turns arriving mark its feed
     /// stale, which starts the pass again (`chatChanged`).
@@ -77,8 +89,9 @@ extension WorkspaceTabsSource {
         let active = tabs.firstIndex { $0.id == activeTabID } ?? 0
         var wait: Double?
         var notReady = false
-        for index in AgentCardsAhead.order(agent: tabs.map { $0.kind == .agent }, active: active) {
+        for (rank, index) in AgentCardsAhead.order(agent: tabs.map { $0.kind == .agent }, active: active).enumerated() {
             let tab = tabs[index]
+            guard AgentCardsAhead.reads(rank: rank) || sessions.existingStore(id: tab.id, macID: workspace.macID) != nil else { continue }
             let feed = cardFeed(tab, workspace)
             let turns = Array(feed.store.turns.suffix(2))
             guard !turns.isEmpty else { continue }
@@ -100,13 +113,18 @@ extension WorkspaceTabsSource {
             }
             // A chat that keeps changing waits for its interval. The same turns drawn again (their
             // diff landed, a thumbnail came back) do not: that settles by itself.
-            if feed.raster?.key.turns != turns,
+            if (feed.raster?.key ?? feed.onDisk)?.turns != turns,
                let remaining = AgentCardsAhead.redrawWait(age: cardsAheadDrawnAt[tab.id].map { now - $0 }) {
                 wait = min(wait ?? remaining, remaining)
                 continue
             }
             let started = CACurrentMediaTime()
-            guard rasterizer.drawNow(feed, key) else {
+            // The nearest chats' pictures stay in memory, as many as it holds; a chat farther
+            // away is drawn to disk only, so drawing it never pushes a nearer one out.
+            let keep = rank < rasterizer.limit && rasterizer.hasRoom(for: feed)
+            // Nowhere to put it: memory is full of nearer cards' pictures and nothing is kept on disk for this chat.
+            guard keep || (rasterizer.kept != nil && feed.pictureID != nil) else { continue }
+            guard rasterizer.drawNow(feed, key, keep: keep) else {
                 // Rows that stay live: the card follows its chat as a live card does. Otherwise a
                 // thumbnail the cache let go is decoding again.
                 if feed.liveOnly == key { feed.catchUp() } else { notReady = true }

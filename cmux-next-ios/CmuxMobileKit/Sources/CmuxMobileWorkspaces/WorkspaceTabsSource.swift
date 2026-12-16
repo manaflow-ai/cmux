@@ -180,8 +180,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 sessions: AgentSessionDirectory = .shared, creator: WorkspaceCreator? = nil,
                 native: NativeBrowserTabs = .shared, streamed: StreamedBrowserDirectory = .shared,
-                clock: any Clock<Duration> = ContinuousClock()) {
+                clock: any Clock<Duration> = ContinuousClock(), cardPictures: AgentCardPictureStore? = .standard) {
         self.store = store
+        rasterizer = AgentCardRasterizer(pictures: cardPictures)
         self.clock = clock
         self.native = native
         self.streamed = streamed
@@ -231,6 +232,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         hasAppeared = true
         usageOnScreen = true
         noteUsage()
+        rasterizer.kept?.quiet = { [weak self] in self.map { !$0.gridShown || $0.gridIdle } ?? false }
+        preloadCardPictures()
         scheduleCardsAhead()
         // Only a listed choice is remembered: a stand-in shown while the chosen tab is missing
         // (a partial list after a lag) would replace it for good.
@@ -850,6 +853,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         browsers[id] = nil
         streamed.drop(tab: id, macID: store.workspace(id: workspaceID)?.macID)
         native.drop(tab: id, macID: store.workspace(id: workspaceID)?.macID)
+        if tab.kind == .agent { dropCardPicture(id, macID: workspace.macID) }
         // Only the closed tab moves the choice: one that is only missing for now (a partial
         // list) comes back on screen when it is listed again.
         if selectedTabID == id || selectedTabID == nil {
@@ -1467,7 +1471,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// `overviewScrollingChanged`); otherwise they keep what they show and
     /// catch up once the grid shows or stops.
     @ObservationIgnored private var cardFeeds: [String: AgentCardFeed] = [:]
-    @ObservationIgnored let rasterizer = AgentCardRasterizer()
+    @ObservationIgnored let rasterizer: AgentCardRasterizer
     /// A grid card's width over the page's (TabsKit's two-column card, or a
     /// lone tab's larger card): the resolution an agent card's picture is drawn at.
     var cardScale: CGFloat {
@@ -1547,7 +1551,26 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let feed = AgentCardFeed(store: store)
         feed.onStale = { [weak self] in self?.chatChanged() }
         cardFeeds[tab.id] = feed
+        // Its picture on disk, read ahead of the card (`preloadCardPictures`), is its picture at once.
+        feed.pictureID = cardPictureID(tab.id, macID: workspace.macID)
+        rasterizer.made(feed)
         return feed
+    }
+
+    /// The pictures kept on disk for the chats nearest the open tab are read into memory ahead
+    /// of their cards, off the main thread and one at a time, as many as memory holds
+    /// (`AgentCardRasterizer.limit`): the first grid of a launch shows them from its first
+    /// frame. No chat is read for it. The open tab's own card is its page, zooming.
+    func preloadCardPictures() {
+        guard let kept = rasterizer.kept, let workspace = workspaceSnapshot else { return }
+        if kept.quiet() == false { return }
+        let tabs = workspace.tabs
+        let active = tabs.firstIndex { $0.id == activeTabID } ?? 0
+        let ids = AgentCardsAhead.order(agent: tabs.map { $0.kind == .agent }, active: active, limit: rasterizer.limit)
+            .filter { cardFeeds[tabs[$0].id] == nil }
+            .compactMap { cardPictureID(tabs[$0].id, macID: workspace.macID) }
+        kept.preload(ids, looks: nil, made: { [weak self] id in self?.cardFeeds[id.tabID] != nil },
+                     room: { [weak self] in self?.rasterizer.hasRoom ?? false })
     }
 
     private func setCardsFollow(shown: Bool? = nil, scrolling: Bool? = nil) {
@@ -1735,7 +1758,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             freezeStreams(false)
             followCards(false)
             flushHeldTabRefreshes()
-            // A page covers the grid: the cards around it are kept ready from here.
+            // A page covers the grid: the cards around it are kept ready from here, and the
+            // pictures drawn in the grid's last moments go to disk.
+            rasterizer.kept?.drain()
+            preloadCardPictures()
             scheduleCardsAhead()
         }
         prefetchPrograms(visible)
@@ -1764,6 +1790,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             rasterizer.ahead = { [weak self] template in self?.nextAgentCardAhead(template) }
         }
         rasterizer.setIdle(idle)
+        // Pictures drawn before the grid moved go to disk now that it rests.
+        if idle { rasterizer.kept?.drain() }
     }
 
     /// The nearest agent card (to the active tab, in grid order) within the
@@ -1784,7 +1812,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 topInset: lastInsets.top + 8,
                 bottomInset: WorkspaceTabPage.bottomInset(surface: surface(tab.id)),
                 scale: template.scale, layoutScale: template.layoutScale, textSize: template.textSize)
-            if !rasterizer.isDone(feed, key) { return (feed, key) }
+            if !rasterizer.isDone(feed, key), rasterizer.hasRoom(for: feed) { return (feed, key) }
         }
         return nil
     }
@@ -2316,6 +2344,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             browsers[id] = nil
             streamed.drop(tab: id)
             native.drop(tab: id, macID: workspace?.macID)
+            dropCardPicture(id, macID: workspace?.macID)
         }
         // `workspaceTab` reads the listed copy: list the removals before reading it.
         refreshTabs()

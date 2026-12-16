@@ -7,7 +7,10 @@ import Foundation
 /// the first grid of a launch landed with its other chats' cards empty: black for about 0.7 s,
 /// then filled one after another (2026-12-15). The cards the grid shows first are made ready
 /// before it opens instead, without loading the page the person is on:
-/// - only the `nearest` agent tabs around the active one (the grid opens scrolled to it);
+/// - every agent tab of the workspace, nearest the active one first (the grid opens scrolled to
+///   it), but a chat not read yet in this launch is read only when it is one of the `nearest`:
+///   past those no chat is read from its Mac for a preview, and its card shows the picture kept
+///   on disk (`AgentCardKeptPictures`) until its chat is read for another reason;
 /// - one card per step, the first `settle` after the page came to rest and `between` apart;
 /// - a step runs only when the main run loop is in its default mode, so never while a finger
 ///   tracks a scroll view or one decelerates, and never in a zoom (the pass ends when the grid
@@ -39,11 +42,15 @@ struct AgentCardsAhead: Equatable, Sendable {
 
     /// The agent tabs to make ready, nearest the active one first (the earlier of two equally
     /// near), without the active tab itself: its page is what zooms into its card.
-    static func order(agent: [Bool], active: Int, limit: Int = nearest) -> [Int] {
+    static func order(agent: [Bool], active: Int, limit: Int = .max) -> [Int] {
         agent.indices.filter { agent[$0] && $0 != active }
             .sorted { (abs($0 - active), $0) < (abs($1 - active), $1) }
             .prefix(max(0, limit)).map { $0 }
     }
+
+    /// Whether the chat `rank` places from the active tab (0: the nearest) is read for its card
+    /// when nothing else has read it in this launch.
+    static func reads(rank: Int) -> Bool { rank < nearest }
 
     /// A step's outcome.
     enum Step: Equatable, Sendable {

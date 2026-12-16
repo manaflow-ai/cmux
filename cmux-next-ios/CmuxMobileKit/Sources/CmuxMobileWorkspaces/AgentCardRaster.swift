@@ -36,6 +36,11 @@ struct AgentCardRasterKey: Equatable {
     var textSize: DynamicTypeSize = .large
     /// The chat's Text and Width (its text size step and column), which its page draws in.
     var display = ChatDisplaySettings()
+    /// Read from disk (`AgentCardKeptPictures`): drawn in an earlier launch, or pushed out of
+    /// memory since, from turns that are not known here. Never equal to a key a card asks for,
+    /// so the chat as it is now is drawn over it at the next rest; until then it stands in when
+    /// its layout is the one asked for (`mayShow`).
+    var kept = false
 
     /// Drawn the same way (scheme, size, insets, resolution, text), whatever the
     /// turns: an older picture of the same layout stands in until the new
@@ -126,8 +131,12 @@ final class AgentCardRasterizer: NSObject {
     /// are two): a memory warning keeps their pictures.
     private var shown: [ObjectIdentifier: Int] = [:]
 
-    init(limit: Int = 20, memoryPressure: MemoryPressure = .shared) {
+    /// The pictures on disk; nil: none are kept (tests of the pictures in memory).
+    let kept: AgentCardKeptPictures?
+
+    init(limit: Int = 20, pictures: AgentCardPictureStore? = nil, memoryPressure: MemoryPressure = .shared) {
         self.limit = limit
+        kept = pictures.map(AgentCardKeptPictures.init)
         super.init()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
     }
@@ -138,6 +147,7 @@ final class AgentCardRasterizer: NSObject {
     /// drawn does; the cards on screen keep theirs, so nothing the person sees changes.
     func relieveMemoryPressure() {
         held = nil
+        kept?.relieveMemoryPressure()
         for id in drawn where shown[id] == nil { owners.removeValue(forKey: id)?.raster = nil }
         drawn.removeAll { shown[$0] == nil }
     }
@@ -155,7 +165,21 @@ final class AgentCardRasterizer: NSObject {
     /// The card wants its picture for `key` (it shows the live preview until then).
     func want(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) {
         lastKey = key
+        feed.wanted = key
         if feed.raster?.key == key || feed.liveOnly == key { return }
+        // A kept picture of other looks than the card's now (the appearance, the text size or
+        // the page size changed since it was drawn) is never shown: it goes, on disk too.
+        if let old = feed.raster, old.key.kept, !key.sameLayout(old.key) { letGoKept(feed) }
+        // Memory holds its `limit` and every one of them is on a card on screen: this card
+        // stays live (`hasRoom(for:)`).
+        guard hasRoom(for: feed) else {
+            queue.removeAll { $0.feed === feed }
+            return
+        }
+        // Nothing in memory (its picture was pushed out, or let go on a memory warning): the one
+        // on disk stands in until the chat as it is now is drawn.
+        if feed.raster == nil, key.isDrawable { readKept(feed, looks: key.looks) }
+        if keeps(feed, key) { return }
         queue.removeAll { $0.feed === feed }
         guard key.isDrawable else {
             if held?.id == ObjectIdentifier(feed) { held = nil }
@@ -202,7 +226,9 @@ final class AgentCardRasterizer: NSObject {
         }
         guard let (feed, key) = next else { return stop() }
         let id = ObjectIdentifier(feed)
-        guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable else {
+        // Its kept picture is on its way from disk (a few milliseconds): it is looked at again next frame.
+        if feed.keptReading { return }
+        guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable, !keeps(feed, key), hasRoom(for: feed) else {
             dequeue(feed)
             if held?.id == id { held = nil }
             return
@@ -232,10 +258,94 @@ final class AgentCardRasterizer: NSObject {
             return
         }
         if let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) {
-            feed.raster = (key, image)
-            renders += 1
-            remember(feed)
+            show(feed, key, image)
         }
+    }
+
+    /// `image` was drawn for `key`: the card shows it, and it goes to disk. A kept picture a
+    /// card on screen showed until now gives way in a dissolve (`AgentCardFeed.dissolve`).
+    private func show(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, _ image: UIImage) {
+        if let old = feed.raster, old.key.kept, key.sameLayout(old.key), shown[ObjectIdentifier(feed)] != nil {
+            feed.dissolve(from: old.image)
+        }
+        feed.raster = (key, image)
+        renders += 1
+        remember(feed)
+        toDisk(feed, key, image)
+    }
+
+    /// The chat's picture read from disk takes the card until the chat as it is now is drawn
+    /// (`AgentCardKeptPictures`). A picture this launch wrote in the same looks is the one read:
+    /// it keeps the key it was drawn for, and is not drawn again.
+    func adopt(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, _ image: UIImage) {
+        guard feed.raster == nil, hasRoom(for: feed) else { return }
+        if let wanted = feed.wanted, !wanted.sameLayout(key) {
+            if let id = feed.pictureID { kept?.closed(id) }
+            return
+        }
+        if let written = feed.onDisk, written.sameLayout(key) {
+            feed.raster = (written, image)
+        } else {
+            feed.raster = (key, image)
+        }
+        remember(feed)
+    }
+
+    /// A card's feed was made: the picture read ahead for it (`AgentCardKeptPictures.preload`)
+    /// is its picture from its first build.
+    func made(_ feed: AgentCardFeed) {
+        guard let id = feed.pictureID, let kept else { return }
+        if let ready = kept.take(id) {
+            adopt(feed, ready.key, ready.image)
+        } else if hasRoom(for: feed) {
+            // Read now, before the card's first build: the card never lays its transcript out
+            // only to replace it with the picture a few milliseconds later.
+            readKept(feed, looks: nil)
+        }
+    }
+
+    private func readKept(_ feed: AgentCardFeed, looks: String?) {
+        kept?.read(feed, looks: looks) { [weak self, weak feed] key, image in
+            guard let self, let feed else { return }
+            self.adopt(feed, key, image)
+        }
+    }
+
+    private func letGoKept(_ feed: AgentCardFeed) {
+        let id = ObjectIdentifier(feed)
+        feed.raster = nil
+        drawn.removeAll { $0 == id }
+        owners[id] = nil
+        if let picture = feed.pictureID { kept?.closed(picture) }
+    }
+
+    /// Whether memory has room for a picture read ahead of its card (the same `limit`).
+    var hasRoom: Bool { drawn.count + (kept?.preloaded.count ?? 0) < limit }
+
+    /// Whether `feed` may take a picture into memory: it has one, memory holds fewer than
+    /// `limit`, or one of them is of a card not on screen (that one goes, `remember`). With
+    /// `limit` pictures all on cards on screen, one more card stays live: taking the oldest
+    /// from a card on screen made that card ask again, which took the next one's, and so on
+    /// for as long as the grid rested (26 chats in one workspace, 2026-12-15: a page of
+    /// transcript drawn every frame).
+    func hasRoom(for feed: AgentCardFeed) -> Bool {
+        feed.raster != nil || drawn.count < limit || drawn.contains { shown[$0] == nil }
+    }
+
+    /// A kept picture stands in while its chat is read again: the chat's empty page is not
+    /// drawn over it while the card's copy of the turns lags its chat (it catches up when the
+    /// grid rests), while the chat loads its history, or when it was made a moment ago.
+    func keeps(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
+        guard feed.raster?.key.kept == true, key.turns.isEmpty else { return false }
+        return !feed.store.turns.isEmpty || feed.store.isLoadingHistory
+            || CACurrentMediaTime() - feed.madeAt < AgentCardKeptPictures.grace
+    }
+
+    /// The picture goes to disk, unless it is the empty page of a chat that has turns (the
+    /// card's copy lags its chat): the next launch would show that chat as empty.
+    private func toDisk(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, _ image: UIImage) {
+        if key.turns.isEmpty, !feed.store.turns.isEmpty { return }
+        kept?.drew(feed, key, image)
     }
 
     /// Draws `feed`'s picture for `key` now, outside the grid's own frames: a page shows and
@@ -243,8 +353,12 @@ final class AgentCardRasterizer: NSObject {
     /// (`WorkspaceTabsSource.drawOneCardAhead`). False when nothing was drawn: the picture is
     /// there, the key cannot be drawn yet (a thumbnail decoding, asked for again here), or its
     /// rows stay live.
-    func drawNow(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
+    ///
+    /// `keep` false: the picture goes to disk only, for a chat farther from the open tab than
+    /// memory holds pictures (`limit`); a card built for it later reads it back.
+    func drawNow(_ feed: AgentCardFeed, _ key: AgentCardRasterKey, keep: Bool = true) -> Bool {
         guard feed.raster?.key != key, feed.liveOnly != key, key.isDrawable else { return false }
+        guard keep || feed.raster != nil || kept != nil else { return false }
         let hold = AgentChatPreview.PictureHold()
         guard AgentChatPreview.picturesResident(key.turns, holding: hold) else { return false }
         guard AgentChatPreview.drawsAsStill(store: feed.store, turns: key.turns) else {
@@ -254,9 +368,12 @@ final class AgentCardRasterizer: NSObject {
         guard let image = AgentChatPreview.drawing(hold, { Self.render(feed, key) }) else { return false }
         // A built card's request for the same picture is answered.
         queue.removeAll { $0.feed === feed && $0.key == key }
-        feed.raster = (key, image)
-        renders += 1
-        remember(feed)
+        if keep || feed.raster != nil {
+            show(feed, key, image)
+        } else {
+            renders += 1
+            toDisk(feed, key, image)
+        }
         return true
     }
 
@@ -266,7 +383,9 @@ final class AgentCardRasterizer: NSObject {
 
     /// Whether `feed` has a picture for `key` (or never can: an image still loading, or math).
     func isDone(_ feed: AgentCardFeed, _ key: AgentCardRasterKey) -> Bool {
-        feed.raster?.key == key || feed.liveOnly == key || !key.isDrawable
+        feed.raster?.key == key || feed.liveOnly == key || !key.isDrawable || keeps(feed, key)
+            // Pushed out of memory, and on disk as the chat is now: its card reads it back.
+            || (feed.raster == nil && feed.onDisk == key)
     }
 
     private func remember(_ feed: AgentCardFeed) {
@@ -274,8 +393,13 @@ final class AgentCardRasterizer: NSObject {
         drawn.removeAll { $0 == id }
         drawn.append(id)
         owners[id] = feed
-        while drawn.count > limit {
-            let old = drawn.removeFirst()
+        // Pictures read ahead of their cards count too: the farthest of them goes first.
+        while drawn.count + (kept?.preloaded.count ?? 0) > limit {
+            if kept?.dropOnePreloaded() == true { continue }
+            guard drawn.count > limit else { break }
+            // The oldest picture no card on screen shows goes first (`hasRoom(for:)`).
+            let index = drawn.firstIndex { shown[$0] == nil && $0 != id } ?? drawn.firstIndex { $0 != id } ?? 0
+            let old = drawn.remove(at: index)
             owners.removeValue(forKey: old)?.raster = nil
         }
     }
@@ -430,20 +554,29 @@ struct AgentTabCard: View {
                                    layoutScale: displayScale, textSize: textSize)
     }
 
+    /// A picture of the page, laid out as the page is: its width, from the card's top.
+    private func still(_ picture: UIImage, height: CGFloat) -> some View {
+        Image(uiImage: picture)
+            .resizable()
+            .frame(width: chatSize.width, height: height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
     private func onScreen(_ key: AgentCardRasterKey) -> some View {
         let picture = feed.raster.flatMap { key.mayShow($0.key) ? $0.image : nil }
-        let filled = AgentCardArrival.filled(turnsEmpty: feed.turns.isEmpty, hasPicture: picture != nil)
+        // Its kept picture is on its way from disk: the card is its ground until it lands (or
+        // none is kept), and what lands dissolves in as a chat's rows do.
+        let reading = picture == nil && feed.keptReading
+        let filled = !reading && AgentCardArrival.filled(turnsEmpty: feed.turns.isEmpty, hasPicture: picture != nil)
         // One container (a `Group` hands its modifiers to whichever branch is in, so the cover
         // would start again, clear, when the picture replaces the rows).
         return ZStack {
             // The picture, also while a newer one waits for the grid to rest:
             // building a card never lays out a page of transcript then.
             if let picture {
-                Image(uiImage: picture)
-                    .resizable()
-                    .frame(width: chatSize.width, height: key.visibleHeight)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .background(Color.cmuxMobileBackground)
+                still(picture, height: key.visibleHeight).background(Color.cmuxMobileBackground)
+            } else if reading {
+                Color.cmuxMobileBackground
             } else {
                 AgentChatPreview(store: feed.store, turns: feed.turns, topInset: topInset, bottomInset: bottomInset)
             }
@@ -458,6 +591,21 @@ struct AgentTabCard: View {
             KeyframeTrack {
                 MoveKeyframe(1.0)
                 LinearKeyframe(0.0, duration: AgentCardArrival.fade, timingCurve: .easeOut)
+            }
+        }
+        // A kept picture gives way to the chat as it is now: the old picture lies over the new
+        // one and clears, a dissolve in place of the same size (nothing moves, so it is the same
+        // with Reduce Motion on). Two pictures of the same turns are the same pixels: nothing shows.
+        .keyframeAnimator(initialValue: 0.0, trigger: feed.replacements) { content, old in
+            content.overlay {
+                if let outgoing = feed.outgoing, picture != nil {
+                    still(outgoing, height: key.visibleHeight).opacity(old).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+        } keyframes: { _ in
+            KeyframeTrack {
+                MoveKeyframe(1.0)
+                LinearKeyframe(0.0, duration: AgentCardKeptPictures.fade, timingCurve: .easeInOut)
             }
         }
         .overlay(alignment: .top) {
