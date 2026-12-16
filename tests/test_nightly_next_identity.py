@@ -189,11 +189,22 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     # fast build stay arm64 only; RC builds universal + arm64 + x86_64 and publishes all three feeds. decide.cjs
     # holds this since the decide step moved out of nightly.yml (the inline `const variants = ...` line is gone).
     decide_js = re.sub(r"\s+", " ", (ROOT / "scripts/ci/nightly-steps/decide.cjs").read_text())
-    assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
-            ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in decide_js
-    assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
-            ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
-            ": ['appcast-arm64.xml'];") in decide_js
+    if "rcVariantMap" in decide_js:
+        # cmux-infra#8653 (ci-infra/stable's decide.cjs): RC_VARIANTS picks all, split or one variant, and RC
+        # publishes exactly the feeds of the variants it built.
+        assert ("const rcVariantMap = { all: ['arm64', 'x86_64', 'universal'], split: ['arm64', 'x86_64'], "
+                "arm64: ['arm64'], x86_64: ['x86_64'], universal: ['universal'], };") in decide_js
+        assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+                ": track === 'rc' ? rcVariantMap[rcMode] : ['arm64'];") in decide_js
+        assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+                ": track === 'rc' && !fastBuild ? variants.map((v) => (v === 'universal' ? 'appcast.xml' "
+                ": `appcast-${v}.xml`)) : ['appcast-arm64.xml'];") in decide_js
+    else:
+        assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+                ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in decide_js
+        assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+                ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
+                ": ['appcast-arm64.xml'];") in decide_js
     # Every variant a track builds bakes a feed that track publishes (universal reads appcast.xml).
     for variants, feeds in ((['arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml']),
                             (['universal', 'arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']),
