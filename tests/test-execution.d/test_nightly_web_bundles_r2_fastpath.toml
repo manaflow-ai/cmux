@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_web_bundles_r2_fastpath.py"
-lane = "linux-guard"

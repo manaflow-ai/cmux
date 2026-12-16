@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_public_release_state_machine.py"
-lane = "linux-guard"

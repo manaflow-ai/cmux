@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_release_presign_checkpoint.py"
-lane = "linux-guard"

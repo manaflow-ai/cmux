@@ -1,4 +1,0 @@
-[[test]]
-path = "tests/test_accounts_signin_seeded_walk.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_accounts_signin_seeded_walk.py"

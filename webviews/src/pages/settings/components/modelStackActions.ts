@@ -1,29 +1,18 @@
 // Settings > Models' refresh and a stack row's disconnect (ModelProviderStack.tsx draws the rows), in a plain module
 // so the component file exports only components and keeps Fast Refresh.
-import {
-  rememberAccountEmails,
-  setAccountLabel,
-} from "../../shared/accountLabels";
+import { rememberAccountEmails, setAccountLabel } from "../../shared/accountLabels";
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { userMessage } from "../../shared/userMessage";
-import {
-  SETTINGS_SENTENCES,
-  type ModelConnection,
-  type ProviderAccount,
-} from "../ops";
+import { SETTINGS_SENTENCES, type ModelConnection, type ProviderAccount } from "../ops";
 import type { SettingsStore } from "../store";
 import type { Run } from "./modelConnections";
 import type { StackItem } from "./modelStacks";
 
 /** Refreshes both Settings > Models and Swift's cached Harnesses accounts from acpmux. */
-export async function refreshModelsAndHarnesses(
-  store: SettingsStore,
-): Promise<void> {
+export async function refreshModelsAndHarnesses(store: SettingsStore): Promise<void> {
   await Promise.all([
     store.refreshModels(),
-    store
-      .runHarnesses({ action: "refresh" })
-      .catch(() => ({ ok: false as const })),
+    store.runHarnesses({ action: "refresh" }).catch(() => ({ ok: false as const })),
   ]);
 }
 
@@ -43,17 +32,12 @@ export function isNotFoundText(text: string | undefined): boolean {
 }
 
 export function isNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== "object")
-    return isNotFoundText(typeof err === "string" ? err : undefined);
+  if (!err || typeof err !== "object") return isNotFoundText(typeof err === "string" ? err : undefined);
   const value = err as { code?: unknown; reason?: unknown; message?: unknown };
   return (
     isNotFoundText(typeof value.code === "string" ? value.code : undefined) ||
-    isNotFoundText(
-      typeof value.reason === "string" ? value.reason : undefined,
-    ) ||
-    isNotFoundText(
-      typeof value.message === "string" ? value.message : undefined,
-    )
+    isNotFoundText(typeof value.reason === "string" ? value.reason : undefined) ||
+    isNotFoundText(typeof value.message === "string" ? value.message : undefined)
   );
 }
 
@@ -74,10 +58,8 @@ export function familyForSubscription(
   conn: ModelConnection,
   harnessAccount?: ProviderAccount,
 ): "claude" | "codex" | null {
-  if (conn.families[0] === "claude" || harnessAccount?.family === "claude")
-    return "claude";
-  if (conn.families[0] === "codex" || harnessAccount?.family === "codex")
-    return "codex";
+  if (conn.families[0] === "claude" || harnessAccount?.family === "claude") return "claude";
+  if (conn.families[0] === "codex" || harnessAccount?.family === "codex") return "codex";
   return null;
 }
 
@@ -107,30 +89,22 @@ export async function disconnectStackMembers({
   const allIds = collectMemberIds(members);
 
   for (const member of members) {
-    const row =
-      member.kind === "connection" ? member.connection : member.account;
+    const row = member.kind === "connection" ? member.connection : member.account;
     const agy =
       member.kind === "connection"
         ? member.connection.id === "antigravity-login" ||
-          (member.connection.kind === "subscription" &&
-            member.connection.families.includes("antigravity"))
+          (member.connection.kind === "subscription" && member.connection.families.includes("antigravity"))
         : member.account.family === "antigravity" && !member.account.key;
     if (!cloud && agy) {
       const reply = await store.runAccountSignIn({
-        action:
-          row.id === "antigravity-login"
-            ? ACCOUNT_ACTIONS.signOut
-            : ACCOUNT_ACTIONS.remove,
+        action: row.id === "antigravity-login" ? ACCOUNT_ACTIONS.signOut : ACCOUNT_ACTIONS.remove,
         account: row.id,
         provider: "antigravity",
       });
       if (!reply.ok || reply.value.error || reply.value.reason) {
         return {
           ok: false,
-          error: userMessage(
-            reply.ok ? (reply.value.error ?? reply.value.reason) : reply.error,
-            SETTINGS_SENTENCES,
-          ),
+          error: userMessage(reply.ok ? (reply.value.error ?? reply.value.reason) : reply.error, SETTINGS_SENTENCES),
         };
       }
       continue;
@@ -138,11 +112,8 @@ export async function disconnectStackMembers({
     if (member.kind === "connection") {
       const conn = member.connection;
       if (conn.kind === "native-login") continue;
-      const live = store
-        .getSnapshot()
-        .models?.personal.connections.find((c) => c.id === conn.id);
-      const instance =
-        conn.credentialInstance ?? live?.credentialInstance ?? null;
+      const live = store.getSnapshot().models?.personal.connections.find((c) => c.id === conn.id);
+      const instance = conn.credentialInstance ?? live?.credentialInstance ?? null;
 
       if (conn.kind === "claude-login" || conn.kind === "codex-login") {
         if (conn.signedIn) {
@@ -160,8 +131,7 @@ export async function disconnectStackMembers({
                 account: conn.id,
                 provider: "codex",
               });
-              if (reply.ok && !reply.value.reason && !reply.value.error)
-                signedOut = true;
+              if (reply.ok && !reply.value.reason && !reply.value.error) signedOut = true;
             }
             if (!signedOut) {
               await store.runHarnesses({
@@ -188,11 +158,7 @@ export async function disconnectStackMembers({
             account: conn.id,
             provider: family,
           });
-          if (
-            reply.ok &&
-            !reply.value.error &&
-            (!reply.value.reason || isNotFoundText(reply.value.reason))
-          ) {
+          if (reply.ok && !reply.value.error && (!reply.value.reason || isNotFoundText(reply.value.reason))) {
             removed = true;
           }
         }
@@ -246,10 +212,7 @@ export async function disconnectStackMembers({
 
     // Harness-only ProviderAccount member.
     const account = member.account;
-    const family =
-      account.family === "claude" || account.family === "codex"
-        ? account.family
-        : null;
+    const family = account.family === "claude" || account.family === "codex" ? account.family : null;
     if (account.builtin) {
       if (account.signedIn && !account.key) {
         if (account.family === "claude") {
@@ -296,11 +259,7 @@ export async function disconnectStackMembers({
         account: account.id,
         provider: family,
       });
-      if (
-        reply.ok &&
-        !reply.value.error &&
-        (!reply.value.reason || isNotFoundText(reply.value.reason))
-      ) {
+      if (reply.ok && !reply.value.error && (!reply.value.reason || isNotFoundText(reply.value.reason))) {
         removed = true;
       }
     }

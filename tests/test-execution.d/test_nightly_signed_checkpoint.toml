@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_signed_checkpoint.py"
-lane = "linux-guard"
