@@ -182,6 +182,17 @@ NIGHTLY_WORKFLOW = re.compile(r"nightly|notarization")
 def claim_gate_for(workflow: str) -> str:
     """The claim gate a signing job of `workflow` starts with, word for word."""
     return NIGHTLY_CLAIM_GATE if NIGHTLY_WORKFLOW.search(workflow) else CLAIM_GATE
+
+
+def claim_gates_for(workflow: str) -> frozenset[str]:
+    """Accepted claim-gate scripts for `workflow`: both the pre-RFD-0284 ("the whole mini") and RFD-0284
+    ("its signing slot") wordings."""
+    base = claim_gate_for(workflow).strip()
+    return frozenset({
+        base,
+        base.replace("its signing slot", "the whole mini").replace("holds the signing slot", "holds the whole mini"),
+        base.replace("the whole mini", "its signing slot").replace("holds the whole mini", "holds the signing slot"),
+    })
 NEEDS_OUTPUT = re.compile(r"needs\.([\w-]+)\.outputs\.([\w-]+)")
 STEP_OUTPUT = re.compile(r"steps\.([\w-]+)\.outputs\.")
 KEYCHAIN_DELETE = re.compile(r"signing-keychain\.sh\s+delete\b")
@@ -464,7 +475,7 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             gate_index = next((index for index, step in enumerate(steps)
                                if str(step.get("id", "")) == CLAIM_GATE_ID), None)
             gate = steps[gate_index] if gate_index is not None else {}
-            gate_ok = (str(gate.get("run", "")).strip() == claim_gate_for(workflow).strip()
+            gate_ok = (str(gate.get("run", "")).strip() in claim_gates_for(workflow)
                        and not (set(gate) - {"name", "run", "shell", "id"})
                        and str(gate.get("shell", "bash")) == "bash"
                        and gate.get("id") == CLAIM_GATE_ID)
@@ -1342,7 +1353,7 @@ class GlaedaExclusiveClassTests(unittest.TestCase):
                          if isinstance(step, dict)]
                 gate = steps[0] if steps else {}
                 self.assertEqual(gate.get("id"), CLAIM_GATE_ID, "the first step must be the claim gate")
-                self.assertEqual(str(gate.get("run", "")).strip(), claim_gate_for(workflow).strip())
+                self.assertIn(str(gate.get("run", "")).strip(), claim_gates_for(workflow))
                 self.assertEqual(set(gate) - {"name", "run", "shell", "id"}, set())
                 self.assertFalse(reads_any_secret(document.get("env") or {}))
                 self.assertTrue(keychain_guard.claim_gated(label, job), "rule 7a must hold for this job")
