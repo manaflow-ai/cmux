@@ -35,8 +35,8 @@ def digest(data):
 
 def inputs():
     ref = os.environ["GITHUB_REF"]
-    if os.environ["GITHUB_REPOSITORY"] != REPO or not ref.startswith("refs/heads/rc/"):
-        raise ValueError("requires an upstream RC branch")
+    if os.environ["GITHUB_REPOSITORY"] != REPO or ref not in ("refs/heads/feat-cmux-next",) and not ref.startswith("refs/heads/rc/"):
+        raise ValueError("requires feat-cmux-next or an upstream RC branch")
     link = command("git", "rev-parse", "HEAD:ghostty")
     if (command("git", "rev-parse", "HEAD") != os.environ["GITHUB_SHA"]
             or command("git", "-C", "ghostty", "rev-parse", "HEAD") != link
