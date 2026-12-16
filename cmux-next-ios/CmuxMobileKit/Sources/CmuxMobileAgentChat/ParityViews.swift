@@ -467,11 +467,11 @@ struct CheckpointsScreen: View {
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    Text("\(checkpoint.files) \(checkpoint.files == 1 ? "file" : "files") · \(checkpoint.createdAt.formatted(.relative(presentation: .named)))")
+                    Text("\(checkpoint.files) files", bundle: .module) + Text(verbatim: " · \(checkpoint.createdAt.formatted(.relative(presentation: .named)))")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                     if !checkpoint.complete {
-                        Label("\(checkpoint.skipped) \(checkpoint.skipped == 1 ? "file" : "files") left out (too large or ignored)", systemImage: "exclamationmark.circle")
+                        Label { Text("\(checkpoint.skipped) files left out (too large or ignored)", bundle: .module) } icon: { Image(systemName: "exclamationmark.circle") }
                             .font(.caption)
                             .foregroundStyle(Color.cmuxMobileWarning)
                     }
