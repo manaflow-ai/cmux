@@ -167,7 +167,7 @@ import { HatHeadDeck } from "./HatHeadDeck";
 import "./hatHeader.css";
 import { DoneMark, DoneCheck } from "./DoneMark";
 import { Spinner } from "../conversation/icons";
-import { crownBadgeAgents, crownGroups, formatCrownBadge, subagentWordsClick } from "./crownModel";
+import { crownBadgeAgents, crownGroups, crownHeadStatus, formatCrownBadge, subagentWordsClick } from "./crownModel";
 import "./crownHat.css";
 import { Tick } from "./trayMotion";
 import { GlideRow, useGlide } from "./trayGlide";
@@ -1523,15 +1523,8 @@ export const SubagentTray = memo(function SubagentTray({
       toggle(event);
     };
     const statuses = crown.flatList.map((card) => crownItemStatus(card.item));
-    const headStatus: SubagentStatus = statuses.includes("waiting")
-      ? "waiting"
-      : crown.anyRunning
-        ? "running"
-        : statuses.includes("failed")
-          ? "failed"
-          : statuses.every((s) => s === "stopped")
-            ? "stopped"
-            : "done";
+    // While the chat's own turn runs, the bar is never done, even when every item ended (cmux#85070).
+    const headStatus = crownHeadStatus(statuses, crown.anyRunning, working);
     const agentBadge = crown.leadAgent ? (
       <span
         className="acpmux-crown__icon-badge"
@@ -1562,7 +1555,7 @@ export const SubagentTray = memo(function SubagentTray({
         ref={setCrownBar}
         className="acpmux-crown__bar"
         data-status={headStatus}
-        data-done={!crown.anyRunning || undefined}
+        data-done={(!crown.anyRunning && !working) || undefined}
       >
         <Button
           bare

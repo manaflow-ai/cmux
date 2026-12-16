@@ -94,8 +94,14 @@ public struct TabsKitTheme: Sendable {
         /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
         /// only what sits between them: the paged strip or the address. Top bar only.
         public var hostBar: Bool = false
+        /// The host keeps the native row but delegates the two buttons to the
+        /// strip so all three pieces of glass share the page's appearance.
+        public var stripButtonIDs: (exit: String, tabs: String)?
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
+        /// A full-screen bar reserves at least 20 pt. A bar inside a split column can start
+        /// directly below the system tab bar, which already cleared the status bar.
+        public var minimumTopInset: CGFloat = 20
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
         public var topSideInset: CGFloat = 20
         /// Toolbar side inset (34).

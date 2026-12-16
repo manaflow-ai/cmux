@@ -298,6 +298,22 @@ whether it fails on a number.
 | `WorkspaceListApplyBenchTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceListApplyBenchTests.swift` | `CMUX_LIST_APPLY_BENCH` | no (prints the Workspaces list apply median at 1,500, 2,500 and 5,000 workspaces, #78799) |
 | `WorkspacesCachePerfTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileInstantPerfTests/WorkspacesCachePerfTests.swift` | none | no |
 | `WorkspaceSyncPerformanceTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/WorkspaceSyncPerformanceTests.swift` | none | no |
+| `AgentWatchBulkReplacePerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentWatchBulkReplacePerfTests.swift` | none | no |
+| `BenchSpanSumTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/BenchSpanSumTests.swift` | none | no |
+| `BrowserNewTabPage120HzBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserNewTabPage120HzBenchTests.swift` | none | no |
+| `ChiefBenchHarnessTimeTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefBenchHarnessTimeTests.swift` | none | no |
+| `ChiefBenchHostLoadTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefBenchHostLoadTests.swift` | none | no |
+| `ChiefBenchLongHistoryUITests` | `cmux-next-ios/UITests/ChiefBenchUITests.swift` | none | no |
+| `ChiefBenchOpenResponseTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefBenchOpenResponseTests.swift` | none | no |
+| `ChiefBenchPressureTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefBenchPressureTests.swift` | none | no |
+| `ChiefBenchSoftwareDrawTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefBenchSoftwareDrawTests.swift` | none | no |
+| `ChiefBenchTopRestTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefBenchTopRestTests.swift` | none | no |
+| `MetalPresenter120HzBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/MetalPresenter120HzBenchTests.swift` | none | no |
+| `NewTabPageAnswersBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/NewTabPageAnswersBench.swift` | none | no |
+| `RemoteDecode120HzHotPathBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextRemoteViewTests/RemoteDecode120HzHotPathBenchTests.swift` | none | no |
+| `StoreIndexRebuildPerfTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/StoreIndexRebuildPerfTests.swift` | none | no |
+| `TerminalBenchProbeAccountingTests` | `cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalBenchProbeAccountingTests.swift` | none | no |
+| `WorkspaceAutoNameNewTabBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextWorkspaceNamingTests/WorkspaceAutoNameNewTabBenchTests.swift` | none | no |
 
 A row whose path cell reads "pending <branch>" is a suite on an open branch: the test lets it be absent until the branch lands, then wants its path.
 ## Rust benches
@@ -391,6 +407,11 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/reference-scopes.bench.ts` | bare #N reference scopes per streamed chunk, 6,000 rows | no |
 | `webviews/bench/ui-stability.bench.ts` | layout shift | no |
 | `webviews/bench/settled-page.bench.ts` | page settle | no |
+| `webviews/bench/artifact-version-lookup.bench.ts` | artifact version lookup | no |
+| `webviews/bench/fast-hotpaths-standalone.bench.ts` | standalone fast hot paths | no |
+| `webviews/bench/fast-hotpaths.bench.ts` | fast hot paths | no |
+| `webviews/bench/older-page-scale.bench.ts` | older page scale | no |
+| `webviews/bench/outline-scroll.bench.ts` | outline scrolling | no |
 | `webviews/bench/first-load-after-restart.bench.ts` | restart | no |
 | `webviews/bench/replay-under-load.bench.ts` | load | no |
 | `webviews/bench/power-user-bursts.bench.ts` | load | no |
