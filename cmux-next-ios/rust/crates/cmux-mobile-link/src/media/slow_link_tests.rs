@@ -148,6 +148,14 @@ struct Scenario {
     /// 1 Mbit/s at a target of 0.28): `false` is an encoder that keeps the
     /// page's rate and only skips frames when the lane says `congested`.
     encoder_follows: bool,
+    /// Whether what a skipped frame would have shown goes into the next one
+    /// sent (the host's frame gate holds and the page's damage coalesces): on
+    /// a page that changes all over, the frame after a long hold is as large
+    /// as a keyframe.
+    coalesces: bool,
+    /// From when every frame is as large as a keyframe (never: `u64::MAX`):
+    /// the page changes all over and the encoder cannot make it smaller.
+    full_frames_from_us: u64,
     /// When the link turns slow (never: `u64::MAX`).
     slow_at_us: u64,
     loss_permille: u64,
@@ -181,6 +189,7 @@ fn run(scenario: &Scenario) -> Measured {
     let mut want_keyframe = true;
     let mut frame_no = 0u64;
     let mut next_frame_us = 0u64;
+    let mut held_frames = 0usize;
 
     let mut measured = Measured {
         offered_bytes: 0,
@@ -334,6 +343,7 @@ fn run(scenario: &Scenario) -> Measured {
             core.expire(now);
             let state = core.state();
             if !want_keyframe && state.congested {
+                held_frames += 1;
                 if measuring {
                     measured.skipped_frames += 1;
                 }
@@ -344,17 +354,28 @@ fn run(scenario: &Scenario) -> Measured {
                 } else {
                     scenario.page_bps
                 };
-                let bytes = if keyframe { KEYFRAME_BYTES } else { (rate / 8 / 60) as usize };
+                let one = (rate / 8 / 60) as usize;
+                let bytes = if keyframe {
+                    KEYFRAME_BYTES
+                } else if now >= scenario.full_frames_from_us {
+                    KEYFRAME_BYTES
+                } else if scenario.coalesces {
+                    (one * (1 + held_frames)).min(KEYFRAME_BYTES)
+                } else {
+                    one
+                };
                 let packets = core.frame(
                     &OutgoingFrame { access_unit: access_unit(keyframe, bytes, 5), capture_us: now },
                     now,
                 );
                 if packets.is_empty() {
+                    held_frames += 1;
                     if measuring {
                         measured.refused_frames += 1;
                     }
                 } else {
                     frame_no += 1;
+                    held_frames = 0;
                     if keyframe {
                         want_keyframe = false;
                         if measuring {
@@ -417,6 +438,8 @@ fn a_heavy_page_fits_a_link_that_turned_slow() {
     let m = run(&Scenario {
         page_bps: 6_500_000,
         encoder_follows: true,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
         slow_at_us: slow_at,
         loss_permille: 0,
         from_us: slow_at + 3_000_000,
@@ -452,6 +475,8 @@ fn a_heavy_page_fits_a_slow_link_that_also_loses_packets() {
     let m = run(&Scenario {
         page_bps: 6_500_000,
         encoder_follows: true,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
         slow_at_us: slow_at,
         loss_permille: 20,
         from_us: slow_at + 3_000_000,
@@ -480,6 +505,8 @@ fn a_heavy_page_on_a_fast_link_keeps_every_frame() {
     let m = run(&Scenario {
         page_bps: 6_500_000,
         encoder_follows: true,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
         slow_at_us: u64::MAX,
         loss_permille: 0,
         from_us: 3_000_000,
@@ -497,6 +524,8 @@ fn a_light_page_on_a_slow_lossy_link_is_not_held_back() {
     let m = run(&Scenario {
         page_bps: 700_000,
         encoder_follows: true,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
         slow_at_us: slow_at,
         loss_permille: 20,
         from_us: slow_at + 3_000_000,
@@ -516,6 +545,8 @@ fn a_heavy_page_whose_encoder_keeps_its_rate_still_fits_the_slow_link() {
     let m = run(&Scenario {
         page_bps: 6_500_000,
         encoder_follows: false,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
         slow_at_us: slow_at,
         loss_permille: 0,
         from_us: slow_at + 3_000_000,
@@ -539,4 +570,76 @@ fn a_heavy_page_whose_encoder_keeps_its_rate_still_fits_the_slow_link() {
     );
     assert!(m.mean_wait_us <= 250_000, "the link's queue held {} ms on average", m.mean_wait_us / 1000);
     assert!(m.shown_frames >= 50, "the phone showed {} frames in 10 s", m.shown_frames);
+}
+
+/// Pair check M4, rep 3 (cmuxterm-hq reports/latency-20261211/verify/B4): the
+/// lane's target stood at 371 kbit/s for 55 s on a 1.5 Mbit/s link that lost
+/// nothing, with two thirds of it unused, and the phone showed 1 fps. The
+/// page changed all over, so every frame was as large as a keyframe, about
+/// one a second. Such a frame takes the link half a second to carry: the
+/// newest packet's delay then reads 300 ms of path plus up to 450 ms of the
+/// frame's own tail, and nothing comes back between two frames to bring the
+/// reading down.
+///
+/// Here the delivery cap holds the target (the controller's own is above
+/// it). The cap learned the path's delay while small frames flowed, 6 s
+/// later the frames turn large, and the cap read their tails as a queue in
+/// every window: 885 kbit/s for as long as the run lasted. It is raised all
+/// the same: within 10 s the target is over 1.25 Mbit/s.
+#[test]
+fn a_capped_lane_whose_frames_turn_as_large_as_keyframes_is_still_raised() {
+    let slow_at = 6_000_000;
+    let m = run(&Scenario {
+        page_bps: 6_500_000,
+        encoder_follows: false,
+        coalesces: false,
+        full_frames_from_us: slow_at + 6_000_000,
+        slow_at_us: slow_at,
+        loss_permille: 0,
+        from_us: slow_at + 6_000_000,
+        to_us: slow_at + 16_000_000,
+    });
+    assert!(
+        m.max_target_bps >= 1_250_000,
+        "the target stayed between {} and {} kbit/s on a {} kbit/s link that dropped {} of {} packets",
+        m.min_target_bps / 1000,
+        m.max_target_bps / 1000,
+        LINK_BPS / 1000,
+        m.dropped_packets,
+        m.offered_packets
+    );
+}
+
+/// The same stall where the controller, not the cap, holds the target (a
+/// lighter page: the step loses less, and the cap goes once the controller
+/// is under it). The frames are what the host's frame gate makes of a page
+/// that keeps changing while the lane is in debt: one large frame a second.
+/// To the controller each was an outage (its first feedback comes a round
+/// trip after it left, 300 ms, and the rule was four round trips of the fast
+/// path it had measured, at least 100 ms), so it stayed frozen at the target
+/// it had: 645 kbit/s from 15 s after the change for as long as the run
+/// lasted, with nothing lost and nothing queued. It moves again: from 19 s
+/// after the change, within 15 s, the target is over 1 Mbit/s.
+#[test]
+fn sparse_large_frames_on_a_slow_link_do_not_freeze_the_controller() {
+    let slow_at = 6_000_000;
+    let m = run(&Scenario {
+        page_bps: 2_200_000,
+        encoder_follows: false,
+        coalesces: true,
+        full_frames_from_us: u64::MAX,
+        slow_at_us: slow_at,
+        loss_permille: 0,
+        from_us: slow_at + 19_000_000,
+        to_us: slow_at + 34_000_000,
+    });
+    assert!(
+        m.max_target_bps >= 1_000_000,
+        "the target stayed between {} and {} kbit/s on a {} kbit/s link that dropped {} of {} packets",
+        m.min_target_bps / 1000,
+        m.max_target_bps / 1000,
+        LINK_BPS / 1000,
+        m.dropped_packets,
+        m.offered_packets
+    );
 }
