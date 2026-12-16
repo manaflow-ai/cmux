@@ -24,6 +24,7 @@ import {
   CHROME_ONLY_RULE,
   fitsChromeOnly,
   SNAPSHOT_CHROME_ONLY_ATTRIBUTE,
+  setChatLoadPhase,
 } from "./shared";
 import { copyPrompt, drawSkeleton } from "./skeleton";
 import { agentThemeColors } from "../../shared/themeVariables";
@@ -276,6 +277,7 @@ export function paintSnapshot(
     const prompt = copyPrompt(body);
     if (prompt) drawSkeleton(doc, body, prompt);
     globals[SNAPSHOT_SHOWN_GLOBAL] = { at: view.performance.now(), ...(chromeOnly ? { chromeOnly: true } : {}) };
+    setChatLoadPhase(doc, "loading");
     view.performance.mark?.("cmux-chat:snapshot-paint");
     events.shown?.();
   };

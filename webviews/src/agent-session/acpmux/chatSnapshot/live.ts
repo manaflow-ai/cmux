@@ -10,11 +10,14 @@ import {
   SNAPSHOT_GLOBAL,
   SNAPSHOT_HOST_TAG,
   SNAPSHOT_LIVE_GLOBAL,
+  SNAPSHOT_LOAD_HOLD_ATTRIBUTE,
+  SNAPSHOT_LOAD_HOLD_QUERY,
   SNAPSHOT_MISS_GLOBAL,
   SNAPSHOT_SHOWN_GLOBAL,
   type SnapshotLive,
   TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE,
   SNAPSHOT_TYPED_ATTRIBUTE,
+  setChatLoadPhase,
 } from "./shared";
 import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
@@ -163,6 +166,19 @@ export function chatSnapshotReport(): Record<string, unknown> {
   };
 }
 
+const SNAPSHOT_LOAD_HOLD_MAX_MS = 10_000;
+
+function snapshotLoadHoldMs(doc: Document): number {
+  const href = doc.defaultView?.location.href;
+  if (!href) return 0;
+  try {
+    const value = Number(new URL(href).searchParams.get(SNAPSHOT_LOAD_HOLD_QUERY));
+    return Number.isFinite(value) && value > 0 ? Math.min(value, SNAPSHOT_LOAD_HOLD_MAX_MS) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /// The live page shows and the copy goes, in the same task, so the frame after shows the live page
 /// and no frame shows both or neither. `doc` is the page's document.
 export function removeChatSnapshot(doc: Document = document, held?: { ms: number; matched: boolean }): boolean {
@@ -174,10 +190,18 @@ export function removeChatSnapshot(doc: Document = document, held?: { ms: number
   stopCoverWait = undefined;
   const host = doc.querySelector(SNAPSHOT_HOST_TAG);
   const root = doc.getElementById("root");
+  const holdMs = snapshotLoadHoldMs(doc);
+  const view = doc.defaultView;
+  if (host && view && holdMs > 0 && !host.hasAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE)) {
+    host.setAttribute(SNAPSHOT_LOAD_HOLD_ATTRIBUTE, "");
+    view.setTimeout(() => removeChatSnapshot(doc, held), holdMs);
+    return true;
+  }
   if (root) root.style.removeProperty("opacity");
   if (!host) return false;
   if (host.shadowRoot && root && doc.defaultView) noteSwap(host.shadowRoot, root, doc.defaultView, held);
   host.remove();
+  setChatLoadPhase(doc, "loaded");
   handOverSkeleton(doc);
   const value = shown();
   if (value) value.swappedAt = performance.now();
