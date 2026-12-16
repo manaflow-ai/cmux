@@ -115,6 +115,10 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
             }
         }
+        // The indicator let go at the newest rows: the page follows them from there. It stayed
+        // with UIKit's deceleration, 113 to 120 rows behind them after two seconds, then jumped.
+        let behind = phases["following+flood"]?["followLagRowsMax"] as? Double ?? .infinity
+        XCTAssertLessThanOrEqual(behind, 30, "a page that follows was \(behind) rows behind the newest: \(scroll["followLag"] ?? "-")")
     }
 
     /// A finger held on the scroll indicator's thumb until it thickens, then dragged to `y`
@@ -160,17 +164,21 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
     ///
     /// The session is a build log's (`-CmuxMobileFloodBenchAgentStyle wide`): lines that wrap to
     /// three rows at the phone's width, so a replay is several hundred kilobytes and is parsed
-    /// over more than one display frame. Each answer takes 400 ms (a fetch is four of them), so
-    /// a replay lands a second and a half after it was asked for: after the short drag that
-    /// asked, and after the scroll indicator's drag to the oldest row held, as in the recording.
+    /// over more than one display frame. Each answer takes 900 ms, so a replay lands two seconds
+    /// after it was asked for. Rows are asked for by where a gesture takes the page, so that is
+    /// as the indicator's drag starts: the replay lands after the short drag that asked, and
+    /// after the page has sprung back and stands at the oldest row held (0.7 s after the finger
+    /// lets go), as in the recording. At 400 ms it landed inside the spring.
     /// Every wrapped row carries its line's number: the line at the top of the page when a
-    /// reset comes is the line there when the still goes.
+    /// reset comes under a reader at rest is the line there when the still goes. Rows that land
+    /// while a finger or a deceleration has the page are placed under it: the page moves by the
+    /// rows put above the reader's, to the point.
     @MainActor
     func testOlderRowsArriveUnderAReaderAtRest() throws {
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "90",
-            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "4000", "-CmuxMobileFloodBenchLinkMs", "400",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "4000", "-CmuxMobileFloodBenchLinkMs", "900",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentStyle", "wide", "-CmuxMobileFloodBenchThumb", "1",
             "-CmuxMobileFloodBenchAgentLines", "1", "-CmuxMobileFloodBenchAgentHz", "15",
         ]
@@ -222,9 +230,20 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
             }
             return nil
         }
-        // Every reset: a still over the rows until they are back, and the same line at the top of
-        // the page when it goes (no finger moves the page when one comes: the indicator is let go
-        // at the oldest row, and the page stands there). At rest, Jump to bottom stays throughout.
+        // The numbers of a placement's note (`... (+5961 rows, +95376 pt), off -123 -> 95253, ...`):
+        // the points of the rows put above the reader's, and the page's offset before and after.
+        func placement(_ note: String) -> (points: Double, from: Double, to: Double)? {
+            guard let open = note.range(of: " rows, ")?.upperBound, let close = note[open...].range(of: " pt), off "),
+                  let points = Double(note[open..<close.lowerBound]) else { return nil }
+            let offsets = note[close.upperBound...].prefix { $0 != "," }.components(separatedBy: " -> ")
+            guard offsets.count == 2, let from = Double(offsets[0]), let to = Double(offsets[1]) else { return nil }
+            return (points, from, to)
+        }
+        // Every reset: a still over the rows until they are back. Under a reader at rest: the same
+        // line at the top of the page when it goes, and Jump to bottom there throughout. Under a
+        // finger or a deceleration (the page in UIKit's spring at the oldest row: the first row is
+        // below the top then, and the row above it takes that gap): the page moved by the rows
+        // put above the reader's, so they stand where they stood.
         var atRest = 0
         for (index, note) in timeline.enumerated() where note.contains("reset: ") {
             let resting = note.contains("reset: no finger state=reading")
@@ -237,17 +256,38 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
                 continue
             }
             let until = span.firstIndex(of: released) ?? end
+            guard resting else {
+                // (A gesture that ended before its rows were placed leaves the move to the reader's place: the place check below.)
+                guard let placed = span.first(where: { $0.contains("rows placed under the page") }), placed.contains("state=interacting") else { continue }
+                XCTAssertTrue(placed.contains("the reader's by text"), "rows placed under a moving page by another rule than the reader's rows: \(placed)")
+                if let moved = placement(placed) {
+                    XCTAssertEqual(moved.to - moved.from, moved.points, accuracy: 1.5,
+                                   "the page did not move by the rows put above the reader's: \(Array(timeline[index...until]))")
+                } else {
+                    XCTFail("no offsets in the placement's note: \(placed)")
+                }
+                continue
+            }
             // The reader stays above the prompt throughout: the row that takes them back to it stays too.
-            if resting, timeline[(index + 1)..<until].contains(where: { $0.contains("jump to bottom hidden") }) {
+            if timeline[(index + 1)..<until].contains(where: { $0.contains("jump to bottom hidden") }) {
                 XCTFail("Jump to bottom left while the rows under a reader were rebuilt: \(Array(timeline[index...until]))")
             }
-            guard !note.contains("finger down"), let before = line(note), let after = line(released) else { continue }
+            guard let before = line(note), let after = line(released) else {
+                XCTFail("no numbered line at the top of the page of a reader at rest: \(Array(timeline[index...until]))")
+                continue
+            }
             XCTAssertEqual(after, before, "the page is on another line after its rows were rebuilt: line \(before) at the top at the reset, \(after) when the still went: \(Array(timeline[index...until]))")
         }
         // The screen's own check when a still goes: the rows the reader was on, read where they were put.
-        let moved = timeline.filter { $0.contains("place check: the reader's rows are at") && !$0.contains("rows are at +0 of") }
+        let moved = timeline.filter {
+            $0.contains("place check: the reader's rows are at") && !$0.contains("rows are at +0 of")
+                || $0.contains("place check: the reader's rows are not within") && $0.contains(", 0 unread")
+        }
         XCTAssertEqual(moved, [], "the reader's rows were put some rows from where they are")
         XCTAssertGreaterThanOrEqual(atRest, 2, "older rows never arrived under a reader at rest: \(timeline.filter { $0.contains("reset: ") })")
+        // At the oldest row held too, where the recording's were: the reset's own note says where the page stood.
+        let atTheOldest = timeline.filter { $0.contains("reset: no finger state=reading") && $0.contains(" off=-") }
+        XCTAssertGreaterThanOrEqual(atTheOldest.count, 1, "older rows never arrived under a reader at rest at the oldest row held: \(timeline.filter { $0.contains("reset: ") })")
         let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
