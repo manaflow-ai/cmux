@@ -140,12 +140,29 @@ public protocol MacLink: AnyObject, Sendable {
     /// is idle: with Align Keepalives on, the heartbeat probes it on the
     /// keepalive beat (``KeepaliveBeat``).
     var trafficAgo: Duration? { get }
+    /// The WireGuard static public keys this link's tunnel handshook with
+    /// (nil: not a tunnel). The phone's `auth` signs them and checks the Mac's
+    /// identity proof over them (``TunnelKeys``).
+    var tunnelKeys: TunnelKeys? { get }
     /// The Rust link's report now (path label, candidates, round trip, keystroke echo, throughput);
     /// nil when the link cannot say.
     var linkReading: LinkReading? { get }
     /// What the link measured since the last call, which takes it (``LinkProofSample``); nil when
     /// the link measures none of it. One caller: the link's controller, for its latency records.
     func takeLinkProof() -> LinkProofSample?
+}
+
+/// The two WireGuard static public keys of a tunnel (base64, as in `wg-init`
+/// and `wg-resp`): the dialer's (this phone's) and the answerer's (the Mac's).
+/// A v2 `auth`'s identity proofs cover them (cmux-mobile-host `pairing.rs`).
+public struct TunnelKeys: Sendable, Equatable {
+    public var dialer: String
+    public var answerer: String
+
+    public init(dialer: String, answerer: String) {
+        self.dialer = dialer
+        self.answerer = answerer
+    }
 }
 
 /// One reading of a link's report (`cmux_mobile_link::link_report::LinkReport`), as plain values.
@@ -299,6 +316,7 @@ extension MacLink {
     public var connectedPath: LinkPathKind? { nil }
     public var peerScope: String { "" }
     public var receivedAgo: Duration? { nil }
+    public var tunnelKeys: TunnelKeys? { nil }
     public var hasInputLane: Bool { false }
     public var hasChatLane: Bool { false }
     public var trafficAgo: Duration? { nil }
@@ -327,6 +345,28 @@ extension MacLink {
     public func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: service, args: args)
     }
+}
+
+/// A link the Mac can hold while the app is suspended (PROTOCOL.md "Parked
+/// link"): a WireGuard link to a Mac that knows parking.
+public protocol ParkableMacLink: MacLink {
+    /// Before the OS suspends the app: ask the Mac to hold the link for up to
+    /// `hold` while the phone is silent. `true`: parked, and nothing on the
+    /// link wakes the phone until ``resumeParked()``. `false`: an older Mac,
+    /// no answer within `timeout`, or a transport that cannot be held.
+    func park(hold: Duration, timeout: Duration) async -> Bool
+    /// Back in front: `true` when the link was parked and its hold has not
+    /// passed. The tunnel then moves onto a fresh socket; probe it, and the
+    /// first frame back ends the park on both sides.
+    func resumeParked() -> Bool
+    /// In front again, how long the resumed link may stay silent before a
+    /// redial is raced against it (the Rust link: three smoothed round trips
+    /// plus 100 ms, within 250 ms and 1.5 s); nil keeps the controller's own.
+    var resumeHedge: Duration? { get }
+}
+
+public extension ParkableMacLink {
+    var resumeHedge: Duration? { nil }
 }
 
 /// Where a file's bytes travel (PROTOCOL.md "Lanes", `body`): an attachment on its way up and a
