@@ -230,24 +230,6 @@ jobs:
     runs-on: &nightly-control-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}
     timeout-minutes: ${{ 10 }}
     steps:
-      - name: Validate Xcode 27.2 verification inputs
-        if: inputs.verify_xcode_27_2
-        env:
-          PROBE_INPUTS: ${{ toJSON(inputs) }}
-        run: |
-          python3 - <<'PYTHON'
-          import json, os
-          inputs = json.loads(os.environ["PROBE_INPUTS"])
-          if (os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF"], os.environ["GITHUB_RUN_ATTEMPT"]) != (
-              "manaflow-ai/cmux", "refs/heads/nightly-next", "1"
-          ) or inputs.pop("build_only", False) is not True:
-              raise SystemExit("Xcode verification requires attempt 1 of a NIGHTLY NEXT build-only dispatch")
-          inputs.pop("verify_xcode_27_2")
-          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default", "variants": "auto"}
-          for name, value in inputs.items():
-              if value not in (None, "", False, defaults.get(name)):
-                  raise SystemExit(f"Xcode verification cannot be combined with {name}")
-          PYTHON
       - &github-token-for-git
         name: Give git this job's token (self-hosted Macs get 403 on anonymous reads)
         if: runner.os == 'macOS'
@@ -279,7 +261,7 @@ jobs:
         run: |
           set -euo pipefail
           ci=scripts/ci # fetched, not run here: the job has no checkout yet
-          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
+          files=("$ci/nightly_runner_preflight.py" .github/scripts/nightly/nightly_state_machine.py "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           linux=/var/lib/cmux-git/cmux.git
           if [ -e "$linux/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; then
@@ -309,6 +291,7 @@ jobs:
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
             /scripts/ci/
+            /.github/scripts/nightly/
           sparse-checkout-cone-mode: false
       - &ci-infra-scripts-local
         name: Use local cmux-infra scripts/ci (zero network)
@@ -322,6 +305,11 @@ jobs:
             runner-preflight:*) [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] || exit 0 ;;
           esac
           bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
+      - name: Validate Xcode 27.2 verification inputs
+        if: inputs.verify_xcode_27_2
+        env:
+          PROBE_INPUTS: ${{ toJSON(inputs) }}
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py validate-xcode
       - name: Every routing label has an online runner
         id: census
         if: github.repository == 'manaflow-ai/cmux'
@@ -421,29 +409,6 @@ jobs:
       would_reuse: ${{ steps.app-input-digest.outputs.would_reuse }}
       push_like: ${{ (github.event_name == 'push' || inputs.nightly_next_loop_retry != '' || steps.decide.outputs.one_job == 'true') && 'true' || 'false' }}
     steps:
-      - name: Validate pinned RC preparation
-        id: prepare
-        if: inputs.rc_dry != '' && inputs.rc_dry != 'intel'
-        env:
-          DISPATCH: ${{ toJSON(inputs) }}
-        run: |
-          python3 - <<'PYTHON'
-          import json, os, re
-          inputs = json.loads(os.environ["DISPATCH"])
-          sha = os.environ["GITHUB_SHA"]
-          if (os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"
-              or not re.fullmatch(r"refs/heads/rc/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", os.environ["GITHUB_REF"])
-              or inputs.pop("rc_dry") != "prepare:" + sha):
-              raise SystemExit("Expected prepare:<exact SHA of the selected RC version branch>")
-          if inputs.get("variants") not in ("arm64", "x86_64", "universal", "all"):
-              raise SystemExit("Select arm64, x86_64, universal or all for RC preparation")
-          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default"}
-          for name, value in inputs.items():
-              if name not in ("force", "variants") and value not in (None, "", False, defaults.get(name)):
-                  raise SystemExit(f"RC preparation cannot be combined with {name}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"pin={sha}", file=out)
-          PYTHON
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
       - *github-token-for-git
@@ -496,6 +461,7 @@ jobs:
             /.node-version-22
             /.gitmodules
             /scripts/ci/
+            /.github/scripts/nightly/
           keep-git: true
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
@@ -508,19 +474,18 @@ jobs:
           sparse-checkout: *decision-files
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts-local
+      - name: Validate pinned RC preparation
+        id: prepare
+        if: inputs.rc_dry != '' && inputs.rc_dry != 'intel'
+        env:
+          DISPATCH: ${{ toJSON(inputs) }}
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py validate-rc-prepare
       - name: Hand this run's ci-infra/stable commit to later jobs
         id: ci-infra-ref
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
-          sha=${CI_INFRA_REF_SHA:-}
-          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -z "${CI_INFRA_PIN:-}" ] && [ -d "$m" ]; then
-            sha=$(git --git-dir="$m" rev-parse --verify -q "refs/heads/ci-infra/stable^{commit}" 2>/dev/null) || sha=
-          fi
-          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "ci-infra/stable for this run: ${sha:0:12}"
-          else echo "no local ci-infra/stable commit: later jobs each resolve ci-infra/stable"; fi
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py resolve-ci-infra-ref --mirror-dir "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}"
       - name: Read the Node pins
         id: node-pins
         run: bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
@@ -2512,21 +2477,7 @@ jobs:
           RC_PIN: ${{ needs.decide.outputs.rc_prepare }}
           RC_SELECTION: ${{ inputs.variants }}
           RC_MATRIX: ${{ needs.decide.outputs.variants }}
-        run: |
-          if [[ -n "$RC_PIN" && "${SOURCE_COMMIT:-$TIP_SHA}" != "$RC_PIN" ]]; then
-            echo "Resolved build differs from the pinned RC" >&2
-            exit 1
-          fi
-          if [[ -n "$RC_PIN" ]]; then
-            python3 - <<'PYTHON'
-          import json, os
-          choice = os.environ["RC_SELECTION"]
-          expected = ["arm64", "universal", "x86_64"] if choice == "all" else [choice]
-          if sorted(json.loads(os.environ["RC_MATRIX"])) != expected:
-              raise SystemExit("The decision helper did not select the requested RC variants")
-          PYTHON
-          fi
-          bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py choose-build-commit
       - name: Pack the build source for later jobs
         id: source-pack
         if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && needs.decide.outputs.one_job != 'true'
@@ -2618,32 +2569,10 @@ jobs:
         timeout-minutes: 10
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
-        run: |
-          set -euo pipefail
-          d="$(mktemp -d "$RUNNER_TEMP/signing-inputs.XXXXXX")"
-          t="$d/inputs.tar"
-          for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
-            git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
-          done
-          # Why: docs/ci/nightly-workflow-notes.md#note-56
-          orig="$(git rev-parse HEAD)"
-          trap 'git checkout -f --detach "$orig" >/dev/null 2>&1 || true' EXIT
-          git checkout --detach "$BUILD_SHA"
-          if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
-            bash scripts/ci/init-submodule.sh ghostty-next
-          fi
-          # Keep the workflow's controls separate even on a resume of an older build.
-          git archive --prefix=.nightly-signing-control/ "$GITHUB_SHA" scripts .github/workflows/nightly.yml | tar -xf - -C "$d"
-          git archive -o "$t" "$BUILD_SHA" LICENSE ':(top,glob)*.entitlements' cmux-tui/build-support/notices scripts \
-            ':(exclude)scripts/verify-app-bundle-licenses.sh' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' \
-            ':(exclude)scripts/gallery-matrix' ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys'
-          # An older build can predate --source-facts: run the current verifier against its pins.
-          cp "$d/.nightly-signing-control/scripts/verify-app-bundle-licenses.sh" scripts/
-          mkdir "$d/.signer"
-          bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
-          tar -rf "$t" scripts/verify-app-bundle-licenses.sh -C "$d" .nightly-signing-control .signer/license-source-facts.env
-          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "path=$t" >> "$GITHUB_OUTPUT"
+        run: >-
+          python3 -I .github/scripts/nightly/nightly_state_machine.py pack-signing-inputs
+          --init-cmd "bash scripts/ci/init-submodule.sh ghostty-next"
+          --facts-cmd "bash scripts/verify-app-bundle-licenses.sh --source-facts"
       - name: Upload signing inputs
         id: upload-signing-inputs
         if: steps.signing-inputs.outcome == 'success'
@@ -3289,15 +3218,7 @@ jobs:
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
-        run: |
-          set -euo pipefail
-          checker=scripts/ci/check-bash32-parse.sh
-          workflow="$PWD/.github/workflows/nightly.yml"
-          if [ -d .nightly-signing-control ]; then
-            checker=.nightly-signing-control/$checker
-            workflow="$PWD/.nightly-signing-control/.github/workflows/nightly.yml"
-          fi
-          CMUX_PARSE_ROOT="$PWD" "$checker" "$workflow"
+        run: s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s; python3 -I "$s" parse-signing-scripts
       - name: Download prepared app (parallel)
         if: ${{ !env.LEFT_SLOT }}
         id: prepared-app-parallel
@@ -3467,9 +3388,7 @@ jobs:
         run: s=scripts/ci/nightly-steps/sign-start-signed-app-checks.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
       - name: Stop before notarization (NIGHTLY_NEXT_NOTARY_PAUSED)
         if: needs.decide.outputs.notary_paused == 'true' && !env.LEFT_SLOT
-        run: |
-          echo "::notice title=nightly-next notarization paused::NIGHTLY_NEXT_NOTARY_PAUSED=1: the signed app was built, no notary submission was made and nothing is published."
-          echo "### nightly-next notarization paused (NIGHTLY_NEXT_NOTARY_PAUSED=1): no notary submission, nothing published" >> "$GITHUB_STEP_SUMMARY"
+        run: s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s; python3 -I "$s" notary-paused-notice
 
 
       - name: Import signing cert for the DMG signature
@@ -3494,16 +3413,9 @@ jobs:
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
         run: &nightly-notarize-dmg |
-          set -eo pipefail
-          k=scripts/create-dmg-kit.sh; [ -f "$k" ] || k=.nightly-signing-control/$k
-          PATH="$RUNNER_TEMP/create-dmg-kit/bin:$PATH" bash "$k" run ./scripts/ci/notarize-nightly-dmg.sh \
-            "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE" |
-            while IFS= read -r line; do
-              printf '%s\n' "$line"
-              if [[ "$line" =~ ^Apple\ accepted\ the\ DMG\ around\ the\ stapled\ app\ \(submission\ ([a-fA-F0-9-]+)\)$ ]]; then
-                printf '%s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/accepted-dmg-$NIGHTLY_VARIANT-$NIGHTLY_BUILD" || true
-              fi
-            done
+          s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s
+          python3 -I "$s" notarize-dmg --script ./scripts/ci/notarize-nightly-dmg.sh \
+            --with-dmg-kit
       - &x68
         name: Finish the signed-app checks
         id: signed-app-checks
@@ -6740,13 +6652,7 @@ jobs:
       - *x59
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
-        run: |
-          set -eo pipefail
-          mkdir -p prepared-app-handoff
-          compressor=(gzip -1)
-          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 8 -1); fi
-          tar -C "$(dirname "$CHANNEL_APP_PATH")" -cf - "$(basename "$CHANNEL_APP_PATH")" |
-            "${compressor[@]}" > prepared-app-handoff/cmux-prepared-app.tar.gz
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py package-signer-shadow
       - name: Record unsigned app digest for signer shadow
         if: *same-if-40
         env:
@@ -6867,15 +6773,7 @@ jobs:
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
           CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
-        run: |
-          set -eo pipefail
-          ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE" |
-            while IFS= read -r line; do
-              printf '%s\n' "$line"
-              if [[ "$line" =~ ^Apple\ accepted\ the\ DMG\ around\ the\ stapled\ app\ \(submission\ ([a-fA-F0-9-]+)\)$ ]]; then
-                printf '%s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/accepted-dmg-$NIGHTLY_BUILD" || true
-              fi
-            done
+        run: python3 -I .github/scripts/nightly/nightly_state_machine.py notarize-dmg --script ./scripts/ci/notarize-nightly-dmg.sh
       - *x68
       - *x69
       - name: Seal the notarized Nightly checkpoint
