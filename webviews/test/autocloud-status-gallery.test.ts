@@ -34,6 +34,11 @@ test("AutoCloud shots cover both matrices and open each design's popover and Spa
   const names = capture.shots.map(({ name }) => name);
   expect(new Set(names).size).toBe(names.length);
   const variants = (entry: string) => capture.shots.filter((shot) => shot.entry === entry).map((shot) => shot.variant);
+  for (const shot of capture.shots) {
+    const entry = [gallery, matrix].find(({ id }) => id === shot.entry);
+    expect(entry).toBeDefined();
+    expect(entry?.variants[shot.variant]).toBeDefined();
+  }
   expect(variants(matrix.id).sort()).toEqual(["spaces-off", "spaces-on"]);
   expect(matrix.variants["spaces-off"].props.spaces ?? false).toBe(false);
   expect(matrix.variants["spaces-on"].props.spaces).toBe(true);
