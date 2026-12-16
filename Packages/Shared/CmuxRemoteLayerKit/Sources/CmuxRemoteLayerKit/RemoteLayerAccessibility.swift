@@ -1,5 +1,6 @@
 import AppKit
 import CmuxRemoteLayerWire
+import UniformTypeIdentifiers
 
 /// The helper's accessibility tree as plain nodes for cmux, which mirrors them as the pane's accessibility children
 /// (VoiceOver reads and acts on them in cmux's window), and the actions cmux sends back on them.
@@ -225,15 +226,67 @@ final class RemoteLayerDragSession: NSObject, @preconcurrency NSDraggingInfo {
 
     func resetSpringLoading() {}
 
-    /// The deepest view under the drag's point registered for one of the pasteboard's types.
+    /// The operation the destination took last (`draggingUpdated` defaults to it, as in AppKit).
+    private var operation: NSDragOperation = []
+
+    /// AppKit's own `draggingUpdated` (NSView's, which NSImageView and NSTextField keep) returns the last operation,
+    /// which it asks the dragging info for by this selector: without it a drag over such a view took the helper down.
+    @objc(_lastDragDestinationOperation) var lastDragDestinationOperation: NSDragOperation { operation }
+
+    /// Gives the drag at its current point to `view`, the registered view there (``registeredView(in:)``), as AppKit's
+    /// drag does: `draggingExited` to the view it leaves, `draggingEntered` or `draggingUpdated`, then on a drop
+    /// `prepareForDragOperation`, `performDragOperation` and `concludeDragOperation`. Each is optional
+    /// (NSDraggingDestination) and goes only to a view that implements it: a view registered for a type with none of
+    /// them took the helper down (`doesNotRecognizeSelector`, 2026-12-15 app campaign). The operation and whether a
+    /// drop was taken.
+    func deliver(_ phase: RemoteLayerMessage.DragPhase, to view: NSView?) -> (NSDragOperation, Bool) {
+        if destination !== view {
+            if let old = destination, old.responds(to: #selector(NSDraggingDestination.draggingExited(_:))) { old.draggingExited(self) }
+            destination = view
+            operation = []
+            if let view, view.responds(to: #selector(NSDraggingDestination.draggingEntered(_:))) { operation = view.draggingEntered(self) }
+        } else if let view, view.responds(to: #selector(NSDraggingDestination.draggingUpdated(_:))) {
+            operation = view.draggingUpdated(self)
+        }
+        guard let view else { return ([], false) }
+        switch phase {
+        case .exit:
+            if view.responds(to: #selector(NSDraggingDestination.draggingExited(_:))) { view.draggingExited(self) }
+        case .drop:
+            let prepared = !view.responds(to: #selector(NSDraggingDestination.prepareForDragOperation(_:))) || view.prepareForDragOperation(self)
+            guard prepared, view.responds(to: #selector(NSDraggingDestination.performDragOperation(_:))) else { return (operation, false) }
+            let accepted = view.performDragOperation(self)
+            if view.responds(to: #selector(NSDraggingDestination.concludeDragOperation(_:))) { view.concludeDragOperation(self) }
+            return (operation, accepted)
+        case .enter, .update:
+            break
+        }
+        return (operation, false)
+    }
+
+    /// The deepest, frontmost view under the drag's point registered for one of the pasteboard's types, as AppKit's drag
+    /// finds it: by frame, not `hitTest`, and by type conformance (``takes(_:as:)``). SwiftUI's drop view (`.onDrop`,
+    /// `.dropDestination`) is a subview no click hits, registered for `public.data` and `public.item`, so walking up from
+    /// the view a click would hit, matching types exactly, found nothing and a SwiftUI helper never got a drop.
     func registeredView(in window: NSWindow) -> NSView? {
         guard let content = window.contentView else { return nil }
         let types = Set(draggingPasteboard.types ?? [])
-        var view = content.hitTest(content.superview?.convert(draggingLocation, from: nil) ?? draggingLocation)
-        while let candidate = view {
-            if !types.isDisjoint(with: candidate.registeredDraggedTypes) { return candidate }
-            view = candidate.superview
+        return Self.registered(in: content, at: content.convert(draggingLocation, from: nil), types: types)
+    }
+
+    private static func registered(in view: NSView, at point: NSPoint, types: Set<NSPasteboard.PasteboardType>) -> NSView? {
+        guard !view.isHidden, view.bounds.contains(point) else { return nil }
+        for subview in view.subviews.reversed() {
+            if let found = registered(in: subview, at: subview.convert(point, from: view), types: types) { return found }
         }
-        return nil
+        return view.registeredDraggedTypes.contains { registered in types.contains { takes($0, as: registered) } } ? view : nil
+    }
+
+    /// Whether a view registered for `registered` takes a drag holding `type`: the same type, or one that conforms to
+    /// it (a file URL to `public.item`, which SwiftUI's drop view registers for), as AppKit matches them.
+    static func takes(_ type: NSPasteboard.PasteboardType, as registered: NSPasteboard.PasteboardType) -> Bool {
+        if type == registered { return true }
+        guard let have = UTType(type.rawValue), let want = UTType(registered.rawValue) else { return false }
+        return have.conforms(to: want)
     }
 }
