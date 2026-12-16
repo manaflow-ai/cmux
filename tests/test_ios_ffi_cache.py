@@ -165,7 +165,9 @@ class FFICacheTest(FFIRepoCase):
         self.assertNotIn(p.stdout.strip(), (key, changed))
 
     def test_uncommitted_input_has_no_key(self):
-        write(self.checkout / "cmux-tui/Cargo.lock", "# edited\n")
+        # The app helper watches the phone workspace directly. The infra overlay also watches
+        # the joined cmux-tui workspace, so mutate the shared phone manifest for both helpers.
+        write(self.checkout / "cmux-next-ios/rust/Cargo.toml", "[package]\nname = \"anchor\"\n# edited\n")
         p = self.run_helper("key", str(self.checkout), str(self.work / "inputs.json"))
         self.assertEqual(p.returncode, 3)
 
