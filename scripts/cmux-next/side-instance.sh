@@ -1320,7 +1320,11 @@ PY
         [[ -n "$new" ]] && break
         /bin/sleep 0.5
       done
-      [[ -n "$new" ]] || die "no new window appeared after $action in $name (see: side-instance.sh windows $name)"
+      if [[ -z "$new" ]]; then
+        # Already open (a second run): the action raised it again, so shoot the newest visible window that is not main.
+        new="$(python3 -I "$sw" "$sock" list | awk -v pal="$([[ "$cmd" == open-palette ]] && echo 1 || echo 0)" '$3 == "visible" && $2 != "main" && $1 > 0 && ($2 == "panel") == (pal == 1) {id=$1} END {print id}')"
+      fi
+      [[ -n "$new" ]] || die "no window of $action in $name (see: side-instance.sh windows $name)"
       /bin/sleep 1
       python3 -I "$sw" "$sock" shot --out "$out" --id "$new"
     fi
