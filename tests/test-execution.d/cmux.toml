@@ -6,6 +6,10 @@ path = "tests/test_cmux_binaries_prune.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_browser_repl_guide.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_browser_skill.py"
 lane = "linux-guard"
 
@@ -27,6 +31,10 @@ path = "tests/test_cmux_dev_manifest.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_diagnostics_skill.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_duress_workflow.py"
 lane = "linux-guard"
 
@@ -42,6 +50,11 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that 
 [[test]]
 path = "tests/test_cmux_machine_channel_lane.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_machine_channel_mac_app_dev.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_machine_channel_mac_app_dev.py"
 
 [[test]]
 path = "tests/test_cmux_machine_channel_no_run_cancel.py"
@@ -64,6 +77,11 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_arch_layers.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). arch-layers.py is a report for the refactor lane, not a gate; run python3 tests/test_cmux_next_arch_layers.py yourself after changing it or architecture-layers.json (under 1 s, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_at_land.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_at_land.py"
 
 [[test]]
 path = "tests/test_cmux_next_autofix_cli_requests.py"
@@ -107,6 +125,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18); run python3 
 path = "tests/test_cmux_next_compile_trailer.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). The compile trailer rule runs only in the local pre-push hook; run python3 -I tests/test_cmux_next_compile_trailer.py yourself (about 25 s, git and loopback HTTP only, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_daemon_test_products.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_deferred_terminate.py"
@@ -276,6 +298,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cmux_next_media_base_build_keeps_afters.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_media_clip_clock_cap.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_media_clip_clock_cap.py"
 
 [[test]]
 path = "tests/test_cmux_next_media_defer_keeps_clips.py"

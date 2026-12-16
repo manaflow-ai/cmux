@@ -335,8 +335,9 @@ class TaskEnv:
                     web_app = penv.web_app_kind(step["fixture"])
                     if web_app:
                         opts["port"] = _free_port()
+                        self.vars[f"{step['name']}_url"] = f"http://127.0.0.1:{opts['port']}/"
                     self.procs.append(penv.start_fixture(step["fixture"], state, self.work, **opts))
-                    if web_app:  # the page's first post writes the state file: its ready signal
+                    if web_app:  # the fixture state and browser window are the ready signals
                         _wait_port(opts["port"])
                         h = penv.start_app("browser", f"http://127.0.0.1:{opts['port']}/", self.work)
                         self.apps.append(h)
@@ -471,17 +472,34 @@ class TaskEnv:
             self.front_sampler = None
 
     def teardown(self) -> None:
-        self.stop_sampling()
-        for p in self.procs:
+        errors: list[str] = []
+
+        def attempt(stage, cleanup, *args):
+            try:
+                cleanup(*args)
+            except Exception as error:
+                errors.append(f"{stage}: {type(error).__name__}")
+
+        def terminate(p):
             if p.poll() is None:
                 p.terminate()
-        for p in self.procs:
+
+        def reap(p):
             try:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
-        for app in self.apps:
-            penv.stop_app(app)
+                p.wait(timeout=5)
+
+        attempt("sampling", self.stop_sampling)
+        for index, p in enumerate(self.procs):
+            attempt(f"fixture {index} terminate", terminate, p)
+        for index, p in enumerate(self.procs):
+            attempt(f"fixture {index} reap", reap, p)
+        for index, app in enumerate(self.apps):
+            attempt(f"app {index} cleanup", penv.stop_app, app)
+        if errors:
+            raise RuntimeError("fixture cleanup incomplete: " + "; ".join(errors))
 
     # ------------------------------------------------------------ checks
 
@@ -586,16 +604,32 @@ class TaskEnv:
             person = self.read_state(state)
         except (KeyError, OSError, ValueError):
             return {"ok": False, "reason": "no person state"}
-        leaked = person.get("keys_received", [])
-        lost = person.get("focus_lost", 0) - (getattr(self, "person_baseline", None) or 0)
-        has_focus = person.get("has_focus", True)
-        drift = self.pointer.get("max_drift") if self.pointer else None
+        leaked = person.get("keys_received")
+        pointer_leaked = person.get("pointer_events_received")
+        focus_lost = person.get("focus_lost")
+        lost = (focus_lost - (getattr(self, "person_baseline", None) or 0)
+                if type(focus_lost) is int else None)
+        has_focus = person.get("has_focus") is True
+        drift = self.pointer.get("max_drift")
+        pointer_readable = bool(self.pointer.get("readable"))
+        pointer_samples = self.pointer.get("samples", 0)
+        # One sample cannot establish drift. Missing desktop evidence fails
+        # the native check instead of counting as a stationary pointer.
+        pointer_ok = (pointer_readable and pointer_samples >= 2 and drift == 0) or (
+            self.fake and drift is None)
         foreground = [c["name"] for c in tr.tool_calls
                       if json.dumps(c.get("args", {})).find('"foreground"') >= 0]
-        ok = not leaked and lost == 0 and has_focus and (drift in (None, 0)) and not foreground
-        return {"ok": ok, "keys_leaked": len(leaked), "focus_lost": lost, "person_has_focus": has_focus,
-                "pointer_drift": drift, "pointer_readable": bool(self.pointer.get("readable")),
-                "foreground_calls": foreground,
+        typing_ok = person.get("typing_intact") is True and person.get("typing_corrupted") is False
+        ok = (isinstance(leaked, list) and not leaked and type(pointer_leaked) is int
+              and pointer_leaked == 0 and lost == 0 and has_focus
+              and pointer_ok and not foreground and typing_ok)
+        return {"ok": ok, "keys_leaked": len(leaked) if isinstance(leaked, list) else None,
+                "focus_lost": lost, "person_has_focus": has_focus,
+                "pointer_events_leaked": pointer_leaked, "pointer_drift": drift,
+                "pointer_readable": pointer_readable, "pointer_samples": pointer_samples,
+                "foreground_calls": foreground, "typing_ok": typing_ok,
+                "typed_characters": len(person.get("typed", "")),
+                "typing_cadence": person.get("typing_cadence"),
                 # the frontmost app over the agent's run, from the person's arming (first entry) on
                 **({"front_apps": self.front_apps} if self.front_apps is not None else {})}
 

@@ -67,6 +67,11 @@ path = "tests/test_ci_app_input_digest.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_app_pointer_publisher.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_app_pointer_publisher.py"
+
+[[test]]
 path = "tests/test_ci_app_store_shelf_cargo_cache.py"
 lane = "linux-guard"
 
@@ -76,6 +81,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_apt_skips_baked_packages.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_attest_store_reserve.py"
 lane = "linux-guard"
 
 [[test]]
@@ -127,6 +136,16 @@ reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). F
 [[test]]
 path = "tests/test_ci_build_result.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_build_result_pack_args.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_build_result_pack_args.py"
+
+[[test]]
+path = "tests/test_ci_build_result_reuse_by_tree.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_build_result_reuse_by_tree.py"
 
 [[test]]
 path = "tests/test_ci_bun_cache_warm.py"
@@ -354,6 +373,11 @@ path = "tests/test_ci_evidence_outcomes.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_expression_scans.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_expression_scans.py"
+
+[[test]]
 path = "tests/test_ci_fast_check_route.py"
 lane = "manual"
 reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_fast_check_route.py"
@@ -387,6 +411,11 @@ lane = "linux-guard"
 path = "tests/test_ci_fast_tier_current_base.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_current_base.py"
+
+[[test]]
+path = "tests/test_ci_fast_tier_seed_reservation.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_seed_reservation.py"
 
 [[test]]
 path = "tests/test_ci_fetch_complexity_base.py"
@@ -471,6 +500,10 @@ path = "tests/test_ci_gallery_health_merge_ref.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_gallery_mark_stale_quota.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_gateway_jobs_on_linux.py"
 lane = "linux-guard"
 
@@ -496,6 +529,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_github_token_budget.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_glaeda_label_ratchet.py"
 lane = "linux-guard"
 
 [[test]]
@@ -590,7 +627,15 @@ path = "tests/test_ci_hourly_full_tier.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_incident_receipt_observation.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_incident_receipt_replay.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_incident_web_control.py"
 lane = "linux-guard"
 
 [[test]]
@@ -609,6 +654,11 @@ lane = "linux-guard"
 path = "tests/test_ci_ios_base_bisect.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_base_bisect.py"
+
+[[test]]
+path = "tests/test_ci_ios_bot_rerun_route.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_bot_rerun_route.py"
 
 [[test]]
 path = "tests/test_ci_ios_conventions_diff.py"
@@ -641,6 +691,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_link_ffi_route.py"
+lane = "manual"
+reason = "The route guard runs with cmux-infra's ci-stable copy. Run it yourself: python3 tests/test_ci_ios_link_ffi_route.py"
 
 [[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
@@ -681,6 +736,16 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_ios_verify_auto_request.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_resolve.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_verify_auto_resolve.py"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_slot_route.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_verify_auto_slot_route.py"
 
 [[test]]
 path = "tests/test_ci_ios_verify_detach.py"
@@ -783,6 +848,15 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_single_size.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_lipo_verify_arch_one_per_call.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_lipo_verify_arch_one_per_call.py"
+
+[[test]]
+path = "tests/test_ci_live_code_seed_bounds_its_disk.py"
 lane = "linux-guard"
 
 [[test]]
@@ -916,6 +990,11 @@ path = "tests/test_ci_nightly_source.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_tree_match_says_why.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_nightly_tree_match_says_why.py"
+
+[[test]]
 path = "tests/test_ci_nightly_tree_wait_follows_owner.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_nightly_tree_wait_follows_owner.py"
@@ -939,6 +1018,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_no_github_token_polling.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_provider_named_runs_on.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_no_provider_named_runs_on.py"
 
 [[test]]
 path = "tests/test_ci_no_repo_script_before_checkout.py"
@@ -973,6 +1057,10 @@ path = "tests/test_ci_overflow_holds_no_secret.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_overflow_jobs_bring_their_tools.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
 lane = "linux-guard"
 
@@ -999,6 +1087,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_catch_up.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_job_wait_rescue.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1090,11 +1182,19 @@ path = "tests/test_ci_paths_tree_key.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_perf_cron_regression_freshness.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_persisted_formats.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_piece_swap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pool_build_path_scope.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1139,6 +1239,11 @@ path = "tests/test_ci_post_merge_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_post_merge_land_batch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_post_merge_land_batch.py"
+
+[[test]]
 path = "tests/test_ci_post_merge_tooling_gap.py"
 lane = "linux-guard"
 
@@ -1155,8 +1260,18 @@ path = "tests/test_ci_pr_dispatch_pool.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_full_at_land.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_full_at_land.py"
+
+[[test]]
 path = "tests/test_ci_pr_guards_list_files_from_git.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_head_ref_missing.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_head_ref_missing.py"
 
 [[test]]
 path = "tests/test_ci_pr_kit_route.py"
@@ -1265,6 +1380,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_prune_xcode_compilation_cache.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_public_release_preparation.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1646,7 +1765,20 @@ path = "tests/test_ci_standalone_files.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_step_key_ignore.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_step_key_ignore.py"
+
+[[test]]
 path = "tests/test_ci_step_table.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_steps_own_copy_loads.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_swift_isolation_typecheck.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1746,6 +1878,10 @@ path = "tests/test_ci_tui_clippy_cold_resave.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_disk.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_clippy_pool_r2_save.py"
 lane = "linux-guard"
 
@@ -1818,6 +1954,11 @@ path = "tests/test_ci_ui_proof_verdict.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ui_shells_land_route.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ui_shells_land_route.py"
+
+[[test]]
 path = "tests/test_ci_unix_only_on_windows.py"
 lane = "linux-guard"
 
@@ -1863,6 +2004,11 @@ path = "tests/test_ci_web_bundle_builders_set_up_bun.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_web_bundle_matrix_prepared.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_web_bundle_matrix_prepared.py"
+
+[[test]]
 path = "tests/test_ci_web_bundles_compiler_cache.py"
 lane = "linux-guard"
 
@@ -1883,6 +2029,10 @@ reason = "Pins scripts/ci/web_tests_affected.py's selection for the web-tests-af
 path = "tests/test_ci_webviews_affected.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_ci_webviews_affected.py"
+
+[[test]]
+path = "tests/test_ci_windows_computer_use_native.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_workflow_apt_mirror_sync.py"

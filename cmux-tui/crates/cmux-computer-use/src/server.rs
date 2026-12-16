@@ -355,27 +355,56 @@ impl Conn {
 /// and never misses a card's last state.
 #[derive(Default)]
 struct Outbox {
-    state: Mutex<(Vec<(String, Value)>, bool)>,
+    state: Mutex<OutboxState>,
     ready: std::sync::Condvar,
 }
 
+#[derive(Default)]
+struct OutboxState {
+    // Insertion order is preserved until the writer takes a batch.
+    lines: Vec<Value>,
+    slots: std::collections::HashMap<String, usize>,
+    closed: bool,
+}
+
+impl OutboxState {
+    fn take_lines(&mut self) -> Vec<Value> {
+        self.slots.clear();
+        std::mem::take(&mut self.lines)
+    }
+}
+
 impl Outbox {
+    #[cfg(all(test, unix))]
+    fn pending(&self) -> Vec<Value> {
+        lock(&self.state).lines.clone()
+    }
+
     fn push(&self, line: &Value) -> bool {
         let mut state = lock(&self.state);
-        if state.1 {
+        if state.closed {
             return false;
         }
-        let key = line.get("session").and_then(Value::as_str).unwrap_or_default().to_string();
-        match state.0.iter_mut().find(|(k, _)| *k == key) {
-            Some(slot) => slot.1 = line.clone(),
-            None => state.0.push((key, line.clone())),
+        let key = line.get("session").and_then(Value::as_str).unwrap_or_default();
+        let index = state.slots.get(key).copied();
+        if let Some(slot) = index.and_then(|i| state.lines.get_mut(i)) {
+            *slot = line.clone();
+        } else {
+            let index = state.lines.len();
+            state.slots.insert(key.to_owned(), index);
+            state.lines.push(line.clone());
         }
         self.ready.notify_one();
         true
     }
 
     fn close(&self) {
-        lock(&self.state).1 = true;
+        {
+            let mut state = lock(&self.state);
+            state.closed = true;
+            state.slots.clear();
+            state.lines.clear();
+        }
         self.ready.notify_all();
     }
 
@@ -384,15 +413,15 @@ impl Outbox {
         loop {
             let lines = {
                 let mut state = lock(&self.state);
-                while state.0.is_empty() && !state.1 {
+                while state.lines.is_empty() && !state.closed {
                     state = self.ready.wait(state).unwrap_or_else(PoisonError::into_inner);
                 }
-                if state.1 {
+                if state.closed {
                     return;
                 }
-                std::mem::take(&mut state.0)
+                state.take_lines()
             };
-            for (_, line) in lines {
+            for line in lines {
                 let mut text = line.to_string();
                 text.push('\n');
                 let _guard = lock(writer);

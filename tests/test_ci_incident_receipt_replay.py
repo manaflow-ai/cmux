@@ -41,6 +41,106 @@ class ReceiptReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.validate(invalid)
 
+
+    def test_web_receipts_are_pinned_and_reproduce_named_tests(self):
+        cases = (
+            "composer-clear-compiled",
+            "transcript-duplicate-worked-row",
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                receipt = json.loads((RECEIPT.parent / (case + ".json")).read_text())
+                replay.validate(receipt)
+                detector = receipt["detector"]
+                self.assertEqual(detector["kind"], "web")
+                self.assertEqual(len(detector["red_tests"]), 2)
+                invalid = copy.deepcopy(receipt)
+                invalid["negative_control"]["revision"] = "f" * 40
+                with self.assertRaises(ValueError):
+                    replay.validate(invalid)
+                invalid = copy.deepcopy(receipt)
+                invalid["detector"]["command"] = ["bun", "test"]
+                with self.assertRaises(ValueError):
+                    replay.validate(invalid)
+
+    def test_web_route_requires_tracked_file_and_actual_web_unit(self):
+        receipt = json.loads((RECEIPT.parent / "composer-clear-compiled.json").read_text())
+        detector = receipt["detector"]
+        path = detector["path"]
+        relative = path[len("webviews/"):]
+
+        class Planner:
+            def __init__(self):
+                self.files = [relative]
+                self.browser = False
+
+            def web_tests(self, root):
+                return self.files
+
+            def is_browser_test(self, root, test):
+                return self.browser
+
+        planner = Planner()
+        plan = {"all": True, "not_run": []}
+        def status(selection, present=True):
+            return replay.route_status(detector, present,
+                                       replay.detector_lanes(ROOT, detector, planner),
+                                       plan, selection)
+        self.assertEqual(status({"web": {relative}}), "selected")
+        self.assertEqual(status({"web": {"*"}}), "selected")
+        self.assertEqual(status({"python": {"*"}}), "not_selected")
+        self.assertEqual(status({"web": {path}}), "not_selected")
+        self.assertEqual(status({"web": {"*"}}, False), "missing_detector")
+        plan["not_run"] = [{"what": relative, "why": "excluded"}]
+        self.assertEqual(status({"web": {"*"}}), "not_selected")
+        plan["not_run"] = []
+        planner.browser = True
+        self.assertEqual(status({"web": {"*"}}), "wrong_lane")
+        planner.browser = False
+        planner.files = []
+        self.assertEqual(status({"web": {"*"}}), "unregistered")
+
+    def test_web_control_checks_exact_blobs_without_claiming_execution(self):
+        receipt = json.loads((RECEIPT.parent / "composer-clear-compiled.json").read_text())
+        history, detector, control = receipt["history"], receipt["detector"], receipt["negative_control"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args],
+                                               stderr=subprocess.STDOUT).decode().strip()
+            git("init", "-q")
+            git("config", "user.email", "fixture@example.invalid")
+            git("config", "user.name", "Fixture")
+            source = root / history["source_path"]
+            source.parent.mkdir(parents=True)
+            source.write_text(control["to"] + "\n")
+            git("add", ".")
+            git("commit", "-qm", "bad")
+            history["bad"] = git("rev-parse", "HEAD")
+            history["bad_source_blob"] = git("rev-parse", f"HEAD:{history['source_path']}")
+            source.write_text(control["from"] + "\n")
+            test = root / detector["path"]
+            test.parent.mkdir(parents=True)
+            test.write_text("// a fixture, never executed\n")
+            git("add", ".")
+            git("commit", "-qm", "good")
+            history["good"] = git("rev-parse", "HEAD")
+            history["good_source_blob"] = git("rev-parse", f"HEAD:{history['source_path']}")
+            history["detector_revision"] = control["revision"] = history["good"]
+            history["control_source_blob"] = history["good_source_blob"]
+            history["control_detector_blob"] = git("rev-parse", f"HEAD:{detector['path']}")
+            report = replay.historical_replay(root, receipt, history["good"])
+            self.assertEqual(report["status"], "unsupported", report)
+            self.assertEqual(report["control_source"], "confirmed")
+            self.assertEqual(replay.overall("selected", "confirmed", report["status"], "reported_pass"),
+                             "incomplete")
+            history["control_detector_blob"] = "a" * 40
+            self.assertEqual(replay.web_control_evidence(root, receipt)["status"], "source_identity_mismatch")
+            history["control_detector_blob"] = git("rev-parse", f"HEAD:{detector['path']}")
+            control["from"] = "missing unique anchor"
+            self.assertEqual(replay.web_control_evidence(root, receipt)["status"], "oracle_mismatch")
+
+
     def test_removed_detector_cannot_be_rescued_by_broad_plan(self):
         self.plan["all"] = True
         self.selection["python"] = {"*"}

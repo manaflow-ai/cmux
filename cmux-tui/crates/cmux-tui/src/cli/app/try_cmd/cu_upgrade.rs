@@ -140,7 +140,7 @@ pub(in crate::cli) fn system_restage(helper: &Path) -> Result<PathBuf, String> {
     let parts = cmux_signed_bundle::digest_parts(helper::EXECUTABLE);
     let staged = cmux_signed_bundle::stage(
         helper,
-        &cmux_signed_bundle::helper_folder(&home, &id),
+        &cmux_signed_bundle::folder_for(&home, helper, &id),
         &parts,
         |copy| cmux_signed_bundle::verify(copy, &requirement),
     )?;

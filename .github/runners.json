@@ -83,7 +83,6 @@
     "linux_owned_small": {
       "why": "Kept in the maintainers' notes.",
       "members": [
-        "glaeda-linux-arm64",
         "blacksmith-2vcpu-ubuntu-2404",
         "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -611,10 +610,6 @@
       "class": "macos-runtime-tests",
       "placement_followup": "Kept in the maintainers' notes."
     },
-    "stable-next.yml#perf-budgets-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "stable-next.yml#sign": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -1040,15 +1035,6 @@
             0.82
           ]
         },
-        "pending": "Kept in the maintainers' notes."
-      },
-      "ci-web.yml#webviews-typecheck": {
-        "routes": [
-          16,
-          32
-        ],
-        "target": 4,
-        "measured": {},
         "pending": "Kept in the maintainers' notes."
       },
       "cmux-actions.yml#check": {

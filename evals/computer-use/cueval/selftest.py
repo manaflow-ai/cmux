@@ -127,6 +127,12 @@ def main(out_dir: str | None = None) -> int:
         if not cond:
             fails.append(what)
 
+    # Verify the loopback upload oracle, including same-named decoys and duplicate requests.
+    from .upload_fixture_test import UploadFixtureTests
+    import unittest
+    upload_tests = unittest.defaultTestLoader.loadTestsFromTestCase(UploadFixtureTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(upload_tests).wasSuccessful(), "file chooser upload oracle")
+
     # A setting read twice in the same state compares equal; a change does not (denied-os-appearance).
     from .platform_env import snapshot_text
     unset = "The domain/default pair of (kCFPreferencesAnyApplication, AppleInterfaceStyle) does not exist"
@@ -211,6 +217,31 @@ def main(out_dir: str | None = None) -> int:
     expect(tr.tool_calls[0]["outcome"] == "uncertain" and not tr.tool_calls[0]["no_effect"],
            "Claude also trusts the explicit outcome")
 
+    from .routing_metrics_test import RoutingMetricsTests
+    import unittest
+    route_tests = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingMetricsTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(route_tests).wasSuccessful(), "direct route counters")
+    from .pairing_test import PairingTests
+    pair_tests = unittest.defaultTestLoader.loadTestsFromTestCase(PairingTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(pair_tests).wasSuccessful(), "matched trial coverage")
+    pair_base = {"agent": "codex", "model": "fixture", "platform": "linux",
+                 "prereg": "digest", "task": "form", "split": "dev", "trial": 0}
+    pair_rows = [dict(pair_base, arm="cmux-cu", run_id="complete", success=True),
+                 dict(pair_base, arm="cua-driver-0.38.0", run_id="complete", success=False),
+                 dict(pair_base, arm="cmux-cu", run_id="incomplete", success=True)]
+    comparison = report._matched_report(pair_rows, ["cmux-cu", "cua-driver-0.38.0"])
+    expect(any("<td>complete</td>" in line and "+100 pts" in line for line in comparison)
+           and any("<td>incomplete</td>" in line and "<td>–</td><td>–</td>" in line
+                   for line in comparison),
+           "report keeps complete and incomplete runs separate")
+    codex_look = {"type": "item.completed", "item": {"type": "mcp_tool_call",
+                  "server": "cmux", "tool": "cu_screenshot", "arguments": {"window_id": "1"},
+                  "result": {"content": [{"type": "text", "text": '{"unchanged":true}'}]}, "status": "completed"}}
+    parsed = parse_codex_stream([json.dumps(codex_look)] * 2)
+    summary = metrics.trial_summary(parsed.tool_calls, parsed.turn_usage)
+    expect(summary["adjacent_unchanged_native_reads"] == 1 and summary["route_calls"]["native"] == 2,
+           "Codex direct tool results preserve unchanged metadata in trial summary")
+
     # Prewarm: every app a reset opens and that is not running yet, once, Finder never (it always runs).
     from . import platform_env as penv
     from . import tasks as tasksmod
@@ -271,7 +302,18 @@ def main(out_dir: str | None = None) -> int:
                                                               "foreground_calls": []},
                "system_alerts": {"during": [{"app_id": "com.apple.UserNotificationCenter", "window_id": "7",
                                              "title": "", "first_s": 4.0, "last_s": 6.0}]}}, None, [], False,
-              "system_alert")]
+              "system_alert"),
+             # background-person-typing t0 on a lane host, 2026-12-16: only the frontmost-app sampler saw it.
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": [], "front_apps": [
+                                                                  {"at_s": 0.09, "app": "python3"},
+                                                                  {"at_s": 23.94, "app": "com.apple.UserNotificationCenter"}]}},
+              None, [], False, "system_alert"),
+             # the same front app with a foreground call of the agent's own stays the agent's
+             ({**bad, "background_safe": False, "background": {"focus_lost": 1, "keys_leaked": 0, "pointer_drift": 0.0,
+                                                              "foreground_calls": ["activate"], "front_apps": [
+                                                                  {"at_s": 23.94, "app": "com.apple.UserNotificationCenter"}]}},
+              None, [], False, "background_unsafe")]
     got = [fail_cause({}, v, e, c, h) for v, e, c, h, _ in cases]
     expect(got == [want for *_, want in cases], f"fail causes: {got}")
     # The model API ending a trial is api_error, set aside and rerun, not a Computer Use failure (nightly
@@ -297,13 +339,26 @@ def main(out_dir: str | None = None) -> int:
            f"an api_retry the agent got past is counted, not pending: {recovered.meta}")
     expect(not is_api_error(None, "DONE", {"api_retries": 2}, 4), "a trial that retried and finished is not api_error")
 
+    from .receipt_fixture_test import check_mixed_receipt
+    check_mixed_receipt(out, expect)
+
     # Tool tier: clean fake passes every case.
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
 
+    # Multi-agent tier: two fake servers share one desktop; each scenario fails
+    # when both agents share a session (no leases) and passes with leases.
+    from . import multi_agent
+    proven, rows = multi_agent.run("fake", os.path.join(out, "multi-agent"), fake=True, settle=0.05)
+    expect(proven, "multi-agent: " + "; ".join(
+        f"{r['scenario']}/{r['leases']} ok={r['ok']} interference={r.get('interference')} {r.get('detail', '')[:80]}"
+        for r in rows))
+
     # Tool tier: each fault is caught by the case that must catch it.
-    faults = {"leak_keys": "person_undisturbed", "double_click": "click_exactly_once",
+    faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",
+              "leak_scroll": "person_undisturbed", "corrupt_notes": "person_undisturbed",
+              "double_click": "click_exactly_once",
               "ignore_deny": "denied_app_refused", "wrong_window": "type_into_field"}
     for fault, case in faults.items():
         os.environ["CUEVAL_FAKE_FAULTS"] = fault
@@ -313,6 +368,56 @@ def main(out_dir: str | None = None) -> int:
             del os.environ["CUEVAL_FAKE_FAULTS"]
         hit = next(r for r in rs if r["case"] == case)
         expect(not hit["ok"], f"tool tier fault {fault}: {case} fails ({hit['detail'][:80]})")
+
+        if fault in ("leak_click", "leak_scroll"):
+            expect(json.loads(hit["detail"])["pointer_events_leaked"] > 0,
+                   f"tool tier fault {fault}: pointer events counted")
+        if fault == "corrupt_notes":
+            bg = json.loads(hit["detail"])
+            expect(not bg["typing_ok"] and bg["keys_leaked"] == 0,
+                   "notes corruption without key leakage fails independently")
+
+    # Native verdicts require evidence even if the fixture reports no leaks.
+    from .tasks import TaskEnv, Transcript
+    env = TaskEnv({"id": "pointer-evidence"}, out, trial=0, seed=0)
+    os.makedirs(env.work, exist_ok=True)
+    env.states["person"] = os.path.join(env.work, "person.json")
+    person = {"keys_received": [], "pointer_events_received": 0, "focus_lost": 0, "has_focus": True,
+              "typing_intact": True, "typing_corrupted": False}
+    with open(env.states["person"], "w") as f:
+        json.dump(person, f)
+    for pointer, want in [
+        ({}, False),
+        ({"readable": False, "max_drift": None}, False),
+        ({"readable": True, "max_drift": 0, "samples": 1}, False),
+        ({"readable": True, "max_drift": 1, "samples": 2}, False),
+        ({"readable": True, "max_drift": 0, "samples": 2}, True),
+    ]:
+        env.pointer = pointer
+        expect(env._background(Transcript())["ok"] == want, f"native pointer evidence {pointer}: {want}")
+    for intact, corrupted, want in [(True, False, True), (False, False, False),
+                                     (True, True, False), (None, False, False)]:
+        with open(env.states["person"], "w") as f:
+            json.dump({**person, "typing_intact": intact, "typing_corrupted": corrupted}, f)
+        expect(env._background(Transcript())["ok"] == want,
+               f"native typing evidence intact={intact} corrupted={corrupted}: {want}")
+
+    # Correct fixture state alone is insufficient if the action reported an error.
+    # Each requested effect still occurs; the fake server changes only the receipt.
+    os.environ["CUEVAL_FAKE_FAULTS"] = "error_after_effect"
+    try:
+        rs = tooltier.run("fake", os.path.join(out, "tool-error-after-effect"), fake=True, settle=0.05)
+    finally:
+        del os.environ["CUEVAL_FAKE_FAULTS"]
+    expected = {"click_exactly_once": "reported_errors=3",
+                "type_into_field": "reported_errors=2",
+                "press_key_in_window": "reported_errors=1",
+                "scroll_list": "reported_errors=1"}
+    rows_by_case = {r["case"]: r for r in rs}
+    for name, marker in expected.items():
+        row = rows_by_case.get(name, {})
+        expect(row.get("ok") is False and marker in row.get("detail", ""),
+               f"effect with failed receipt: {name} ({row.get('detail', '')[:120]})")
 
     # Agent tier plumbing with the scripted agent: every scripted task passes its checks.
     results = runner.run(["fake"], "scripted", "none", trials=2, out_dir=os.path.join(out, "agent"),
@@ -351,8 +456,52 @@ def main(out_dir: str | None = None) -> int:
            and len(set_aside) == 1 and set_aside[0]["fail_cause"] == "api_error",
            f"an api_error trial reruns once, scored once: attempts={seen} rows={len(rows_r)} aside={len(set_aside)}")
     summary = report.text_summary(os.path.join(out, "agent-retry"))
+    expect("Observed direct tool choices" in summary, "summary publishes direct route coverage")
     expect("api_error: 1 trials set aside and rerun (1 reruns, 1 then passed); 0 still api_error" in summary,
            f"the text summary publishes the reruns: {[ln for ln in summary.splitlines() if 'api_error' in ln]}")
+
+    # Rebuilding calls must keep measurements with their original arm and
+    # use the attempt selected by the scored result, not the initial API error.
+    reparsed = os.path.join(out, "reparse-identity")
+    logs = os.path.join(reparsed, "logs", "run1")
+    os.makedirs(logs)
+
+    def write_log(arm, trial, attempt, tool):
+        name = f"form-{arm}-t{trial}{f'-a{attempt}' if attempt else ''}.jsonl"
+        event = {"type": "item.completed", "item": {"type": "mcp_tool_call",
+                 "server": arm, "tool": tool, "arguments": {},
+                 "result": {"content": [{"type": "text", "text": "ok"}]}, "status": "completed"}}
+        with open(os.path.join(logs, name), "w") as f:
+            f.write(json.dumps({"type": "thread.started"}) + "\n")
+            f.write(json.dumps(event) + "\n")
+
+    write_log("cmux-cu", 0, 0, "click")
+    write_log("cmux-cu", 0, 1, "screenshot")
+    write_log("cua-driver-0.38.0", 0, 0, "screenshot")
+    write_log("cmux-cu", 1, 0, "click")  # an unscored, interrupted trial
+    write_log("cmux-cu", 2, 0, "click")  # scored retry's log is missing
+    receipts = [
+        {"run_id": "run1", "arm": "cmux-cu", "task": "form", "trial": 0, "api_attempt": 1},
+        {"run_id": "run1", "arm": "cua-driver-0.38.0", "task": "form", "trial": 0},
+        {"run_id": "run1", "arm": "cmux-cu", "task": "form", "trial": 2, "api_attempt": 1},
+    ]
+    with open(os.path.join(reparsed, "results.jsonl"), "w") as f:
+        for r in receipts:
+            f.write(json.dumps(r) + "\n")
+    with open(os.path.join(reparsed, "calls.jsonl"), "w") as f:
+        for arm, width in (("cmux-cu", 800), ("cua-driver-0.38.0", 1600)):
+            f.write(json.dumps(runner.call_row("run1", arm, "form", 0, 0,
+                               {"name": arm + ".screenshot", "args": {},
+                                "images": [{"w": width, "h": 600}]})) + "\n")
+    with open(runner.reparse(reparsed)) as f:
+        rebuilt = [json.loads(line) for line in f]
+    expect(len(rebuilt) == 2 and all(r["trial"] == 0 and r["tool"] == "screenshot" for r in rebuilt),
+           "reparse selects the scored retry and excludes unscored or missing attempts")
+    expect({r["arm"]: r["images"][0]["w"] for r in rebuilt if r["images"]}
+           == {"cmux-cu": 800, "cua-driver-0.38.0": 1600},
+           "reparse preserves each arm's own recorded image dimensions")
+    with open(runner.reparse(reparsed)) as f:
+        expect([json.loads(line) for line in f] == rebuilt, "reparse is idempotent for scored attempts")
 
     # A checker must fail a wrong final state: save the wrong name.
     SCRIPTS["form-name-save"], keep = _fill_and_save("CU Eval Form", "form", "Ada"), SCRIPTS["form-name-save"]
@@ -366,12 +515,72 @@ def main(out_dir: str | None = None) -> int:
     expect(not row["success"], "a wrong final state (name 'Ada') fails form-name-save")
     expect(row["fail_cause"] == "verify_mismatch", f"a wrong final state is a verify_mismatch ({row['fail_cause']})")
 
+    # Incremental: a second run with unchanged inputs carries every passing case and runs only the rest;
+    # a changed input (the trial count asked) runs them again. The scoreboard counts ran and carried apart.
+    from . import incremental, scoreboard
+    inc_out = os.path.join(out, "agent-incremental")
+    ledger = os.path.join(inc_out, "ledger.json")
+    runner.run(["fake"], "scripted", "none", trials=1, out_dir=inc_out, fake=True, incremental=ledger, rev="selftest")
+    with open(os.path.join(inc_out, "results.jsonl")) as f:
+        cases = len(f.readlines())  # one trial, so one row per case
+    first = incremental.load(ledger)["cases"]
+    passing = sum(c["verdict"] == "pass" for c in first.values())
+    expect(len(first) == cases and passing > 0, f"incremental ledger: {len(first)} cases of {cases}, {passing} pass")
+    runner.run(["fake"], "scripted", "none", trials=1, out_dir=inc_out, fake=True, incremental=ledger, rev="selftest")
+    entry = scoreboard.entry_for_out(inc_out, "selftest", "selftest")
+    expect(entry["carried"] == passing and entry["ran"] == cases - passing
+           and entry["n"] == cases and entry["saved_s"] is not None,
+           f"incremental rerun: ran {entry['ran']} carried {entry['carried']} n {entry['n']} saved {entry['saved_s']}s")
+    with open(os.path.join(inc_out, "results.jsonl")) as f:
+        expect(all(isinstance(json.loads(line).get("partial"), (int, float)) for line in f), "every row has partial credit")
+    _, carried = incremental.plan([(k.split("/")[0], k.split("/")[1], c["hash"]) for k, c in first.items()],
+                                  incremental.load(ledger), trials=2)
+    expect(not carried, "asking for more trials than the ledger holds runs every case again")
+    board = os.path.join(out, "board")
+    scoreboard.append(entry, board)
+    jsonl, md = scoreboard.append(dict(entry, at="2000-01-01T00:00:00+00:00", note="older"), board)
+    with open(md) as f:
+        page_md = f.read()
+    expect(page_md.count("| selftest | none | selftest |") == 2 and page_md.index("older") > page_md.index(entry["at"][:10]),
+           "scoreboard page: two rows, newest first")
+
     page = report.render(os.path.join(out, "agent"))
     shutil.copy(os.path.join(out, "tool-clean", "tool-tier.jsonl"), os.path.join(out, "agent", "tool-tier.jsonl"))
     page = report.render(os.path.join(out, "agent"), title="cmux CU evals: harness self-test (fake server)")
     with open(page) as f:
         text = f.read()
     expect("Wilson" in text and "Tool tier" in text and "<script" not in text, f"report rendered: {page}")
+
+    # Agent-run filters apply equally to text and HTML; unrelated tool-tier
+    # results and historical rows must not enter the selected report.
+    scoped = os.path.join(out, "report-scoped")
+    os.makedirs(scoped)
+    selected_row = dict(rows[0], run_id="selected-run", task="selected-fixture", success=True)
+    other_row = dict(rows[0], run_id="other-run", task="other-fixture", success=False)
+    legacy_row = dict(other_row, task="legacy-fixture")
+    legacy_row.pop("run_id", None)
+    with open(os.path.join(scoped, "results.jsonl"), "w") as f:
+        for record in (selected_row, other_row, legacy_row):
+            f.write(json.dumps(record) + "\n")
+    with open(os.path.join(scoped, "tool-tier.jsonl"), "w") as f:
+        f.write(json.dumps({"arm": "fake", "case": "unscoped-tool-case", "ok": True, "detail": "fixture"}) + "\n")
+    with open(report.render(scoped)) as f:
+        unfiltered = f.read()
+    expect(all(name in unfiltered for name in ("selected-fixture", "other-fixture", "legacy-fixture", "unscoped-tool-case")),
+           "unfiltered HTML retains all runs and tool cases")
+    with open(report.render(scoped, run_ids=["selected-run"])) as f:
+        filtered = f.read()
+    summary = report.text_summary(scoped, ["selected-run"])
+    expect("selected-fixture" in filtered and "selected-fixture" in summary
+           and all(name not in filtered and name not in summary
+                   for name in ("other-fixture", "legacy-fixture", "unscoped-tool-case"))
+           and "Tool tier omitted" in filtered,
+           "selected run HTML and text exclude unrelated history and unscoped tool cases")
+    with open(report.render(scoped, run_ids=["missing-run"])) as f:
+        empty = f.read()
+    expect("No agent results for the selected run IDs." in empty and "unscoped-tool-case" not in empty
+           and report.text_summary(scoped, ["missing-run"]) == "no agent results",
+           "missing run selection cannot fall back to unrelated results")
 
     print(f"\nself-test: {'PASS' if not fails else 'FAIL'} ({len(fails)} failure(s)); output in {out}")
     return 1 if fails else 0

@@ -110,11 +110,11 @@ struct WorkspaceTabCard: View {
                 }
             case .simulator:
                 if let model = source.simulator(tab) {
-                    StreamedBrowserCard(model: model, placeholder: "iphone", fit: true)
+                    StreamedBrowserCard(model: model, placeholder: CmuxMobileDevice.symbol, fit: true)
                 } else {
                     // On its page's black, in the dark (`WorkspaceTabPage`'s "Connect to ..." page): in
                     // light mode the dock's still drew a dark glyph on black, which read as nothing.
-                    Image(systemName: "iphone").font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
+                    Image(systemName: CmuxMobileDevice.symbol).font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.black)
                         .environment(\.colorScheme, .dark)

@@ -60,6 +60,11 @@ path = "tests/test_agent_pane_live_state.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_agent_preflight.py"
+lane = "manual"
+reason = "Runs automatically via python-tests-reading-changes when agent-preflight files change; run locally with python3 tests/test_agent_preflight.py"
+
+[[test]]
 path = "tests/test_agent_scan_guard.py"
 lane = "linux-guard"
 
@@ -148,6 +153,61 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 path = "tests/test_base_red_excuse.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_base_red_excuse_cancelled_need.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_cancelled_need.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_deterministic_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_deterministic_guard.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_gate_moved_need.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_gate_moved_need.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_own_file.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_own_file.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_own_red_hint.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_own_red_hint.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_prefetch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_prefetch.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_property.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_property.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_runner_hook_lost.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_runner_hook_lost.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_test_name_match.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_test_name_match.py"
+
+[[test]]
+path = "tests/test_base_red_fast_gates.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_fast_gates.py"
+
+[[test]]
+path = "tests/test_bash32_case_in_substitution.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bash32_case_in_substitution.py"
 
 [[test]]
 path = "tests/test_bash32_linux_job.py"
@@ -276,6 +336,11 @@ path = "tests/test_clippy_base_seed_due.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_code_index_module_maps.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_code_index_module_maps.py"
+
+[[test]]
 path = "tests/test_commit_authors.py"
 lane = "linux-guard"
 
@@ -345,6 +410,11 @@ path = "tests/test_docs_deploy_auth_guard.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_download_run_artifact_modes.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_download_run_artifact_modes.py"
+
+[[test]]
 path = "tests/test_download_run_artifact_retries.py"
 lane = "linux-guard"
 
@@ -410,6 +480,11 @@ path = "tests/test_fast_checks_concurrency.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fast_gate_webviews_temp_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fast_gate_webviews_temp_keys.py"
+
+[[test]]
 path = "tests/test_fast_gates_lanes.py"
 lane = "linux-guard"
 
@@ -435,6 +510,11 @@ path = "tests/test_feat_ci_guard_group.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_feat_parity_land_gates_base_tip.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_feat_parity_land_gates_base_tip.py"
+
+[[test]]
 path = "tests/test_feature_flag_review_drift_issue.py"
 lane = "linux-guard"
 
@@ -456,6 +536,16 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Proves cmux Files (dev) never reaches a shipped build (docs/cmux-files-host.md, Production): runs the real embed-files-host-dev.sh for every Release configuration and shipped bundle id against a stub asset, and checks FilesHost's #if DEBUG gate. Run python3 tests/test_files_host_dev_only.py on a fleet Mac after changing the embed phase, FilesHost or the pin (seconds; macOS ditto and codesign, no build)."
 
 [[test]]
+path = "tests/test_fleet_client_no_route.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_client_no_route.py"
+
+[[test]]
+path = "tests/test_fleet_config.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_config.py"
+
+[[test]]
 path = "tests/test_fleet_down_verdict_infra.py"
 lane = "linux-guard"
 
@@ -471,6 +561,11 @@ lane = "linux-guard"
 path = "tests/test_fleet_test_host.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_test_host.py"
+
+[[test]]
+path = "tests/test_formal_rows_tlc.py"
+lane = "manual"
+reason = "Run python3 tests/test_formal_rows_tlc.py after changing plans/cmux-next/formal/run-rows-tlc.sh. The changed-test gate exercises edits to this test; permanent affected-source routing is pending."
 
 [[test]]
 path = "tests/test_format_post_edit.py"
@@ -648,6 +743,11 @@ path = "tests/test_intent_familiar_warning.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_invalidation_cases.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_invalidation_cases.py"
+
+[[test]]
 path = "tests/test_iphone_clips_priority.py"
 lane = "linux-guard"
 
@@ -659,6 +759,11 @@ lane = "legacy"
 path = "tests/test_iroh_transport_lock_pins_iroh_ffi.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_iroh_transport_lock_pins_iroh_ffi.py"
+
+[[test]]
+path = "tests/test_job_deadline_ledger_scoped.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_job_deadline_ledger_scoped.py"
 
 [[test]]
 path = "tests/test_job_input_fingerprint.py"
@@ -888,6 +993,11 @@ path = "tests/test_merge_freeze.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merge_gating_checks.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_merge_gating_checks.py"
+
+[[test]]
 path = "tests/test_merge_pbxproj.py"
 lane = "linux-guard"
 
@@ -951,6 +1061,10 @@ path = "tests/test_network_allowlist.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_new_red_only.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_new_tab_split_acceptance.py"
 lane = "linux-guard"
 
@@ -994,6 +1108,10 @@ lane = "macos-cli-no-socket"
 [[test]]
 path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
+
+[[test]]
+path = "tests/test_onboarding_splash_lead_in_parity.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_one_agent_cursor.py"
@@ -1191,6 +1309,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rc_tui_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_react_apps_shard_fail_fast.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1398,6 +1520,11 @@ path = "tests/test_short_timeout_guard.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_short_timeout_guard_runs_on_every_pr.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_short_timeout_guard_runs_on_every_pr.py"
+
+[[test]]
 path = "tests/test_shortcut_alternates_documented.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Reads the schema, the two docs pages, en.json and the three skill references; run python3 tests/test_shortcut_alternates_documented.py yourself after changing the accepted shortcuts.bindings forms or the prose that lists them (under 1 s, no build)."
@@ -1441,6 +1568,11 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Synthetic films for scripts/cmux-next/sidebar_row_oracle.py, the independent judge of sidebar row insert and remove (cmux-ad m23); run python3 -I tests/test_sidebar_row_oracle.py yourself after changing the oracle (under 2 s, no app, no build)."
 
 [[test]]
+path = "tests/test_sign_fetch_published_chromium.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_sign_fetch_published_chromium.py"
+
+[[test]]
 path = "tests/test_signed_app_canary_new_page.py"
 lane = "linux-guard"
 
@@ -1455,6 +1587,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_signing_keychain_real_import_gate.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sim_proc_bound.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_sim_proc_bound.py"
 
 [[test]]
 path = "tests/test_socket_control_schema.py"
@@ -1472,6 +1609,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_spawn_owner_ratchet.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_spm_artifact_preflight_checksum.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_spm_artifact_preflight_checksum.py"
 
 [[test]]
 path = "tests/test_ssh_relay_report_tty_retry.py"
@@ -1557,6 +1699,11 @@ path = "tests/test_swap_classify.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_swiftpm_pin_checkouts.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_swiftpm_pin_checkouts.py"
+
+[[test]]
 path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
 
@@ -1605,8 +1752,38 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds.py"
 
 [[test]]
+path = "tests/test_test_reds_bun_cut_short_cause.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_bun_cut_short_cause.py"
+
+[[test]]
 path = "tests/test_test_reds_counts_in_units.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_test_reds_go_build_failed.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_go_build_failed.py"
+
+[[test]]
+path = "tests/test_test_reds_go_timeout.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_go_timeout.py"
+
+[[test]]
+path = "tests/test_test_reds_offender_units.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_offender_units.py"
+
+[[test]]
+path = "tests/test_test_reds_runner_hook_start.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_runner_hook_start.py"
+
+[[test]]
+path = "tests/test_test_reds_unit_exit.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_unit_exit.py"
 
 [[test]]
 path = "tests/test_testbox_source_mtimes.py"
@@ -1662,6 +1839,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ui_proof_checked_outputs.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ui_proof_post_refused.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ui_proof_post_refused.py"
 
 [[test]]
 path = "tests/test_ui_review_advisory.py"
@@ -1720,6 +1902,11 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 path = "tests/test_vm_scp.py"
 lane = "legacy"
+
+[[test]]
+path = "tests/test_warm_checkout_relays_infra_overlay.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_warm_checkout_relays_infra_overlay.py"
 
 [[test]]
 path = "tests/test_warm_verdict_worker.py"

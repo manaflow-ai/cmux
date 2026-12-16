@@ -561,12 +561,21 @@ resolves to the caller's own session socket (`CMUX_TUI_SOCKET` or
 request routes to the caller's own session, so an agent never acts on the
 workspace or pane the person is looking at. It is the session's focused object
 when no caller is known or the caller cannot be found (a shell outside cmux, a
-stale terminal id, an app that does not answer), under `--socket`, `--session`
-or `--machine`, below an explicit parent that is not the caller's, above an
-explicit id or name, and for a browser target. The daemon itself only knows
-`current` as focused. `cmux agents` keeps `current` focused and does not take
-`caller`. The MCP tools resolve `current` to the chat's own place themselves,
+stale terminal id, an app that does not answer), on a route to another session
+or machine, below an explicit parent that is not the caller's, or above an
+explicit id or name. A known agent chat that the app cannot place is refused.
+The daemon itself only knows `current` as its active object. `cmux agents`
+keeps `current` focused and does not take `caller`. The MCP tools resolve
+`current` to the chat's own place themselves, refuse an unresolved chat,
 use `focused` for the object the person looks at, and do not take `caller`.
+
+Browser requests have separate caller resolution: when the app identifies a
+caller and its nearby browser, a `current` browser with implicit or `current`
+parents follows that browser. A placed caller with an explicit no-browser
+answer receives `selector.not_found`; a reported browser in another session
+receives `selector.invalid`. An explicit parent keeps its own scope. When
+caller-browser resolution is unavailable, the daemon's active selection can
+apply; name a browser tab id for a deterministic target.
 
 An agent name (`cmux agent start NAME`) and any tab name that is unique in the
 session select that tab's terminal, tab or pane wherever such a selector goes:

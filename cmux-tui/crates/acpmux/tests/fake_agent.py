@@ -29,6 +29,7 @@ Behaviour per prompt text:
   "work-gate: <p>" -> a plan step in progress and a running tool call, then as "gate:"
   "plan-json: <entries>" -> a plan update with the JSON list of entries, then "planned" and end_turn
   "wrap-up: <json>" -> a reply, then a completed mcp__acpmux__wrap_up call with <json> as its input
+  "env-sha256: NAME" -> "NAME=<sha256 of its value>", or "NAME=" when unset
   "steps"      -> a finished tool call every 150 ms until session/cancel (see FAKE_STEPS_IN)
   "work-for: S" -> a finished tool call each second for S seconds of wall clock, titled "tick N at
                  <unix ms>", then "worked S s" and end_turn; a session/cancel ends it cancelled
@@ -298,6 +299,29 @@ FAKE_USAGE_UPDATES = json.loads(os.environ["FAKE_USAGE_UPDATES"]) if os.environ.
 # `outputTokens`), so a client sees the running turn's tokens grow mid-turn, before its answer (the
 # live line's count, agentPane.display.liveLineTokens; hub_integration/turn_cost.rs).
 FAKE_CALL_USAGE = int(os.environ["FAKE_CALL_USAGE"]) if os.environ.get("FAKE_CALL_USAGE") else None
+# FAKE_STABLE_IDS=<seed>: a prompt's cmux message ids (msg_..., drawn at random by the daemon for each send) are
+# named by their order in the session, fixed for the seed, before anything reads or echoes the prompt. A look
+# (scripts/cmux-next/hot-verify.py fake_chat_state) runs its flow before and after the change in, and cmux#74932's
+# shots differed in the echoed ids alone (2026-12-14).
+STABLE_IDS = os.environ.get("FAKE_STABLE_IDS")
+stable_names: dict[str, dict[str, str]] = {}
+
+
+def stable_ids(sid, text):
+    """TEXT with each cmux message id renamed by its first appearance in session SID (FAKE_STABLE_IDS)."""
+    if not STABLE_IDS:
+        return text
+    import re
+
+    names = stable_names.setdefault(str(sid), {})
+
+    def rename(match):
+        found = match.group(0)
+        if found not in names:
+            names[found] = "msg_" + hashlib.sha256(f"{STABLE_IDS}:{len(names)}".encode()).hexdigest()[:32]
+        return names[found]
+
+    return re.sub(r"\bmsg_[0-9A-Za-z]{8,}\b", rename, text)
 
 
 def call_usage(sid, call):
@@ -857,7 +881,7 @@ def handle_prompt(rid, params):
     if os.environ.get("FAKE_RESET_CANCEL_ON_PROMPT") == "1":
         cancelled.discard(sid)
     blocks = params.get("prompt", [])
-    text = prompt_text(params)
+    text = stable_ids(sid, prompt_text(params))
     if os.environ.get("FAKE_REVIEW_CMUX") and text.startswith("Code review of "):
         answer_review_threads(text)
     if text.startswith("envs:"):
@@ -1855,6 +1879,15 @@ def handle_prompt(rid, params):
         with open(f"{out}.tmp", "w") as f:
             f.write(json.dumps({"sleeper": sleeper.pid, "diskio": own_disk_io()}))
         os.replace(f"{out}.tmp", out)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "env-sha256: NAME" replies with the SHA-256 of that variable (empty when unset): a launch
+    # credential, whose value acpmux replaces with "[redacted]" in the agent's output.
+    if text.startswith("env-sha256:"):
+        name = text[len("env-sha256:"):].strip()
+        value = os.environ.get(name)
+        digest = hashlib.sha256(value.encode()).hexdigest() if value is not None else ""
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{name}={digest}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "env: NAME" replies with that environment variable, for spawn-time checks.

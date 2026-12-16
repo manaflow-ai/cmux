@@ -137,3 +137,13 @@ export function harnessAuthStates(rows: readonly unknown[]): Record<string, Harn
   }
   return out;
 }
+
+/// The acpmux harnesses that list models, for re-reading the signed-out rows when one starts or stops
+/// (a sign-in in any terminal re-probes it: `hub/probe_stamps.rs` `record_probe_sign_in`).
+export function listedHarnessesKey(catalog: {
+  harnesses: readonly { id: string; acpmuxHarness?: string | null; models: readonly unknown[] }[];
+}): string {
+  const listed = new Set<string>();
+  for (const entry of catalog.harnesses) if (entry.models.length > 0) listed.add(entry.acpmuxHarness ?? entry.id);
+  return [...listed].sort().join(" ");
+}
