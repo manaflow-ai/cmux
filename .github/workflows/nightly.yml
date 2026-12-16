@@ -851,7 +851,7 @@ jobs:
       - &x1
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: &need-helper inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -988,7 +988,7 @@ jobs:
         continue-on-error: true
         if: *shared-if-14
         uses: *a-upload
-        with:
+        with: &source-archive-upload
           name: cmux-next-source-archive
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
@@ -998,12 +998,7 @@ jobs:
         name: Upload the cmux-next source archive (retry)
         if: "!cancelled() && steps.upload-the-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT)"
         uses: *a-upload
-        with:
-          name: cmux-next-source-archive
-          path: ${{ runner.temp }}/source-archive
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *source-archive-upload
       - name: Upload cmux-next license trees
         id: upload-cmux-next-license-trees
         continue-on-error: true
@@ -2685,7 +2680,7 @@ jobs:
         if: steps.signing-inputs.outcome == 'success'
         continue-on-error: true
         uses: *a-upload
-        with:
+        with: &signing-inputs-upload
           name: nightly-signing-inputs-${{ github.sha }}
           path: ${{ steps.signing-inputs.outputs.path }}
           if-no-files-found: error
@@ -2694,12 +2689,7 @@ jobs:
       - name: Upload signing inputs (retry)
         if: "!cancelled() && steps.upload-signing-inputs.outcome == 'failure' && (steps.signing-inputs.outcome == 'success')"
         uses: *a-upload
-        with:
-          name: nightly-signing-inputs-${{ github.sha }}
-          path: ${{ steps.signing-inputs.outputs.path }}
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1  # retention-class: handoff
+        with: *signing-inputs-upload
       - name: Leave the build slot to a newer nightly-next push
         id: superseded
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true'
@@ -5243,13 +5233,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         uses: *a-app-token
-        with:
-          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
-          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-workflows: write
+        with: *release-app-with
       - name: Publish verified nightly release metadata
         id: publish_metadata
         if: *shared-if-4
@@ -6276,11 +6260,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
+        with: *glaeda-app-with
       - name: Pick an idle signer Mac, else the one whose build ends soonest
         id: pick
         continue-on-error: true
@@ -6638,7 +6618,7 @@ jobs:
       - *x2
       - &reuse-local-helper
         name: Reuse the validated on-host Ghostty CLI helper
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: *need-helper
         continue-on-error: true
         timeout-minutes: 1
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
@@ -6936,18 +6916,12 @@ jobs:
         continue-on-error: true
         env: *artifact-upload-concurrency
         uses: *a-upload
-        with: &w-fdmg
-          name: macos-matrix-dmg-${{ github.run_attempt }}
-          path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-          compression-level: 0
-          overwrite: true
+        with: *w-mdmg
       - name: Hand the final DMG to the macOS matrix job (retry)
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
         env: *artifact-upload-concurrency
         uses: *a-upload
-        with: *w-fdmg
+        with: *w-mdmg
       # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
@@ -7186,12 +7160,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Read the admission scripts from the host's git mirror
-        id: mirror-scripts
-        if: runner.environment == 'self-hosted'
-        continue-on-error: true
-        timeout-minutes: 1
-        run: *nightly-scripts-mirror-run
+      - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -7315,7 +7284,7 @@ jobs:
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: *need-helper
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -8592,14 +8561,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Bring the mirror-checkout action from the host's git mirror
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: *run-seed-from-git-mirror
+      - *bring-mirror-checkout-action
       - name: Checkout the build's CI scripts (host git mirror)
         id: mirror-1
         if: *mirror-action-ready
