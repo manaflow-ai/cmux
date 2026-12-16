@@ -337,6 +337,28 @@ describe("Switch Automatically in the Background card", () => {
     expect(value("appearance.backgroundLight")).toBe("friedrich-forest-moonlight");
   });
 
+  test("rapid mode clicks keep the current picture while writes are serialized", async () => {
+    await card();
+    await act(async () => {
+      mode("Light & Dark").click();
+      mode("Time of Day").click();
+    });
+    await settle();
+    expect(value("appearance.background")).toBe("schedule");
+    expect(value("appearance.backgroundSchedule")).toEqual({
+      sunrise: "friedrich-forest-moonlight",
+      sunset: "friedrich-forest-moonlight",
+    });
+    expect(value("appearance.backgroundMemory")).toEqual({ off: "friedrich-forest-moonlight" });
+    await run(() => page!.store.undoAppearance());
+    expect(value("appearance.background")).toBe("appearance");
+    expect(value("appearance.backgroundLight")).toBe("friedrich-forest-moonlight");
+    expect(value("appearance.backgroundSchedule")).toBeNull();
+    await run(() => page!.store.undoAppearance());
+    expect(value("appearance.background")).toBe("friedrich-forest-moonlight");
+    expect(page!.store.getSnapshot().rows.get("appearance.backgroundLight")?.customized).toBe(false);
+  });
+
   test("an editor opening never moves the picker grid", async () => {
     const backdrop = await card();
     const grid = backdrop.querySelector<HTMLElement>(".backdrop-grid")!;
