@@ -2992,7 +2992,10 @@ test("antigravity multi-account view renders two distinct accounts plus Add acco
   await openCard();
   const rows = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
   const names = rows.map((row) => row.querySelector(".acpmux-cols-name")?.textContent);
-  expect([...names].sort()).toEqual(["first-account@example.com", "second-account@example.com"]);
+  expect([...names].sort((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual([
+    "first-account@example.com",
+    "second-account@example.com",
+  ]);
   expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe(
     "second-account@example.com",
   );
