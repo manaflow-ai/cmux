@@ -134,7 +134,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 520, height: 320)
-        window.isReleasedWhenClosed = false
+        window.isReleasedWhenClosed = false; window.isRestorable = false // cmux persists its own windows (WindowRecordSaver); skip AppKit Saved Application State
         window.tabbingMode = .disallowed
         super.init(window: window); DebugTimings.markLaunch("window.shell_made")
         installHistoryButtons()

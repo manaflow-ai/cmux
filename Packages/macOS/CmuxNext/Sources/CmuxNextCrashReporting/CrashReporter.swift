@@ -127,6 +127,11 @@ public final class CrashReporter: Sendable {
         // No request URLs in breadcrumbs or spans: a URL can hold a path, a branch or a repository name.
         options.enableNetworkBreadcrumbs = false
         options.enableNetworkTracking = false
+        // cmux tracks ungraceful terminations with AppRunMarker / CrashWatcher / SystemCrashForwarder
+        // and emits explicit structured breadcrumbs; turn off Sentry's automatic trackers to avoid
+        // periodic idle disk writes.
+        options.enableWatchdogTerminationTracking = false
+        options.enableAutoBreadcrumbTracking = false
         // Objective-C exceptions that reach NSApplication's reportException:
         // hook, with their reason and throw stack (main d481d516e520). The
         // SDK also registers NSApplicationCrashOnExceptions, which every
