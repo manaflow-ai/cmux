@@ -6,6 +6,7 @@ import "../../ui/controls.css";
 // .ui-sr-only (the status dot's live words, kit Row labels): without it they draw as visible text.
 import "../../ui/srOnly.css";
 import "./composerFooterShared.css";
+import "./chatLoadCue.css";
 import "./diffTokens.css";
 import "./styles.css";
 // The UI inspector's outline, label and hint (uiPointer/overlay.ts).

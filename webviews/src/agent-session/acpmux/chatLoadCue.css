@@ -1,0 +1,73 @@
+/* Variant C: a small, shared-spinner marker in the header bar while the live pane takes over the saved history. */
+.acpmux-chat-load-cue {
+  position: fixed;
+  /* Centered inside the header bar, in the gutter between the title and the tools, so it covers no history. */
+  inset-block-start: calc((var(--acpmux-header-height, var(--cmux-card-header-height, 28px)) - var(--ds-control-icon)) / 2);
+  left: 50%;
+  z-index: var(--layer-sticky);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-height: var(--ds-control-icon);
+  box-sizing: border-box;
+  padding: 0 var(--ds-space-fixed-2);
+  border: var(--cmux-hairline, 0.5px) solid color-mix(in srgb, var(--agent-text) 14%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-page-bg) 82%, var(--agent-text));
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.acpmux-chat-load-cue .cv-spinner {
+  flex: none;
+  color: var(--agent-accent);
+}
+
+.acpmux-chat-load-cue__label {
+  grid-area: 1 / 1;
+}
+
+.acpmux-chat-load-cue__label[data-phase="loaded"] {
+  display: none;
+}
+
+:root[data-chat-load="loading"] .acpmux-chat-load-cue {
+  opacity: 1;
+}
+
+:root[data-chat-load="loaded"] .acpmux-chat-load-cue {
+  animation: acpmux-chat-load-cue-leave 850ms var(--agent-ease-out, ease-out) forwards;
+}
+
+:root[data-chat-load="loaded"] .acpmux-chat-load-cue .cv-spinner {
+  display: none;
+}
+
+:root[data-chat-load="loaded"] .acpmux-chat-load-cue__label[data-phase="loading"] {
+  display: none;
+}
+
+:root[data-chat-load="loaded"] .acpmux-chat-load-cue__label[data-phase="loaded"] {
+  display: inline;
+}
+
+@keyframes acpmux-chat-load-cue-leave {
+  0%,
+  38% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-chat-load="loaded"] .acpmux-chat-load-cue {
+    display: none;
+  }
+}
