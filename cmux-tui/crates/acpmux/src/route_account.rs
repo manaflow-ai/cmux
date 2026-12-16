@@ -1,7 +1,7 @@
 //! A second account of a subscription CLI (Leo, 2026-10-19: "two Claude, two
 //! ChatGPT"). A direct-subscription route may name an account home: the CLI's
 //! own config folder for one login (`CLAUDE_CONFIG_DIR` for Claude Code,
-//! `CODEX_HOME` for Codex). A chat bound to the route runs its harness with
+//! `CODEX_HOME` for Codex, `GEMINI_HOME` for Antigravity). A chat bound to the route runs its harness with
 //! that folder, so it uses that login and no other; the CLI's own
 //! `claude auth login` / `codex login` with the same variable signs it in.
 //! No token is ever read or stored here: the folder is the CLI's.

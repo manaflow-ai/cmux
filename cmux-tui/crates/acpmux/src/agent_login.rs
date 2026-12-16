@@ -286,16 +286,16 @@ impl Agent {
     }
 
     /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Antigravity,
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini,
     /// Cursor and OpenCode have none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
             Agent::Codex => Some("CODEX_HOME"),
-            Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
+            Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
@@ -767,11 +767,6 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
     );
     private_dir(store).map_err(|e| format!("make {}: {e}", store.display()))?;
     write_private(&path, &bytes).map_err(|e| format!("write {}: {e}", path.display()))
-}
-
-/// The email of an Antigravity sign-in stored directly under `store`, if any.
-pub fn antigravity_email_at(store: &Path) -> Option<String> {
-    google_account::antigravity_email_at(store)
 }
 
 /// Whether `agent`'s own sign-in is in `store`, read as `agent-auth.sh`
@@ -1321,31 +1316,22 @@ pub async fn start_in_flow(
     }
     let folder = Folder::new(agent)
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
-    let mut owned_args: Vec<String> = Vec::new();
     let args: &[&str] = match agent {
         Agent::Claude => &["auth", "login", "--claudeai"],
         Agent::Codex if browser => &["login"],
         Agent::Codex | Agent::Grok => &["login", "--device-auth"],
-        Agent::Antigravity => {
-            if let Some(dir) = cli.var("GEMINI_HOME").filter(|v| !v.is_empty()) {
-                owned_args = vec!["acp".into(), "--login".into(), "--gemini-dir".into(), dir.to_owned()];
-                &[]
-            } else {
-                &["acp", "--login"]
-            }
-        }
+        Agent::Antigravity => &["acp", "--login"],
         Agent::Gemini => &["-p", "ok"],
         Agent::Cursor => &["login"],
         Agent::Github => &GITHUB_LOGIN_ARGS,
         // Refused above (`signs_in_by_link`).
         Agent::OpenCode => &[],
     };
-    let arg_refs: Vec<&str> = if owned_args.is_empty() {
-        args.to_vec()
-    } else {
-        owned_args.iter().map(String::as_str).collect()
-    };
-    let mut cmd = cli.command(&arg_refs, &folder.0);
+    let mut cmd = cli.command(args, &folder.0);
+    if agent == Agent::Antigravity && home.is_some() {
+        // agy itself ignores GEMINI_HOME. Use the same explicit directory at chat launch.
+        cmd.arg("--gemini-dir").arg(&store);
+    }
     if agent == Agent::Claude {
         let shim = folder.browser_shim().map_err(|e| {
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))
@@ -1702,12 +1688,28 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// Signs `agent` out with its CLI's own logout, in `home` (its home variable set) or where the
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
-    if agent == Agent::Antigravity
-        && let Some(home) = home
-    {
-        // `agy logout` has no `--gemini-dir`: it would clear the default login, never this
-        // account's. The account's sign-in is its token files, so removing them signs it out.
-        return sign_out_antigravity_home(home);
+    if agent == Agent::Antigravity {
+        let store = home.map(Path::to_owned).unwrap_or_else(|| cli.store(agent));
+        let running = lock_table().get(&(agent, store.clone())).map(|e| e.id.clone());
+        if let Some(id) = running {
+            end(&id);
+        }
+        // Disconnect only OAuth. The machine-wide logout also clears a shared Gemini key.
+        let paths = match home {
+            Some(_) => vec![
+                store.join("antigravity-acp/acp_token.json"),
+                store.join("antigravity-cli/antigravity-oauth-token"),
+            ],
+            None => antigravity_token_paths(cli, &store),
+        };
+        for path in paths {
+            if let Err(e) = crate::home_fs::remove_file(path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(LoginError::new(reason::FAILED, "Could not disconnect Antigravity"));
+            }
+        }
+        return Ok(());
     }
     let Some(args) = logout_args(agent) else {
         return Err(LoginError::new(
@@ -1742,27 +1744,6 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
         }
     }
 }
-
-/// Removes an Antigravity account home's token files (its sign-in); a missing file is no error.
-pub(crate) fn sign_out_antigravity_home(home: &Path) -> Result<(), LoginError> {
-    for token in ANTIGRAVITY_HOME_TOKENS {
-        match std::fs::remove_file(home.join(token)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(LoginError::new(
-                    reason::FAILED,
-                    format!("remove Antigravity sign-in {token}: {e}"),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Where `agy acp --gemini-dir HOME` keeps an account's sign-in, relative to HOME.
-pub(crate) const ANTIGRAVITY_HOME_TOKENS: [&str; 2] =
-    ["antigravity-acp/acp_token.json", "antigravity-cli/antigravity-oauth-token"];
 
 /// Saves `key` as `agent`'s own sign-in (module docs).
 pub async fn save_api_key(

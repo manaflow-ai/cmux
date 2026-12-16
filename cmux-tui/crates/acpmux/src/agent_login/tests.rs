@@ -1603,35 +1603,3 @@ async fn cancel_unsubmitted_claude_allows_starting_a_new_attempt() {
     assert!(cancel(&second.login_id));
     let _ = std::fs::remove_dir_all(&root);
 }
-
-/// An Antigravity account home is its own store: its sign-in is read only there (never the
-/// default `~/.gemini` token), and signing it out removes only its token files, so the default
-/// login and every other account stay signed in.
-#[tokio::test]
-async fn an_antigravity_account_home_signs_in_and_out_on_its_own() {
-    let root = tempfile::tempdir().unwrap();
-    let home = root.path().join("home");
-    let default_token = home.join(".gemini/antigravity-cli/antigravity-oauth-token");
-    std::fs::create_dir_all(default_token.parent().unwrap()).unwrap();
-    std::fs::write(&default_token, "{}").unwrap();
-    let account = root.path().join("accounts/antigravity-2");
-    std::fs::create_dir_all(&account).unwrap();
-    let cli = Cli {
-        program: root.path().join("no-such-agy").display().to_string(),
-        globals: Vec::new(),
-        env: BTreeMap::from([
-            ("HOME".into(), home.display().to_string()),
-            ("GEMINI_HOME".into(), account.display().to_string()),
-        ]),
-    };
-    assert_eq!(cli.store(Agent::Antigravity), account);
-    assert!(!cli.has_stored_sign_in(Agent::Antigravity), "the default token is not this account's");
-    let token = account.join("antigravity-cli/antigravity-oauth-token");
-    std::fs::create_dir_all(token.parent().unwrap()).unwrap();
-    std::fs::write(&token, "{}").unwrap();
-    assert!(cli.has_stored_sign_in(Agent::Antigravity));
-    sign_out_in(&cli, Agent::Antigravity, Some(&account)).await.unwrap();
-    assert!(!token.exists());
-    assert!(default_token.exists(), "the default login stays signed in");
-    assert!(!signed_in_at(Agent::Antigravity, &account));
-}

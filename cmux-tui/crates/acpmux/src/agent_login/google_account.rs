@@ -57,16 +57,6 @@ pub(crate) fn read(cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
     GoogleAccount { email, others }
 }
 
-/// The email of an Antigravity sign-in stored directly under `store`.
-pub(crate) fn antigravity_email_at(store: &Path) -> Option<String> {
-    [
-        store.join("antigravity-acp/acp_token.json"),
-        store.join("antigravity-cli/antigravity-oauth-token"),
-    ]
-    .iter()
-    .find_map(|f| token_email(f))
-}
-
 /// The `/status` label for a Google OAuth account. A remembered Gemini account cannot label an
 /// Antigravity chat after Antigravity itself has signed out.
 pub(crate) fn auth_source(cli: &Cli, agent: Agent) -> Option<String> {

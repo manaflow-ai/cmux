@@ -27,8 +27,6 @@ use serde::Serialize;
 pub const NOTE: &str = "_acpmux_accounts";
 /// The listed id of the Claude Code CLI's own login (`server/accounts.rs`).
 pub const CLAUDE_LOGIN_ID: &str = "claude-login";
-/// The listed id of the Antigravity CLI's own login (`server/accounts.rs`).
-pub const ANTIGRAVITY_LOGIN_ID: &str = "antigravity-login";
 
 /// How long a switch shows as `switching` at most (a switch writes one binding).
 pub const SWITCH_MS: u64 = 30_000;

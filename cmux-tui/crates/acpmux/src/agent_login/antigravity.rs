@@ -13,11 +13,9 @@ pub(super) fn antigravity_token_paths(cli: &Cli, store: &Path) -> Vec<PathBuf> {
         store.join("antigravity-acp/acp_token.json"),
         store.join("antigravity-cli/antigravity-oauth-token"),
     ];
-    if cli.var("GEMINI_HOME").is_none() {
-        let home_token = cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token");
-        if !paths.contains(&home_token) {
-            paths.push(home_token);
-        }
+    let home_token = cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token");
+    if !paths.contains(&home_token) {
+        paths.push(home_token);
     }
     paths
 }

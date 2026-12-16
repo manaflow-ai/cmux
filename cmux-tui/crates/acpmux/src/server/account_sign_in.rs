@@ -8,9 +8,9 @@
 //!
 //! - `sign_in {account}` signs a listed account (`_acpmux/accounts`) in, in its own home;
 //!   `sign_in {family, name?}` adds another one of `codex`, `claude` or `github`;
-//!   `sign_in {family: "antigravity"}` runs Antigravity's own Google sign-in (`agy acp --login`,
-//!   its one login, no account home: the page shows a code the person pastes into
-//!   `sign_in.finish`). OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
+//!   `sign_in {family: "antigravity"}` adds an Antigravity account home and runs its own Google
+//!   sign-in (`agy acp --login`); the page shows a code the person pastes into
+//!   `sign_in.finish`. OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
 //!   start for it is `unsupported`. A Codex or
 //!   Claude add takes the id, name and home the Mac's Settings picks
 //!   (`SettingsHarnesses+Accounts.swift` `newAccount`: `<family>-<n>`, `ChatGPT <n>` /
@@ -37,8 +37,8 @@
 //!   `opencode` (Meet Chief's harness step); an unknown name is skipped. `state` is `notInstalled` (its CLI is not found, the check `sign_in` refuses
 //!   with), `signInRequired`, or `ready`: for Codex, Claude and GitHub a signed-in, enabled
 //!   account (`account` is the default one's id, else the first's, and `label` its email or
-//!   login); for Antigravity and OpenCode, which keep one login and list no accounts, their own
-//!   store as `agent_login` reads it (Antigravity's Google token or a Gemini key; OpenCode's
+//!   login); for OpenCode, which keeps one login and lists no accounts, its own store as
+//!   `agent_login` reads it (OpenCode's
 //!   `auth.json`), with no `account` or `label`. A store that cannot be read counts as not signed
 //!   in. Codex with no signed-in account is still `ready`, with `route` saying how, when it runs
 //!   through a route of its own (the sr2 wrapper, a `model_provider` with its credential:
@@ -430,9 +430,10 @@ fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
 
 /// The accounts list (`_acpmux/accounts` without GitHub's rows).
 async fn accounts(hub: &Hub) -> Result<Vec<Value>, RpcError> {
-    let (dir, state) = routes::places(&*hub.config.read().await);
+    let config = hub.config.read().await.clone();
+    let (dir, state) = routes::places(&config);
     tokio::task::spawn_blocking(move || {
-        super::accounts::list(dir.as_deref(), &state, &routes::bindings(&state))
+        super::accounts::with_native(&config, dir.as_deref(), &state)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))
@@ -464,13 +465,6 @@ fn agent_of(family: &str) -> Option<Agent> {
         "opencode" => Some(Agent::OpenCode),
         _ => None,
     }
-}
-
-/// Whether Antigravity's own login (`~/.gemini`) is signed in.
-async fn antigravity_default_signed_in() -> bool {
-    tokio::task::spawn_blocking(|| super::accounts::antigravity_login(None).signed_in)
-        .await
-        .unwrap_or(false)
 }
 
 /// An agent that keeps one login of its own and lists no accounts: a sign-in names its family
@@ -558,16 +552,6 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             }
             if one_login(agent) {
                 (agent, None, None, None, None)
-            } else if agent == Agent::Antigravity && !antigravity_default_signed_in().await {
-                // Antigravity's first sign-in is its own login (`~/.gemini`), as before; only
-                // once that one is signed in does a sign-in add another account home.
-                (
-                    agent,
-                    Some(super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned()),
-                    None,
-                    None,
-                    None,
-                )
             } else {
                 let listed = accounts(hub).await?;
                 let user_home = dirs::home_dir()
@@ -745,7 +729,7 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let new_login = tokio::task::spawn_blocking(move || match add_agent {
                 Agent::Codex => super::accounts::codex_login(&add_home),
                 Agent::Claude => super::accounts::claude_login(Some(&add_home)),
-                Agent::Antigravity => super::accounts::antigravity_login(Some(&add_home)),
+                Agent::Antigravity => super::accounts::antigravity_login(&add_home),
                 _ => super::accounts::Login::default(),
             })
             .await
@@ -777,10 +761,15 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let config = hub.config.read().await.clone();
             let (dir, state) = routes::places(&config);
             let (id, file) = (add.id.clone(), add.file.clone());
+            let native_active = p.agent == Agent::Antigravity
+                && listed.iter().any(|row| {
+                    field(row, "id") == Some(super::accounts::AGY_LOGIN) && flag(row, "default")
+                });
             let family_for_bind = family.clone();
             let written = tokio::task::spawn_blocking(move || {
                 let res = routes::add(dir.as_deref(), &id, &file, false)?;
-                if !family_for_bind.is_empty()
+                if !native_active
+                    && !family_for_bind.is_empty()
                     && !super::accounts::has_usable_default(
                         dir.as_deref(),
                         &state,
@@ -834,12 +823,16 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             Err(_) => p.account.clone(),
         },
         (None, _) => {
-            if let Some(account_id) = p.account.clone() {
+            if let Some(account_id) =
+                p.account.clone().filter(|id| id != super::accounts::AGY_LOGIN)
+            {
                 let (dir, state) = routes::places(&*hub.config.read().await);
                 let _ = tokio::task::spawn_blocking(move || {
                     super::accounts::enable_account(dir.as_deref(), &state, &account_id);
                 })
                 .await;
+            }
+            if p.account.is_some() {
                 super::connections::announce_later(hub);
             }
             p.account.clone()
@@ -908,7 +901,14 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             "{id} is the CLI's own login: sign it out in the CLI instead"
         ))
         .with_data(json!({"reason": reason::UNSUPPORTED}))),
-        Target::Listed { id, .. } => {
+        Target::Listed { id, family, home, .. } => {
+            if family == "antigravity" {
+                machine(hub).refuse_shared().map_err(error)?;
+                let store = home.ok_or_else(|| error(unknown(&id)))?;
+                let cli = cli(hub, Agent::Antigravity).await?;
+                login::sign_out_in(&cli, Agent::Antigravity, Some(&store)).await.map_err(error)?;
+                let _ = hub.login_changed(&family, &store, Some(&id)).await;
+            }
             let (dir, state) = routes::places(&*hub.config.read().await);
             let removing = id.clone();
             let (backup, was_default_families) = tokio::task::spawn_blocking(move || {
@@ -938,6 +938,9 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         Target::Listed { id, family, home, .. } => {
             let agent = agent_of(&family).ok_or_else(|| error(unknown(&id)))?;
             let cli = cli(hub, agent).await?;
+            if agent == Agent::Antigravity {
+                machine(hub).refuse_shared().map_err(error)?;
+            }
             login::sign_out_in(&cli, agent, home.as_deref()).await.map_err(error)?;
             let store = home.unwrap_or_else(|| cli.store(agent));
             let route = listed
@@ -994,15 +997,15 @@ fn fallback_default_in_config(
 ) {
     let (dir, state) = routes::places(config);
     let bindings = routes::bindings(&state);
-    let builtin_excluded = excluded_id == super::accounts::CLAUDE_LOGIN_ID
-        || excluded_id == super::accounts::ANTIGRAVITY_LOGIN_ID
+    let builtin_excluded = excluded_id == super::accounts::AGY_LOGIN
+        || excluded_id == super::accounts::CLAUDE_LOGIN_ID
         || excluded_id == routes::CODEX_LOGIN_ROUTE_ID;
     let was_global_default = bindings.global.as_deref() == Some(excluded_id);
     if !force_was_default {
-        let builtin_active = if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
+        let builtin_active = if excluded_id == super::accounts::AGY_LOGIN {
+            true
+        } else if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
             super::accounts::claude_login_enabled(&bindings)
-        } else if excluded_id == super::accounts::ANTIGRAVITY_LOGIN_ID {
-            super::accounts::antigravity_login_enabled(&bindings)
         } else if excluded_id == routes::CODEX_LOGIN_ROUTE_ID {
             routes::find(dir.as_deref(), excluded_id).is_ok_and(|r| !r.file.disabled)
         } else {
@@ -1030,7 +1033,6 @@ fn fallback_default_in_config(
         if route.id == excluded_id
             || route.id == routes::CODEX_LOGIN_ROUTE_ID
             || route.id == super::accounts::CLAUDE_LOGIN_ID
-            || route.id == super::accounts::ANTIGRAVITY_LOGIN_ID
             || route.file.disabled
             || !route.serves(family)
         {
@@ -1040,6 +1042,9 @@ fn fallback_default_in_config(
             routes::RouteKind::DirectSubscription => {
                 let folder = route.file.account_home.as_deref().map(PathBuf::from);
                 match family {
+                    "antigravity" => folder
+                        .as_deref()
+                        .is_some_and(|p| super::accounts::antigravity_login(p).signed_in),
                     "codex" => folder.as_deref().is_some_and(|p| {
                         login::signed_in_at(Agent::Codex, p)
                             || super::accounts::codex_login(p).signed_in
@@ -1048,9 +1053,6 @@ fn fallback_default_in_config(
                         folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
                             || super::accounts::claude_login(folder.as_deref()).signed_in
                     }
-                    "antigravity" => folder
-                        .as_deref()
-                        .is_some_and(|p| login::signed_in_at(Agent::Antigravity, p)),
                     _ => false,
                 }
             }
@@ -1108,18 +1110,6 @@ fn fallback_default_in_config(
             order(super::accounts::CLAUDE_LOGIN_ID),
             0,
             super::accounts::CLAUDE_LOGIN_ID.to_owned(),
-            None,
-        ));
-    }
-    if family == "antigravity"
-        && excluded_id != super::accounts::ANTIGRAVITY_LOGIN_ID
-        && super::accounts::antigravity_login_enabled(&bindings)
-        && super::accounts::antigravity_login(None).signed_in
-    {
-        candidates.push((
-            order(super::accounts::ANTIGRAVITY_LOGIN_ID),
-            0,
-            super::accounts::ANTIGRAVITY_LOGIN_ID.to_owned(),
             None,
         ));
     }
@@ -1195,7 +1185,8 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     for (family, agent) in families {
         let found = cli(hub, agent).await.ok();
         let own = match (&found, agent) {
-            (Some(cli), Agent::Antigravity | Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
+            (Some(cli), Agent::Antigravity) if own_sign_in(hub, cli, agent) => Some(true),
+            (Some(cli), Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
             _ => None,
         };
         let answer = provider(family, found.is_some(), own, &rows);

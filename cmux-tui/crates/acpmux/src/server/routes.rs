@@ -49,9 +49,7 @@ fn params_of(file: &routes::RouteFile) -> Value {
 }
 
 fn is_builtin_route_id(id: &str) -> bool {
-    id == routes::CODEX_LOGIN_ROUTE_ID
-        || id == routes::CLAUDE_LOGIN_ROUTE_ID
-        || id == routes::ANTIGRAVITY_LOGIN_ROUTE_ID
+    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
 }
 
 fn enrich_route_view(
@@ -75,6 +73,8 @@ fn enrich_route_view(
                     Some(super::accounts::codex_login(path))
                 } else if route.serves("claude") && !route.serves("codex") {
                     Some(super::accounts::claude_login(Some(path)))
+                } else if route.serves("antigravity") {
+                    Some(super::accounts::antigravity_login(path))
                 } else {
                     None
                 };
@@ -255,6 +255,9 @@ pub(super) async fn handle(
                         }
                         builtins.entry(family).or_insert(Value::Object(entry));
                     }
+                    // An added route can make the harness ready even after its native login is gone.
+                    // Do not infer another signed-in CLI account from that route's health.
+                    builtins.entry("antigravity").or_insert_with(|| json!({"signedIn": false}));
                 }
                 reply
             })

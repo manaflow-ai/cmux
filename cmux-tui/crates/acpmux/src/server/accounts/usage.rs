@@ -254,7 +254,11 @@ async fn claude(
 
 /// Antigravity's own login's usage: agy's answer, read again only after [`FRESH`]. agy not
 /// installed, signed out, or agent launches turned off answer `skipped` and start nothing.
-async fn antigravity(hub: &Arc<Hub>, id: String, account_home: Option<PathBuf>) -> Result<Value, RpcError> {
+async fn antigravity(
+    hub: &Arc<Hub>,
+    id: String,
+    account_home: Option<PathBuf>,
+) -> Result<Value, RpcError> {
     use crate::agent_login::Agent;
     if crate::launch_policy::agent_launch_disabled() {
         return Ok(json!({"id": id, "usageLimits": null, "skipped": "launchesOff"}));

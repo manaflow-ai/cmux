@@ -302,29 +302,10 @@ fn build_harness_command(
     // Decided on the profile's own program: a `CODEX_PATH` binary may be named anything (a fork,
     // a wrapper), and its launch still needs codex's overrides (`harness_limits::launch_args`).
     let codex_launch = crate::codex_app_server::is_launch(&owned.0, &owned.1);
-    let mut owned = match env.get("CODEX_PATH").filter(|p| !p.is_empty()) {
+    let owned = match env.get("CODEX_PATH").filter(|p| !p.is_empty()) {
         Some(path) if codex_launch && launcher.is_none() => (path.clone(), owned.1),
         _ => owned,
     };
-    // Antigravity (`agy acp`) ignores `GEMINI_HOME`; pass `--gemini-dir` so a per-account home
-    // isolates its OAuth token without overriding `HOME` for tools the agent runs.
-    if let Some(gemini_home) = env.get("GEMINI_HOME").filter(|p| !p.is_empty()) {
-        let is_agy = Path::new(&owned.0)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n == "agy");
-        let is_acp = owned.1.first().map(String::as_str) == Some("acp");
-        let has_flag = owned.1.iter().any(|a| {
-            a == "--gemini-dir"
-                || a == "--gemini_dir"
-                || a.starts_with("--gemini-dir=")
-                || a.starts_with("--gemini_dir=")
-        });
-        if is_agy && is_acp && !has_flag {
-            owned.1.push("--gemini-dir".to_owned());
-            owned.1.push(gemini_home.clone());
-        }
-    }
     // A bound route's provider variables the inherited env must not keep
     // (routes.rs): an earlier route's key never reaches this process.
     let route_unset = env.remove(crate::routes::UNSET_KEY);

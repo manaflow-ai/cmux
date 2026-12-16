@@ -2939,7 +2939,7 @@ jobs:
 
       # Why: note-185, note-385
       - name: Keep Swift package builds on this owned Mac
-        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) && (contains(runner.name, '-glaeda') || contains(runner.name, '-cv2-')) }}
+        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) && ((runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || contains(runner.name, '-cv2-')) }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
@@ -3187,7 +3187,7 @@ jobs:
             --extra "macos=$(sw_vers -productVersion)" \
             --extra "macos_build=$(sw_vers -buildVersion)" \
             --extra "arch=$(uname -m)" \
-            --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
+            --extra "pool=${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" >> "$GITHUB_OUTPUT"
 
       - name: Look for a pass on the same inputs
@@ -3209,7 +3209,7 @@ jobs:
       # Why: 2026-11-24-fast-tier-4.md, note-41, note-385
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
-        if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((contains(runner.name, '-glaeda')) && steps.reuse.outputs.hit != 'true') }}
+        if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && (((runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))) && steps.reuse.outputs.hit != 'true') }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
@@ -3227,7 +3227,7 @@ jobs:
       # Why: note-401
       - name: Compute fast-tier cache keys
         id: fast-cache-key
-        if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true') }}
+        if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true') }}
         env:
           # Why: note-540
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
@@ -3246,7 +3246,7 @@ jobs:
 
       - name: Restore the CmuxNext build
         id: fast-cache-restore
-        if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true') }}
+        if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || steps.spm-root.outputs.seed == '1') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true') }}
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         env:
@@ -3962,7 +3962,7 @@ jobs:
             --extra "macos=$(sw_vers -productVersion)" \
             --extra "macos_build=$(sw_vers -buildVersion)" \
             --extra "arch=$(uname -m)" \
-            --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
+            --extra "pool=${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" \
             --extra "mini=${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) }}" \
             --extra "xcode_app=$CMUX_CI_XCODE_APP" \
@@ -4004,7 +4004,7 @@ jobs:
         run: bash -e scripts/ci/cmux-next-steps/swift-test-reuse-that-pass.sh
       # Why: 2026-11-24-swift-test-3.md, note-223, note-385
       - name: Keep Swift package builds on this owned Mac
-        if: ${{ (contains(runner.name, '-glaeda') || contains(runner.name, '-cv2-')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ ((runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || contains(runner.name, '-cv2-')) && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
@@ -4013,7 +4013,7 @@ jobs:
       # Why: note-374
       - name: Compute the fast-tier seed keys
         id: seed-key
-        if: ${{ !contains(runner.name, '-glaeda') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ !(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         run: scripts/cmux-next/fast-tier-cache-key.sh >> "$GITHUB_OUTPUT"
 
@@ -4504,7 +4504,7 @@ jobs:
             --extra "macos=$(sw_vers -productVersion)" \
             --extra "macos_build=$(sw_vers -buildVersion)" \
             --extra "arch=$(uname -m)" \
-            --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
+            --extra "pool=${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" \
             --extra "mini=${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) }}" \
             --extra "xcode_app=$CMUX_CI_XCODE_APP" \
@@ -4531,7 +4531,7 @@ jobs:
       # Why: 2026-11-25-daemon-test-seed-root.md
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
-        if: ${{ (contains(runner.name, '-glaeda')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ ((runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))) && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_DAEMON_TEST_OWNED_SEED || vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}
@@ -4543,7 +4543,7 @@ jobs:
       # Why: note-378
       - name: Compute the fast-tier seed keys
         id: seed-key
-        if: ${{ (!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           # The seed's key holds the path it was built at: the seed root on an owned mini.
@@ -5164,7 +5164,7 @@ jobs:
             --extra "macos=$(sw_vers -productVersion)" \
             --extra "macos_build=$(sw_vers -buildVersion)" \
             --extra "arch=$(uname -m)" \
-            --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
+            --extra "pool=${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" \
             --extra "mini=${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) }}" \
             --extra "xcode_app=$CMUX_CI_XCODE_APP" \
@@ -5199,7 +5199,7 @@ jobs:
       # Why: 2026-11-24-swift-test-3.md, note-271, note-385, note-410
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
-        if: ${{ (contains(runner.name, '-glaeda')) && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ ((runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-'))) && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           # Why: 2026-11-26-mac-github-403.md
@@ -5213,7 +5213,7 @@ jobs:
       # Why: note-379
       - name: Compute the fast-tier seed keys
         id: seed-key
-        if: ${{ (!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (!(runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) || steps.spm-root.outputs.seed == '1') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           # Why: note-543
@@ -5672,7 +5672,7 @@ jobs:
             --extra "macos=$(sw_vers -productVersion)" \
             --extra "macos_build=$(sw_vers -buildVersion)" \
             --extra "arch=$(uname -m)" \
-            --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
+            --extra "pool=${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" \
             --extra "mini=${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) }}" \
             --extra "xcode_app=$CMUX_CI_XCODE_APP" >> "$GITHUB_OUTPUT"

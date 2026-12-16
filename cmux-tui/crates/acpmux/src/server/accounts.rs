@@ -35,7 +35,6 @@ mod usage;
 
 /// The listed id of the Claude Code CLI's own login (not a route).
 pub(super) const CLAUDE_LOGIN_ID: &str = "claude-login";
-pub(super) const ANTIGRAVITY_LOGIN_ID: &str = "antigravity-login";
 
 pub(super) async fn handle(
     hub: &Arc<Hub>,
@@ -65,8 +64,9 @@ pub(super) async fn handle(
                 }
             };
             let filter = family.clone();
+            let config = hub.config.read().await.clone();
             let listed = tokio::task::spawn_blocking(move || {
-                list(dir.as_deref(), &state, &routes::bindings(&state))
+                with_native(&config, dir.as_deref(), &state)
                     .into_iter()
                     .filter(|a| {
                         filter
@@ -161,9 +161,6 @@ pub(super) fn list(dir: Option<&Path>, state: &Path, bindings: &routes::Bindings
             // Turned off, the CLI's own login is no longer the default by having no binding.
             builtin = claude_login_enabled(bindings);
             account["enabled"] = json!(builtin);
-        } else if account["id"] == ANTIGRAVITY_LOGIN_ID {
-            builtin = antigravity_login_enabled(bindings);
-            account["enabled"] = json!(builtin);
         } else if builtin && account["enabled"].as_bool() == Some(false) {
             // A disabled codex-login (materialized with disabled = true) is also no longer
             // the default merely by having no family binding.
@@ -188,6 +185,31 @@ pub(super) fn is_default(
         Some(bound) => bound == id,
         None => builtin,
     }
+}
+
+pub(super) const AGY_LOGIN: &str = "antigravity-login";
+
+pub(super) fn with_native(
+    config: &crate::config::Config,
+    dir: Option<&Path>,
+    state: &Path,
+) -> Vec<Value> {
+    use crate::agent_login::{Agent, google_account};
+    let bindings = routes::bindings(state);
+    let mut rows = list(dir, state, &bindings);
+    let agent = Agent::Antigravity;
+    if let Some(cli) = super::agent_login::cli_for(config, agent, None) {
+        let store = cli.store(agent);
+        if google_account::signed_in(&cli, agent, &store) {
+            rows.push(json!({
+                "id": AGY_LOGIN, "family": "antigravity", "name": "Antigravity",
+                "signedIn": true, "email": google_account::read(&cli, agent, &store).email,
+                "enabled": true, "builtin": true, "home": null,
+                "default": is_default(&bindings, "antigravity", AGY_LOGIN, true),
+            }));
+        }
+    }
+    rows
 }
 
 fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
@@ -231,7 +253,7 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
         let family = match route.file.families.as_slice() {
             [f] if f == "codex"
                 || f == "claude"
-                || f == "antigravity"
+                || (f == "antigravity" && route.file.kind == RouteKind::DirectSubscription)
                 || route.native_key_provider().is_some_and(|provider| provider.name() == f) =>
             {
                 f.clone()
@@ -259,14 +281,6 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
         "keychainService": usage::claude_usage::keychain_service(None),
         "enabled": true, "builtin": true,
     }));
-    let agy = antigravity_login(None);
-    out.push(json!({
-        "id": ANTIGRAVITY_LOGIN_ID, "family": "antigravity", "name": "Antigravity login", "home": null,
-        "shadowOf": null, "signedIn": agy.signed_in, "plan": agy.plan,
-        "email": agy.email, "org": agy.org, "orgId": agy.org_id,
-        "keychainService": null,
-        "enabled": true, "builtin": true,
-    }));
     out
 }
 
@@ -281,6 +295,17 @@ fn key_view(route: &Route, family: &str, signed_in: bool) -> Value {
     })
 }
 
+pub(super) fn antigravity_login(store: &Path) -> Login {
+    use crate::agent_login::{Agent, Cli, google_account};
+    // A route must never inherit the native CLI token from the daemon's HOME.
+    let mut cli = Cli::default();
+    cli.env.insert("HOME".into(), store.display().to_string());
+    let signed_in = google_account::signed_in(&cli, Agent::Antigravity, store);
+    let email =
+        signed_in.then(|| google_account::read(&cli, Agent::Antigravity, store).email).flatten();
+    Login { signed_in, email, ..Default::default() }
+}
+
 fn view(
     route: &Route,
     family: &str,
@@ -290,7 +315,7 @@ fn view(
 ) -> Value {
     let login = match family {
         "codex" => folder.map(codex_login).unwrap_or_default(),
-        "antigravity" => antigravity_login(folder),
+        "antigravity" => folder.map(antigravity_login).unwrap_or_default(),
         _ => claude_login(folder),
     };
     // Where Claude Code keeps this login on macOS: the signed app reads it for a usage read.
@@ -320,12 +345,6 @@ pub(super) fn default_families_for(dir: Option<&Path>, state: &Path, id: &str) -
     if id == CLAUDE_LOGIN_ID {
         if is_default(&bindings, "claude", id, claude_login_enabled(&bindings)) {
             families.push("claude".to_owned());
-        }
-        return families;
-    }
-    if id == ANTIGRAVITY_LOGIN_ID {
-        if is_default(&bindings, "antigravity", id, antigravity_login_enabled(&bindings)) {
-            families.push("antigravity".to_owned());
         }
         return families;
     }
@@ -359,12 +378,6 @@ pub(super) fn enable_account(dir: Option<&Path>, state: &Path, id: &str) {
         });
         return;
     }
-    if id == ANTIGRAVITY_LOGIN_ID {
-        let _ = routes::update_bindings(state, |b| {
-            b.disabled_connections.remove(ANTIGRAVITY_LOGIN_ID);
-        });
-        return;
-    }
     let _ = routes::edit(dir, id, |file| {
         if file.disabled {
             file.disabled = false;
@@ -387,11 +400,6 @@ pub(super) fn has_usable_default(dir: Option<&Path>, state: &Path, family: &str)
 /// Whether the Claude Code login is on: it has no route file, so its switch is in the bindings.
 pub(super) fn claude_login_enabled(bindings: &routes::Bindings) -> bool {
     !bindings.disabled_connections.contains(CLAUDE_LOGIN_ID)
-}
-
-/// Whether the Antigravity login is on: it has no route file, so its switch is in the bindings.
-pub(super) fn antigravity_login_enabled(bindings: &routes::Bindings) -> bool {
-    !bindings.disabled_connections.contains(ANTIGRAVITY_LOGIN_ID)
 }
 
 /// Clears every default that names `id` (workspace, family, global): new chats stop moving onto
@@ -429,31 +437,6 @@ fn set_claude_login(state: &Path, enabled: Option<bool>) -> Result<Value, RpcErr
     }))
 }
 
-/// Turns the Antigravity login on or off (it has no route file to carry the switch).
-fn set_antigravity_login(state: &Path, enabled: Option<bool>) -> Result<Value, RpcError> {
-    let error = |e: routes::RouteError| crate::hub::route_error(&e);
-    let b = routes::update_bindings(state, |b| match enabled {
-        Some(false) => {
-            b.disabled_connections.insert(ANTIGRAVITY_LOGIN_ID.to_owned());
-            clear_defaults(b, ANTIGRAVITY_LOGIN_ID);
-        }
-        Some(true) => {
-            b.disabled_connections.remove(ANTIGRAVITY_LOGIN_ID);
-        }
-        None => {}
-    })
-    .map_err(error)?;
-    let agy = antigravity_login(None);
-    Ok(json!({
-        "id": ANTIGRAVITY_LOGIN_ID, "family": "antigravity", "name": "Antigravity login", "home": null,
-        "shadowOf": null, "signedIn": agy.signed_in, "plan": agy.plan,
-        "email": agy.email, "org": agy.org, "orgId": agy.org_id,
-        "keychainService": null,
-        "enabled": antigravity_login_enabled(&b), "builtin": true,
-        "default": is_default(&b, "antigravity", ANTIGRAVITY_LOGIN_ID, antigravity_login_enabled(&b)),
-    }))
-}
-
 /// Turns an account on or off, or renames it. The built-in Codex login is
 /// written as a route file of its id, which replaces the built-in one.
 fn set(
@@ -474,12 +457,6 @@ fn set(
             return Err(RpcError::invalid_params("servesCloud needs an API-key connection"));
         }
         return set_claude_login(state, enabled);
-    }
-    if id == ANTIGRAVITY_LOGIN_ID && routes::find(dir, id).is_err() {
-        if cloud_use.is_some() {
-            return Err(RpcError::invalid_params("servesCloud needs an API-key connection"));
-        }
-        return set_antigravity_login(state, enabled);
     }
     let (written, key) = routes::edit(dir, id, |file| {
         if instance.as_ref().is_some_and(|expected| expected != &file.credential_instance) {
@@ -574,20 +551,6 @@ fn org_name(name: Option<String>) -> Option<String> {
     let personal =
         ["'s Organization", "\u{2019}s Organization"].iter().any(|end| name.ends_with(end));
     Some(if personal { "Personal".to_owned() } else { name })
-}
-
-/// An Antigravity login in `folder` (`GEMINI_HOME`), else `~/.gemini`.
-pub(crate) fn antigravity_login(folder: Option<&Path>) -> Login {
-    let store = match folder {
-        Some(folder) => folder.to_path_buf(),
-        None => match dirs::home_dir() {
-            Some(home) => home.join(".gemini"),
-            None => return Login::default(),
-        },
-    };
-    let signed_in = crate::agent_login::signed_in_at(crate::agent_login::Agent::Antigravity, &store);
-    let email = crate::agent_login::antigravity_email_at(&store);
-    Login { signed_in, email, ..Login::default() }
 }
 
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email
