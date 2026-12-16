@@ -158,7 +158,7 @@ async fn recover_earlier(gateway: Arc<Gateway>, mut pending: Vec<u16>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use std::path::PathBuf;
 
