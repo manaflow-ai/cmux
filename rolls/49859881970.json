@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49859881970",
+  "recorded_at": "2026-12-16T17:41:48Z",
+  "reason": "cmux-tui 08ca583d8150 changes the image's cmux-tui (pinned 31964c107710)",
+  "dry_run": false,
+  "cmux_tui": "08ca583d8150fc4f755e1ffd23a26954cb46518f",
+  "fixes": [
+    {
+      "sha": "fe0d69e0e6eb7ee8581d7eb904a5b023ebd486e3",
+      "mergedAt": "2026-12-16T16:56:59Z",
+      "subject": "acpmux: a Harness Default Claude chat runs the person's saved default mode (#85436)"
+    },
+    {
+      "sha": "f58030584be017ca338a6a4c0212e43a7760110b",
+      "mergedAt": "2026-12-16T16:24:18Z",
+      "subject": "worktree care: an automatic pass gives way to a loaded host mid-pass (#85769)"
+    },
+    {
+      "sha": "ee1936d2d9914345721b05a5b7d154dc4d32b2c4",
+      "mergedAt": "2026-12-16T16:19:22Z",
+      "subject": "feat(acpmux): Antigravity main and subagent token/spend accounting in usage_stats (#85620)"
+    },
+    {
+      "sha": "10237419f30b699ac34c18b048e16b6384279b71",
+      "mergedAt": "2026-12-16T08:12:52-08:00",
+      "subject": "fix(cmux-tui): a narrower pane keeps every line of an agent's scrollback once (#85556)"
+    },
+    {
+      "sha": "35b602f92b6a249a1d822d9d2d0a720ec7ef5819",
+      "mergedAt": "2026-12-16T16:10:04Z",
+      "subject": "broker-forward: redial a dead kept circuit after three failed checks (#85739)"
+    },
+    {
+      "sha": "f5e197a0fddde5da115d6c57b61642263bf1e995",
+      "mergedAt": "2026-12-16T16:09:15Z",
+      "subject": "cloud: attach epoch-fenced intent to machine resize (#85765)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T17:41:48Z",
+    "snapshot_id": "sh-b0dc3507fda8434295480b8f6e9eea8f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49859881970): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "077ccfaf37e7d2880695ef75398344f627d7934b",
+    "image": "cloud-native-auto-08ca583d-49859881970-1",
+    "revision": "ci-49859881970-1",
+    "at": "2026-12-16T17:41:48Z"
+  },
+  "rolled_back": false
+}
