@@ -26,6 +26,7 @@ mod send_outbox;
 mod sidebar_doc;
 mod terminal_chat;
 mod terminal_prediction;
+mod terminal_reclaim;
 mod vnc;
 mod workspaces_list;
 
@@ -42,6 +43,7 @@ pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
+pub use terminal_reclaim::{TerminalReclaimEngine, TerminalReclaimEvent, TerminalReclaimGrid};
 pub use vnc::{VncJsonError, vnc_json};
 pub use workspaces_list::{
     ListDocReply, ListFrame, ListIndexPath, ListItemMove, ListMac, ListMacState, ListRow, ListRowInput,
