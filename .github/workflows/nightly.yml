@@ -3986,6 +3986,7 @@ jobs:
       actions: read
       contents: read
       issues: read
+      id-token: write # the run's own artifact store (RFD 0265): put the signer's scripts
     outputs:
       sign_owned: ${{ steps.sign-owned.outputs.owned }}
       attempt: ${{ github.run_attempt }}
@@ -4093,18 +4094,52 @@ jobs:
           GIT_NO_LAZY_FETCH=1 git archive -o "$t" HEAD LICENSE cmux-tui/build-support/notices scripts \
             ':(exclude)scripts/measure' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' ':(exclude)scripts/gallery-matrix' \
             ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys' ':(exclude)scripts/**/tests' ':(exclude)scripts/**/test_*'
-          tar -rf "$t" -C "$d" .signer/license-source-facts.env
+          # The run's store refuses bytes another run put ("pack this run's own"); two nightlies of one commit differ here.
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$d/.signer/pack-run"
+          tar -rf "$t" -C "$d" .signer/license-source-facts.env .signer/pack-run
           echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - &signer-scripts-upload
-        name: Upload the signer's scripts
+      - &signer-scripts-put
+        name: Put the signer's scripts in this run's artifact store
         if: *signer-pack-if
-        uses: *a-upload
-        with:
-          name: nightly-signer-scripts-${{ github.sha }}-${{ github.job }}
-          path: ${{ runner.temp }}/signer-kit/scripts-ci.tar
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1  # retention-class: handoff
+        shell: bash
+        timeout-minutes: 10
+        env:
+          SHA256: ${{ steps.scripts-pack.outputs.sha256 }}
+        run: |
+          # RFD 0265 row 4: the run's own content-addressed store, admitted by this run's OIDC token; no GitHub artifact.
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/signer-kit/scripts-ci.tar" "$SHA256" <<'PY'
+          import hashlib, json, os, sys, time, urllib.error, urllib.request
+          route = os.environ.get("CMUX_CI_PUBLIC_URL") or "https://gh-events.cmux.com/github/ci"
+          def retry(f):
+              for n in range(3):
+                  try:
+                      return f()
+                  except (urllib.error.URLError, OSError) as e:
+                      code = getattr(e, "code", None)
+                      if n == 2 or (code is not None and code not in (408, 429, 500, 502, 503, 504)):
+                          raise
+                      time.sleep(5 * (n + 1))
+          def call(body):
+              u = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+              mint = urllib.request.Request(u + ("&" if "?" in u else "?") + "audience=cmux-fleet-client",
+                                            headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+              tok = json.load(urllib.request.urlopen(mint, timeout=30))["value"]
+              req = urllib.request.Request(route, data=json.dumps(body).encode(), method="POST",
+                                           headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+              return json.load(urllib.request.urlopen(req, timeout=60))
+          path, want = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          if hashlib.sha256(data).hexdigest() != want:
+              sys.exit(f"::error title=Signer scripts::{path} is not sha256 {want}, the digest its pack recorded; nothing put")
+          def put():
+              a = call({"op": "put-url", "key": "sha256:" + want, "size": len(data)})
+              req = urllib.request.Request(a["url"], data=data, method="PUT",
+                                           headers={**(a.get("headers") or {}), "Content-Length": str(len(data))})
+              urllib.request.urlopen(req, timeout=300).close()
+          retry(put)
+          print(f"signer scripts: put sha256:{want} ({len(data)} bytes) in this run's store")
+          PY
   # Why: jobs/recover-nightly-next-notarization.md
   recover-nightly-next-notarization:
     environment: *decided-env
@@ -4115,6 +4150,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      id-token: write # the run's own artifact store (RFD 0265): fetch the signer's scripts
     outputs:
       accepted: ${{ steps.continue.outputs.accepted }}
       stapled_app_fallback_id: ${{ steps.continue.outputs.stapled_app_fallback_id }}
@@ -4132,11 +4168,54 @@ jobs:
       CHANNEL_RELEASE_TAG: *release-tag
     steps:
       - *hold-the-whole-mac
-      - name: Download the signer's scripts (find-nightly-next-recovery packed them)
-        uses: *a-download
-        with:
-          name: nightly-signer-scripts-${{ github.sha }}-find-nightly-next-recovery
-          path: ${{ runner.temp }}/nightly-scripts
+      - name: Fetch the signer's scripts from this run's artifact store by digest
+        if: needs.find-nightly-next-recovery.outputs.scripts_sha256 != ''
+        shell: bash
+        timeout-minutes: 10
+        env:
+          WANT_SHA256: ${{ needs.find-nightly-next-recovery.outputs.scripts_sha256 }}
+        run: |
+          # RFD 0265 row 4: only this run's own upload, read by its digest; the admit below checks it again.
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$WANT_SHA256" <<'PY'
+          import hashlib, json, os, sys, time, urllib.error, urllib.request
+          route = os.environ.get("CMUX_CI_PUBLIC_URL") or "https://gh-events.cmux.com/github/ci"
+          def retry(f):
+              for n in range(3):
+                  try:
+                      return f()
+                  except (urllib.error.URLError, OSError) as e:
+                      code = getattr(e, "code", None)
+                      if n == 2 or (code is not None and code not in (408, 429, 500, 502, 503, 504)):
+                          raise
+                      time.sleep(5 * (n + 1))
+          def call(body):
+              u = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+              mint = urllib.request.Request(u + ("&" if "?" in u else "?") + "audience=cmux-fleet-client",
+                                            headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+              tok = json.load(urllib.request.urlopen(mint, timeout=30))["value"]
+              req = urllib.request.Request(route, data=json.dumps(body).encode(), method="POST",
+                                           headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+              return json.load(urllib.request.urlopen(req, timeout=60))
+          dest, want = sys.argv[1], sys.argv[2]
+          limit = 512 << 20  # the store's bound on a client upload
+          def get():
+              a = call({"op": "get-url", "key": "sha256:" + want})
+              size = int(a["size"])
+              if not 0 < size <= limit:
+                  sys.exit(f"::error title=Signer scripts::the store answers {size} bytes for sha256:{want}; nothing kept")
+              with urllib.request.urlopen(a["url"], timeout=300) as res:
+                  data = res.read(size + 1)
+              return size, data
+          size, data = retry(get)
+          if len(data) != size or hashlib.sha256(data).hexdigest() != want:
+              sys.exit(f"::error title=Signer scripts::the store's bytes are not sha256:{want} ({len(data)} of {size}); nothing kept")
+          os.makedirs(os.path.dirname(dest), exist_ok=True)
+          with open(dest + ".part", "wb") as f:
+              f.write(data)
+          os.replace(dest + ".part", dest)
+          print(f"signer scripts: fetched sha256:{want} ({size} bytes) from this run's store")
+          PY
       - &admit-signer-scripts
         name: Admit this run's signing scripts by their digest (no checkout, no git token)
         id: signer-scripts
@@ -8053,6 +8132,7 @@ jobs:
     permissions:
       contents: read
       actions: read # the overlay's artifact ZIP, over parallel range requests
+      id-token: write # the run's own artifact store (RFD 0265): put the signer's scripts
     outputs:
       app: ${{ steps.graft.outputs.app }}
       scripts_sha256: ${{ steps.scripts-pack.outputs.sha256 }}
@@ -8091,7 +8171,7 @@ jobs:
       - *check-node-22
       - *pack-dmg-kit
       - *signer-scripts-pack
-      - *signer-scripts-upload
+      - *signer-scripts-put
       - name: Upload the grafted variant
         uses: *a-upload
         with:
@@ -8118,16 +8198,60 @@ jobs:
     timeout-minutes: ${{ 160 }}
     permissions:
       contents: read
+      id-token: write # the run's own artifact store (RFD 0265): fetch the signer's scripts
     outputs:
       signed: ${{ steps.signed-up.outcome == 'success' }}
     env: *live-code-variant-env
     steps:
       - *hold-the-whole-mac
-      - name: Download the signer's scripts (prepare-live-code-variant packed them)
-        uses: *a-download
-        with:
-          name: nightly-signer-scripts-${{ github.sha }}-prepare-live-code-variant
-          path: ${{ runner.temp }}/nightly-scripts
+      - name: Fetch the signer's scripts from this run's artifact store by digest
+        if: needs.prepare-live-code-variant.outputs.scripts_sha256 != ''
+        shell: bash
+        timeout-minutes: 10
+        env:
+          WANT_SHA256: ${{ needs.prepare-live-code-variant.outputs.scripts_sha256 }}
+        run: |
+          # RFD 0265 row 4: only this run's own upload, read by its digest; the admit below checks it again.
+          set -euo pipefail
+          python3 -I - "$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" "$WANT_SHA256" <<'PY'
+          import hashlib, json, os, sys, time, urllib.error, urllib.request
+          route = os.environ.get("CMUX_CI_PUBLIC_URL") or "https://gh-events.cmux.com/github/ci"
+          def retry(f):
+              for n in range(3):
+                  try:
+                      return f()
+                  except (urllib.error.URLError, OSError) as e:
+                      code = getattr(e, "code", None)
+                      if n == 2 or (code is not None and code not in (408, 429, 500, 502, 503, 504)):
+                          raise
+                      time.sleep(5 * (n + 1))
+          def call(body):
+              u = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+              mint = urllib.request.Request(u + ("&" if "?" in u else "?") + "audience=cmux-fleet-client",
+                                            headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+              tok = json.load(urllib.request.urlopen(mint, timeout=30))["value"]
+              req = urllib.request.Request(route, data=json.dumps(body).encode(), method="POST",
+                                           headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+              return json.load(urllib.request.urlopen(req, timeout=60))
+          dest, want = sys.argv[1], sys.argv[2]
+          limit = 512 << 20  # the store's bound on a client upload
+          def get():
+              a = call({"op": "get-url", "key": "sha256:" + want})
+              size = int(a["size"])
+              if not 0 < size <= limit:
+                  sys.exit(f"::error title=Signer scripts::the store answers {size} bytes for sha256:{want}; nothing kept")
+              with urllib.request.urlopen(a["url"], timeout=300) as res:
+                  data = res.read(size + 1)
+              return size, data
+          size, data = retry(get)
+          if len(data) != size or hashlib.sha256(data).hexdigest() != want:
+              sys.exit(f"::error title=Signer scripts::the store's bytes are not sha256:{want} ({len(data)} of {size}); nothing kept")
+          os.makedirs(os.path.dirname(dest), exist_ok=True)
+          with open(dest + ".part", "wb") as f:
+              f.write(data)
+          os.replace(dest + ".part", dest)
+          print(f"signer scripts: fetched sha256:{want} ({size} bytes) from this run's store")
+          PY
       - *admit-signer-scripts
       - *nightly-step-dup-8
       - name: Download the grafted variant
