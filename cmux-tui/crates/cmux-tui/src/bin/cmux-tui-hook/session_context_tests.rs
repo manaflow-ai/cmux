@@ -26,6 +26,8 @@ fn the_context_names_every_id_and_the_guide() {
         "skill show",
         "--json identify",
         "agent list",
+        "`cmux terminal current screen read`",
+        "A hook can fail even when the command succeeds",
     ] {
         assert!(text.contains(needle), "{needle}: {text}");
     }
@@ -65,6 +67,8 @@ fn compact_terminal_session_context_uses_on_demand_peer_discovery_without_inline
         "`\"$CMUX_TUI_CLI\" agent list`",
         "`\"$CMUX_TUI_CLI\" terminal NAME send",
         "`\"$CMUX_TUI_CLI\" --json identify`",
+        "`\"$CMUX_TUI_CLI\" terminal current screen read`",
+        "A hook can fail even when the command succeeds",
         "`\"$CMUX_TUI_CLI\" skill show`",
         "`current` names your own pane",
         "SendMessage",

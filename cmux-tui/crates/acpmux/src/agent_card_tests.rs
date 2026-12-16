@@ -182,8 +182,9 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
 #[test]
 fn every_harness_gets_the_card_with_this_machines_numbers() {
     let home = tempfile::tempdir().unwrap();
-    let vcpus = std::thread::available_parallelism().unwrap().get();
-    let want = format!("This machine now: {vcpus} vCPU");
+    let want = session_card(Place::here(false));
+    assert!(want.len() < 300, "minimal 2-fact card must stay compact: {} bytes", want.len());
+    assert!(want.contains("cmux chat") && want.contains("panes"), "{want}");
     let mut cfg = crate::config::Config::default();
     let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
     let codex = profile(json!({"argv":["codex","app-server"],
@@ -201,8 +202,7 @@ fn every_harness_gets_the_card_with_this_machines_numbers() {
         let parts = snapshot_for(&cfg, cwd, harness, false);
         let card = parts.iter().find(|p| p.source == SOURCE).unwrap_or_else(|| panic!("{harness}"));
         assert_eq!(card.channel.as_deref(), Some(channel), "{harness}");
-        assert!(card.text.as_deref().unwrap().contains(&want), "{harness}");
-        // The card is the last rule, so its numbers end the rules text.
+        assert_eq!(card.text.as_deref(), Some(want.as_str()), "{harness}");
         assert_eq!(parts.last().unwrap().source, SOURCE, "{harness}");
         match launch {
             Some(p) => {
@@ -236,16 +236,17 @@ fn the_switch_turns_the_card_off_for_a_profile() {
 /// on; a chat captured without a card gets none.
 #[test]
 fn a_spawn_refreshes_stale_numbers_on_the_same_channel() {
-    let stale = render(&facts(Place::Cloud), &[], &no_forks());
+    let stale = session_card(Place::Cloud);
     let mut parts = vec![part_on(stale.clone(), DEVELOPER_INSTRUCTIONS)];
     let env = BTreeMap::new();
-    assert!(refresh(&mut parts, &env, Path::new("/"), false));
-    let text = parts[0].text.as_deref().unwrap();
-    assert_ne!(text, stale);
-    let vcpus = std::thread::available_parallelism().unwrap().get();
-    assert!(text.contains(&format!("This machine now: {vcpus} vCPU")), "{text}");
+    let expected = session_card(Place::here(false));
+    if stale != expected {
+        assert!(refresh(&mut parts, &env, Path::new("/"), false));
+        let text = parts[0].text.as_deref().unwrap();
+        assert_eq!(text, expected);
+    }
     assert_eq!(parts[0].channel.as_deref(), Some(DEVELOPER_INSTRUCTIONS));
-    assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged numbers: no rewrite");
+    assert!(!refresh(&mut parts, &env, Path::new("/"), false), "unchanged place: no rewrite");
     let mut none: Vec<ContextPart> = Vec::new();
     assert!(!refresh(&mut none, &env, Path::new("/"), false));
 }
@@ -262,6 +263,22 @@ fn facts_read_this_machine() {
     assert!(json.contains("\"vcpus\""), "{json}");
     let card = cli("capabilities", false, Path::new("/"));
     assert!(card.contains("<where-you-are>") && card.contains("Details:"), "{card}");
+}
+
+#[test]
+fn capabilities_describes_defaults_without_claiming_a_chat_profile() {
+    let text = cli("capabilities", false, Path::new("/"));
+    assert!(text.contains("Default capabilities for a new cmux chat"), "{text}");
+    assert!(!text.contains("What cmux lets you do in this chat"), "{text}");
+    assert!(!text.contains("This chat renders"), "{text}");
+    let value: serde_json::Value =
+        serde_json::from_str(&cli("capabilities", true, Path::new("/"))).unwrap();
+    assert_eq!(value["capability_scope"], "default_profile");
+    assert!(value["capabilities"].is_array());
+
+    let scoped = render(&facts(Place::Local), &[], &no_forks());
+    assert!(scoped.contains("What cmux lets you do in this chat"), "{scoped}");
+    assert!(!scoped.contains("bg_start"), "{scoped}");
 }
 
 /// The card for a local and a Cloud chat with every tool server on, as the PR shows them
@@ -409,126 +426,4 @@ fn every_command_a_cloud_card_names_runs_on_a_cloud_machine() {
         }
         assert!(named >= 5, "{text}");
     }
-}
-
-#[test]
-fn unattached_terminal_capabilities_frames_defaults_and_hides_chat_features() {
-    let env = BTreeMap::new();
-    let default_servers = servers(&[
-        agent_tools::CMUX_SERVER,
-        crate::acpmux_mcp_names::SERVER_NAME,
-        crate::offer_mcp::SERVER_NAME,
-        crate::subsession_mcp::SERVER_NAME,
-        crate::secret_mcp::SERVER_NAME,
-    ]);
-    let text =
-        render_capabilities(&facts(Place::Local), &env, &default_servers, &no_forks(), false);
-    assert!(text.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{text}");
-    assert!(text.contains("<where-you-are>") && text.contains("Details:"), "{text}");
-    for forbidden in [
-        "What cmux lets you do in this chat",
-        "answer buttons",
-        "wrap_up",
-        "This chat renders charts",
-        "bg_start",
-        "offer_session",
-        "start_session",
-        "request_secret",
-        "This chat can move itself",
-    ] {
-        assert!(!text.contains(forbidden), "unattached text leaked {forbidden}: {text}");
-    }
-
-    let raw_json =
-        render_capabilities(&facts(Place::Local), &env, &default_servers, &no_forks(), true);
-    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
-    assert_eq!(parsed["attached_session"], false);
-    assert_eq!(parsed["source"], "defaults");
-    assert_eq!(parsed["note"], UNATTACHED_LOCAL_DEFAULTS_NOTE);
-    assert_eq!(parsed["capabilities"].as_array().unwrap().len(), 0);
-    let default_ids: Vec<&str> = parsed["default_chat_capabilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c["id"].as_str())
-        .collect();
-    assert!(
-        default_ids.contains(&"ask") && default_ids.contains(&"rich-output"),
-        "{default_ids:?}"
-    );
-    assert!(default_ids.contains(&"background"), "{default_ids:?}");
-
-    let via_cli = cli_with_env("capabilities", false, Path::new("/"), &env);
-    assert!(via_cli.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{via_cli}");
-    assert!(!via_cli.contains("What cmux lets you do in this chat"), "{via_cli}");
-}
-
-#[test]
-fn attached_local_acpmux_chat_capabilities_advertises_verified_tools() {
-    let mut env = BTreeMap::new();
-    env.insert("CMUX_AGENT_SESSION".into(), "sess_local_1".into());
-    let chat_servers = servers(&[
-        agent_tools::CMUX_SERVER,
-        crate::acpmux_mcp_names::SERVER_NAME,
-        crate::offer_mcp::SERVER_NAME,
-    ]);
-    let text = render_capabilities(&facts(Place::Local), &env, &chat_servers, &no_forks(), false);
-    assert!(text.contains("What cmux lets you do in this chat"), "{text}");
-    assert!(text.contains("answer buttons"), "{text}");
-    assert!(text.contains("This chat renders charts"), "{text}");
-    assert!(text.contains("bg_start"), "{text}");
-    assert!(text.contains("offer_session"), "{text}");
-    assert!(!text.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{text}");
-
-    let raw_json =
-        render_capabilities(&facts(Place::Local), &env, &chat_servers, &no_forks(), true);
-    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
-    assert_eq!(parsed["attached_session"], true);
-    assert_eq!(parsed["source"], "attached_session");
-    assert!(parsed.get("default_chat_capabilities").is_none());
-    let ids: Vec<&str> = parsed["capabilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c["id"].as_str())
-        .collect();
-    for expected in ["browser", "rich-output", "ask", "background", "helpers", "offers", "move"] {
-        assert!(ids.contains(&expected), "missing {expected} in {ids:?}");
-    }
-}
-
-#[test]
-fn profile_with_chat_tools_disabled_omits_tool_backed_chat_capabilities() {
-    let mut env = BTreeMap::new();
-    env.insert("CMUX_AGENT_SESSION".into(), "sess_tools_off".into());
-    env.insert(agent_tools::SWITCH_ENV.into(), "0".into());
-    assert!(servers_for(false, &env).is_empty(), "ACPMUX_AGENT_TOOLS=0 leaves out all servers");
-
-    let text = cli_with_env("capabilities", false, Path::new("/"), &env);
-    assert!(!text.contains(UNATTACHED_LOCAL_DEFAULTS_NOTE), "{text}");
-    for disabled in [
-        "answer buttons",
-        "wrap_up",
-        "This chat renders charts",
-        "bg_start",
-        "offer_session",
-        "start_session",
-        "request_secret",
-        "browser pane",
-    ] {
-        assert!(!text.contains(disabled), "tools-disabled profile leaked {disabled}: {text}");
-    }
-
-    let raw_json = cli_with_env("capabilities", true, Path::new("/"), &env);
-    let parsed: serde_json::Value = serde_json::from_str(&raw_json).unwrap();
-    assert_eq!(parsed["attached_session"], true);
-    assert_eq!(parsed["source"], "attached_session");
-    let ids: Vec<&str> = parsed["capabilities"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c["id"].as_str())
-        .collect();
-    assert!(!ids.contains(&"ask") && !ids.contains(&"rich-output"), "{ids:?}");
-    assert!(!ids.contains(&"background") && !ids.contains(&"browser"), "{ids:?}");
 }

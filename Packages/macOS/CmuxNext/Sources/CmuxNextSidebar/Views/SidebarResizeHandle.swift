@@ -73,8 +73,8 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     /// (``glow``) marks the hover. The hit area and the resize cursor stay.
     /// In the rounded shell (`CornerFlush.isShellActive`) no line or glow is drawn.
     var isLineVisible: Bool {
-        guard !CornerFlush.isShellActive, !isLocked() else { return false }
-        return restingLineWidth > 0 || ((isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
+        guard !CornerFlush.isShellActive else { return false }
+        return restingLineWidth > 0 || (!isLocked() && (isHovered || isDragging) && !Metrics.cardEdgeIsSidebarSeam)
     }
 
     /// The drawn width: the border's, else the divider hairline.

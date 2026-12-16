@@ -121,6 +121,8 @@ pub(crate) fn text(place: &Place) -> String {
          - `{cmux} terminal NAME send --text '...' --wait idle`: message an agent of this \
          session (Claude Code's SendMessage and other cross-session tools do not reach them and \
          can reach another person's session).\n\
+         - `{cmux} terminal current screen read`: if the person reports a warning missing from \
+         your tool output, read your pane. A hook can fail even when the command succeeds.\n\
          - `{cmux} skill show`: full agent guide (identity, targeting, `terminal send --wait`, \
          `screen wait`, reads, errors, cleanup).",
         id(&place.screen),
