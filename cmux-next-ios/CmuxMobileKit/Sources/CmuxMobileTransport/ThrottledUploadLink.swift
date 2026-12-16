@@ -19,19 +19,23 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
     private let lock = NSLock()
     private let failFor: Duration
     private var firstRefusal: [String: ContinuousClock.Instant] = [:]
+    private let hold: DemoUploadHold?
 
-    public init(bytesPerSecond: Int, failing: Set<String> = [], failFor: Duration = .seconds(25)) {
+    /// - Parameter hold: each upload stops halfway until `hold` is released (``DemoUploadHold``).
+    public init(bytesPerSecond: Int, failing: Set<String> = [], failFor: Duration = .seconds(25), hold: DemoUploadHold? = nil) {
         self.bytesPerSecond = max(1, bytesPerSecond)
         self.failing = failing
         self.failFor = failFor
+        self.hold = hold
         states = AsyncStream { continuation in
             continuation.yield(.connected(.webRTC, .direct, rttMillis: 40))
         }
     }
 
-    /// An ``AttachmentUploads/Uploader`` over a link of its own at `bytesPerSecond`.
+    /// An ``AttachmentUploads/Uploader`` over a link of its own at `bytesPerSecond`, held halfway
+    /// when the environment asks (``DemoUploadHold/fromEnvironment(_:)``).
     @MainActor public static func uploader(bytesPerSecond: Int, failing: Set<String> = []) -> AttachmentUploads.Uploader {
-        let link = ThrottledUploadLink(bytesPerSecond: bytesPerSecond, failing: failing)
+        let link = ThrottledUploadLink(bytesPerSecond: bytesPerSecond, failing: failing, hold: DemoUploadHold.fromEnvironment())
         return { payload, name, progress in
             try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, progress: progress)
         }
@@ -45,7 +49,8 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
             guard let first = firstRefusal[name] else { return true }
             return first.duration(to: .now) < failFor
         }
-        return Channel(name: name, size: size, bytesPerSecond: bytesPerSecond, failAt: fails ? size * 2 / 5 : nil) { [weak self] in
+        return Channel(name: name, size: size, bytesPerSecond: bytesPerSecond, failAt: fails ? size * 2 / 5 : nil,
+                       hold: hold, holdAt: size / 2) { [weak self] in
             guard let self else { return }
             self.lock.withLock { if self.firstRefusal[name] == nil { self.firstRefusal[name] = .now } }
         }
@@ -60,17 +65,22 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
         private let size: Int
         private let bytesPerSecond: Int
         private let failAt: Int?
+        private let hold: DemoUploadHold?
+        private let holdAt: Int
         private let refused: @Sendable () -> Void
         private let lock = NSLock()
         private var received = 0
         private var closed = false
         private var answered = false
 
-        init(name: String, size: Int, bytesPerSecond: Int, failAt: Int?, refused: @escaping @Sendable () -> Void = {}) {
+        init(name: String, size: Int, bytesPerSecond: Int, failAt: Int?, hold: DemoUploadHold? = nil, holdAt: Int = 0,
+             refused: @escaping @Sendable () -> Void = {}) {
             self.name = name
             self.size = size
             self.bytesPerSecond = bytesPerSecond
             self.failAt = failAt
+            self.hold = hold
+            self.holdAt = holdAt
             self.refused = refused
         }
 
@@ -81,11 +91,15 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
                 refused()
                 throw LinkError(code: "closed", message: "The connection dropped.")
             }
+            if let hold, lock.withLock({ received }) >= holdAt { try await hold.wait() }
             try await Task.sleep(for: .seconds(Double(data.count) / Double(bytesPerSecond)))
             lock.withLock { received += data.count }
         }
 
         func receive() async throws -> Data? {
+            // A file of one chunk never reaches the halfway point: its answer waits instead (a
+            // refusal answers at once).
+            if let hold, failAt == nil { try await hold.wait() }
             let (done, got) = lock.withLock { () -> (Bool, Int) in
                 defer { answered = true }
                 return (answered || closed, received)
@@ -103,6 +117,42 @@ public final class ThrottledUploadLink: MacLink, @unchecked Sendable {
         func close(code: String, reason: String) async {
             lock.withLock { closed = true }
         }
+    }
+}
+#endif
+
+#if DEBUG
+/// `CMUX_MOBILE_DEMO_UPLOAD_HOLD=1`: the demo link's uploads stop halfway until a UI test posts the
+/// Darwin notification ``releaseName`` (`notify_post`, which reaches the app from the test runner),
+/// so a test reads the composer while its uploads are surely still running, however long the
+/// launch took, then lets them land. Released once, it stays released.
+public final class DemoUploadHold: @unchecked Sendable {
+    public static let releaseName = "dev.cmux.mobile.demo.upload.release"
+    public static let shared = DemoUploadHold(observing: true)
+
+    private let lock = NSLock()
+    private var released = false
+
+    /// `observing`: release on ``releaseName`` (the shared hold); a test's own hold is released by hand.
+    public init(observing: Bool = false) {
+        guard observing else { return }
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            DemoUploadHold.shared.release()
+        }, Self.releaseName as CFString, nil, .deliverImmediately)
+    }
+
+    /// The shared hold when the environment asks for one.
+    public static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> DemoUploadHold? {
+        environment["CMUX_MOBILE_DEMO_UPLOAD_HOLD"] == "1" ? shared : nil
+    }
+
+    public var isReleased: Bool { lock.withLock { released } }
+
+    public func release() { lock.withLock { released = true } }
+
+    /// Returns once released; throws when the upload is cancelled meanwhile (a tap on its ring).
+    public func wait() async throws {
+        while !isReleased { try await Task.sleep(for: .milliseconds(50)) }
     }
 }
 #endif

@@ -754,7 +754,9 @@ for workflow in "$WORKFLOW_FILE" "$RELEASE_WORKFLOW_FILE"; do
     echo "FAIL: $(basename "$workflow") must not pick the cmux-tui commit with a bare git log: actions/checkout is depth 1 there, so it always answers HEAD"
     exit 1
   fi
-  if ! grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json' "$workflow"; then
+  if ! grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json' "$workflow" \
+     && ! { grep -Fq 'https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}' "$workflow" \
+            && grep -Fq 'manifest.json|manifest-universal.json)' "$workflow"; }; then
     echo "FAIL: $(basename "$workflow") must install the immutable cmux-tui manifest"
     exit 1
   fi

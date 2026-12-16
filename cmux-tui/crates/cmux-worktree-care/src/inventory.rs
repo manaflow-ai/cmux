@@ -489,6 +489,8 @@ pub(crate) fn scan_repos(
     let git_workers = git_worker_count(pending.len());
     let run_one = |task_idx: usize| {
         let Some(slot) = task_results.get(task_idx) else { return };
+        // An automatic pass gives way to a host past its cores before each worktree it reads.
+        crate::budget::give_way(deadline);
         if Instant::now() >= deadline {
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
             return;
