@@ -35,10 +35,11 @@ fn a_waiter_stops_when_the_guard_drops() {
 fn a_git_read_gives_way_and_a_dropped_guard_ends_it() {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
-    // Other tests' git reads pass through give_way() too; the short end keeps their wait short.
+    let _serial = HOOK_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Other tests' git reads pass through give_way() too; the short end bounds their wait.
     let asked = std::sync::Arc::new(AtomicU32::new(0));
     let counter = std::sync::Arc::clone(&asked);
-    let end = Instant::now() + Duration::from_millis(300);
+    let end = Instant::now() + Duration::from_millis(100);
     let guard = give_way_until(
         move || {
             counter.fetch_add(1, Ordering::Relaxed);

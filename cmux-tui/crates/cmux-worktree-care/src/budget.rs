@@ -251,6 +251,10 @@ fn give_way_until(
     GivingWay(())
 }
 
+/// Held by every test that installs or reads the process-wide hook, so they never overlap.
+#[cfg(test)]
+pub(crate) static HOOK_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn current_hook() -> Option<(GiveWay, std::time::Instant)> {
     GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
