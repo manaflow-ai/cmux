@@ -6737,6 +6737,14 @@ jobs:
         timeout-minutes: 12  # the check is bounded at 10 (scripts/ci/timeout.sh 600)
         run: scripts/ci/cmux-machine-channel-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/machine-channel-skew.txt"
 
+      # The same window at runtime (cmuxterm-hq RFD 0247, Building row "Mac<->cloud runtime pairs"): each shipped
+      # Mac build's acpmux daemon adds this build's acpmux as a machine over loopback WebSocket, and this build's
+      # Mac side adds the running channel's build; a pair that does not reach connected holds the channel (the point
+      # below reads the verdict). A shipped build with no published binary is red in the summary, not a hold.
+      - name: Link the shipped Mac apps with this build
+        timeout-minutes: 17  # the runner is bounded at 15 (scripts/ci/timeout.sh 900)
+        run: scripts/ci/mac-cloud-pair-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/mac-cloud-pairs.txt"
+
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6764,6 +6772,7 @@ jobs:
           CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
           # The skew step's verdict (above), and the reason to move past a refusal anyway (a fix forward, a rollback).
           CLOUD_CHANNEL_SKEW_RESULT: ${{ runner.temp }}/machine-channel-skew.txt
+          CLOUD_CHANNEL_PAIRS_RESULT: ${{ runner.temp }}/mac-cloud-pairs.txt
           CLOUD_CHANNEL_SKEW_OVERRIDE: ${{ vars.CLOUD_CHANNEL_SKEW_OVERRIDE }}
         run: |
           set -euo pipefail
