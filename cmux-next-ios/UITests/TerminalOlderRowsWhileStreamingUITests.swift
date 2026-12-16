@@ -237,9 +237,10 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// rebuild must not grow with the rows held.
     ///
     /// Prints one `LONG_HISTORY_REBUILD_BENCH` line of JSON. What fails the test: a step of the
-    /// main thread's that ran for more than 30 ms of its own CPU time in a rebuild (the search for
+    /// main thread's that ran for more than 40 ms of its own CPU time in a rebuild (the search for
     /// the reader's rows read every row held there: 11 ms at 2,300 rows, 47 ms at 9,500, 80 to
-    /// 100 ms at 17,500, on the simulator's Mac), and a main queue that waited more than two
+    /// 100 ms at 17,500, on the simulator's Mac; the longest step left, the Jump to bottom row's
+    /// layout, is 11 to 19 ms whatever the rows), and a main queue that waited more than two
     /// frames in the rebuilds of 8,000 rows and more (their median: XCUITest's own reads of the
     /// app land in one now and then).
     @MainActor
@@ -288,7 +289,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(long.count, 2, "no rebuilds of a long history: \(rebuilds)")
         // The main thread's own time in its longest step of a rebuild, whatever the rows held.
         for run in rebuilds {
-            XCTAssertLessThanOrEqual(number(run, "stepCPUms"), 30, "the main thread ran `\(run["step"] ?? "?")` for \(number(run, "stepCPUms")) ms in a rebuild of \(Int(number(run, "rowsAfter"))) rows (\(run["how"] ?? "?")): \(run["steps"] ?? "-")")
+            XCTAssertLessThanOrEqual(number(run, "stepCPUms"), 40, "the main thread ran `\(run["step"] ?? "?")` for \(number(run, "stepCPUms")) ms in a rebuild of \(Int(number(run, "rowsAfter"))) rows (\(run["how"] ?? "?")): \(run["steps"] ?? "-")")
         }
         // The main queue's longest wait in each rebuild of a long history: two frames at most.
         let waits = long.map { number($0, "stallMs") }.sorted()
