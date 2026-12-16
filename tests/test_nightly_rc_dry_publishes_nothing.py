@@ -601,31 +601,34 @@ class RcPreparation(unittest.TestCase):
         self.assertEqual(uploads[0], uploads[1])
         self.assertEqual(ranged, download)
 
-        def key(template, arch, attempt, source=self.PIN, pin=self.PIN, tag="rc", version="2.0.1", build="123"):
+        def key(template, arch, attempt, *, run_attempt="3", source=self.PIN, pin=self.PIN,
+                tag="rc", version="2.0.1", build="123"):
             context = {
                 "needs.decide.outputs.channel": "rc", "needs.decide.outputs.rc_prepare": pin,
                 "needs.decide.outputs.release_tag": tag, "needs.build-nightly-app.outputs.daemon_version": version,
                 "needs.build-nightly-app.outputs.daemon_build": build, "matrix.variant": arch,
-                "needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha": source[:12],
+                "needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha": source[:7],
                 "needs.resolve-nightly-cmux-tui-client.outputs.build_sha": source,
-                "github.run_attempt": attempt if template == uploads[0] else "3",
+                "github.run_attempt": run_attempt,
                 f"needs.build-sign-notarize-nightly.outputs.{arch}": attempt,
             }
             evaluate = Evaluator(context.__getitem__).evaluate
             return re.sub(r"\$\{\{(.*?)\}\}", lambda m: evaluate(m[1].replace("[matrix.variant]", "." + arch)), template)
 
         # Intel failed after the signed app upload. Only its signer repeats, then verification retries on attempt 3.
-        artifacts = {key(uploads[0], arch, "1"): arch.encode() for arch in ("arm64", "universal", "x86_64")}
+        artifacts = {key(uploads[0], arch, "", run_attempt="1"): arch.encode()
+                     for arch in ("arm64", "universal", "x86_64")}
         intel = key(download, "x86_64", "2")
         self.assertNotIn(intel, artifacts)
-        artifacts[key(uploads[1], "x86_64", "2")] = b"retried Intel"
+        artifacts[key(uploads[1], "x86_64", "", run_attempt="2")] = b"retried Intel"
+        self.assertNotIn(key(download, "x86_64", ""), artifacts)
         self.assertEqual(artifacts.pop(intel), b"retried Intel")
         for arch in ("arm64", "universal", "x86_64"):
             self.assertEqual(artifacts[key(ranged, arch, "1")], arch.encode())
-        for mismatch in ({"source": self.PIN[:12] + "b" * 28}, {"tag": "nightly"}, {"version": "2.0.2"}, {"build": "124"}):
-            self.assertNotEqual(key(uploads[0], "x86_64", "2", **mismatch), intel)
+        for mismatch in ({"source": self.PIN[:7] + "b" * 33}, {"tag": "nightly"}, {"version": "2.0.2"}, {"build": "124"}):
+            self.assertNotEqual(key(uploads[0], "x86_64", "", run_attempt="2", **mismatch), intel)
         for template in (*uploads, ranged, download):
-            self.assertEqual(key(template, "arm64", "1", pin=""), f"cmux-rc-signed-app-arm64-{self.PIN[:12]}")
+            self.assertEqual(key(template, "arm64", "1", pin=""), f"cmux-rc-signed-app-arm64-{self.PIN[:7]}")
 
     def test_resolver_must_build_the_pinned_commit(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
