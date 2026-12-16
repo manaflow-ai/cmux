@@ -40,10 +40,12 @@ printf '%s\n' "$entries" | grep -Fqx './lib/node_modules/create-dmg/cli.js' || {
 echo "PASS: repeated packing creates one clean create-dmg kit"
 
 # With no node on PATH the install step must say so, not exit 1 with an empty log (run 49614684103).
+# BASH_ENV is cleared for the child bash: CI sets it to a $(...) that runs commands, and under the empty PATH that
+# startup file dies before the script runs, with no output (Changed test files, run 49630234603).
 empty_path="$work/empty-path"
 mkdir -p "$empty_path"
 set +e
-out="$(RUNNER_TEMP="$runner_temp" GITHUB_PATH="$work/github-path" CREATE_DMG_VERSION=0.0.0 PATH="$empty_path" \
+out="$(BASH_ENV= RUNNER_TEMP="$runner_temp" GITHUB_PATH="$work/github-path" CREATE_DMG_VERSION=0.0.0 PATH="$empty_path" \
   "$BASH" "$ROOT_DIR/scripts/ci/nightly-steps/install-create-dmg.sh" 2>&1)"
 status=$?
 set -e
@@ -56,7 +58,7 @@ printf '%s\n' "$out" | grep -Fq 'no node on PATH' || {
 
 # A failing pack names its line and command.
 set +e
-out="$(RUNNER_TEMP="$runner_temp" npm_config_prefix="$prefix" PATH="$empty_path" \
+out="$(BASH_ENV= RUNNER_TEMP="$runner_temp" npm_config_prefix="$prefix" PATH="$empty_path" \
   "$BASH" "$ROOT_DIR/scripts/create-dmg-kit.sh" pack 2>&1)"
 status=$?
 set -e
