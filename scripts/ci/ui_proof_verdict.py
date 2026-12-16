@@ -187,6 +187,12 @@ INFRA_LOOK = (
     # A bare "controller returned HTTP 503" has no fleet producer: it is the app's own RPC error and stays the change's.
     ("controller down", re.compile(r"(?:cmux-ci: controller unavailable\b|cmux-ci: the controller is restarting\b|"
                                    r"the step could not be queued within [0-9hms.]+: )", re.I)),
+    # The look's own engine (hot-verify-step's work/engine copy: the tool, not the change) could not run a file of
+    # its own. cmux#85321 (2026-12-16 11:02Z, step 90d200f4c467): web-overlay.sh had lost its exec bit on the base
+    # (#85378, fixed by #85611), every web look stopped with "PermissionError: [Errno 13] Permission denied:
+    # '.../work/engine/scripts/cmux-next/web-overlay.sh'" before one frame of the change, and the record's "fail"
+    # turned cmux/ui-proof red on a change no look had seen.
+    ("look engine could not run", re.compile(r"PermissionError: \[Errno 13\] Permission denied: '[^'\n]*/work/engine/")),
 )
 # The prefixes put before an error that is passed on: hot-verify's "flow: ", "flow NAME step N (STEP): ", "video: ",
 # "before (NIGHTLY's copy, not the change): ", a step's answer {"error": "..."} (cut at 200 characters, so read as a
@@ -1121,7 +1127,11 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         broken.insert(0, unseen)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
-    infra = "" if looked or broken else infra
+    # With no shot taken, a load failure read off the look's own screen recording is the desktop the fleet fault
+    # left (no page was ever served), not the change's page: cmux#85321's recording read "This site can't be reached"
+    # after the engine never started the web overlay.
+    knock_on = not shots and all(b.startswith(".recording-") for b in broken)
+    infra = "" if looked or (broken and not knock_on) else infra
     runs = [{"name": "look", "result": "pass" if looked else "error" if infra else "fail",
              "mode": ",".join(plan.get("layers") or []), "seconds": (receipt.get("phases") or {}).get("total"),
              **({"reason": INFRA_REASON + infra} if infra else {}),
