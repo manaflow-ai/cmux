@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileModel
 
-/// Settings → Folders on Macs: one choice per Mac (Aziz, 2026-12-04: "ask them for permission with a
-/// native alert the first time the folder information is needed"), what each answer does to it, the
-/// up-front Allow for every Mac (onboarding), and what removing a Mac and signing out take away.
+/// Settings → Folders on Macs: one choice per Mac, what each answer does to it, Allow All Macs (on by
+/// default since T99, Aziz, 2026-12-15: "the default for folder access on ios should be full"), how a
+/// phone from before T99 reads its saved state, and what removing a Mac and signing out take away.
 @MainActor @Suite(.serialized) struct MacFolderAccessTests {
     func defaults() -> UserDefaults {
         let name = "mac-folder-access-\(UUID().uuidString)"
@@ -13,12 +13,56 @@ import Testing
         return defaults
     }
 
-    @Test func aMacNeverChosenForAsks() {
-        let access = MacFolderAccess(defaults: defaults())
-        #expect(access.choice(for: "mac-a") == .ask)
+    /// T99: a new phone sees every Mac's folders without a note.
+    @Test func aMacNeverChosenForIsAllowed() {
+        let saved = defaults()
+        let access = MacFolderAccess(defaults: saved)
+        #expect(access.choice(for: "mac-a") == .allow)
         #expect(!access.hasOwnChoice("mac-a"))
         #expect(access.choices.isEmpty)
-        #expect(!access.allowsAllMacs)
+        #expect(access.allowsAllMacs)
+        #expect(saved.object(forKey: MacFolderAccess.allMacsKey) == nil, "the default saves nothing")
+    }
+
+    /// T99 migration: a phone that never chose (nothing saved, as every phone before T99 that left
+    /// Allow All Macs off) gets full access; an Allow All Macs saved on stays on.
+    @Test func aPhoneFromBeforeThatNeverChoseGetsFullAccess() {
+        let untouched = defaults()
+        #expect(MacFolderAccess(defaults: untouched).choice(for: "mac-a") == .allow)
+        let allowedUpFront = defaults()
+        allowedUpFront.set(true, forKey: MacFolderAccess.allMacsKey)
+        let access = MacFolderAccess(defaults: allowedUpFront)
+        #expect(access.allowsAllMacs && access.choice(for: "mac-a") == .allow)
+        let garbage = defaults()
+        garbage.set("yes please", forKey: MacFolderAccess.allMacsKey)
+        #expect(MacFolderAccess(defaults: garbage).allowsAllMacs, "a value that is not a Bool is the default")
+    }
+
+    /// T99 migration: a Mac set to the old "Default" (saved `ask`, before T99 the note) follows the new
+    /// default; each Mac's own Allow and Don't Allow are kept.
+    @Test func aMacSetToTheOldDefaultFollowsTheNewOneAndOwnChoicesStay() {
+        let saved = defaults()
+        saved.set(["mac-a": "ask", "mac-b": "deny", "mac-c": "allow", "mac-d": "askFirst"], forKey: MacFolderAccess.choicesKey)
+        let access = MacFolderAccess(defaults: saved)
+        #expect(access.choice(for: "mac-a") == .allow)
+        #expect(!access.hasOwnChoice("mac-a"))
+        #expect(access.choice(for: "mac-b") == .deny, "an explicit Don't Allow is kept")
+        #expect(access.choice(for: "mac-c") == .allow)
+        #expect(access.choice(for: "mac-d") == .ask, "an explicit Ask First is kept")
+    }
+
+    /// The person can still narrow it: Allow All Macs off is saved and survives a relaunch.
+    @Test func turningAllowAllMacsOffIsKept() {
+        let saved = defaults()
+        let access = MacFolderAccess(defaults: saved)
+        access.setAllowsAllMacs(false)
+        #expect(access.choice(for: "mac-a") == .ask)
+        #expect(saved.object(forKey: MacFolderAccess.allMacsKey) as? Bool == false)
+        let relaunched = MacFolderAccess(defaults: saved)
+        #expect(!relaunched.allowsAllMacs && relaunched.choice(for: "mac-a") == .ask)
+        relaunched.setAllowsAllMacs(true)
+        #expect(saved.object(forKey: MacFolderAccess.allMacsKey) == nil, "back on is the default again")
+        #expect(MacFolderAccess(defaults: saved).choice(for: "mac-a") == .allow)
     }
 
     @Test func noMacNeverShowsFolders() {
@@ -38,17 +82,19 @@ import Testing
         access.setChoice(.deny, for: "mac-b")
         #expect(access.choice(for: "mac-a") == .allow)
         #expect(access.choice(for: "mac-b") == .deny)
-        #expect(access.choice(for: "mac-c") == .ask, "another Mac is not touched")
+        #expect(access.choice(for: "mac-c") == .allow, "another Mac follows the default")
 
         let relaunched = MacFolderAccess(defaults: saved)
         #expect(relaunched.choice(for: "mac-a") == .allow)
         #expect(relaunched.choice(for: "mac-b") == .deny)
-        #expect(relaunched.choice(for: "mac-c") == .ask)
+        #expect(relaunched.choice(for: "mac-c") == .allow)
     }
 
-    /// T45: the first-use note's OK is the Mac's Allow; Don't Allow is a Settings choice only.
+    /// T45: the first-use note's OK is the Mac's Allow; Don't Allow is a Settings choice only. The
+    /// note shows only once the person turned Allow All Macs off (T99).
     @Test func theNotesOKIsTheMacsAllow() {
         let access = MacFolderAccess(defaults: defaults())
+        access.setAllowsAllMacs(false)
         let browsing = MacFolderBrowsing(access: access)
         browsing.browse(macID: "mac-a", macName: "A")
         #expect(browsing.asking?.macID == "mac-a")
@@ -56,7 +102,8 @@ import Testing
         #expect(access.choice(for: "mac-a") == .allow)
         #expect(browsing.browsing?.macID == "mac-a")
         #expect(access.hasOwnChoice("mac-a"))
-        #expect(MacFolderChoice.ask.title == "Default")
+        #expect(MacFolderChoice.ask.title == "Ask First")
+        #expect(MacFolderChoice.allCases.first == .allow, "Allow, the default, is listed first")
     }
 
     @Test func allowAllMacsCoversOnlyMacsWithoutTheirOwnChoice() {
@@ -64,7 +111,7 @@ import Testing
         let access = MacFolderAccess(defaults: saved)
         access.setChoice(.deny, for: "mac-b")
         access.setChoice(.ask, for: "mac-c")
-        access.setAllowsAllMacs(true)
+        #expect(access.allowsAllMacs, "on by default")
         #expect(access.choice(for: "mac-a") == .allow, "a Mac never chosen for is allowed without asking")
         #expect(access.choice(for: "mac-b") == .deny, "a Mac's Don't Allow comes first")
         #expect(access.choice(for: "mac-c") == .ask, "a Mac set to Ask still asks")
@@ -77,7 +124,7 @@ import Testing
 
         relaunched.setAllowsAllMacs(false)
         #expect(relaunched.choice(for: "mac-a") == .ask)
-        #expect(saved.object(forKey: MacFolderAccess.allMacsKey) == nil, "off leaves nothing saved")
+        #expect(saved.object(forKey: MacFolderAccess.allMacsKey) as? Bool == false, "off is the person's choice, saved")
     }
 
     @Test func listenersHearEachRealChange() {
@@ -88,9 +135,10 @@ import Testing
         access.setChoice(.allow, for: "mac-a")
         access.setChoice(.deny, for: "mac-a")
         access.setAllowsAllMacs(true)
-        access.setAllowsAllMacs(true)
         access.setAllowsAllMacs(false)
-        #expect(heard == ["mac-a=allow", "mac-a=deny", "*=allow", "*=ask"])
+        access.setAllowsAllMacs(false)
+        access.setAllowsAllMacs(true)
+        #expect(heard == ["mac-a=allow", "mac-a=deny", "*=ask", "*=allow"])
     }
 
     @Test func anUnknownSavedValueIsDropped() {
@@ -98,7 +146,7 @@ import Testing
         saved.set(["mac-a": "bogus", "mac-b": "allow", "mac-c": "deny"], forKey: MacFolderAccess.choicesKey)
         let access = MacFolderAccess(defaults: saved)
         #expect(access.choices == ["mac-b": .allow, "mac-c": .deny])
-        #expect(access.choice(for: "mac-a") == .ask)
+        #expect(access.choice(for: "mac-a") == .allow)
     }
 
     @Test func removingAMacOrSigningOutForgetsTheChoices() {
@@ -107,15 +155,15 @@ import Testing
         access.setChoice(.allow, for: "mac-a")
         access.setChoice(.deny, for: "mac-b")
         access.forget(macID: "mac-a")
-        #expect(access.choice(for: "mac-a") == .ask, "a Mac paired again asks again")
+        #expect(access.choice(for: "mac-a") == .allow, "a Mac paired again follows the default")
         #expect(access.choice(for: "mac-b") == .deny)
 
-        access.setAllowsAllMacs(true)
+        access.setAllowsAllMacs(false)
         access.forgetAll()
         #expect(access.choices.isEmpty)
-        #expect(!access.allowsAllMacs)
+        #expect(access.allowsAllMacs, "signed out: back to the default")
         #expect(saved.object(forKey: MacFolderAccess.choicesKey) == nil)
         #expect(saved.object(forKey: MacFolderAccess.allMacsKey) == nil)
-        #expect(MacFolderAccess(defaults: saved).choice(for: "mac-b") == .ask)
+        #expect(MacFolderAccess(defaults: saved).choice(for: "mac-b") == .allow)
     }
 }
