@@ -2623,7 +2623,7 @@
         }
       }
     },
-    "mobile.agent.askingPermission %@": {
+    "mobile.agent.askingPermission": {
       "comment": "An agent's state on a workspace row and its notification; the agent's name (Claude, Codex).",
       "extractionState": "manual",
       "localizations": {
@@ -2683,7 +2683,7 @@
         }
       }
     },
-    "mobile.agent.hasQuestion %@": {
+    "mobile.agent.hasQuestion": {
       "comment": "An agent's state on a workspace row and its notification; the agent's name (Claude, Codex).",
       "extractionState": "manual",
       "localizations": {
@@ -2743,7 +2743,7 @@
         }
       }
     },
-    "mobile.agent.waiting %@": {
+    "mobile.agent.waiting": {
       "comment": "An agent's state on a workspace row and its notification; the agent's name (Claude, Codex).",
       "extractionState": "manual",
       "localizations": {
