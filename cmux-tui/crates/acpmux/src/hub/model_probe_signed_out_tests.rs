@@ -32,17 +32,11 @@ fn prime_signed_out() -> Value {
 fn every_refusing_harness_signed_out_reads_as_a_sign_in() {
     for (harness, refusal) in [
         ("muse", "log in to Muse before opening a session (code -32000)"),
-        (
-            "pi",
-            "Authentication required: Configure an API key or log in with an OAuth provider. (code -32000)",
-        ),
+        ("pi", "Authentication required: Configure an API key or log in with an OAuth provider. (code -32000)"),
         ("grok", "Authentication required (code -32000)"),
         ("antigravity", "Authentication required (code -32000)"),
         ("cursor", "Authentication required (code -32000)"),
-        (
-            "kiro",
-            "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first. Then reconnect to start the Kiro agent. (code -32000)",
-        ),
+        ("kiro", "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first. Then reconnect to start the Kiro agent. (code -32000)"),
     ] {
         assert!(probe_wants_sign_in(refusal), "{harness}: {refusal}");
     }

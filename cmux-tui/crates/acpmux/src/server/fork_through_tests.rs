@@ -138,8 +138,7 @@ fn a_switch_model_is_one_model_id() {
     assert!(retarget(&with("provider/model:tag")).is_ok());
     let pair = r#"["deepseek-account","deepseek-flash"]"#;
     assert!(retarget(&with(pair)).is_err());
-    let deepseek =
-        |model: &str| json!({"_meta": {"acpmux": {"harness": "deepseek", "model": model}}});
+    let deepseek = |model: &str| json!({"_meta": {"acpmux": {"harness": "deepseek", "model": model}}});
     assert_eq!(retarget(&deepseek(pair)).unwrap().unwrap().model.as_deref(), Some(pair));
     for bad in [
         "m;id",

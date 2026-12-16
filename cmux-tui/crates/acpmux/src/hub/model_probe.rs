@@ -176,9 +176,7 @@ impl Hub {
             efforts.entry(model).or_insert(levels);
         }
         let mut fast = super::meta_fast::catalog_fast(models);
-        walked_fast.into_iter().for_each(|(m, h)| {
-            fast.entry(m).or_insert(h);
-        });
+        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -992,10 +990,10 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[path = "probe_early_options.rs"]
-mod early_options;
 #[path = "model_probe_efforts.rs"]
 mod efforts;
+#[path = "probe_early_options.rs"]
+mod early_options;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 

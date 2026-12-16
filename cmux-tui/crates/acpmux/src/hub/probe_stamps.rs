@@ -98,8 +98,7 @@ impl Hub {
         {
             return;
         }
-        self.health
-            .record_acp_auth_success(name, "the model probe's session/new listed its models");
+        self.health.record_acp_auth_success(name, "the model probe's session/new listed its models");
     }
 }
 

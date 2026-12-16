@@ -51,11 +51,7 @@ fn a_probe_listing_its_models_after_a_login_reads_signed_in() {
     let hub = hub();
     hub.health.set_rows_for_test(vec![signed_out("kiro")]);
     hub.record_probe_sign_in("kiro", "kiro", 8);
-    assert_eq!(
-        auth_of(&hub, "kiro"),
-        Auth::SignedIn,
-        "Kiro listed 8 models after `kiro-cli login`"
-    );
+    assert_eq!(auth_of(&hub, "kiro"), Auth::SignedIn, "Kiro listed 8 models after `kiro-cli login`");
 }
 
 #[test]

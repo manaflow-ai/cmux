@@ -654,8 +654,14 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
 #[test]
 fn capacity_and_429_storms_stay_parked_with_empty_delays() {
     let cases = [
-        ("Selected model is at capacity. Please try a different model.", RetryReason::Capacity),
-        ("exceeded retry limit, last status: 429 Too Many Requests", RetryReason::RateLimit),
+        (
+            "Selected model is at capacity. Please try a different model.",
+            RetryReason::Capacity,
+        ),
+        (
+            "exceeded retry limit, last status: 429 Too Many Requests",
+            RetryReason::RateLimit,
+        ),
     ];
     for (error, reason) in cases {
         assert_eq!(
