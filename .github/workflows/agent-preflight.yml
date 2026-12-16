@@ -276,6 +276,8 @@ jobs:
           fi
           draft_flag=()
           [ "$IS_DRAFT" = "true" ] && draft_flag+=(--draft)
+          event_flag=()
+          [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH:-}" ] && event_flag+=(--event-path "$GITHUB_EVENT_PATH")
           python3 -I "$script" check \
             --repo pr-head \
             --trusted-scripts-root base \
@@ -288,4 +290,5 @@ jobs:
             --publish \
             --step-summary "$GITHUB_STEP_SUMMARY" \
             --json-out "$RUNNER_TEMP/agent-preflight.json" \
+            ${event_flag[@]+"${event_flag[@]}"} \
             ${draft_flag[@]+"${draft_flag[@]}"}
