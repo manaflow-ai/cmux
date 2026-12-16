@@ -254,7 +254,10 @@ public final class StreamedBrowserDirectory {
             log.notice("browser drop \(tab, privacy: .public)")
             models.removeValue(forKey: key)?.close()
         }
-        for key in stills.keys where Self.parts(key).tab == tab { stills.removeValue(forKey: key) }
+        for key in stills.keys where Self.parts(key).tab == tab &&
+            (macID == nil || Self.parts(key).macID == nil || Self.parts(key).macID == macID) {
+            stills.removeValue(forKey: key)
+        }
     }
 
     /// The tabs the Macs list now (every workspace's, and this phone's
