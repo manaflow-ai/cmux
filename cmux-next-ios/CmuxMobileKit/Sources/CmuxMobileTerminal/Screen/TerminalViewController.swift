@@ -1705,13 +1705,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 if rebuild != nil, replayGate.isReplaying || rebuildAwaitsReport, !model.isTUI {
                     if olderFetchOut { rebuild?.olderRows = true }
                 } else {
-                    rebuild = model.isTUI ? nil : document.map { Rebuild(document: $0, total: scrollbar.total, olderRows: olderFetchOut) }
+                    let readerRow = readingAnchor()?.row
+                    rebuild = model.isTUI ? nil : document.map {
+                        Rebuild(document: $0, total: scrollbar.total, readerRow: readerRow, olderRows: olderFetchOut)
+                    }
                     rebuildTouched = false
                 }
                 rebuildBroughtOlderRows = rebuild?.olderRows ?? olderFetchOut
                 rebuildAwaitsReport = false
                 olderFetchOut = false
                 let held = !model.isTUI && document != nil && gestureOwnsPage && scroll.isInteracting
+                if held, rebuild != nil { rebuildTouched = true }
                 markReadingPosition()
                 // Held for the keyboard: the frame is held when it is fed.
                 let stillBefore = freezeView != nil
@@ -1800,6 +1804,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // The link went down with keys on it: the ones in flight may be
             // held, resent or dropped, and their echoes may never come.
             if !state.isAttached { surface.prediction?.inputDropped() }
+            // An older-rows fetch's reset comes before its attach is reported: one that brought
+            // none (a resumed attach) is over, and the next scroll up may ask again.
+            if state.isAttached { olderFetchOut = false }
             model.ingest(event)
         default:
             model.ingest(event)
@@ -2136,6 +2143,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private struct Rebuild {
         var document: TerminalDocumentLayout
         var total: Int
+        /// The reader's row at the reset, in that mirror's numbering (nil: following).
+        var readerRow: Int?
         /// The replay is an older-rows fetch's: it starts further up, so a row is found by
         /// its distance from the end.
         var olderRows: Bool
@@ -2160,8 +2169,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The still is the surface's own, in the scroll view: it moves with the rows under a
     /// finger or a deceleration (a still of the page would stand over them).
     private var stillScrolls = false
-    /// A replay was laid out: a page it does not fill asks for older rows (`fillShortPage`).
-    private var checksShortPage = false
 
     /// A finger, a deceleration or a fling moves the page.
     private var gestureOwnsPage: Bool {
@@ -2210,14 +2217,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         let total = scrollbar.total
-        // By the distance from the end, then by the rows' own text.
+        // By the distance from the end, then by the rows' own text. Every row of the replay is
+        // read once (the whole-screen read, as `restoreReadingMark` reads it: a row read alone is
+        // addressable only near the screen, and a reader is seldom there).
         var rowShift = total - rebuild.total
         var found = "by the end"
         if let mark {
             let reader = rowReader
+            let screen = surface.screenRows()
             let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
-            if let anchor = placed.locate(totalRows: total, rowText: { reader.text(TerminalAbsoluteRow($0)) }) {
-                rowShift = anchor.row - mark.row
+            if let hit = placed.find(totalRows: total, rowText: { row in
+                if let screen, row < screen.count { return screen.rows[row] }
+                return reader.text(TerminalAbsoluteRow(row))
+            }), hit.byText {
+                // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
+                rowShift = hit.anchor.row - (rebuild.readerRow ?? mark.row)
                 found = "by text"
             }
         }
@@ -2271,14 +2285,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
     }
 
-    /// A replay that does not fill the page while the Mac holds older rows (the latest screen
-    /// alone, with blank rows under an agent's prompt): the rows above come now, not at the
-    /// first scroll. The page showed the screen's rows under a gap until then.
-    private func fillShortPage() {
-        guard !model.isTUI, cell.height > 0, let document, !replayGate.isReplaying,
-              document.contentHeight(cellHeight: cell.height) < legibleHeight - scrollView.contentInset.top else { return }
-        askForOlderRows("for a page the screen's rows do not fill")
-    }
     /// The reset being replayed is an older-rows fetch's (its rows are counted from the end).
     private var rebuildBroughtOlderRows = false
     /// A place is waiting and the replay that places it is in (or overdue).
@@ -2471,7 +2477,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             outputSinceProbe = true
             // Ghostty's next scrollbar report has the replay's row count.
             if restoreDue { readingMarkAwaitsReport = true }
-            checksShortPage = true
             originScanDue = true
             if rebuildKeepsPage {
                 // Someone holds the page: the rows go under it once the report has their count.
@@ -2545,10 +2550,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if restoring { restoreReadingMark() }
             updateDocument()
             if restoring { applyScroll() }
-        }
-        if checksShortPage, !replayGate.isReplaying {
-            checksShortPage = false
-            fillShortPage()
         }
         if restoring { probeNote(String(format: "after the replay's report: state=%@ off=%.0f of %.0f, %d rows; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, total, probeTopRow)) }
         #if DEBUG
@@ -3612,6 +3613,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        self.scrollView.gestureBegan()
         if rebuild != nil { rebuildTouched = true }
         // A reader who already scrolled up keeps scrolling normally.
         // Pinned only once the touch reaches the keyboard (R3-1).
@@ -4952,6 +4954,13 @@ final class TerminalScrollView: UIScrollView {
     private var moving = false
     /// What each kind of gesture did with a move the last time one was judged.
     private static var keeps: [Gesture: Bool] = [:]
+
+    /// A finger took the page: a move carried under the last gesture ended with it (a pan that
+    /// lifted with no deceleration sets no offset after it, so nothing else clears it).
+    func gestureBegan() {
+        carried = nil
+        lastAsked = nil
+    }
 
     /// The content moved down by `distance` under the page (rows were added above the ones on
     /// screen, the document's top moved): the offset moves with it, so no row moves on screen.

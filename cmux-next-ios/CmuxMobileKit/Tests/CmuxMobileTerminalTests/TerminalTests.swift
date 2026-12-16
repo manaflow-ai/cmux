@@ -275,6 +275,12 @@ import Testing
         #expect(run(["\u{1B}[1;42r"]) == "\u{1B}[r\u{1B}[110;1H")
         #expect(run(["\u{1B}[r"]) == "\u{1B}[r\u{1B}[110;1H")
         #expect(run(["\u{1B}[2;10r"]) == "\u{1B}[111;119r\u{1B}[110;1H")
+        // A bottom of 0 is the last row; a region the terminal refuses homes nothing.
+        #expect(run(["\u{1B}[1;0r"]) == "\u{1B}[r\u{1B}[110;1H")
+        #expect(run(["\u{1B}[5;3r"]) == "\u{1B}[114;112r")
+        // In origin mode a region's home is its own first row, which the mirror's home is too.
+        #expect(run(["\u{1B}[?6h", "\u{1B}[2;10r", "\u{1B}[?6l", "\u{1B}[2;10r"])
+            == "\u{1B}[?6h\u{1B}[111;119r\u{1B}[?6l\u{1B}[111;119r\u{1B}[110;1H")
     }
 
     @Test func stringsPassThrough() {
