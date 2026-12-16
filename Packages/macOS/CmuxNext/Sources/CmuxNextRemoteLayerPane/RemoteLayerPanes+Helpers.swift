@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// What cmux would do with a helper's code (`remoteLayer.helpers.check`, and `remoteLayer.open` before a tab opens).
 public nonisolated struct RemoteLayerHelperCheck: Sendable {
@@ -150,6 +152,42 @@ extension RemoteLayerPanes {
     public func tree(tab: String) -> [String: Any] {
         guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
         return ["nodes": session.view.accessibility.treeReport, "untrusted": true]
+    }
+
+    /// `remoteLayer.shot`: what the tab's pane shows, as its helper draws it: the `snapshot` request and `picture` answer a
+    /// window screenshot uses, within their limits (a PNG of at most the pane's size in pixels and 3 MiB), encoded again
+    /// by cmux, so no byte of the helper's own file reaches the caller. The reply says why when there is none.
+    public func shot(tab: String) async -> [String: Any] {
+        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)", "code": "not_found"] }
+        return await Self.shot(session, tab: tab)
+    }
+
+    /// ``shot(tab:)`` of `session`: the picture with the pane's size in points and its scale, or why there is none.
+    static func shot(_ session: RemoteLayerPaneSession, tab: String) async -> [String: Any] {
+        guard session.phase == .running else { return noPicture(tab, phase: session.report["phase"] as? String ?? "") }
+        guard let image = await session.picture(), let png = await encoded(image) else {
+            return noPicture(tab, phase: session.report["phase"] as? String ?? "")
+        }
+        return ["tab": tab, "png_base64": png, "width": image.width, "height": image.height,
+                "size": [session.view.bounds.width, session.view.bounds.height], "scale": session.view.window?.backingScaleFactor ?? 0,
+                "preview": session.preview != nil]
+    }
+
+    /// Why tab `tab` gave no picture: its helper is not running (`phase`), or it sent none in time.
+    nonisolated static func noPicture(_ tab: String, phase: String) -> [String: Any] {
+        let why = phase == "running"
+            ? "its helper sent no picture within 2 seconds (an older pane SDK, a main thread too busy to draw, or a picture that "
+              + "is not a PNG within the pane's size and 3 MiB)"
+            : "its helper is not running (\(phase))"
+        return ["error": "tab \(tab) has no picture: \(why)", "code": "no_picture", "tab": tab, "phase": phase]
+    }
+
+    /// `image` as a PNG, in base64, made off the main actor: a pane's picture can be megapixels.
+    @concurrent nonisolated static func encoded(_ image: CGImage) async -> String? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? (data as Data).base64EncodedString() : nil
     }
 
     /// `remoteLayer.quit`: quits the tab's helper and leaves the tab, which offers to start it again.

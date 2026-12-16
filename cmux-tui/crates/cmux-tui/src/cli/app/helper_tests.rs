@@ -112,6 +112,29 @@ fn each_verb_sends_its_method_and_params() {
     }
 }
 
+/// `shot` is `remoteLayer.shot` for one tab, saved as a screenshot is: the CLI writes the PNG the
+/// app sends inline (to `--out`, `-` for stdout, else a temporary file), with the waited-run time
+/// (the helper's picture, then cmux's encoding of it).
+#[test]
+fn shot_asks_for_the_tabs_picture_and_saves_it() {
+    let shot = |words: &[&str]| match parse(&args(words)) {
+        Ok(Some(AppCommand::HelperShot { params, out })) => (params, out),
+        other => panic!("{words:?}: expected a helper shot, got {other:?}"),
+    };
+    assert_eq!(shot(&["helper", "shot", "rl_1"]), (json!({ "tab": "rl_1" }), None));
+    assert_eq!(
+        shot(&["helper", "shot", "--tab", "rl_1", "--out", "pane.png"]),
+        (json!({ "tab": "rl_1" }), Some("pane.png".to_owned()))
+    );
+    assert_eq!(shot(&["helper", "shot", "rl_1", "--out=-"]).1.as_deref(), Some("-"));
+    for words in [&["helper", "shot"][..], &["helper", "shot", "rl_1", "--out", ""][..]] {
+        let error = refused(words);
+        assert!(error.contains("cmux helper shot <tab> [--out <file>]"), "{words:?}: {error}");
+        assert_eq!(error.lines().count(), 1, "{words:?}: {error}");
+    }
+    assert!(refused(&["helper", "shot", "rl_1", "--tab", "rl_2"]).contains("helper shot"));
+}
+
 /// The app runs elsewhere, so a path of the caller's working directory goes absolute; a helper
 /// named by id or name goes as typed, and so does a path the shell left as `~/…`.
 #[test]
@@ -177,6 +200,7 @@ fn a_missing_helper_or_tab_is_a_usage_error() {
         (&["helper", "tree"][..], "cmux helper tree <tab>"),
         (&["helper", "restart"][..], "cmux helper restart <tab>"),
         (&["helper", "quit"][..], "cmux helper quit <tab>"),
+        (&["helper", "shot"][..], "cmux helper shot <tab>"),
     ] {
         let error = refused(words);
         assert!(error.starts_with("usage: "), "{words:?}: {error}");

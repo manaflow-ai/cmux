@@ -175,6 +175,12 @@ pub(super) enum AppCommand {
         params: Value,
         out: Option<String>,
     },
+    /// `cmux helper shot`: `remoteLayer.shot`'s PNG → `out` (`-` stdout, else tmp), saved as a
+    /// screenshot is (app/helper.rs).
+    HelperShot {
+        params: Value,
+        out: Option<String>,
+    },
     /// `tab_…@phone`: the iPhone's tab, via link host (app/phone.rs).
     Phone {
         device: Option<String>,
@@ -1145,6 +1151,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Call { method, params, timeout, pick } => (method, params, timeout, pick, None),
         AppCommand::Screenshot { params, out } => {
             ("browser.page.screenshot", params, Some(SCREENSHOT_TIMEOUT), None, Some(out))
+        }
+        AppCommand::HelperShot { params, out } => {
+            ("remoteLayer.shot", params, Some(WAITING_RUN_TIMEOUT), None, Some(out))
         }
         AppCommand::Events { params, wait } => {
             return Ran::Done(stream_events(stream, params, &wait, global.output));

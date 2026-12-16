@@ -955,6 +955,39 @@ fn a_screenshot_is_written_to_out_and_bad_image_data_fails() {
     );
 }
 
+/// `cmux helper shot`: the PNG the app sends lands where `--out` says, byte for byte; an app
+/// error (a caller outside cmux, a helper that sent no picture) fails the command with its code
+/// and writes nothing.
+#[test]
+fn a_helper_shot_is_written_to_out_and_a_refusal_writes_nothing() {
+    let png = [0x89, b'P', b'N', b'G', 0, 2];
+    let response = json!({ "id": 1, "ok": true, "result": {
+        "tab": "rl_1", "png_base64": BASE64.encode(png), "width": 2, "height": 1, "size": [1, 0.5] } });
+    let (socket, app) = fake_app(vec![response]);
+    let dir = std::env::temp_dir()
+        .join(format!("cmux-helper-shot-{}", super::super::command::random_prefixed("t").unwrap()));
+    let out = dir.join("pane.png");
+    let command =
+        parse(&args(&["helper", "shot", "rl_1", "--out", out.to_str().unwrap()])).unwrap().unwrap();
+    assert_eq!(run(&global_for(&socket), command), 0);
+    assert_eq!(std::fs::read(&out).unwrap(), png);
+    let connections = app.join().unwrap();
+    assert_eq!(connections[0][0]["method"], "remoteLayer.shot");
+    assert_eq!(connections[0][0]["params"], json!({ "tab": "rl_1" }));
+
+    let refused = json!({ "id": 1, "ok": false, "error": { "code": "outside_cmux",
+        "message": "cmux shows a pane's picture only to programs started inside cmux: run `cmux helper shot` from a cmux terminal" } });
+    let (socket, app) = fake_app(vec![refused]);
+    let other = dir.join("other.png");
+    let command = parse(&args(&["helper", "shot", "rl_1", "--out", other.to_str().unwrap()]))
+        .unwrap()
+        .unwrap();
+    assert_ne!(run(&global_for(&socket), command), 0);
+    assert!(!other.exists(), "a refusal writes no file");
+    app.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // `cmux browser <tab|page> cookies|storage` reach the app as the
 // browser.page cookie and storage methods, in the old CLI's forms.
 #[test]
@@ -1236,6 +1269,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Events { .. }
         | AppCommand::DebugCall { .. }
         | AppCommand::Screenshot { .. }
+        | AppCommand::HelperShot { .. }
         | AppCommand::Right { .. }
         | AppCommand::PasskeyWait { .. }
         | AppCommand::Renderers { .. }

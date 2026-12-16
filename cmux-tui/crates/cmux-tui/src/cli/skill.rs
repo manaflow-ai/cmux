@@ -243,6 +243,7 @@ pub(super) const RECIPES: &[Recipe] = &[
             "cmux helper open ./Counter.app --focus",
             "cmux helper reload ./Counter.app",
             "cmux --json helper state",
+            "cmux helper shot <tab> --out pane.png",
         ],
         read: "A helper is a native macOS app (an executable or .app) built with cmux's pane SDK, \
                the Swift package `CmuxRemoteLayerKit`, which hosts an `NSView` (a SwiftUI view in an \
@@ -254,7 +255,10 @@ pub(super) const RECIPES: &[Recipe] = &[
                not try. `declined` opens no tab, and asking again within 2 minutes gets no card. \
                reload restarts its tabs on a new build, which shows in Preview until the person \
                clicks Use This Build. state prints each helper tab's `phase` (`running`, \
-               `crashed: why`, `blocked: not_signed`) and `preview`.",
+               `crashed: why`, `blocked: not_signed`), `preview` and `size`. The pane sizes the \
+               view, narrow or tall, and resizes it at any time: never set a minimum frame larger \
+               than the pane. shot saves the pane's picture, as the helper draws it, as a PNG (only \
+               from inside cmux): look at it after every build.",
     },
     Recipe {
         ask: "Clean up what you opened.",

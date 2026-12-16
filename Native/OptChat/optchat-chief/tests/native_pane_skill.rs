@@ -28,7 +28,7 @@ fn the_native_pane_skill_ships_to_every_chief() {
     );
     // Literal steps, in order: the project and its view handed to the SDK, then build.sh (the SDK
     // at the running app's own commit, linked, an ad hoc signature), the check, the open that
-    // waits for the person's click, then the iteration.
+    // waits for the person's click, then a look at the pane's picture and the iteration.
     let steps = [
         ".package(path: \"CmuxRemoteLayerKit\")",
         "RemoteLayerApplication.shared",
@@ -41,6 +41,7 @@ fn the_native_pane_skill_ships_to_every_chief() {
         "codesign --force --sign -",
         "helper check \"$APP\"",
         "helper open \"$APP\" --pane \"$PANE\" --focus",
+        "helper shot \"$TAB\" --out",
         "helper reload",
         "helper state",
     ];
@@ -63,6 +64,14 @@ fn the_native_pane_skill_ships_to_every_chief() {
         "protocol",
         "onLiveResize",
         "sizingOptions = []",
+        // The pane sizes the view: never a minimum past a pane's, and the shot shows the result.
+        "Never give the view a minimum size larger",
+        "minWidth: 900",
+        "GeometryReader",
+        "aspectRatio",
+        "after every build",
+        "outside_cmux",
+        "no_picture",
     ] {
         assert!(text.contains(word), "skill lacks {word:?}");
     }

@@ -198,6 +198,8 @@ fn the_guide_points_at_helper_apps_in_panes() {
         "cmux helper open",
         "cmux helper reload",
         "helper state",
+        "cmux helper shot",
+        "minimum frame larger",
         "must not try",
         "Use This Build",
     ] {

@@ -16,6 +16,27 @@ It needs macOS 14 or later and Xcode or its command line tools (`swift`,
 `git`, `codesign`). Each block below sets the variables it uses, so it works
 when every block runs in a new shell. Run them in order.
 
+## The pane decides the view's size
+
+The pane gives your root view its own size, and that size can be anything: a
+narrow column (300 points), tall, wide, and it changes whenever the person
+splits, resizes or moves the pane. **Never give the view a minimum size larger
+than a pane**, such as `.frame(minWidth: 900, minHeight: 650)`: in a 480-point
+pane SwiftUI centers the 900 points and cuts both edges off, and nothing in
+`helper state` or `helper tree` says so (a `Canvas` has no accessibility
+nodes). Lay it out for any size:
+
+- Fill the pane: the root view ends with
+  `.frame(maxWidth: .infinity, maxHeight: .infinity)`, with no `minWidth` or
+  `minHeight` past a few hundred points.
+- Scale fixed-size content (a game board, a canvas, a chart) to the space it
+  gets: size it from a `GeometryReader`, or give it
+  `.aspectRatio(CGSize(width: 4, height: 3), contentMode: .fit)`.
+- Let headers and labels wrap or shrink (`.minimumScaleFactor(0.5)`), and put
+  rows of controls in a `ViewThatFits` with a vertical stack as the fallback.
+- Check it after every build (step 4): `helper state` gives the pane's `size`
+  in points, and `helper shot` saves what the pane really shows. Look at it.
+
 ## 1. Make the project
 
 Put it where the person's work is; with no folder named, a new folder under
@@ -65,6 +86,7 @@ struct ContentView: View {
             Text("\(count)")
                 .font(.system(size: 64, weight: .semibold, design: .rounded))
                 .monospacedDigit()
+                .minimumScaleFactor(0.3)  // shrinks in a small pane
             HStack(spacing: 12) {
                 Button("-") { count -= 1 }
                 Button("Reset") { count = 0 }
@@ -72,7 +94,8 @@ struct ContentView: View {
             }
             .controlSize(.large)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)  // fills the pane, whatever its size
     }
 }
 
@@ -115,7 +138,7 @@ SDK_REPO=manaflow-ai/cmux
 # The running app's commit: the `app` line of the CLI inside it, else its bundle's CMUXCommit.
 COMMIT=$("$CMUX" --version | awk '$1 == "app" { print $2 }')
 if [ -z "$COMMIT" ]; then
-  BUNDLE=$("$CMUX" --json app identify | sed -n 's/.*"app_bundle_path": *"\([^"]*\)".*/\1/p')
+  BUNDLE=$("$CMUX" --json app identify | plutil -extract app_bundle_path raw -o - - 2>/dev/null || true)
   COMMIT=$(/usr/libexec/PlistBuddy -c 'Print :CMUXCommit' "$BUNDLE/Contents/Info.plist" 2>/dev/null || true)
 fi
 [ -n "$COMMIT" ] || { echo "build.sh: cannot tell which commit this cmux was built from" >&2; exit 1; }
@@ -203,40 +226,66 @@ default timeout can be shorter), or run it in the background:
 
 ```sh
 CMUX=${CMUX_TUI_CLI:-cmux}
-APP=$HOME/cmux-helpers/Counter/Counter.app
-PANE=$("$CMUX" --json app identify | sed -n 's/.*"beside":{[^}]*"pane":"\([^"]*\)".*/\1/p')
+DIR=$HOME/cmux-helpers/Counter
+APP=$DIR/Counter.app
+PANE=$("$CMUX" --json app identify | plutil -extract beside.pane raw -o - - 2>/dev/null)
 if [ -n "$PANE" ]; then
-  "$CMUX" --json helper open "$APP" --pane "$PANE" --focus
+  "$CMUX" --json helper open "$APP" --pane "$PANE" --focus > "$DIR/tab.json"
 else
-  "$CMUX" --json helper open "$APP"
+  "$CMUX" --json helper open "$APP" > "$DIR/tab.json"
 fi
+cat "$DIR/tab.json"
 ```
 
 With no column beside the chat, the tab opens after the selected tab of the
 focused pane, without taking the view: tell the person the new tab's name. It
-prints the tab's key (`{"tab":"..."}`) once they click Add. A failure prints a
-`code`:
+prints the tab's key (`{"tab":"..."}`, kept in `tab.json` for step 4) once they
+click Add. A failure prints a `code`:
 
 - `declined`: they clicked Not Now. No tab opened. Ask before trying again: for
   two minutes cmux answers `declined` again without showing a card.
 - `timed_out`: no answer in 3 minutes. Ask whether they still want it.
 - `not_signed`: run `build.sh` again; `helper check` says what is wrong.
 
-## 4. Change it and look at it
+## 4. Look at it after every build
 
-Edit the code, then build and restart its tabs on the new build:
+Once the tab shows, and after every build, look at what the pane shows before
+you tell the person it is done:
 
 ```sh
 CMUX=${CMUX_TUI_CLI:-cmux}
-"$HOME/cmux-helpers/Counter/build.sh" && "$CMUX" --json helper reload "$HOME/cmux-helpers/Counter/Counter.app"
+DIR=$HOME/cmux-helpers/Counter
+TAB=$(plutil -extract tab raw -o - "$DIR/tab.json")
+"$CMUX" --json helper state "$TAB"
+"$CMUX" --json helper shot "$TAB" --out "$DIR/shot.png"
+```
+
+Then open `shot.png` with your tool that reads images (Claude Code's Read
+shows a PNG) and check it against what was asked: anything cut off at an edge,
+centered with empty bands, overlapping, unreadable or blank is a layout to fix
+(see "The pane decides the view's size"). The shot's `width` and `height` are
+pixels: the pane's `size` (points, also in `helper state`) times its `scale`.
+`helper shot` answers only programs started inside cmux, such as you in a cmux
+terminal or chat; from anywhere else it fails with `outside_cmux`. It fails
+with `no_picture` while the helper starts (run it again in a second) or when
+the helper sends none.
+
+Edit the code, then build and restart its tabs on the new build, and look
+again:
+
+```sh
+CMUX=${CMUX_TUI_CLI:-cmux}
+DIR=$HOME/cmux-helpers/Counter
+"$DIR/build.sh" && "$CMUX" --json helper reload "$DIR/Counter.app"
 ```
 
 The new build needs no card. It shows in Preview: a strip over the pane says
 so, and none of the person's input reaches it until they click
 **Use This Build** on the strip (a new build could be anyone's code). Tell them
 after each reload. Keep the same `.app` path; a new path is a new helper to add.
+The tab keeps its key, so the shot block above works again as it is.
 
-Read what the pane shows:
+More of what the pane shows:
 
 ```sh
 CMUX=${CMUX_TUI_CLI:-cmux}
@@ -263,6 +312,11 @@ TAB` ends it and keeps the tab, `cmux tab TAB close` closes the tab.
 | `ended: ...` | It exited with status 0, or its tab closed. | `helper restart TAB`. |
 | `paused` | cmux restarted; a pane never starts a program on its own. | The person clicks Start on the pane, or `helper restart TAB`. |
 
+`running` with content cut off, off center or missing at the edges in the shot:
+the view asks for more room than the pane has (a `minWidth`, a fixed `frame`,
+an unscaled board). Lay it out for any size, as above, and compare the pane's
+`size` with what the layout needs.
+
 To see a crash or `print` output: a helper cmux starts writes to cmux's own
 output. Run it yourself, listening on a socket, and open that instead (the same
 build needs no new card):
@@ -277,8 +331,8 @@ APP=$HOME/cmux-helpers/Counter/Counter.app
 Views:
 
 - **SwiftUI.** Use `NSHostingView` with `sizingOptions = []` and a root view
-  with `.frame(maxWidth: .infinity, maxHeight: .infinity)`, so the pane's size
-  wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
+  with `.frame(maxWidth: .infinity, maxHeight: .infinity)` and no minimum
+  larger than a pane, so the pane's size wins. Light and dark follow cmux by themselves (`NSApp.appearance` is set);
   `helper.onTheme` gives cmux's colors. Empty space shows the pane's
   background.
 - **Not shown yet:** anything AppKit puts in a window of its own: `.alert`,
