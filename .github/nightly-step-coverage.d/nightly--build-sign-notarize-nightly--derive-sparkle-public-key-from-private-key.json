@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Derive Sparkle public key from private key",
+  "nightly_only": "derives key from Sparkle private key"
+}

@@ -150,8 +150,8 @@ public nonisolated struct ProfileSwipeTracker: Sendable {
     /// scroll vertically for it).
     public private(set) var isHorizontal = false
 
-    /// Whether the gesture so far can no longer turn horizontal: it moved more than 4 points and
-    /// not mostly sideways. Once the gesture has moved, exactly one of this and `isHorizontal` holds.
+    /// Whether the gesture so far can no longer turn horizontal: it moved past the decision travel at least as
+    /// much up or down as sideways (`Swipe::DECIDE`). Once it has moved that far, one of this and `isHorizontal` holds.
     public private(set) var isVertical = false
 
     /// Feeds one scroll event. Returns -1 (previous) or +1 (next) once per

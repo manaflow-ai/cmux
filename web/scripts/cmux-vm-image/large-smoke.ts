@@ -20,7 +20,7 @@ import { DEVBOX_WORK_USER } from "../../services/vms/workUser";
 import { argValue, deleteVm, freestyleClient, Ledger, run, type Vm } from "./guest";
 import { type GuestShape, guestShape, LARGE_IMAGE_SHAPE, shapeProblems } from "./large-image";
 import { machineHealthSmokeCommand, machineHealthSmokeProblems } from "./machine-health";
-import { daemonListening, IDENTITY_PROBE, imageLatency, kv, measureClone, measureCloneRetrying, PROVIDER_RETRIES, providerLatency } from "./smoke";
+import { daemonListening, IDENTITY_PROBE, imageLatency, kv, lateListeners, measureClone, measureCloneRetrying, PROVIDER_RETRIES, providerLatency } from "./smoke";
 
 type Clone = { vm: Vm; vmId: string; name: string };
 type Check = { ok: boolean; detail: string };
@@ -89,7 +89,7 @@ export async function largeSmoke(options: { snapshotId: string; tag: string; clo
       console.log(`INFO small image-latency ${JSON.stringify(report.smallImageLatency)}`);
       console.log(`INFO small provider-latency ${JSON.stringify(report.smallProviderLatency)}`);
     }
-    check("daemon-listening", { ok: daemonListening(rows), detail: JSON.stringify(report.imageLatency) });
+    check("daemon-listening", { ok: daemonListening(rows), detail: JSON.stringify({ ...(report.imageLatency as object), ...(lateListeners(rows).length ? { lateListeners: lateListeners(rows) } : {}) }) });
     check("boots-at-large-size", bootShapeCheck(shapes));
     const ids = await Promise.all(kept.slice(0, 2).map((c) => run(c.vm, IDENTITY_PROBE, 60_000).then((r) => kv(r.stdout))));
     for (const [name, c] of Object.entries(identityChecks(ids))) check(name, c);

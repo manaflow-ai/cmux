@@ -66,7 +66,7 @@ if listed="$(python3 scripts/cmux-next/release-notes.py backfill --index notes/i
     [ -n "$file" ] || continue
     mv "$file" "notes/$(basename "$file")"
     signed+=("notes/$(basename "$file")")
-  done <<< "$listed"
+  done < <(printf '%s\n' "$listed")
 else
   echo "::warning::release notes backfill failed; this build's notes publish without it"
 fi
@@ -86,16 +86,66 @@ if [ -f release-notes/next/retired-feed-announcements.json ]; then
   signed+=(notes/retired-feed-announcements.json)
 fi
 # Invite-wave flags for cmux-tui testers (tui-tester-rollout #10): the reviewed
-# release-notes/next/flags.json, signed with the same content-signing key.
+# release-notes/next/flags.json, signed with the same content-signing key, plus a
+# hybrid cmux-signed-envelope sibling (notes/flags.envelope.json) with bounded expires_at.
 if [ -f release-notes/next/flags.json ]; then
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert type(d.get("version")) is int and d["version"]==1 and isinstance(d.get("default"),dict) and isinstance(d.get("cohorts"),dict) and all(isinstance(v,dict) and isinstance(v.get("DisabledFeatures",[]),list) for v in [d["default"], *d["cohorts"].values()])' release-notes/next/flags.json
-  cp release-notes/next/flags.json notes/flags.json
+  python3 - release-notes/next/flags.json notes/flags.json notes/flags.envelope-payload.json <<'PY'
+import json, sys, time
+src, dst, env_dst = sys.argv[1], sys.argv[2], sys.argv[3]
+d = json.load(open(src))
+assert type(d.get("version")) is int and d["version"] == 1
+assert isinstance(d.get("default"), dict) and isinstance(d.get("cohorts"), dict)
+assert all(isinstance(v, dict) and isinstance(v.get("DisabledFeatures", []), list) for v in [d["default"], *d["cohorts"].values()])
+now = int(time.time())
+if "expires_at" not in d:
+    d["expires_at"] = now + 30 * 86400
+with open(dst, "w", encoding="utf-8") as out:
+    json.dump(d, out, indent=2, sort_keys=True)
+    out.write("\n")
+env_payload = dict(d)
+env_payload["schema"] = 1
+env_payload["purpose"] = "cmux-feature-flags"
+env_payload.setdefault("published_at", now)
+with open(env_dst, "w", encoding="utf-8") as out:
+    json.dump(env_payload, out, sort_keys=True, separators=(",", ":"))
+PY
   signed+=(notes/flags.json)
 fi
 key="$(mktemp)"
-trap 'rm -f "$key"' EXIT
-printf '%s\n' "$CONTENT_SIGNING_ED25519_PEM" > "$key"
+pq_key_tmp=""
+trap 'rm -f "$key" ${pq_key_tmp:+"$pq_key_tmp"} notes/flags.envelope-payload.json' EXIT
+(umask 077; printf '%s\n' "$CONTENT_SIGNING_ED25519_PEM" > "$key")
 python3 scripts/cmux-next/release-notes.py sign --key "$key" "${signed[@]}"
 for f in "${signed[@]}"; do
   python3 scripts/cmux-next/release-notes.py verify --public-key "$CONTENT_PUBLIC_KEY" "$f"
 done
+if [ -f notes/flags.envelope-payload.json ]; then
+  pq_pub="${CONTENT_PQ_PUBLIC_KEY:-}"
+  if [ -n "${CONTENT_SIGNING_PQ_PEM:-}" ] && [ -z "$pq_pub" ]; then
+    pq_key_tmp="$(mktemp)"
+    (umask 077; printf '%s\n' "$CONTENT_SIGNING_PQ_PEM" > "$pq_key_tmp")
+    pq_pub="$(python3 - "$pq_key_tmp" <<'PY'
+import base64, os, subprocess, sys
+openssl = os.environ.get("CMUX_OPENSSL") or "openssl"
+der = subprocess.run([openssl, "pkey", "-in", sys.argv[1], "-pubout", "-outform", "DER"],
+                     check=True, capture_output=True).stdout
+spki_prefix = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+if not der.startswith(spki_prefix) or len(der) != len(spki_prefix) + 2592:
+    raise SystemExit("CONTENT_SIGNING_PQ_PEM is not a valid ML-DSA-87 private key")
+print(base64.b64encode(der[len(spki_prefix):]).decode())
+PY
+)"
+    rm -f "$pq_key_tmp"
+  fi
+  pq_args=()
+  if [ -n "$pq_pub" ]; then
+    pq_args=(--pq-public-key "$pq_pub")
+  fi
+  python3 scripts/cmux-next/release-notes.py sign-envelope \
+    --key "$key" --public-key "$CONTENT_PUBLIC_KEY" "${pq_args[@]}" \
+    --payload notes/flags.envelope-payload.json --out notes/flags.envelope.json
+  python3 scripts/cmux-next/release-notes.py verify-envelope \
+    --public-key "$CONTENT_PUBLIC_KEY" "${pq_args[@]}" \
+    --purpose cmux-feature-flags notes/flags.envelope.json
+  rm -f notes/flags.envelope-payload.json
+fi

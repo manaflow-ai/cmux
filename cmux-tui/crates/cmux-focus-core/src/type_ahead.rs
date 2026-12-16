@@ -22,6 +22,10 @@ pub struct TypeAheadQueue {
     /// When the queued text started, in monotonic nanoseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ns: Option<i64>,
+    /// The age past which queued text is dropped; none: [`MAX_AGE_NS`]. The app passes a longer one: a new tab's
+    /// field can take seconds to report ready while the machine is busy, and the person's keys must wait for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_ns: Option<i64>,
 }
 
 impl TypeAheadQueue {
@@ -67,10 +71,45 @@ impl TypeAheadQueue {
     }
 
     pub fn drop_all(&mut self) {
-        *self = TypeAheadQueue::default();
+        *self = TypeAheadQueue { max_age_ns: self.max_age_ns, ..TypeAheadQueue::default() };
     }
 
     fn is_expired(&self, now_ns: i64) -> bool {
-        self.started_ns.is_some_and(|started| now_ns.saturating_sub(started) > MAX_AGE_NS)
+        self.started_ns.is_some_and(|started| {
+            now_ns.saturating_sub(started) > self.max_age_ns.unwrap_or(MAX_AGE_NS)
+        })
+    }
+}
+
+#[cfg(test)]
+mod max_age_tests {
+    use super::*;
+
+    const S: i64 = 1_000_000_000;
+
+    #[test]
+    fn a_longer_max_age_keeps_text_that_waited_past_the_default() {
+        let mut queue = TypeAheadQueue { max_age_ns: Some(8 * S), ..TypeAheadQueue::default() };
+        queue.append("hello", "page", S);
+        assert_eq!(queue.take("page", S + 5 * S).as_deref(), Some("hello"));
+        assert_eq!(queue.max_age_ns, Some(8 * S), "a take kept the queue's max age");
+        queue.append("late", "page", S);
+        assert_eq!(queue.take("page", S + 8 * S + 1), None, "text past the max age was typed");
+    }
+
+    #[test]
+    fn a_drop_keeps_the_max_age() {
+        let mut queue = TypeAheadQueue { max_age_ns: Some(8 * S), ..TypeAheadQueue::default() };
+        queue.append("x", "page", S);
+        queue.drop_all();
+        queue.append("ls", "page", S);
+        assert_eq!(queue.take("page", S + 5 * S).as_deref(), Some("ls"));
+    }
+
+    #[test]
+    fn the_default_max_age_is_unchanged() {
+        let mut queue = TypeAheadQueue::default();
+        queue.append("ls", "page", S);
+        assert_eq!(queue.take("page", S + MAX_AGE_NS + 1), None);
     }
 }

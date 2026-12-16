@@ -18,7 +18,8 @@
 #                 ROOT (LB-FAIL no before step), while kern.boottime is still the before step's (LB-FAIL not
 #                 rebooted: one claimed in those 20 s goes again once the host is back), and when the boot is more
 #                 than LB_MAX_BOOT_AGE_S (default 600) old (LB-FAIL booted too long ago): that launch is no longer
-#                 the first after a reboot.
+#                 the first after a reboot. A valid attempt consumes the before step, even if the reader or launch
+#                 fails. Run phase=before and reboot again for each arm.
 #                 LB-LOGIN: seconds since kern.boottime and since the loginwindow process started (login;
 #                 kern.boottime when there is none). Then, by arm:
 #     noread      at login+60 s one measured launch
@@ -38,8 +39,9 @@
 # syspolicyd, XprotectService, amfid and trustd spent across it. Before it, each binary's resident fraction
 # (t=prelaunch). Rows: LB-LOGIN, LB-COPY, LB-READ, LB-RESIDENT, LB-LAUNCH, LB-LATE (a wait whose time had passed),
 # LB-FAIL REASON (exit 3; 2 for a bad argument). The copy, probe and home live in LB_ROOT (default
-# /Users/Shared/cmux-launch-reboot), so the after step finds what the before step left: each cmux-ci step has a HOME
-# of its own (work/steps/ID/home), and a root under it was gone for every after step.
+# /Users/Shared/cmux-launch-reboot-<uid>), so the after step finds what the before step left. Not under $HOME: a fleet
+# step's HOME is its own steps/<id>/home, removed when the step ends, so the after step found no copy and no probe.
+# A sudo refusal names the step user and the rules `sudo -n -l` lists (LB-SUDO rows), so the sudoers fix is plain.
 set -uo pipefail
 
 LB_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -47,7 +49,7 @@ LB_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/launch-premain.sh
 source "$LB_DIR/launch-premain.sh"
 
-ROOT="${LB_ROOT:-/Users/Shared/cmux-launch-reboot}"
+ROOT="${LB_ROOT:-/Users/Shared/cmux-launch-reboot-$(id -u)}"
 CONSOLE="${LB_CONSOLE:-scripts/ci/frame-pacing/console-session.sh}"
 TIME_BIN="${LB_TIME:-/usr/bin/time}"
 PLISTBUDDY="${LB_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
@@ -75,12 +77,19 @@ main() {
     # login.
     local was boot age
     was="$(cat "$ROOT/before.boot" 2>/dev/null)"
-    [[ -n "$was" ]] || fail "no before step: $ROOT/before.boot is missing (run phase=before first)"
-    boot="$(boot_time)"
-    [[ "$boot" != "$was" ]] || fail "not rebooted: kern.boottime is still the before step's ($was)"
-    age=$(($(date +%s) - boot))
-    ((age <= ${LB_MAX_BOOT_AGE_S:-600})) || fail "booted too long ago: ${age} s, over ${LB_MAX_BOOT_AGE_S:-600}"
+    [[ -n "$was" ]] || fail "no before step: $ROOT/before.boot is missing or already used (run phase=before first)"
+    # The shutdown runs after the before step returns. Its log is most useful
+    # when the boot did not change or the worker came back too late.
     [[ -f "$ROOT/reboot.log" ]] && echo "LB-REBOOT-LOG reboot=$REBOOT $(tr '\n' ' ' <"$ROOT/reboot.log")"
+    boot="$(boot_time)"
+    [[ "$was" =~ ^[0-9]+$ && "$boot" =~ ^[0-9]+$ ]] || fail "invalid boot time"
+    [[ "$boot" != "$was" ]] || fail "not rebooted: kern.boottime is still the before step's ($was)"
+    ((boot > was)) || fail "boot time predates the before step's boot"
+    age=$(($(date +%s) - boot))
+    ((age >= 0)) || fail "boot time is in the future"
+    ((age <= ${LB_MAX_BOOT_AGE_S:-600})) || fail "booted too long ago: ${age} s, over ${LB_MAX_BOOT_AGE_S:-600}"
+    # Rename within ROOT so only one concurrent attempt can take this setup. Even a failed read can warm the copy.
+    mv -f "$ROOT/before.boot" "$ROOT/used.boot" || fail "cannot claim before step (run phase=before again)"
     login_times
     after
   else
@@ -93,7 +102,11 @@ fail() { echo "LB-FAIL reboot=${REBOOT:-?} $1"; exit 3; }
 
 before() {
   echo "LB host chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername) root=$ROOT"
-  sudo -n -l /sbin/shutdown -r now >/dev/null 2>&1 || fail "no passwordless sudo for /sbin/shutdown -r now"
+  if ! sudo -n -l /sbin/shutdown -r now >/dev/null 2>&1; then
+    echo "LB-SUDO user=$(id -un) uid=$(id -u) rules:"
+    sudo -n -l 2>&1 | sed 's/^/LB-SUDO   /'
+    fail "no passwordless sudo for /sbin/shutdown -r now"
+  fi
   { mkdir -p "$ROOT/copy" "$ROOT/home" && chmod 0777 "$ROOT" "$ROOT/home"; } || fail "cannot make $ROOT"
   xcrun swiftc -O -o "$PROBE" scripts/measure/launch-premain.swift >"$ROOT/swiftc.log" 2>&1 \
     || { cat "$ROOT/swiftc.log"; fail "probe build failed"; }
@@ -198,7 +211,7 @@ plist() { "$PLISTBUDDY" -c "Print :$1" "$APP/Contents/Info.plist" 2>/dev/null; }
 bytes() { stat -L -f %z "$1"; }
 # short FILE: the binary's name with no spaces (Chromium_Embedded_Framework), for k=v rows.
 short() { basename "$1" | tr ' ' _; }
-err() { local e; e="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' <<<"$1")"; [[ -n "$e" ]] && echo " error=\"$e\""; }
+err() { local e; e="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' < <(printf '%s\n' "$1"))"; [[ -n "$e" ]] && echo " error=\"$e\""; }
 
 # binaries: FILES, the executable and the two frameworks' binaries the copy has.
 binaries() {
@@ -225,7 +238,7 @@ read_all() {
     echo "LB-READ reboot=$REBOOT arm=$ARM s_since_login=$(since) file=$(short "$f") bytes=$(bytes "$f") $(awk '
       / real / { wall = $1 * 1000; cpu = ($3 + $5) * 1000 }
       /maximum resident set size/ { rss = $1 }
-      END { printf "wall_ms=%d cpu_ms=%d maxrss=%s", wall + 0.5, cpu + 0.5, (rss == "" ? "null" : rss) }' <<<"$out")"
+      END { printf "wall_ms=%d cpu_ms=%d maxrss=%s", wall + 0.5, cpu + 0.5, (rss == "" ? "null" : rss) }' < <(printf '%s\n' "$out"))"
   done
 }
 
@@ -239,12 +252,14 @@ read_preread() {
   # Redirect time's diagnostics independently from the reader's JSON.
   echo "LB-PREREAD-REPORT reboot=$REBOOT arm=$ARM $(cat "$report")"
   [[ $rc == 0 ]] || fail "cmux-launch-preread exited $rc"
-  [[ -s "$report" ]] || fail "cmux-launch-preread emitted no report"
+  # The login agent intentionally exits zero even for no_bundle and usage errors.
+  python3 -I "$LB_DIR/../bench/benchlib/launch_preread.py" "$report" "$APP" \
+    || fail "invalid cmux-launch-preread report"
   echo "LB-PREREAD reboot=$REBOOT arm=$ARM s_since_login=$(since) $(awk '
     / real / { wall = $1 * 1000; cpu = ($3 + $5) * 1000; timed = 1 }
     /maximum resident set size/ { rss = $1 }
     END { printf "wall_ms=%s cpu_ms=%s maxrss=%s", (timed ? wall : "null"),
-      (timed ? cpu : "null"), (rss == "" ? "null" : rss) }' <<<"$out")"
+      (timed ? cpu : "null"), (rss == "" ? "null" : rss) }' < <(printf '%s\n' "$out"))"
 }
 
 # resident_all T: each binary's resident fraction (launch-premain's mincore reader, which faults nothing in).
@@ -254,7 +269,7 @@ resident_all() {
     r="$("$PROBE" resident "$f" 2>/dev/null)"
     echo "LB-RESIDENT reboot=$REBOOT arm=$ARM t=$1 s_since_login=$(since) file=$(short "$f") $(awk '
       $1 == "LP-RESIDENT" && NF == 4 { printf "resident_pct=%.1f resident_pages=%d pages=%d", $2 * 100, $3, $4; ok = 1 }
-      END { if (!ok) printf "resident_pct=null" }' <<<"$r")"
+      END { if (!ok) printf "resident_pct=null" }' < <(printf '%s\n' "$r"))"
   done
 }
 
@@ -266,7 +281,7 @@ run_open() {
 }
 
 # field KEY LINE: KEY's value in the probe's one-line JSON (sorted keys, numbers or null).
-field() { sed -n "s/.*\"$1\":\([^,}]*\).*/\1/p" <<<"$2"; }
+field() { sed -n "s/.*\"$1\":\([^,}]*\).*/\1/p" < <(printf '%s\n' "$2"); }
 
 measured_launch() {
   resident_all prelaunch

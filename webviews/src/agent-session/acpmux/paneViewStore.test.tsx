@@ -105,6 +105,57 @@ test("a component reads the view its context names", async () => {
   expect(paneNotices()).toEqual([]);
 });
 
+test("equivalent pane notice pushes keep their snapshot and render no view", async () => {
+  const container = installDom();
+  const renders = { a: 0, b: 0 };
+  const Notices = ({ label }: { label: "a" | "b" }) => {
+    const notices = usePaneNotices();
+    renders[label] += 1;
+    return createElement("p", { "data-label": label }, JSON.stringify(notices));
+  };
+  const notice = { id: "n", title: "Check", detail: "Details", button: "Open", enabled: true };
+  const second = { id: "other", title: "Other" };
+  setPaneNotices([notice, second], "a");
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      createElement(
+        "div",
+        null,
+        createElement(PaneViewContext.Provider, { value: "a" }, createElement(Notices, { label: "a" })),
+        createElement(PaneViewContext.Provider, { value: "b" }, createElement(Notices, { label: "b" })),
+      ),
+    ),
+  );
+  const before = { ...renders };
+  const snapshot = paneNotices("a");
+  for (let i = 0; i < 20; i += 1) {
+    // The parser normalizes the default enabled value and ignores malformed entries.
+    await act(async () => setPaneNotices([{ ...notice, enabled: undefined }, { ...second, detail: "" }, null], "a"));
+  }
+  expect(paneNotices("a")).toBe(snapshot);
+  expect(renders).toEqual(before);
+
+  const changes = [
+    [{ ...notice, enabled: false }, second],
+    [{ ...notice, detail: "New detail" }, second],
+    [{ ...notice, button: "Retry" }, second],
+    [{ ...notice, title: "New title" }, second],
+    [{ ...notice, id: "new-id" }, second],
+    [second, notice],
+    [],
+  ];
+  for (const [index, next] of changes.entries()) {
+    await act(async () => setPaneNotices(next, "a"));
+    expect(paneNotices("a")).toEqual(next);
+    expect(container.querySelector("[data-label=a]")?.textContent).toBe(JSON.stringify(next));
+    expect(renders.a).toBe(before.a + index + 1);
+    expect(renders.b).toBe(before.b);
+  }
+  await act(async () => setPaneNotices([], "a"));
+  expect(renders.a).toBe(before.a + changes.length);
+});
+
 test("a per-chat host event lands in the view whose subscription brought it", () => {
   installDom();
   applyHostEvent({ kind: "headerState", value: { pinned: true, version: 1 } }, "a");

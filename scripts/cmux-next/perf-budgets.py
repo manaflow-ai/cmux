@@ -34,13 +34,18 @@ bench launches and quits the app itself), and maps their reports to budget rows 
   suite goes on, but the gate reports an incomplete result when an expected row is absent. Output: --json
   (rows, raw report paths, host), a Markdown table in the log.
 
-Gate (--gate): a row regresses when its p95 is more than 10 % over the stored baseline for this host
-class (scripts/cmux-next/perf-budgets-baseline/<chip>-macos<major>.json) and more than the row's
+Gate (--gate): runs on any fleet Mac; no chip or model is required, and numbers only ever compare
+within one host class (<chip>-macos<major>). A row regresses when its p95 is more than 10 % over this
+class's baseline and more than the row's
 noise floor (1 ms; 0.3 points of CPU). Exit 1 on any regression. Rows over their absolute budget are
 listed ("over budget") but do not fail the gate: the gate stops new regressions, the budgets are the
 target the fixes work toward. --write-baseline FILE writes this run's p95s as a baseline.
+The class baseline is the stored file (scripts/cmux-next/perf-budgets-baseline/<class>.json) when there
+is one, else the newest --reference report of the same class: a perf-budgets --json report of an
+earlier run (the newest perf cron or nightly measurement), newest value per row. A class with neither
+fails the gate as incomplete; a reference of another class is never used.
 
-Fleet (an owned mini with a console; the step builds the app):
+Fleet (any measurement Mac with a console; the step builds the app):
   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/split-spring.sh \\
     --ref SHA --artifact artifacts/split-spring/report.json --arg=--suite=budgets [--arg=--gate] [--arg=--only=a,b]
 Local, on a built app (never on a laptop that is in use):
@@ -240,7 +245,9 @@ def find_stage(table, stage, kind):
     holds other buckets too: `cold` (a tab whose surface was not alive: the pane empties now and the surface comes a
     frame later) or `?` (untagged). Reading the first bucket with the stage read `cold` as the terminal row from
     2026-11-15 (cmux#24569): the time to an empty pane, not to the terminal. A missing bucket is no value, so the
-    row is incomplete rather than another bucket's number."""
+    row is incomplete rather than another bucket's number. Since cmux#71519 a cold switch is timed to the frame its
+    content shows and filed under that kind with `cold_ms`, so the row holds warm and cold switches alike, as a person
+    feels them (the scenario's `warm` / `cold` sub-lines split them); `cold` is left only for a switch that showed nothing."""
     if not isinstance(table, dict):
         return None
     if stage in table:
@@ -596,6 +603,9 @@ def main():
     ap.add_argument("--gate", action="store_true")
     ap.add_argument("--baseline", help="baseline JSON (default: perf-budgets-baseline/<host class>.json)")
     ap.add_argument("--write-baseline")
+    ap.add_argument("--reference", action="append", default=[],
+                    help="a perf-budgets --json report of an earlier run (repeatable): the baseline of a host class "
+                         "with no stored file, from the newest reports of the same class")
     ap.add_argument("--bench-timeout", type=int, default=900)
     ap.add_argument("--raw", default="", help="benches whose whole report goes into the --json result (under raw)")
     ap.add_argument("--palette-rounds", type=int, default=6, help="palette opens per command (6: the budget gate's)")
@@ -719,6 +729,30 @@ def run_phase(phase, only, plan, opts, runs, values):
             runs[name]["map_error"] = repr(exc)
 
 
+def class_baseline(cls, base_path, references):
+    """This host class's baseline p95s and where they came from: the stored file, else the newest values of
+    the --reference reports measured on the same class (each row from the newest report that has it). A
+    report of another class, or one with no class, is never used: p95s do not compare across chips."""
+    stored = (load(base_path) or {}).get("p95") or {}
+    if stored:
+        return stored, base_path
+    same = []
+    for path in references or []:
+        report = load(path) or {}
+        if report.get("host_class") == cls and isinstance(report.get("rows"), list):
+            stamp = report.get("measured_at") or ""
+            same.append((stamp, os.path.getmtime(path) if os.path.exists(path) else 0, path, report))
+    p95, used = {}, []
+    for _, _, path, report in sorted(same, reverse=True):
+        fresh = {r["name"]: r["p95"] for r in report["rows"]
+                 if isinstance(r, dict) and r.get("name") and isinstance(r.get("p95"), (int, float))
+                 and not STAGE_ROW_RE.match(r["name"]) and r["name"] not in p95}
+        if fresh:
+            p95.update(fresh)
+            used.append(path)
+    return p95, ",".join(used) or base_path
+
+
 def finish(opts, budgets, only, runs, values):
     profile_split = profile_splits(opts.out) if opts.profile else None
 
@@ -733,12 +767,12 @@ def finish(opts, budgets, only, runs, values):
 
     cls = host_class()
     base_path = opts.baseline or os.path.join(BASELINE_DIR, f"{cls}.json")
-    baseline = (load(base_path) or {}).get("p95", {})
+    baseline, base_source = class_baseline(cls, base_path, getattr(opts, "reference", None))
     regressed = compare([r for r in rows if not STAGE_ROW_RE.match(r["name"])], baseline)
     over = over_budget(rows)
     incomplete = []
     if opts.gate and not baseline:
-        incomplete.append({"name": "baseline", "reason": "missing baseline p95 rows"})
+        incomplete.append({"name": "baseline", "reason": f"no baseline p95 rows for host class {cls}"})
     incomplete.extend(mismatched)
     incomplete.extend(incomplete_rows(rows, baseline, budgets.get("expected", {}), only))
     counts = completeness_counts(rows, baseline, budgets.get("expected", {}), only, incomplete, regressed)
@@ -759,7 +793,8 @@ def finish(opts, budgets, only, runs, values):
     for r in incomplete:
         print(f"PERF-BUDGETS-INCOMPLETE {r['name']}: {r['reason']}")
 
-    result = {"tag": opts.tag, "host_class": cls, "host": platform.node(), "baseline_file": base_path if baseline else None,
+    result = {"tag": opts.tag, "host_class": cls, "host": platform.node(), "baseline_file": base_source if baseline else None,
+              "measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "rows": rows, "regressed": regressed, "over_budget": over, "incomplete": incomplete,
               "counts": counts, "runs": runs,
               "raw": {name: load(run["report"]) for name, run in runs.items()
@@ -775,7 +810,10 @@ def finish(opts, budgets, only, runs, values):
                                                 if r["p95"] is not None and not STAGE_ROW_RE.match(r["name"])}},
                   open(opts.write_baseline, "w"), indent=1, sort_keys=True)
     if opts.gate and not baseline:
-        print(f"PERF-BUDGETS-GATE no baseline at {base_path}: incomplete")
+        print(f"PERF-BUDGETS-GATE no baseline for host class {cls}: no {base_path} and no --reference report "
+              f"of that class: incomplete")
+    elif opts.gate:
+        print(f"PERF-BUDGETS-GATE host class {cls} compared against {base_source}")
     sys.exit(1 if opts.gate and (regressed or incomplete) else 0)
 
 

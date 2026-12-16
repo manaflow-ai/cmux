@@ -5,6 +5,7 @@ import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextControl
 @testable import CmuxNextDaemon
+import CmuxNextDesign
 import Darwin
 import Foundation
 import Testing
@@ -105,7 +106,8 @@ struct AppMainThreadStallBudgetTests {
             try #require((probe.max() ?? 0) >= Self.probeMs * 0.9, "the watchdog missed a \(Int(Self.probeMs)) ms block: \(probe)")
 
             var results: [(String, [Double], Double, Double)] = []
-            @MainActor func flow(_ name: String, _ body: @MainActor () throws -> Void) rethrows {
+            @MainActor
+            func flow(_ name: String, _ body: @MainActor () throws -> Void) rethrows {
                 let factor = Self.contention()
                 _ = stalls.take()
                 try body()
@@ -128,12 +130,23 @@ struct AppMainThreadStallBudgetTests {
                 }
             }
             let ids = store.workspaces.map(\.id)
+            let switchTimer = DebugWorkspaceSwitch.timer
+            switchTimer.start()
             flow("switch") {
                 for k in 0..<Self.switches {
                     let id = ids[(k * 37) % ids.count]
-                    Self.onRunLoop(settle: 0.05) { controller.showWorkspace(requested: id) }
+                    DebugWorkspaceSwitch.began(controller)
+                    // Let each switch's sidebar, layout, theme, and display follow-up work finish before
+                    // starting the next cold workspace. A 50 ms window overlaps those turns and measures
+                    // accumulated work as one stall instead of the cost of a completed switch.
+                    Self.onRunLoop(settle: 0.25) { controller.showWorkspace(requested: id) }
                 }
             }
+            Self.onRunLoop(settle: 1.0) {}
+            for (index, sample) in switchTimer.samples.enumerated() {
+                print("APP-STALL-SWITCH-STAGE index=\(index) kind=\(switchTimer.kinds[index]) sample=\(sample)")
+            }
+            switchTimer.stop()
 
             for (name, seen, budget, factor) in results {
                 let worst = seen.max() ?? 0

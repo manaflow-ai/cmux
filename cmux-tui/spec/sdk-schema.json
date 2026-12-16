@@ -2248,6 +2248,17 @@
      "nullable": false,
      "since": 12,
      "description": "quick-terminal-v1: the screen's quick terminal."
+    },
+    "layout_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "since": 12,
+     "capability": "layout-revision-fence-v1",
+     "description": "Monotonic layout revision incremented on structural or ratio changes to this screen."
     }
    },
    "additional_properties": false
@@ -2701,6 +2712,66 @@
      "nullable": false,
      "since": 12,
      "description": "How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks."
+    },
+    "snapshot": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page."
+     ]
+    },
+    "page_tree_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one."
+     ]
+    },
+    "snapshot_expired": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page."
+     ]
+    },
+    "since_stale": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision."
+     ]
+    },
+    "too_large": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-snapshot-v1",
+     "constraints": [
+      "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+     ]
     }
    },
    "additional_properties": false
@@ -2768,6 +2839,30 @@
    },
    "additional_properties": false
   },
+  "ListPersonalKnown": {
+   "kind": "object",
+   "fields": {
+    "registry_id": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null
+    },
+    "personal_revision": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null
+    }
+   },
+   "additional_properties": false
+  },
   "ListWorkspacesSince": {
    "kind": "object",
    "fields": {
@@ -2795,6 +2890,10 @@
     }
    },
    "additional_properties": false
+  },
+  "ListWorkspacesSnapshot": {
+   "kind": "opaque_json",
+   "reason": "true to take a snapshot on the first page, false for none, or the snapshot id string the first page named."
   },
   "SelectionPane": {
    "kind": "object",
@@ -6633,7 +6732,7 @@
      "presence": "optional",
      "nullable": false,
      "since": 12,
-     "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+     "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
     },
     "state": {
      "type": {
@@ -11005,6 +11104,17 @@
      "default": null,
      "capability": "split-around-v1",
      "description": "The split the new split wraps whole, as split-around-v1 on split: pane must be that split's last pane and direction right or down."
+    },
+    "sizing": {
+     "type": {
+      "kind": "ref",
+      "name": "SplitSizingPolicy"
+     },
+     "presence": "optional",
+     "nullable": true,
+     "default": null,
+     "capability": "split-sizing-policy-v1",
+     "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
     }
    },
    "additional_properties": false
@@ -12972,6 +13082,129 @@
     }
    },
    "additional_properties": false
+  },
+  "ProgramResumeRecord": {
+   "kind": "object",
+   "fields": {
+    "terminal_id": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "owner_pid": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint32"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "argv": {
+     "type": {
+      "kind": "array",
+      "items": {
+       "kind": "scalar",
+       "name": "string"
+      }
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "cwd": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": true
+    },
+    "cwd_from_key": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "accepted_at_ms": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "required",
+     "nullable": false
+    },
+    "exited_at_ms": {
+     "type": {
+      "kind": "scalar",
+      "name": "uint64"
+     },
+     "presence": "required",
+     "nullable": true
+    },
+    "state": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "required",
+     "nullable": false
+    }
+   },
+   "additional_properties": false
+  },
+  "ProgramResumeRecordsResult": {
+   "kind": "object",
+   "fields": {
+    "records": {
+     "type": {
+      "kind": "array",
+      "items": {
+       "kind": "ref",
+       "name": "ProgramResumeRecord"
+      }
+     },
+     "presence": "required",
+     "nullable": false
+    }
+   },
+   "additional_properties": false
+  },
+  "SplitSizingPolicy": {
+   "kind": "enum",
+   "values": [
+    "even",
+    "halve"
+   ]
+  },
+  "CloseSizingPolicy": {
+   "kind": "object",
+   "fields": {
+    "even": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "default": false,
+     "description": "Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal."
+    },
+    "fit_columns": {
+     "type": {
+      "kind": "scalar",
+      "name": "boolean"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "default": false,
+     "description": "Rescale surviving scrolling columns equally across the viewport when they fit before the close."
+    }
+   },
+   "additional_properties": false
   }
  },
  "commands": {
@@ -13586,6 +13819,19 @@
       "capability": "workspace-list-delta-v1",
       "constraints": [
        "The cursor of the last reply the client applied. When the daemon still holds every change past it, the result is delta: true with only the changed workspace entries (changed, keyed by id) and the ids that went away (removed); otherwise the whole tree. Both carry the epoch and seq to send next. Takes precedence over known, limit and after."
+      ]
+     },
+     "snapshot": {
+      "type": {
+       "kind": "ref",
+       "name": "ListWorkspacesSnapshot"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "list-workspaces-snapshot-v1",
+      "constraints": [
+       "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
       ]
      }
     },
@@ -15301,6 +15547,41 @@
    "constraints": [
     "The resume command is stored durably with the terminal and survives owner restarts.",
     "When the owner respawns the terminal it types the command on the new prompt without a newline; it never runs on its own."
+   ]
+  },
+  "program-resume-records": {
+   "authority": "control",
+   "since": 12,
+   "capability": null,
+   "request": {
+    "kind": "object",
+    "fields": {
+     "terminal_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "constraints": [
+       {
+        "pattern": "^[0-9a-f]{32}$",
+        "format": "terminal host id (UUIDv4 hex without dashes); absent lists every terminal"
+       }
+      ]
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "ProgramResumeRecordsResult"
+   },
+   "stream": null,
+   "constraints": [
+    "Never carries a terminal's OSC 7577 token.",
+    "Records of a closed terminal are not listed."
    ]
   },
   "new-tab": {
@@ -17183,6 +17464,17 @@
       "default": false,
       "since": 12,
       "capability": "split-before-v1"
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false,
@@ -17290,6 +17582,17 @@
       "default": null,
       "since": 9,
       "capability": "layout-undo-v1"
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -17384,6 +17687,17 @@
       "default": null,
       "since": 9,
       "capability": "layout-undo-v1"
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -17424,6 +17738,17 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "additional_properties": false
@@ -18180,6 +18505,17 @@
       },
       "presence": "required",
       "nullable": false
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -18216,6 +18552,17 @@
       "default": false,
       "since": 12,
       "capability": "batch-close-v1"
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -20618,6 +20965,19 @@
       "constraints": [
        "Stop only while no other client is connected and no terminal is launching, adopting or running; otherwise refuse with error_code daemon_busy, error_details {clients:[{client,name,kind}],terminals}, and keep serving. Checked under the handoff reservation, which refuses new clients, so none can start work between the check and the stop."
       ]
+     },
+     "hand_listener_to": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "since": 12,
+      "capability": "daemon-takeover-v1",
+      "constraints": [
+       "A replacement owner's private side socket path, next to the session socket: once the handoff commits, the daemon hands its listening socket there instead of closing it, so the socket file never goes missing (RFD 0082 path 4). An older daemon ignores the field. Clients must require daemon-takeover-v1 before sending it."
+      ]
      }
     },
     "additional_properties": false
@@ -22052,6 +22412,16 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "engine": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "frontend-browser-tab-engine-v1: move the tab to this engine in place, \"webkit\" or \"cef\"; the tab keeps its id, place, URL and profile."
      }
     },
     "additional_properties": false
@@ -22581,6 +22951,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false
@@ -22793,6 +23174,17 @@
       "default": false,
       "since": 12,
       "capability": "batch-close-v1"
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false
@@ -22924,6 +23316,17 @@
       "aliases": [
        "expected_terminal_revision"
       ]
+     },
+     "close_sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "CloseSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "close-sizing-policy-v1",
+      "description": "Atomic post-close equalization policy applied in the same layout commit after capturing reopen history."
      }
     },
     "additional_properties": false,
@@ -23360,6 +23763,17 @@
       "since": 12,
       "capability": "tab-split-keep-focus-v1"
      },
+     "pane_id": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "tab-split-client-pane-v1"
+     },
      "transaction": {
       "type": {
        "kind": "scalar",
@@ -23368,6 +23782,17 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "sizing": {
+      "type": {
+       "kind": "ref",
+       "name": "SplitSizingPolicy"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "split-sizing-policy-v1",
+      "description": "Atomic split sizing policy applied in the same layout commit (even or halve)."
      }
     },
     "additional_properties": false
@@ -23994,7 +24419,22 @@
    "capability": "profiles-v1",
    "request": {
     "kind": "object",
-    "fields": {},
+    "fields": {
+     "known": {
+      "type": {
+       "kind": "ref",
+       "name": "ListPersonalKnown"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "since": 12,
+      "capability": "list-personal-known-v1",
+      "constraints": [
+       "The registry (identify registry_id) and personal_revision of the list-personal reply the client holds. When both are current the result is {unchanged: true, registry_id, personal_revision}: keep the reply you hold. Otherwise the whole reply."
+      ]
+     }
+    },
     "additional_properties": false
    },
    "result": {
@@ -27492,6 +27932,17 @@
        "kind": "scalar",
        "name": "uint64"
       }
+     },
+     "expected_layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "layout-revision-fence-v1",
+      "description": "Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced."
      }
     },
     "kind": "object"
@@ -31179,7 +31630,7 @@
       "presence": "optional",
       "nullable": false,
       "since": 12,
-      "description": "The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
+      "description": "The terminal's public id (`term_\u2026`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab."
      },
      "state": {
       "type": {
@@ -32259,6 +32710,17 @@
       "nullable": false,
       "since": 12,
       "capability": "layout-delta-v1"
+     },
+     "layout_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "layout-revision-fence-v1",
+      "description": "Monotonic layout revision of the screen after this layout change."
      }
     },
     "additional_properties": false
@@ -33322,6 +33784,16 @@
       "presence": "optional",
       "nullable": true,
       "default": null
+     },
+     "transaction": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "description": "The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one."
      }
     },
     "additional_properties": false
@@ -35195,6 +35667,94 @@
       "type": {
        "kind": "scalar",
        "name": "uint64"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "previous_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "personal-deltas-v1",
+      "constraints": [
+       "The personal_revision this subscription was last told (when it started, or by its last personal-changed). Sent only to a subscriber that said personal-deltas-v1 in set-client-info. Apply workspaces only when this is the personal_revision of the list-personal reply you hold; ignore an event whose personal_revision is not above it; read list-personal for any other."
+      ]
+     },
+     "workspaces": {
+      "type": {
+       "kind": "ref",
+       "name": "JsonValue"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "personal-deltas-v1",
+      "constraints": [
+       "The change set of the list-personal reply's workspaces since previous_revision: {removed:[{session_id,workspace_key}], placed:[{after:{session_id,workspace_key}|null,row}], count, order}. Rows are placed in order, each right after the row it names (null: first), without index: number the rows by their place. count and order (FNV-1a 64 of the keys in order) are the result's; read list-personal when yours differ. Absent when the change is not one of the workspace rows' order and the pins (pins) alone."
+      ]
+     },
+     "pins": {
+      "type": {
+       "kind": "ref",
+       "name": "JsonValue"
+      },
+      "presence": "optional",
+      "nullable": false,
+      "since": 12,
+      "capability": "personal-deltas-v1",
+      "constraints": [
+       "The change set of the list-personal reply's pins since previous_revision, sent with workspaces and only when a pin changed: {removed:[{session_id,workspace_key}], put:[{session_id,workspace_key,profile}], count, digest}. Pins stay in the order of session_id then workspace_key (bytewise). count and digest are the number of pins after the change and a digest of them in order (FNV-1a, 64 bit, over each pin's session_id then a 0x1f byte, workspace_key then a 0x1e byte and profile then a 0x1d byte, as 16 hex digits): a client whose result differs, or that meets a part it does not know, applies nothing of the event and reads list-personal again."
+      ]
+     }
+    },
+    "additional_properties": false
+   }
+  },
+  "sidebar-doc-changed": {
+   "since": 12,
+   "capability": "sidebar-doc-deltas-v1",
+   "streams": [
+    "subscribe"
+   ],
+   "emission": "emitted",
+   "payload": {
+    "kind": "object",
+    "fields": {
+     "event": {
+      "type": {
+       "kind": "literal",
+       "value": "sidebar-doc-changed"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "previous_revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "revision": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false
+     },
+     "changes": {
+      "type": {
+       "kind": "array",
+       "items": {
+        "kind": "ref",
+        "name": "JsonValue"
+       }
       },
       "presence": "required",
       "nullable": false

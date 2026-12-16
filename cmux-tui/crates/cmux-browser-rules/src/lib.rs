@@ -54,6 +54,7 @@ pub mod links;
 pub mod load_waits;
 pub mod ops;
 pub mod page_events;
+mod page_still;
 pub mod password_fill;
 pub mod restored_history;
 pub mod tab_state;
@@ -88,6 +89,8 @@ mod links_tests;
 mod load_waits_tests;
 #[cfg(test)]
 mod page_events_tests;
+#[cfg(test)]
+mod page_still_tests;
 #[cfg(test)]
 mod password_fill_tests;
 #[cfg(test)]

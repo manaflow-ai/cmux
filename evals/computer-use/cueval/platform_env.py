@@ -48,7 +48,8 @@ def pointer_position() -> tuple[float, float] | None:
     try:
         if plat == "windows":
             pt = _Point()
-            ctypes.windll.user32.GetCursorPos(ctypes.byref(pt))  # type: ignore[attr-defined]
+            if not ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):  # type: ignore[attr-defined]
+                return None
             return (pt.x, pt.y)
         if plat == "macos":
             cg = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
@@ -57,6 +58,8 @@ def pointer_position() -> tuple[float, float] | None:
             cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
             cg.CFRelease.argtypes = [ctypes.c_void_p]
             ev = cg.CGEventCreate(None)
+            if not ev:
+                return None
             p = cg.CGEventGetLocation(ev)
             cg.CFRelease(ev)
             return (p.x, p.y)
@@ -78,8 +81,9 @@ def pointer_position() -> tuple[float, float] | None:
         r, c = ctypes.c_ulong(), ctypes.c_ulong()
         rx, ry, wx, wy = (ctypes.c_int() for _ in range(4))
         mask = ctypes.c_uint()
-        _x11.XQueryPointer(_x11._dpy, root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx),
-                           ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask))
+        if not _x11.XQueryPointer(_x11._dpy, root, ctypes.byref(r), ctypes.byref(c), ctypes.byref(rx),
+                                 ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
+            return None
         return (rx.value, ry.value)
     except Exception:
         return None
@@ -91,17 +95,20 @@ def python_for_fixtures() -> str:
     return os.environ.get("CUEVAL_FIXTURE_PYTHON", sys.executable)
 
 
-WEB_APP_KINDS = {"catalog", "prefs"}  # web_app.py pages on every platform
+WEB_APP_KINDS = {"catalog", "prefs", "upload"}  # browser fixtures on every platform
 
 
 def web_app_kind(kind: str) -> bool:
-    """Fixtures served as pages in the OS browser: catalog and prefs everywhere, and on
-    macOS the form too (Tk there answers no accessibility and takes no background input)."""
+    """Fixtures served as pages in the OS browser: catalog, prefs and upload everywhere,
+    and on macOS the form too (Tk there answers no accessibility and takes no background input)."""
     return kind in WEB_APP_KINDS or (kind == "form" and platform_name() == "macos")
 
 
 def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.Popen:
-    if web_app_kind(kind):
+    if kind == "upload":
+        cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_upload.py"),
+               "--port", str(opts["port"]), "--state", state_path, "--code", str(opts["code"])]
+    elif web_app_kind(kind):
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_app.py"), "--mode", kind,
                "--port", str(opts["port"]), "--state", state_path]
         for key in ("code", "title", "item", "price", "position", "seed"):
@@ -110,13 +117,16 @@ def start_fixture(kind: str, state_path: str, work: str, **opts) -> subprocess.P
     elif kind == "web":
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "web_form.py"),
                "--port", str(opts.get("port", 8765)), "--state", state_path]
+        if opts.get("code") is not None:
+            cmd += ["--code", str(opts["code"])]
     else:
         cmd = [python_for_fixtures(), "-I", os.path.join(FIXTURES, "fixture_app.py"),
                "--mode", kind, "--state", state_path]
         for key in ("geometry", "code", "title", "wm_class"):
             if opts.get(key):
                 cmd += [f"--{key.replace('_', '-')}", str(opts[key])]
-    return subprocess.Popen(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=open(state_path + ".log", "ab"))
+    with open(state_path + ".log", "ab") as stderr:
+        return subprocess.Popen(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=stderr)
 
 
 def _first(*names: str) -> str | None:
@@ -181,15 +191,22 @@ def mac_window_ids(app_id: str) -> set[str]:
 
 
 def mac_new_windows(handle: dict, timeout: float = 5.0) -> list[dict]:
-    """The windows of the handle's app that were not there before it was opened."""
+    """The handle's new windows, using one budget for probes and polling sleeps."""
     deadline = time.monotonic() + timeout
     while True:
-        data = cu_call("list_windows", {"app_id": handle["app_id"]}) or {}
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        data = cu_call("list_windows", {"app_id": handle["app_id"]},
+                       timeout=min(20.0, remaining)) or {}
         new = [w for w in data.get("windows", []) if w.get("app_id") == handle["app_id"]
                and str(w.get("window_id")) not in handle["windows_before"]]
-        if new or time.monotonic() > deadline:
+        if new:
             return new
-        time.sleep(0.25)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        time.sleep(min(0.25, remaining))
 
 
 # macOS processes that put up system alerts over every app (CFUserNotification prompts, Gatekeeper's
@@ -207,6 +224,23 @@ def mac_system_alerts() -> list[dict]:
         out += [{"app_id": app_id, "window_id": str(w.get("window_id")), "title": w.get("title") or ""}
                 for w in data.get("windows", []) if w.get("app_id") == app_id]
     return out
+
+
+def mac_frontmost() -> str | None:
+    """The frontmost app, any app at all (bundle id, else its name): `lsappinfo front`, then its info."""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
+        if not asn:
+            return None
+        for key in ("bundleid", "name"):  # `"CFBundleIdentifier"="com.apple.Safari"`; a bare process has a name only
+            out = subprocess.run(["lsappinfo", "info", "-only", key, asn],
+                                 capture_output=True, text=True, timeout=3).stdout
+            m = re.search(r'"\w+"\s*=\s*"([^"]+)"', out)
+            if m:
+                return m.group(1)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return asn
 
 
 def mac_close_window(window_id: str) -> None:

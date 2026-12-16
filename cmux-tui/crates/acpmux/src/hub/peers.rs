@@ -11,7 +11,7 @@ pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod rewound_tests;
 #[cfg(test)]
 mod test_hooks;
@@ -570,6 +570,7 @@ impl Hub {
         // notice finds the peer gone (`server/channels.rs`).
         crate::server::channels::link_lost(self, &peer.name, peer.generation);
         self.presence.clear_remote(&peer.name);
+        self.peer_warmed(&peer.name);
         self.peer_states().removed(&peer.name, peer.generation, peer.link().last_seen);
         self.events.origin_tee(&peer.name, OriginState::Removed, crate::store::now_ms());
     }
@@ -719,17 +720,7 @@ impl Hub {
     /// This host's sessions whose agent runs (ready, running or waiting on a
     /// permission); a peer's are not counted (`acpmux peer status`).
     pub fn live_session_count(&self) -> usize {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .filter(|s| {
-                matches!(
-                    s.status(),
-                    SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
-                )
-            })
-            .count()
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn peer_by_name(&self, name: &str) -> Option<Arc<crate::peer::Peer>> {
@@ -809,20 +800,6 @@ impl Hub {
         // Kept whole: the cache serves an attached chat's read with tools, and a census row
         // cuts it as it goes out (`without_summary_tools`, `PeerRow::listed`).
         super::views::set_composer_status(&mut summary, true);
-        summary
-    }
-
-    /// Census notices intentionally omit tools. Keep an already captured inventory in the
-    /// remote cache so `_acpmux/wait` and other per-session reads do not lose it on a change.
-    fn retain_summary_tools(mut summary: Value, previous: Option<&PeerRow>) -> Value {
-        if summary.get("tools").is_none()
-            && let Some(previous) = previous.filter(|p| p.has_tools())
-        {
-            // Only its tools are parsed, not the row.
-            for (key, value) in previous.tools() {
-                summary.set(key, value);
-            }
-        }
         summary
     }
 
@@ -1100,9 +1077,9 @@ impl Hub {
                             let id = receipt.qualified_id();
                             let previous = old.remove(&id);
                             let previous = previous.as_ref().map(|r| &r.summary);
-                            let summary =
-                                PeerRow::new(&Self::retain_summary_tools(summary, previous))
-                                    .keeping_time_breakdown(previous);
+                            let summary = PeerRow::new(&summary)
+                                .keeping_tools(previous)
+                                .keeping_time_breakdown(previous);
                             // A row back as it was before its link dropped keeps that row's
                             // text, which its outage's announcements share too.
                             let summary = match live.get(&id) {
@@ -1237,13 +1214,17 @@ impl Hub {
                     else {
                         return;
                     };
-                    {
+                    let listed = {
                         #[cfg(test)]
                         self.pause_after_peer_session_projection_for_test();
                         let mut map = self.remote_sessions.write();
-                        if !self.session_change_apply(&mut map, &mut change) {
+                        let Some(listed) = self.session_change_apply(&mut map, &mut change) else {
                             return;
-                        }
+                        };
+                        listed
+                    };
+                    if let Some((mux_id, created)) = listed {
+                        self.peer_snapshots.listed(&peer, vec![(mux_id, created)], false);
                     }
                     self.session_change_announce(change);
                 }

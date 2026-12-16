@@ -15,6 +15,8 @@ pub const TOOL_PREFIX: &str = "cu";
 /// (`CallContext::tag`). The bridge takes it out of the arguments and keeps it
 /// for the session's later calls.
 pub const CURSOR_TAG_ARG: &str = "cursor_tag";
+/// The acting calls' wait for a window another agent holds ([`crate::leases`]).
+pub const WAIT_ARG: &str = "wait_ms";
 
 /// An agent cursor tag fit to show the person: one line of at most
 /// [`crate::engine::LABEL_MAX_CHARS`] characters, as `safe_label` makes a
@@ -49,7 +51,7 @@ fn format_arg() -> Value {
 
 /// `full`: the whole outline instead of the changes.
 fn full_arg() -> Value {
-    json!({"type": "boolean", "description": "After your first look at a window, a look shows only what changed since your last one; true shows the whole tree, elements scrolled out of view included."})
+    json!({"type": "boolean", "description": "After your first look at a window, a look shows only what changed since your last one; true shows the whole tree, elements scrolled out of view included (read a long list or page this way, not by scrolling)."})
 }
 
 /// One tool.
@@ -93,12 +95,21 @@ impl Tool {
                 "machine".into(),
                 json!({"type": "string", "description": "Run on another of your machines (a name or id from list_machines). Omit for this machine."}),
             );
+            if self.acts() && props.contains_key("window_id") {
+                props.insert(
+                    WAIT_ARG.into(),
+                    json!({"type": "integer", "minimum": 0, "maximum": crate::leases::MAX_WAIT.as_millis() as u64, "description": "When another agent holds the window (window_leased), wait up to this long for it instead of being refused at once; the call runs as soon as that agent's lease ends. Default 0: refused at once, naming the holder and when its lease expires."}),
+                );
+            }
             if self.acts() {
                 props.insert(
                     CURSOR_TAG_ARG.into(),
                     json!({"type": "string", "description": "Optional: a short tag the person sees on your blue cursor (at most 60 characters), such as your task. It stays until you set another; by default the tag is your cmux workspace's name."}),
                 );
             }
+        }
+        if self.name == "batch" {
+            add_batch_action_properties(&mut schema);
         }
         schema
     }
@@ -115,6 +126,34 @@ impl Tool {
     /// Whether the tool may change something (for retries and look-only).
     pub fn acts(&self) -> bool {
         self.access == Access::Act
+    }
+}
+
+/// Advertise the standalone payloads accepted by the batch parser. Keep
+/// window and machine identity scoped to the enclosing batch.
+fn add_batch_action_properties(schema: &mut Value) {
+    let settle = schema.pointer("/properties/settle").cloned();
+    let Some(fields) =
+        schema.pointer_mut("/properties/actions/items/properties").and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    for &name in crate::engine::BATCHABLE {
+        let Some(tool) = find(name) else {
+            continue;
+        };
+        let raw = (tool.schema)();
+        if let Some(properties) = raw.get("properties").and_then(Value::as_object) {
+            for (key, value) in properties {
+                if matches!(key.as_str(), "window_id" | "action" | "full" | "format") {
+                    continue;
+                }
+                fields.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    if let Some(settle) = settle {
+        fields.insert("settle".into(), settle);
     }
 }
 
@@ -173,7 +212,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "get_ui_tree",
         access: Access::Observe,
-        description: "Only when you cannot name the control you need (an action's reply already shows what changed, so never call this to check one): the window's elements, one line each: [id] role \"name\" = value, then flags (focused, disabled, checked, a menu item's shortcut, extra actions). Ids stay the same for the same element across looks and actions; use them as element_id (best: works in the background). After your first look, a look shows only the changes since your last one (+ added, ~ changed with what it was, - removed), or says nothing changed. Elements scrolled out of view are counted on their container (out of view: 12 below): scroll it (scroll with its element_id) to see them. Any element takes perform_action show_menu (its context menu). The menu bar lists its menus: click a menu's id to list its items (it stays closed), then click an item's id to run it.",
+        description: "Only when you cannot name the control you need (an action's reply already shows what changed, so never call this to check one): the window's elements, one line each: [id] role \"name\" = value, then flags (focused, disabled, checked, a menu item's shortcut, extra actions). Ids stay the same for the same element across looks and actions; use them as element_id (best: works in the background). After your first look, a look shows only the changes since your last one (+ added, ~ changed with what it was, - removed), or says nothing changed. Elements scrolled out of view are counted on their container (out of view: 12 below). To read or find one (a row far down a long list or page), look with full: true instead of scrolling: it lists them all, with ids to act on; when the task names something to find in a long list, pass full: true on your first look, so one look finds it. Any element takes perform_action show_menu (its context menu). The menu bar lists its menus: click a menu's id to list its items (it stays closed), then click an item's id to run it.",
         schema: || {
             obj(
                 json!({
@@ -320,7 +359,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "batch",
         access: Access::Act,
-        description: "Run up to 20 steps on one window in order, in one call, and get one state at the end. A step is {\"action\": \"click\" | \"type_text\" | \"press_key\" | \"scroll\" | \"drag\" | \"set_value\" | \"perform_action\", ...that tool's arguments without window_id}, {\"action\": \"wait\", \"ms\": N}, or {\"action\": \"wait_for\", ...}. Every acting step is checked and run like its own call (settings, deny list, guards, never the person's focus) and gets its own outcome. A step captures the window at once, with no wait; only a step with \"require\": \"confirmed\" or \"not_no_effect\" (or \"settle\": \"adaptive\") settles first, because confirmed and no_effect need a settle to read back and compare, so put a wait_for step after an action whose effect lands a moment later. Steps: \"require\": \"confirmed\" stops the batch unless that step's outcome is confirmed (read back); \"not_no_effect\" stops it when the step did nothing; by default only an error stops it. \"target\": {\"role\", \"label\", \"text\"} instead of element_id names an element by what it is (label: the whole name, any case; text: part of the name or value), found when the step runs, so a step can act on what an earlier step opened; a target with role \"menu_item\" is found in the app's menu bar too, so a menu command (File > Save) is one click step with no look first; two matches are refused (ambiguous_element), never guessed. wait_for waits until an element (element_id or target) appears (default), disappears (\"until\": \"disappears\"), or its value equals (\"value_equals\") or contains (\"value_contains\") a text, reading the window again on every change the app reports, for at most timeout_ms (default 10000, at most 100000); a timeout stops the batch. The waits of one batch add up to at most 120 s. The reply's results lists every step: done (outcome, outcome_reason, read_back, changes: what changed in the window during that step), failed (code, message), or not_run; stopped_at names the step that stopped the batch and why. Nothing is checked or run when any step is malformed. No loops or conditions: for those, call the tools one at a time. A perform_action step names its accessibility action as \"perform\" (\"action\" is the step's). Example: [{\"action\": \"press_key\", \"keys\": \"cmd+s\"}, {\"action\": \"wait_for\", \"target\": {\"role\": \"sheet\"}}, {\"action\": \"set_value\", \"target\": {\"role\": \"text_field\", \"label\": \"Save As\"}, \"value\": \"notes\", \"require\": \"confirmed\"}, {\"action\": \"click\", \"target\": {\"role\": \"button\", \"label\": \"Save\"}}].",
+        description: "Run up to 20 steps on one window in order, in one call, and get one state at the end. A step is {\"action\": \"click\" | \"type_text\" | \"press_key\" | \"scroll\" | \"drag\" | \"set_value\" | \"perform_action\", ...that tool's arguments without window_id}, {\"action\": \"wait\", \"ms\": N}, or {\"action\": \"wait_for\", ...}. Use wait_for for element conditions; wait takes only ms or duration (seconds). Every acting step is checked and run like its own call (settings, deny list, guards, never the person's focus) and gets its own outcome. A step captures the window at once, with no wait; only a step with \"require\": \"confirmed\" or \"not_no_effect\" (or \"settle\": \"adaptive\") settles first, because confirmed and no_effect need a settle to read back and compare, so put a wait_for step after an action whose effect lands a moment later. Steps: \"require\": \"confirmed\" stops the batch unless that step's outcome is confirmed (read back); \"not_no_effect\" stops it when the step did nothing; by default only an error stops it. \"target\": {\"role\", \"label\", \"text\"} instead of element_id names an element by what it is (label: the whole name, any case; text: part of the name or value), found when the step runs, so a step can act on what an earlier step opened; a target with role \"menu_item\" is found in the app's menu bar too, so a menu command (File > Save) is one click step with no look first; two matches are refused (ambiguous_element), never guessed. wait_for waits until an element (element_id or target) appears (default), disappears (\"until\": \"disappears\"), or its value equals (\"value_equals\") or contains (\"value_contains\") a text, reading the window again on every change the app reports, for at most timeout_ms (default 10000, at most 100000); a timeout stops the batch. The waits of one batch add up to at most 120 s. The reply's results lists every step: done (outcome, outcome_reason, read_back, changes: what changed in the window during that step), failed (code, message), or not_run; stopped_at names the step that stopped the batch and why. Nothing is checked or run when any step is malformed. No loops or conditions: for those, call the tools one at a time. A perform_action step names its accessibility action as \"perform\" (\"action\" is the step's). Example: [{\"action\": \"press_key\", \"keys\": \"cmd+s\"}, {\"action\": \"wait_for\", \"target\": {\"role\": \"sheet\"}}, {\"action\": \"set_value\", \"target\": {\"role\": \"text_field\", \"label\": \"Save As\"}, \"value\": \"notes\", \"require\": \"confirmed\"}, {\"action\": \"click\", \"target\": {\"role\": \"button\", \"label\": \"Save\"}}].",
         schema: || {
             let target = json!({
                 "type": "object",
@@ -342,7 +381,7 @@ pub static TOOLS: &[Tool] = &[
                         "items": {
                             "type": "object",
                             "properties": {
-                                "action": {"type": "string", "enum": ["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait", "wait_for"]},
+                                "action": {"type": "string", "enum": crate::engine::BATCHABLE.iter().copied().chain(["wait_for"]).collect::<Vec<_>>()},
                                 "require": {"type": "string", "enum": ["confirmed", "not_no_effect", "no_error"], "description": "Acting steps: when this step stops the batch. confirmed: unless its outcome is confirmed. not_no_effect: when its outcome is no_effect. no_error (default): only on an error."},
                                 "target": target,
                                 "element_id": {"type": "string"},
@@ -351,7 +390,8 @@ pub static TOOLS: &[Tool] = &[
                                 "value_equals": {"type": "string", "description": "wait_for: until the element's value is exactly this."},
                                 "value_contains": {"type": "string", "description": "wait_for: until the element's value contains this."},
                                 "timeout_ms": {"type": "number", "minimum": 0, "maximum": 100000, "description": "wait_for: the longest it waits (default 10000); a timeout stops the batch."},
-                                "ms": {"type": "number", "minimum": 0, "maximum": 100000, "description": "wait: how long."}
+                                "ms": {"type": "number", "minimum": 0, "maximum": 100000, "description": "wait: milliseconds (or duration in seconds)."},
+                                "duration": {"type": "number", "minimum": 0, "maximum": 100, "description": "wait: seconds, instead of ms."}
                             },
                             "required": ["action"]
                         }
@@ -452,16 +492,16 @@ pub fn mcp_list() -> Value {
 }
 
 /// The instructions an agent gets with the server (MCP `instructions`).
-pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` \
-reaches your other machines). Each call is a model turn: use the fewest. A window_id can be the \
-window's title or app name; each action returns what changed and a screenshot, so never look to \
-check one. When the task names the window and its controls, your first call is one batch whose \
-steps name elements by target {role, label}, not get_ui_tree; look first only when you cannot name \
-a control. Menu commands are in the tree's menu bar. \"No change\" means it did nothing: try \
-another way. Act in the background; use delivery foreground only when status says the person \
-allowed it, and only for a system-wide shortcut or to bring a window to them. If a call is \
-refused, take the setup step it names, else call status and tell the person which Settings > \
-Computer Use setting would allow it; never change those settings yourself.";
+pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` reaches \
+your other machines). Tool names here are short: call the listed tool ending in that name. Each call \
+is a model turn: use the fewest. A window_id can be a window title or app name; each action returns \
+what changed and a screenshot: never look to check one. When the task names a window and its \
+controls, first call one batch whose steps name elements by target {role, label}, not get_ui_tree; \
+look first only if you cannot name a control. Menu commands are in the tree's menu bar. \"No change\" \
+means it did nothing: try another way. Act in the background; use delivery foreground only when \
+status says the person allowed it, for a system-wide shortcut or to show them a window. If refused, \
+take the setup step it names, else call status and tell the person which Settings > Computer Use \
+setting allows it; never change it yourself.";
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

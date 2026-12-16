@@ -4,8 +4,18 @@
 // is virtualized: matches come from the rows' text, and a row draws its highlights once it mounts.
 // The current match opens what hides it: its turn's "Worked for" fold (App.tsx) and, through
 // FindReveal, the tool group or call that holds it (cx-ncc.70).
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import { joinedFindCursor } from "./joinedFindCursor";
 import { commandFolder } from "./commandFolder";
 import { execParts, execText, execView, isCmuxExec } from "./cmuxExec";
 import { cleanText, mcpCall, mcpOutputResult, prettyOutput, type McpCall } from "./mcpCalls";
@@ -361,6 +371,8 @@ export type ChatFind = {
   previous: () => void;
   /** Changes on each `show`, so the bar focuses its field again. */
   focusRequest: number;
+  /** True while the deferred match scan is catching up to the latest urgent keystroke. */
+  pending?: boolean;
 };
 
 /** What a find bar (ChatFindBar) reads: the chat's find, or another view's (the changes view). */
@@ -379,14 +391,18 @@ export function useChatFind(rows: readonly AcpmuxRow[]): ChatFind {
   const matchesCache = useRef<FindMatchesCache | undefined>(undefined);
   // A prompt reads as its bubble draws in the pane's attachment view, so switching it finds again.
   const { attachmentView } = useComposerSettings();
+  // Defer the O(rows) transcript scan so typing in Find echoes in the input on the urgent frame
+  // without stalling behind a full-transcript search pass.
+  const deferredQuery = useDeferredValue(query);
+  const pending = open && query !== deferredQuery;
   const matches = useMemo(() => {
     if (!open) return NO_MATCHES;
     // While Find is open the pane draws every output update (ChatFindScope.tsx); a running
     // command's output from before it opened is in liveToolOutput.ts, not `rows`.
-    const result = findMatchesIncremental(rowsDrawnNow(rows), query, matchesCache.current, attachmentView);
+    const result = findMatchesIncremental(rowsDrawnNow(rows), deferredQuery, matchesCache.current, attachmentView);
     matchesCache.current = result.cache;
     return result.matches;
-  }, [open, rows, query, attachmentView]);
+  }, [open, rows, deferredQuery, attachmentView]);
   const count = matches.length;
   const current = count ? Math.min(active, count - 1) : 0;
   // Where focus was when the bar opened, so closing it puts the reader back there.
@@ -425,8 +441,8 @@ export function useChatFind(rows: readonly AcpmuxRow[]): ChatFind {
   const next = useCallback(() => step(1), [step]);
   const previous = useCallback(() => step(-1), [step]);
   return useMemo(
-    () => ({ open, query, matches, active: current, show, hide, setQuery, next, previous, focusRequest }),
-    [open, query, matches, current, show, hide, setQuery, next, previous, focusRequest],
+    () => ({ open, query, matches, active: current, pending, show, hide, setQuery, next, previous, focusRequest }),
+    [open, query, matches, current, pending, show, hide, setQuery, next, previous, focusRequest],
   );
 }
 
@@ -539,18 +555,6 @@ function findRuns(walker: TreeWalker): Node[][] {
   return runs;
 }
 
-/** Where offset `at` of a run's joined text lies: its node and the offset in it. An end that falls
- * on a boundary stays in the node before it; a start moves to the node after it. */
-function nodeAt(nodes: readonly Node[], at: number, end: boolean): [Node, number] {
-  let rest = at;
-  for (const [index, node] of nodes.entries()) {
-    const length = node.textContent?.length ?? 0;
-    if (rest < length || (end && rest === length) || index === nodes.length - 1) return [node, rest];
-    rest -= length;
-  }
-  return [nodes[0]!, 0];
-}
-
 /** Clears the find highlights. */
 export function clearFindHighlights() {
   const highlights = registry();
@@ -609,18 +613,26 @@ export function paintFindHighlights(
           : NodeFilter.FILTER_ACCEPT,
     });
     for (const nodes of findRuns(walker)) {
-      // A run's nodes share one presentation (a label's verb and subject sit in one element).
+      const single = nodes.length === 1 ? nodes[0] : undefined;
+      const text = foldFind(single ? (single.textContent ?? "") : nodes.map((node) => node.textContent ?? "").join(""));
+      let at = text.indexOf(needle);
+      if (at < 0) continue;
+      // Only matched runs need an ancestor walk to resolve their presentation.
       const presentation = nodes[0]!.parentElement?.closest<HTMLElement>("[data-find-primary], [data-find-fallback]");
       const pair = presentation?.dataset.findPrimary ?? presentation?.dataset.findFallback;
       const kind = presentation?.hasAttribute("data-find-primary") ? "primary" : "fallback";
       const counts = pair === undefined ? undefined : alternatives.get(pair);
-      const text = foldFind(nodes.map((node) => node.textContent ?? "").join(""));
-      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+      let locate: ((at: number, end: boolean) => [Node, number]) | undefined;
+      for (; at >= 0; at = text.indexOf(needle, at + needle.length)) {
         const range = document.createRange();
-        const [startNode, startAt] = nodeAt(nodes, at, false);
-        const [endNode, endAt] = nodeAt(nodes, at + needle.length, true);
-        range.setStart(startNode, startAt);
-        range.setEnd(endNode, endAt);
+        if (single) {
+          range.setStart(single, at);
+          range.setEnd(single, at + needle.length);
+        } else {
+          locate ??= joinedFindCursor(nodes);
+          range.setStart(...locate(at, false));
+          range.setEnd(...locate(at + needle.length, true));
+        }
         if (counts) counts[kind]++;
         candidates.push({ range, pair, kind });
       }

@@ -257,6 +257,48 @@ impl Store {
         out.sort_unstable();
         Ok(out)
     }
+
+    /// Removes every chunk no manifest in the store names whose file is older than `before`,
+    /// and returns what went. A seal names the open tail's chunks and the next names new ones
+    /// in their place, so without this the store keeps every tail it ever sealed. Nothing goes
+    /// when a manifest cannot be read (its chunks cannot be told apart). The grace `before`
+    /// leaves keeps a chunk a reader that loaded an older manifest may still ask for, and one a
+    /// receive wrote before its manifest.
+    pub fn sweep_unnamed(&self, before: std::time::SystemTime) -> Result<Swept> {
+        let mut named = std::collections::HashSet::new();
+        if let Ok(manifests) = fs::read_dir(self.root.join("sessions")) {
+            for entry in manifests {
+                let path = entry?.path();
+                if path.extension().is_none_or(|e| e != "json") {
+                    continue;
+                }
+                let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let manifest = crate::Manifest::parse(&bytes)
+                    .map_err(|e| format!("{}: {e}; nothing swept", path.display()))?;
+                named.extend(manifest.chunk_ids()?);
+            }
+        }
+        let mut swept = Swept::default();
+        for id in self.ids()? {
+            if named.contains(&id) {
+                continue;
+            }
+            let path = self.chunk_path(&id);
+            let Ok(meta) = fs::metadata(&path) else { continue };
+            if meta.modified().is_ok_and(|m| m < before) && fs::remove_file(&path).is_ok() {
+                swept.chunks += 1;
+                swept.bytes += meta.len();
+            }
+        }
+        Ok(swept)
+    }
+}
+
+/// What [`Store::sweep_unnamed`] removed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub chunks: u64,
+    pub bytes: u64,
 }
 
 /// Writes `bytes` beside `path` and renames the file into place, so a reader sees the old file or
@@ -272,50 +314,5 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{CODEC_RAW, CODEC_ZSTD, KIND_EVENTS, decode_chunk, encode_chunk};
-
-    #[test]
-    fn rejects_expanded_lengths_before_allocating() {
-        for codec in [CODEC_RAW, CODEC_ZSTD] {
-            let mut file = vec![codec, KIND_EVENTS];
-            file.extend_from_slice(&u32::MAX.to_le_bytes());
-            let err = decode_chunk(&file).unwrap_err().to_string();
-            assert!(err.contains("chunk limit"), "{err}");
-        }
-    }
-
-    #[test]
-    fn rejects_raw_body_length_before_copying() {
-        let mut file = vec![CODEC_RAW, KIND_EVENTS];
-        file.extend_from_slice(&4u32.to_le_bytes());
-        file.extend_from_slice(b"too short");
-        let err = decode_chunk(&file).unwrap_err().to_string();
-        assert!(err.contains("raw chunk"), "{err}");
-    }
-
-    #[test]
-    fn compressed_chunks_reject_mutated_lengths_and_truncated_frames() {
-        let payload = vec![b'x'; 100_000];
-        let valid = encode_chunk(KIND_EVENTS, &payload, 3).unwrap();
-        assert_eq!(valid[0], CODEC_ZSTD);
-        assert_eq!(decode_chunk(&valid).unwrap().1, payload);
-        for len in [0u32, 1, 99_999, 100_001, 128 << 20, 256 << 20, u32::MAX] {
-            let mut bad = valid.clone();
-            bad[2..6].copy_from_slice(&len.to_le_bytes());
-            assert!(decode_chunk(&bad).is_err(), "declared length {len}");
-        }
-        for end in 0..valid.len() {
-            assert!(decode_chunk(&valid[..end]).is_err(), "cut {end}");
-        }
-    }
-
-    #[test]
-    fn compressed_chunks_reject_a_window_above_128_mib() {
-        // A zstd frame without a content size, window descriptor 0x90 = 256 MiB,
-        // followed by an empty final raw block. The decoded payload is empty.
-        let mut file = vec![CODEC_ZSTD, KIND_EVENTS, 0, 0, 0, 0];
-        file.extend_from_slice(&[0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x90, 1, 0, 0]);
-        assert!(decode_chunk(&file).is_err());
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;

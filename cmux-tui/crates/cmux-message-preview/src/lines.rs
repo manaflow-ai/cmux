@@ -10,7 +10,13 @@ pub(crate) fn lines(markdown: &str, words: &Words) -> Vec<String> {
     let mut fence: Option<char> = None;
     for raw in markdown.lines() {
         let line = raw.trim_start();
-        let marker = ['`', '~'].into_iter().find(|c| line.starts_with(&c.to_string().repeat(3)));
+        let marker = if line.starts_with("```") {
+            Some('`')
+        } else if line.starts_with("~~~") {
+            Some('~')
+        } else {
+            None
+        };
         if let Some(c) = marker {
             if !table.is_empty() {
                 push(&mut out, MessagePreview::new(&table).text(words));

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-live-code-variant",
+  "step": "Yield to primary Nightly signing",
+  "plumbing": true,
+  "note": "Gives primary jobs priority before dispatching the optional signer. tests/test_nightly_live_code_signer.py replays signer demand."
+}

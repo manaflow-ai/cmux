@@ -28,8 +28,8 @@ permissions:
   {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   SOURCE_WORKFLOW_PATHS: .github/workflows/nightly.yml
 
 jobs:
@@ -38,7 +38,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       ((github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'success') &&
       github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       actions: read
@@ -163,12 +163,12 @@ jobs:
   # The macOS staple jobs are admitted only after every saved submission is
   # accepted, so Apple queue latency never reserves signing workers.
   poll:
-    needs: preflight
+    needs: [preflight]
     if: needs.preflight.outputs.ready == 'true'
     outputs:
       all_accepted: ${{ steps.poll.outputs.all_accepted }}
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 90
     concurrency:
       group: notarization-poll-${{ needs.preflight.outputs.channel }}-${{ needs.preflight.outputs.short_sha }}
@@ -191,6 +191,7 @@ jobs:
     steps:
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -210,7 +211,6 @@ jobs:
               test -f "recovery/$variant/cmux-nightly-notarization-recovery-app.tar.gz"
             fi
           done
-
       - name: Poll saved Apple submissions without reserving a Mac
         id: poll
         run: |
@@ -289,6 +289,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7  # retention-class: publish
 
+  rerun-sealed-nightly-next:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'nightly-next' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+      SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      SOURCE_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SOURCE_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+    steps:
+      - name: Checkout rerun helper at the workflow commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/nightly
+          sparse-checkout-cone-mode: false
+      - name: Rerun failed nightly-next jobs from sealed checkpoint
+        id: rerun
+        run: >-
+          python3 scripts/nightly/sealed-checkpoint-rerun.py rerun
+          --repo "$GITHUB_REPOSITORY"
+          --run-id "$SOURCE_RUN_ID"
+          --attempt "$SOURCE_RUN_ATTEMPT"
+          --sha "$SOURCE_HEAD_SHA"
+          --branch "$SOURCE_BRANCH"
+          --source-repo "$SOURCE_REPOSITORY"
+
   wait-and-staple:
     needs: [preflight, poll]
     if: needs.preflight.outputs.ready == 'true' && needs.poll.outputs.all_accepted == 'true'
@@ -320,6 +359,7 @@ jobs:
 
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -331,6 +371,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -358,6 +399,10 @@ jobs:
           set -euo pipefail
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
           mkdir -p "$npm_config_prefix"
+          # node-gyp builds create-dmg's fs-xattr and macos-alias against this Node's own headers instead of
+          # downloading them from nodejs.org (a 403 there failed nightly run 47513595671; install-create-dmg.sh).
+          node_dir="$(cd "$(dirname "$(command -v node)")/.." && pwd)"
+          if [ -f "$node_dir/include/node/node.h" ]; then export npm_config_nodedir="$node_dir"; fi
           npm install --global "create-dmg@${CREATE_DMG_VERSION}"
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
           mkdir -p "$wrapper_dir"
@@ -510,8 +555,8 @@ jobs:
       - name: Cleanup signing keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   poll-outer:
     needs: [preflight, wait-and-staple]
@@ -521,7 +566,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -541,6 +586,7 @@ jobs:
     steps:
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -565,7 +611,6 @@ jobs:
             echo "No outer DMG recovery metadata was uploaded; the failed job was not an outer queue timeout."
             exit 0
           fi
-
       - name: Poll outer DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
@@ -597,6 +642,7 @@ jobs:
     steps:
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -613,7 +659,6 @@ jobs:
             --name "cmux-${CHANNEL}-outer-notarization-recovery-${VARIANT}-${SHORT_SHA}" --dir recovery
           test -f recovery/cmux-nightly-notarization-recovery.json
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
-
       - name: Resolve exact outer DMG
         run: |
           set -euo pipefail
@@ -639,6 +684,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -669,6 +715,10 @@ jobs:
           set -euo pipefail
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
           mkdir -p "$npm_config_prefix"
+          # node-gyp builds create-dmg's fs-xattr and macos-alias against this Node's own headers instead of
+          # downloading them from nodejs.org (a 403 there failed nightly run 47513595671; install-create-dmg.sh).
+          node_dir="$(cd "$(dirname "$(command -v node)")/.." && pwd)"
+          if [ -f "$node_dir/include/node/node.h" ]; then export npm_config_nodedir="$node_dir"; fi
           npm install --global "create-dmg@${CREATE_DMG_VERSION}"
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
           mkdir -p "$wrapper_dir"
@@ -800,8 +850,8 @@ jobs:
       - name: Cleanup signing keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   # An outer DMG without stapled_app=true gets the DMG around its stapled
   # app in staple-outer; one still at Apple is polled here like poll-outer does.
@@ -813,7 +863,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -833,6 +883,7 @@ jobs:
     steps:
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -857,7 +908,6 @@ jobs:
             echo "No stapled-app DMG recovery metadata was uploaded."
             exit 0
           fi
-
       - name: Poll stapled-app DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
@@ -889,6 +939,7 @@ jobs:
     steps:
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -905,7 +956,6 @@ jobs:
             --name "cmux-${CHANNEL}-stapled-app-notarization-recovery-${VARIANT}-${SHORT_SHA}" --dir recovery
           test -f recovery/cmux-nightly-notarization-recovery.json
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
-
       - name: Resolve exact stapled-app DMG
         run: |
           set -euo pipefail
@@ -999,6 +1049,7 @@ jobs:
     steps:
       - name: Checkout trusted continuation tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -1011,7 +1062,6 @@ jobs:
         with:
           name: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: verified
-
       - name: Verify the exact stapled DMG artifact
         run: |
           set -euo pipefail
@@ -1052,7 +1102,7 @@ jobs:
       actions: read
       contents: write
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 45
     concurrency:
       group: release-publish-${{ needs.preflight.outputs.release_tag }}
@@ -1069,6 +1119,7 @@ jobs:
     steps:
       - name: Checkout trusted publication tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -1240,7 +1291,6 @@ jobs:
               fi
             fi
           fi
-
       - name: Publish accepted assets and feeds
         if: env.ALREADY_PUBLISHED != 'true'
         run: |
@@ -1420,6 +1470,7 @@ jobs:
     steps:
       - name: Checkout trusted delta tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -1433,7 +1484,6 @@ jobs:
           pattern: cmux-${{ needs.preflight.outputs.channel }}-notarization-verified-${{ matrix.variant }}-${{ needs.preflight.outputs.short_sha }}
           path: nightly-delta/input
           merge-multiple: true
-
       - name: Generate one from-version delta and revised appcast
         run: |
           set -euo pipefail
@@ -1497,7 +1547,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     environment: release
     env:
@@ -1520,7 +1570,6 @@ jobs:
           pattern: cmux-${{ needs.preflight.outputs.channel }}-notarization-deltas-*-${{ needs.preflight.outputs.short_sha }}
           path: nightly-deltas
           merge-multiple: true
-
       - name: Republish deltas only for the current channel head
         id: republish
         run: |

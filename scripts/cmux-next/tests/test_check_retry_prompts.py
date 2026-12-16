@@ -19,6 +19,14 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
+# GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), '..', '..', '..', 'tests', "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location("check_retry_prompts", ROOT / "scripts/cmux-next/check-retry-prompts.py")
@@ -66,6 +74,18 @@ class RetryPrompts(unittest.TestCase):
     def test_string_table_key_fails(self) -> None:
         self.write("webviews/src/pages/Add.tsx", 'export const Add = () => <button>{t("project.retry")}</button>;\n')
         self.assertEqual(self.run_check()[0], 1)
+
+    def test_a_key_and_its_default_value_are_one_prompt(self) -> None:
+        self.write("Packages/macOS/CmuxNext/Sources/A/Strings.swift", """\
+            enum Strings {
+                static let reload = String(localized: "project.retry",
+                                           defaultValue: "Couldn't load it. Try again.", bundle: .module)
+            }
+        """)
+        sites, _ = crp.sites_in("Packages/macOS/CmuxNext/Sources/A/Strings.swift",
+                                (self.root / "Packages/macOS/CmuxNext/Sources/A/Strings.swift").read_text(),
+                                {"project.retry"})
+        self.assertEqual([site.line for site in sites], [3])
 
     def test_swift_button_and_rust_error_fail(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { reload() }\n')
@@ -192,6 +212,14 @@ class RetryPrompts(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
         self.assertIn("ProductCopy.tsx", out)
+
+    def test_update_keeps_the_row_of_a_file_this_tree_does_not_hold(self) -> None:
+        self.write(crp.BASELINE, "ios/Absent.swift\t3\nwebviews/src/pages/Gone.tsx\t2\n")
+        self.write("webviews/src/pages/Gone.tsx", "export const Gone = () => null;\n")
+        self.run_check(update=True)
+        rows = crp.read_baseline(self.root / crp.BASELINE)
+        self.assertEqual(rows.get("ios/Absent.swift"), 3)
+        self.assertNotIn("webviews/src/pages/Gone.tsx", rows)
 
     def test_baseline_counts_only_go_down(self) -> None:
         self.write("cmux-next-ios/Kit/Sources/Chat/Screen.swift", 'Button("Try Again") { a() }\nButton("Retry") { b() }\n')

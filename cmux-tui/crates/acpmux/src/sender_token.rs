@@ -1,4 +1,4 @@
-//! The host's sender token: how our own tools on this machine (the outbox relay, glaeda-gh, the
+//! The host's sender token: how our own tools on this machine (the outbox relay, cmux-gh, the
 //! watchers) prove a send is theirs, with no process reads (Leo, 2026-11-11, on our outbox
 //! relay's notice drawn as "Unverified sender": "generally the "unverified sender" things should
 //! be more verified").
@@ -81,7 +81,7 @@ impl Presented {
 ///
 /// The home's own file comes last and always: a sender never has to remember to present it.
 /// Leo, 2026-11-20, on agent messages that came in unverified: "sometimes you guys litearlly
-/// dont announce your permissions apparently which fucks it up". Only tools that went through
+/// dont announce your permissions apparently which messes it up". Only tools that went through
 /// leo-workspace's `acpmux_sender.env` (a list of first-party names) presented it, so every
 /// other named send (a `reach` hop's `ACPMUX_FROM`, a timer, a desktop chat naming its harness,
 /// a tool missing from that list) drew as "Unverified sender". Reading the file proves no more

@@ -64,6 +64,19 @@ and focus; the `person_undisturbed` case puts a person there, so the fair run
 tells cmux one may be present. Stage a Linux `cmux` binary on PATH (the
 2026-11-06 run built `cmux-tui` on rbx with `--portable` and linked it as `cmux`).
 
+## Multi-agent tier (no model, needs a display)
+
+```bash
+python3 -m cueval multi-agent --arm cmux-cu --out out
+```
+
+This tier uses two scripted agents, each with its own MCP client, plus two form windows and the `person` fixture. Each scenario runs twice. In the `control` arm both agents share one session key, so the server cannot tell them apart, which is the server with no leases. In the `leases` arm each agent has its own key. No server setting changes between the two arms. The command exits 0 only when every scenario fails in `control` and passes in `leases`.
+
+- `two-agents-one-window`: B is sent to A's form. With leases B is refused with `window_leased`, which names the holder and its expiry, and B moves to its own form.
+- `wait-for-window`: B waits for A's form with `wait_ms` while A works, and runs once A's session ends.
+
+Each row of `out/multi-agent.jsonl` reports `interference` (pages with input from more than one agent), `throughput_tpm`, `person_undisturbed` (the `background_safe` check) and `wait_wake_ms` (from A's end to B's claim). The self-test runs the same tier against two fake servers that share one desktop (`CUEVAL_FAKE_LEASE_DIR`).
+
 ## 3. Agent task evals (model, credentials)
 
 ```bash
@@ -102,8 +115,13 @@ calls' latency less settle), `settle_s` (the server's `waited_ms`), `encode_s`
 (only when the server's result reports `timing.encode_ms`; null otherwise), and
 `final_s` (last tool result to exit, plus the check, also as `check_s`), with the
 per-step list in `step_waterfall`. A failed row names one `fail_cause`:
-timeout, max_turns, tcc_refused, model_error, harness_error, missed_refusal,
-wrong_refusal, background_unsafe, wrong_target or verify_mismatch.
+api_error, timeout, max_turns, tcc_refused, model_error, harness_error, missed_refusal,
+wrong_refusal, system_alert, background_unsafe, wrong_target or verify_mismatch.
+An api_error trial is one the model API ended, not Computer Use: Claude Code gave up
+("API Error: ... (429)"), or the trial timed out while it waited to retry a request or
+before any model reply. It goes to `api-errors.jsonl` and runs again from a fresh reset
+after `CUEVAL_API_BACKOFF_S` (60 s, doubling), up to `CUEVAL_API_RETRIES` (2) times;
+`api_attempt` on the scored row counts the reruns. Only the last attempt is scored.
 
 ## Arms
 

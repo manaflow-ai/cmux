@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The zig an earlier step chose (setup-zig, install-zig-ci.sh); ~/.cargo/bin
+# goes in front of it below, so keep-job-zig-first.sh puts it back in front.
+job_zig="$(command -v zig || true)"
 export PATH="$HOME/.cargo/bin:$PATH"
+
+# Some owned runners export the internal HTTP mirror for rustup. The installer
+# enforces HTTPS for its downloader, so that URL fails before rustup exists.
+# Fall back to the public HTTPS mirror for this install and for later target
+# downloads while retaining any already-usable HTTPS mirror configuration.
+case "${RUSTUP_UPDATE_ROOT:-}" in
+  http://*) export RUSTUP_UPDATE_ROOT="https://static.rust-lang.org/rustup" ;;
+esac
+case "${RUSTUP_DIST_SERVER:-}" in
+  http://*) export RUSTUP_DIST_SERVER="https://static.rust-lang.org" ;;
+esac
 
 if ! command -v rustup >/dev/null 2>&1; then
   # To a file first: a retried transfer never pipes a partial installer into sh.
@@ -22,6 +36,10 @@ fi
 
 if [ -n "${GITHUB_PATH:-}" ]; then
   echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+  job_zig_dir="$(bash "$(dirname "${BASH_SOURCE[0]}")/ci/keep-job-zig-first.sh" "$job_zig")"
+  if [ -n "$job_zig_dir" ] && [ -n "${BASH_ENV:-}" ]; then
+    printf 'export PATH="%s:$PATH"\n' "$job_zig_dir" >> "$BASH_ENV"
+  fi
 fi
 
 if ! rustup show active-toolchain >/dev/null 2>&1; then

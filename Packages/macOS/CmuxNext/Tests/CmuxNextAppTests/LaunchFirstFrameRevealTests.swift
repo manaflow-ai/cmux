@@ -79,6 +79,27 @@ import Testing
         #expect(launch.pane.launchImageView == nil, "a frame over a page that had drawn stayed past its limit")
     }
 
+    /// Leo, after a relaunch (paraphrased): the loading after restarting is really bad. The chat's page showed before
+    /// the window drew it in place and drew its empty document, white over the whole pane, above the chat's last frame
+    /// below it (5 frames of a relaunch, 2026-11-30, cmux#68720's frames). The frame comes up over the page as it shows
+    /// (`AgentPaneView.whenPageShowsOverPicture`) and stays until it goes; it takes no clicks there.
+    @Test func theLastFrameComesUpOverThePageAsItShowsAndTakesNoClicks() throws {
+        let launch = LaunchWindow()
+        defer { launch.tearDown() }
+        launch.pane.showLaunchImage(Self.lastFrame())
+        let image = try #require(launch.pane.launchImageView)
+        let host = launch.pane.contentHost
+        let page = NSView(frame: host.bounds)
+        host.addSubview(page)
+        #expect(host.subviews.last === page)
+        launch.pane.raiseLaunchImage(ifShowing: image)
+        #expect(host.subviews.last === image, "the chat's last frame stayed under a page that showed before it drew")
+        let middle = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: host.superview)
+        #expect(host.hitTest(middle) === page, "the chat's last frame over the page took its clicks")
+        launch.pane.clearLaunchImage(ifShowing: image)
+        #expect(image.superview == nil)
+    }
+
     @Test func aPreviousPageCannotClearTheNextPagesFrame() throws {
         let launch = LaunchWindow()
         defer { launch.tearDown() }
@@ -211,5 +232,56 @@ import Testing
         #expect(launch.drawsAtOnce(launch.pane.contentHost), "the first frame drew the pane clear")
         launch.reveal.markReady(.tabs)
         #expect(launch.drawsAtOnce(launch.pane.stripView), "tabs that came after the first frame faded in from clear")
+    }
+
+    /// Leo, 2026-12-15: "the cached view of things is there... then it disappears!!!"
+    /// A deferred or restoring agent pane installs its launch image before its live view exists.
+    /// `holdDeferredLaunchImage` must keep that cached image visible past `paneLaunchImageLimit`,
+    /// hand off cleanly via `attachLaunchImageClearGuard` once the view attaches, and still clear
+    /// at its bounded fallback if no view ever attaches.
+    @Test func aDeferredLaunchImageStaysPastPostPaintLimitUntilViewAttachesOrFallbackExpires() async throws {
+        let launch = LaunchWindow()
+        defer { launch.tearDown() }
+        launch.pane.showLaunchImage(Self.lastFrame(), limit: .milliseconds(40))
+        let image = try #require(launch.pane.launchImageView)
+        launch.pane.holdDeferredLaunchImage(ifShowing: image, limit: .milliseconds(250))
+        // Past the 40 ms post-paint limit while still deferred: the cached image must stay.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(launch.pane.launchImageView === image,
+                "a deferred pane dropped its cached launch image before its live view attached")
+        // Once the live view attaches with a guard returning false, the deferred fallback is replaced.
+        launch.pane.attachLaunchImageClearGuard(ifShowing: image, limit: .milliseconds(40)) { false }
+        try await Task.sleep(for: .milliseconds(220))
+        #expect(launch.pane.launchImageView === image,
+                "an attached unpainted view lost its cached launch image")
+        // Bounded fallback: a deferred image whose view never attaches still clears at its own limit.
+        launch.pane.holdDeferredLaunchImage(ifShowing: image, limit: .milliseconds(60))
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(launch.pane.launchImageView == nil,
+                "a deferred launch image with no view ever attaching outlived its bounded fallback")
+    }
+
+    /// A sub-rect launch image captured under a native row (`at: place, paneSize: pane.bounds.size`)
+    /// must survive the pane growing to `paneSize` when the chat joins the tab row.
+    @Test func aSubRectLaunchImageWithPaneSizeSurvivesJoiningTheTabRow() throws {
+        let launch = LaunchWindow()
+        defer { launch.tearDown() }
+        let chat = RowChat()
+        launch.pane.show(chat)
+        launch.pane.layoutSubtreeIfNeeded()
+        let fullPaneSize = launch.pane.bounds.size
+        let subRectImage = NSImage(size: NSSize(width: fullPaneSize.width, height: fullPaneSize.height - 60), flipped: false) { rect in
+            NSColor.textBackgroundColor.setFill()
+            rect.fill()
+            return true
+        }
+        let place = CGRect(x: 0, y: 60, width: subRectImage.size.width, height: subRectImage.size.height)
+        launch.pane.showLaunchImage(subRectImage, at: place, paneSize: fullPaneSize)
+        #expect(launch.pane.launchImageView != nil)
+        chat.reported = 80
+        launch.pane.needsLayout = true
+        launch.pane.layoutSubtreeIfNeeded()
+        #expect(launch.pane.launchImageView != nil,
+                "a sub-rect launch image with paneSize vanished when the chat joined the tab row")
     }
 }

@@ -49,6 +49,7 @@ pub(crate) mod manual;
 mod prefill;
 #[cfg(any(unix, windows))]
 mod retry;
+pub(crate) mod shown;
 mod supervisor;
 #[cfg(any(unix, windows))]
 mod worker;
@@ -138,6 +139,8 @@ pub(crate) struct TerminalRespawns {
     /// yet (Reopen Closed of an archived terminal, ARCHIVE-1). The launch
     /// takes it; the creator removes it when the creation fails.
     seeds: Mutex<HashMap<String, Vec<u8>>>,
+    /// What the tabs of the terminals being started again list (`shown.rs`).
+    shown: shown::RespawnShown,
     /// Respawn launches still to fail on purpose ([`LAUNCH_FAILURES_ENV`]).
     injected_launch_failures: AtomicU64,
     /// Respawn launches still to fail on purpose with a launch error
@@ -208,6 +211,7 @@ impl TerminalRespawns {
             wake: (Mutex::new(()), Condvar::new()),
             argv: Mutex::default(),
             seeds: Mutex::default(),
+            shown: shown::RespawnShown::default(),
             injected_launch_failures: AtomicU64::new(
                 std::env::var(LAUNCH_FAILURES_ENV)
                     .ok()
@@ -497,6 +501,8 @@ impl Mux {
         // The tabs stay; only the dead runtime leaves them, so they read as
         // respawning, not dead, until the new runtime takes its place.
         let old_runtime = state.remove_catalog_terminal(&public_id);
+        let title = old_runtime.as_ref().map(|runtime| runtime.title()).filter(|t| !t.is_empty());
+        self.note_pending_shown_in(registry, public_id.as_str(), terminal_id, title);
         for placement in &placements {
             state.surfaces.remove(placement);
         }
@@ -565,6 +571,7 @@ impl Mux {
                 prefill.map_or(AfterTurn::Nothing, |prefill| AfterTurn::Prefill(surface, prefill))
             }
             Ok(None) => {
+                self.forget_pending_shown(public_id.as_str());
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing
@@ -608,6 +615,7 @@ impl Mux {
                     return AfterTurn::Again(Box::new(again));
                 }
                 clear_mark();
+                self.forget_pending_shown(public_id.as_str());
                 self.record_terminal_end(&terminal_id);
                 self.emit(MuxEvent::TreeChanged);
                 AfterTurn::Nothing
@@ -656,6 +664,9 @@ impl Mux {
         if self.shutting_down.load(Ordering::Acquire) {
             return Ok(None);
         }
+        // Owners that exited before this moment (past the exit grace) are
+        // not resumed; a new shell's prompt may note the lost ones after it.
+        let started_ms = program_resume::now_ms();
         let old_runtime = plan.old_runtime.take();
         // A user restart may replace a runtime whose host still runs (a
         // process end kept by `on_exit` keep keeps its host until the last
@@ -679,12 +690,21 @@ impl Mux {
         // A never-started lazy tab (`lazy.rs`) has no previous screen: its
         // first shell starts as a new tab's does, with no marker line.
         let never_started = self.lazy_never_started(&plan.terminal_id);
+        let initial_launch =
+            if never_started { self.lazy_initial_launch(&plan.terminal_id) } else { None };
         let seed_source = if never_started { None } else { self.previous_screen(&plan) };
-        let mut launch = self.respawn_launch(&plan, record.as_ref(), seed_source, geometry);
+        let program = self.program_resume_candidate(&plan.terminal_id, started_ms);
+        let mut launch =
+            self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
-            // From its first start on it is an ordinary terminal.
-            self.forget_lazy_created(&plan.terminal_id);
+            if let Some(initial) = initial_launch {
+                // Always restore both initial env and command (including empty/None) so
+                // `shell_launch` integrates the default shell once against `initial.env`
+                // without double-integrating or leaking shell-integration env into custom commands.
+                launch.options.extra_env = initial.env;
+                launch.options.command = initial.command;
+            }
         }
         let workspace_key = {
             let mut registry =
@@ -785,6 +805,10 @@ impl Mux {
             }
             return Err(error);
         }
+        if never_started {
+            // From its first activated start on it is an ordinary terminal.
+            self.forget_lazy_created(&plan.terminal_id);
+        }
         if let Some(workspace_key) = workspace_key.as_deref() {
             // Deprecated recovery mirror only; SQLite is placement authority.
             let _ = surface.persist_host_workspace(workspace_key);
@@ -803,8 +827,19 @@ impl Mux {
             &plan.terminal_id,
             record.as_ref(),
             crate::user_settings::resume_agents(),
+            program.as_ref().filter(|_| crate::user_settings::resume_agents()),
             freed_last,
         );
+        if let Some(program) = program.as_ref() {
+            let kind = prefill.as_ref().map(|prefill| prefill.kind);
+            eprintln!(
+                "cmux-tui: terminal {} has a program resume record; respawn prefills {kind:?}",
+                plan.terminal_id
+            );
+            if kind == Some(Prefilled::Program) {
+                self.mark_program_resuming(&plan.terminal_id, program.owner_pid);
+            }
+        }
         Ok(Some((surface, prefill)))
     }
 
