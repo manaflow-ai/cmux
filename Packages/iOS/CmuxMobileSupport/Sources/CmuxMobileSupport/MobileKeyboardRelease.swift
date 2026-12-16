@@ -10,7 +10,8 @@ public import UIKit
 /// of the way and the rest landed in one frame: 61 pt in Chief, 192 pt in the agent chat (the last-frame
 /// snap in Aziz's 2026-12-15 recording). Under ``minimumRide`` the layout eases out over that floor
 /// instead, from where the composer is drawn, so it lands smoothly a few frames after the keyboard.
-public enum MobileKeyboardRelease {
+public struct MobileKeyboardRelease {
+    public init() {}
     /// The shortest ride (s) a composer takes after the keyboard.
     public static let minimumRide: TimeInterval = 0.22
 
