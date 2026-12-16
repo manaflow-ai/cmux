@@ -936,10 +936,16 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// against a daemon without `attach-replay-history-rows-v1`.
     /// Returns whether the fetch was sent (its reset and replay follow).
     @discardableResult
-    public func loadOlderHistory() -> Bool {
+    public func loadOlderHistory() -> Bool { loadOlderHistory(holding: 0) }
+
+    /// `held`: the history rows the screen holds now. The allowance is counted from the
+    /// terminal's end, which moved on by every row written since this attach: the fetch asks
+    /// for the rows held and ``historyChunkRows`` more, so it always reaches above them.
+    @discardableResult
+    public func loadOlderHistory(holding held: Int) -> Bool {
         guard attached, !attaching, replacing == nil, tailReplay, historyRowsOmitted > 0,
               let allowance = historyAllowance, inputInFlight == 0, let client else { return false }
-        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : allowance + Self.historyChunkRows
+        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : max(allowance, held) + Self.historyChunkRows
         log.notice("surface \(self.surface, privacy: .public): older history asked (\(self.historyRowsOmitted, privacy: .public) rows on the Mac, next allowance \(self.historyAllowance.map(String.init) ?? "all", privacy: .public))")
         replacing = client
         Task { await attach() }

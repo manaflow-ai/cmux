@@ -1375,6 +1375,11 @@ jobs:
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: ./scripts/strip-release-bundle.sh "build-universal/Build/Products/Release/cmux.app"
 
+      # create-dmg preserves the app's modes. Finish the unsigned product before importing any identity.
+      - name: Prepare public app permissions
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        run: python3 -I scripts/prepare-release-app-modes.py
+
       # The signing keychain exists only while this job signs. The CLI and
       # helper checks above ran before it existed; it is deleted before the
       # static artifact checks below, and created again for notarization.
@@ -1507,6 +1512,9 @@ jobs:
           phase="check the app is readable by every user"
           unreadable="$(find "$APP_PATH" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print)"
           if [ -n "$unreadable" ]; then
+            # Keep the first offending mode and path in the check annotation even if the build log is too large.
+            first="${unreadable%%$'\n'*}"
+            printf '::error::Unreadable signed entry %s %s\n' "$(ls -ld "$first" | cut -d' ' -f1)" "${first//%/%25}" >&2
             printf 'App has entries other users cannot read:\n%s\n' "$unreadable" >&2
             exit 1
           fi
@@ -1540,10 +1548,6 @@ jobs:
           phase="assess app with Gatekeeper"
           spctl -a -vv --type execute "$APP_PATH"
           rm -f "$ZIP_SUBMIT"
-          # create-dmg keeps the app's modes. Every user on the Mac must be able to read it (verify-dmg-artifact.sh
-          # refuses owner-only entries; release run 49676786085 failed on a 0600 embedded.provisionprofile), as
-          # notarize-nightly-dmg.sh makes nightly's. Modes are not part of the signature, so this keeps the seal.
-          chmod -R u+rwX,go+rX,go-w "$APP_PATH"
           # create-dmg generates a styled drag-to-install DMG
           phase="create DMG"
           create-dmg \
@@ -1626,12 +1630,10 @@ jobs:
           compression-level: 0
           retention-days: 3  # retention-class: report
 
-      - name: Gate distribution with syspolicy_check
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
-        run: |
-          set -euo pipefail
-          syspolicy_check distribution "build-universal/Build/Products/Release/cmux.app"
-
+      # Start dSYM upload in the background right after notarization so it overlaps
+      # with syspolicy_check, Sparkle delta/appcast generation, libintl verification,
+      # and signed variant artifact upload. scripts/upload-sentry-dsyms.sh retries
+      # transient failures and never fails a release build.
       - name: Upload dSYMs to Sentry
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
@@ -1639,12 +1641,14 @@ jobs:
           SENTRY_ORG: manaflow
           SENTRY_PROJECT: cmuxterm-macos
         run: |
-          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
-            echo "SENTRY_AUTH_TOKEN not set, skipping dSYM upload"
-            exit 0
-          fi
-          SENTRY_CLI="$(./scripts/ensure-sentry-cli.sh)"
-          "$SENTRY_CLI" debug-files upload --include-sources build-universal/Build/Products/Release/
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms -- \
+            ./scripts/upload-sentry-dsyms.sh build-universal/Build/Products/Release/
+
+      - name: Gate distribution with syspolicy_check
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: |
+          set -euo pipefail
+          syspolicy_check distribution "build-universal/Build/Products/Release/cmux.app"
 
       - name: Generate Sparkle appcast
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1783,9 +1787,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
 
+      - name: Finish uploading dSYMs to Sentry
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        continue-on-error: true
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms
+
       - name: Cleanup keychain
         if: always()
         run: |
+          python3 scripts/ci/background_build.py stop --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms || true
           ./scripts/ci/signing-keychain.sh delete \
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
