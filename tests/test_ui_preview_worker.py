@@ -374,6 +374,78 @@ class LookTests(unittest.TestCase):
             self.assertIn("shoots web scenes only", receipt["error"])
 
 
+
+class PrSectionTests(unittest.TestCase):
+    """post_section: every look reaches its PR's body (the broker's pr_edit ui_preview_section), pictures or why not.
+    Leo, 2026-12-16: "they aren't being automatically done"; 0 of 356 looks in 36 h reached a PR before this."""
+
+    def worker(self, tmp):
+        worker = FakeWorker(Path(tmp))
+        worker.section_on = worker.media_on = True
+        worker.calls = []
+
+        def lane_gh(argv, stdin):
+            worker.calls.append((argv[1], json.loads(stdin)))
+            if argv[1] == "get":
+                return "4242\n"
+            if argv[1] == "media":
+                return f"https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/{json.loads(stdin)['name']}\n"
+            return "{}"
+        worker.lane_gh = lane_gh
+        return worker
+
+    def test_a_look_writes_its_pictures_into_the_prs_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            receipt = worker.look(request(ui_files=["webviews/src/a.tsx"]))
+            self.assertIsNotNone(receipt.get("section_posted_at"), receipt.get("section_error"))
+            [(tool, args)] = [c for c in worker.calls if c[0] == "pr_edit"]
+            self.assertEqual((args["number"], args["head_sha"]), (4242, HEAD))
+            text = args["ui_preview_section"]
+            self.assertTrue(text.startswith("## UI preview"))
+            self.assertRegex(text, r"\*\*web entry\.a[^*\n]*: before\*\*\n\n!\[")
+            self.assertIn("](https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/4242/", text)
+            self.assertNotIn("|", text)  # pictures full width, never a table
+            self.assertNotIn("100.1.2.3", text)
+            self.assertNotIn("preview-test", text)
+            self.assertIn("cmux app try .", text)
+
+    def test_a_refused_look_writes_why_with_no_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            receipt = worker.refuse(request(), "no ui-preview-swift-standby holder could be leased (cmux37, cmux38) "
+                                               "from /Users/cmux/x.log at 100.64.0.1:22")
+            worker.post_refusal_section(request(), receipt)
+            [(tool, args)] = [c for c in worker.calls if c[0] == "pr_edit"]
+            text = args["ui_preview_section"]
+            self.assertIn("Not pictured: no ui-preview-swift-standby holder could be leased", text)
+            for leak in ("cmux37", "/Users/", "100.64.0.1"):
+                self.assertNotIn(leak, text)
+            self.assertIn("ui-preview-worker.py", text)
+
+    def test_a_needs_build_push_says_a_dev_build_shows_it(self):
+        text = w.section_text(request(), [], {"error": "needs an app build (Swift outside the UI shell's modules)"})
+        self.assertIn("DEV build of this head", text)
+
+    def test_no_pr_or_a_refusal_is_kept_in_the_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            worker.open_pr = lambda branch: None
+            receipt = worker.refuse(request(), "no scene shows these files")
+            worker.post_section(request(), receipt)
+            self.assertIn("no open PR", receipt["section_error"])
+            worker.open_pr = lambda branch: 7
+
+            def refused(argv, stdin):
+                raise w.LookError("lane-gh pr_edit exited 1: refused: PR 7's head is ffff")
+            worker.lane_gh = refused
+            worker.post_section(request(), receipt)
+            self.assertIn("head is ffff", receipt["section_error"])
+
+    def test_a_test_worker_posts_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(FakeWorker(Path(tmp)).section_on)  # no --send: outbox only
+
 class SettledShotCacheTests(unittest.TestCase):
     """A web before shot the old way (a fixed 300 ms after ready, so mid-fade) is never paired with an after shot the
     settled way (ui-preview-settle.mjs): the chat-motion-pass scene showed the same false 7.22% diff on every
