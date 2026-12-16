@@ -17,7 +17,8 @@ make-gif-peak-footprint-bytes 4294967296
 make-gif-max-rss-bytes 2147483648
 make-gif-seconds 41
 make-gif-gif-bytes 10485760
-make-gif-mem: frames=3000 delay=0.02 loop=0 size=720x450 last_frame_decodes=true
+make-gif-mem: frames=3000 delay=0.02 loop=0 size=720x450 last_frame_decodes=true gif_seconds=60.00 clip_seconds=60.00 last_frame_mean_abs_diff=2.55
+make-gif-mem[partial]: frames=40 delay=2 loop=0 size=720x450 last_frame_decodes=true gif_seconds=4.00 clip_seconds=4.00 last_frame_mean_abs_diff=9.99
 """
 
 
@@ -39,6 +40,8 @@ class MakeGifMemTest(unittest.TestCase):
         self.assertAlmostEqual(rows["gif_size"]["value"], 10.0)
         self.assertEqual(rows["frames"]["value"], 3000)
         self.assertEqual(rows["frames"]["better"], "none")
+        self.assertAlmostEqual(rows["last_frame_diff"]["value"], 1.0)  # the main clip's line, not a [CASE] line
+        self.assertEqual(rows["last_frame_diff"]["unit"], "%")
 
     def test_no_read_back_is_an_error(self):
         ctx = self.ctx()

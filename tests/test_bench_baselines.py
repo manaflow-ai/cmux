@@ -129,6 +129,32 @@ class Fetch(unittest.TestCase):
         self.assertEqual(list(docs), ["Area 1"])
         self.assertEqual(missing, {"Nope": "no baseline recorded"})
 
+    def test_stale_baseline_is_no_baseline(self):
+        # cmux#83625 / cmux#79628: the pull request's class was last recorded 2026-11-29 (0.124 s) and kept gating
+        # 17 days later, after the recorder moved to another runner label.
+        path = self.root / bl.object_path("Area 1", MCLASS)
+        doc = json.loads(path.read_text())
+        doc["recorded_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - (bl.MAX_AGE_H + 1) * 3600))
+        path.write_text(json.dumps(doc))
+        docs, missing, _ = bl.fetch(["Area 1", "Area 2"], MCLASS, self.store.url)
+        self.assertEqual(list(docs), ["Area 2"])
+        self.assertIn("older than 72 h", missing["Area 1"])
+        doc.pop("recorded_at")
+        path.write_text(json.dumps(doc))
+        _, missing, _ = bl.fetch(["Area 1"], MCLASS, self.store.url)
+        self.assertIn("recorded_at", missing["Area 1"])
+
+    def test_nightly_records_on_the_pull_request_jobs_label(self):
+        # The Linux recorder measures on the exact runs-on the pull request bench job runs on, so each record fills
+        # the class a pull request reads; only the upload job holds the bucket key on an owned runner.
+        import re
+        wf = ROOT / ".github/workflows"
+        pr = re.search(r"^    runs-on: (.+)$", (wf / "bench-relevance-pr.yml").read_text(), re.M).group(1)
+        nightly = (wf / "bench-baselines-nightly.yml").read_text()
+        measure = nightly.split("\n  measure:\n", 1)[1].split("\n  record:\n", 1)[0]
+        self.assertEqual(re.search(r"^    runs-on: (.+)$", measure, re.M).group(1), pr)
+        self.assertNotIn("secrets.", measure)
+
     def test_unreachable_store_fails_open(self):
         docs, missing, took = bl.fetch(["Area 1"], MCLASS, "http://127.0.0.1:9", timeout=1.0)
         self.assertEqual(docs, {})
