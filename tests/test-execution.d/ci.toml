@@ -475,11 +475,6 @@ lane = "manual"
 reason = "Red at feat-cmux-next b8a52340 (fork-reachable owned labels (pr-router.yml cmux-next-ui-shells -> mac-gateway)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_reachable_owned_labels.py"
 
 [[test]]
-path = "tests/test_ci_fast_yaml.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_yaml.py"
-
-[[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "manual"
 reason = "Red at feat-cmux-next b8a52340 (fork runner routing assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
