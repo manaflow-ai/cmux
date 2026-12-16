@@ -361,7 +361,15 @@ XCODE_VERSION = r"[0-9]+(?:\.[0-9]+)*"
 # the ordinary mini family while retaining the role labels' semantics.
 # `glaeda-session-...` (glaeda#1530) is carried by each mini's console gui runner and by its extra
 # session runners: jobs that need a logged-in session but not the console gui token (session_label()).
-OWNED_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:root-|side-|gui-|session-|fast-)?(?:xl|std|light)-xcode-{XCODE_VERSION}")
+LEGACY_OWNED_LABEL = re.compile(rf"glaeda-(?:aws-)?(?:root-|side-|gui-|session-|fast-)?(?:xl|std|light)-xcode-{XCODE_VERSION}")
+# The plain pool names (RFD 0185): no Xcode version, no glaeda prefix. `mac-std` and `mac-light` are the
+# pool and, because side runners carry them too, the side lanes' label; `mac-root-<class>` is a mini's
+# root runners; `mac-gui-<class>` and `mac-session-<class>` parse for completeness (the gui lanes ask
+# `mac-gui`, MAC_GUI).
+PLAIN_OWNED_LABEL = re.compile(r"mac-(?:root-|gui-|session-)?(?:xl|std|light)")
+OWNED_LABEL = re.compile(f"(?:{LEGACY_OWNED_LABEL.pattern})|(?:{PLAIN_OWNED_LABEL.pattern})")
+# The legacy pool names the plain ones replace, read as aliases only (plain_pool_label()).
+LEGACY_TO_PLAIN = re.compile(rf"glaeda-(?:root-|side-|gui-|session-)?(?P<class>xl|std|light)-xcode-(?P<version>{XCODE_VERSION})")
 ROOT_PREFIX = "glaeda-root-"
 SIDE_PREFIX = "glaeda-side-"
 GUI_PREFIX = "glaeda-gui-"
@@ -374,7 +382,7 @@ ROLE_NAMES = ("root", "side", "gui", "session")
 # simulator role and an iOS 26.x runtime (ios_runner_pool.py). They are not
 # pools: slots() leaves them out, and capability_slots() reads their count
 # (machines, one simulator job each) from CI_OWNED_POOL_SLOTS.
-CAPABILITY_LABELS = ("glaeda-ios-sim",)
+CAPABILITY_LABELS = ("mac-ios-sim", "glaeda-ios-sim")
 # glaeda's sim-first runner (teamleaderleo/glaeda#1983): one per simulator
 # mini, labelled `glaeda-sim-xcode-<version>` (its Xcode, as the pool label
 # names it) without the pool label or `glaeda-ios-sim`. glaeda keeps it online
@@ -639,6 +647,46 @@ def nightly_dedicated(label: str) -> bool:
     return (label or "") in NIGHTLY_DEDICATED_LABELS
 
 
+def plain_pool_label(label: str) -> tuple[str, str]:
+    """(plain name, Xcode version) of a legacy owned pool label, or (label, "") for any other.
+
+    `glaeda-root-std-xcode-27.2` -> (`mac-root-std`, `27.2`); side labels become the pool (`mac-std`):
+    side runners carry the pool's plain label. gui and session names keep their role.
+    """
+    match = LEGACY_TO_PLAIN.fullmatch(label or "")
+    if not match:
+        return ("mac-ios-sim", "") if label == "glaeda-ios-sim" else (label, "")
+    head = (label or "").split("-")[1]
+    role = head if head in ("root", "gui", "session") else ""
+    return "mac-" + (f"{role}-" if role else "") + match["class"], match["version"]
+
+
+OWNED_NAME_PREFIXES = ("glaeda-", "mac-", "cmux-")
+
+
+def owned_name(label: str) -> bool:
+    """Any owned-fleet label, glaeda-* or plain (mac-*, cmux-*): the one classifier for "owned, not hosted"."""
+    return (label or "").startswith(OWNED_NAME_PREFIXES)
+
+
+def is_aws_label(label: str) -> bool:
+    """An AWS pool label (`glaeda-aws-*`, a namespace that is not renamed)."""
+    return (label or "").startswith("glaeda-aws-")
+
+
+def is_side_label(label: str) -> bool:
+    """A label of the side runners: `glaeda-side-*`, or a plain pool label (`mac-std`, `mac-light`), which side runners carry."""
+    if not persistent(label):
+        return False
+    role = _role_name(label)
+    return role == "side" or (not role and bool(PLAIN_OWNED_LABEL.fullmatch(label)))
+
+
+def has_role(label: str, roles: Sequence[str]) -> bool:
+    """Whether an owned label names one of `roles` (root, side, gui, session), in either vocabulary."""
+    return bool(label) and (_role_name(label) in roles or (label == MAC_GUI and bool({"gui", "session"} & set(roles))))
+
+
 def persistent(label: str) -> bool:
     """An owned pool: its machines outlive the job, so a queued job there can wait for good."""
     return bool(OWNED_LABEL.fullmatch(label or ""))
@@ -683,6 +731,9 @@ def side_label(label: str) -> str:
     """The side runners' label for an owned pool label, or "" for any other label."""
     if not persistent(label) or _role_name(label):
         return ""
+    if PLAIN_OWNED_LABEL.fullmatch(label):
+        # A plain pool's side runners carry the pool's own label (`mac-std`, `mac-light`).
+        return label
     return _role_label(label, "side")
 
 
@@ -690,6 +741,8 @@ def gui_label(label: str) -> str:
     """The gui runners' label for an owned pool label, or "" for any other label."""
     if not persistent(label) or _role_name(label):
         return ""
+    if PLAIN_OWNED_LABEL.fullmatch(label):
+        return MAC_GUI
     return _role_label(label, "gui")
 
 
@@ -706,6 +759,8 @@ def session_label(label: str) -> str:
     """
     if not persistent(label) or _role_name(label):
         return ""
+    if PLAIN_OWNED_LABEL.fullmatch(label):
+        return MAC_GUI
     return _role_label(label, "session")
 
 
@@ -738,7 +793,7 @@ def gui_runner(choice: "Choice", owned_slots: Mapping[str, int]) -> str:
     if not choice.root_runner or not persistent(choice.runner):
         return ""
     label = gui_label(choice.runner)
-    if label and not choice.runner.startswith("glaeda-aws-") and owned_slots.get(MAC_GUI, 0) > 0:
+    if label and not is_aws_label(choice.runner) and owned_slots.get(MAC_GUI, 0) > 0:
         # RFD 0185: unified office GUI label across all GUI-capable Macs, replacing narrow glaeda-gui-*-xcode-* subsets.
         return MAC_GUI
     return label if owned_slots.get(label, 0) > 0 else ""
@@ -781,7 +836,7 @@ def light_side_lanes(plan: "RunJobs", runners: Sequence[Mapping[str, Any]], owne
     # when the main order omits the light pool. Once a namespaced fleet is
     # named, keep this opportunistic claim in that namespace instead of
     # mixing an AWS run with office side capacity.
-    if any(label.startswith("glaeda-aws-") for label in requested):
+    if any(is_aws_label(label) for label in requested):
         light = next((label for label in requested
                       if label in pools and owned_class(label) == LIGHT_CLASS), "")
     else:
@@ -796,6 +851,9 @@ def light_side_lanes(plan: "RunJobs", runners: Sequence[Mapping[str, Any]], owne
 
 def pool_label(label: str) -> str:
     """The owned pool a root, side or gui label's runners belong to; any other label unchanged."""
+    if label == MAC_GUI:
+        # The gui and session runners are the std minis' logged-in runners.
+        return "mac-std"
     if not persistent(label):
         return label
     parts = label.split("-")
@@ -818,12 +876,12 @@ def owned_pools(pr_xcode_app: str | None, order: str | None = None) -> tuple[str
     if not match:
         return ()
     version = match.group(1)
-    base = [f"glaeda-{name}-xcode-{version}" for name in RUN_CLASSES]
+    base = [f"mac-{name}" for name in RUN_CLASSES]
     requested: list[str] = []
     for raw in (order or "").split(","):
         label = raw.strip()
         if (persistent(label) and not _role_name(label)
-                and label.endswith(f"-xcode-{version}") and label not in base):
+                and (label.endswith(f"-xcode-{version}") or PLAIN_OWNED_LABEL.fullmatch(label)) and label not in base):
             requested.append(label)
     return tuple(dict.fromkeys([*base, *requested]))
 
@@ -1138,13 +1196,15 @@ def routing_slots(raw: str | None, pr_xcode_app: str | None,
     """
     if runners is None:
         return slots(raw, pr_xcode_app)
-    labels = [label for pool_name in owned_pools(pr_xcode_app, order)
-              for label in (pool_name, root_label(pool_name), side_label(pool_name), gui_label(pool_name))]
-    online = live_online(runners, [*labels, MAC_GUI])
+    # One entry per label: a plain pool's side and gui labels repeat across pools and would count twice.
+    labels = list(dict.fromkeys(label for pool_name in owned_pools(pr_xcode_app, order)
+                                for label in (pool_name, root_label(pool_name), side_label(pool_name),
+                                              gui_label(pool_name))))
+    online = live_online(runners, list(dict.fromkeys([*labels, MAC_GUI])))
     # Keep zero-valued side labels so side_runner() can distinguish a live
     # listing with no side capacity from the snapshot fallback.
     return {label: count for label, count in online.items()
-            if count > 0 or label.startswith(SIDE_PREFIX) or _role_name(label) == "side"}
+            if count > 0 or _role_name(label) == "side"}
 
 
 def capability_slots(raw: str | None) -> dict[str, int]:
@@ -1195,12 +1255,16 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
     counted, by_class, problems = {}, {}, []
     # A full label is more specific than its class, even when its own count is
     # invalid: that entry is reported, never replaced by the class count.
-    explicit = {str(label) for label in data if persistent(str(label))}
+    explicit = {plain_pool_label(str(label))[0] for label in data if persistent(plain_pool_label(str(label))[0])}
+    legacy_versions: set[str] = set()
     for label, count in data.items():
-        label = str(label)
+        label = raw_label = str(label)
+        label, legacy_version = plain_pool_label(label)
+        if legacy_version:
+            legacy_versions.add(legacy_version)
         if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
             problems.append(f"{SLOTS_VARIABLE} entry {label!r} has {count!r} machines, not a positive whole number")
-        elif label.startswith("side-") or _role_name(label) == "side":
+        elif raw_label.startswith("side-") or _role_name(raw_label) == "side":
             # Side runners are a pool's machines less its root runners (side_runner()), so a count is a mistake.
             problems.append(f"{SLOTS_VARIABLE} entry {label!r} names side runners, which are counted "
                             "as the pool's machines less its root runners")
@@ -1208,17 +1272,15 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             continue
         elif persistent(label):
             counted[label] = count
-        elif OWNED_LABEL.fullmatch(f"glaeda-{label}-xcode-0"):
-            if match:
-                full = f"glaeda-{label}-xcode-{match.group(1)}"
-                if full not in explicit:
-                    by_class[full] = count
-            else:
-                problems.append(f"{SLOTS_VARIABLE} entry {label!r} names a class, but {PR_XCODE_VARIABLE} "
-                                "names no Xcode version to pair it with")
+        elif PLAIN_OWNED_LABEL.fullmatch(f"mac-{label}"):
+            full = f"mac-{label}"
+            if full not in explicit:
+                by_class[full] = count
+        elif label == MAC_GUI:
+            counted[label] = count
         else:
             problems.append(f"{SLOTS_VARIABLE} entry {label!r} is not an owned pool label "
-                            "(glaeda-[root-|gui-|session-]<class>-xcode-<version>) or class (std, light, xl, root-std, gui-std, ...)")
+                            "(mac-[root-|gui-|session-]<class>) or class (std, light, xl, root-std, gui-std, ...)")
     # A full label is more specific than its class, so it wins.
     counted = {**by_class, **counted}
     for label, count in list(counted.items()):
@@ -1230,14 +1292,18 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # Plain names give gui and session runners one label (mac-gui): their counts add up there.
+    for label in [name for name in counted if PLAIN_OWNED_LABEL.fullmatch(name) and _role_name(name) in ("gui", "session")]:
+        counted[MAC_GUI] = counted.get(MAC_GUI, 0) + counted.pop(label)
     # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
     # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
     # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
     # still named 26.6; nightly media runs from 22:26Z toured nothing).
-    if match and counted:
+    if match and counted and legacy_versions:
+        # Legacy keys name an Xcode; the plain names do not, so the pin check only judges the legacy ones.
         suffix = f"-xcode-{match.group(1)}"
-        if not any(label.endswith(suffix) for label in counted):
-            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+        if match.group(1) not in legacy_versions:
+            versions = sorted(legacy_versions)
             problems.append(f"xcode-pin-missing: {SLOTS_VARIABLE} names owned pools only for Xcode "
                             f"{', '.join(versions)}, but {PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, "
                             "so no receipt-backed pool routes; renew the class receipts before moving the pin")
@@ -1245,13 +1311,6 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
         # has only plain slots leaves it none: runs 46407060369 and 46409970234 (2026-11-30) had one
         # glaeda-std-xcode-27.2 slot for the 27.2 pin, every gui label on xcode-26.6, and no tour.
         # Slots naming no gui or session label at all predate those roles and say nothing about them.
-        elif not any(label.endswith(suffix) and _role_name(label) in ("gui", "session") for label in counted) \
-                and (versions := sorted({label.rsplit("-xcode-", 1)[1] for label in counted
-                                         if "-xcode-" in label and _role_name(label) in ("gui", "session")})):
-            where = f"only for Xcode {', '.join(versions)}"
-            problems.append(f"{SLOTS_VARIABLE} names session or gui runners {where}, but {PR_XCODE_VARIABLE} "
-                            f"pins Xcode {match.group(1)}, so the media tour takes another Xcode or none; give "
-                            f"the pin's gui labels their minis (cmuxterm-hq build-fleet/mini-ops/set-owned-slots.sh)")
     return counted, problems
 
 
@@ -1505,12 +1564,12 @@ def carries_office_pool_label(runner: Mapping[str, Any], label: str) -> bool:
     names = runner_labels(runner)
     if label not in names:
         return False
-    aws_runner = any(name.startswith("glaeda-aws-") for name in names)
+    aws_runner = any(is_aws_label(name) for name in names)
     if label == MAC_GUI:
         return not aws_runner
     if not persistent(label):
         return True
-    aws_pool = label.startswith("glaeda-aws-")
+    aws_pool = is_aws_label(label)
     return aws_runner == aws_pool
 
 

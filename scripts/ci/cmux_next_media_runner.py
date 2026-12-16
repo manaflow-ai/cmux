@@ -68,7 +68,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mac_grants  # noqa: E402
-import pr_runner_pool  # noqa: E402
+# gui/session routing stays on the glaeda pools until the gui-only plain label lands; then drop the legacy module.
+import pr_runner_pool_legacy as pr_runner_pool  # noqa: E402
 
 MEDIA = Path(__file__).resolve().parents[1] / "cmux-next" / "media"
 

@@ -174,8 +174,7 @@ cascade = _cascade()
 # every Mac job queued on the full owned pool (queue p95 27 min, oldest 95).
 def owned_side_label(label: str) -> bool:
     """Whether `label` is an owned side label the cascade places for: a glaeda-side-* pool label or a plain pool name."""
-    return bool(cascade.PLAIN_SIDE_LABEL.fullmatch(label or "")) or (
-        (label or "").startswith(pool.SIDE_PREFIX) and pool.persistent(label))
+    return bool(cascade.PLAIN_SIDE_LABEL.fullmatch(label or "")) or (pool.is_side_label(label) and pool.persistent(label))
 
 
 def compatible_labels(label: str) -> tuple[str, ...]:
@@ -300,7 +299,7 @@ def _office_mac_gui(runners: Sequence[Mapping[str, Any]], idle: bool) -> bool:
     for runner in runners:
         names = pool.runner_labels(runner)
         if (MAC_GUI in names and runner.get("status") == "online" and not (idle and runner.get("busy"))
-                and not any(name.startswith("glaeda-aws-") for name in names)):
+                and not any(pool.is_aws_label(name) for name in names)):
             return True
     return False
 
@@ -314,12 +313,12 @@ def _live_role_label(label: str, runners: Sequence[Mapping[str, Any]] | None, ro
     runner until the rescue moved its run to Blacksmith while the std GUI
     runners sat idle.
     """
-    if not label.startswith(pool.SIDE_PREFIX) or not pool.persistent(label):
+    if not pool.is_side_label(label) or not pool.persistent(label):
         return ""
     owned = pool.pool_label(label)
     # AWS labels intentionally have no GUI route. A GUI job must wait for a
     # logged-in owned mini rather than silently landing on a headless host.
-    if owned.startswith("glaeda-aws-"):
+    if pool.is_aws_label(owned):
         return ""
     if runners is None:
         return ""
@@ -643,10 +642,10 @@ def _free_role_label(label: str, runners: Sequence[Mapping[str, Any]] | None, ro
     an unbounded GUI queue; the five-minute rescue remains the last admission
     guard if that fallback is itself stalled.
     """
-    if not label.startswith(pool.SIDE_PREFIX) or not pool.persistent(label) or runners is None:
+    if not pool.is_side_label(label) or not pool.persistent(label) or runners is None:
         return ""
     owned = pool.pool_label(label)
-    if owned.startswith("glaeda-aws-"):
+    if pool.is_aws_label(owned):
         return ""
     if _office_mac_gui(runners, idle=True):
         return MAC_GUI
@@ -745,7 +744,7 @@ def fast_route(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | No
 def light_side_label(label: str) -> str:
     """The light class's side label for an owned side label (glaeda-side-std-xcode-26.6 ->
     glaeda-side-light-xcode-26.6), or "" when `label` is no owned side label or is light already."""
-    if not label.startswith(pool.SIDE_PREFIX) or not pool.persistent(label):
+    if not pool.is_side_label(label) or not pool.persistent(label):
         return ""
     own = pool.owned_class(label)
     if not own or own == pool.LIGHT_CLASS:
@@ -760,6 +759,9 @@ def _family(label: str) -> str:
     the nightly builder's pool (glaeda-trusted-light-xcode-26.6) is a light mini, and its queue must
     hold the light minis too."""
     parts = (label or "").split("-")
+    if parts and parts[0] == "mac":
+        # Plain labels carry no Xcode version: the family is the class.
+        return next((part for part in parts if part in (*pool.RUN_CLASSES, "xl")), "")
     if not parts or parts[0] != "glaeda":
         return ""
     own = next((index for index, part in enumerate(parts) if part in (*pool.RUN_CLASSES, "xl")), None)
@@ -1472,10 +1474,10 @@ def _main(env: Mapping[str, str] = os.environ) -> int:
     lane = (env.get("SESSION_LANE") or "").strip()
     # Unread runners are no reading: the lane is not vouched for, so the job keeps the route it had without it.
     session_lane = (healthy_role_label(lane, runners, seen, waiting)
-                    if lane.startswith("glaeda-") and runners is not None else "")
+                    if pool.owned_name(lane) and runners is not None else "")
     if route and route != label:
         why += (f"; `{route}` has more live room than `{label}`, routing jobs there"
-                if route.startswith(pool.SIDE_PREFIX) else f"; no online side runner, routing jobs on `{route}`")
+                if pool.is_side_label(route) else f"; no online side runner, routing jobs on `{route}`")
     if (env.get("FAST_LABEL") or "").strip():
         why += (f"; no idle `{env['FAST_LABEL'].strip()}` runner, so the fast tier takes idle light `{fast}`"
                 if light_fast else f"; the fast tier takes idle `{fast}`" if fast
@@ -1599,7 +1601,7 @@ def _timeout_fallback(env: Mapping[str, str]) -> int:
 def _owned_timeout_fallback(env: Mapping[str, str]) -> int:
     """_timeout_fallback() with Blacksmith macOS off: every job keeps the owned route its runs-on falls back to."""
     label = (env.get("SIDE_LABEL") or "").strip()
-    route = label if label.startswith(pool.SIDE_PREFIX) else ""
+    route = label if pool.is_side_label(label) else ""
     output = env.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as handle:

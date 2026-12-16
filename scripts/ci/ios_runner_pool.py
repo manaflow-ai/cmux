@@ -470,8 +470,7 @@ def owned_blocker(*, ios_version: str | None, upload: str | None, called: str | 
 def pool_slots(owned_slots: str | None, pr_xcode_app: str | None) -> dict[str, int]:
     """The owned pools' machines, without role counts: iOS jobs never take a root, gui or session label."""
     return {label: count for label, count in pr_runner_pool.slots(owned_slots, pr_xcode_app).items()
-            if not label.startswith((pr_runner_pool.ROOT_PREFIX, pr_runner_pool.GUI_PREFIX,
-                                     pr_runner_pool.SESSION_PREFIX))}
+            if not pr_runner_pool.has_role(label, ("root", "gui", "session"))}
 
 
 def sim_free(load: IOSLoad, capacity: int) -> int:
@@ -820,7 +819,7 @@ def on_runner(job: Mapping[str, Any]) -> bool:
 
 def hosted_macos(label: str) -> bool:
     """A Blacksmith (blacksmith-*-macos-*) or GitHub-hosted (macos-*) label: owned labels are mac-*/cmux-*/glaeda-*."""
-    return not label.startswith(("glaeda-", "mac-", "cmux-")) and "macos" in label
+    return not pr_runner_pool.owned_name(label) and "macos" in label
 
 
 def picked_unmarked(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]]) -> bool:
@@ -1203,7 +1202,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                     # and the standard office pool in configured order using this same runners/jobs listing.
                     available = {}
                     for label in pr_runner_pool.owned_pools(args.pr_xcode_app, args.order):
-                        if label != pools[0] and not label.startswith("glaeda-aws-"):
+                        if label != pools[0] and not pr_runner_pool.is_aws_label(label):
                             continue
                         members = [r for r in runners if pr_runner_pool.carries_office_pool_label(r, label)]
                         if members:
