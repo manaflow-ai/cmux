@@ -5,7 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct AnswerOrder {
     answered: u64,
-    places: HashMap<String, u64>,
+    pub(super) places: HashMap<String, u64>,
 }
 
 const ORDER_PLACES_CAP: usize = 256;
