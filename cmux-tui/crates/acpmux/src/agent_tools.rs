@@ -13,6 +13,7 @@
 //!   (`--plugin-dir`) whose skills are `cmux:cmux-browser`,
 //!   `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
 //!   person's own that an agent writes as the customize app) and
+//!   `cmux:cmux-native-pane` (a native macOS app built and shown in a pane),
 //!   `cmux:agents` (the `cmux agent` CLI guide, for driving sessions from a shell) and
 //!   `cmux:cmux-chat` (plans, sub-sessions, links and the recap; `agent_guidance.rs`, which
 //!   also adds the person's own skills as a `cmux-user` plugin). The skill text is compiled in from `skills/` and
@@ -420,6 +421,9 @@ static SKILL_FILES: &[(&str, &str)] = &[
     ("cmux-ui-preview/SKILL.md", include_str!("../../../../skills/cmux-ui-preview/SKILL.md")),
     // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
     // docs/design/next-rich-output.md). The deck template is a file the agent copies.
+    // A native macOS app (a SwiftUI or AppKit view) built and shown in a pane (any-content panes,
+    // Packages/Shared/CmuxRemoteLayerKit): the same text the Chief gets (optchat-chief skills.rs).
+    ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
     ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
     ("cmux-rich-output/templates/deck.html", RICH_OUTPUT_DECK_HTML),
     ("agents/SKILL.md", include_str!("../skills/agents/SKILL.md")),

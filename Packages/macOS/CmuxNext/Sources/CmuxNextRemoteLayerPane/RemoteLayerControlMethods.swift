@@ -9,7 +9,8 @@ public import Foundation
 /// SECURITY: no method adds a helper or trusts a build. `remoteLayer.open` and `remoteLayer.helpers.add` ask the person
 /// on cmux's approval card and wait for their click; the card names the program that asked, from the kernel's peer
 /// pid, never from the request. A new build of a helper built on this Mac runs in Preview, which none of the person's
-/// input reaches, until they click Use This Build on it.
+/// input reaches, until they click Use This Build on it. `remoteLayer.shot` gives a pane's picture, another app's
+/// content, only to cmux's own code and programs started inside cmux (``readsPictures(_:_:)``).
 public enum RemoteLayerControlMethods {
     /// How long `remoteLayer.open` and `remoteLayer.helpers.add` may wait for the person's answer on the card, as an
     /// action that waits for a person (`ActionDescriptor.personDeadline`); the card gives up first
@@ -59,6 +60,12 @@ public enum RemoteLayerControlMethods {
             },
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
             .mainActor("remoteLayer.tree") { call in .value(try answer(tab(call, panes.tree(tab:)))) },
+            // A pane's picture is another app's content: only cmux's own code and programs inside cmux get it.
+            .async("remoteLayer.shot") { call in
+                guard readsPictures(call.connection, await caller(call)) else { return try answer(outsideCmux) }
+                guard let tab = call.params["tab"]?.stringValue else { return try answer(["error": "pass tab", "code": "invalid_params"]) }
+                return try await shot(panes, tab: tab)
+            }.withDeadline(.fixed(shotWait)),
             .mainActor("remoteLayer.restart") { call in .value(try answer(tab(call, panes.restart(tab:)))) },
             // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab close` closes it).
             .mainActor("remoteLayer.quit") { call in .value(try answer(tab(call, panes.quit(tab:)))) },
@@ -67,6 +74,27 @@ public enum RemoteLayerControlMethods {
         methods.append(.mainActor("debug.remote_layer") { call in .value(try answer(panes.debug(call.params.mapValues(\.foundationObject)))) })
         #endif
         return methods
+    }
+
+    /// How long `remoteLayer.shot` may take: the helper's 2 seconds to answer, then cmux's encoding of the picture.
+    static let shotWait: Duration = .seconds(10)
+
+    /// Whether a call may read a pane's picture: cmux's own code (a call from inside the app), or a program the kernel
+    /// says started inside cmux (``ControlCallerProcess/insideCmux``: from the app or a terminal, and from no helper). A
+    /// program outside cmux, or one cmux cannot see, never gets another app's picture.
+    nonisolated static func readsPictures(_ connection: ControlConnectionID, _ process: ControlCallerProcess?) -> Bool {
+        connection == .inProcess || process?.insideCmux == true
+    }
+
+    /// The refusal a caller outside cmux gets from `remoteLayer.shot`.
+    nonisolated static var outsideCmux: [String: Any] {
+        ["error": "cmux shows a pane's picture only to programs started inside cmux: run `cmux helper shot` from a cmux terminal",
+         "code": "outside_cmux"]
+    }
+
+    /// `remoteLayer.shot`'s reply, made on the main actor, where the panes are.
+    static func shot(_ panes: RemoteLayerPanes, tab: String) async throws -> JSONValue {
+        try answer(await panes.shot(tab: tab))
     }
 
     /// Nil when cmux shows `source`'s helper (cmux's own, one the person added, asked about now if need be, or a new

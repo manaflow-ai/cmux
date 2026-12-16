@@ -86,7 +86,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 | `drag` | `seq`, `phase`, `x`, `y`, `operations`, `items` | A drag over the pane. `phase` is `enter`, `update`, `exit` or `drop`. `operations` is what the source allows. `items` (on `enter` and `drop` only) holds the first pasteboard item, one entry per type: `{type, string?, base64?}`, with `type` a UTI such as `public.file-url`. |
 | `axAction` | `seq`, `id`, `verb` | An assistive app acted on node `id` of your last `axTree`. `verb` is `press`, `focus`, `increment` or `decrement`. |
 | `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
-| `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image). Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
+| `snapshot` | `id` | cmux wants an image of your view for a screenshot of its window (the window server leaves a hosted context out of a window's image), or for `remoteLayer.shot`. Answer `picture` with the same `id`. Not input: no `ack`, no hang check. A helper that ignores it shows as not captured in the screenshot. |
 | `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
 
 ### Helper to cmux
@@ -256,6 +256,7 @@ The helpers the person added, and reading and driving panes:
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
 | `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), and what to do next. |
 | `remoteLayer.tree` | `tab` | The pane's accessibility nodes, with `"untrusted": true`: the words are another app's. |
+| `remoteLayer.shot` | `tab` | The pane's picture as its helper draws it (a `snapshot`, within the [limits](#limits) of a snapshot picture), encoded again by cmux: `{tab, png_base64, width, height}` in pixels, with the pane's `size` in points, its `scale` and `preview`. A pane's picture is another app's content, so it answers only cmux's own code and programs started inside cmux (from the app or a cmux terminal, never from a helper); any other caller fails with `outside_cmux`. A helper that is not running, or sends no picture within 2 seconds, fails with `no_picture`. `cmux helper shot TAB [--out FILE]` writes the PNG. |
 | `remoteLayer.restart` | `tab` | Starts the tab's helper again. |
 | `remoteLayer.quit` | `tab` | Quits the tab's helper; the tab stays and offers to start it again. |
 
