@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49830462299",
+  "recorded_at": "2026-12-16T15:38:18Z",
+  "reason": "cmux-tui 369acde2900b changes the image's cmux-tui (pinned 8b854fa13544)",
+  "dry_run": false,
+  "cmux_tui": "369acde2900b5768afd957c7bbeec75ed9e97afc",
+  "fixes": [
+    {
+      "sha": "46de5d2ce2ac647735b5bd7db0a3ce553b916a6b",
+      "mergedAt": "2026-12-16T06:35:27-08:00",
+      "subject": "fix(computer-use): surface live replacement candidates on stale element errors (#85702)"
+    },
+    {
+      "sha": "1259e54c26751531a9eb93c7964699edb6df271d",
+      "mergedAt": "2026-12-16T06:28:50-08:00",
+      "subject": "api-registry: refresh mux event count and digest for #83127 (base red) (#85694)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T15:38:18Z",
+    "snapshot_id": "sh-81ccdc61c18f4192a13656f84be4e765",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49830462299): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "306f620b4d2c47a44bd8ab0877cabb94df51c6b1",
+    "image": "cloud-native-auto-369acde2-49830462299-1",
+    "revision": "ci-49830462299-1",
+    "at": "2026-12-16T15:38:18Z"
+  },
+  "rolled_back": false
+}
