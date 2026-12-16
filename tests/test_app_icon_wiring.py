@@ -30,6 +30,12 @@ EXPORT = ROOT / "cmux-next-ios/scripts/app-icon/export-app-icon.sh"
 STABLE_IDENTITY = ROOT / "scripts/ci/stable-next-identity.sh"
 
 
+def layer_images(layer: dict) -> list[str]:
+    if "image-name" in layer:
+        return [layer["image-name"]]
+    return [spec["value"] for spec in layer["image-name-specializations"]]
+
+
 class AppIconWiringTests(unittest.TestCase):
     def test_icon_layers_exist_and_chevron_is_glass(self) -> None:
         doc = json.loads((ICON / "icon.json").read_text())
@@ -37,12 +43,27 @@ class AppIconWiringTests(unittest.TestCase):
         self.assertEqual(set(groups), {"Chevron", "Glow"})
         for group in groups.values():
             for layer in group["layers"]:
-                self.assertTrue((ICON / "Assets" / layer["image-name"]).is_file(), layer["image-name"])
+                for name in layer_images(layer):
+                    self.assertTrue((ICON / "Assets" / name).is_file(), name)
         self.assertTrue(all(layer["glass"] for layer in groups["Chevron"]["layers"]))
         self.assertFalse(any(layer["glass"] for layer in groups["Glow"]["layers"]))
-        referenced = {layer["image-name"] for group in doc["groups"] for layer in group["layers"]}
+        referenced = {name for group in doc["groups"] for layer in group["layers"] for name in layer_images(layer)}
         self.assertEqual({path.name for path in (ICON / "Assets").iterdir()}, referenced,
                          "AppIcon.icon/Assets holds a file no layer uses")
+
+    def test_tinted_and_clear_keep_the_gradient_and_glow(self) -> None:
+        # Tinted and clear draw each layer's luminance; chevron.png's gradient spans too little of it,
+        # so both layers name a tinted image (export-app-icon.sh tinted_layers) and neither is hidden.
+        # An image specialization only takes effect when the layer has no plain "image-name".
+        doc = json.loads((ICON / "icon.json").read_text())
+        for group in doc["groups"]:
+            for layer in group["layers"]:
+                self.assertNotIn("image-name", layer, layer["name"])
+                self.assertNotIn("hidden-specializations", layer, layer["name"])
+                specs = layer["image-name-specializations"]
+                self.assertNotIn("appearance", specs[0])
+                tinted = [s["value"] for s in specs if s.get("appearance") == "tinted"]
+                self.assertEqual(tinted, [specs[0]["value"].replace(".png", "-tinted.png")], layer["name"])
 
     def test_mac_configurations_carry_appicon_as_alternate(self) -> None:
         text = PBXPROJ.read_text()
@@ -74,7 +95,7 @@ class AppIconWiringTests(unittest.TestCase):
             self.assertEqual(doc["groups"][0]["name"], "Badge", name)
             self.assertFalse(doc["groups"][0]["layers"][0]["glass"], name)
             self.assertEqual(doc["groups"][1:], base["groups"], f"{name}.icon's other groups differ from AppIcon.icon")
-            for layer in ("chevron.png", "glow.png"):
+            for layer in ("chevron.png", "glow.png", "chevron-tinted.png", "glow-tinted.png"):
                 self.assertEqual((bundle / "Assets" / layer).read_bytes(), (ICON / "Assets" / layer).read_bytes())
             self.assertTrue((bundle / "Assets/badge.png").is_file())
             # The flat icon set of the same name stays: macOS before 26 and the .icns come from it.

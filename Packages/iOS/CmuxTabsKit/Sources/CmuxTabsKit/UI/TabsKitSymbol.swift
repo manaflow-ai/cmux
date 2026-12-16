@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 
@@ -18,3 +19,4 @@ extension Image {
         if TabsKitSymbol.isCustom(name) { self.init(name, bundle: .main) } else { self.init(systemName: name) }
     }
 }
+#endif
