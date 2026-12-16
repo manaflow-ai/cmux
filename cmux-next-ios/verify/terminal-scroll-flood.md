@@ -138,6 +138,48 @@ What was wrong:
    Mac's screen for that rule). A top read there stayed, replay after replay; it is read again
    after every replay (`originScanDue`).
 
+### A fling up met the oldest row held and sprang back
+
+Aziz, 2026-12-15, a second recording of a phone (the build with the fixes above): "when I jump to
+top to show a new page the scroll hits back at me". Flick after flick up through a long streaming
+terminal, the page ran into the oldest row the phone held, sprang back and rested there, a row
+that is not the start of the history: 4 times in 12 s, once for every 2,000 rows.
+
+From the recording, frame by frame (the stream numbers its lines): the page moved 560 lines in
+0.54 s, 37,000 pt/s, and 20 to 45 lines a frame after a flick that caught the last one's fling
+(44,000 to 95,000 pt/s). The rows came 150 to 220 ms after the page stopped against the oldest
+row, once not within 560 ms. They were asked for 7,000 pt from that row (`olderRowsLead`, eight
+pages), which the reader crossed in 50 to 100 ms; a fetch is a channel, three round trips and a
+replay of every row held, about 300 ms on that link. The lead was a distance; what it has to
+cover is a time, at the reader's speed.
+
+Now the rows are asked for by where the gesture has the page when a fetch asked now can be in
+(`TerminalOlderRowsPlan`): where the fling comes to rest (its speed over 2.002), and where the
+pace of the last half second has the page after twice the last fetch's measured time. The fetch
+brings as many 2,000-row chunks as that takes (at most three). A fling that still runs into the
+oldest row held (the first hard flick on a link slower than assumed) goes on into the rows when
+they come while the page springs back, at the speed it has left (`carryFlingIntoOlderRows`);
+the spring is UIKit's own at the start of the history, as before.
+
+`TerminalOlderRowsWhileStreamingUITests`, iPhone 17 Pro simulator, iOS 27.2. XCUITest waits for
+an idle app before and after each drag, 3.5 s apart while output streams, so each fling was over
+before the next and the page never came near the oldest row. The cases skip those waits
+(`withoutIdleWaits`): flicks 0.4 to 0.7 s apart, the page at 12,000 to 15,000 pt/s after a
+flick and 8,500 to 10,500 pt/s over half a second, a quarter of the recording's speed. So the
+proving case has the fake Mac answer a quarter as fast (`-CmuxMobileFloodBenchLinkMs 450`,
+about 1 s to a fetch): the reader covers the same 10,000 pt while a fetch is out.
+
+| Case | Before | After |
+| --- | --- | --- |
+| flicks, a fetch of 1 s (`testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistory`) | asked 6,850 pt from the oldest row at 12,900 pt/s; the fling ran into that row 750 ms later at 14,700 pt/s, 230 ms before the rows; the next fetch was asked from the spring (offset -106). Fails | asked 22,700 to 27,000 pt from it, four fetches of 960 to 1,050 ms, each in with the reader 17,700 pt or more from the oldest row. Passes |
+| flicks, a fetch of 580 to 680 ms (250 ms answers) | rows in with the reader 1,050 to 2,950 pt from the oldest row | asked 14,700 to 27,100 pt from it, in at 11,400 to 21,200 pt |
+| flicks, a fetch of 250 ms (`...OverAFastLink`, the recording's link) | asked at 6,800 pt, rows in at 2,300 to 4,800 pt | asked at 11,100 to 13,100 pt, in at 8,300 to 9,700 pt |
+| the old rule and a fetch of 1 s (`testAFlingThatRanIntoTheOldestRowHeldGoesOnIntoTheRowsThatCome`, `-CmuxMobileOlderRowsByPlace`) | the page springs back and rests at the oldest row held | the rows land 240 ms after the fling ran out, the reader's rows stay where they are on screen, and the fling goes on at 5,300 pt/s |
+
+What the simulator did not give: synthesized touch records (`XCSynthesizedEventRecord`) moved
+this page on some runs and not on others and never left it a fling, and a faster XCUITest stroke
+(16,000 against 10,000 pt/s) left the page no faster. A reader at 37,000 pt/s is a phone's.
+
 ### Not found on the simulator
 
 - No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600
@@ -150,6 +192,15 @@ What was wrong:
 
 ## Open
 
+- **Older rows still come as one replay of everything held.** A fetch is a new attach that
+  writes every row again, so it takes longer the more the phone holds (240 ms at 3,300 rows,
+  420 ms at 8,100 on the fast fake link), and the phone's 8 MiB mirror bounds how far up a
+  reader gets. The daemon can replay a window (`replay_history_start`, PROTOCOL.md); the phone
+  does not ask for one. With it a fetch would cost the same at any depth, and rows could be
+  kept and fetched ahead without a reset.
+- **A fling that outruns the rows still springs.** When a fetch is slower than the last one
+  said, the page shows the rubber band until the rows land (240 ms in the test), then goes on.
+  Rows that land later than 0.45 s find the page at rest at the oldest row held.
 - **120 Hz on a phone.** The simulator cannot show a ProMotion hitch. One thing to check
   there: Ghostty redraws and presents a frame for every output wake, also while the viewport
   is parked in the scrollback and nothing in it changed (`present-known.reading+flood` is one
