@@ -316,6 +316,36 @@ def require_derived_data_under_runner_temp(where, job, steps) -> None:
         )
 
 
+def check_app_host_derived_data_is_published_physical() -> None:
+    """A published app-host DerivedData path must already be its physical path.
+
+    `cmux_validate_app_host_derived_data` fails "DerivedData path changed
+    identity" when the path differs from `pwd -P` of itself. On a runner whose
+    `_work` is a link to its own volume, `$RUNNER_TEMP/...` is spelled through
+    that link, so the guard failed a job after its tests were built and before
+    any ran (run 49455556372). The guard stays strict; every
+    workflow step that publishes the path resolves it first.
+    """
+    sites = [
+        (MACOS_WORKFLOW_PATH, r'DERIVED_DATA_PATH="\$RUNNER_TEMP/cmux-derived-data-tests-[^\n]*\n'),
+        (ROOT / ".github/workflows/app-host-test-rerun.yml", r'derived="\$RUNNER_TEMP/cmux-derived-data-rerun"\n'),
+    ]
+    for path, assignment in sites:
+        text = path.read_text(encoding="utf-8")
+        matches = list(re.finditer(assignment, text))
+        if not matches:
+            raise SystemExit(f"FAIL: {path.name} no longer assigns an app-host DerivedData path")
+        for match in matches:
+            window = text[match.end():match.end() + 900]
+            publish = window.find("CMUX_DERIVED_DATA_PATH=")
+            if publish < 0 or "pwd -P" not in window[:publish]:
+                raise SystemExit(
+                    f"FAIL: {path.name} publishes CMUX_DERIVED_DATA_PATH without "
+                    "resolving it with pwd -P; a link in RUNNER_TEMP trips "
+                    "'app-host DerivedData path changed identity'"
+                )
+
+
 def check_every_app_host_home_is_identified_and_cleaned() -> None:
     """Hold every job that prepares an app-host home to the same contract.
 
@@ -1105,6 +1135,7 @@ def main() -> int:
     check_console_session_diagnostics()
     check_every_app_host_home_is_identified_and_cleaned()
     check_e2e_test_derived_data_scope()
+    check_app_host_derived_data_is_published_physical()
     check_every_test_executing_lane_pins_its_home()
 
     print("PASS: app-host XCTest receives an isolated launch home")

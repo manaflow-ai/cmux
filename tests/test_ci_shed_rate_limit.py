@@ -130,20 +130,23 @@ class BaseAutofixCarrierTests(unittest.TestCase):
     def test_only_the_base_push_run_of_that_workflow_is_kept(self):
         # Another base push workflow in the same state is still shed, and so is this workflow on a lane branch.
         other = self.carrier(path=".github/workflows/ci.yml", name="CI", status="queued")
-        self.assertEqual(self.why(other), "superseded-base")
+        later = dict(other, id=other["id"] + 1, created_at="2026-11-24T10:20:00Z")
+        self.assertEqual(shed.verdict(other, "manaflow-ai/cmux", {"feat-cmux-next": "newer-tip"},
+                                      newest=shed.newest_base_runs([other, later])), "superseded-base")
         self.assertEqual(self.why(self.carrier(head_branch="feature", status="queued")), "superseded")
 
 
 class MainTests(unittest.TestCase):
     def test_sweep_that_meets_the_limit_exits_zero(self):
-        env = {"GH_REPO": "o/r", "GH_TOKEN": "t", "GITHUB_STEP_SUMMARY": ""}
+        # A whole branch list (both base branches, at the floor) so the sweep gets as far as the listing.
+        env = {"GH_REPO": "o/r", "GH_TOKEN": "t", "GITHUB_STEP_SUMMARY": "", "SHED_MIN_BRANCH_TIPS": "2"}
 
         def listing(self, since, until, status="queued"):
             self.limited = shed.RateLimited("rate limited (403)", 1795260000)
             return [], 1
 
         with mock.patch.dict(shed.os.environ, env), \
-                mock.patch.object(shed.GitHub, "branch_tips", return_value={"main": "a"}), \
+                mock.patch.object(shed.GitHub, "branch_tips", return_value={"main": "a", "feat-cmux-next": "b"}), \
                 mock.patch.object(shed.GitHub, "queued_runs", listing), \
                 mock.patch.object(shed.GitHub, "cancel", side_effect=AssertionError("no cancel")), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:

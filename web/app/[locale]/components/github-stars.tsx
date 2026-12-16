@@ -67,16 +67,18 @@ const GITHUB_ICON = (
 export function GitHubStarsBadge({
   location = "stars_badge",
   className,
+  iconOnlyOnMobile = false,
 }: {
   location?: string;
   className?: string;
+  iconOnlyOnMobile?: boolean;
 } = {}) {
   const t = useTranslations("common");
   const [stars, setStars] = useState<number | null>(() => cachedStars);
   // The count slot keeps its width while the count loads, and collapses only
   // when the fetch settles with no count.
   const [unavailable, setUnavailable] = useState(false);
-  const classes = `inline-flex items-center gap-1.5 pr-1 text-sm text-muted hover:text-foreground transition-colors ${className ?? ""}`;
+  const classes = `inline-flex items-center gap-1.5 ${iconOnlyOnMobile ? "min-[940px]:pr-1" : "pr-1"} text-sm text-muted hover:text-foreground transition-colors ${className ?? ""}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -108,7 +110,7 @@ export function GitHubStarsBadge({
       {GITHUB_ICON}
       <span className="sr-only">{t("viewOnGitHub")}</span>
       {stars === null && unavailable ? null : (
-        <span className="inline-block min-w-[5ch] text-xs tabular-nums">
+        <span className={`${iconOnlyOnMobile ? "hidden min-[940px]:inline-block" : "inline-block"} min-w-[5ch] text-xs tabular-nums`}>
           {stars === null ? null : formatStars(stars)}
         </span>
       )}

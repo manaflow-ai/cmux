@@ -41,8 +41,19 @@ def pr(number: int = 1, user: dict = LANE, labels: tuple[str, ...] = (), sha: st
             "merge_commit_sha": sha, "base": {"ref": base}}
 
 
-def judge(files: list[str], pulls: list[dict]) -> tuple[list[str], list[str]]:
-    return guard.judge(CFG, [SHA], lambda _sha: files, lambda _sha: pulls)
+GOBLIN = {"login": "yap-goblin-9001[bot]", "id": 250000001, "type": "Bot"}
+
+
+def label_event(actor: dict = LANE, event: str = "labeled", name: str = "classic-migration", app: str = "") -> dict:
+    return {"event": event, "actor": actor, "label": {"name": name},
+            "performed_via_github_app": {"slug": app} if app else None}
+
+
+LEO_LABELED = [label_event()]
+
+
+def judge(files: list[str], pulls: list[dict], events: list[dict] = LEO_LABELED) -> tuple[list[str], list[str]]:
+    return guard.judge(CFG, [SHA], lambda _sha: files, lambda _sha: pulls, events_of=lambda _n: events)
 
 
 class JudgeTests(unittest.TestCase):
@@ -105,23 +116,87 @@ class JudgeTests(unittest.TestCase):
         other = "b" * 40
         files = {SHA: ["web/proxy.ts"], other: ["web/app/api/vm/route.ts"]}
         pulls = {SHA: [pr(1, labels=("classic-migration",))], other: [pr(2, sha=other)]}
-        refusals, _ = guard.judge(CFG, [SHA, other], files.__getitem__, pulls.__getitem__)
+        refusals, _ = guard.judge(CFG, [SHA, other], files.__getitem__, pulls.__getitem__,
+                                  events_of=lambda _n: LEO_LABELED)
         self.assertEqual(len(refusals), 1)
         self.assertIn("#2", refusals[0])
 
 
+class LabelAdderTests(unittest.TestCase):
+    """2026-12-13: an agent's GitHub App (yap-goblin-9001[bot]) added `classic-migration` to #60711 sixteen minutes
+    after its merge, and the guard took the label for Leo's OK. The label counts only when a person added it."""
+
+    FILES = ["web/public/tui/install-static.sh", "web/app/api/vm/route.ts"]
+
+    def test_a_label_a_bot_added_is_refused(self) -> None:
+        refusals, _ = judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(GOBLIN)])
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("yap-goblin-9001[bot]", refusals[0])
+
+    def test_a_label_added_through_an_app_as_leo_is_refused(self) -> None:
+        refusals, _ = judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(app="yap-goblin-9001")])
+        self.assertEqual(len(refusals), 1)
+        self.assertIn("GitHub App", refusals[0])
+
+    def test_a_user_who_is_not_an_approver_is_refused(self) -> None:
+        stranger = {"login": "someone", "id": 7, "type": "User"}
+        for actor in (stranger, {**LANE, "id": 1}):  # a login alone is not enough: the id must match
+            self.assertEqual(len(judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(actor)])[0]), 1)
+
+    def test_leo_or_a_teammate_adding_it_approves(self) -> None:
+        for actor in (LANE, MATE):
+            refusals, notices = judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(actor)])
+            self.assertEqual(refusals, [], actor)
+            self.assertIn(actor["login"], notices[0])
+
+    def test_the_last_labeled_event_decides(self) -> None:
+        # Leo added it, someone took it off, a bot put it back: the bot's label is the one on the pull request.
+        events = [label_event(), label_event(LANE, "unlabeled"), label_event(GOBLIN),
+                  label_event(GOBLIN, name="merged-unverified")]
+        self.assertEqual(len(judge(self.FILES, [pr(labels=("classic-migration",))], events)[0]), 1)
+        self.assertEqual(judge(self.FILES, [pr(labels=("classic-migration",))], [label_event(GOBLIN), label_event()])[0],
+                         [])
+
+    def test_no_label_event_or_an_unread_one_is_refused(self) -> None:
+        self.assertEqual(len(judge(self.FILES, [pr(labels=("classic-migration",))], [])[0]), 1)
+
+        def boom(_n: int) -> list:
+            raise guard.Unreadable("HTTP 502")
+
+        refusals, _ = guard.judge(CFG, [SHA], lambda _s: self.FILES, lambda _s: [pr(labels=("classic-migration",))],
+                                  events_of=boom)
+        self.assertIn("could not be read", refusals[0])
+        refusals, _ = guard.judge(CFG, [SHA], lambda _s: self.FILES, lambda _s: [pr(labels=("classic-migration",))])
+        self.assertEqual(len(refusals), 1)
+
+    def test_check_cli_refuses_the_60711_label(self) -> None:
+        # The push run reads the label's adder from the pull request's issue events.
+        for events, code in (([label_event(GOBLIN)], 1), ([label_event()], 0)):
+            api = FakeApi({rf"commits/{SHA}\?": {"files": [{"filename": "web/public/tui/install-static.sh"}]},
+                           rf"commits/{SHA}/pulls": [pr(60711, labels=("merged-unverified", "classic-migration"))],
+                           r"issues/60711/events": events, "actions/workflows/": NO_RUNS})
+            got, out = run_check(api, "--before", "", "--after", SHA, "--baseline", "before")
+            self.assertEqual(got, code, out)
+            if code:
+                self.assertIn("yap-goblin-9001[bot]", out)
+
+
 class FakeApi:
     def __init__(self, routes: dict[str, object]):
-        self.routes, self.calls = routes, []
+        self.routes, self.calls, self.bodies = routes, [], []
 
     def __call__(self, url: str, token: str | None, method: str = "GET", accept: str = "", timeout: float = 30,
-                 sleep: object = None):
+                 sleep: object = None, body: object = None):
         self.calls.append((method, url))
+        if body is not None:
+            self.bodies.append(body)
         for key, value in self.routes.items():
             if re.search(key, url) and (method == "GET" or key.startswith(method)):
                 return value(url) if callable(value) else value
         if method == "PATCH":
             return {"state": "CANCELED"}
+        if method == "POST":
+            return {"id": "dpl_new", "url": "cmux-new.vercel.app", "readyState": "QUEUED"}
         raise guard.Unreadable(f"no route for {url}")
 
 
@@ -169,7 +244,8 @@ class GitHubReaderTests(unittest.TestCase):
     def test_check_cli_exit_codes(self) -> None:
         for labels, code in (((), 1), (("classic-migration",), 0)):
             api = FakeApi({rf"commits/{SHA}\?": {"files": [{"filename": "web/app/api/vm/route.ts"}]},
-                           rf"commits/{SHA}/pulls": [pr(labels=labels)], "actions/workflows/": NO_RUNS})
+                           rf"commits/{SHA}/pulls": [pr(labels=labels)], r"issues/1/events": LEO_LABELED,
+                           "actions/workflows/": NO_RUNS})
             got, out = run_check(api, "--before", "", "--after", SHA, "--baseline", "before")
             self.assertEqual(got, code, out)
 
@@ -210,6 +286,7 @@ def push_api(baseline: str | None, compare: dict, files: dict[str, list[str]], p
         "actions/workflows/classic-deploy-guard.yml/runs\\?branch=main&event=push&status=success":
             {"workflow_runs": [{"head_sha": baseline}] if baseline else []},
         "compare/": lambda url: {**compare, "_url": url},
+        r"issues/\d+/events": LEO_LABELED,
     }
     for sha, paths in files.items():
         routes[rf"commits/{sha}\?"] = {"files": [{"filename": p} for p in paths]}
@@ -521,12 +598,49 @@ class LiveProductionBaselineTests(unittest.TestCase):
                       check)
         self.assertEqual(CFG["deploy_guard"]["production_domain"], "cmux.com")
 
-    def test_the_docs_caller_stays_on_the_green_baseline(self) -> None:
-        # Review of #72548: live on cmux.com does not mean the docs projects shipped it; docs refuses past a refusal.
+    def test_the_docs_caller_passes_the_vercel_read_credentials(self) -> None:
+        # 2026-12-02: the docs caller passed no Vercel token, so the docs role never saw what cmux.com serves and
+        # judged every commit since the seed. Refused commits that production had long served (one a direct push,
+        # which no label can ever approve) refused every docs deploy from 2026-11-15 on.
         text = DOCS.read_text()
         guard_job = text[text.index("  guard:"):text.index("  nightly:")]
-        self.assertNotIn("VERCEL_TOKEN", guard_job)
-        self.assertNotIn("VERCEL_ORG_ID", guard_job)
+        self.assertIn("VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}", guard_job)
+        self.assertIn("VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}", guard_job)
+
+    def docs_live_api(self, live: dict, commits: list[str]) -> "FakeApi":
+        """The docs role with no green docs run (the seed baseline); cmux.com serves LIVE; the push lands B."""
+        api = live_api(live, {f"{SEED}...{A}": "ahead", f"{A}...{B}": "ahead"}, commits)
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": []}
+        api.routes[rf"compare/{SEED}\.\.\.{B}\?per_page=100"] = {
+            "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
+        return api
+
+    def test_the_docs_role_does_not_judge_again_what_cmux_com_serves(self) -> None:
+        # A: a lane API change without the label (refused on its own), long live on cmux.com. B: a teammate's page.
+        api = self.docs_live_api(production(A), [B])
+        code, out = self.run_live(api, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 0, out)
+        calls = " ".join(url for _m, url in api.calls)
+        self.assertIn(f"compare/{A}...{B}?per_page=100", calls)
+        self.assertNotIn(f"commits/{A}", calls)
+
+    def test_the_docs_role_still_refuses_an_unapproved_commit_production_does_not_serve(self) -> None:
+        # Leo's rule is unchanged: B, a lane API change without the label that cmux.com does not serve yet, is refused.
+        api = self.docs_live_api(production(A), [B])
+        api.routes[rf"commits/{B}/pulls"] = [pr(2, sha=B)]
+        api.routes[rf"commits/{B}\?"] = {"files": [{"filename": API}]}
+        code, out = self.run_live(api, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{B[:12]} (#2 by teamleaderleo)", out)
+
+    def test_the_docs_role_judges_a_live_commit_whose_own_guard_run_is_still_going(self) -> None:
+        api = self.docs_live_api(production(A), [A, B])
+        api.routes[r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha="] = {
+            "workflow_runs": [{"status": "in_progress"}]}
+        code, out = self.run_live(api, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 1, out)
+        self.assertIn(A[:12], out)
 
     def test_the_docs_role_judges_from_its_own_last_green_docs_run(self) -> None:
         # Review of #72548: a push run green through the live skip must not move the docs projects' baseline.
@@ -624,6 +738,166 @@ class CancelTests(unittest.TestCase):
         self.assertIn("already stopped", lines[-1])
 
 
+class EnsureDeployTests(unittest.TestCase):
+    """Vercel's Git integration made no deployment at all for most main pushes from 2026-11-22 (#50837, #72717):
+    after the guard approves a push, the push run makes sure Vercel builds it."""
+    OLD, NEW = "f" * 40, "c" * 40  # OLD precedes SHA, SHA precedes NEW
+
+    def run_ensure(self, lists: list[list[dict]], live: object = None, wait: float = 60,
+                   count_cancelled: bool = True, covering: str | None = None) -> tuple[int, list[str], FakeApi]:
+        answers = iter(lists)
+        last = {"deployments": []}
+
+        def listing(_url: str) -> dict:
+            nonlocal last
+            last = {"deployments": next(answers, last["deployments"])}
+            return last
+
+        order = [self.OLD, SHA, self.NEW]
+        api = FakeApi({r"/v6/deployments": listing})
+        now = [0.0]
+        def serving() -> str | None:
+            if isinstance(live, Exception):
+                raise live
+            return live if live is not None else self.OLD
+
+        code, lines = guard.ensure_deploy(
+            CFG, SHA, "t", "team", 1144115288, serving, lambda a, b: order.index(a) < order.index(b), wait,
+            lambda: covering, count_cancelled=count_cancelled, step_s=15,
+            request=api, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        return code, lines, api
+
+    @staticmethod
+    def posts(api: FakeApi) -> list[str]:
+        return [url for method, url in api.calls if method == "POST"]
+
+    def test_vercel_s_own_deployment_is_left_alone(self) -> None:
+        code, lines, api = self.run_ensure([[], [CancelTests.dep("BUILDING")]])
+        self.assertEqual(code, 0, lines)
+        self.assertFalse(self.posts(api))
+        self.assertIn("dpl_1", lines[-1])
+
+    def test_an_ignore_step_skip_counts_but_not_on_a_re_run(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("CANCELED")]])
+        self.assertFalse(self.posts(api), lines)
+        # A re-run: the CANCELED one may be the guard's own cancel of a run approved since.
+        code, lines, api = self.run_ensure([[CancelTests.dep("CANCELED")]], count_cancelled=False)
+        self.assertEqual(len(self.posts(api)), 1, lines)
+
+    def test_a_failed_build_is_a_warning(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("ERROR")]])
+        self.assertEqual(code, 0)
+        self.assertFalse(self.posts(api))
+        self.assertIn("::warning::", lines[-1])
+
+    def test_no_deployment_creates_one_from_git(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("READY", sha=self.OLD, uid="older")]], wait=60)
+        self.assertEqual(code, 0, lines)
+        posts = self.posts(api)
+        self.assertEqual(len(posts), 1)
+        self.assertIn("/v13/deployments", posts[0])
+        self.assertIn("teamId=team", posts[0])
+        self.assertEqual(api.bodies, [{"name": "cmux", "project": "cmux", "target": "production",
+                                       "gitSource": {"type": "github", "repoId": 1144115288, "ref": "main",
+                                                     "sha": SHA}}])
+        self.assertIn("dpl_new", lines[-1])
+        self.assertEqual(len([c for c in api.calls if "/v6/deployments" in c[1]]), 5)  # waited 60 s first
+
+    def test_production_already_serving_it_or_newer_is_never_rolled_back(self) -> None:
+        for live in (SHA, self.NEW):
+            code, lines, api = self.run_ensure([], live=live)
+            self.assertFalse(self.posts(api), (live, lines))
+            self.assertIn("already serves", lines[-1])
+
+    def test_a_newer_build_under_way_holds_it(self) -> None:
+        code, lines, api = self.run_ensure([[CancelTests.dep("BUILDING", sha=self.NEW, uid="newer")]])
+        self.assertFalse(self.posts(api), lines)
+        self.assertIn("newer", lines[-1])
+
+    def test_an_unreadable_live_commit_still_deploys(self) -> None:
+        # Vercel's own integration builds every push whatever production serves.
+        for live in ("", guard.Unreadable("GET /v13/deployments/cmux.com: timed out")):
+            code, lines, api = self.run_ensure([], live=live)
+            self.assertEqual(len(self.posts(api)), 1, (live, lines))
+
+    def test_a_newer_head_with_its_own_guard_run_covers_it(self) -> None:
+        # Two pushes close together: only the newest one's run builds, so builds never finish out of order.
+        code, lines, api = self.run_ensure([], covering=self.NEW)
+        self.assertFalse(self.posts(api), lines)
+        self.assertIn("whose own guard run deploys it", lines[-1])
+
+
+class EnsureStagingTests(unittest.TestCase):
+    """cmux-staging's production target follows main too, and Vercel skipped the same main pushes there (none after
+    435d8365): ensure covers every project in deploy_guard.ensure_projects, waiting once."""
+
+    def test_config_lists_both_projects_with_their_production_domains(self) -> None:
+        self.assertEqual(CFG["deploy_guard"]["ensure_projects"],
+                         [{"project": "cmux", "domain": "cmux.com"},
+                          {"project": "cmux-staging", "domain": "cmux-staging.vercel.app"}])
+
+    def test_each_project_gets_its_own_deployment_after_one_wait(self) -> None:
+        api = FakeApi({r"/v6/deployments": {"deployments": []}})
+        now = [0.0]
+        served: list[str] = []
+
+        def serving(project: dict) -> str:
+            served.append(project["project"])
+            return "f" * 40
+
+        code, lines = guard.ensure_all(
+            CFG, SHA, "t", "team", 1144115288, serving, lambda a, b: a == "f" * 40, 60, lambda: None,
+            step_s=15, request=api, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        self.assertEqual(code, 0, lines)
+        self.assertEqual([b["name"] for b in api.bodies], ["cmux", "cmux-staging"])
+        self.assertEqual(served, ["cmux", "cmux-staging"])
+        lists = [url for method, url in api.calls if "/v6/deployments" in url]
+        self.assertEqual(len([u for u in lists if "projectId=cmux&" in u]), 5)  # waited 60 s
+        self.assertEqual(len([u for u in lists if "projectId=cmux-staging&" in u]), 1)  # no second wait
+
+    def run_all(self, listing: object, count_cancelled: bool = True) -> tuple[FakeApi, list[str], list[int]]:
+        api = FakeApi({r"/v6/deployments": listing})
+        now = [0.0]
+        heads: list[int] = []
+
+        def covering() -> None:
+            heads.append(1)
+
+        _, lines = guard.ensure_all(
+            CFG, SHA, "t", "team", 1144115288, lambda _t: "f" * 40, lambda a, b: a == "f" * 40, 60, covering,
+            count_cancelled=count_cancelled, step_s=15, request=api,
+            sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
+        return api, lines, heads
+
+    def test_staging_gets_what_is_left_of_one_wait(self) -> None:
+        # Vercel listed cmux's own deployment at once, staging's 30 s later: no second build of staging.
+        polls = {"cmux-staging": 0}
+
+        def listing(url: str) -> dict:
+            if "projectId=cmux&" in url:
+                return {"deployments": [CancelTests.dep("BUILDING")]}
+            polls["cmux-staging"] += 1
+            return {"deployments": [CancelTests.dep("BUILDING")] if polls["cmux-staging"] > 2 else []}
+
+        api, lines, heads = self.run_all(listing)
+        self.assertFalse([c for c in api.calls if c[0] == "POST"], lines)
+        self.assertEqual(polls["cmux-staging"], 3)
+
+    def test_the_head_is_read_once_and_a_re_run_ignores_cancels_only_in_cmux(self) -> None:
+        api, lines, heads = self.run_all({"deployments": [CancelTests.dep("CANCELED")]}, count_cancelled=False)
+        self.assertEqual([b["name"] for b in api.bodies], ["cmux"], lines)  # staging's CANCELED is its ignore step
+        self.assertEqual(len(heads), 1)
+
+    def test_the_staging_live_commit_is_read_from_its_own_domain(self) -> None:
+        live = {"target": "production", "name": "cmux-staging", "readyState": "READY",
+                "meta": {"githubCommitSha": SHA}}
+        api = FakeApi({r"/v13/deployments/cmux-staging\.vercel\.app": live})
+        staging = CFG["deploy_guard"]["ensure_projects"][1]
+        self.assertEqual(guard.live_production_sha(CFG, "t", "team", request=api, target=staging), SHA)
+        live["name"] = "cmux"
+        self.assertIsNone(guard.live_production_sha(CFG, "t", "team", request=api, target=staging))
+
+
 class WiringTests(unittest.TestCase):
     def test_config_names_known_deploys_and_teammates_with_ids(self) -> None:
         g = CFG["deploy_guard"]
@@ -651,6 +925,17 @@ class WiringTests(unittest.TestCase):
         self.assertIn("actions: read", text)
         self.assertIn("'before' || 'auto'", text)
         self.assertNotIn("pull_request", text.split("jobs:")[0])
+
+    def test_workflow_ensures_the_deploy_only_after_a_passed_push_run(self) -> None:
+        text = WORKFLOW.read_text()
+        ensure = text[text.index("Make sure Vercel deploys"):text.index("Cancel the refused")]
+        self.assertIn("classic_deploy_guard.py ensure", ensure)
+        self.assertIn("success()", ensure)
+        self.assertIn("github.event_name == 'push'", ensure)
+        self.assertIn("inputs.role != 'docs'", ensure)
+        self.assertIn("continue-on-error: true", ensure)
+        self.assertIn("github.repository_owner == 'manaflow-ai'", ensure)
+        self.assertIn("timeout-minutes: 6", ensure)
 
     def test_docs_deploy_waits_for_the_guard(self) -> None:
         text = DOCS.read_text()
@@ -701,14 +986,15 @@ class RequestErrors(unittest.TestCase):
         self.assertEqual(got, {"ok": 1})
         self.assertEqual(slept, [30.0])
 
-    def test_a_long_rate_limit_still_refuses_and_says_so(self) -> None:
+    def test_a_long_rate_limit_is_waited_out_within_the_shared_budget(self) -> None:
         import time
 
         body = json.dumps({"message": "API rate limit exceeded for installation"}).encode()
         reset = str(int(time.time()) + 1800)
-        with self.assertRaises(guard.Unreadable) as caught:
-            self.answer([(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}, body)])
-        self.assertIn("rate limit exceeded", str(caught.exception))
+        got, slept = self.answer([(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}, body),
+                                  {"ok": 3}])
+        self.assertEqual(got, {"ok": 3})
+        self.assertGreater(slept[0], 120.0)
 
     def test_retry_after_zero_cannot_spin(self) -> None:
         body = json.dumps({"message": "secondary rate limit"}).encode()
