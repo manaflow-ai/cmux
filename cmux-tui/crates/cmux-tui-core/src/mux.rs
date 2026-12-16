@@ -204,6 +204,7 @@ mod cloud_conversations;
 mod construct;
 mod conversations;
 mod deadline_fanout;
+mod terminal_auto_resume;
 mod terminal_warm_compact;
 #[cfg(test)]
 use deadline_fanout::DeadlineCompletion;
@@ -746,6 +747,8 @@ pub struct Mux {
     agent_roster: Mutex<AgentRosterHost>,
     agent_roster_worker: agent_roster_fold::AgentRosterWorker,
     agent_message_pump: agent_message_pump::AgentMessagePump,
+    /// Terminal agents' auto-resume timer (`terminal_auto_resume.rs`).
+    terminal_auto_resume: terminal_auto_resume::TerminalAutoResume,
     /// Terminal agents' warm compaction timer (`terminal_warm_compact.rs`).
     terminal_warm_compact: terminal_warm_compact::TerminalWarmCompact,
     #[cfg(unix)]
