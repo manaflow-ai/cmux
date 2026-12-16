@@ -5,9 +5,10 @@
 
 Run in the candidate repository with the same scripts/ci overlay as the run.
 DIR holds builds/app/<digest>/manifest.json and the named DMG at DIR's root.
-Optionally pass --decision FILE with decide's app_input_digest_sha,
-app_input_digest and skip_unchanged outputs (KEY=value) to compare the run.
-Add published_sha and would_reuse to replay its input comparison independently.
+Pass --decision FILE to compare a saved nightly-input-plan JSON object (.json)
+or decide's app_input_digest_sha, app_input_digest and skip_unchanged step
+outputs (KEY=value). Include published_sha alongside would_reuse in older
+step outputs to replay the input comparison independently.
 The plan assumes a rebuild when the snapshot cannot establish reuse. A verified
 DMG missing its notary reference needs evidence lookup first.
 
@@ -106,6 +107,36 @@ def host_output(root, source, toolchain):
     return dict(status="completed", key=receipt["key"])
 
 
+def compare_decision(path, candidate, key):
+    row = read_record(path)
+    require(row.get("app_input_digest") == key, "different app digest, check CI overlay")
+    result = {}
+    if path.suffix == ".json":
+        require(type(row.get("schema")) is int and row["schema"] == 1 and row.get("mode") == "observe"
+                and row.get("head") == candidate, "different input plan")
+        require(type(row.get("skip_unchanged")) is bool, "missing skip decision")
+        result["skip_unchanged"] = row["skip_unchanged"]
+        if "run_id" in row or "run_attempt" in row:
+            run, attempt = row.get("run_id"), row.get("run_attempt")
+            require(isinstance(run, str) and re.fullmatch("[1-9][0-9]{0,19}", run)
+                    and type(attempt) is int and 1 <= attempt < 10**9, "invalid attempt")
+            result.update(run_id=run, run_attempt=attempt)
+        if row.get("published_digest") is None:
+            return dict(result, agrees_with_inputs=None)
+        previous = digest(row.get("published_sha"))
+        agrees = row["published_digest"] == previous
+    else:
+        require(row.get("app_input_digest_sha") == candidate, "different decision candidate")
+        require(row.get("skip_unchanged") in ("true", "false"), "missing skip decision")
+        result["skip_unchanged"] = row["skip_unchanged"] == "true"
+        if "published_sha" not in row or row.get("would_reuse") == "unknown":
+            return dict(result, agrees_with_inputs=None)
+        require(row.get("would_reuse") in ("true", "false"), "missing reuse decision")
+        previous = digest(row["published_sha"])
+        agrees = (key == previous) == (row["would_reuse"] == "true")
+    return dict(result, published_digest=previous, same_inputs=key == previous, agrees_with_inputs=agrees)
+
+
 def plan(args):
     # host.source_key runs Git in the tooling checkout. Pin it to the same
     # object database the app digest reads, even with a separate CI overlay.
@@ -114,15 +145,7 @@ def plan(args):
     result = dict(mode="observe", candidate=args.candidate, digest_schema=inputs.SCHEMA,
                   app_input_digest=key)
     if args.decision:
-        observed = read_record(args.decision)
-        require(observed.get("app_input_digest_sha") == args.candidate, "different decision candidate")
-        require(observed.get("app_input_digest") == key, "different app digest, check CI overlay")
-        require(observed.get("skip_unchanged") in ("true", "false"), "missing skip decision")
-        if "published_sha" in observed or "would_reuse" in observed:
-            require(observed.get("would_reuse") in ("true", "false"), "missing reuse decision")
-            previous = digest(observed.get("published_sha"))
-            result.update(published_digest=previous, same_inputs=key == previous,
-                          agrees_with_inputs=(key == previous) == (observed["would_reuse"] == "true"))
+        result.update(compare_decision(args.decision, args.candidate, key))
 
     app = inspect(app_output, args.directory, key)
 
@@ -140,8 +163,7 @@ def plan(args):
             work.append("build-mobile-host")
         work.append("build-nightly-app")
     if args.decision:
-        skipped = observed["skip_unchanged"] == "true"
-        result.update(skip_unchanged=skipped, agrees_with_skip=complete == skipped)
+        result["agrees_with_skip"] = complete == result["skip_unchanged"]
     return dict(result, app=app, mobile_host=mobile, would_run=work)
 
 

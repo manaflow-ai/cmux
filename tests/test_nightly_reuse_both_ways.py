@@ -238,6 +238,21 @@ class EvidencePlan(NightlyFixture):
         self.edit("cmux-next-ios/rust/src.rs")
         self.assertEqual(self.plan()["would_run"], ["build-mobile-host", "build-nightly-app"])
 
+    def test_saved_input_plan_keeps_attempt_and_distinguishes_forced_build(self):
+        docs = self.edit("docs/guide.md")
+        decision = self.store / "plan.json"
+        row = dict(schema=1, mode="observe", head=docs, app_input_digest=self.digest,
+                   published_sha=self.original, published_digest=self.digest,
+                   skip_unchanged=False, run_id="77", run_attempt=2, next="check_published_artifact")
+        decision.write_text(json.dumps(row))
+        plan = self.plan("--decision", decision)
+        self.assertEqual((plan["run_id"], plan["run_attempt"]), ("77", 2))
+        self.assertTrue(plan["agrees_with_inputs"])
+        self.assertFalse(plan["agrees_with_skip"])
+        self.assertEqual(plan["would_run"], [])
+        decision.write_text(json.dumps(dict(row, run_attempt=True)))
+        self.assertEqual(self.plan("--decision", decision, code=2)["status"], "invalid")
+
     def test_incomplete_evidence_cannot_skip_work(self):
         self.manifest.write_text(json.dumps(dict(self.record, notarization_submission_id=None)))
         self.assertEqual(self.plan()["would_run"], ["locate-notarization"])
