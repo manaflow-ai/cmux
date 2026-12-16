@@ -351,7 +351,7 @@ struct ChatComposer: View {
                     Button(action: expand) {
                         Text(placeholder)
                             .lineLimit(1)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.primary.opacity(0.62))
                             .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
                             .padding(.trailing, ChatComposerMetrics.textInset)
                             .contentShape(.rect)
@@ -359,8 +359,11 @@ struct ChatComposer: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
-                    if hasPicker, !pickerOwnRow { pickerMenu }
-                    Spacer(minLength: 0)
+                    if hasPicker, !pickerOwnRow {
+                        pickerMenu
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                     // Its own view: the reading changes with every usage update while the agent
                     // runs, and read here it redrew the whole card (and rebuilt an open + menu).
                     ChatComposerUsageRing(store: store)
@@ -1061,8 +1064,8 @@ private struct ChatPickerLabel: View {
                 if let model, let detail = markedMode == nil ? effort : modeName {
                     HStack(spacing: 6) {
                         Text(model)
-                        modeSymbol
-                        Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                        if let markedMode, ACPMode.isFullAccess(markedMode) { modeSymbol }
+                        Text(detail).font(.subheadline).foregroundStyle(Color.primary.opacity(0.62))
                     }
                     .fixedSize()
                 }
@@ -1075,14 +1078,18 @@ private struct ChatPickerLabel: View {
             }
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(Color.primary.opacity(0.6))
                 .accessibilityHidden(true)
         }
         .redacted(reason: loading ? .placeholder : [])
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.primary)
+        .foregroundStyle(Color.primary)
         .padding(.horizontal, 4)
-        .frame(minWidth: ChatComposerMetrics.target, minHeight: ChatComposerMetrics.target)
+        // Take the space between Add and the meter. A competing Spacer made
+        // ViewThatFits choose the abbreviated name even when both fit.
+        .frame(minWidth: ChatComposerMetrics.target, maxWidth: .infinity,
+               minHeight: ChatComposerMetrics.target, alignment: .leading)
         .contentShape(.rect)
     }
 
@@ -1090,7 +1097,7 @@ private struct ChatPickerLabel: View {
         if let markedMode {
             Image(systemName: ACPMode.pillSymbol(markedMode))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(ACPMode.isFullAccess(markedMode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(ACPMode.isFullAccess(markedMode) ? AnyShapeStyle(.orange) : AnyShapeStyle(Color.secondary))
                 .accessibilityHidden(true)
         }
     }
@@ -1236,8 +1243,8 @@ struct QueuedPromptsView: View {
 /// opens it (`open`) full screen.
 struct AttachmentThumb: View {
     let attachment: AgentAttachment
-    @ScaledMetric(relativeTo: .footnote) private var scaledWidth: CGFloat = 110
-    private var nameWidth: CGFloat { min(scaledWidth, 176) }
+    @ScaledMetric(relativeTo: .footnote) private var scaledWidth: CGFloat = 146
+    private var nameWidth: CGFloat { remove == nil ? 110 : min(scaledWidth, 176) }
     /// Its upload to the Mac (``AttachmentUploads``): drawn over the thumbnail. nil: a sent
     /// attachment, or one that needs no upload.
     var upload: AttachmentUploadPhase?
@@ -1275,6 +1282,7 @@ struct AttachmentThumb: View {
                         Image(systemName: AgentVideo.isVideoName(attachment.name) || attachment.name == "Video" ? "film"
                               : attachment.isPDF ? "doc.richtext" : "doc.text")
                             .font(.title3)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .frame(width: 44, height: 44)
                             .attachmentUpload(upload, cornerRadius: 8, blursContent: false, cancel: cancel, retry: retry)
                         VStack(alignment: .leading, spacing: 1) {
@@ -1313,7 +1321,7 @@ struct AttachmentThumb: View {
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
                         .cmuxMobilePressBackground(Color(white: 0.18), in: .circle)
-                        .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
@@ -1432,7 +1440,7 @@ struct ChatPlusMenu: View, Equatable {
             // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
             Image(systemName: "plus")
                 .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
                 .contentShape(.rect)
         }
