@@ -280,6 +280,45 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased", json.loads(buf.getvalue())["error"])
 
+    def busy_wait_for(self, owner, holder, busy_owner):
+        """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": holder, "expires_at": time.time() + 600})
+        held = loop.load_state(self.p)
+        held.update(busy=True, owner=busy_owner, busy_pid=1, busy_since=time.time())
+        loop.save_state(self.p, held)
+        seen = []
+
+        class Stop(Exception):
+            pass
+
+        class FakeBusy:
+            def __init__(self, p, state, owner, wait_s=0, slot=None):
+                seen.append(wait_s)
+                raise Stop()
+
+        saved = {k: getattr(loop, k) for k in ("Busy", "preempt_keep_warm", "host_idle")}
+        try:
+            loop.Busy, loop.preempt_keep_warm, loop.host_idle = FakeBusy, (lambda p: None), (lambda state: True)
+            with redirect_stdout(io.StringIO()):
+                try:
+                    loop.remote_apply(argparse.Namespace(slot="a", sha="y", fetch=None, want_sha=None, branch="b",
+                                                         rebuild=False, background=False, json=True, lease="h:a:2",
+                                                         holder=holder, owner=owner))
+                except Stop:
+                    pass
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        return seen[0] if seen else None
+
+    def test_a_lease_waits_for_its_own_holders_earlier_setup(self):
+        """2026-12-16: a new lease by the same holder was refused "slot busy (lease NAME's setup)" while that
+        holder's earlier lease's setup still ran."""
+        self.assertEqual(self.busy_wait_for("lease x", "x", "lease x"), loop.HOLDER_WAIT_S)
+
+    def test_a_lease_still_refuses_behind_another_holders_setup(self):
+        self.assertEqual(self.busy_wait_for("lease x", "x", "lease other"), 0)
+
     def test_low_disk_lease_refusal_gives_back_the_claim(self):
         saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
         try:

@@ -3473,6 +3473,11 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
+    # A new lease's setup behind the same holder's earlier lease's setup, still running (its client gave up, or the
+    # lease was released and taken again): the holder waits for its own setup, never a refusal "slot busy (lease
+    # NAME's setup)" (2026-12-16, a fleet Mac). Another holder's setup keeps the immediate refusal.
+    own_setup = (bool(lease) and str(owner).startswith("lease ") and bool(load_state(p).get("busy"))
+                 and load_state(p).get("owner") == owner)
     # A person's push outranks keep-warm's background rewarm, as a lease does: stop that build (its incremental
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
@@ -3487,7 +3492,7 @@ def remote_apply(args) -> int:
             pass
     if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
-    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
+    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push or own_setup else (30 if out.get("preempted") else 0),
               slot=args.slot):
         try:
             # The wait for the slot's lock and the fetch, each its own phase: a push that waited 882 s for the
