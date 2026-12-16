@@ -1204,7 +1204,7 @@ mod background_tests;
 mod codex_tests;
 #[path = "subagent_expiry.rs"]
 pub mod expiry;
-#[path = "subagents_opencode.rs"]
-mod opencode;
 #[path = "subagents_gemini.rs"]
 mod gemini;
+#[path = "subagents_opencode.rs"]
+mod opencode;
