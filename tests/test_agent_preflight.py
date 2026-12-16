@@ -330,6 +330,165 @@ class AgentPreflightDifferentialTests(unittest.TestCase):
         self.assertEqual(res3["status"], "fail", res3)
 
 
+    def test_no_godfiles_makes_no_fetch_when_the_base_blobs_are_local(self) -> None:
+        # agent-preflight's pr-head is a blobless clone whose promisor remote fetches +refs/heads/*. The
+        # workflow's `git diff -U0 MERGE_BASE HEAD` already brought every changed file's base blob, so
+        # the godfile check's base side lacked nothing, yet it ran `git fetch --stdin REMOTE` with an
+        # empty stdin, which falls back to the remote's refspecs: every branch, past the 12 s bound
+        # (cmux#85044 touching durable_agents.rs, 4441 lines on base, run 49701921609).
+        big = "".join(f"// line {i}\n" for i in range(1105)) + "fn main() {}\n"
+        repo, base_sha, _ = _make_repo({"cmux-tui/src/big_probe.rs": big}, {"cmux-tui/src/big_probe.rs": big.replace("line 0", "line zero")})
+        self.addCleanup(shutil.rmtree, repo, True)
+        _git(repo, "config", "core.repositoryformatversion", "1")
+        _git(repo, "config", "extensions.partialclone", "origin")
+        _git(repo, "remote", "add", "origin", str(repo / "no-such-remote.git"))
+        _git(repo, "config", "remote.origin.promisor", "true")
+        _git(repo, "config", "remote.origin.partialclonefilter", "blob:none")
+        stub_dir = Path(tempfile.mkdtemp(prefix="agent-preflight-git-stub-"))
+        self.addCleanup(shutil.rmtree, stub_dir, True)
+        log = stub_dir / "fetches.log"
+        real_git = shutil.which("git")
+        assert real_git
+        stub = stub_dir / "git"
+        stub.write_text(
+            "#!/bin/sh\n"
+            f'for a in "$@"; do [ "$a" = fetch ] && echo "$*" >> "{log}" && break; done\n'
+            f'exec "{real_git}" "$@"\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{stub_dir}{os.pathsep}{old_path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", old_path)
+        res = ap.check_no_godfiles(repo, ROOT, base_sha, ["cmux-tui/src/big_probe.rs"])
+        self.assertEqual(res["status"], "pass", res)
+        fetches = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        self.assertEqual(fetches, [], "the godfile check fetched inside its 12 s bound with no blob missing")
+
+
+class AgentPreflightRateLimitTests(unittest.TestCase):
+    def test_rate_limit_waits_for_the_reset_and_other_errors_do_not(self) -> None:
+        exhausted = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1100"}
+        self.assertEqual(ap.rate_limit_delay(403, exhausted, 1000.0), 101.0)
+        self.assertEqual(ap.rate_limit_delay(429, {"Retry-After": "7"}, 1000.0), 8.0)
+        # A plain permission 403 (budget left) and any other status are real answers, not waits.
+        self.assertIsNone(ap.rate_limit_delay(403, {"X-RateLimit-Remaining": "4000"}, 1000.0))
+        self.assertIsNone(ap.rate_limit_delay(404, exhausted, 1000.0))
+
+
+HEAD_STEP = "Checkout PR head read-only for diff and parity inspection"
+
+
+class AgentPreflightHeadFetchTests(unittest.TestCase):
+    """Runs the workflow's real head-fetch step against a local remote: a PR one commit behind its base.
+
+    The step's shell comes from the YAML, `https://github.com/o/r.git` is rewritten to a local bare repo
+    and `gh` is a stub, so this measures the fetch itself: does the shallow checkout reach the merge base
+    that check-profanity.py's `git log BASE...HEAD` and the changed-file diff need?"""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="agent-preflight-fetch-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        work = self.tmp / "work"
+        work.mkdir()
+        _git(work, "init", "-q", "-b", "feat-cmux-next")
+        for index in range(3):
+            (work / "README.md").write_text(f"base {index}\n", encoding="utf-8")
+            _git(work, "add", "-A")
+            _git(work, "commit", "-q", "-m", f"base {index}")
+        self.fork = _git(work, "rev-parse", "HEAD")
+        _git(work, "checkout", "-q", "-b", "pr", self.fork)
+        (work / "mine.txt").write_text("mine\n", encoding="utf-8")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "pr change")
+        self.head = _git(work, "rev-parse", "HEAD")
+        (work / "mine.txt").write_text("mine, pushed again\n", encoding="utf-8")
+        _git(work, "commit", "-q", "-am", "pr push after the event")
+        self.moved_head = _git(work, "rev-parse", "HEAD")
+        _git(work, "checkout", "-q", "feat-cmux-next")
+        (work / "base-only.txt").write_text("base moved on\n", encoding="utf-8")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "base advances: the PR is one commit behind")
+        self.base = _git(work, "rev-parse", "HEAD")
+        self.remote = self.tmp / "remote.git"
+        _git(self.tmp, "clone", "-q", "--bare", str(work), str(self.remote))
+        _git(self.remote, "config", "uploadpack.allowFilter", "true")
+        _git(self.remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+
+    def _run_step(self, compare: str | None, pull_head: str) -> tuple[subprocess.CompletedProcess[str], Path, str]:
+        _git(self.remote, "update-ref", "refs/pull/7/head", pull_head)
+        gh = self.bin / "gh"
+        gh.write_text("#!/bin/sh\n" + (f"echo '{compare}'\n" if compare is not None else "echo 'API rate limit' >&2; exit 1\n"), encoding="utf-8")
+        gh.chmod(0o755)
+        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        run = {step.get("name"): step for step in doc["jobs"]["preflight"]["steps"]}[HEAD_STEP]["run"]
+        script = self.tmp / "step.sh"
+        script.write_text(run, encoding="utf-8")
+        job = self.tmp / "job"
+        shutil.rmtree(job, True)
+        (job / "temp").mkdir(parents=True)
+        (job / "base").symlink_to(ROOT)  # the trusted scripts checkout
+        output = job / "github-output"
+        output.write_text("", encoding="utf-8")
+        env = {
+            **os.environ,
+            "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+            "GITHUB_REPOSITORY": "o/r",
+            "GH_TOKEN": "test-token",
+            "BASE_SHA": self.base,
+            "HEAD_SHA": self.head,
+            "PR_NUM": "7",
+            "RUNNER_TEMP": str(job / "temp"),
+            "GITHUB_OUTPUT": str(output),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "CMUX_PR_HISTORY_STORE": str(self.tmp / "no-store"),
+            "CMUX_PR_HISTORY_DEPTHS": "2 4",
+            "CMUX_PR_HISTORY_RETRY_S": "0",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.file://{self.remote}.insteadOf",
+            "GIT_CONFIG_VALUE_0": "https://github.com/o/r.git",
+        }
+        proc = subprocess.run(["bash", "-e", str(script)], cwd=job, env=env, capture_output=True, text=True, timeout=120)
+        outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines() if "=" in line)
+        # The parity step passes MERGE_BASE when the head step names it, else (before) the base tip.
+        judged_base = outputs.get("merge_base", self.base)
+        return proc, job / "pr-head", judged_base
+
+    def _assert_reaches_merge_base(self, compare: str | None, pull_head: str) -> None:
+        proc, checkout, judged_base = self._run_step(compare, pull_head)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        reached = subprocess.run(["git", "-C", str(checkout), "merge-base", judged_base, self.head], capture_output=True, text=True)
+        self.assertEqual(reached.stdout.strip(), self.fork, f"no merge base of {judged_base} and {self.head}: {reached.stderr}")
+        changed = (checkout.parent / "temp" / "changed-paths.txt").read_text(encoding="utf-8").split()
+        self.assertEqual(changed, ["mine.txt"])
+
+    def test_head_one_commit_behind_base_reaches_its_merge_base(self) -> None:
+        self._assert_reaches_merge_base(f"{self.fork} 1", self.head)
+
+    def test_pull_ref_moved_past_the_event_head_deepens_to_the_merge_base(self) -> None:
+        # refs/pull/7/head is a push newer than HEAD_SHA: ahead_by + 1 from it stops short of the merge base.
+        self._assert_reaches_merge_base(f"{self.fork} 1", self.moved_head)
+
+    def test_compare_api_failure_deepens_to_the_merge_base(self) -> None:
+        self._assert_reaches_merge_base(None, self.head)
+
+    def test_unrelated_history_fails_loudly_as_infra(self) -> None:
+        other = self.tmp / "other"
+        other.mkdir()
+        _git(other, "init", "-q")
+        (other / "x.txt").write_text("x\n", encoding="utf-8")
+        _git(other, "add", "-A")
+        _git(other, "commit", "-q", "-m", "unrelated root")
+        _git(other, "push", "-q", str(self.remote), "HEAD:refs/heads/unrelated")
+        self.head = _git(other, "rev-parse", "HEAD")
+        proc, _, _ = self._run_step(None, self.head)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("::error::infra:", proc.stdout + proc.stderr)
+
+
 class AgentPreflightWorkflowContractTests(unittest.TestCase):
     def test_workflow_fetches_the_head_to_its_merge_base_and_judges_from_it(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -337,8 +496,11 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         head = steps["Checkout PR head read-only for diff and parity inspection"]
         self.assertEqual(head.get("id"), "head")
         run = head["run"]
-        self.assertIn("compare/${BASE_SHA}...${HEAD_SHA}", run)
-        self.assertIn('--depth="$((ahead + 1))"', run)
+        # The merge base comes from git, never the REST compare endpoint: that spends the shared token budget.
+        self.assertNotIn("gh api", run)
+        self.assertNotIn("compare/", run)
+        self.assertIn('git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA"', run)
+        self.assertIn('--deepen="$deepen"', run)
         self.assertIn('echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"', run)
         self.assertIn('diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA"', run)
         # The registry check reads every workflow and test, so a change that triggers it checks them out.

@@ -30,11 +30,15 @@ public struct HostBarAlphaReading {
 /// watches the bar's alpha and puts any other write back to its own value.
 struct HostNavigationBarAlpha: UIViewRepresentable {
     var alpha: CGFloat
+    /// The system buttons flank the strip on iPad. Give their glass the same page appearance.
+    var scheme: ColorScheme?
 
     func makeUIView(context: Context) -> Probe { Probe() }
 
     func updateUIView(_ probe: Probe, context: Context) {
         probe.target = alpha
+        probe.scheme = scheme
+        probe.updateAppearance()
         guard let bar = probe.navigationBar else { return }
         // The bar may be found only now (the page was not in its navigation controller yet when it
         // joined the window): hold it from here on.
@@ -49,7 +53,9 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
 
     final class Probe: UIView {
         var target: CGFloat = 1
+        var scheme: ColorScheme?
         private weak var bar: UINavigationBar?
+        private var previousStyle: UIUserInterfaceStyle?
         /// The bar's alpha, watched while this page is in a window.
         private var watch: NSKeyValueObservation?
 
@@ -75,20 +81,15 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
         /// The navigation bar of the page this view is in.
         var navigationBar: UINavigationBar? {
             if let bar { return bar }
-            var responder: UIResponder? = self
-            while let current = responder {
-                if let controller = current as? UIViewController, let found = controller.navigationController?.navigationBar {
-                    bar = found
-                    return found
-                }
-                responder = current.next
-            }
-            return nil
+            bar = enclosingNavigationBar
+            return bar
         }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil, let bar = navigationBar else { return }
+            guard window != nil else { return }
+            updateAppearance()
+            guard let bar = navigationBar else { return }
             if bar.alpha != target { bar.alpha = target }
             hold(bar)
         }
@@ -130,13 +131,47 @@ struct HostNavigationBarAlpha: UIViewRepresentable {
             bar.alpha = target
         }
 
+        // Scope the override to this column. The grid and the next page inherit their own appearance.
+        func updateAppearance() {
+            guard window != nil, let bar = navigationBar else { return }
+            guard let scheme else {
+                restoreAppearance()
+                return
+            }
+            if previousStyle == nil { previousStyle = bar.overrideUserInterfaceStyle }
+            let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+            if bar.overrideUserInterfaceStyle != style { bar.overrideUserInterfaceStyle = style }
+        }
+
+        private func restoreAppearance() {
+            guard let previousStyle else { return }
+            bar?.overrideUserInterfaceStyle = previousStyle
+            self.previousStyle = nil
+        }
+
         /// The page left: the bar is the next page's (or the list's) again, fully shown.
         func restore() {
+            restoreAppearance()
             if HostBarAlphaReading.probe === self { HostBarAlphaReading.probe = nil }
             watch?.invalidate()
             watch = nil
             bar?.alpha = 1
+            bar = nil
         }
+    }
+}
+
+extension UIView {
+    /// The navigation bar in this column, even when another stack is visible alongside it.
+    var enclosingNavigationBar: UINavigationBar? {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let controller = current as? UIViewController, let bar = controller.navigationController?.navigationBar {
+                return bar
+            }
+            responder = current.next
+        }
+        return nil
     }
 }
 #endif

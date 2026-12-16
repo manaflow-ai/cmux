@@ -877,7 +877,8 @@ def check_xcstrings(repo: Path, scripts_root: Path, changed: list[str]) -> dict[
 
     linter = scripts_root / "scripts" / "lint-xcstrings.py"
     if not diagnostics and linter.is_file():
-        code, out, err = _run([sys.executable, "-I", str(linter), *files], cwd=repo, timeout=10.0)
+        linter_args = [arg for rel in files for arg in ("--catalog", rel)]
+        code, out, err = _run([sys.executable, "-I", str(linter), *linter_args], cwd=repo, timeout=10.0)
         if code != 0:
             msg = next((ln.strip() for ln in (out + "\n" + err).splitlines() if ln.strip()), "lint-xcstrings.py failed")
             diagnostics.append({
@@ -944,7 +945,9 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
     if base:
         argv.extend(["--base-sha", base])
-    code, out, err = _run(argv, cwd=repo, timeout=30.0)
+    # The validator walks every test and workflow and attributes unregistered tests through git history. On
+    # hosted runners that can take longer than 30 seconds, turning valid registries into timeout failures.
+    code, out, err = _run(argv, cwd=repo, timeout=180.0)
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
@@ -1360,9 +1363,35 @@ def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             **({"Content-Type": "application/json"} if data is not None else {}),
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", "replace")
-        return json.loads(raw) if raw.strip() else {}
+    # The workflow token's hourly budget is shared by every run in the repo, so a 403/429 with 0
+    # remaining says nothing about this PR: wait for the reset (bounded) and retry, never give up at once.
+    deadline = time.monotonic() + float(os.environ.get("PREFLIGHT_RATE_WAIT_S", "150"))
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            delay = rate_limit_delay(exc.code, exc.headers, time.time())
+            if delay is None or time.monotonic() + delay > deadline:
+                raise
+            print(f"::notice::agent-preflight: GitHub API budget exhausted; waiting {delay:.0f}s for its reset", file=sys.stderr)
+            time.sleep(delay)
+
+
+def rate_limit_delay(code: int, headers: Any, now: float) -> float | None:
+    """Seconds to wait before retrying a rate-limited answer, or None when it is not one."""
+    if code not in (403, 429):
+        return None
+    retry_after = headers.get("Retry-After") if headers else None
+    if retry_after and str(retry_after).strip().isdigit():
+        return float(retry_after) + 1.0
+    if headers and str(headers.get("X-RateLimit-Remaining", "")).strip() == "0":
+        try:
+            return max(1.0, float(headers.get("X-RateLimit-Reset", "")) - now + 1.0)
+        except ValueError:
+            return 30.0
+    return None
 
 
 def fetch_github_pr_context(repo_slug: str, pr_number: int, head_sha: str, token: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[str]]:

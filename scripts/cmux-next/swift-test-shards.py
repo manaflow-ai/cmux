@@ -37,10 +37,11 @@ FUNC = re.compile(r"\bfunc[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
 COMMENT_LINE = re.compile(r"^[ \t]*//[^\n]*", re.M)
 # Memory one test process takes at its peak (the whole test bundle, AppKit and WebKit loaded): it bounds the width.
 PROCESS_GB = 4
-# Suite families that run in a shard of their own, never packed beside other suites: (target, suite-name
-# prefix). The Cloud suites drive brokers and daemons under 30-60 s deadlines; packed with CmuxNextAppTests'
-# Cl/I/Sw suites and five other targets, three of them sat 300 s until the stuck watchdog ended the shard
-# (#26809, run 40723548016, shard 4), and the same three pass alone (cmux-ci 67ca029f and f020c796).
+# Suite families that run in own shards, never packed beside other suites: (target, suite-name prefix). The Cloud
+# suites drive brokers and daemons under 30-60 s deadlines; packed with CmuxNextAppTests' Cl/I/Sw suites and five
+# other targets, three of them sat 300 s until the stuck watchdog ended the shard (#26809, run 40723548016, shard 4),
+# and the same three pass alone (cmux-ci 67ca029f and f020c796). Cloud later grew to 282 tests and its one own
+# process deadlocked before printing a test, so a large own family is split across own processes below.
 OWN_SHARDS = (("CmuxNextAppTests", "Cloud"),)
 # A process costs seconds to start (the whole test bundle loads), so a shard holds at least this many tests.
 MIN_SHARD_TESTS = 150
@@ -96,6 +97,16 @@ def prefix_units(counts: dict[str, int], share: float, prefix: str = "") -> list
     return units
 
 
+def pack_units(units: list[tuple[str, int]], bins: int) -> list[dict]:
+    """Pack indivisible suite-prefix units into balanced bins."""
+    packed: list[dict] = [{"units": [], "tests": 0} for _ in range(min(bins, len(units)) or 1)]
+    for unit, n in sorted(units, key=lambda u: -u[1]):
+        lightest = min(packed, key=lambda b: b["tests"])
+        lightest["units"].append(unit)
+        lightest["tests"] += n
+    return packed
+
+
 def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: set[str] = frozenset()) -> list[dict]:
     targets = [t for t in test_targets(package) if t not in exclude]
     if selected.strip() != "all":
@@ -109,8 +120,12 @@ def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: s
         family = {n: c for n, c in counts[target].items() if n.startswith(prefix)}
         if family:
             counts[target] = {n: c for n, c in counts[target].items() if n not in family}
-            own.append({"filter": rf"^({re.escape(target)}\.{re.escape(prefix)})", "tests": sum(family.values()),
-                        "skip": []})
+            family_tests = sum(family.values())
+            own_count = max(1, (family_tests + MIN_SHARD_TESTS - 1) // MIN_SHARD_TESTS)
+            family_units = prefix_units(family, max(family_tests / own_count, 1), prefix)
+            for packed in pack_units(family_units, own_count):
+                own.append({"filter": rf"^({re.escape(target)}\.(?:{'|'.join(sorted(packed['units']))}))",
+                            "tests": packed["tests"], "skip": []})
     # Every other shard skips the families, whose names its prefix fragments could also match.
     skip = [rf"{re.escape(t)}\.{re.escape(p)}" for t, p in OWN_SHARDS if t in counts]
     total = sum(sum(c.values()) for c in counts.values())
@@ -122,11 +137,7 @@ def plan(tests_root: Path, package: Path, selected: str, shards: int, exclude: s
             units.append((rf"{re.escape(target)}\.", sum(counts[target].values())))
         else:
             units += [(rf"{re.escape(target)}\.{frag}", n) for frag, n in prefix_units(counts[target], share)]
-    bins: list[dict] = [{"units": [], "tests": 0} for _ in range(min(shards, len(units)) or 1)]
-    for unit, n in sorted(units, key=lambda u: -u[1]):
-        lightest = min(bins, key=lambda b: b["tests"])
-        lightest["units"].append(unit)
-        lightest["tests"] += n
+    bins = pack_units(units, shards)
     packed = [{"filter": "^(" + "|".join(sorted(b["units"])) + ")", "tests": b["tests"], "skip": skip}
               for b in bins if b["units"]]
     out = sorted(packed + own, key=lambda shard: -shard["tests"])
