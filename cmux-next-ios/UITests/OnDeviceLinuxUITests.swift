@@ -63,6 +63,44 @@ final class OnDeviceLinuxUITests: XCTestCase {
         }
     }
 
+    /// The agent's whole path with a stand-in router (`LinuxAgentRehearsal`: its words are scripted, its tool
+    /// calls are not): it runs commands and writes a file in the guest, and the person's shell then runs that
+    /// file, which proves the agent worked in the same machine the terminal shows.
+    @MainActor
+    func testTheAgentRunsCommandsInTheSameLinux() throws {
+        for look in ["dark", "light"] {
+            let app = launch(look, extra: ["-cmux-mobile-ondevice-linux-rehearsal"])
+            defer { app.terminate() }
+            XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30))
+            XCTAssertTrue(waitForScreen(app, containing: "Linux on this iPhone", timeout: 180),
+                          "\(look): the shell's welcome (screen: \(screen(app)))")
+            let agentTab = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Linux on this'")).firstMatch
+            if agentTab.waitForExistence(timeout: 10) { agentTab.tap() } else { app.swipeLeft() }
+            XCTAssertTrue(app.staticTexts["What should Agent do?"].waitForExistence(timeout: 20))
+            let field = app.textViews.firstMatch
+            field.tap()
+            field.typeText("Look around, then write and run a Fibonacci script in Lua.")
+            app.buttons["Send"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'uname -sr'")).firstMatch
+                .waitForExistence(timeout: 60), "\(look): the first command's card\n\(app.debugDescription)")
+            capture("agent-running", look)
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first ten Fibonacci'")).firstMatch
+                .waitForExistence(timeout: 120), "\(look): the turn ends\n\(app.debugDescription)")
+            capture("agent-done", look)
+            // The person's shell sees the agent's file: the same machine.
+            let shTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'sh'")).firstMatch
+            if shTab.waitForExistence(timeout: 10) { shTab.tap() } else { app.swipeRight() }
+            let composer = app.textViews["Message"].exists ? app.textViews["Message"] : app.textFields["Message"]
+            XCTAssertTrue(composer.waitForExistence(timeout: 30))
+            composer.tap()
+            composer.typeText("lua /root/fib.lua | tr ' ' +")
+            app.buttons["terminal.composer.send"].tap()
+            XCTAssertTrue(waitForScreen(app, containing: "34+55+", timeout: 60),
+                          "\(look): the agent's file runs in the person's shell (screen: \(screen(app)))")
+            capture("agent-file-in-shell", look)
+        }
+    }
+
     /// The terminal's rows as text (DEBUG `-cmux-mobile-terminal-text-probe`, TerminalTextProbe).
     @MainActor
     private func screen(_ app: XCUIApplication) -> String {
@@ -81,7 +119,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(_ look: String) -> XCUIApplication {
+    private func launch(_ look: String, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -89,7 +127,7 @@ final class OnDeviceLinuxUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-devswitch.onboarding.ondeviceLinux", "on",
-                                "-cmux-mobile-ondevice-linux-open", "-cmux-mobile-terminal-text-probe"]
+                                "-cmux-mobile-ondevice-linux-open", "-cmux-mobile-terminal-text-probe"] + extra
         app.launch()
         return app
     }

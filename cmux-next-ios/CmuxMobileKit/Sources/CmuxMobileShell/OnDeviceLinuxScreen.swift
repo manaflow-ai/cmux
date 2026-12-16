@@ -80,6 +80,14 @@ final class OnDeviceLinuxSpace {
             teams: [nil] + teams.map(Optional.some),
             prepare: { request in try buildSpace.apply(to: &request) }
         )
+        #if DEBUG
+        // A UI test's stand-in router: scripted words, real commands in the guest (LinuxAgentRehearsal).
+        if LinuxAgentRehearsal.isRequested {
+            model?.baseURL = base ?? URL(string: "https://rehearsal.invalid")
+            model?.session = LinuxAgentRehearsal.session()
+            model?.accessToken = { _ in "rehearsal" }
+        }
+        #endif
     }
 }
 
