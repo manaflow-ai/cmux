@@ -113,6 +113,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/ci-infra-lay
+            /.gitmodules
             scripts/cmux-next/agent_preflight.py
             scripts/cmux-next/arch-ratchet.py
             scripts/cmux-next/arch_counts.py
