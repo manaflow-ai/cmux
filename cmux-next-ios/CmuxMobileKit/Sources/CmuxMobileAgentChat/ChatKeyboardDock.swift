@@ -1899,6 +1899,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         noteMotion("jump", detail: String(format: "toTop=%d animated=%d from=%.2f bottom=%.2f by ", toTop ? 1 : 0, animated ? 1 : 0,
                                           scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
         #endif
+        // Jump to top asked again while one is on its way (a status bar tapped again and again, Aziz
+        // 2026-12-15: "hitting jump to top in consecutive fashion in chief makes the app hang and crash"):
+        // it goes where that one goes, so it waits for it. Taken over, each ask had cut the one before
+        // short and started another on the turns of a half-moved store.
+        if toTop, topJumpInFlight {
+            #if DEBUG
+            noteMotion("top", detail: "asked again while one lands: joined")
+            #endif
+            ChatPerfSignal.count("chat.topJoined")
+            return
+        }
         // A jump ends the reader's own drag and fling first, before its layout pass.
         list.readerMoved()
         scrollView.haltScrollMomentum()
@@ -1928,6 +1939,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         endTopSwap()
         endTopWait()
         jumpToBottom(animated: animated)
+    }
+
+    /// A jump to the top is on its way and lands by itself: the list is becoming the oldest page held, or
+    /// its one-screen motion onto it runs. Not a hold for the store (`topWait`): a second ask ends that.
+    var topJumpInFlight: Bool {
+        topWait == nil && (list.topJumpLands || scrollView.layer.animation(forKey: Self.topSwapKey) != nil)
     }
 
     /// The list now holds the oldest page this phone holds (`ChatTranscriptList.showOldest`), or the
@@ -2515,6 +2532,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             "cardTop=\(f(card?.minY))", "cardBottom=\(f(card?.maxY))",
             "contentBottom=\(f(contentHeight > 0 ? contentBottom : nil))",
             "emptyMid=\(f(empty?.midY))",
+            // What centers the new-chat prompt (NewChatOpenShiftUITests): the open area in the
+            // window (model values), the header's bottom, the external stack's measured rest, the
+            // page's left edge as drawn (a push slides it) and the prompt's alpha.
+            "open=\(f(window.map { view.convert(openArea.layoutFrame, to: $0).minY })),\(f(window.map { view.convert(openArea.layoutFrame, to: $0).maxY }))",
+            "header=\(f(headerBottom))", "rest=\(f(externalRest))", "pageX=\(f(pres(view)?.minX))",
+            "emptyAlpha=\(f(surfaceIsEmpty ? emptyHost.view.alpha : nil))",
+            "ctl=\(UInt(bitPattern: ObjectIdentifier(self).hashValue))",
             "nav=\(f(navBar?.minY)),\(f(navBar?.maxY))",
             "tracking=\(scrollView.isTracking ? 1 : 0)",
             "offset=\(f(scrollBoundsY))",
