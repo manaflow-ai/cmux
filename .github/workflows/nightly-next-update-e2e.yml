@@ -105,6 +105,7 @@ jobs:
             curl -fsS --retry 3 -o "$dmg" "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$build.dmg"
             echo "== build $build"
             status=0
+            xstatus=0
             python3 -I scripts/ci/floor_symbols.py "$dmg" --json "$RUNNER_TEMP/floor-$build.json" | tee "$RUNNER_TEMP/floor-$build.txt" || status=$?
             { echo "### Floor symbols, build $build: exit $status"; echo '```'; cat "$RUNNER_TEMP/floor-$build.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             # 1 is a missing symbol (red); 2 is a check that could not run (a warning, never red).
@@ -115,14 +116,16 @@ jobs:
               # The record is checked against the same build at once: it must find what the dlsym check found.
               if python3 -I scripts/ci/floor_symbols.py "$dmg" --write-exports "$RUNNER_TEMP/floor-exports-macos-26.json.gz"; then
                 python3 -I scripts/ci/floor_symbols.py "$dmg" --against "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
-                  | tee -a "$GITHUB_STEP_SUMMARY" || true
+                  | tee -a "$GITHUB_STEP_SUMMARY" || xstatus=$?
               else
                 echo "::warning::the floor exports record could not be written"
               fi
             else
               python3 -I scripts/ci/floor_symbols.py "$dmg" --against "$RUNNER_TEMP/floor-exports-macos-26.json.gz" \
-                | tee -a "$GITHUB_STEP_SUMMARY" || true
+                | tee -a "$GITHUB_STEP_SUMMARY" || xstatus=$?
             fi
+            # The exports cross-check only warns; the dlsym check above decides red.
+            if [ "$xstatus" != 0 ]; then echo "::warning::floor exports cross-check exited $xstatus on build $build"; fi
             rm -f "$dmg"
           done
           exit "$rc"
