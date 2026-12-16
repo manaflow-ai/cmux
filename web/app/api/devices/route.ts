@@ -39,7 +39,7 @@ import {
 } from "../../../services/account/deletionLock";
 import { sanitizeServerPublishedRoutes } from "../../../services/iroh/publicationPolicy";
 import { enforceNativeIngressRateLimit } from "../../../services/nativeIngressRateLimit";
-import { readBoundedJsonRecord } from "../../../services/subrouter/boundedJson";
+import { readBoundedJsonRecord } from "../../../services/subrouter/boundedJson"; // fleet-only-ok: every user gets the request body size limit
 import {
   presenceTouchIntervalMs,
   registrationIsUnchanged,
