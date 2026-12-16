@@ -1,5 +1,7 @@
 import argparse
 import hashlib
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -229,6 +231,138 @@ class PreparedTransfer(unittest.TestCase):
 
     def recover(self):
         transfer.recover(self.args, self.responses.__getitem__, self.download)
+
+    def enable_cache(self):
+        ci = Path(transfer.__file__).parent / "ci"
+        with mock.patch.object(sys, "path", [str(ci), *sys.path]):
+            import node_product_cache as cache
+            import peer_product_source as peer
+        self.cache, self.peer = cache, peer
+        self.args.lan_cache = True
+        self.store = cache.Store(self.root / "cache")
+        env = mock.patch.dict("os.environ", RUNNER_NAME="cmux1-glaeda-1",
+                              CMUX_NODE_PRODUCT_CACHE_ROOT=str(self.store.root),
+                              CMUX_NODE_PRODUCT_CACHE_MAX_BYTES="536870912")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_prepared_zip_seeds_and_reuses_same_mac_before_lan(self):
+        self.enable_cache()
+        self.args.archive = self.zip
+        self.recover()
+        self.args.archive = None
+        self.args.out = self.root / "second.tar.gz"
+        with mock.patch.object(self.peer, "lan_helper", side_effect=AssertionError("local hit expected")):
+            self.recover()
+        self.assertEqual(self.fetches, [])
+        self.assertEqual(self.args.out.read_bytes(), self.payload)
+
+    def test_prepared_zip_peer_hit_and_corrupt_peer_fallback(self):
+        self.enable_cache()
+
+        def peer_fetch(identity, destination, helper, *, timeout):
+            self.assertEqual((identity.producer_run_id, identity.producer_run_attempt, identity.source_revision,
+                              identity.artifact_id, identity.archive_digest),
+                             (77, 1, self.args.source, 79, self.args.zip_sha256))
+            self.assertLessEqual(timeout, 90)
+            destination.mkdir()
+            (destination / self.cache.ARCHIVE_NAME).write_bytes(data)
+            return {"hit": True}
+
+        with mock.patch.object(self.peer, "lan_helper", return_value=Path("/trusted")), \
+                mock.patch.object(self.peer, "lan_fetch_exact", side_effect=peer_fetch) as fetch:
+            data = self.zip.read_bytes()
+            self.recover()
+            self.assertEqual(self.fetches, [])
+            self.assertEqual(self.args.out.read_bytes(), self.payload)
+            self.args.out = self.root / "again.tar.gz"
+            data = b"!" * len(data)
+            with mock.patch.object(self.cache, "materialize_nightly", return_value=False):
+                self.recover()
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(self.fetches, ["actions/artifacts/79/zip"])
+            self.assertEqual(self.args.out.read_bytes(), self.payload)
+
+    def test_cache_follows_authorization_and_cannot_replace_the_inner_pin(self):
+        self.enable_cache()
+        with mock.patch.object(self.peer, "lan_helper", side_effect=AssertionError("metadata first")):
+            for key, value in (("attempt", 2), ("arch", "x86_64"), ("source", "b"*40),
+                               ("run", 42), ("zip_sha256", "b"*64)):
+                with self.subTest(key=key), mock.patch.object(self.args, key, value), self.assertRaises(ValueError):
+                    with mock.patch.dict(self.responses, {"actions/runs/42": self.run_record}):
+                        self.recover()
+        self.args.archive = self.zip
+        self.args.tar_sha256 = "c"*64
+        self.notice["message"] = self.notice["message"].replace(hashlib.sha256(self.payload).hexdigest(),
+                                                               self.args.tar_sha256)
+        with self.assertRaisesRegex(ValueError, "payload: SHA-256 mismatch"):
+            self.recover()
+        self.assertFalse(self.args.out.exists())
+        self.assertFalse(list(self.store.root.glob("objects/*/*")))
+
+    def test_signer_consumes_only_the_authorized_producer_zip(self):
+        import yaml
+        self.enable_cache()
+        self.args.archive = self.zip
+        self.recover()
+        root = Path(transfer.__file__).resolve().parents[1]
+        jobs = yaml.safe_load((root / ".github/workflows/nightly.yml").read_text())["jobs"]
+        prepare = jobs["prepare-nightly-variant-primary"]
+        step = next(s for s in prepare["steps"] if s.get("id") == "rc-pin")
+        signer = jobs["build-sign-notarize-nightly"]
+        download = next(s for s in signer["steps"] if s.get("id") == "prepared-app-parallel")
+        self.assertIn("needs.prepare-nightly-variant-primary.outputs[matrix.variant]", download["env"]["RC_PREPARED_PIN"])
+        for arch in ("arm64", "x86_64", "universal"):
+            output = prepare["outputs"][arch]
+            self.assertIn(f"steps.{step['id']}.outputs.{arch}", output)
+        self.assertIn("upload-prepared-app-for-signing.outputs.artifact-digest", step["env"]["ZIP_DIGEST"])
+        self.assertIn("upload-prepared-app-for-signing.outputs.artifact-id", step["env"]["ZIP_ID"])
+
+        env = dict(os.environ, GITHUB_RUN_ID="77", GITHUB_RUN_ATTEMPT="1", GITHUB_SHA=self.args.source,
+                   GITHUB_REPOSITORY=transfer.REPO, GITHUB_REF="refs/heads/rc/v2.0.0", GITHUB_REF_PROTECTED="true",
+                   GITHUB_EVENT_NAME="push", GITHUB_JOB="build-sign-notarize-nightly", NIGHTLY_VARIANT="arm64",
+                   PREPARED_APP_ARTIFACT=self.artifact["name"], TRACK="rc", NIGHTLY_FAST_BUILD="false",
+                   ZIP_ID="79", ZIP_DIGEST=self.args.zip_sha256, GITHUB_OUTPUT=str(self.root / "outputs"))
+        (self.root / "prepared-app-handoff").mkdir()
+        (self.root / "prepared-app-handoff" / transfer.MEMBER).write_bytes(self.payload)
+        control = self.root / ".nightly-signing-control" / "scripts"
+        (control / "ci").mkdir(parents=True)
+        for name in ("rc_fetch_prepared.py", "rc_prepared_probe.py"):
+            (control / name).write_bytes((root / "scripts" / name).read_bytes())
+        for name in ("node_product_cache.py", "peer_product_source.py", "ci_process_tree.py"):
+            (control / "ci" / name).symlink_to(root / "scripts" / "ci" / name)
+        (control / "ci" / "download-run-artifact.py").write_text("raise SystemExit(17)")
+        subprocess.run(["bash", "-e", "-c", step["run"]], env=env, cwd=self.root, check=True)
+        key, stamp = (self.root / "outputs").read_text().strip().split("=")
+        self.assertEqual(key, "arm64")
+        pin = stamp
+        # The exact workflow command must fall back on a miss without reaching GitHub in this test.
+        script = download["run"]
+        fake = self.root / "gh"
+        fake.write_text("#!/bin/sh\nexit 1\n")
+        fake.chmod(0o700)
+        env.update(PATH=str(self.root) + os.pathsep + env["PATH"], GITHUB_RUN_ATTEMPT="2", RC_PREPARED_PIN=pin)
+        def probe(**changes):
+            return subprocess.run(["bash", "-e", "-c", script], cwd=self.root, env={**env, **changes}).returncode
+        self.assertEqual(probe(), 17)
+        fake.write_text('#!/bin/sh\ncase "$*" in *attempts/1/jobs*) cat jobs.json;; *) cat artifact.json;; esac\n')
+        (self.root / "artifact.json").write_text(json.dumps(self.artifact))
+        (self.root / "jobs.json").write_text(json.dumps({"total_count": 1, "jobs": [self.job]}))
+        for changes in [dict(GITHUB_RUN_ID="88"), dict(GITHUB_SHA="b"*40), dict(NIGHTLY_VARIANT="x86_64"),
+                        dict(GITHUB_REF_PROTECTED="false"), dict(TRACK="nightly"), dict(GITHUB_EVENT_NAME="pull_request"),
+                        dict(RC_PREPARED_PIN=pin.replace(",1,", ",3,")), dict(RC_PREPARED_PIN=""), dict(RUNNER_NAME="untrusted")]:
+            with self.subTest(changes=changes):
+                self.assertEqual(probe(**changes), 17)
+                self.assertFalse((self.root / "prepared-app" / transfer.MEMBER).exists())
+        for changes in ({"run_attempt": 2}, {"head_sha": "f"*40}, {"conclusion": "failure"}, {}):
+            (self.root / "jobs.json").write_text(json.dumps({"total_count": 1, "jobs": [{**self.job, **changes}]}))
+            if changes:
+                self.assertEqual(probe(), 17)
+        (self.root / "artifact.json").write_text(json.dumps({**self.artifact, "expired": True}))
+        self.assertEqual(probe(), 17)
+        (self.root / "artifact.json").write_text(json.dumps(self.artifact))
+        self.assertEqual(probe(), 0)
+        self.assertEqual((self.root / "prepared-app" / transfer.MEMBER).read_bytes(), self.payload)
 
     def test_recovers_only_pinned_archive_from_successful_producer_of_failed_run(self):
         self.recover()

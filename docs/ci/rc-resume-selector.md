@@ -42,6 +42,28 @@ command does not admit a failed run for signing, prove compatibility with
 a different commit, or turn a prepared app into a public release candidate.
 The existing signer and publisher checks still apply.
 
+### Reuse the verified ZIP on the Mac LAN
+
+On an owned, non-signing Mac with the existing runner environment and node
+product store, add `--lan-cache` to the recovery command above. It checks the
+same GitHub metadata, tries that Mac's immutable store, then asks the installed
+trusted LAN helper for the exact ZIP digest for up to 60 seconds. A miss uses
+the normal GitHub download. With `--archive PATH --lan-cache` the supplied ZIP
+is the source. After both digests and the producer are verified, a best-effort
+cache fill has 30 seconds. Use a fresh output path for each recovery.
+
+On a protected RC push, a successful primary preparation passes its per-slice
+pins to the signer. A signer-only retry can use that retained ZIP when GitHub
+supplies the earlier job outputs. On a cache hit the signer checks the upload
+and exact producer attempt through GitHub, verifies the ZIP and inner tarball
+and leaves the usual restore and signing checks in charge. Missing pins, an
+unavailable helper or a rejected cache entry leave the ranged GitHub download
+and its fallback in place. No archive is executed by either transfer tool.
+
+Linux prepares the original archive off the Mac LAN. The first transfer still
+needs the durable upload or a separately retained copy. Runs created before
+the workflow emitted pins cannot use the new signer path.
+
 ## Boundaries before integration
 
 - A retained `cmux-nightly-unsigned-app` can supply more than one architecture

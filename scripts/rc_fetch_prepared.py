@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -59,6 +60,89 @@ def verify(stream, expected, phase, output=None):
     require(size and digest.hexdigest() == expected, f"{phase}: SHA-256 mismatch")
 
 
+def cache_context(pin):
+    """Only use the existing owned Mac store. An archive is never its own authority."""
+    if not getattr(pin, "lan_cache", False):
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
+    try:
+        import node_product_cache as cache
+        import peer_product_source as peer
+    except ImportError:
+        return None
+    finally:
+        sys.path.pop(0)
+    if not cache.OWNED_RUNNER.fullmatch(os.environ.get("RUNNER_NAME", "")):
+        return None
+    store = cache.configured_existing_store()
+    if store is None:
+        return None
+    contract = f"rc-prepared-zip-v1:{pin.branch}:{pin.arch}:{pin.tar_sha256}"
+    identity = cache.Identity(repository=REPO, artifact_id=pin.artifact, provider_digest=pin.zip_sha256,
+                              archive_digest=pin.zip_sha256, product_contract=hashlib.sha256(contract.encode()).hexdigest(),
+                              source_revision=pin.source, producer_run_id=pin.run, producer_run_attempt=pin.attempt)
+    return cache, peer, store, identity
+
+
+def cached_zip(context, folder):
+    cache, peer, store, identity = context
+    for source in ("local", "lan"):
+        dest = folder / source
+        try:
+            if source == "local":
+                if not cache.materialize_nightly(store, identity, dest):
+                    continue
+            else:
+                helper = peer.lan_helper()
+                if not helper or not peer.lan_fetch_exact(identity, dest, helper, timeout=60)["hit"]:
+                    continue
+            archive = dest / cache.ARCHIVE_NAME
+            if not archive.is_symlink() and archive.is_file() and 0 < archive.stat().st_size <= MAX_BYTES:
+                with archive.open("rb") as stream:
+                    verify(stream, identity.archive_digest, source)
+                print(f"Found prepared ZIP in {source} cache")
+                return archive
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
+def seed_zip(context, archive):
+    # Isolate the optional cache fill from gh credentials and bound any lock wait.
+    cache, _, store, identity = context
+    env = dict(GITHUB_REPOSITORY=REPO, CMUX_NODE_PRODUCT_CACHE_ROOT=str(store.root),
+               CMUX_NODE_PRODUCT_CACHE_MAX_BYTES=str(cache.budget_bytes()),
+               CMUX_PRODUCT_SOURCE_REVISION=identity.source_revision, ARTIFACT_ID=str(identity.artifact_id),
+               ARTIFACT_PROVIDER_DIGEST=identity.provider_digest, EXPECTED_SHA256=identity.archive_digest,
+               CMUX_PRODUCT_CONTRACT=identity.product_contract, CMUX_PRODUCT_PRODUCER_RUN_ID=str(identity.producer_run_id),
+               CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT=str(identity.producer_run_attempt))
+    try:
+        subprocess.run([sys.executable, "-IB", cache.__file__, "seed-nightly", str(archive)],
+                       env=env, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        print("Prepared ZIP cache fill unavailable", file=sys.stderr)
+
+
+def validate_artifact(pin, artifact, name):
+    origin = artifact["workflow_run"]
+    require(artifact["id"] == pin.artifact and artifact["name"] == name and artifact["expired"] is False
+            and origin["id"] == pin.run and origin["repository_id"] == origin["head_repository_id"] == REPO_ID
+            and origin["head_sha"] == pin.source and origin["head_branch"] == pin.branch
+            and 0 < artifact["size_in_bytes"] <= MAX_BYTES and artifact["digest"] == "sha256:" + pin.zip_sha256,
+            "lookup: wrong, expired or mismatched artifact")
+
+
+def extract_payload(pin, artifact, archive, payload):
+    with archive.open("rb") as stream:
+        require(os.fstat(stream.fileno()).st_size == artifact["size_in_bytes"], "archive: size mismatch")
+        verify(stream, pin.zip_sha256, "archive")
+        with zipfile.ZipFile(stream) as zipped:
+            require(zipped.namelist() == [MEMBER] and zipped.getinfo(MEMBER).file_size <= MAX_BYTES,
+                    "archive: expected only the prepared app")
+            with zipped.open(MEMBER) as member, payload.open("xb") as out:
+                verify(member, pin.tar_sha256, "payload", out)
+
+
 def recover(pin, read=request, fetch=download):
     require(all(i > 0 for i in (pin.run, pin.attempt, pin.job, pin.artifact)), "invalid pin")
     require(re.fullmatch(r"rc/v[0-9]+(?:\.[0-9]+){2,3}", pin.branch)
@@ -91,27 +175,22 @@ def recover(pin, read=request, fetch=download):
             and records[0]["message"] == f"variant={pin.arch} artifact={name} sha256={pin.tar_sha256} publish=true fast=false",
             "lookup: missing, ambiguous or mismatched producer digest")
     artifact = read(f"actions/artifacts/{pin.artifact}")
-    origin = artifact["workflow_run"]
-    require(artifact["id"] == pin.artifact and artifact["name"] == name and artifact["expired"] is False
-            and origin["id"] == pin.run and origin["repository_id"] == origin["head_repository_id"] == REPO_ID
-            and origin["head_sha"] == pin.source and origin["head_branch"] == pin.branch
-            and job["started_at"] <= artifact["created_at"] <= job["completed_at"]
-            and 0 < artifact["size_in_bytes"] <= MAX_BYTES and artifact["digest"] == "sha256:" + pin.zip_sha256,
-            "lookup: wrong, expired or mismatched artifact")
+    validate_artifact(pin, artifact, name)
+    require(job["started_at"] <= artifact["created_at"] <= job["completed_at"], "lookup: wrong upload time")
     with tempfile.TemporaryDirectory(dir=pin.out.parent) as tmp:
-        archive = pin.archive or Path(tmp) / "artifact.zip"
-        if pin.archive is None:
+        context = cache_context(pin)
+        archive = pin.archive
+        if context and not archive:
+            archive = cached_zip(context, Path(tmp))
+        if not archive:
+            archive = Path(tmp) / "artifact.zip"
             fetch(f"actions/artifacts/{pin.artifact}/zip", archive)
         payload = Path(tmp) / MEMBER
-        with archive.open("rb") as stream:
-            require(os.fstat(stream.fileno()).st_size == artifact["size_in_bytes"], "archive: size mismatch")
-            verify(stream, pin.zip_sha256, "archive")
-            with zipfile.ZipFile(stream) as zipped:
-                require(zipped.namelist() == [MEMBER] and zipped.getinfo(MEMBER).file_size <= MAX_BYTES,
-                        "archive: expected only the prepared app")
-                with zipped.open(MEMBER) as member, payload.open("xb") as out:
-                    verify(member, pin.tar_sha256, "payload", out)
+        extract_payload(pin, artifact, archive, payload)
         check_run()
+        if context and archive.parent != Path(tmp) / "local":
+            seed_zip(context, archive)
+            check_run()
         os.link(payload, pin.out)  # atomic no-replace, including two concurrent readers
 
 
@@ -124,6 +203,7 @@ def main():
     parser.add_argument("--arch", choices=("arm64", "x86_64", "universal"), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--archive", type=Path, help="Already downloaded ZIP. Still checks Actions metadata.")
+    parser.add_argument("--lan-cache", action="store_true", help="Reuse and seed verified ZIPs on owned Macs")
     args = parser.parse_args()
     try:
         recover(args)
