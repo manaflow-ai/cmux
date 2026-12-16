@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "aa9acfd0be6448c6dcfa183e0cc993d953f105fad2ebac3048c27d83930061dd",
-      "size": 90011
+      "sha256": "307856f2f63450904979bf5279bb6cf99e653ae4f09b4ac2fa0cc6a77dbf7531",
+      "size": 90021
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2402,7 +2402,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "f33c92606e61f5c979d0e604a3dc7542d7fb08f2d70eaa5a4fbbd24ae311aa2d",
+      "sha256": "451e091652bfba7659b9c1ea5802c4b1ca0e02dbe01345d1f49671259ac262ce",
       "size": 8835
     },
     {
@@ -2842,13 +2842,13 @@
     },
     {
       "path": "SendRequest.java",
-      "sha256": "78028a5d36d793ed571ad016d847035222322c78a9c66cb575ada4c1f92617ef",
-      "size": 7685
+      "sha256": "f70770a3199d68a9c1f315cfe9fcc2570d017939be1b15e647676e80cbfa0ad3",
+      "size": 7768
     },
     {
       "path": "SendResult.java",
-      "sha256": "4ed5dd93c25f7e8508a2c1f0913c626b3ae936dcd4f8b9afad882e1eb4101011",
-      "size": 1792
+      "sha256": "dd458530004ebd3d4cdaf202a1e844e8768d908e9ee854aa3debc94f26ada90c",
+      "size": 2438
     },
     {
       "path": "ServerStatsCommandConnections.java",
@@ -4017,7 +4017,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77",
+  "ir_sha256": "b1bf28ed9b52b69a364558a60c59198e0bf7b2967bfdff8100304b371a584e95",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
