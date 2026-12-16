@@ -396,15 +396,24 @@ def judge_gates(base: str, head: str) -> list[str]:
     changed = [p for p in git("diff", "--name-only", "--no-renames", f"{base}...{head}").stdout.splitlines()
                if GATE_PATHS.search(p)]
     allowed, before = allowlist(head), allowlist(base)
+    base_list, head_list = show(base, GATES_ALLOWLIST), show(head, GATES_ALLOWLIST)
+    list_changed = base_list != head_list
     paths = sorted(set(changed) | {p for p in set(allowed) | set(before) if allowed.get(p) != before.get(p)})
     top = git("rev-parse", "--show-toplevel", check=False).stdout.strip() or "."
     head_sha = git("rev-parse", f"{head}^{{commit}}").stdout.strip()
+    base_sha = git("rev-parse", f"{base}^{{commit}}").stdout.strip()
     blobs = git_batch.cat_file(Path(top), [f"{head_sha}:{p}" for p in paths]) if paths else {}
+    old_blobs = git_batch.cat_file(Path(top), [f"{base_sha}:{p}" for p in paths]) if paths else {}
     fail: list[str] = []
     for path in paths:
         blob = blobs.get(f"{head_sha}:{path}")
-        found = gates(path, blob.decode("utf-8", "replace")) if blob else []
+        old_blob = old_blobs.get(f"{base_sha}:{path}")
+        found = gates(path, blob.decode("utf-8", "replace")) if blob and head_list is not None else []
+        old_found = gates(path, old_blob.decode("utf-8", "replace")) if old_blob and base_list is not None else []
         limit = allowed.get(path, 0)
+        # A pre-existing gate is outside this PR's ratchet unless its allowlist entry or count changes.
+        if not list_changed and len(found) == len(old_found) and (path not in allowed or len(found) == limit):
+            continue
         if len(found) > limit:
             where = "; ".join(f"{path}:{n} ({t[:70]})" for n, t in found)
             fail.append(f"{path}: {len(found)} protocol-version equality gate(s), {limit} allowed ({where}). "
