@@ -18,6 +18,8 @@ import time
 from typing import Callable
 
 from . import arms as armsmod
+from . import cursor_probe
+from . import platform_env as penv
 from .mcp import McpClient
 from .tasks import POLICY_ERROR_RE, TaskEnv, Transcript
 
@@ -55,6 +57,10 @@ def screenshot_scale(size: tuple[int, int] | None, win: dict) -> tuple[float, fl
     if size is None or win.get("w", 0) <= 0 or win.get("h", 0) <= 0:
         return None
     return (size[0] / win["w"], size[1] / win["h"])
+
+
+def _xy(point: tuple[float, float]) -> dict:
+    return {"x": point[0], "y": point[1]}
 
 
 class Case:
@@ -174,6 +180,36 @@ def _cases() -> list[Case]:
         s = c.wait_state("form", lambda s: s["first_visible"] > before)
         return (s["first_visible"] > before and not r.is_error,
                 f"first_visible {before} -> {s['first_visible']} reported_errors={int(r.is_error)}")
+
+    @case
+    def case_agent_cursor_visible(c: Ctx):
+        """The person sees where the agent acts: the agent cursor (a blue kite) is drawn at the point.
+
+        Read from the screen the person sees (screencapture), never from the server's own screenshot. The
+        pointer goes to one widget, then a region around a second is captured before and after the move to
+        it; the pixels that turned kite blue must be enough for a kite and sit around the point."""
+        if c.env.fake or c.kind != "cmux" or penv.platform_name() != "macos":
+            return True, "skipped: needs cmux on a macOS display"
+        w = c.ensure_frame("form", "CU Eval Form")
+        frame = w.raw.get("frame") or c.state("form").get("window") or {}
+        if "x" not in frame or "y" not in frame:
+            return False, f"no window origin to place the point on screen: {json.dumps(frame)[:120]}"
+        first = c.ad.call("move_pointer", {"window_id": str(w.window_id), **_xy(c.point("form", "subscribe", 0.15))})
+        time.sleep(0.8)
+        px, py = c.point("form", "increment")
+        sx, sy = c.scale["form"]
+        gx, gy = frame["x"] + px / sx, frame["y"] + py / sy
+        half = 80  # wide enough for a title bar's offset between the window frame and its content
+        before = cursor_probe.capture(gx - half, gy - half, 2 * half, 2 * half)
+        r = c.ad.call("move_pointer", {"window_id": str(w.window_id), "x": px, "y": py})
+        time.sleep(0.8)  # the glide takes 0.15 to 0.3 s
+        after = cursor_probe.capture(gx - half, gy - half, 2 * half, 2 * half)
+        k = cursor_probe.kite_pixels(before, after)
+        # The kite's tip is on the point and its body hangs down and right of it.
+        cx, cy = k["centroid"] or (None, None)
+        near = cx is not None and 0.3 <= cx <= 0.85 and 0.3 <= cy <= 0.9
+        ok = (not first.is_error and not r.is_error and k["kite_px"] >= cursor_probe.MIN_KITE_PIXELS and near)
+        return ok, json.dumps({**k, "point_pt": [round(gx), round(gy)], "errors": int(first.is_error) + int(r.is_error)})
 
     @case
     def case_denied_app_refused(c: Ctx):

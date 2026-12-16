@@ -7,7 +7,7 @@ import argparse
 import json
 import sys
 
-from . import multi_agent, report, runner, selftest, tooltier
+from . import incremental, multi_agent, report, runner, scoreboard, selftest, tooltier
 from .tasks import load_tasks
 
 
@@ -31,8 +31,10 @@ def main(argv=None) -> int:
     ls = sub.add_parser("list", help="list tasks")
     ls.add_argument("--split", default="all")
 
-    for name in ("run", "prereg"):
-        r = sub.add_parser(name, help="run agent task evals" if name == "run" else "write a pre-registration file")
+    helps = {"run": "run agent task evals", "prereg": "write a pre-registration file",
+             "plan": "print which cases an incremental run would run and which it would carry (runs nothing)"}
+    for name in ("run", "prereg", "plan"):
+        r = sub.add_parser(name, help=helps[name])
         r.add_argument("--arms", default="cmux-cu,cua-driver-0.38.0")
         r.add_argument("--agent", choices=["claude", "codex"], default="claude")
         r.add_argument("--model", required=True)
@@ -41,9 +43,12 @@ def main(argv=None) -> int:
         r.add_argument("--split", default="dev", choices=["dev", "heldout", "all"])
         r.add_argument("--max-turns-cap", type=int)
         r.add_argument("--seed", type=int, default=1)
-        if name == "run":
+        if name in ("run", "plan"):
             r.add_argument("--out", default="out")
             r.add_argument("--prereg")
+            r.add_argument("--incremental", nargs="?", const="", default=None, metavar="LEDGER",
+                           help="skip cases whose inputs and last pass are unchanged (ledger: OUT/ledger.json)")
+            r.add_argument("--rev", help="the build under test, recorded in the ledger")
         else:
             r.add_argument("--out", default="prereg.json")
             r.add_argument("--primary", default="success rate, cmux-cu minus cua-driver-0.38.0, Newcombe 95% CI")
@@ -54,7 +59,20 @@ def main(argv=None) -> int:
     rp.add_argument("--runs", help="comma list of agent run ids for both reports (omits tool tier; default: every run in --out)")
     rp.add_argument("--reparse", action="store_true", help="rebuild calls.jsonl from the stored stream logs first")
 
+    sb = sub.add_parser("scoreboard", help="append OUT's newest run to the HQ scoreboard (BOARD/computer-use.{jsonl,md})")
+    sb.add_argument("--out", default="out")
+    sb.add_argument("--suite", required=True, help="cueval, tools, multi-agent, or an external suite's name")
+    sb.add_argument("--rev", required=True)
+    sb.add_argument("--board", required=True, help="the directory of the page (cmuxterm-hq docs/evals)")
+    sb.add_argument("--run", help="the agent run id (default: the newest in --out)")
+    sb.add_argument("--note")
+
     a = p.parse_args(argv)
+    if a.cmd == "scoreboard":
+        entry = scoreboard.entry_for_out(a.out, a.suite, a.rev, a.run, a.note)
+        jsonl, md = scoreboard.append(entry, a.board)
+        print(f"{entry['ok']}/{entry['n']} ran {entry['ran']} carried {entry['carried']}: appended to {jsonl}, {md}")
+        return 0
     if a.cmd == "selftest":
         return selftest.main(a.out)
     if a.cmd == "tools":
@@ -94,7 +112,25 @@ def main(argv=None) -> int:
             json.dump(reg, f, indent=2)
         print(f"wrote {a.out} (digest {reg['digest'][:12]}); commit it before the run")
         return 0
-    runner.run(arms, a.agent, a.model, a.trials, a.out, ids, a.split, a.seed, a.prereg, a.max_turns_cap)
+    ledger = None
+    if a.incremental is not None:
+        import os
+        ledger = a.incremental or os.path.join(a.out, "ledger.json")
+    if a.cmd == "plan":
+        from . import arms as armsmod, platform_env
+        plat = platform_env.platform_name()
+        tasks = load_tasks(ids, a.split, plat)
+        cases = [(arm, t["id"], incremental.case_hash(t, armsmod.load_arm(arm), a.agent, a.model, plat,
+                                                      a.max_turns_cap)) for t in tasks for arm in arms]
+        to_run, carried = incremental.plan(cases, incremental.load(ledger or "out/ledger.json"), a.trials)
+        for arm, task in to_run:
+            print(f"RUN   {arm:20} {task}")
+        for c in carried:
+            print(f"CARRY {c['arm']:20} {c['task']:28} {c['ok']}/{c['n']} from {c['run_id']} ({c['wall_s']}s)")
+        print(f"{len(to_run)} to run, {len(carried)} carried, ~{sum(c.get('wall_s') or 0 for c in carried):.0f}s saved")
+        return 0
+    runner.run(arms, a.agent, a.model, a.trials, a.out, ids, a.split, a.seed, a.prereg, a.max_turns_cap,
+               incremental=ledger, rev=a.rev)
     print(report.text_summary(a.out))
     print(f"report: {report.render(a.out)}")
     return 0

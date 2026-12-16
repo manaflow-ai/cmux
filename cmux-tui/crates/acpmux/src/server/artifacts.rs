@@ -187,10 +187,7 @@ fn handle_get(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
         if let Some(text) = content.text {
             obj.insert("content".to_owned(), Value::String(text));
         } else {
-            obj.insert(
-                "contentBase64".to_owned(),
-                Value::String(BASE64.encode(&content.bytes)),
-            );
+            obj.insert("contentBase64".to_owned(), Value::String(BASE64.encode(&content.bytes)));
         }
     }
     Ok(out)
