@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Force quit with agents at work: quit_gamut_check.py with one more quit path, `forcequit`.
 
-`forcequit` is the force quit a person gives from the Dock or the Force Quit window: NSRunningApplication
-forceTerminate on the app, which macOS also carries to every process the app is responsible for. Before the
+`forcequit` is NSRunningApplication forceTerminate on the app. `forcequit-dock` is the Dock's Force Quit as it
+was seen on 2026-12-15: the same, plus SIGTERM to every process macOS attributes to the app. Before the
 quit, each round records which of the run's processes macOS attributes to the app (`responsible_to_app`), so a
 base whose agent hosts are attributed to it and a head whose hosts are their own show apart.
 
@@ -36,7 +36,8 @@ import relaunch_restore_check as l5  # noqa: E402
 RECORD_MAX_S = 300  # the recorder's own bound; a round stops it once its checks are done
 RECORD_READY_S = 60
 
-q.PATHS = q.PATHS + ("forcequit",)
+FORCE_PATHS = ("forcequit", "forcequit-dock")
+q.PATHS = q.PATHS + FORCE_PATHS
 _libc = ctypes.CDLL(None)
 
 
@@ -91,8 +92,24 @@ def process_rows(pids) -> dict[int, str]:
     return rows
 
 
+def sigterm_attributed(owners: dict[int, int | None], app_pid: int) -> list[int]:
+    """`forcequit-dock`: SIGTERM to each process OWNERS attributes to APP_PID, as the Dock's Force Quit sent on
+    2026-12-15 (nine SIGTERMs in 1.7 s to the app's responsible processes, the agent hosts among them). The pids
+    sent to, in order."""
+    sent = []
+    for p, owner in sorted(owners.items()):
+        if owner != app_pid or p == app_pid:
+            continue
+        try:
+            os.kill(p, signal.SIGTERM)
+        except OSError:
+            continue
+        sent.append(p)
+    return sent
+
+
 def quit_app(app, path: str):
-    if path != "forcequit":
+    if path not in FORCE_PATHS:
         return _quit_app(app, path)
     pid = app.process.pid
     pids = [p for p in smoke.own_pids(app.root) if p != pid]
@@ -111,6 +128,10 @@ def quit_app(app, path: str):
     done = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
     if "sent" not in done.stdout:
         return f"the force quit was not sent: {(done.stdout + done.stderr).strip()[:200]}", None
+    if path == "forcequit-dock":
+        # forceTerminate alone was measured not to reach the app's responsible processes (run 4: the agent alive
+        # after the app ended, base and head); the Dock's own Force Quit of 12-15 did. Send what it sent.
+        _attribution["dock_sigterm"] = [f"{p} {command_of(p)}" for p in sigterm_attributed(owners, pid)]
     why, _ = _quit_app(app, path)  # an unknown path only waits for the app's end (QuitFailed past 20 s)
     quit_ms = round((time.monotonic() - asked) * 1000)
     # Which of the run's processes the force quit itself ended: gone 1 s after the app was.
@@ -210,7 +231,7 @@ def round_(self, path: str, state: str, update_bundle, staged=None) -> dict:
     print("FQH-PROCS " + q.json.dumps({k: row.get(k) for k in (
         "path", "state", "round", "agent_pid_before", "ended_by_quit", "ended_after_quit", "logs")}, default=str), flush=True)
     print("FQH-ROUND " + q.json.dumps({k: row.get(k) for k in (
-        "path", "state", "not_run", "quit_ms", "app_responsible_for_itself", "responsible_to_app",
+        "path", "state", "not_run", "quit_ms", "app_responsible_for_itself", "responsible_to_app", "dock_sigterm",
         "responsible_unknown", "agent_pid_before", "agent_alive_while_quit", "agent_alive_after", "video", "failures")}, default=str), flush=True)
     return row
 

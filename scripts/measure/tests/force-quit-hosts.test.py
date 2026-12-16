@@ -33,7 +33,23 @@ done = subprocess.run(["bash", str(ROOT / "scripts/measure/force-quit-hosts.sh")
                       capture_output=True, text=True)
 expect(done.returncode == 2 and "head= is required" in done.stderr, "build_timeout= is passed on, not refused")
 
-expect("forcequit" in q.PATHS, "forcequit is a quit path")
+expect("forcequit" in q.PATHS and "forcequit-dock" in q.PATHS, "forcequit and forcequit-dock are quit paths")
+wrapper = (ROOT / "scripts/measure/force-quit-hosts.sh").read_text()
+expect('paths="forcequit,forcequit-dock"' in wrapper, "the wrapper runs both force quits by default")
+
+# forcequit-dock: SIGTERM reaches each process attributed to the app, and nothing else.
+mine = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+try:
+    sent = f.sigterm_attributed({mine.pid: 4242, other.pid: 1, 4242: 4242}, 4242)
+    mine.wait(timeout=10)
+    expect(sent == [mine.pid] and mine.returncode == -15 and other.poll() is None,
+           "forcequit-dock sends SIGTERM to the app's attributed processes only")
+finally:
+    for p in (mine, other):
+        if p.poll() is None:
+            p.kill()
+            p.wait()
 expect(q.quit_app is f.quit_app and q.Gamut.round is f.round_ and q.Gamut.record_start is f.record_start,
        "the round, quit and recording hooks are in place")
 expect(f.launch.__module__ == f.__name__ and q.l5.launch is f.launch, "launches go through the self-responsible launch")
