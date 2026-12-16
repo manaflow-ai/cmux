@@ -55,7 +55,7 @@ public struct MachineInviteSheet: View {
                 Text("Then confirm the new machine on your Mac when its four words match.", bundle: .module)
             }
         }
-        .navigationTitle("Pair Another Machine")
+        .navigationTitle(String(localized: "Pair Another Machine", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

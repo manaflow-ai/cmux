@@ -147,7 +147,7 @@ struct ChatCopyChoicesSheet: View {
                     }
                 }
             }
-            .navigationTitle("Copy")
+            .navigationTitle(String(localized: "Copy", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -324,7 +324,7 @@ struct ChatDisplaySettingsSheet: View {
                     Text("Standard stops the chat at 720 points, as on the Mac. It changes the chat in landscape and on wider screens.", bundle: .module)
                 }
             }
-            .navigationTitle("Text and Width")
+            .navigationTitle(String(localized: "mobile.agentChat.textWidth.title", defaultValue: "Text and Width", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

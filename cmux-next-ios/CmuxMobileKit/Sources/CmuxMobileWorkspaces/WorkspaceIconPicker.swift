@@ -20,7 +20,7 @@ struct WorkspaceIconPicker: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("Set Icon")
+                .navigationTitle(String(localized: "Set Icon", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search symbols", bundle: .module))
                 .textInputAutocapitalization(.never)
@@ -79,7 +79,7 @@ struct WorkspaceIconPicker: View {
     /// One emoji instead of a symbol, as the Mac's Emoji tab.
     private var emojiRow: some View {
         HStack(spacing: 12) {
-            TextField("One emoji", text: $emoji)
+            TextField(String(localized: "mobile.workspaces.iconEmoji.placeholder", defaultValue: "One emoji", bundle: .module), text: $emoji)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("iconPicker.emoji")
             Button(String(localized: "Use Emoji", bundle: .module)) {

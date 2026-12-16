@@ -15,7 +15,7 @@ struct AgentChatFindBar: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("Find in chat", text: $find.query)
+            TextField(String(localized: "mobile.agentChat.find.placeholder", defaultValue: "Find in chat", bundle: .module), text: $find.query)
                 .focused($focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()

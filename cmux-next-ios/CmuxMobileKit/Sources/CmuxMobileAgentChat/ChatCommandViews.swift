@@ -90,7 +90,7 @@ struct EarlierPromptEditSheet: View {
                     Text("Sends in a new tab with a copy of this chat up to this message. This chat stays as it is.", bundle: .module)
                 }
             }
-            .navigationTitle("Edit Message")
+            .navigationTitle(String(localized: "Edit Message", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -176,7 +176,7 @@ struct SessionStatusSheet: View {
                     .sensoryFeedback(.success, trigger: copied)
                 }
             }
-            .navigationTitle("Session Status")
+            .navigationTitle(String(localized: "Session Status", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

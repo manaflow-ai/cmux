@@ -290,7 +290,7 @@ public struct WorkspaceScreen: View {
                 renamePlaceholder = source.renamingTab?.title ?? "Name"
                 renameText = ""
             }
-            .alert("Rename Tab", isPresented: Binding(
+            .alert(String(localized: "mobile.workspaces.renameTab.title", defaultValue: "Rename Tab", bundle: .module), isPresented: Binding(
                 get: { source.renamingTab != nil },
                 set: { shown in if !shown { source.renamingTab = nil } }
             )) {

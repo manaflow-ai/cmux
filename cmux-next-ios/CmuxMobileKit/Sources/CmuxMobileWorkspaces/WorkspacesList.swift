@@ -301,8 +301,8 @@ public struct WorkspacesList: View {
             .sheet(item: $iconPicking) { ws in
                 WorkspaceIconPicker(workspace: ws) { icon in creator.setIcon(ws, icon) }
             }
-            .alert("Rename Workspace", isPresented: isPresented($renaming), presenting: renaming) { ws in
-                TextField("Name", text: $renameText)
+            .alert(String(localized: "Rename Workspace", bundle: .module), isPresented: isPresented($renaming), presenting: renaming) { ws in
+                TextField(String(localized: "Name", bundle: .module), text: $renameText)
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -317,7 +317,7 @@ public struct WorkspacesList: View {
     /// Move Workspace to New Group, Rename Group… and Delete Group's questions.
     private func groupDialogs(_ view: some View) -> some View {
         view
-            .alert("Move Workspace to New Group", isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
+            .alert(String(localized: "Move Workspace to New Group", bundle: .module), isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
@@ -328,7 +328,7 @@ public struct WorkspacesList: View {
                 }
                     .keyboardShortcut(.defaultAction)
             }
-            .alert("New Workspace Group", isPresented: isPresented($newGroupOnMac), presenting: newGroupOnMac) { (macID: String) in
+            .alert(String(localized: "New Workspace Group", bundle: .module), isPresented: isPresented($newGroupOnMac), presenting: newGroupOnMac) { (macID: String) in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
@@ -337,10 +337,11 @@ public struct WorkspacesList: View {
                 Button(String(localized: "Create", bundle: .module)) { creator.newGroup(on: macID, name: groupNameText) }
                     .keyboardShortcut(.defaultAction)
             } message: { (macID: String) in
-                Text("An empty group on \(mac(macID).map(displayName) ?? "the Mac"). Add workspaces with New Workspace in Group or Move Workspace to Group.")
+                Text(mac(macID).map { String(localized: "mobile.workspaces.newGroup.message", defaultValue: "An empty group on \(displayName($0)). Add workspaces with New Workspace in Group or Move Workspace to Group.", bundle: .module) }
+                    ?? String(localized: "mobile.workspaces.newGroup.messageNoMac", defaultValue: "An empty group on the Mac. Add workspaces with New Workspace in Group or Move Workspace to Group.", bundle: .module))
             }
-            .alert("Rename Group", isPresented: isPresented($renamingGroup), presenting: renamingGroup) { (target: GroupTarget) in
-                TextField("Name", text: $groupNameText)
+            .alert(String(localized: "mobile.workspaces.renameGroup.title", defaultValue: "Rename Group", bundle: .module), isPresented: isPresented($renamingGroup), presenting: renamingGroup) { (target: GroupTarget) in
+                TextField(String(localized: "Name", bundle: .module), text: $groupNameText)
                     // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)

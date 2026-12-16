@@ -16,7 +16,7 @@ struct ScreensPage: View {
 
     var body: some View {
         content
-            .navigationTitle("Screens")
+            .navigationTitle(String(localized: "Screens", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
             .toolbar {
@@ -30,7 +30,7 @@ struct ScreensPage: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { PageToast(source: source) }
-            .alert("Rename Screen", isPresented: Binding(
+            .alert(String(localized: "mobile.workspaces.renameScreen.title", defaultValue: "Rename Screen", bundle: .module), isPresented: Binding(
                 get: { source.renamingScreen != nil },
                 set: { shown in if !shown { source.renamingScreen = nil } }
             ), presenting: source.renamingScreen) { screen in

@@ -90,8 +90,8 @@ struct MacFolderBrowser: View {
                 }
         }
         .accessibilityIdentifier("folders.sheet")
-        .alert("Go to Folder", isPresented: $goingToFolder) {
-            TextField("~/code/project", text: $folderText)
+        .alert(String(localized: "mobile.workspaces.goToFolder.title", defaultValue: "Go to Folder", bundle: .module), isPresented: $goingToFolder) {
+            TextField("~/code/project" as String, text: $folderText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("folders.goTo.path")
@@ -102,7 +102,7 @@ struct MacFolderBrowser: View {
         } message: {
             Text("A folder on \(session.macName), starting with / or ~/.", bundle: .module)
         }
-        .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
+        .alert(String(localized: "Can't Open This Folder", bundle: .module), isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
             Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(folderRefusal ?? "")

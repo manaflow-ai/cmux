@@ -544,7 +544,7 @@ public struct ZoomableImage: View {
                 }
                 #endif
         } else {
-            ContentUnavailableView("Not an image", systemImage: "photo")
+            ContentUnavailableView(String(localized: "Not an image", bundle: .module), systemImage: "photo")
         }
     }
 }

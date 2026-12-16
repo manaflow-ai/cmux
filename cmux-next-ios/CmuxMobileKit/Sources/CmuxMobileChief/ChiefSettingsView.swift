@@ -333,7 +333,7 @@ public struct ChiefSettingsView: View {
     }
 
     private var recentSection: some View {
-        Section("Recent Turns") {
+        Section(String(localized: "Recent Turns", bundle: .module)) {
             ForEach(Array((report?.recent ?? []).prefix(5).enumerated()), id: \.offset) { _, turn in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(Self.turnTitle(turn, in: report))
@@ -758,7 +758,7 @@ struct ChiefIdentityEditor: View {
                 Text("Changes apply on your Mac and every device.", bundle: .module)
             }
         }
-        .navigationTitle("Edit")
+        .navigationTitle(String(localized: "Edit", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("chief.settings.identity")
     }

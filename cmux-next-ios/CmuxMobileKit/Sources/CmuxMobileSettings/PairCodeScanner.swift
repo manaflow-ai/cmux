@@ -68,7 +68,7 @@ struct PairCodeScannerSheet: View {
                 }
             }
         }
-        .navigationTitle("Scan QR on your Mac")
+        .navigationTitle(String(localized: "Scan QR on your Mac", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
     }
 

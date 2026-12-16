@@ -23,7 +23,7 @@ public struct CloudMachinesScreen: View {
 
     public var body: some View {
         content
-            .navigationTitle("Cloud Machines")
+            .navigationTitle(String(localized: "Cloud Machines", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -74,7 +74,7 @@ public struct CloudMachinesScreen: View {
                 .accessibilityIdentifier("cloudMachines.plan")
             }
             if !model.machines.isEmpty {
-                Section("Machines") {
+                Section(String(localized: "Machines", bundle: .module)) {
                     ForEach(model.sorted) { machine in
                         NavigationLink {
                             CloudMachineDetail(model: model, id: machine.id, openChats: openChats)
@@ -195,7 +195,7 @@ struct CloudSnapshotRow: View {
         .accessibilityElement(children: .combine)
         .contextMenu { buttons }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) { buttons }
-        .confirmationDialog("Delete \(snapshot.title)?", isPresented: $deleting, titleVisibility: .visible) {
+        .confirmationDialog(String(localized: "mobile.chief.machines.delete", defaultValue: "Delete \(snapshot.title)?", bundle: .module), isPresented: $deleting, titleVisibility: .visible) {
             Button(String(localized: "Delete Snapshot", bundle: .module), role: .destructive) { Task { await model.deleteSnapshot(snapshot) } }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
@@ -227,12 +227,12 @@ struct CloudMachineAlerts: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
+            .alert(String(localized: "Couldn't do that", bundle: .module), isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
                 Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.shownFailure ?? "")
             }
-            .alert("Waiting for approval", isPresented: Binding(get: { showsFailure && model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+            .alert(String(localized: "Waiting for approval", bundle: .module), isPresented: Binding(get: { showsFailure && model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
                 Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.notice ?? "")
@@ -251,7 +251,7 @@ struct NewCloudMachineSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name (optional)", text: $name)
+                    TextField(String(localized: "Name (optional)", bundle: .module), text: $name)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("cloudMachines.new.name")
@@ -264,7 +264,7 @@ struct NewCloudMachineSheet: View {
                     Text("2 vCPU and a 16 GB disk. You pay while it runs; it pauses when idle.", bundle: .module)
                 }
             }
-            .navigationTitle("New Cloud Machine")
+            .navigationTitle(String(localized: "New Cloud Machine", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: .module)) { dismiss() } }
@@ -380,19 +380,19 @@ struct CloudMachineDetail: View {
                 }
                 .listStyle(.insetGrouped)
                 .navigationTitle(machine.title)
-                .alert("Rename Machine", isPresented: $renaming) {
-                    TextField("Name", text: $newName)
+                .alert(String(localized: "Rename Machine", bundle: .module), isPresented: $renaming) {
+                    TextField(String(localized: "Name", bundle: .module), text: $newName)
                     Button(String(localized: "mobile.chief.cloudMachines.renameConfirm", defaultValue: "Rename", bundle: .module)) { Task { await model.rename(machine, to: newName) } }
                     Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 }
-                .alert("Take Snapshot", isPresented: $snapshotting) {
-                    TextField("Name (optional)", text: $snapshotName)
+                .alert(String(localized: "mobile.chief.machines.snapshotTitle", defaultValue: "Take Snapshot", bundle: .module), isPresented: $snapshotting) {
+                    TextField(String(localized: "Name (optional)", bundle: .module), text: $snapshotName)
                     Button(String(localized: "mobile.chief.cloudMachines.snapshotConfirm", defaultValue: "Take Snapshot", bundle: .module)) { Task { await model.takeSnapshot(machine, name: snapshotName) } }
                     Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
                     Text("Saves the machine's disk so you can restore it as a new machine.", bundle: .module)
                 }
-                .confirmationDialog("Delete \(machine.title)?", isPresented: $deleting, titleVisibility: .visible) {
+                .confirmationDialog(String(localized: "mobile.chief.machines.delete", defaultValue: "Delete \(machine.title)?", bundle: .module), isPresented: $deleting, titleVisibility: .visible) {
                     Button(String(localized: "mobile.chief.cloudMachines.deleteConfirm", defaultValue: "Delete Machine", bundle: .module), role: .destructive) {
                         dismiss()
                         Task { await model.delete(machine) }
@@ -402,7 +402,7 @@ struct CloudMachineDetail: View {
                 } message: {
                     Text("Its disk and everything on it are gone for good.", bundle: .module)
                 }
-                .confirmationDialog("Archive and delete \(machine.title)?", isPresented: $archiving, titleVisibility: .visible) {
+                .confirmationDialog(String(localized: "mobile.chief.machines.archiveAndDelete", defaultValue: "Archive and delete \(machine.title)?", bundle: .module), isPresented: $archiving, titleVisibility: .visible) {
                     Button(String(localized: "mobile.chief.cloudMachines.archiveConfirm", defaultValue: "Archive and Delete", bundle: .module), role: .destructive) {
                         dismiss()
                         Task { await model.archiveAndDelete(machine) }
@@ -412,7 +412,7 @@ struct CloudMachineDetail: View {
                     Text("cmux keeps its disk as an archive you can restore for a while, then deletes the machine.", bundle: .module)
                 }
             } else {
-                ContentUnavailableView("Machine deleted", systemImage: "trash")
+                ContentUnavailableView(String(localized: "Machine deleted", bundle: .module), systemImage: "trash")
             }
         }
         .navigationBarTitleDisplayMode(.inline)

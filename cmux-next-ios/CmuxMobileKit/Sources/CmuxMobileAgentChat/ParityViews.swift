@@ -174,12 +174,12 @@ struct SubagentsScreen: View {
         .contentMargins(.top, 8, for: .scrollContent)
         .overlay {
             if store.subagents.isEmpty {
-                ContentUnavailableView("No subagents", systemImage: "person.2.wave.2",
+                ContentUnavailableView(String(localized: "No subagents", bundle: .module), systemImage: "person.2.wave.2",
                                        description: Text("Each subagent has its own transcript.", bundle: .module))
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Subagents")
+        .navigationTitle(String(localized: "Subagents", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selected) { id in
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
@@ -280,7 +280,7 @@ struct SubagentTranscriptScreen: View {
                     SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
                 }
         } else {
-            ContentUnavailableView("Subagent not found", systemImage: "person.2.slash")
+            ContentUnavailableView(String(localized: "Subagent not found", bundle: .module), systemImage: "person.2.slash")
         }
     }
 }
@@ -421,23 +421,25 @@ struct CheckpointsScreen: View {
                 .listStyle(.insetGrouped)
                 .overlay {
                     if checkpoints.isEmpty {
-                        ContentUnavailableView("No checkpoints", systemImage: "clock.arrow.circlepath",
+                        ContentUnavailableView(String(localized: "No checkpoints", bundle: .module), systemImage: "clock.arrow.circlepath",
                                                description: Text("A checkpoint is saved before and after file changes.", bundle: .module))
                     }
                 }
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Checkpoints")
+        .navigationTitle(String(localized: "Checkpoints", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .cmuxMobileToast($toast)
         .sensoryFeedback(.success, trigger: restoredTrigger)
-        .confirmationDialog("Restore this checkpoint?", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+        .confirmationDialog(String(localized: "Restore this checkpoint?", bundle: .module), isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { checkpoint in
             Button(String(localized: "Restore Files", bundle: .module), role: .destructive) { restore(checkpoint) }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: { checkpoint in
-            Text("\(checkpoint.files) \(checkpoint.files == 1 ? "file" : "files") in \(store.summary.workspaceTitle) go back to \(checkpoint.isBeforeTurn ? "before" : "after") “\(checkpoint.title)”. The agent's conversation is not changed.")
+            Text(checkpoint.isBeforeTurn
+                ? String(localized: "mobile.agentChat.checkpoint.restoreBefore", defaultValue: "Restores \(checkpoint.files) files in \(store.summary.workspaceTitle) to before “\(checkpoint.title)”. The agent's conversation is not changed.", bundle: .module)
+                : String(localized: "mobile.agentChat.checkpoint.restoreAfter", defaultValue: "Restores \(checkpoint.files) files in \(store.summary.workspaceTitle) to after “\(checkpoint.title)”. The agent's conversation is not changed.", bundle: .module))
         }
         .task { await reload() }
         .onChange(of: surface.demoCheckpointRestore) { _, id in
@@ -575,7 +577,7 @@ struct HandoffScreen: View {
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Continue in…")
+        .navigationTitle(String(localized: "Continue in…", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selected) { target in
             HandoffReviewScreen(store: store, surface: surface, target: target)
@@ -653,7 +655,7 @@ struct HandoffReviewScreen: View {
         }
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: receipt)
         .chatDemoReceiver(store: store, surface: surface)
-        .navigationTitle("Review continuation")
+        .navigationTitle(String(localized: "Review continuation", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: receipt)
         .task { await prepare() }
@@ -681,7 +683,7 @@ struct HandoffReviewScreen: View {
                 }
                 .padding(.vertical, 4)
             }
-            Section("Carried context") {
+            Section(String(localized: "Carried context", bundle: .module)) {
                 ForEach(draft.coverage) { item in
                     HStack {
                         Text(item.title)
@@ -693,7 +695,7 @@ struct HandoffReviewScreen: View {
                 }
             }
             Section {
-                TextField("A saved commit, stash, or backup reference", text: $checkpoint)
+                TextField(String(localized: "A saved commit, stash, or backup reference", bundle: .module), text: $checkpoint)
                     .font(.callout.monospaced())
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

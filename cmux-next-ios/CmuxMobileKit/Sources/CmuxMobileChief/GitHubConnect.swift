@@ -151,7 +151,7 @@ public struct GitHubConnectRow: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refresh() } }
         }
-        .alert("Couldn't connect GitHub", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+        .alert(String(localized: "Couldn't connect GitHub", bundle: .module), isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(model.failure ?? "")

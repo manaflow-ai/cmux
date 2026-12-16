@@ -307,7 +307,7 @@ public struct QuestionCard: View {
         let editing = state.editingOther || !(state.otherDrafts[item.id] ?? "").isEmpty
         return Group {
             if editing {
-                TextField("Other…", text: Binding(
+                TextField(String(localized: "Other…", bundle: .module), text: Binding(
                     get: { state.otherDrafts[item.id] ?? "" },
                     set: { send(.otherText($0)) }
                 ), axis: .vertical)
