@@ -1,10 +1,12 @@
 // A video attached in the annotation box is an attachment, not an error (Leo, 2026-12-16, in the
 // response-annotation box: "i also tried to attach a video inside this and it was weird!").
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readAttachments, type KnownPaths } from "../attachments";
-import { addAnnotationAttachments, addAnnotation, annotationDraft } from "./annotationModel";
+import { addAnnotationAttachments, addAnnotation, annotationDraft, resetAnnotationStore } from "./annotationModel";
+
+afterAll(resetAnnotationStore);
 import { videoLinks } from "./annotationVideos";
 
 const movie = () =>
