@@ -63,15 +63,15 @@ export function ComputeCard({
   const [error, setError] = useState<string | null>(null);
   const view = query.data;
   if (!view) return explainUnavailable && query.isFetched ? <ComputeUnavailable /> : null;
-  const onSet = async (run: AllotmentSet) => {
+  const onSet = (run: AllotmentSet) => {
     setBusy(true);
-    try {
-      const reply = await store.setAllotment(run);
-      setError(reply.error);
-      if (reply.view) store.queryClient.setQueryData(ALLOTMENT_KEY, reply.view);
-    } finally {
-      setBusy(false);
-    }
+    return store
+      .setAllotment(run)
+      .then((reply) => {
+        setError(reply.error);
+        if (reply.view) store.queryClient.setQueryData(ALLOTMENT_KEY, reply.view);
+      })
+      .finally(() => setBusy(false));
   };
   return (
     <ComputeCardView

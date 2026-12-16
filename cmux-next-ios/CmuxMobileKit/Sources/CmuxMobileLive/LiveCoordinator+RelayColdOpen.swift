@@ -16,9 +16,12 @@ extension LiveCoordinator {
     /// Rust (`PhoneCatchUp.relayColdOpenCalls` / `relayColdOpen` / `relayColdOpenReplaced`) names
     /// the fetches, opens each envelope under the surface's floor and moves no cursor; Swift only
     /// GETs the bytes and renders. On unless the relay catch-up switch (`relay.deltaCatchup`) is turned off; the hub takes a cold list only until its live watch is ready.
-    func relayColdOpen(_ session: MacSession) async {
-        guard RelayCatchUp.enabled(), !session.acpmux.isReady else { return }
+    func relayColdOpen(_ session: MacSession, on link: any MacLink) async {
         let macID = session.macID
+        func isCurrent() -> Bool {
+            session.currentLink === link && sessions[macID] === session
+        }
+        guard RelayCatchUp.enabled(), isCurrent(), !session.acpmux.isReady else { return }
         guard let keys = pairing?.push, let trust = keys.trust(),
               let mac = trust.macs[macID.lowercased()], let source = PushSignature.hexData(mac.identityKey)
         else { return }
@@ -27,6 +30,7 @@ extension LiveCoordinator {
         let chats = session.acpmux.catchUpChats().map(\.sessionID)
         var asOf: Date?
         for call in phone.relayColdOpenCalls(sourceDevice: macID, viewerDevice: identity.link, chats: chats) {
+            guard isCurrent() else { return }
             guard !session.acpmux.isReady else { break }
             do {
                 guard let reply = try await api.relayCacheSnapshot(pathAndQuery: call.path),
@@ -34,9 +38,12 @@ extension LiveCoordinator {
                           surface: call.surface, envelope: reply.data, asOfMs: reply.cachedAtMs,
                           viewer: viewer, sourcePublic: source)
                 else { continue }
+                guard isCurrent() else { return }
                 guard !session.acpmux.isReady else { break }
                 let applied = await session.acpmux.applyCatchUp(
                     chatListJSON: opened.answer.chatListJson, chats: opened.answer.chats)
+                guard isCurrent() else { return }
+                guard !session.acpmux.isReady else { break }
                 if opened.answer.chatListJson != nil || !applied.isEmpty, let ms = opened.asOfMs {
                     let at = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
                     asOf = min(asOf ?? at, at)
@@ -46,7 +53,8 @@ extension LiveCoordinator {
                 log.info("relay cold open: \(macID, privacy: .public) \(call.surface, privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
-        if let asOf, !session.acpmux.isReady { feedStore.cachedAsOf = asOf }
+        guard isCurrent(), !session.acpmux.isReady else { return }
+        if let asOf { feedStore.cachedAsOf = asOf }
     }
 
     /// Drops the "as of" once relay or Mac catch-up for `macID` holds every cold-opened surface

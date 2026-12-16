@@ -184,14 +184,14 @@ Where things are:
   past it with `LAND_JUDGE_OVERRIDE="<reason>" gh pr merge N --squash --match-head-commit <full head sha>`.
   The override is logged and stays pinned; never `--admin`. `MERGE_HOLD_OVERRIDE` is the same switch
   under its old name. Never use it to merge past the merged compile gate below: no verdict there is no merge.
-- **Into `feat-cmux-next`, merge it yourself** with a squash pinned to the head
-  (`gh pr merge N --squash --match-head-commit <full head sha>`). The `ready-to-land` label requests
-  landing-tier verification; it is not by itself a merge request or a promise that an executor will
-  pick up the PR. If you cannot run the pinned merge, ask an enrolled maintainer lane to do it and
-  give it the PR number and full head SHA. Record its actual merge or refusal receipt. A label older
-  than the head's last push does not establish current-head verification; do not remove and re-add it
-  while a landing-tier run is active. A green status, review approval, or label alone is not a merge
-  receipt.
+- **Into `feat-cmux-next`, label it `ready-to-land`: the label is the land request.** The maintainers' land
+  path files each labelled, non-draft PR pinned to the head it reads, and merges it once its checks pass and nothing
+  holds it (a hold label, a `HOLD:` line, a BLOCK at the head, a freeze, the risk tier below). No comment, handoff
+  text or mention of a maintainer lane is needed, and none speeds it up; a long request is not a stronger request. A
+  push gives a new head, which is filed again by itself: do not remove and re-add the label. The outcome is on the PR:
+  the merge, or one named refusal. A green status or review approval alone is not a merge receipt; record the actual
+  merge or refusal. A maintainer who can run the pinned merge may still do it directly:
+  `gh pr merge N --squash --match-head-commit <full head sha>`.
   `ci.yml`'s `ci-status` does not run here; a red `risk evidence` or `merge freeze` keeps the PR out. A
   freeze can open after that check ran, so right before you merge, run
   `scripts/ci/merge_freeze.py check --repo manaflow-ai/cmux --pr N --base feat-cmux-next` and merge only

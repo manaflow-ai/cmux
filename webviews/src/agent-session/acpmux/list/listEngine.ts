@@ -19,7 +19,7 @@ import { rowOpenState } from "../conversation/rowOpenState";
 import { type LayoutGeometry } from "../conversationGeometry";
 import { type AcpmuxRow, type ConversationLayout, type PlacedLayout, placedWithOrigin, isLiveLine } from "../model";
 import { promptLanded } from "../transcript/arrivals";
-import { drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
+import { drawnHeightFromEntry, drawnHeightOf, type QueueDrawn } from "../transcript/drawnHeight";
 import { holdMomentum, installMomentumHold } from "../threadMinimap/momentumHold";
 import { paintSoftEdges } from "../transcript/softEdges";
 import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
@@ -330,6 +330,8 @@ export class ListEngine {
   private readonly heights = new Map<string, RowMeasure>();
   /// Rows a commit drew anew or changed around, and rows whose observer reported: read in the next pass.
   private readonly unread = new Set<string>();
+  /// Transient borderBoxSize heights delivered by ResizeObserver for the synchronous pass that follows.
+  private readonly observedHeights = new Map<string, number | undefined>();
 
   /// The frame React last committed, and the engine's own newest one: the same rows and view, placed
   /// by every height read since. They are one object until a pass places without a render.
@@ -1850,10 +1852,17 @@ export class ListEngine {
   }
 
   /// A size report of mounted rows, or of the scroller itself.
-  private observed(entries: readonly { target: Element; contentRect?: { height: number } }[]) {
+  private observed(
+    entries: readonly {
+      target: Element;
+      contentRect?: { height: number };
+      borderBoxSize?: ResizeObserverEntry["borderBoxSize"];
+    }[],
+  ) {
     if (!this.drawn) return;
     let guarded = false;
     let others = 0;
+    this.observedHeights.clear();
     for (const entry of entries) {
       if (this.frames.watches(entry.target)) {
         guarded = true;
@@ -1866,7 +1875,12 @@ export class ListEngine {
         continue;
       }
       const id = (entry.target as HTMLElement).dataset?.rowId;
-      if (id !== undefined && this.mounted.get(id)?.node === entry.target) this.unread.add(id);
+      if (id !== undefined && this.mounted.get(id)?.node === entry.target) {
+        this.unread.add(id);
+        if (entry.borderBoxSize !== undefined) {
+          this.observedHeights.set(id, drawnHeightFromEntry(entry));
+        }
+      }
     }
     // The frame guard's report (listFrameGuard.ts): the offset is read first, as a scroll event reads
     // it, so a step the reader made in this frame is rendered in it. The rows' pass after it joins
@@ -1875,7 +1889,11 @@ export class ListEngine {
     if (guarded) this.frames.reported();
     if (others === 0) return;
     // Layout is done when an observer reports: the offset reads for nothing.
-    this.pass(undefined, true, this.revision !== before);
+    try {
+      this.pass(undefined, true, this.revision !== before);
+    } finally {
+      this.observedHeights.clear();
+    }
   }
 
   /// The scroller's offset, read. A value the engine did not write is the reader's move, except the
@@ -2100,7 +2118,7 @@ export class ListEngine {
     for (const id of this.unread) {
       const entry = this.mounted.get(id);
       if (!entry) continue;
-      const height = drawnHeightOf(entry.node);
+      const height = this.observedHeights.has(id) ? this.observedHeights.get(id) : drawnHeightOf(entry.node);
       if (height === undefined) continue;
       const known = this.heights.get(id);
       const row = entry.row;
@@ -2130,6 +2148,7 @@ export class ListEngine {
       ids.push(id);
     }
     this.unread.clear();
+    this.observedHeights.clear();
     return { ids, same, gaps };
   }
 

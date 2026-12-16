@@ -14,6 +14,20 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-base-autofix.XXXXXX")"
 git_fixture_trap_exit 'rm -rf "$tmp"'
 fail() { echo "FAIL: $*" >&2; cat "$tmp/out" >&2 2>/dev/null || true; exit 1; }
 
+# The bindings generator runs cargo indirectly. Once the other repairs spend the
+# shared budget, even a cold generator must leave the checkout untouched.
+ffi="$tmp/bindings"
+mkdir -p "$ffi/scripts"
+echo 'echo started > "$FFI_STARTED"' > "$ffi/scripts/ios-ffi-bindings.sh"
+git -C "$ffi" init -q
+FFI_STARTED="$tmp/ffi-started" CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$(($(date +%s) - 1)) \
+  bash "$FIX" --cargo-only --no-fmt --ios-ffi "$ffi" > "$tmp/out" 2>&1 || fail "the fixer must report an expired bindings build"
+[[ ! -e "$tmp/ffi-started" ]] || fail "bindings started past the shared cargo deadline"
+grep -q '^left: .*ios-ffi-bindings.sh.*ran past its 0s budget' "$tmp/out" || fail "the skipped bindings must name the deadline"
+FFI_STARTED="$tmp/ffi-started" CMUX_BASE_AUTOFIX_CARGO_DEADLINE=$(($(date +%s) + 60)) \
+  bash "$FIX" --cargo-only --no-fmt --ios-ffi "$ffi" > "$tmp/out" 2>&1 || fail "bindings failed within the budget"
+[[ -s "$tmp/ffi-started" ]] || fail "bindings did not run with time left"
+
 repo="$tmp/repo"; gen="$tmp/generated"
 mkdir -p "$repo/cmux-tui/crates/x/src" "$repo/scripts/cmux-next" "$repo/.github/workflows" \
   "$repo/schemas/new" "$repo/Packages/macOS/CmuxNext" "$repo/plans/cmux-next" \

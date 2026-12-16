@@ -25,6 +25,7 @@ mod relay_cache_route;
 mod relay_cold_open;
 mod repair_notes;
 mod send_outbox;
+mod sidebar_doc;
 mod terminal_chat;
 mod terminal_prediction;
 mod vnc;
@@ -43,6 +44,7 @@ pub use relay_cold_open::{RelayColdOpen, RelayColdOpenCall};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };
+pub use sidebar_doc::{SidebarDocFollower, SidebarDocStep, sidebar_doc_follower};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };

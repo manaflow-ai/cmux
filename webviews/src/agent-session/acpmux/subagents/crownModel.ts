@@ -101,3 +101,23 @@ export function crownGroups(cards: readonly TrayCard[]): CrownGroups {
     hasVisibleWork: visibleCount > 0,
   };
 }
+
+/** What a click on the crown's subagent words or badge does: open the one subagent they name, or show the list. */
+export type SubagentWordsClick = { readonly kind: "open"; readonly item: TrayItem } | { readonly kind: "list" };
+
+/**
+ * The crown bar's subagent words ("3 subagents working") and its subagent badge are a way to the subagents (Leo,
+ * 2026-12-14: "still cant see subagent transcripts"): naming exactly one, a click opens it, its own transcript
+ * (App.tsx `showSubagent`); naming several, a click shows the list, whose rows each open their own in one more
+ * click. `named` is what the words or badge count (trayHeadKinds.ts `trayHeadLineSplit`, `crownBadgeAgents`).
+ */
+export function subagentWordsClick(named: readonly TrayItem[]): SubagentWordsClick {
+  const only = named.length === 1 ? named[0] : undefined;
+  return only && only.kind !== "command" && only.kind !== "turn" ? { kind: "open", item: only } : { kind: "list" };
+}
+
+/** What the crown's subagent badge counts: the subagents and started chats still running, else all it lists. */
+export function crownBadgeAgents(crown: CrownGroups): readonly TrayItem[] {
+  const running = crown.agents.filter((card) => !card.finished);
+  return (running.length > 0 ? running : crown.agents).map((card) => card.item);
+}

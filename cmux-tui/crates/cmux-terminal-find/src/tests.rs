@@ -236,3 +236,35 @@ fn a_hundred_thousand_rows_search_in_bounded_time() {
     eprintln!("terminal-find bench: 100000 rows, {total} matches, {elapsed:?}");
     assert_eq!(total, 2_000);
 }
+
+#[test]
+fn literal_fast_paths_match_regex_on_overlapping_case_and_unicode_folding() {
+    let cases = [
+        ("aa", "aaaaa aa aA AA", false),
+        ("aa", "aaaaa aa aA AA", true),
+        ("k", "k K \u{212A} kelvin", false),
+        ("s", "s S \u{017F} long-s", false),
+        ("error:", "INFO error: ok ERROR: bad Error: end", false),
+        ("error:", "INFO error: ok ERROR: bad Error: end", true),
+        ("123", "01231234 123", false),
+        ("a.b", "axb a.b A.B", false),
+        ("a.b", "axb a.b A.B", true),
+    ];
+    for (query, haystack, case_sensitive) in cases {
+        let m = matcher(query, FindOptions { case_sensitive, whole_word: false, regex: false });
+        let re = regex::RegexBuilder::new(&regex::escape(query))
+            .case_insensitive(!case_sensitive)
+            .build()
+            .unwrap();
+        let expected: Vec<(usize, usize)> = re
+            .find_iter(haystack)
+            .filter(|f| !f.is_empty())
+            .map(|f| (f.start(), f.end()))
+            .collect();
+        let got: Vec<(usize, usize)> = m.ranges(haystack).collect();
+        assert_eq!(
+            got, expected,
+            "query={query:?} case_sensitive={case_sensitive} text={haystack:?}"
+        );
+    }
+}

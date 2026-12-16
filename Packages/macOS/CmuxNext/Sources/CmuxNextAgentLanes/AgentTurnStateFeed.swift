@@ -328,8 +328,8 @@ public final class AgentTurnStateFeed {
         // A session's lane is one per id, whichever row pushed it last: a push of this Mac's
         // session or of a peer's row is newer than the page, a purge's missing lane included.
         var lanes = page.lanes
-        for id in keeping.union(keepingPeers.keys) { lanes[id] = self.lanes.lanes[id] }
-        if self.lanes.lanes != lanes { self.lanes.lanes = lanes }
+        if !keeping.isEmpty || !keepingPeers.isEmpty { for id in keeping.union(keepingPeers.keys) { lanes[id] = self.lanes.lanes[id] } }
+        self.lanes.replaceIfChanged(lanes)
     }
 
     func handle(_ message: Message) {

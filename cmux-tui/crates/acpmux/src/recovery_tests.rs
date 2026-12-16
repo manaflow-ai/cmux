@@ -137,6 +137,7 @@ fn a_sign_in_failure_is_typed_and_a_transport_error_is_not() {
     for (message, dead, want) in [
         ("Not logged in · Please run /login", false, Some(kind::AUTH_SIGNED_OUT)),
         ("Invalid API key · Fix external API key", false, Some(kind::AUTH_SIGNED_OUT)),
+        ("log in to Muse before opening a session", false, Some(kind::AUTH_SIGNED_OUT)),
         (
             "agent process closed (claude): Not logged in · Please run /login",
             true,
@@ -411,4 +412,37 @@ fn a_retyped_cause_leads_the_turns_card_fields() {
     assert_eq!(fields["errorCode"], kind::LOGIN_SESSION_ENDED);
     assert_eq!(fields["errorSource"], "acpmux");
     assert_eq!(fields["errorChunkSeqs"], json!([7, 8]), "its streamed chunks stay hidden");
+}
+
+/// Each agent's own `session/new` refusal with no sign-in, as its ACP server answered it from a
+/// scratch HOME (2026-12-14): Grok 2.0.15 and Antigravity 1.5.30 "Authentication required", Pi's
+/// adapter (pi-acp 0.0.36) "Configure an API key or log in with an OAuth provider", Muse 1.4.28
+/// "log in to Muse before opening a session". Each is the agent's own sign-in, which its login
+/// clears: never a transient failure the probe retries (the picker's "Checking" with nothing to
+/// press, the person's Nightly 2026-12-14), and the picker offers its Sign In.
+#[test]
+fn each_agents_signed_out_refusal_is_its_own_sign_in() {
+    for (agent, message) in [
+        ("grok", "Authentication required (code -32000)"),
+        ("antigravity", "Authentication required (code -32000)"),
+        (
+            "pi",
+            "Authentication required: Configure an API key or log in with an OAuth provider. \
+             (code -32000)",
+        ),
+        ("muse", "log in to Muse before opening a session (code -32000)"),
+        (
+            "github-copilot",
+            "Authentication required: GitHub Copilot is not signed in. Run `opencode auth login --provider github-copilot`.",
+        ),
+        (
+            "github-copilot-cli",
+            "Authentication required: GitHub Copilot CLI is not signed in. Run `copilot login`.",
+        ),
+    ] {
+        assert!(probe_needs_person(message), "{agent} is retried as Checking: {message}");
+        assert!(probe_wants_sign_in(message), "{agent} offers no Sign In: {message}");
+    }
+    assert!(probe_needs_person("Connect OpenRouter in Models"));
+    assert!(!probe_wants_sign_in("Connect OpenRouter in Models"));
 }

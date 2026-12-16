@@ -292,6 +292,30 @@ async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sib
         outcome: None,
     };
     let sibling = ActivityRecord { id: "test-remote-1-1".into(), ..parent.clone() };
+    let brief = request["briefId"].as_str().unwrap();
+    let Child::Agent { session_id, .. } = &pending.child else { unreachable!() };
+    let started = std::time::Instant::now();
+    // The two hubs share this test's observation clock. The rows describe
+    // evidence read back by the observer, not timestamps recorded by the peer.
+    // All IDs are fixture-owned; never serialize requests, receipts or errors.
+    let checkpoint = |component: &str, stage: &str| {
+        eprintln!(
+            "WORKFLOW_FIXTURE_TRACE {}",
+            json!({
+                "version": 1,
+                "runId": run.id,
+                "activityId": pending.id,
+                "parentActivityId": parent.id,
+                "sessionId": session_id,
+                "briefId": brief,
+                "generation": run.generation,
+                "component": component,
+                "stage": stage,
+                "observedElapsedMs": started.elapsed().as_millis() as u64,
+                "sessionEventSeq": null,
+            })
+        );
+    };
     for activity in [&parent, &pending, &sibling] {
         hub.workflow_runs
             .store()
@@ -299,26 +323,59 @@ async fn remote_workflow_terminal_cancel_reaches_pending_child_and_preserves_sib
             .unwrap();
     }
     let current = hub.workflow_runs.store().get(&run.id).unwrap();
-    hub.workflow_cancel_activity(&current, &parent.id).await.unwrap();
+    checkpoint("origin", "intent_registered");
+    assert!(remote.briefs.get(brief).is_none(), "fixture must begin without a peer receipt");
+    checkpoint("peer", "receipt_absent_observed");
+    checkpoint("origin", "cancel_requested");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        hub.workflow_cancel_activity(&current, &parent.id),
+    )
+    .await
+    .expect("paired cancellation did not return within fixture deadline")
+    .unwrap();
+    checkpoint("origin", "cancel_returned");
     let current = hub.workflow_runs.store().get(&run.id).unwrap();
     assert!(
         current.activities[&pending.id].outcome.is_some(),
         "pending remote child was not cancelled"
     );
+    checkpoint("origin", "child_outcome_observed");
     assert!(
         current.activities[&sibling.id].outcome.is_none(),
         "reserved-looking logical sibling was cancelled"
     );
-    let brief = request["briefId"].as_str().unwrap();
+    checkpoint("origin", "sibling_preserved");
+    let receipt = remote.briefs.get(brief).expect("paired peer cancellation receipt missing");
     assert_eq!(
-        remote.briefs.get(brief).unwrap()["dispatchCancelled"],
-        true,
+        receipt["dispatchCancelled"], true,
         "terminal failure must send the exact remote cancellation tombstone"
     );
+    assert!(receipt.get("receiptToken").is_none(), "receipt leaked its capability");
+    checkpoint("peer", "tombstone_observed");
+    assert!(remote.resolve(session_id).is_err(), "pre-launch cancellation created a remote child");
+    checkpoint("peer", "child_absent_observed");
+
+    // Replay the logical cancellation from its fresh journal snapshot.
+    // The completed intent must stay completed, the peer must keep its
+    // cancellation tombstone and the unrelated sibling must stay untouched.
+    checkpoint("origin", "cancel_replay_requested");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        hub.workflow_cancel_activity(&current, &parent.id),
+    )
+    .await
+    .expect("paired cancellation replay did not return within fixture deadline")
+    .unwrap();
+    let replay = hub.workflow_runs.store().get(&run.id).unwrap();
     assert!(
-        matches!(&pending.child, Child::Agent { session_id, .. } if remote.resolve(session_id).is_err()),
-        "pre-launch cancellation created a remote child"
+        replay.activities[&pending.id].outcome == current.activities[&pending.id].outcome,
+        "replay changed the completed child outcome"
     );
+    assert!(replay.activities[&sibling.id].outcome.is_none());
+    assert_eq!(remote.briefs.get(brief).unwrap()["dispatchCancelled"], true);
+    assert!(remote.resolve(session_id).is_err());
+    checkpoint("origin", "cancel_replay_verified");
     hub.shutdown_all().await;
     remote.shutdown_all().await;
     server.abort();
