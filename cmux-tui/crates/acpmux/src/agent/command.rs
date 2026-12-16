@@ -10,9 +10,9 @@ use tokio::process::Command;
 mod command_helpers;
 #[cfg(unix)]
 mod grok_key;
+mod host_env;
 #[path = "local_sandbox_command.rs"]
 mod local_sandbox_command;
-mod host_env;
 
 use host_env::apply_remote_base;
 #[cfg(test)]
