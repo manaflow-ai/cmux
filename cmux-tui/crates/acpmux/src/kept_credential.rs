@@ -48,7 +48,7 @@ fn test_ring_description(name: &str) -> String {
 /// [`TEST_KEYRING_ENV`]; this crate's unit tests use one keyring per test process, dropped when
 /// it exits.
 fn test_ring() -> Option<String> {
-    #[cfg(debug_assertions)]
+    #[cfg(debug_assertions)] // dev-nightly: tests pick a keyring; release never reads it
     if let Some(name) = std::env::var(TEST_KEYRING_ENV).ok().filter(|n| !n.is_empty()) {
         return Some(name);
     }

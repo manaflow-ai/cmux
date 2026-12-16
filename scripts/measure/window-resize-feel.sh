@@ -39,8 +39,8 @@ for arg in "$@"; do
     *) feel_args+=("$arg") ;;
   esac
 done
-# A hung reload burned 6700 s of a run (cmux#85561): bound it (CMUX_RESIZE_FEEL_RELOAD_TIMEOUT_S, default 3600 s) and fail fast.
-CMUX_DEV_BACKEND_MODE=local python3 scripts/measure/run-bounded.py "${CMUX_RESIZE_FEEL_RELOAD_TIMEOUT_S:-3600}" \
+# A hung reload burned 6700 s of a run (cmux#85561): bound it (CMUX_RESIZE_FEEL_RELOAD_TIMEOUT_S, default 5400 s: a cold build took 3600 s+ on a fresh worker, job af2ad94a) and fail fast.
+CMUX_DEV_BACKEND_MODE=local python3 scripts/measure/run-bounded.py "${CMUX_RESIZE_FEEL_RELOAD_TIMEOUT_S:-5400}" \
   ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 if [[ -z "$app" || ! -d "$app" ]]; then
