@@ -167,7 +167,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public var sandboxState: Bool? = true
     /// Only a relay that preserves the page's explicit inference choice may carry these requests.
     /// Absent on older hosts, which may silently drop unknown metadata.
-    public var inferenceModeRelay: Bool? = true
+    public var inferenceModeRelay: Bool?
     /// The tab the page is (``AgentPaneModel/tabKey``): the page keeps its Session Info by it, so two
     /// tabs of one chat keep their own. A page a tab adopts later hears it then (`acpmux-pane-tab`).
     /// Pages that predate it ignore it and keep it by chat.
@@ -176,6 +176,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public init(transport: Transport, connection: AcpmuxConnection? = nil, sessionId: String? = nil, newSession: Bool? = nil) {
         protocolVersion = Self.currentVersion
         self.transport = transport
+        inferenceModeRelay = transport == .acpmuxBridge && AcpmuxPaneMethods.relaysInferenceMode ? true : nil
         self.connection = connection
         self.sessionId = sessionId
         self.newSession = newSession

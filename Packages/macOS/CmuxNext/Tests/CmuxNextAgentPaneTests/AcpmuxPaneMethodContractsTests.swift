@@ -36,6 +36,16 @@ struct AcpmuxPaneMethodContractsTests {
         return Contract(methods: out, notRelayed: notRelayed, refusedToday: refusedToday)
     }
 
+    @Test func theHandshakeAdvertisesOnlyTheLoadedLibrarysInferenceSupport() throws {
+        let handshake = AgentPaneHandshake(transport: .acpmuxBridge)
+        let data = try JSONEncoder().encode(handshake)
+        let wire = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect((wire["inferenceModeRelay"] as? Bool == true) == AcpmuxPaneMethods.relaysInferenceMode)
+        #expect(AgentPaneHandshake.mock.inferenceModeRelay == nil)
+        let legacy = Data(#"{"protocolVersion":2,"transport":"acpmux-bridge"}"#.utf8)
+        #expect(try JSONDecoder().decode(AgentPaneHandshake.self, from: legacy).inferenceModeRelay == nil)
+    }
+
     @Test func everyMethodTheRelayTakesHasAContract() throws {
         let contract = try Self.contract()
         let taken = AcpmuxPaneMethods.requests

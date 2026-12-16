@@ -6,6 +6,22 @@ import Foundation
 /// parsed. Swift keeps only the call: the pane's state (mode fields, the pending question's keys)
 /// goes in, the stripped frame and the rule broken come back.
 nonisolated extension AcpmuxPaneMethods {
+    /// The app can load an older policy library. Only advertise the route when that library
+    /// keeps it on every operation that can start or retarget a hosted chat.
+    static let relaysInferenceMode: Bool = {
+        let route = ["inferenceMode": "free"]
+        let starts: [(String, [String: Any])] = [
+            ("chat.inference.new", ["_meta": ["acpmux": ["harness": "cmux", "inferenceMode": "free"]]]),
+            ("session/set_model", ["_meta": ["acpmux": route]]),
+            ("acp.session.fork", ["live": true, "harness": "cloud-v2", "_meta": ["acpmux": route]]),
+        ]
+        return starts.allSatisfy { method, params in
+            let frame: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": method, "params": params]
+            let rules = frameRules(frame, steps: [.unknownParams, .params], modeFields: nil)
+            return rules.dropped.isEmpty && rules.paramsViolation == nil
+        }
+    }()
+
     /// The answers rule's bounds, which the question reply parser stays inside. Swift holds no copy:
     /// they are policy.json `question_answers`, read once through cmux-agent-pane-policy's `policy`
     /// op. A policy it cannot read gives zero bounds, so every answer is refused, never passed unchecked.
