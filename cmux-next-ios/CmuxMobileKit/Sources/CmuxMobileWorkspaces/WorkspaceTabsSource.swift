@@ -2178,7 +2178,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         } catch {
             store.updateTab(id, in: workspaceID) { $0.pinned = tab.pinned }
             refreshTabs()
-            show(error, doing: pinned ? "pin" : "unpin", tab.title)
+            show(error, doing: pinned ? .pin : .unpin, tab.title)
         }
     }
 

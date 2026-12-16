@@ -15,7 +15,7 @@ public struct TabNotice: Equatable, Sendable {
     /// its own catalog sentence, so every language words it whole.
     public enum Verb: String, Equatable, Sendable, CaseIterable {
         case close, rename, move, restart, archive, duplicate, fork
-        case openTabIn, openTerminalFor, switchTo, split, openPaneBeside, zoom, unzoom, swap
+        case openTabIn, openTerminalFor, switchTo, split, openPaneBeside, zoom, unzoom, swap, pin, unpin
     }
 
     /// An action whose target is not a name ("Couldn't equalize the splits.").
@@ -128,6 +128,8 @@ public struct TabNotice: Equatable, Sendable {
         case .zoom: PlainCopy.text("mobile.tabs.notice.couldnt.zoom", "Couldn't zoom \(title).")
         case .unzoom: PlainCopy.text("mobile.tabs.notice.couldnt.unzoom", "Couldn't unzoom \(title).")
         case .swap: PlainCopy.text("mobile.tabs.notice.couldnt.swap", "Couldn't swap \(title).")
+        case .pin: PlainCopy.text("mobile.tabs.notice.couldnt.pin", "Couldn't pin \(title).")
+        case .unpin: PlainCopy.text("mobile.tabs.notice.couldnt.unpin", "Couldn't unpin \(title).")
         }
     }
 
