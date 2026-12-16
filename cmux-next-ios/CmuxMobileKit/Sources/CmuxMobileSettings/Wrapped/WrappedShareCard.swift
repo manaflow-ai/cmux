@@ -12,7 +12,7 @@ struct WrappedShareCard: View {
     static let size = CGSize(width: 360, height: 640)
 
     var body: some View {
-        let palette = WrappedPalette.of(.summary, scheme: scheme)
+        let palette = WrappedPalette.of(.summary)
         ZStack(alignment: .topLeading) {
             palette.base
             Circle().fill(palette.shape)

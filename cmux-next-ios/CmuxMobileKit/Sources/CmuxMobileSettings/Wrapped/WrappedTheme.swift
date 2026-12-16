@@ -6,8 +6,8 @@ import SwiftUI
 func wl(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: .module) }
 
 /// Flat, loud color: every card has its own ground, an ink that reads on it, and a pop color for the
-/// one thing the card is about. In light mode the ground is the color; in dark mode the ground is near
-/// black and the card's color moves into its shapes, so the story stays as loud at night.
+/// one thing the card is about. The story looks the same in light and dark mode, like a printed poster:
+/// a near-black ground with colored shapes made every card look alike at night.
 struct WrappedPalette: Equatable {
     /// The card's ground.
     var base: Color
@@ -22,19 +22,11 @@ struct WrappedPalette: Equatable {
     /// Text drawn on `accent` (a sticker's words).
     var onAccent: Color
 
-    static func of(_ card: WrappedCard, scheme: ColorScheme) -> WrappedPalette {
+    static func of(_ card: WrappedCard) -> WrappedPalette {
         let look = card.look
-        if scheme == .dark {
-            // The card's own color, or its pop color for a card that is already night (the summary).
-            let hue = look.nightGround ? look.pop : look.ground
-            return WrappedPalette(
-                base: WrappedInk.night, shape: hue,
-                shapeAlt: look.nightGround ? WrappedInk.paper.opacity(0.1) : look.pop,
-                ink: WrappedInk.paper, secondaryInk: WrappedInk.paper.opacity(0.74),
-                accent: hue, onAccent: look.nightGround ? look.popInk : look.groundInk)
-        }
         return WrappedPalette(
-            base: look.ground, shape: look.pop, shapeAlt: look.groundInk.opacity(0.1),
+            base: look.ground, shape: look.pop,
+            shapeAlt: look.groundInk.opacity(0.1),
             ink: look.groundInk, secondaryInk: look.groundInk.opacity(0.74),
             accent: look.pop, onAccent: look.popInk)
     }
@@ -53,13 +45,12 @@ enum WrappedInk {
     static let sun = Color(wrappedHex: 0xFFC629)
 }
 
-/// One card's light-mode look: its ground, the ink on it, and its pop color with the ink on that.
+/// One card's look: its ground, the ink on it, and its pop color with the ink on that.
 struct WrappedLook {
     var ground: Color
     var groundInk: Color
     var pop: Color
     var popInk: Color
-    var nightGround = false
 }
 
 extension WrappedCard {
@@ -81,7 +72,7 @@ extension WrappedCard {
         case .pullRequests: return WrappedLook(ground: WrappedInk.violet, groundInk: p, pop: WrappedInk.sun, popInk: n)
         case .firstChat: return WrappedLook(ground: p, groundInk: n, pop: WrappedInk.blue, popInk: p)
         case .setup: return WrappedLook(ground: WrappedInk.orange, groundInk: n, pop: p, popInk: n)
-        case .summary: return WrappedLook(ground: n, groundInk: p, pop: WrappedInk.lime, popInk: n, nightGround: true)
+        case .summary: return WrappedLook(ground: n, groundInk: p, pop: WrappedInk.lime, popInk: n)
         }
     }
 
@@ -148,8 +139,15 @@ struct WrappedBackground: View {
     }
 
     /// Every shape stays in the top third: a card's words sit at the bottom, and never under a shape.
-    @ViewBuilder
+    /// The shapes sit in their own ZStack: handed to a TimelineView as siblings, they were stacked like a
+    /// VStack, each in its own slice of the screen, and `.position` then put the lower ones on the words.
     private func shapes(size: CGSize, t: Double) -> some View {
+        ZStack { motifShapes(size: size, t: t) }
+            .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func motifShapes(size: CGSize, t: Double) -> some View {
         let w = size.width, h = size.height
         let drift = CGFloat(sin(t * 0.4)) * 10
         let turn = Angle.degrees(sin(t * 0.25) * 4)
@@ -206,16 +204,18 @@ struct WrappedBackground: View {
     }
 }
 
-/// A line of the card's sentence: big, heavy, wide.
+/// A line of the card's sentence: big, heavy, wide. At accessibility sizes it keeps the standard width,
+/// so a long word ("requests.") still fits a line instead of breaking off its last letters.
 struct WrappedLine: View {
     let text: String
     let palette: WrappedPalette
     var size: Font.TextStyle = .largeTitle
     var color: Color?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Text(text)
-            .font(.system(size).weight(.black).width(.expanded))
+            .font(.system(size).weight(.black).width(typeSize.isAccessibilitySize ? .standard : .expanded))
             .foregroundStyle(color ?? palette.ink)
             .fixedSize(horizontal: false, vertical: true)
     }

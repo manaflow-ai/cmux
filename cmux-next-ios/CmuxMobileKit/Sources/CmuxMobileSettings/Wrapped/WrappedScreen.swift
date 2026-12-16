@@ -9,7 +9,6 @@ import UIKit
 struct WrappedScreen: View {
     let presentation: WrappedPresentation
     let close: () -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let loader = presentation.loader
@@ -40,11 +39,10 @@ private struct WrappedLoadingView: View {
     let state: WrappedLoader.State
     let year: Int
     let close: () -> Void
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let palette = WrappedPalette.of(.intro, scheme: scheme)
+        let palette = WrappedPalette.of(.intro)
         ZStack(alignment: .topTrailing) {
             WrappedBackground(palette: palette, motif: .orbit, animated: !reduceMotion)
             VStack(alignment: .leading, spacing: 12) {
@@ -79,10 +77,9 @@ private struct WrappedLoadingView: View {
 private struct WrappedUnreachableView: View {
     let macs: Int
     let close: () -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let palette = WrappedPalette.of(.fresh, scheme: scheme)
+        let palette = WrappedPalette.of(.fresh)
         ZStack(alignment: .topTrailing) {
             WrappedBackground(palette: palette, motif: .stairs, animated: false)
             VStack(alignment: .leading, spacing: 16) {
@@ -138,7 +135,6 @@ struct WrappedStory: View {
     @State private var pausedByButton = false
     @State private var startedAt = Date()
     @State private var elapsedBefore: TimeInterval = 0
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
@@ -148,7 +144,7 @@ struct WrappedStory: View {
     private var autoAdvances: Bool { !voiceOver && card != .summary }
 
     var body: some View {
-        let palette = WrappedPalette.of(card, scheme: scheme)
+        let palette = WrappedPalette.of(card)
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 WrappedBackground(palette: palette, motif: card.motif, animated: !reduceMotion)
