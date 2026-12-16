@@ -30,12 +30,21 @@ jobs:
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha
-    runs-on: cmux-linux
+    # One job on the approved ephemeral release VM. Neither a dispatch input
+    # nor a repository variable can redirect this matrix to a shared runner.
+    strategy:
+      matrix:
+        runner: [cmux-need-secret]
+    runs-on: ${{ matrix.runner }}
     environment: release
     timeout-minutes: 15
     permissions:
       actions: read
       contents: write
+    env:
+      # The release job's API logger can route repository reads to the read-only
+      # pool. The finalizer uses the job token for draft access and writes.
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

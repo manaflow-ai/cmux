@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import public_release_publish as p  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 from test_compose_stable_appcast import sparkle_pick  # noqa: E402
+from test_ci_secret_jobs_secret_jit import KEY_JIT_LABELS, leads_with_jit  # noqa: E402
 
 
 def pin(data):
@@ -227,6 +228,9 @@ class Handoff(unittest.TestCase):
         # directly as well as the repository's routing tests.
         self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
         self.assertEqual(job["strategy"]["matrix"], {"runner": ["cmux-need-secret"]})
+        runner, = job["strategy"]["matrix"]["runner"]
+        self.assertIn(runner, KEY_JIT_LABELS)
+        self.assertTrue(leads_with_jit(runner))
         self.assertEqual(set(job["env"]), {"CI_READ_POOL_TOKENS"})
         self.assertNotIn("CI_READ_POOL_TOKENS", workflow["env"])
         self.assertEqual(job["steps"][-1]["env"]["GH_TOKEN"], "${{ github.token }}")
