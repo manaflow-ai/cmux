@@ -8,6 +8,13 @@
 # install-cmux-tui-client.sh verifies the manifest's build-provenance
 # attestation with gh before trusting it.
 set -euo pipefail
+if [[ -n "${NIGHTLY_ACPMUX_FETCH:-}" ]]; then
+  [[ "$GITHUB_JOB" == nightly-next-build && "$TRACK" == nightly-next &&
+     "$NIGHTLY_COMPILE_ARCHS" == arm64 && "$TREE_PENDING" != true && "${CMUX_PREBUILT_APP:-}" != 1 &&
+     "$NIGHTLY_ACPMUX_FETCH" == "$CMUX_TUI_CLIENT_KEY:$CMUX_TUI_CLIENT_COMMIT" ]] ||
+    { echo "::error::resolved acpmux fetch no longer matches the build"; exit 1; }
+  python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" tree-acpmux --cancel-on-failure
+fi
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.

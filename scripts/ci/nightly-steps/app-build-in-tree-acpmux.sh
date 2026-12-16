@@ -4,6 +4,13 @@
 set -euo pipefail
 
 state="$RUNNER_TEMP/nightly-helper-builds"
+# A resolved Nightly tree already has an obligatory fetch running. Its alias
+# input is deliberately not executable. Do not start a second Cargo build.
+if [[ "${GITHUB_JOB:-}" == nightly-next-build && -n "${NIGHTLY_ACPMUX_FETCH:-}" &&
+      ( "${1:-}" == start || "${1:-}" == join ) ]]; then
+  [[ -f "$state/tree-acpmux.pid" ]] || { echo "::error::missing resolved acpmux fetch"; exit 1; }
+  exit 0
+fi
 case "${1:-build}" in
   start)
     # Cargo can overlap Chief, mobile-host, package setup and web bundles. The
