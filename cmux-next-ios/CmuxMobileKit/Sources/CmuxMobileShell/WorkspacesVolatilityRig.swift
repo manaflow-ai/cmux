@@ -604,9 +604,6 @@ final class WorkspacesVolatilityRig: NSObject {
     /// order 0 and left the commit out.
     private var busyObserver: CFRunLoopObserver?
     private var wokeAt: CFTimeInterval?
-    /// The commit's start: the before-waiting observer just ahead of Core Animation's.
-    private var preCommitObserver: CFRunLoopObserver?
-    private var commitStartedAt: CFTimeInterval?
 
     private func startBusyWatch() {
         let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
@@ -628,19 +625,14 @@ final class WorkspacesVolatilityRig: NSObject {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         busyObserver = observer
-        let before = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.commitStartedAt = CACurrentMediaTime() }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), before, .commonModes)
-        preCommitObserver = before
     }
 
     /// The frame waiting for its commit: the interval before it, the expected interval, its time.
     private var pendingMeasure: (interval: CFTimeInterval?, expected: CFTimeInterval, now: CFTimeInterval)?
     private var commitObserver: CFRunLoopObserver?
 
-    /// Core Animation commits in a before-waiting observer of order 2000000; this one runs after it,
-    /// so the presentation layers it reads are what the render server draws next.
+    /// After the run loop's last work before it sleeps (Core Animation's own observer is order
+    /// 2000000): the frame's measure commits what is pending and reads what the render server draws.
     private func startCommitWatch() {
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.measureCommitted() }
@@ -650,14 +642,19 @@ final class WorkspacesVolatilityRig: NSObject {
     }
 
     private func measureCommitted() {
-        // Core Animation's commit: layout, display and the SwiftUI rows' drawing it runs.
-        if let started = commitStartedAt {
-            commitStartedAt = nil
-            let ms = (CACurrentMediaTime() - started) * 1000
-            record { ledger in
-                ledger.stepMs["ca.commit", default: 0] += ms
-                ledger.stepMaxMs["ca.commit"] = max(ledger.stepMaxMs["ca.commit"] ?? 0, ms)
-            }
+        // Once a frame: the frame's measure waits here.
+        guard pendingMeasure != nil, list != nil else { return }
+        // What this pass changed, committed now: UIKit's update cycle does not always commit in
+        // the run loop's Core Animation observer, and a row read before its slide is committed is
+        // drawn at its new place with no animation, for one frame, then back (the ±61.3 pt pairs
+        // left on 2026-12-16 at ff085615). The flush commits what the pass would commit anyway;
+        // its time is the commit's cost (layout, the SwiftUI rows' updates, display).
+        let flushStart = CACurrentMediaTime()
+        CATransaction.flush()
+        let commitMs = (CACurrentMediaTime() - flushStart) * 1000
+        record { ledger in
+            ledger.stepMs["ca.commit", default: 0] += commitMs
+            ledger.stepMaxMs["ca.commit"] = max(ledger.stepMaxMs["ca.commit"] ?? 0, commitMs)
         }
         guard let frame = pendingMeasure, let list else { return }
         pendingMeasure = nil
@@ -1108,7 +1105,6 @@ final class WorkspacesVolatilityRig: NSObject {
     private func finish(error: String?) {
         link?.invalidate()
         if let busyObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), busyObserver, .commonModes) }
-        if let preCommitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), preCommitObserver, .commonModes) }
         if let commitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
         stopFeed()
         ListApplyProbe.shared.codeDrivenScroll = false
