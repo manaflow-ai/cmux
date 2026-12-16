@@ -214,12 +214,10 @@ impl Owners {
         }
     }
 
-    /// Whether `owner` failed [`REDIAL_AFTER_MISSES`] checks or opens in a row.
     pub fn needs_redial(&self, owner: &str) -> bool {
         self.lock().iter().any(|r| r.owner == owner && r.misses >= REDIAL_AFTER_MISSES)
     }
 
-    /// A redial was asked for `owner`: count again from zero.
     pub fn note_redial(&self, owner: &str) {
         if let Some(r) = self.lock().iter_mut().find(|r| r.owner == owner) {
             r.misses = 0;
@@ -494,7 +492,6 @@ pub async fn check_ping(
     check_ping_with(owner, daemon, false).await
 }
 
-/// [`check_ping`]; `fresh` as in [`open_pipe_with`].
 pub async fn check_ping_with(
     owner: &str,
     daemon: &Path,
