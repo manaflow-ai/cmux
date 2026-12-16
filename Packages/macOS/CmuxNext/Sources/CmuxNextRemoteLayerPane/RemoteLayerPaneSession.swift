@@ -93,9 +93,8 @@ public final class RemoteLayerPaneSession {
     /// Resizes in step with the running helper (``RemoteLayerPaneResizing``).
     @ObservationIgnored let resizing: RemoteLayerPaneResizing
 
-    public init(source: RemoteLayerHelperSource?, restored: Bool = false,
-                launcher: any RemoteLayerHelperLaunching,
-                clock: any Clock<Duration> = ContinuousClock()) {
+    public init(source: RemoteLayerHelperSource?, restored: Bool = false, launcher: any RemoteLayerHelperLaunching,
+                clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil) {
         self.source = source
         self.launcher = launcher
         self.clock = clock
@@ -108,14 +107,15 @@ public final class RemoteLayerPaneSession {
         view = RemoteLayerPaneView(frame: .zero)
         view.session = self
         view.showPhase(phase, name: name)
-        if source != nil, !restored { start() }
+        if source != nil, !restored { start(once: once) }
     }
 
     /// The tab's title.
     public var tabTitle: String { title ?? name }
 
-    /// Starts the helper again (Reopen, Start), or `source` in place of the old one.
-    public func start(_ newSource: RemoteLayerHelperSource? = nil) {
+    /// Starts the helper again (Reopen, Start), or `source` in place of the old one. `once` (also `init`'s, for the first
+    /// start): the person's word on the card to show this added helper, whose code is not sealed, this time alone.
+    public func start(_ newSource: RemoteLayerHelperSource? = nil, once: RemoteLayerHelperSigner? = nil) {
         if let newSource { source = newSource; name = newSource.displayName }
         guard let source else { return }
         stop(reason: nil)
@@ -129,7 +129,7 @@ public final class RemoteLayerPaneSession {
         // Off main: the launcher checks the file, spawns or connects; its one step on main is `launched`.
         launching = Task { [weak self, launcher] in
             let result: Result<RemoteLayerHelperHandle, any Error>
-            do { result = .success(try await launcher.start(source)) } catch { result = .failure(error) }
+            do { result = .success(try await launcher.start(source, once: once)) } catch { result = .failure(error) }
             guard let self, self.generation == generation else {
                 if case .success(let handle) = result { RemoteLayerPaneSession.discard(handle, launcher: launcher) }
                 return

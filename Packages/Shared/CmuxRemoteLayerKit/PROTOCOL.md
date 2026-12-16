@@ -224,9 +224,10 @@ Panes are opened over cmux's control socket (one JSON request per line, as every
 opens a helper from an empty pane's "Choose Helper..." button.
 
 **`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}`, or fails with a
-control error whose `code` says why (the CLI exits non-zero). A helper the person has not added is asked about first, on cmux's approval card, and the
-call waits for their answer (see [Which helpers cmux shows](#which-helpers-cmux-shows)): `code` is `declined`,
-`timed_out` or `not_signed` when no tab opens. Parameters, checked in this order:
+control error whose `code` says why (the CLI exits non-zero). A helper the person has not added, or an added one whose
+code is not sealed (shown only on the person's word for each start), is asked about first, on cmux's approval card,
+and the call waits for their answer (see [Which helpers cmux shows](#which-helpers-cmux-shows)): `code` is
+`declined`, `timed_out` or `not_signed` when no tab opens. Parameters, checked in this order:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -256,7 +257,7 @@ The helpers the person added, and reading and driving panes:
 | `remoteLayer.helpers.list` | none | `{"helpers": [{id, name, path, identifier, team_id, built_here, added_at}]}`. |
 | `remoteLayer.helpers.remove` | `helper` (id, name or path) | Removes it; its open panes stop showing it at once. Removing only narrows trust, so it asks nothing. |
 | `remoteLayer.helpers.reload` | `helper` | Starts its open panes again, on the build now at its path. It trusts nothing: a new build runs in Preview. |
-| `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), and what to do next. |
+| `remoteLayer.helpers.check` | `path` or `socket` | Whether cmux would show it: `signed`, `identifier`, `team_id`, `built_here`, `added`, `own` (cmux's own code, shown without the list), `sealed` (whether an added one shows without asking at each start), and what to do next. |
 | `remoteLayer.tree` | `tab` | The pane's accessibility nodes, with `"untrusted": true`: the words are another app's. |
 | `remoteLayer.shot` | `tab` | The pane's picture as its helper draws it (a `snapshot`, within the [limits](#limits) of a snapshot picture), encoded again by cmux: `{tab, png_base64, width, height}` in pixels, with the pane's `size` in points, its `scale` and `preview`. A pane's picture is another app's content, so it answers only cmux's own code and programs started inside cmux (from the app or a cmux terminal, never from a helper); any other caller fails with `outside_cmux`. A helper that is not running, or sends no picture within 2 seconds, fails with `no_picture`. `cmux helper shot TAB [--out FILE]` writes the PNG. |
 | `remoteLayer.restart` | `tab` | Starts the tab's helper again. |
@@ -321,6 +322,7 @@ can move without telling the pane), so anything the helper opens on input lands 
 | Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
 | Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
 | Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |
+| Blocked | cmux does not show this code (`remoteLayer.state`'s `phase` is `blocked: not_added`, `not_sealed` or `not_signed`; see [Which helpers cmux shows](#which-helpers-cmux-shows)). | "Add..." for code the person has not added, "Show Once..." for an added helper whose code is not sealed (both ask on cmux's approval card), "Choose Helper..." for unsigned code. |
 
 "Crashed" covers: a signal or nonzero exit status, a launch failure (for example, the path isn't executable or no
 helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, a fatal
@@ -350,9 +352,20 @@ any of them add itself.
 - **Checked twice, on what actually runs.** cmux checks the file before it starts a helper, then the running
   process's code (by its pid, or for an attached helper the listening process's, by the kernel's audit token for the
   socket) before the pane shows a frame or sends a key. A file swapped between the two is caught.
+- **An added helper shows without asking only when it is sealed.** A signature check of a running process covers its
+  executable, not the frameworks and libraries it loads. cmux reads the kernel's code-signing status word for the
+  process, and shows an added helper with no question only when it says macOS keeps that process to code its signer
+  vouches for: the hardened runtime, library validation in effect (`CS_REQUIRE_LV` or `CS_FORCED_LV`, so each library
+  must be signed by the same team or by Apple, and dyld ignores `DYLD_*` variables), and no debugger allowed
+  (neither `CS_GET_TASK_ALLOW` nor `CS_DEBUGGED`). An added helper that is not sealed, such as one signed without the
+  hardened runtime or with the entitlement that turns library validation off, is shown only on the person's word for
+  that one start, whether cmux starts it or reaches it by its socket: the pane says so with "Show Once...", the card
+  asks, and the list is unchanged. The person's Add on the card counts for the start it was asked for.
+  `codesign --sign - --options runtime PATH` signs a helper built on this Mac as sealed (no entitlements: the SDK
+  needs none), and `remoteLayer.helpers.check` reports `sealed`.
 - **Unsigned code and scripts are never shown.** A script's process is its interpreter, whose signature says nothing
-  about the script. `codesign --sign - PATH` signs a helper on this Mac; `remoteLayer.helpers.check` says what cmux
-  would do with a file.
+  about the script. `codesign --sign - --options runtime PATH` signs a helper on this Mac (sealed, as above);
+  `remoteLayer.helpers.check` says what cmux would do with a file.
 - **cmux's approval card** asks the person. It comes in at the top right of the cmux window, under the title bar,
   belongs to that window (never over other apps) and never takes the keyboard. It names the helper with its icon, who
   signed it, who asked (by the kernel's pid of the program on the control socket, past cmux's CLI, shells and terminal
@@ -368,17 +381,17 @@ any of them add itself.
   **Use This Build**, which takes only the person's own click. Any program running as the person could have replaced
   the file; Preview gives such a build nothing it did not already have.
 - cmux's own code (cmux itself, and the sample a DEV build carries) is part of cmux and needs no adding. cmux knows
-  it by its code signature, as it knows an added helper, never by its path: a file swapped in at the sample's path is
-  any other code, and the running process is checked as any helper's is.
-- **Own code with the hardened runtime must be whole on disk.** The check of a running process covers its executable
-  alone, not the app's resources or the frameworks nested in it, and cmux's Release and Nightly builds turn library
-  validation off (`com.apple.security.cs.disable-library-validation`). A copy of one at another path, with one
-  framework swapped for a library signed on this Mac, runs that library under cmux's signature. So when the kernel
-  runs the code with the hardened runtime, cmux also checks its files strictly against its signature, resources and
-  nested code included, before it counts it as its own; any other copy is code like any other, and the card asks.
-  The files are checked as they are at that moment: a framework put back once such a copy runs is not seen, which
-  only library validation (the kernel's check as each library loads) would close. A DEV build runs without the
-  hardened runtime, so `DYLD_INSERT_LIBRARIES` reaches it with every file intact: its files are not checked.
+  it by its code signature, as it knows an added helper: a file swapped in at the sample's path is any other code,
+  and the running process is checked as any helper's is.
+- **Own code with the hardened runtime must run from cmux's own bundle, whole.** cmux's Release and Nightly builds
+  turn library validation off (`com.apple.security.cs.disable-library-validation`), so a check of a running copy's
+  executable says nothing of the frameworks it loaded. When the kernel runs the code with the hardened runtime, cmux
+  counts it as its own only when the kernel names the process's file inside the bundle this cmux runs from (this app,
+  or a helper inside it), and that bundle's files are all as its signature seals them, resources and nested code
+  included. A copy at any other path is code like any other, and the card asks. macOS keeps other apps from changing
+  an app it has run (App Management), or linking its files elsewhere; a program allowed to change that bundle could
+  change cmux itself, which no check inside cmux stops. A DEV build runs without the hardened runtime, so
+  `DYLD_INSERT_LIBRARIES` reaches it with every file intact: neither check is made.
 
 ## Isolation and safety
 
@@ -422,9 +435,10 @@ any of them add itself.
   its pane, so the socket is its whole surface: keep it `0600`.
 - An embedded cmux (`--remote-layer-listen`) is a whole cmux: whoever connects sees all of it and drives it as the
   person would. Its socket takes only a process whose running code is that cmux's own app, by the process's audit
-  token and checked by its code signature as cmux checks a helper's (whole on disk when it runs with the hardened
-  runtime), and closes any other. Any other process of the person's is refused, as is another channel or DEV tag of
-  cmux (another app); a release build signed by cmux's team takes its own app's other versions too.
+  token and checked by its code signature as cmux checks a helper's (run from the same bundle, whole, when it runs
+  with the hardened runtime), and closes any other. Any other process of the person's is refused, as is another
+  channel or DEV tag of cmux (another app), and for a build with the hardened runtime a copy of the app at another
+  path.
 
 ## Using the Swift SDK
 

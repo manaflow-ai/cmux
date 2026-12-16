@@ -32,4 +32,17 @@ struct RemoteLayerStatusViewTests {
         }
         #expect(lines.count == 1)
     }
+
+    /// An added helper whose code is not sealed: the pane offers Show Once, and names the command that ends the
+    /// question, kept whole.
+    @Test func anAddedHelperThatIsNotSealedOffersShowOnce() throws {
+        let status = RemoteLayerStatusView(frame: NSRect(x: 0, y: 0, width: 520, height: 360))
+        let signer = RemoteLayerHelperSigner(identifier: "local.helper.Counter", teamID: nil, cdhash: String(repeating: "a", count: 40),
+                                             path: "/Users/you/cmux-helpers/Counter/Counter.app")
+        status.show(.blocked(.notSealed(signer)), name: "Counter")
+        #expect(status.shownState == "blocked_not_sealed")
+        #expect(status.detail.accessibilityValue() == RemoteLayerStrings.notSealedDetail)
+        #expect(!status.detail.stringValue.contains("codesign --options runtime"))
+        #expect(status.detail.stringValue.contains(RemoteLayerStatusView.keepingCommandsWhole("codesign --options runtime")))
+    }
 }

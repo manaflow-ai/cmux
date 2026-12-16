@@ -39,6 +39,12 @@ nonisolated enum RemoteLayerStrings {
     static var notSignedDetail: String {
         t("remoteLayer.blocked.notSignedDetail", "It isn’t signed. cmux shows only signed apps; codesign --sign - signs one on this Mac.")
     }
+    static func notSealed(_ name: String) -> String { String(format: t("remoteLayer.blocked.notSealed", "Show %@ this time?"), name) }
+    static var notSealedDetail: String {
+        t("remoteLayer.blocked.notSealedDetail",
+          "macOS doesn’t check the code it loads, so cmux asks each time it starts. Signing it with codesign --options runtime ends that.")
+    }
+    static var showOnce: String { t("remoteLayer.blocked.showOnce", "Show Once…") }
 
     // The approval card (RemoteLayerApprovalPrompt).
     static func approvalTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.title", "Add “%@” to cmux?"), name) }
@@ -63,6 +69,12 @@ nonisolated enum RemoteLayerStrings {
     static var approvalAdd: String { t("remoteLayer.approval.add", "Add") }
     static var approvalAllowChange: String { t("remoteLayer.approval.allowChange", "Show New Build") }
     static var approvalNotNow: String { t("remoteLayer.approval.notNow", "Not Now") }
+    static func approvalOnceTitle(_ name: String) -> String { String(format: t("remoteLayer.approval.onceTitle", "Show “%@” this time?"), name) }
+    static var approvalOnceGives: String {
+        t("remoteLayer.approval.onceGives",
+          "You added it, but macOS doesn’t check the code it loads, so this may not be the code you added. It will see what you type in its pane until it quits.")
+    }
+    static var approvalShowOnce: String { t("remoteLayer.approval.showOnce", "Show Once") }
     // Preview: a new build of a helper built on this Mac, before the person uses it.
     static var previewNotice: String { t("remoteLayer.preview.notice", "Preview of a new build. Your typing and clicks don’t reach it.") }
     static var previewUse: String { t("remoteLayer.preview.use", "Use This Build") }

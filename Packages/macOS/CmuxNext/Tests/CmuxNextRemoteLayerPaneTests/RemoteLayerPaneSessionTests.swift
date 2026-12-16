@@ -70,11 +70,17 @@ struct RemoteLayerPaneSessionTests {
 
         /// Every start from now on throws `error`, as the real launcher refuses code the person has not added.
         func refuse(with error: any Error) { refusal.withLock { $0 = error } }
+        /// Starts succeed again.
+        func accept() { refusal.withLock { $0 = nil } }
 
         var helpers: [StandInHelper] { state.withLock { $0.helpers } }
         func refuseStarts() { state.withLock { $0.refuse = true } }
+        /// The person's word each start carried (``RemoteLayerPaneSession/start(_:once:)``), in order.
+        var onces: [RemoteLayerHelperSigner?] { started.withLock { $0 } }
+        private let started = Mutex<[RemoteLayerHelperSigner?]>([])
 
-        func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle {
+        func start(_ source: RemoteLayerHelperSource, once: RemoteLayerHelperSigner?) async throws -> RemoteLayerHelperHandle {
+            started.withLock { $0.append(once) }
             if state.withLock({ $0.refuse }) { throw Refusal.refused }
             if let error = refusal.withLock({ $0 }) { throw error }
             var pair: [Int32] = [-1, -1]

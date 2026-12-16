@@ -26,20 +26,26 @@ public nonisolated enum RemoteLayerApprovalAnswer: String, Sendable {
     public var code: String { self == .declinedRecently ? Self.declined.rawValue : rawValue }
 }
 
-/// One question for the approval card: add this code, or show this changed code of a helper already added.
+/// One question for the approval card: add this code, show this changed code of a helper already added, or show a
+/// helper already added whose code is not sealed this one time.
 public nonisolated struct RemoteLayerApprovalRequest: Equatable, Sendable {
     public var signer: RemoteLayerHelperSigner
     public var name: String
     /// A helper the person added, in other code.
     public var changed: Bool
+    /// A helper the person added, whose code is not sealed (``RemoteLayerCode/sealed``): the answer holds for one start
+    /// and adds nothing.
+    public var once: Bool
     public var requester: RemoteLayerApprovalRequester
     /// The app's icon as PNG, nil for a bare executable.
     public var icon: Data?
 
-    public init(signer: RemoteLayerHelperSigner, name: String, changed: Bool, requester: RemoteLayerApprovalRequester, icon: Data?) {
+    public init(signer: RemoteLayerHelperSigner, name: String, changed: Bool, once: Bool = false, requester: RemoteLayerApprovalRequester,
+                icon: Data?) {
         self.signer = signer
         self.name = name
         self.changed = changed
+        self.once = once
         self.requester = requester
         self.icon = icon
     }
@@ -101,7 +107,9 @@ public final class RemoteLayerApprovalPrompt {
             return .declinedRecently
         }
         return await withCheckedContinuation { waiter in
-            if let index = queue.firstIndex(where: { $0.request.signer == request.signer && $0.request.changed == request.changed }) {
+            if let index = queue.firstIndex(where: {
+                $0.request.signer == request.signer && $0.request.changed == request.changed && $0.request.once == request.once
+            }) {
                 queue[index].waiters.append(waiter)
                 return
             }
@@ -179,13 +187,17 @@ public final class RemoteLayerApprovalPrompt {
         case .cmuxTerminal: RemoteLayerStrings.approvalAskedTerminal
         case .outsideCmux(let name): RemoteLayerStrings.approvalAskedOutside(name)
         }
-        let lines = [signed, asked, request.changed ? RemoteLayerStrings.approvalChangedGives : RemoteLayerStrings.approvalGives]
+        let gives = request.once ? RemoteLayerStrings.approvalOnceGives
+            : request.changed ? RemoteLayerStrings.approvalChangedGives : RemoteLayerStrings.approvalGives
+        let title = request.once ? RemoteLayerStrings.approvalOnceTitle(request.name)
+            : request.changed ? RemoteLayerStrings.approvalChangedTitle(request.name) : RemoteLayerStrings.approvalTitle(request.name)
+        let add = request.once ? RemoteLayerStrings.approvalShowOnce
+            : request.changed ? RemoteLayerStrings.approvalAllowChange : RemoteLayerStrings.approvalAdd
         return CmuxDialogSpec(
-            title: request.changed ? RemoteLayerStrings.approvalChangedTitle(request.name) : RemoteLayerStrings.approvalTitle(request.name),
-            lines: lines,
+            title: title,
+            lines: [signed, asked, gives],
             fields: [.code(label: RemoteLayerStrings.approvalPathLabel, text: signer.path)],
-            buttons: [CmuxDialogButton(id: addID, title: request.changed ? RemoteLayerStrings.approvalAllowChange : RemoteLayerStrings.approvalAdd,
-                                       role: .default, personOnly: true),
+            buttons: [CmuxDialogButton(id: addID, title: add, role: .default, personOnly: true),
                       CmuxDialogButton(id: notNowID, title: RemoteLayerStrings.approvalNotNow, role: .cancel)],
             icon: request.icon,
             identifier: identifier)

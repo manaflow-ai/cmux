@@ -77,10 +77,19 @@ public nonisolated struct RemoteLayerHelperHandle: Sendable {
 
 /// Starts or reaches helpers; a seam so tests use a stand-in.
 public nonisolated protocol RemoteLayerHelperLaunching: Sendable {
-    /// Starts or reaches the helper, off the main thread (it checks files, spawns and connects).
-    func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle
+    /// Starts or reaches the helper, off the main thread (it checks files, spawns and connects). `once`: the person
+    /// said, on cmux's approval card, to show this added helper this time, though its code is not sealed
+    /// (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
+    func start(_ source: RemoteLayerHelperSource, once: RemoteLayerHelperSigner?) async throws -> RemoteLayerHelperHandle
     /// Calls `ended` once, on a queue of its own, when `pid` ends (reaping it). Never for pid 0.
     func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void)
+}
+
+nonisolated extension RemoteLayerHelperLaunching {
+    /// Starts or reaches the helper with no answer of the person's for this start.
+    public func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle {
+        try await start(source, once: nil)
+    }
 }
 
 public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching {
@@ -96,6 +105,10 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         case notSigned(RemoteLayerSignatureProblem)
         /// The person has not added this helper (PROTOCOL.md, "Which helpers cmux shows").
         case notAdded(RemoteLayerHelperSigner)
+        /// A helper the person added, whose process macOS does not keep to code its signer vouches for
+        /// (``RemoteLayerCode/sealed``): a library swapped beside it, or one inserted as it starts, would run as the
+        /// helper. cmux shows it only when the person says so on the card, for that one start.
+        case notSealed(RemoteLayerHelperSigner)
         /// This cmux itself: another cmux is a helper only by its socket (``RemoteLayerEmbeddedApp``).
         case thisApp(String)
 
@@ -109,6 +122,9 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             case .disclaimUnavailable: "could not start the helper apart from cmux's privacy permissions"
             case .notSigned(let problem): problem.description
             case .notAdded(let signer): "\(signer.path) is not a helper you added to cmux"
+            case .notSealed(let signer):
+                "\(signer.path) does not have macOS check the code it loads, so cmux asks the person each time it starts; "
+                    + "signing it with the hardened runtime (codesign --options runtime) ends that"
             case .thisApp(let path): "\(path) is this cmux: start another cmux with \(RemoteLayerEmbeddedApp.listenArgument) PATH, then open it by --socket"
             }
         }
@@ -127,27 +143,30 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         self.ownCode = ownCode
     }
 
-    /// The code at `path` (an app bundle or an executable), checked as ``admit(_:)`` checks it; throws unless cmux
-    /// shows it, and for this app, wherever its file is. Off the main thread.
-    func admit(file path: String) throws {
+    /// The code at `path` (an app bundle or an executable), checked as ``admit(_:once:)`` checks it; throws unless
+    /// cmux shows it, and for this app, wherever its file is. Off the main thread.
+    func admit(file path: String, once: RemoteLayerHelperSigner? = nil) throws {
         guard approvals != nil else { return }
         let read = RemoteLayerCode.file(path)
         if case .success(let code) = read, ownCode.isThisApp(code) { throw Failure.thisApp(path) }
-        _ = try admit(read)
+        _ = try admit(read, once: once)
     }
 
     /// Nil when `read` is cmux's own code or code the person added; a new build of a helper they built on this Mac
     /// and added, which runs in Preview: that build. Throws for any other code. Off the main thread.
-    func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>) throws -> RemoteLayerHelperSigner? {
+    func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, once: RemoteLayerHelperSigner? = nil) throws
+        -> RemoteLayerHelperSigner? {
         guard let approvals else { return nil }
         if case .success(let code) = read, ownCode.owns(code) { return nil }
-        return try Self.admit(read, approvals: approvals)
+        return try Self.admit(read, approvals: approvals, once: once)
     }
 
     /// Throws unless `read` is code the person added, or a new build of a helper they built on this Mac and added,
-    /// which runs in Preview: that build, else nil.
-    static func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, approvals: RemoteLayerHelperApprovals) throws
-        -> RemoteLayerHelperSigner? {
+    /// which runs in Preview: that build, else nil. Added code that is not sealed (``RemoteLayerCode/sealed``) is shown
+    /// only on the person's word for this start (`once`, the signer the card named): the list names its signer, which
+    /// covers its executable alone, and anything could run beside that.
+    static func admit(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>, approvals: RemoteLayerHelperApprovals,
+                      once: RemoteLayerHelperSigner? = nil) throws -> RemoteLayerHelperSigner? {
         let code: RemoteLayerCode
         switch read {
         case .success(let read): code = read
@@ -155,10 +174,21 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         }
         // The signer the person's Add or Use This Build records: each build of a running helper's universal file.
         switch approvals.verdict(for: code) {
-        case .added: return nil
+        case .added:
+            if code.sealed || allows(once, code) { return nil }
+            throw Failure.notSealed(code.withFileBuilds().signer)
         case .notAdded: throw Failure.notAdded(code.withFileBuilds().signer)
+        // A build in Preview gets none of the person's input until they choose Use This Build on it, sealed or not.
         case .changed: return code.withFileBuilds().signer
         }
+    }
+
+    /// Whether the person's word for one start, about `once`, covers `code`: the same helper's code, by the rule the
+    /// list keeps.
+    private static func allows(_ once: RemoteLayerHelperSigner?, _ code: RemoteLayerCode) -> Bool {
+        guard let once else { return false }
+        let entry = RemoteLayerAddedHelper(signer: once, name: "")
+        return entry.covers(code.signer) && code.satisfies(entry.requirement)
     }
 
     /// The executable of `path`: itself, or a bundle's `CFBundleExecutable`.
@@ -172,18 +202,18 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     }
 
     @concurrent
-    public func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle {
+    public func start(_ source: RemoteLayerHelperSource, once: RemoteLayerHelperSigner?) async throws -> RemoteLayerHelperHandle {
         switch source {
-        case .launch(let path, let arguments): try launch(path: path, arguments: arguments)
-        case .attach(let socket): try attach(socket: socket)
+        case .launch(let path, let arguments): try launch(path: path, arguments: arguments, once: once)
+        case .attach(let socket): try attach(socket: socket, once: once)
         }
     }
 
-    private func launch(path: String, arguments: [String]) throws -> RemoteLayerHelperHandle {
+    private func launch(path: String, arguments: [String], once: RemoteLayerHelperSigner?) throws -> RemoteLayerHelperHandle {
         guard let executable = Self.executable(for: path) else { throw Failure.notExecutable(path) }
         // A launched cmux would start as a whole second cmux beside this one, never as its helper.
         guard executable != Bundle.main.executablePath else { throw Failure.thisApp(path) }
-        try admit(file: path)
+        try admit(file: path, once: once)
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
         _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
@@ -200,7 +230,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             var preview: RemoteLayerHelperSigner?
             if approvals != nil {
                 do {
-                    preview = try admit(RemoteLayerCode.process(pid))
+                    preview = try admit(RemoteLayerCode.process(pid), once: once)
                 } catch {
                     Darwin.kill(pid, SIGKILL)
                     watchExit(of: pid) { _ in }
@@ -247,7 +277,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
                         descriptors: [0: .nullInput, 1: .inherit, 2: .inherit, 3: .copy(socket)], ownProcessGroup: true)
     }
 
-    private func attach(socket path: String) throws -> RemoteLayerHelperHandle {
+    private func attach(socket path: String, once: RemoteLayerHelperSigner?) throws -> RemoteLayerHelperHandle {
         let fd = try Self.connect(socket: path)
         // And only a helper the person added: the code of the process that listens, by the kernel's audit token for it.
         // That code is also the app the tab shows the icon of, never a name the helper gives itself.
@@ -256,7 +286,7 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         // needs no adding.
         let preview: RemoteLayerHelperSigner?
         do {
-            preview = try admit(code)
+            preview = try admit(code, once: once)
         } catch {
             Darwin.close(fd)
             throw error
@@ -340,48 +370,5 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         source.activate()
         // Reaped off the main queue: a helper that ended before the source was armed reports here.
         DispatchQueue.global(qos: .utility).async { reap(WNOHANG) }
-    }
-}
-
-/// The helpers an app started that are still running, by pid, for its control socket: in `cmuxOnly` mode it refuses
-/// them and all they start (PROTOCOL.md, "Isolation and safety"). That mode admits what cmux started, and a helper
-/// is cmux's child, but it is another program.
-public nonisolated final class RemoteLayerHelperPIDs: Sendable {
-    private let pids = Mutex<Set<pid_t>>([])
-
-    public init() {}
-
-    /// The helpers running now. A pid leaves when its exit is reaped, not before: until then no other process can
-    /// have it, and after, the system may hand it out again, to a process that must not be refused for it.
-    public var current: Set<pid_t> { pids.withLock { $0 } }
-
-    func insert(_ pid: pid_t) {
-        _ = pids.withLock { $0.insert(pid) }
-    }
-
-    func remove(_ pid: pid_t) {
-        _ = pids.withLock { $0.remove(pid) }
-    }
-}
-
-/// One started helper's end: its exit watcher marks it, so a late kill never signals a pid the system reused.
-nonisolated final class RemoteLayerHelperEnding: Sendable {
-    let pid: pid_t
-    private let ended = Mutex(false)
-
-    init(pid: pid_t) {
-        self.pid = pid
-    }
-
-    func markEnded() {
-        ended.withLock { $0 = true }
-    }
-
-    /// SIGKILL, unless the helper already exited. The watcher marks the end right after it reaps the pid, so the
-    /// only gap is those few instructions; macOS hands out pids in increasing order, so the pid is not reused in it.
-    func killUnlessEnded() {
-        ended.withLock { ended in
-            if !ended, pid > 0 { Darwin.kill(pid, SIGKILL) }
-        }
     }
 }

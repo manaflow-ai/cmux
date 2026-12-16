@@ -27,7 +27,8 @@ nonisolated struct RemoteLayerEmbeddedAppTests {
         #expect(!RemoteLayerOwnCode.none.owns(me))
     }
 
-    /// Own code is known by its signature wherever its file is: a copy at another path is still cmux's own.
+    /// Own code without the hardened runtime is known by its signature wherever its file is: a copy at another path is
+    /// still cmux's own (with it, only the bundle this cmux runs from is: RemoteLayerOwnCodeFilesTests).
     @Test func ownCodeIsTheSignatureNotThePath() throws {
         let own = RemoteLayerOwnCode(helpers: [try RemoteLayerCode.file("/bin/sleep").get().signer])
         let copy = try Self.copy("/bin/sleep")
