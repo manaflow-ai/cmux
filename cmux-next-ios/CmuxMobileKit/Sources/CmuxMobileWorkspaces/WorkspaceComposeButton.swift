@@ -663,7 +663,6 @@ private struct ComposeOptionLabel: View {
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.composePanelOpen) private var panelOpen
     /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
     @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
     /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
@@ -839,6 +838,7 @@ private struct ComposeChildButton: View {
     let action: () -> Void
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.composePanelOpen) private var panelOpen
 
     var body: some View {
         Button(action: action) {
