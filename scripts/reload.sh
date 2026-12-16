@@ -2781,8 +2781,9 @@ if [[ -f "$SCRIPT_DIR/cmux-dev-manifest.py" && -d "$APP_PATH/Contents/Resources"
       --print-prs 2>/dev/null || true
   )"
   if [[ -n "$_manifest_prs" && -f "$APP_PATH/Contents/Info.plist" ]]; then
-    /usr/libexec/PlistBuddy -c "Set :CMUXIncludedPRs $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null \
-      || /usr/libexec/PlistBuddy -c "Add :CMUXIncludedPRs string $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true
+    # One plist-edit.py write (set-string is Set, else Add string), not PlistBuddy per key; best effort as before.
+    plist_edit set-string CMUXIncludedPRs "$_manifest_prs"
+    plist_edits_apply "$APP_PATH/Contents/Info.plist" 2>/dev/null || PLIST_EDITS=()
   fi
 fi
 POST_BUILD_MARK="$(reload_clock)"
