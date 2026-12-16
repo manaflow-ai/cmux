@@ -2957,12 +2957,19 @@ private final class RecordingAnalytics: AnalyticsEmitting, @unchecked Sendable {
     }
 }
 
+private let testRuntimeUnboundedRequestTimeoutNanoseconds: UInt64 = 3_600 * 1_000_000_000
+
 private func testRuntime(
     supportedRouteKinds: [CmxAttachTransportKind] = [.tailscale, .debugLoopback, .websocket],
     transportFactory: any CmxByteTransportFactory,
     stackAccessToken: String? = "test-stack-token",
-    rpcRequestTimeoutNanoseconds: UInt64 = CMUXMobileRuntime.defaultRPCRequestTimeoutNanoseconds,
-    pairingRequestTimeoutNanoseconds: UInt64 = CMUXMobileRuntime.defaultPairingRequestTimeoutNanoseconds,
+    // Scripted transports answer from memory, so these tests never need the
+    // product's 30 s wall-clock request bound. On a busy simulator it fires
+    // before the main actor runs the scripted reply and reads as a pairing
+    // failure (requestTimedOut). The event a test awaits is the scripted
+    // reply itself; a missing one is bounded by the job timeout.
+    rpcRequestTimeoutNanoseconds: UInt64 = testRuntimeUnboundedRequestTimeoutNanoseconds,
+    pairingRequestTimeoutNanoseconds: UInt64 = testRuntimeUnboundedRequestTimeoutNanoseconds,
     now: @escaping @Sendable () -> Date = Date.init,
     supportsServerPushEvents: Bool = false
 ) -> CMUXMobileRuntime {
