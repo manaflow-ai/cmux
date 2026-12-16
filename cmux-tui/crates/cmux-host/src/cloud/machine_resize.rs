@@ -128,12 +128,7 @@ pub struct ResizeIntent {
 pub fn intent_for(ask: &ResizeAsk, machine: &str, from_epoch: u64) -> ResizeIntent {
     let fingerprint = format!(
         "machine={machine}\0epoch={from_epoch}\0size={:?}\0vcpu={:?}\0mem={:?}\0disk={:?}\0apply={:?}\0for={}",
-        ask.size,
-        ask.vcpu,
-        ask.mem_gib,
-        ask.disk_gib,
-        ask.apply,
-        ask.why
+        ask.size, ask.vcpu, ask.mem_gib, ask.disk_gib, ask.apply, ask.why
     );
     ResizeIntent {
         key: format!("machine-resize-{from_epoch}-{:x}", Sha256::digest(fingerprint.as_bytes())),
@@ -306,10 +301,7 @@ pub fn request_with_epoch(
         );
     }
     let intent = intent_for(ask, machine, from_epoch);
-    params.insert(
-        "intent".into(),
-        json!({"key": intent.key, "from_epoch": intent.from_epoch}),
-    );
+    params.insert("intent".into(), json!({"key": intent.key, "from_epoch": intent.from_epoch}));
     OpRequest { op: OP, params: Value::Object(params), reason: "machine.resize".to_owned() }
 }
 

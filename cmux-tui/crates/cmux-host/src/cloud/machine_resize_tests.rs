@@ -57,8 +57,19 @@ fn a_resize_intent_is_stable_for_retries_and_fenced_by_epoch() {
     let first = intent_for(&a, "vm_mine", 41);
     let retry = intent_for(&a, "vm_mine", 41);
     let next_epoch = intent_for(&a, "vm_mine", 42);
+    let other_machine = intent_for(&a, "vm_other", 41);
+    let other_target =
+        intent_for(&ask(json!({"size": "M", "for": "save money", "apply": "now"})), "vm_mine", 41);
+    let other_reason = intent_for(
+        &ask(json!({"size": "S", "for": "run a smaller build", "apply": "now"})),
+        "vm_mine",
+        41,
+    );
     assert_eq!(first, retry);
     assert_ne!(first.key, next_epoch.key);
+    assert_ne!(first.key, other_machine.key);
+    assert_ne!(first.key, other_target.key);
+    assert_ne!(first.key, other_reason.key);
     assert_eq!(first.from_epoch, 41);
 
     let with_usage = request_with_epoch(
