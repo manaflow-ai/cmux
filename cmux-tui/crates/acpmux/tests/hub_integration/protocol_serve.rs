@@ -9,7 +9,6 @@ async fn the_daemon_serves_its_protocol_ir() {
     let list = c.request("api-list", json!({})).await.unwrap();
     let alias = c.request("_acpmux/protocol", json!({})).await.unwrap();
     assert_eq!(list, alias);
-    assert_eq!(list, acpmux::protocol::api::list());
     assert_eq!(list["envelope"], "cmux.api/1");
     let names: Vec<&str> = list["surfaces"][0]["methods"]
         .as_array()

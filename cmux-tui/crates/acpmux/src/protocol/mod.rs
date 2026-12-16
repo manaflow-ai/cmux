@@ -9,8 +9,8 @@
 //! Tests fail when the committed IR is stale or when the dispatcher serves
 //! a name this registry lacks (`protocol/tests.rs`).
 
-pub mod auth;
 pub(crate) mod api;
+pub mod auth;
 pub mod composer_status;
 pub mod events;
 pub mod here;
