@@ -1,0 +1,132 @@
+name: UI edit-to-see fleet measurement
+
+# Measure the save-to-visible-color path for the tagged DEV build on a real display Mac.
+# The workflow lives on main so it can be dispatched against feat-cmux-next, where the measurement
+# script and SwiftUI fixture live. The worker receives the agent-only Stack pair as ephemeral env
+# for reload.sh --auth-profile agent. It is never written to the repository or uploaded.
+#
+#   gh workflow run ui-edit-to-see-cloud-measure.yml -R manaflow-ai/cmux --ref feat-cmux-next
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Live-code rounds per view"
+        required: false
+        default: "5"
+        type: string
+      before_rounds:
+        description: "Plain-build rounds per view"
+        required: false
+        default: "2"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-edit-to-see-cloud-measure-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure-fleet:
+    if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
+    environment:
+      name: cmux-next-cloud-journey
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY
+    timeout-minutes: 230
+    steps:
+      - name: Checkout the fleet client
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/measure/fleet_step_verdict.py
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+
+      - name: Measure save-to-see on a display Mac
+        id: measurement
+        env:
+          REF_SHA: ${{ github.sha }}
+          ROUNDS: ${{ inputs.rounds || '5' }}
+          BEFORE_ROUNDS: ${{ inputs.before_rounds || '2' }}
+          # cmux-ci uses this pair only while preparing the worker's signed-in agent step.
+          CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_SIGNIN_STACK_PROJECT: 9790718f-14cd-4f7e-824d-eaf527a82b82
+          CMUX_SIGNIN_STACK_CLIENT_KEY: pck_kzj80gx4mh2jrzn1cx6y5e8jk0kwa01vkevh2p9zd4twr
+        run: |
+          set -uo pipefail
+          if ! [[ "$ROUNDS" =~ ^[1-9][0-9]{0,1}$ ]] || ! [[ "$BEFORE_ROUNDS" =~ ^[0-9]{1,2}$ ]]; then
+            echo "::error::rounds must be 1-99 and before_rounds must be 0-99"
+            exit 2
+          fi
+          if [ -z "$CMUX_UITEST_STACK_EMAIL" ] || [ -z "$CMUX_UITEST_STACK_PASSWORD" ]; then
+            echo "::error::the agent Stack pair is missing from cmux-next-cloud-journey"
+            exit 2
+          fi
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          if ! [[ -x "$client" ]]; then
+            echo "::error::$client is not installed on runner $RUNNER_NAME"
+            exit 2
+          fi
+          out=".build/ui-edit-to-see"
+          mkdir -p "$out"
+          log="$RUNNER_TEMP/ui-edit-to-see-step.log"
+          args=(run --class exclusive --display --measurement --urgent)
+          args+=(--reason "UI edit-to-see goal receipt for feat-cmux-next ${REF_SHA:0:12}")
+          args+=(--sign-in agent --script scripts/measure/ui-edit-to-see.sh)
+          args+=(--ref "$REF_SHA" --repo "$GITHUB_REPOSITORY")
+          args+=(--arg="$out" --arg="--rounds=$ROUNDS" --arg="--before-rounds=$BEFORE_ROUNDS")
+          args+=(--env "CMUX_UITEST_STACK_EMAIL=$CMUX_UITEST_STACK_EMAIL")
+          args+=(--env "CMUX_UITEST_STACK_PASSWORD=$CMUX_UITEST_STACK_PASSWORD")
+          args+=(--env "CMUX_DEV_AUTH_PROFILE=agent" --env "CMUX_DEV_AUTH_ACCOUNT=$CMUX_UITEST_STACK_EMAIL")
+          args+=(--key "ui-edit-to-see-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
+          args+=(--artifact "$out" --timeout 2400 --queue-timeout 10800)
+          status=0
+          "$client" "${args[@]}" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+          step="$(grep -o -E 'step [0-9a-f]{24}' "$log" | head -1 | cut -d' ' -f2 || true)"
+          report="$RUNNER_TEMP/ui-edit-to-see-report.tgz"
+          if [ -n "$step" ]; then
+            "$client" artifact "$step" "$report" || "$client" artifact --failed "$step" "$report" || true
+          fi
+          echo "step=${step:-none}" >> "$GITHUB_OUTPUT"
+          echo "report=$report" >> "$GITHUB_OUTPUT"
+          echo "fleet step ${step:-none} exited $status; report: $([ -s "$report" ] && echo returned || echo none)"
+          if [[ "$status" == 75 && -n "$step" ]]; then
+            "$client" cancel "$step" --reason "ui edit-to-see: no display Mac within 3 h" || true
+          fi
+          if [[ -z "$step" && "$status" != 0 ]]; then
+            echo "::error::the fleet took no step (client exit $status); the measurement did not run"
+            exit 3
+          fi
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$log")"; then
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            echo "::warning title=infra fault::UI edit-to-see worker fault: $fault"
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Report a worker fault
+        if: steps.measurement.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.measurement.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::UI edit-to-see worker fault: $FAULT"
+          exit 3
+
+      - name: Upload the measurement artifact
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-edit-to-see-${{ github.run_id }}
+          path: ${{ steps.measurement.outputs.report }}
+          if-no-files-found: warn
+          retention-days: 14
