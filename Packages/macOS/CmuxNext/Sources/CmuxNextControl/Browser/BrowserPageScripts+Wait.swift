@@ -18,12 +18,23 @@ extension BrowserPageScripts {
         var expression: String {
             switch self {
             case .selector(let selector):
-                "(() => { const raw = \(literal(selector)); const ref = raw.replace(/^@/, ''); "
-                    + "return /^e\\d+$/.test(ref) ? document.querySelector('[data-cmux-ref=\"' + ref + '\"]') : document.querySelector(raw); })()"
+                "(() => { \(BrowserPageScripts.deepQuery) const raw = \(literal(selector)); const ref = raw.replace(/^@/, ''); "
+                    + "return /^e\\d+$/.test(ref) ? cmuxDeep(document, '[data-cmux-ref=\"' + ref + '\"]', 0) : (document.querySelector(raw) || cmuxDeep(document, raw, 0)); })()"
             case .urlContains(let text):
                 "String(location.href || '').includes(\(literal(text)))"
             case .textContains(let text):
-                "(document.body ? document.body.innerText : '').includes(\(literal(text)))"
+                "(() => { const needle = \(literal(text)); "
+                    + "if ((document.body ? document.body.innerText : '').includes(needle)) return true; "
+                    + "const skip = /^(STYLE|SCRIPT|TEMPLATE|NOSCRIPT)$/; "
+                    + "const rootText = (r) => { if (r.body) return r.body.innerText || ''; let s = ''; "
+                    + "for (const c of r.childNodes) { if (c.nodeType === 3) s += c.nodeValue || ''; "
+                    + "else if (c.nodeType === 1 && !skip.test(c.tagName)) s += c.innerText || c.textContent || ''; } return s; }; "
+                    + "const cmuxDeepText = (r, d) => { if (d > 8 || !r) return false; "
+                    + "if (r !== document && rootText(r).includes(needle)) return true; "
+                    + "for (const n of r.querySelectorAll('*')) { "
+                    + "if (n.shadowRoot && cmuxDeepText(n.shadowRoot, d + 1)) return true; "
+                    + "if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { let doc = null; try { doc = n.contentDocument; } catch (_) {} if (doc && cmuxDeepText(doc, d + 1)) return true; } "
+                    + "} return false; }; return cmuxDeepText(document, 0); })()"
             case .loadState(let state) where state == "interactive":
                 "(document.readyState === 'interactive' || document.readyState === 'complete')"
             case .loadState(let state):
@@ -56,13 +67,16 @@ extension BrowserPageScripts {
         return await new Promise((resolve) => {
           const events = ['load', 'pageshow', 'hashchange', 'popstate'];
           let done = false;
-          let observer = null;
+          const observers = [];
+          const observed = new WeakSet();
+          const frames = [];
           let timer = null;
           let recheck = null;
           const finish = (met) => {
             if (done) { return; }
             done = true;
-            if (observer) { observer.disconnect(); }
+            for (const o of observers) { o.disconnect(); }
+            for (const f of frames) { try { f.removeEventListener('load', onFrameLoad, true); } catch (_) {} }
             for (const name of events) { window.removeEventListener(name, onEvent, true); }
             document.removeEventListener('readystatechange', onEvent, true);
             clearTimeout(timer);
@@ -70,8 +84,60 @@ extension BrowserPageScripts {
             resolve({ met, error: lastError });
           };
           const onEvent = () => { if (check()) { finish(true); } };
-          observer = new MutationObserver(onEvent);
-          observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+          const onFrameLoad = (e) => {
+            if (done) { return; }
+            let d = null;
+            try { d = e.currentTarget && e.currentTarget.contentDocument; } catch (_) {}
+            if (d) { observeTree(d, 0); }
+            if (check()) { finish(true); }
+          };
+          const onMutate = (records) => {
+            if (done) { return; }
+            if (check()) { finish(true); return; }
+            for (const rec of records) {
+              for (const node of rec.addedNodes) {
+                if (node && node.nodeType === 1) { observeSubtree(node, 0); }
+              }
+            }
+          };
+          const observeRoot = (root) => {
+            if (!root || observed.has(root)) { return; }
+            observed.add(root);
+            try {
+              const o = new MutationObserver(onMutate);
+              o.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
+              observers.push(o);
+            } catch (_) {}
+          };
+          const observeElement = (n, depth) => {
+            if (n.shadowRoot) { observeTree(n.shadowRoot, depth + 1); }
+            if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') {
+              if (!observed.has(n)) {
+                observed.add(n);
+                try { n.addEventListener('load', onFrameLoad, true); frames.push(n); } catch (_) {}
+              }
+              let d = null;
+              try { d = n.contentDocument; } catch (_) {}
+              if (d) { observeTree(d, depth + 1); }
+            }
+          };
+          const observeSubtree = (el, depth) => {
+            if (depth > 8 || !el) { return; }
+            observeElement(el, depth);
+            let all = null;
+            try { all = el.querySelectorAll('*'); } catch (_) {}
+            if (!all) { return; }
+            for (const n of all) { observeElement(n, depth); }
+          };
+          const observeTree = (root, depth) => {
+            if (depth > 8 || !root) { return; }
+            observeRoot(root);
+            let all = null;
+            try { all = root.querySelectorAll('*'); } catch (_) {}
+            if (!all) { return; }
+            for (const n of all) { observeElement(n, depth); }
+          };
+          observeTree(document, 0);
           for (const name of events) { window.addEventListener(name, onEvent, true); }
           document.addEventListener('readystatechange', onEvent, true);
           timer = setTimeout(() => finish(check()), \(max(0, timeoutMs)));
