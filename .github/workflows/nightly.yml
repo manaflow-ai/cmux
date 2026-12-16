@@ -3295,7 +3295,7 @@ jobs:
           # No checkout cleans a reused workspace. Even a failed download must leave no old keychain script.
           ws="${GITHUB_WORKSPACE:?}"
           # Compare physical paths: a fleet runner's _work is a symlink to its work volume, and bash's $PWD there is
-          # the volume path (cmux run 49727695842: both signers stopped here, silently, on cmux32).
+          # the volume path (cmux run 49727695842: both signers stopped here, silently).
           here="$(pwd -P)"
           [ "$(cd "$ws" && pwd -P)" = "$here" ] && [ "$here" != / ] && [ "$here" != "$(cd "$HOME" && pwd -P)" ] ||
             { echo "::error::Workspace $ws is not this step's directory $here"; exit 1; }
