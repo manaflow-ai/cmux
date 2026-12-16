@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49777233748",
+  "recorded_at": "2026-12-16T10:55:57Z",
+  "reason": "cmux-tui 9972cb656d3e changes the image's cmux-tui (pinned fea587be69ee)",
+  "dry_run": false,
+  "cmux_tui": "9972cb656d3e24a0dec0162e5d61a7dcb058fdcd",
+  "fixes": [
+    {
+      "sha": "9972cb656d3e24a0dec0162e5d61a7dcb058fdcd",
+      "mergedAt": "2026-12-16T02:27:37-08:00",
+      "subject": "acpmux: one helper for an added Antigravity account's agy environment (file budget) (#85577)"
+    },
+    {
+      "sha": "841ebf74eb6eb28e7d5be831a44334aaa9bc63f5",
+      "mergedAt": "2026-12-16T02:20:56-08:00",
+      "subject": "acpmux: run Antigravity's Full access on Accept edits, not sandboxed Auto (#85380)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T10:55:57Z",
+    "snapshot_id": "sh-cd106f69c18949ac8aac889b5ab71e5e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49777233748): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9f2f19843fbf8f87945323406148eb38981651cb",
+    "image": "cloud-native-auto-9972cb65-49777233748-1",
+    "revision": "ci-49777233748-1",
+    "at": "2026-12-16T10:55:57Z"
+  },
+  "rolled_back": false
+}
