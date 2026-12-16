@@ -198,6 +198,84 @@ even clean observations cannot rule out transient edits, untracked content,
 ignored files or external input changes. `exact_verification` stays false.
 Observed source drift interrupts the overall preflight result and asks for a rerun.
 
+### Measure the feedback loop
+
+```sh
+python3 scripts/verify-local.py --affected HEAD --swift-changed HEAD --jobs 2 --receipt - |
+  jq '.evidence.timings'
+```
+
+New local preflight receipts include advisory monotonic wall times in
+`evidence.timings`. The six `stage_seconds` values partition the time from
+entry into the preflight run to its flushed final diagnostic: initial source
+observation, changed-file selection (including affected-input hashing),
+preparation (including the compiler version probe), checks, final source and
+input observations, and assessment. `total_seconds` excludes Python startup,
+CLI argument parsing, automatic base selection and JSON serialization.
+Parallel check durations can overlap; use the checks stage's wall time for
+comparisons, not the sum of individual execution durations.
+
+`check_report_seconds` records offsets from the same start after each check's
+diagnostic has been flushed. `first_check_report_seconds` includes skipped
+checks; `first_actionable_report_seconds` is the first reported failed,
+unsupported or interrupted check, or null when no such diagnostic was emitted.
+It does not include failures detected only by final source assessment. A check
+without a diagnostic has no report offset. These offsets measure the producer's
+flush, not display or receipt transport latency.
+
+Compare identical selections, source state, toolchain and job counts. Preserve
+failed and interrupted runs as separate cohorts. Timing fields are optional in
+historical receipts and carry no pass, cache or merge authority.
+
+### Compare repeated preflight measurements
+
+Save receipts outside the checkout, then compare two homogeneous cohorts:
+
+```sh
+python3 scripts/compare-preflight-receipts.py \
+  --baseline /tmp/preflight-before/*.json \
+  --candidate /tmp/preflight-after/*.json \
+  --across-revisions
+```
+
+The command reports median and range for each wall-time stage, total time,
+and first reported check/failure latency, with the difference and speedup.
+A metric without complete observations stays null. It refuses differences
+in recorded command selection, affected paths, environment, execution
+statuses and test counts, and rejects source drift or missing timing data.
+Repeated samples within each cohort must share their recorded source and
+recipe identity. Omit `--across-revisions` to require matching identities
+across cohorts as well.
+
+Use the revision opt-in only when you control the workload, machine,
+toolchain, cache state, load, and per-check timeout (the receipt does not
+record all of these). The comparison is descriptive evidence, with no
+statistical significance, verification or merge authority. Keep the sample
+counts and ranges alongside any reported improvement.
+
+### Find the largest observed preflight bottlenecks
+
+```sh
+python3 scripts/compare-preflight-receipts.py --profile /tmp/preflight-runs/*.json
+```
+
+Profile mode ranks the six stages by accumulated wall time across all supplied
+receipts and separately for each recorded outcome. Each stage reports its
+median, share of accounted stage time, and an illustrative saving if its
+duration were halved. First-check and actionable-feedback medians include
+their observed sample counts. Zero accounted time produces null shares.
+
+Unlike the controlled comparison, profiling accepts mixed workloads, source
+revisions and machines to describe the supplied population. The observed
+sample mix determines the ranking. Accumulated run time may overlap across
+agents; it is neither calendar time nor CPU time. The hypothetical saving
+is not a forecast. Small rounding differences between total run and summed
+stage durations remain visible in separate fields.
+
+Invalid receipts fail the command with their input index; none are silently
+dropped. Supply each actual run once (duplicate resolved paths are rejected).
+Profile output is advisory evidence only.
+
 ## Existing CI result import
 
 The original narrow docs-auth recipe adapter remains available for compatibility:

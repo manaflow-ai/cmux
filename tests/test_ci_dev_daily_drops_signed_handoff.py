@@ -90,6 +90,50 @@ def problems() -> list[str]:
     return bad
 
 
+def check_cleanup_handoffs() -> None:
+    import os
+    import subprocess
+    import tempfile
+
+    drop = yaml.safe_load(WORKFLOW.read_text())["jobs"][DROP]
+    step = drop["steps"][0]
+    assert step["env"].get("UNSIGNED_HANDOFF") == (
+        "${{ needs.tip-dmg.result == 'success' && needs.tip-dmg-build.outputs.unsigned || '' }}"
+    )
+    for unsigned, unclean, expected in (
+        ("cmux-next-dev-tip-unsigned-2", "", ["11", "22"]),
+        ("cmux-next-dev-tip-unsigned-2", "Sign and notarize: failure", []),
+        ("cmux-next-candidate-pr42-bad", "", ["11"]),
+        ("", "", ["11"]),
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            gh = tmp / "gh"
+            gh.write_text(
+                '#!/bin/bash\nset -eu\n'
+                'if [[ "$*" == *"/attempts/3/jobs"* ]]; then\n'
+                '  if [[ -n "$UNCLEAN" ]]; then printf "%s\\n" "$UNCLEAN"; fi\n'
+                'elif [[ "$*" == *"-X DELETE"* ]]; then\n'
+                '  printf "%s\\n" "${!#}" >> "$DELETED"\n'
+                'elif [[ "$*" == *"name=cmux-next-dev-daily-signed&"* ]]; then\n'
+                '  printf "%s\\n" "cmux-next-dev-daily-signed 11 208000000" "cmux-next-candidate-pr42-bad 99 1"\n'
+                'elif [[ "$*" == *"name=cmux-next-dev-tip-unsigned-2&"* ]]; then\n'
+                '  printf "%s\\n" "cmux-next-dev-tip-unsigned-2 22 800000000" "cmux-next-dev-tip-2 88 1" "cmux-next-dev-tip-unsigned-1 77 1"\n'
+                'else exit 9; fi\n'
+            )
+            gh.chmod(0o755)
+            deleted = tmp / "deleted"
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}",
+                       GITHUB_REPOSITORY="fixture/repo", GITHUB_RUN_ID="7",
+                       GITHUB_RUN_ATTEMPT="3", GITHUB_STEP_SUMMARY=str(tmp / "summary"),
+                       UNSIGNED_HANDOFF=unsigned, UNCLEAN=unclean, DELETED=str(deleted))
+            result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp,
+                                    env=env, capture_output=True, text=True, timeout=10)
+            assert result.returncode == 0, result.stderr
+            actual = [line.rsplit("/", 1)[-1] for line in deleted.read_text().splitlines()] if deleted.exists() else []
+            assert actual == expected, (unsigned, unclean, actual, expected)
+
+
 def self_check() -> None:
     jobs = {"a": {"steps": [{"uses": "actions/download-artifact@v7", "with": {"name": NAME}}]},
             "b": {"steps": [{"uses": "actions/download-artifact@v7", "with": {"name": "other"}}]},
@@ -101,6 +145,7 @@ def self_check() -> None:
 
 if __name__ == "__main__":
     self_check()
+    check_cleanup_handoffs()
     bad = problems()
     for b in bad:
         print("FAIL:", b)

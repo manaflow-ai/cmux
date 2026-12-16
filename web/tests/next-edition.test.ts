@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 import middleware from "../proxy";
+import { siteHrefs } from "../app/[locale]/components/site-hrefs";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  editionLinkHref,
   classicEditionHref,
   nextEditionHref,
   nextEditionRoute,
@@ -17,6 +19,15 @@ const locales = ["en", "ja", "pt-BR"];
 function request(path: string) {
   return middleware(new NextRequest(`https://cmux.com${path}`, { headers: { host: "cmux.com" } }));
 }
+
+test("the iOS header and footer use NEXT navigation without moving the iOS page", () => {
+  const next = siteHrefs("next", "/", true);
+  for (const path of ["/ios", "/ios/"]) {
+    expect(siteHrefs(undefined, path, true)).toEqual(next);
+  }
+  expect(siteHrefs(undefined, "/docs/ios", true).edition).toBe("classic");
+  expect(nextEditionRoute("/ja/ios", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+});
 
 describe("cmux NEXT copy of the site, before launch", () => {
   test("cmux NEXT's own pages serve under /next, kept out of search", () => {
@@ -116,7 +127,28 @@ describe("cmux NEXT copy of the site, after launch", () => {
     }
     expect(route("/next")).toEqual({ kind: "redirect", pathname: "/" });
     expect(route("/ja/next/")).toEqual({ kind: "redirect", pathname: "/ja" });
-    expect(route("/next/community")).toEqual({ kind: "redirect", pathname: "/community" });
+    expect(route("/next/dashboard")).toEqual({ kind: "redirect", pathname: "/dashboard" });
+    expect(route("/next/download")).toEqual({ kind: "redirect", pathname: "/download" });
+  });
+
+  test("shared pages answer under /next with cmux NEXT's links", () => {
+    expect(route("/next/community")).toEqual({ kind: "rewrite", pathname: "/en/community", locale: null, noindex: true });
+    expect(route("/next/download/confirmation")).toEqual({
+      kind: "rewrite", pathname: "/en/download/confirmation", locale: null, noindex: true,
+    });
+    expect(route("/ja/next/blog/zen-of-cmux/")).toEqual({
+      kind: "rewrite", pathname: "/ja/blog/zen-of-cmux", locale: "ja", noindex: true,
+    });
+  });
+
+  test("links on a /next page stay on cmux NEXT", () => {
+    expect(editionLinkHref("/next/blog", "/blog/zen-of-cmux", true)).toBe("/next/blog/zen-of-cmux");
+    expect(editionLinkHref("/next/blog", "/community?x=1", true)).toBe("/next/community?x=1");
+    expect(editionLinkHref("/next/blog", "/next/docs", true)).toBe("/next/docs");
+    expect(editionLinkHref("/next/blog", "/dashboard", true)).toBe("/dashboard");
+    expect(editionLinkHref("/next/blog", "/docs/changelog", true)).toBe("/docs/changelog");
+    expect(editionLinkHref("/blog", "/blog/zen-of-cmux", true)).toBe("/blog/zen-of-cmux");
+    expect(editionLinkHref("/next/blog", "/blog/zen-of-cmux", false)).toBe("/blog/zen-of-cmux");
   });
 
   test("/classic/<page> redirects to the classic page's unchanged URL", () => {

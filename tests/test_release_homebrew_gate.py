@@ -40,7 +40,12 @@ def main():
     homebrew = yaml.safe_load(open(HOMEBREW, encoding="utf-8"))
     release = yaml.safe_load(open(RELEASE, encoding="utf-8"))
 
-    text = open(HOMEBREW, encoding="utf-8").read()
+    # The prepared publisher requires whole-run success. Only Classic tolerates
+    # unrelated failures after the signed build.
+    text = homebrew["jobs"]["gate"]["if"]
+    start = text.index("github.event.workflow_run.path == '.github/workflows/publish-prepared-release.yml'")
+    end = text.index("github.event.workflow_run.path == '.github/workflows/release.yml'")
+    text = text[:start] + text[end:]
     _check(
         "github.event.workflow_run.conclusion == 'success'" not in text,
         "the cask no longer gates on the whole release run's conclusion",

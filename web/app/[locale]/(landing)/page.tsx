@@ -1,9 +1,11 @@
 import { useTranslations, useLocale } from "next-intl";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
+import { classicEditionHref } from "@/app/lib/next-edition";
 import { HeroScreenshot } from "@/app/[locale]/components/hero-screenshot";
 import { TypingTagline } from "@/app/[locale]/typing";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
+import { MacBuildLinks } from "@/app/[locale]/components/mac-build-links";
 import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
 import { NextCallout } from "@/app/[locale]/components/next-callout";
 import { FaqPlatformAnswer } from "@/app/[locale]/components/faq-platform-answer";
@@ -64,7 +66,7 @@ function HomeContent() {
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         {/* Header */}
         <div className="flex items-center gap-4 mb-10" data-dev="header">
-          <BrandLogoLink className="shrink-0">
+          <BrandLogoLink href={classicEditionHref("/")} className="shrink-0">
             <img
               src="/logo.png"
               alt="cmux icon"
@@ -107,6 +109,7 @@ function HomeContent() {
           <DownloadButton location="hero" edition="classic" />
           <GitHubButton />
         </div>
+        <MacBuildLinks edition="classic" location="hero" className="mb-1.5" />
         <NextCallout className="mb-4" />
 
         {/* Features */}
@@ -483,6 +486,7 @@ function HomeContent() {
           <DownloadButton location="bottom" edition="classic" />
           <GitHubButton />
         </div>
+        <MacBuildLinks edition="classic" location="bottom" className="mt-2.5 text-center" />
         <div className="mt-3 flex justify-center">
           <WaitlistCallout location="bottom" />
         </div>

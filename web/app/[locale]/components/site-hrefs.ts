@@ -24,8 +24,9 @@ export interface SiteHrefs {
  * The header links for a page. Before launch, cmux NEXT's own pages (edition "next") link to
  * /next/..., and every other page is classic cmux at the root. After launch only the home page
  * changes hands: cmux NEXT's home is / and its other pages stay under /next (/next/docs,
- * /next/pricing); classic cmux's home is /classic and every other classic page keeps its root URL.
- * A page without its own edition is cmux NEXT's only at / or under /next.
+ * /next/pricing, /next/blog, /next/community); classic cmux's home is /classic and every other
+ * classic page keeps its root URL.
+ * A page without its own edition is cmux NEXT's at /, /ios or under /next after launch.
  *
  * @param edition the page's own copy, when it has one.
  * @param pathname the page's path without its locale, for shared pages.
@@ -42,9 +43,9 @@ export function siteHrefs(
       edition: "next",
       home: nextEditionHref("/", launched),
       docs: nextEditionHref("/docs", launched),
-      blog: "/blog",
+      blog: nextEditionHref("/blog", launched),
       changelog: "/docs/changelog",
-      community: "/community",
+      community: nextEditionHref("/community", launched),
       pricing: nextEditionHref("/pricing", launched),
     };
   }

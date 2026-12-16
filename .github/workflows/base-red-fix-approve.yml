@@ -37,7 +37,10 @@ permissions: {}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 # One pass at a time; a pass reads every pull request afresh, so a skipped trigger loses nothing.
 concurrency:
@@ -49,6 +52,7 @@ jobs:
     name: judge base-red fixes
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (vars.BASE_RED_FIX_APPROVE || '1') != '0'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ${{ vars.CI_JOB_CONTAINER }}
     timeout-minutes: 15
     env:
       # A pass that waits out a rate limit past 10 min ends; the next 15-minute tick judges every pull request again.
@@ -93,14 +97,30 @@ jobs:
           JOB_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/job_token_floor.py base-red-fix-approve/judge
 
+      # Answers that never change (a compare between two commits, a pull request's files at one head), kept between
+      # passes so a later pass asks nothing for them (scripts/ci/base_red_fix_qualifier.py ETAG_DIR_ENV). A new key
+      # each run saves this pass's; the newest restores.
+      - name: Restore the judge's ETags
+        if: steps.job-floor.outputs.held != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/qualifier-etags
+          key: base-red-qualifier-etags-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: base-red-qualifier-etags-
+
       - name: Judge the candidates
         id: judge
         if: steps.job-floor.outputs.held != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
+          QUALIFIER_ETAG_DIR: ${{ runner.temp }}/qualifier-etags
         run: |
           set -euo pipefail
+          # Bodies no pass read for two days go, so the kept set follows the open pull requests.
+          mkdir -p "$QUALIFIER_ETAG_DIR" && find "$QUALIFIER_ETAG_DIR" -type f -mtime +2 -delete
           if [[ -n "${PR:-}" ]]; then
             [[ "$PR" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
             prs="$PR"
@@ -220,11 +240,13 @@ jobs:
               if [[ "$mine" == "APPROVED $sha" ]]; then echo "#$n: approved at ${sha:0:12} already"; continue; fi
               gh api -X POST "repos/$repo/pulls/$n/reviews" -f event=APPROVE -f commit_id="$sha" \
                 -f body="Base-red fix: qualifies at ${sha:0:12} (scripts/ci/base_red_fix_qualifier.py; $RUN_URL). The land queue merges it on green CI." >/dev/null
+              # ok-to-fail: the label is bookkeeping; the review above is the action and its failure ends the step
               gh api -X POST "repos/$repo/issues/$n/labels" -f "labels[]=$LABEL" >/dev/null || true
               echo "#$n: approved at ${sha:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
             elif [[ "$in_scope" != true && "$mine" == APPROVED* && -n "$head" && "${mine#APPROVED }" != "$head" ]]; then
               gh api -X POST "repos/$repo/pulls/$n/reviews" -f event=REQUEST_CHANGES \
                 -f body="The App approved ${mine#APPROVED } as a base-red fix; head ${head:0:12} is no longer one ($RUN_URL). A person's review decides it now." >/dev/null
+              # ok-to-fail: the label is bookkeeping; the review above is the action and its failure ends the step
               gh api -X DELETE "repos/$repo/issues/$n/labels/$LABEL" >/dev/null 2>&1 || true
               echo "#$n: approval retracted at ${head:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
             fi

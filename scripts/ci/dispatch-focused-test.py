@@ -127,7 +127,7 @@ RUNNERS = workflow_runner_choices(ROOT / ".github/workflows" / WORKFLOW)
 # test-e2e.yml runs too. Because the choice depends on the queue at dispatch
 # time, not on the commit, the in-flight guards below look on all of them.
 OVERFLOW_POOLS = pool.E2E_POOLS + tuple(
-    label for label in RUNNERS if pool.pr_runner_pool.persistent(label))
+    label for label in RUNNERS if pool.pr_runner_pool.persistent(label) or label == "mac-std")
 # GitHub rejects a concurrency group longer than this as a workflow file
 # issue: the run is created with no jobs and no message saying why.
 MAX_CONCURRENCY_GROUP = 400
@@ -838,12 +838,18 @@ def same_product_inputs(first: str, second: str) -> bool:
 # runs 36212302297 and 36213457297), so the owned choice test-e2e.yml offers
 # serves every class.
 FAMILY_RUNNERS = {"blacksmith": "blacksmith-6vcpu-macos-26"}
-OWNED_LABEL = re.compile(r"glaeda-(?:aws-)?(?:root-)?(xl|std|light)-xcode-([0-9.]+)")
+OWNED_LABEL = re.compile(
+    r"(?:glaeda-(?:aws-)?(?:root-)?(xl|std|light)-xcode-([0-9.]+)|mac-(?:root-)?(xl|std|light))"
+)
 
 
 def owned_class(label: str | None) -> tuple[str, str] | None:
     match = OWNED_LABEL.fullmatch(label or "")
-    return match.groups() if match else None
+    if not match:
+        return None
+    if match.group(1):
+        return (match.group(1), match.group(2))
+    return (match.group(3), "")
 
 
 def adopts_on(runner: str | None, family: str | None) -> bool:
@@ -872,8 +878,11 @@ def product_family(source: dict) -> str | None:
             # Only while UI runs may take an owned Mac at all (e2e_runner_pool).
             if (repository_variable(pool.OWNED_UI_VARIABLE, OWNED_UI_ENV) or "").strip() != "1":
                 return None
-            # test-e2e.yml's runner input offers one owned choice per Xcode.
-            dispatchable = f"glaeda-std-xcode-{owned_class(owned[0])[1]}"
+            # test-e2e.yml's runner input offers mac-std (Xcode 27.2 fleet standard) or a legacy versioned choice.
+            xcode = owned_class(owned[0])[1]
+            if "mac-std" in RUNNERS and xcode in ("", "27.2"):
+                return "mac-std"
+            dispatchable = f"glaeda-std-xcode-{xcode}" if xcode else ""
             return dispatchable if dispatchable in RUNNERS else None
         blacksmith = [label for label in labels if re.fullmatch(r"blacksmith-[0-9]+vcpu-macos-26", label)]
         if blacksmith:

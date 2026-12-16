@@ -389,6 +389,29 @@ describe("cmux-machine-hygiene", () => {
     }
   });
 
+  // The /proc scan runs once per run over every process on the host. A
+  // readlink fork per fd and a cat fork per process took 25-30 s a run on a
+  // busy shared CI host, past this file's per-test timeout.
+  (existsSync("/proc/self/fd") ? test : test.skip)("reads /proc without a fork per process or fd", async () => {
+    const m = machine();
+    age(project(m, "app", "node_modules", "package.json"), 30);
+    const calls = path.join(m.root, "proc.calls");
+    for (const tool of ["readlink", "cat"]) {
+      const real = (await runChild("sh", ["-c", `command -v ${tool}`])).stdout.trim();
+      writeFileSync(
+        path.join(m.bin, tool),
+        ["#!/bin/sh", `printf '%s %s\\n' ${tool} "$*" >> ${JSON.stringify(calls)}`, `exec ${real} "$@"`, ""].join("\n"),
+      );
+      chmodSync(path.join(m.bin, tool), 0o755);
+    }
+    const report = await run(m, ["--only", "project-artifacts"]);
+    expect(report.items.length).toBeGreaterThan(0);
+    const log = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+    // Only a running build tool's cwd may cost a readlink.
+    const perProcess = log.split("\n").filter((line) => / \/proc\//.test(line) && !/^readlink \/proc\/\d+\/cwd$/.test(line));
+    expect(perProcess).toEqual([]);
+  });
+
   test("finishes a removal an interrupted run left behind, but not one still running", async () => {
     const m = machine();
     const deadPid = 2_147_483_000;
