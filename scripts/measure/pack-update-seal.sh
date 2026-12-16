@@ -56,10 +56,11 @@ run() {
   started=$SECONDS
   (cd cmux-tui && ACPMUX_TEST_SHARD=hub ACPMUX_DURESS_SYNTH_MB="$mb" \
     timeout "$limit" cargo test --locked -p acpmux --lib -- --ignored --exact --nocapture \
-    hub::pack_as_it_grows::tests::duress_first_seal_after_a_nightly_update) 2>&1 | tee -a "$log" | sed "s/^/[$1] /"
+    hub::transfer_history::pack_as_it_grows::tests::duress_first_seal_after_a_nightly_update) 2>&1 | tee -a "$log" | sed "s/^/[$1] /"
   status=${PIPESTATUS[0]}
   set -e
   echo "[$1] test exit=$status after $((SECONDS - started))s"
+  # A filter that names no test passes with "running 0 tests": that is a failure here too.
   if [ "$status" -ne 0 ] || ! grep -q '^DURESS' "$log"; then
     echo "[$1] FAILED: no DURESS line (exit $status; 124 is the ${limit}s limit)"
     exit 1
