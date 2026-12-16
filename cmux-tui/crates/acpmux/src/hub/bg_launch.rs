@@ -3,7 +3,6 @@
 use super::*;
 use super::{LIST_TAIL, bg_generation, bg_spawn, bg_view, unix_ms_now};
 use crate::bg_run::{self, Record};
-use cmux_json::JsonSet as _;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
