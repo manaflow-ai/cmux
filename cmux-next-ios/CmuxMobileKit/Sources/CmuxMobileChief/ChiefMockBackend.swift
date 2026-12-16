@@ -676,6 +676,12 @@ struct ChiefMockScript {
     /// `-cmux-mobile-video-stream-demo`: Chief sends a large and a small video, held by the owner
     /// (no bytes on the phone, as a received video), each with its poster and length.
     static func streamVideos(identity: ChiefIdentity, after count: Int) async -> [ConversationMessage] {
+        // Each run starts with no copy read whole by an earlier launch (the viewer plays a kept
+        // copy from disk), so the before and after runs each take their own path.
+        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("ConversationAttachments", isDirectory: true)
+        for id in ["att:stream-demo-large", "att:stream-demo-small"] {
+            try? FileManager.default.removeItem(at: kept.appendingPathComponent(id.replacingOccurrences(of: ":", with: "_")))
+        }
         var attachments: [ConversationAttachment] = []
         for (id, name) in [("att:stream-demo-large", "sidebar-walkthrough.mp4"), ("att:stream-demo-small", "button-press.mp4")] {
             guard let url = try? await streamVideoURL(id) else { continue }

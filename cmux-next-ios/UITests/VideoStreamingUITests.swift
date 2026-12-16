@@ -114,22 +114,18 @@ final class VideoStreamingUITests: XCTestCase {
         let hud = try playing(app, name: name, mode: mode)
         step(app, "\(name)-1-first-frame")
         // The controls with the buffered bar, twice: the arrived part grows as bytes come.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         let buffered = app.descendants(matching: .any).matching(identifier: "conversation.video.buffered").firstMatch
-        try require(buffered.waitForExistence(timeout: 5), "the buffered bar", app)
-        pause(0.5)
+        try require(showControls(app, buffered), "the buffered bar", app)
         let early = buffered.value as? String ?? ""
         step(app, "\(name)-2-buffered-early")
         pause(4.0)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-        pause(0.5)
+        _ = showControls(app, buffered)
         let later = buffered.value as? String ?? ""
         step(app, "\(name)-3-buffered-later")
         print("VIDEOSTREAM-RESULT \(name)-buffered early=\(early) later=\(later)")
         // A seek to three quarters (0:30): the part there is read and plays.
         let slider = app.sliders["Playback Position"].firstMatch
-        if !slider.isHittable { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap() }
-        try require(slider.waitForExistence(timeout: 5), "the scrubber's slider", app)
+        try require(showControls(app, slider), "the scrubber's slider", app)
         let seekStart = Date()
         slider.adjust(toNormalizedSliderPosition: 0.75)
         let play = app.buttons["conversation.video.playPause"]
@@ -175,6 +171,18 @@ final class VideoStreamingUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Brings the viewer's controls up (a tap toggles them, and they may already show or have
+    /// faded): true once `element` is on screen and can be touched.
+    @MainActor
+    private func showControls(_ app: XCUIApplication, _ element: XCUIElement) -> Bool {
+        for _ in 0..<4 {
+            if element.exists && element.isHittable { return true }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            pause(0.8)
+        }
+        return element.exists && element.isHittable
+    }
 
     static let demoArguments = ["-cmux-mobile-video-stream-demo", "-cmux-mobile-video-hud", "-cmux-mobile-video-kbps", "4000"]
 

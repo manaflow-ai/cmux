@@ -6,14 +6,14 @@ import Foundation
 import UIKit
 
 /// DEBUG: the large recording the streaming runs play (`-cmux-mobile-video-stream-demo`): 40 s at
-/// 960x540, grain over each frame so it keeps its 6 Mbit/s (about 30 MB), and its time drawn large
+/// 960x540, fresh noise in each frame so it keeps its 6 Mbit/s (about 30 MB), and its time drawn large
 /// in each frame, so a recording of a seek shows where it landed. Its index is at the end of the
 /// file, as a Mac's screen recording's is: the player reads the end first, a range read.
 public enum StreamingVideoDemoFiles {
     public static let seconds = 40
 
     public static func largeRecordingURL() async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-stream-demo-40s.mp4")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-stream-demo-40s-v2.mp4")
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let part = url.deletingLastPathComponent().appendingPathComponent(".stream-demo-\(UUID().uuidString).mp4")
         try await Task.detached(priority: .userInitiated) { try await write(to: part) }.value
@@ -50,19 +50,6 @@ public enum StreamingVideoDemoFiles {
         writer.add(input)
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
-        // Grain: a few frames of noise made once (BGRA rows) and cycled, so no two neighbouring
-        // frames match and the encoder spends its bit rate.
-        var generator = SystemRandomNumberGenerator()
-        let grains: [[UInt8]] = (0..<6).map { _ in
-            var bytes = [UInt8](repeating: 255, count: width * height * 4)
-            for index in stride(from: 0, to: bytes.count, by: 4) {
-                let noise = UInt8.random(in: 0...90, using: &generator)
-                bytes[index] = noise
-                bytes[index + 1] = noise
-                bytes[index + 2] = noise
-            }
-            return bytes
-        }
         let font = UIFont.monospacedDigitSystemFont(ofSize: 120, weight: .bold)
         for frame in 0..<(seconds * fps) {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
@@ -72,11 +59,10 @@ public enum StreamingVideoDemoFiles {
             CVPixelBufferLockBaseAddress(buffer, [])
             if let base = CVPixelBufferGetBaseAddress(buffer) {
                 let row = CVPixelBufferGetBytesPerRow(buffer)
-                grains[frame % grains.count].withUnsafeBytes { grain in
-                    for y in 0..<height {
-                        memcpy(base + y * row, grain.baseAddress! + y * width * 4, width * 4)
-                    }
-                }
+                // Fresh noise in every frame: no frame can be predicted from another, so the
+                // encoder spends its whole bit rate (cycled noise let it predict each frame from
+                // one a few back and the 40 s came out at 1.5 MB, under the stream threshold).
+                arc4random_buf(base, row * height)
                 let second = frame / fps
                 if let context = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row,
                                            space: CGColorSpaceCreateDeviceRGB(),
@@ -85,7 +71,7 @@ public enum StreamingVideoDemoFiles {
                     context.translateBy(x: 0, y: CGFloat(height))
                     context.scaleBy(x: 1, y: -1)
                     // Each second its own hue over the grain, so a seek's landing shows in a still too.
-                    UIColor(hue: CGFloat((second * 37) % 100) / 100, saturation: 0.7, brightness: 0.6, alpha: 0.75).setFill()
+                    UIColor(hue: CGFloat((second * 37) % 100) / 100, saturation: 0.7, brightness: 0.6, alpha: 0.45).setFill()
                     UIRectFill(CGRect(x: 0, y: 0, width: width, height: height))
                     let tenths = frame * 10 / fps
                     let text = String(format: "%02d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10) as NSString
@@ -102,6 +88,8 @@ public enum StreamingVideoDemoFiles {
         input.markAsFinished()
         await writer.finishWriting()
         if let error = writer.error { throw error }
+        let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        NSLog("VIDEOSTREAM demo recording: %lld bytes", size)
     }
 }
 #endif
