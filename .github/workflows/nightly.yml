@@ -7068,7 +7068,7 @@ jobs:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit == 'true' || steps.app-web-files.outputs.hit == 'true' }}
+          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32
       - *x33
