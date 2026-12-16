@@ -15,12 +15,12 @@
 //! and by the waits that the loop asks for, so no test sleeps.
 
 #[path = "../../../bindings/examples/rust-agent-screen-detection/src/reconnect.rs"]
-mod detector_reconnect;
+mod reconnect;
 
 use std::cell::Cell;
 use std::time::Duration;
 
-use detector_reconnect::{Pass, run_passes};
+use reconnect::{Pass, run_passes};
 
 const FIVE_MINUTES: Duration = Duration::from_secs(300);
 const AT_ONCE: Duration = Duration::ZERO;

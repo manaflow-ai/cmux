@@ -5,7 +5,7 @@ run-name: >-
 # "Would Apple accept this build right now?" for the NEXT iOS app
 # (cmux-next-ios, CmuxMobileApp). One run, one ranked list of everything a
 # machine can find that App Review would reject: the reviewer's path walked on
-# iPhone, iPad (the iPhone app in compatibility mode) and iPhone Duo, the
+# iPhone, native iPad and iPhone Duo, the
 # dead-control walk, the guideline lint on the source, metadata, URLs and the
 # exact binary, the rejection-history check and `asc validate --strict`.
 # Every check is deterministic: no model judges the build (an agent reviewer
@@ -217,8 +217,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml, RFD 0200 tier 3): the first push of
@@ -240,12 +240,12 @@ jobs:
     # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
     needs: coalesce
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && ((github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     # The routing token (owned-pool picker below) lives in ci-routing-agent. A call from another
     # workflow (main's production pipeline) takes no environment, so its deploy rules never stop
     # the gate; its picker then reads the queue with the job token.
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && contains(github.workflow_ref, '/.github/workflows/ios-review-gate.yml@') && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && contains(github.workflow_ref, '/.github/workflows/ios-review-gate.yml@') && 'ci-routing-agent' || '' }}
     permissions:
       contents: read
       actions: read
@@ -336,14 +336,14 @@ jobs:
             scripts/ci/simple_pool_picker.py
             scripts/ci/deadline_http.py
             scripts/ci/warm_distance.py
+            scripts/ci/ci_process_tree.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./gate/.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: gate/scripts/ci
+          path: "gate/scripts/ci"
       - name: Which device legs take a Mac
         id: devices
         env:
@@ -358,38 +358,6 @@ jobs:
             --devices gate/.github/ios-review-gate-devices.json --pins gate/scripts/ci/xcode-pins.txt \
             --trust "$TRUST" --out-dir "$RUNNER_TEMP/planned" \
             > "$RUNNER_TEMP/plan.out" 2> "$RUNNER_TEMP/devices.txt" || code=$?
-          # A pull request does not walk the iPad leg while the app is iPhone-only (every shipped
-          # TARGETED_DEVICE_FAMILY in cmux-next-ios/project.yml is "1"; the gate's `families` reader
-          # leaves out the Debug config, which also targets iPad so the foldable harness runs on an
-          # iPad mini simulator, cmuxterm-hq docs/design/ios-foldable.md). On iPad such an app runs
-          # in compatibility mode: the iPhone layout in a phone-sized window, the same screens the
-          # iPhone leg walks. Leo, 2026-11-21: "for connection and ci, we can simply
-          # move. and go." The leg took a second Mac for 24 min (p50) on every app pull request.
-          # feat-cmux-next pushes, dispatches and the production pipeline's call still walk it,
-          # so an iPad-only break still shows before an upload. The report reads the skip
-          # marker written here (--expect-device-or-skipped ipad on a pull request).
-          # The device decision (`devices`) is unchanged, so every leg's image check is too.
-          if [ "$code" = 0 ] && [ "$EVENT" = pull_request ] \
-            && [ "$(python3 -I gate/cmux-next-ios/scripts/app_review_gate.py families --source-root gate)" = 1 ]; then
-            reason="pull request: the app is iPhone-only (TARGETED_DEVICE_FAMILY 1); feat-cmux-next pushes and the production pipeline walk the iPad leg"
-            python3 -I -c '
-          import json, sys
-          path, reason, marker = sys.argv[1], sys.argv[2], sys.argv[3]
-          lines = open(path).read().splitlines()
-          out = []
-          for line in lines:
-              key, _, value = line.partition("=")
-              if key in ("families", "skipped"):
-                  items = json.loads(value)
-                  items = [f for f in items if f != "ipad"] if key == "families" else sorted(set(items) | {"ipad"})
-                  line = f"{key}={json.dumps(items)}"
-              out.append(line)
-          open(path, "w").write("\n".join(out) + "\n")
-          with open(marker, "w") as f:
-              f.write(json.dumps({"family": "ipad", "skipped": True, "planned": True, "reason": reason}) + "\n")
-          ' "$RUNNER_TEMP/plan.out" "$reason" "$RUNNER_TEMP/planned/ipad.skipped.json"
-            echo "- ipad: not walked on this pull request ($reason)" >> "$RUNNER_TEMP/devices.txt"
-          fi
           cat "$RUNNER_TEMP/plan.out" >> "$GITHUB_OUTPUT"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/devices.txt"
           exit "$code"
@@ -592,7 +560,7 @@ jobs:
           retention-days: 3  # retention-class: report
 
   # The app and the gate for testing, built once on the build fleet (Linux) as each leg's Mac built them
-  # (Debug, arm64, CMUX_MOBILE_APPLE_SIGN_IN=YES, TARGETED_DEVICE_FAMILY=1: `cmux-ci ios-build --what
+  # (Debug, arm64, CMUX_MOBILE_APPLE_SIGN_IN=YES: `cmux-ci ios-build --what
   # gate-products`), so a leg's Mac only walks. Only when the gate's UI tests and rejection history at gate_sha are
   # the app's own at sha: the fleet builds the app's commit as it is, with no overlay. Anything else (another gate
   # commit, a red or unanswered build, a fork, outside manaflow-ai) leaves `use` empty and every leg builds on its
@@ -616,6 +584,7 @@ jobs:
     steps:
       - name: Checkout the app's gate files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.sha }}
           path: app
@@ -627,6 +596,7 @@ jobs:
             .gitmodules
       - name: Checkout the gate's files
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.gate_sha }}
           path: gate
@@ -636,6 +606,28 @@ jobs:
             cmux-next-ios/UITests/AppReviewGateUITests.swift
             cmux-next-ios/AppStoreReview/rejection-history.json
             .gitmodules
+      # A packed cmux-ctl-linux-x64 slot runs these steps in a container with no ~/.local/bin/cmux-ci (the gateway
+      # Mac this job left in #78954 had one), so the job fetches the fleet client first. Its own folder, checked out
+      # last, so no later checkout cleans it away.
+      - name: Check out the fleet client action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          path: .fleet-client
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          filter: blob:none
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/fleet-client/
+            /scripts/ci/fleet_client_fetch.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch the fleet client
+        uses: ./.fleet-client/.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Build on the build fleet
         id: build
         env:
@@ -707,7 +699,7 @@ jobs:
       # 'true' when gate-products built this commit's products. The leg takes them and builds nothing
       # only when they were built by this Mac's Xcode build ("Take the fleet's products" sets BUILD_HERE).
       FLEET_PRODUCTS: ${{ needs.gate-products-fleet.outputs.use == 'true' }}
-      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && startsWith(needs.plan.outputs.label, 'glaeda-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && (startsWith(needs.plan.outputs.label, 'glaeda-') || startsWith(needs.plan.outputs.label, 'mac-') || startsWith(needs.plan.outputs.label, 'cmux-mac')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
     steps:
       - name: Result paths
         run: |
@@ -721,11 +713,13 @@ jobs:
       # all xcodegen reads).
       - name: Checkout the app source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Checkout the gate
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.plan.outputs.gate_sha }}
           path: .review-gate
@@ -735,6 +729,7 @@ jobs:
             cmux-next-ios/AppStoreReview
             cmux-next-ios/UITests
             .github/scripts
+            .github/actions/ci-infra-lay
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: The source is the NEXT app
@@ -751,11 +746,9 @@ jobs:
           mkdir -p cmux-next-ios/AppStoreReview
           cp .review-gate/cmux-next-ios/AppStoreReview/rejection-history.json cmux-next-ios/AppStoreReview/
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .review-gate/scripts/ci
+          path: ".review-gate/scripts/ci"
       # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
       # /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked
       # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
@@ -886,7 +879,7 @@ jobs:
         if: env.UDID != '' && env.BUILD_HERE == 'true' && (steps.ffi.outputs.cache-hit != 'true' || steps.ffi-place.outcome != 'success')
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
@@ -979,16 +972,13 @@ jobs:
           # Debug: the mock account the walk signs in with is DEBUG only.
           # CMUX_MOBILE_APPLE_SIGN_IN=YES shows Sign in with Apple, as the
           # App Store configurations do (Debug hides it).
-          # TARGETED_DEVICE_FAMILY=1: every build App Review gets is iPhone-only, so on iPad it
-          # runs in compatibility mode (the iPhone layout in a phone-sized window). Debug alone
-          # also targets iPad (project.yml, for the foldable harness on an iPad mini), and walked
-          # as is, the iPad leg judged a two-pane layout no reviewer sees: run 45334322455 failed
-          # 8 iPad tests that wait for the tab bar ("the shell must show") on that layout.
+          # Every build uses TARGETED_DEVICE_FAMILY=1,2, so the iPad leg exercises the native
+          # regular-width layout and the same shipping target family as App Review.
           xcodebuild -project CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration Debug \
             -destination "$dest,arch=arm64" -derivedDataPath "$DERIVED" -enableCodeCoverage NO \
             -skipPackageUpdates \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-            CMUX_MOBILE_APPLE_SIGN_IN=YES TARGETED_DEVICE_FAMILY=1 \
+            CMUX_MOBILE_APPLE_SIGN_IN=YES \
             build-for-testing 2>&1 | tee "$RESULTS/build.log" | { grep -E 'error:|BUILD' || true; }
           # xcodebuild's own status: `|| true` on the pipeline would replace it.
           test "${PIPESTATUS[0]}" -eq 0
@@ -1019,7 +1009,10 @@ jobs:
           # rejected 1.0.0 on (2026-12-03; app_review_pick_simulator.py picks it first). A walk
           # finding fails the test, which the report reads as a blocker for this family.
           walk=()
-          if [ "$family" = ipad ]; then walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests); fi
+          if [ "$family" = ipad ]; then
+            walk=(-only-testing:CmuxMobileAppUITests/ReviewerWalkUITests
+                  -only-testing:CmuxMobileAppUITests/AdaptiveWorkspaceUITests)
+          fi
           xcodebuild test-without-building -xctestrun "$xctestrun" \
             -destination "id=$udid,arch=arm64" -resultBundlePath "$RESULTS/$family.xcresult" \
             -only-testing:CmuxMobileAppUITests/AppReviewGateUITests ${walk[@]+"${walk[@]}"} \
@@ -1351,10 +1344,8 @@ jobs:
           echo "families=${passed# }" >> "$GITHUB_OUTPUT"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.walks.outputs.families != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Name the stills as the screen diff does
         if: ${{ steps.walks.outputs.families != '' }}
@@ -1409,9 +1400,12 @@ jobs:
             echo "| variant | key | files | outcome |"
             echo "|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
+          # The Rust the app links is keyed by what CmuxMobileLinkFFI reaches, not all of cmux-tui/crates.
+          ffi="$(python3 -I .github/scripts/ios_link_ffi_key.py --repo . --rev "$GATE_SHA" | sed -n 's/^key=//p')"
+          [[ -n "$ffi" ]] || { echo "::warning::no CmuxMobileLinkFFI input key at $GATE_SHA; no goldens filed"; exit 0; }
           for family in $FAMILIES; do
             keyjson="$("$CMUX_SHOTDIFF" key --inputs .github/golden-inputs.json --family ios-gate \
-              --variant "$family" --rev "$GATE_SHA")" || { echo "::warning::$family: no input key"; continue; }
+              --variant "$family" --rev "$GATE_SHA" --extra "ffi=$ffi")" || { echo "::warning::$family: no input key"; continue; }
             key="$(jq -r .key <<<"$keyjson")"
             files="$(jq -r .files <<<"$keyjson")"
             name="golden-ios-gate-$family-$key"
@@ -1466,6 +1460,7 @@ jobs:
             cmux-next-ios/scripts
             cmux-next-ios/AppStoreReview
             scripts/ci
+            .github/actions/ci-infra-lay
       # A pull request is judged on its base's known blockers, never on a list
       # it could edit to pin its own regression.
       - name: Checkout the base's known blockers
@@ -1475,7 +1470,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
-          sparse-checkout: cmux-next-ios/AppStoreReview
+          sparse-checkout: "cmux-next-ios/AppStoreReview\n.github/actions/ci-infra-lay"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         continue-on-error: true
         with:
@@ -1506,9 +1501,8 @@ jobs:
           # download-artifact puts a lone artifact straight into in/, not
           # in/<name>/, so find the files by name wherever they landed.
           args+=(--expect-lint --expect-device iphone --expect-device-or-skipped duo)
-          # A pull request on the iPhone-only app leaves the plan's iPad skip marker instead
-          # (see "Which device legs take a Mac"); every other run must have the iPad result.
-          if [ "$EVENT" = pull_request ]; then args+=(--expect-device-or-skipped ipad); else args+=(--expect-device ipad); fi
+          # Native iPad is a required reviewer-path result on every run.
+          args+=(--expect-device ipad)
           while IFS= read -r f; do args+=(--skipped "$f"); done < <(find in -name '*.skipped.json' -type f | sort)
           while IFS= read -r f; do args+=(--lint "$f"); done < <(find in -name 'lint-*.json' -type f | sort)
           for fam in iphone ipad duo; do
@@ -1557,11 +1551,9 @@ jobs:
           path: stills
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: base/scripts/ci
+          path: "base/scripts/ci"
       - name: Screen diff
         if: ${{ !cancelled() }}
         continue-on-error: true

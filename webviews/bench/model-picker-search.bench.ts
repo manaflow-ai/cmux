@@ -53,6 +53,9 @@ const p50 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length
 
 function measure(routerModels: number) {
   const entries = catalog(routerModels);
+  Bun.gc(true);
+  const heapBefore = process.memoryUsage().heapUsed;
+  const cpuBefore = process.cpuUsage();
   const efforts = effortWords(entries.flatMap((e) => e.models) as never);
   const key: number[] = [];
   const full: number[] = [];
@@ -77,7 +80,18 @@ function measure(routerModels: number) {
     full.push(performance.now() - t);
   }
   const total = entries.reduce((s, e) => s + e.models.length, 0);
-  return { total, found, keyP50: p50(key), keyMax: Math.max(...key), fullP50: p50(full) };
+  const cpu = process.cpuUsage(cpuBefore);
+  Bun.gc(true);
+  const heapDelta = (process.memoryUsage().heapUsed - heapBefore) / 1048576;
+  return {
+    total,
+    found,
+    keyP50: p50(key),
+    keyMax: Math.max(...key),
+    fullP50: p50(full),
+    cpuMs: (cpu.user + cpu.system) / 1000,
+    heapDelta,
+  };
 }
 
 const small = measure(500);
@@ -88,7 +102,8 @@ for (const [label, m] of [
 ] as const) {
   console.log(
     `dsa-bench name=modelPicker.keystroke router_models=${label} models=${m.total} found=${m.found} ` +
-      `key_p50_ms=${m.keyP50.toFixed(4)} key_max_ms=${m.keyMax.toFixed(3)} full_pass_p50_ms=${m.fullP50.toFixed(3)}`,
+      `key_p50_ms=${m.keyP50.toFixed(4)} key_max_ms=${m.keyMax.toFixed(3)} full_pass_p50_ms=${m.fullP50.toFixed(3)} ` +
+      `cpu_ms=${m.cpuMs.toFixed(2)} heap_delta_mb=${m.heapDelta.toFixed(3)}`,
   );
 }
 const ratio = big.keyP50 / Math.max(small.keyP50, 1e-6);

@@ -31,12 +31,16 @@ const RESTAGE_FIX: &str = "Turn Computer Use off and on again in Settings > Comp
 /// What the staged copy's `.verified` marker says about the bundle beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Marker {
-    /// Not read: another machine's worker, or the doctor does not look at disk.
+    /// Deliberately not checked: another machine's worker, or a pure evaluation.
     Unread,
     /// The marker holds the copy's own content digest.
     Matches,
-    /// The marker is missing or holds another digest.
+    /// The marker is absent.
+    Missing,
+    /// The marker holds another digest.
     Differs,
+    /// The local bundle or marker could not be read.
+    Unreadable,
 }
 
 /// What the daemon's endpoint said, or why it could not be asked.
@@ -141,6 +145,14 @@ pub(super) fn evaluate_with(
             let reason = state.get("reason").and_then(Value::as_str).unwrap_or("");
             checks.push(match s {
                 "ready" => pass("worker", "the Computer Use worker is up"),
+                "starting"
+                    if matches!(status, Reply::Ok(body) if matches!(
+                        body.get("mode").and_then(Value::as_str),
+                        Some("lookOnly" | "askEveryTime" | "approvedApps" | "fullAccess")
+                    )) =>
+                {
+                    pass("worker", "the Computer Use worker answered status after starting")
+                }
                 "starting" => fail(
                     "worker",
                     "the worker is starting",
@@ -162,6 +174,19 @@ pub(super) fn evaluate_with(
 
     // 2. The engine's own status.
     let body = match status {
+        Reply::Ok(body) if body.get("mode").and_then(Value::as_str) == Some("not_running") => {
+            let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
+            checks.push(fail(
+                "status",
+                format!("the cmux daemon is unavailable on {here}{}", suffix(reason)),
+                if machine.is_some() {
+                    "Open cmux on that machine and run the doctor again."
+                } else {
+                    "Open cmux and run the doctor again."
+                },
+            ));
+            return checks;
+        }
         Reply::Ok(body) if body.get("mode").and_then(Value::as_str) != Some("off") => body,
         Reply::Ok(body) => {
             let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
@@ -319,14 +344,25 @@ pub(super) fn helper(body: &Value, marker: &dyn Fn(&str) -> Marker) -> Check {
         .split_once(STAGED_SEGMENT)
         .map(|(_, rest)| rest.split('/').next().unwrap_or("").to_owned());
     match (staged, marker(exe)) {
-        (Some(bundle), Marker::Matches | Marker::Unread) if !bundle.is_empty() => {
+        (Some(bundle), Marker::Matches) if !bundle.is_empty() => {
             pass("helper", format!("{exe} (staged, verified copy for {bundle})"))
         }
-        (Some(bundle), _) if !bundle.is_empty() => fail(
+        (Some(bundle), Marker::Unread) if !bundle.is_empty() => {
+            pass("helper", format!("{exe} (staged path for {bundle}; digest not checked)"))
+        }
+        (Some(bundle), Marker::Missing) if !bundle.is_empty() => fail(
             "helper",
-            format!(
-                "{exe} does not match the digest in its folder's {MARKER} marker (a copy for {bundle} left half replaced)"
-            ),
+            format!("{exe} is missing its folder's {MARKER} marker for {bundle}"),
+            RESTAGE_FIX,
+        ),
+        (Some(bundle), Marker::Differs) if !bundle.is_empty() => fail(
+            "helper",
+            format!("{exe} does not match its folder's {MARKER} digest for {bundle}"),
+            RESTAGE_FIX,
+        ),
+        (Some(bundle), Marker::Unreadable) if !bundle.is_empty() => fail(
+            "helper",
+            format!("could not read {exe} or its {MARKER} verification data for {bundle}"),
             RESTAGE_FIX,
         ),
         _ if exe.contains(LEGACY_SEGMENT) => fail(
@@ -363,19 +399,41 @@ pub(super) fn read_marker(exe: &str) -> Marker {
         app.extension().is_some_and(|e| e == "app")
             && path.parent().and_then(|p| p.file_name()).is_some_and(|n| n == "MacOS")
     }) else {
-        return Marker::Unread;
+        return Marker::Unreadable;
     };
-    let Some(folder) = app.parent() else { return Marker::Unread };
-    let Ok(want) = std::fs::read_to_string(folder.join(MARKER)) else { return Marker::Differs };
+    let Some(folder) = app.parent() else { return Marker::Unreadable };
+    let want = match std::fs::read_to_string(folder.join(MARKER)) {
+        Ok(want) => want,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Marker::Missing,
+        Err(_) => return Marker::Unreadable,
+    };
     let parts = cmux_signed_bundle::digest_parts(MAC_HELPER_EXE);
     match cmux_signed_bundle::digest_of(app, &parts) {
         Ok(digest) if digest == want.trim() => Marker::Matches,
         Ok(_) => Marker::Differs,
-        Err(_) => Marker::Unread,
+        Err(_) => Marker::Unreadable,
     }
 }
 
-/// Reads everything, prints the report, returns the exit code.
+/// Read the status first. When the status already ends the report, another
+/// worker call could wait out a second retry budget and cannot add a check.
+pub(super) fn read_replies(mut call: impl FnMut(&str) -> Reply) -> (Reply, Reply) {
+    let status = call("status");
+    let displays = match &status {
+        Reply::Ok(body)
+            if !matches!(body.get("mode").and_then(Value::as_str), Some("off" | "not_running")) =>
+        {
+            call("list_displays")
+        }
+        _ => Reply::Failed {
+            code: "not_asked".into(),
+            message: "status did not report an available worker".into(),
+        },
+    };
+    (status, displays)
+}
+
+/// Reads the applicable checks, prints the report, returns the exit code.
 pub(super) fn run(global: &GlobalArgs, machine: Option<&str>, json_flag: bool) -> i32 {
     let endpoint = if machine.is_some() {
         Endpoint::Skipped
@@ -396,8 +454,7 @@ pub(super) fn run(global: &GlobalArgs, machine: Option<&str>, json_flag: bool) -
         }
         call_once(global, tool, &with_machine(json!({}), machine)).into()
     };
-    let status = call("status");
-    let displays = call("list_displays");
+    let (status, displays) = read_replies(call);
     // The staged copy's marker is on this machine's disk only for a local worker.
     let checks = if machine.is_none() {
         evaluate_with(machine, &endpoint, &status, &displays, &read_marker)

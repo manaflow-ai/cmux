@@ -7,6 +7,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_client_contract.py"
 
 [[test]]
+path = "tests/test_app_cmuxception_receipt.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_cmuxception_receipt.py"
+
+[[test]]
 path = "tests/test_app_crate_licenses.py"
 lane = "linux-guard"
 
@@ -21,8 +26,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_app_ffi_release_linux_route.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_app_ffi_release_linux_route.py yourself after changing the workflow steps it reads."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_app_ffi_release_workflow.py"
@@ -31,6 +35,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_app_host_test_products.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_app_icon_wiring.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_icon_wiring.py"
 
 [[test]]
 path = "tests/test_app_platform_gen_inputs.py"
@@ -43,6 +52,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_app_symbol_map.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_app_token_admin_mints.py"
 lane = "linux-guard"
 
 [[test]]

@@ -58,11 +58,11 @@ public nonisolated struct RbScreen: Sendable, Hashable {
     public var refreshHz: Int
     public var colorSpace: String
 
-    public init(viewport: RemoteBrowserViewport, refreshHz: Int = 60, colorSpace: String = "srgb") {
+    public init(viewport: RemoteBrowserViewport, refreshHz: Int? = nil, colorSpace: String = "srgb") {
         cssWidth = viewport.cssWidth
         cssHeight = viewport.cssHeight
         scale = Double(viewport.scale)
-        self.refreshHz = refreshHz
+        self.refreshHz = RemoteBrowserViewport.normalizedRefreshHz(refreshHz ?? viewport.refreshHz)
         self.colorSpace = colorSpace
     }
 

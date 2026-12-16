@@ -230,3 +230,39 @@ fn ls_and_end_reap_expired_side_tries_and_their_helper_processes_without_touchin
     assert!(active.dir.exists());
     assert!(!active.dir.join("pid").exists());
 }
+
+#[test]
+fn inventory_distinguishes_presentable_app_processes_from_remaining_helpers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("cmux-side");
+    let live = make_side(&root, "try-live", 1001, json!({}));
+    let helper_only = make_side(&root, "try-helper-only", 2001, json!({}));
+    make_side(&root, "try-stopped", 3001, json!({}));
+    let parked_only = make_side(&root, "try-parked-only", 4001, json!({}));
+    fs::write(root.join("try-parked-only/park.pid"), "4002\n").unwrap();
+    let procs = FakeProcesses::new(vec![
+        (1001, format!("{}/Contents/MacOS/cmux", live.display())),
+        (1002, format!("{}/Contents/Resources/bin/cmux", live.display())),
+        (2002, format!("{}/Contents/Resources/bin/cmux", helper_only.display())),
+        (4002, "/test/park-display.app/Contents/MacOS/park-display".to_owned()),
+        (9001, "/Applications/cmux NIGHTLY.app/Contents/MacOS/cmux".to_owned()),
+    ]);
+    assert!(parked_only.is_dir());
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let entries = list_sides(&root, now, 7_200, &procs, &|_| None);
+    let live = entries.iter().find(|e| e.name == "try-live").unwrap();
+    assert_eq!(live.app_pid, Some(1001));
+    assert_eq!(live.json(now)["app_pid"], json!(1001));
+    assert_eq!(live.json(now)["app_running"], json!(true));
+    assert!(live.running);
+    for name in ["try-helper-only", "try-parked-only"] {
+        let entry = entries.iter().find(|e| e.name == name).unwrap();
+        assert!(entry.running, "helpers still need lifecycle cleanup");
+        assert_eq!(entry.app_pid, None);
+        assert_eq!(entry.json(now)["app_running"], json!(false));
+        assert!(entry.json(now)["app_pid"].is_null());
+    }
+    let stopped = entries.iter().find(|e| e.name == "try-stopped").unwrap();
+    assert!(!stopped.running);
+    assert_eq!(stopped.app_pid, None);
+}

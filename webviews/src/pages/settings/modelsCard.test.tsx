@@ -2,13 +2,14 @@
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { chatgptDeviceError, mockChatGPTDevice, mockModels, runMockModels, advanceMockClaudeToken } from "./mockModels";
+import { providerCatalog } from "./providerCatalog";
 import type { ModelsState } from "./ops";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, changeValue, click, settle } = await import("./testing");
+const { renderPage, changeValue, click, settle, ops } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -49,6 +50,9 @@ const pick = async (id: string) => {
   await click(add());
   await click(choice(id));
 };
+/** A connected provider adds another account from its stack header's +, not from Connect providers. */
+const addTo = (rendered: Rendered, stack: string) =>
+  click(rendered.container.querySelector<HTMLButtonElement>(`[data-stack-add="${stack}"]`)!);
 const inputFor = (scope: ParentNode, label: string) =>
   [...scope.querySelectorAll("label")].find((field) => field.textContent === label)!.querySelector("input")!;
 const changeRegion = (select: HTMLSelectElement, value: string) =>
@@ -63,7 +67,7 @@ test("Connect is the last row and opens a focused picker", async () => {
   const rendered = await render(mockModels.empty);
   const personal = card(rendered).querySelector<HTMLElement>('[data-models-section="personal"]')!;
   expect(personal.textContent).toContain("Your connections");
-  expect([...personal.querySelectorAll("button")]).toEqual([add()]);
+  expect(personal.querySelectorAll("[data-models-add]").length).toBe(1);
   expect(personal.querySelector(".models-rows")?.lastElementChild).toBe(add());
   expect(add().textContent).toBe("Connect providers");
   expect(add().dataset.variant).toBe("ghost");
@@ -211,8 +215,8 @@ test("reconnecting a standalone ChatGPT row uses that account", async () => {
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt-2"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   expect(panel()?.textContent).toContain("Signed in as other@example.com");
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: second.id, openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: second.id, servesCloud: true }]);
 });
 
 test.each([false, true])(
@@ -223,9 +227,9 @@ test.each([false, true])(
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
     await chooseAction(rendered, plan.id, "signInAgain");
-    await click(action(panel()!, "connectChatGPTDevice")!);
+    await click(action(panel()!, "connectChatGPT")!);
     expect(rendered.provider.modelRuns).toEqual([
-      { action: "connectChatGPTDevice", id: plan.id, openBrowser: true, ...(cloud && { servesCloud: true }) },
+      { action: "connectChatGPT", id: plan.id, ...(cloud && { servesCloud: true }) },
     ]);
   },
 );
@@ -236,11 +240,11 @@ test("Cloud reauthentication of a disabled ChatGPT plan does not request turning
   plan.enabled = false;
   const rendered = await render(models, "/settings/cloud");
   await chooseAction(rendered, plan.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   await press(panel()!.querySelector("h2")!, "Escape");
   expect(rendered.provider.modelRuns).toEqual([
-    { action: "connectChatGPTDevice", id: plan.id, openBrowser: true },
-    { action: "cancelChatGPTDevice" },
+    { action: "connectChatGPT", id: plan.id, servesCloud: true },
+    { action: "cancelChatGPT" },
   ]);
 });
 
@@ -260,8 +264,8 @@ test("a sign-in from another build offers to reconnect the same row", async () =
   await click(menuButton(rendered, plan.id));
   expect(menuItem("signInAgain").textContent).toBe("Sign in again");
   await click(menuItem("signInAgain"));
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: plan.id, openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
 });
 
 test("a Kimi Code sign-in from another build directs cleanup to that build", async () => {
@@ -344,15 +348,16 @@ test("the picker groups subscriptions and all key providers, and filters by name
   await click(add());
   expect(
     [...catalog().querySelectorAll("[data-models-group]")].map((group) => group.getAttribute("aria-label")),
-  ).toEqual(["Plans", "API keys"]);
+  ).toEqual(["Plans", "Coding agents", "API keys"]);
   expect(choice("openrouter").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   expect(choice("opencode-go").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
   expect(choice("chatgpt").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
-  // API keys and gateways are one grid, every key shown, the common ones first.
+  // Related plans and keys occupy the same rows of one scroller.
   const keys = [...catalog().querySelectorAll('[data-models-group="keys"] [data-models-choice]')].map((row) =>
     row.getAttribute("data-models-choice"),
   );
-  expect(keys.slice(0, 6)).toEqual(["anthropic", "openai", "google", "xai", "openrouter", "deepseek"]);
+  expect(keys.filter((_, index) => index % 2 === 0).slice(0, 4)).toEqual(["openai", "anthropic", "google", "xai"]);
+  expect(new Set(keys).size).toBe(keys.length);
   expect(keys).toContain("bedrock");
   expect(choice("bedrock").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   const search = document.activeElement as HTMLInputElement;
@@ -473,7 +478,7 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(Boolean(choice("gemini"))).toBe(false);
 });
 
-test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks", async () => {
+test("detected Gemini, Grok and Cursor sign-ins render in provider stacks, named Account 1 with no email", async () => {
   const detected = [
     ["grok", "Grok Build"],
     ["cursor", "Cursor"],
@@ -499,7 +504,9 @@ test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks"
     },
   });
   for (const { id, label } of detected) {
-    expect(row(rendered, id).textContent).toContain(label);
+    // The CLI's own name ("Grok Build") says nothing about whose account it is.
+    expect(row(rendered, id).querySelector(".models-connection-name")?.textContent).toBe("Account 1");
+    expect(row(rendered, id).textContent).not.toContain(label);
     // A Google CLI sign-in names its account; the others, with no known plan, name nothing.
     expect(row(rendered, id).querySelector(".models-row-plan")?.textContent).toBe(
       id.startsWith("gemini") ? "Google account" : undefined,
@@ -699,11 +706,12 @@ test("an owner sees no team connections section", async () => {
   expect(card(rendered).textContent).not.toContain("No organization connections yet.");
 });
 
-test("an owner's members switch sends the policy change", async () => {
+test("an owner sees no connection policy or member rules on Models", async () => {
   const rendered = await render(mockModels.macLogins);
-  const row = card(rendered).querySelector<HTMLElement>('[data-models-row="chooseRunout"]')!;
-  await click(row.querySelector('[role="switch"]')!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "members", chooseRunout: true }]);
+  expect(card(rendered).querySelector('[data-models-section="policy"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-row="spread"]')).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Spread usage across my subscriptions");
 });
 
 test("Escape closes an in-flight device dialog and cancels the attempt", async () => {
@@ -765,7 +773,7 @@ test("ChatGPT signs in with the browser first, a code as the fallback, in cloud"
 
 test("a ChatGPT browser sign-in already running still shows its wait, and Cancel stops it", async () => {
   const rendered = await render(mockModels.chatgptPending);
-  await pick("chatgpt");
+  await addTo(rendered, "codex");
   expect(panel()?.querySelector('[data-chatgpt="pending"]')?.textContent).toContain(
     "Waiting for you to sign in to ChatGPT",
   );
@@ -998,14 +1006,14 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   models.personal.connections.push({ ...first, id: "chatgpt-2", email: "second@example.com" });
   const rendered = await render(models);
   await chooseAction(rendered, first.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   await act(async () =>
     rendered.provider.setModels({
       ...models,
-      deviceTarget: first.id,
-      chatgptDevice: {
-        phase: "failed",
+      chatgpt: {
+        attempt: null,
         error: "different_account",
+        target: first.id,
         actual: "wrong@example.com",
         expected: "first@example.com",
       },
@@ -1017,10 +1025,9 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   await chooseAction(rendered, target, "signInAgain");
   expect(panel()?.querySelector("[role=alert]")).toBeNull();
   expect(panel()?.textContent).not.toContain("wrong@example.com");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectChatGPTDevice",
-    openBrowser: true,
+    action: "connectChatGPT",
     id: target,
   });
 });
@@ -1071,7 +1078,7 @@ test.each(["claude-login", "codex-login", "gemini-login"])(
 
 test("ChatGPT in Models opens the device code without starting the Codex CLI", async () => {
   const rendered = await render(mockModels.macOnly);
-  await pick("chatgpt");
+  await addTo(rendered, "codex");
   const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="codex"]')!;
   expect(drawer).not.toBeNull();
   const deviceTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
@@ -1135,7 +1142,7 @@ test("Connect Claude is one click: its progress line follows the host, then the 
 
 test("Connect Claude's error shows the host's words and Try Again; Cancel withdraws a running one", async () => {
   const rendered = await render(mockModels.claudeError);
-  await pick("claude");
+  await addTo(rendered, "claude");
   const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="claude"]')!;
   const tokenTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
     btn.textContent?.includes("Setup token"),
@@ -1265,16 +1272,15 @@ test("in the column view the arrows move across Plans and the keys grid and down
   await press(search, "ArrowDown");
   expect(active()).toBe(plans[0]);
   await press(search, "ArrowRight");
-  expect(active()).toBe("anthropic");
-  await press(search, "ArrowRight");
   expect(active()).toBe("openai");
   await press(search, "ArrowRight");
-  expect(active()).toBe("openai");
-  // Down a grid row: OpenAI's column, one row on (the grid is two wide).
+  expect(active()).toBe("openrouter");
+  await press(search, "ArrowRight");
+  expect(active()).toBe("openrouter");
   await press(search, "ArrowDown");
-  expect(active()).toBe("xai");
+  expect(active()).toBe("deepseek");
   await press(search, "ArrowLeft");
-  expect(active()).toBe("google");
+  expect(active()).toBe("anthropic");
   await press(search, "ArrowLeft");
   expect(active()).toBe(plans[1]);
   await press(search, "ArrowUp");
@@ -1729,6 +1735,45 @@ test.each(["grok", "copilot"])("Connect opens %s sign-in dialog", async (provide
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
+test("SuperGrok names a missing sign-in link instead of a bare failure", async () => {
+  const rendered = await render(mockModels.empty);
+  await click(add());
+  await click(choice("grok")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "failed", error: "no_url" },
+    }),
+  );
+  await click(action(panel()!, "connectChatGPTDevice")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "failed", error: "no_url" },
+    }),
+  );
+  expect(panel()?.textContent).toContain("Grok didn't show a sign-in link. Update Grok and try again.");
+  expect(panel()?.textContent).not.toContain("That did not finish");
+});
+
+test("SuperGrok waits on its browser page when the unified Grok CLI shows no code", async () => {
+  const rendered = await render(mockModels.empty);
+  await click(add());
+  await click(choice("grok")!);
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.empty,
+      deviceProvider: "grok",
+      chatgptDevice: { phase: "waiting", userCode: "", verificationURL: "", expiresAt: Date.now() / 1000 + 900 },
+    }),
+  );
+  expect(panel()?.querySelector("code")).toBeNull();
+  expect(panel()?.querySelector('[data-chatgpt-device="waiting"]')).not.toBeNull();
+  expect(panel()?.textContent).not.toContain("That did not finish");
+});
+
 test.each(["nvidia", "mistral", "groq"])("a fixed %s endpoint connects with its key alone", async (id) => {
   const rendered = await render({ ...mockModels.empty, connectionTools: true });
   await pick(id);
@@ -2072,4 +2117,100 @@ test("Antigravity with no agy on this Mac offers Install and Connect, which inst
   expect(rendered.provider.harnessRuns.filter((run) => run.action !== "refresh")).toEqual([
     { action: "signIn", id: "antigravity" },
   ]);
+});
+
+// Detected accounts, the retired Gemini entry and local presets are not separate Connect choices.
+const separateConnections = providerCatalog.filter(
+  (provider) => !provider.detectedOnly && !["gemini", "ollama", "lm-studio"].includes(provider.id),
+);
+
+test.each(separateConnections.map((provider) => provider.id))(
+  "Connect opens the matching provider form for %s",
+  async (id) => {
+    await render(mockModels.empty);
+    await pick(id);
+    expect(panel()?.dataset.modelsDialog).toBe(id);
+  },
+);
+
+const agentChoices = () =>
+  [...catalog().querySelectorAll<HTMLElement>('[data-models-group="agents"] [data-models-agent]')].map(
+    (row) => row.dataset.modelsAgent,
+  );
+const choiceNames = () =>
+  [...catalog().querySelectorAll<HTMLElement>("[data-models-choice]")].map((row) => row.textContent?.trim());
+
+test("Connect providers lists every picker harness once, beside the catalog, and none inline", async () => {
+  const rendered = await render(mockModels.empty);
+  await settle();
+  const root = card(rendered);
+  expect(root.querySelector("[data-model-harness]")).toBeNull();
+  await click(add());
+  // Harnesses a catalog provider covers stay that provider's one row.
+  for (const id of ["cursor", "muse", "pi", "kiro", "factory-droid", "openclaw"]) expect(agentChoices()).toContain(id);
+  for (const id of ["claude", "codex", "antigravity", "grok", "github-copilot-cli", "opencode", "deepseek"]) {
+    expect(agentChoices()).not.toContain(id);
+  }
+  expect(choice("grok")).toBeTruthy();
+  const names = choiceNames();
+  expect(names.length).toBe(new Set(names).size);
+  expect(catalog().querySelector('[data-models-agent="openclaw"] .models-provider-mark')?.textContent).toBe("O");
+});
+
+test("A provider with an account leaves Connect providers; its stack adds more", async () => {
+  const rendered = await render(mockModels.macLogins);
+  await settle();
+  const root = card(rendered);
+  expect(root.querySelector('[data-models-stack="codex"] .models-stack-parent [data-stack-add]')).toBeTruthy();
+  await click(add());
+  expect(catalog().querySelector('[data-models-choice="chatgpt"]')).toBeNull();
+  expect(catalog().querySelector('[data-models-choice="claude"]')).toBeNull();
+  expect(catalog().querySelector('[data-models-choice="openai"]')).toBeTruthy();
+});
+
+test("An installed coding agent signs in from Connect providers", async () => {
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = structuredClone(mockModels.empty);
+      provider.harnesses.harnesses.push({ id: "kiro", name: "Kiro", kind: "acp", source: "path", problem: null });
+    },
+  });
+  await settle();
+  await click(add());
+  await click(catalog().querySelector('[data-models-agent="kiro"]')!);
+  await settle();
+  expect(ops(page.provider, "cmux.settings.harnesses.run")).toContainEqual({ action: "signIn", id: "kiro" });
+});
+
+test("Muse Code's own sign-in is its own stack with the account name, and leaves Connect providers", async () => {
+  const models = structuredClone(mockModels.empty);
+  models.personal.connections.push({
+    id: "muse-native-login",
+    kind: "native-login",
+    // The daemon sends Muse with provider "openai": it must not land in the Codex stack.
+    provider: "openai",
+    families: ["muse"],
+    label: "Ada Lovelace",
+    email: null,
+    plan: null,
+    signedIn: true,
+    enabled: true,
+    defaultFor: [],
+    servesCloud: false,
+  });
+  const rendered = await render(models);
+  await settle();
+  const stack = card(rendered).querySelector<HTMLElement>('[data-models-stack="muse"]')!;
+  expect(stack.querySelector(".models-stack-parent")?.textContent).toContain("Muse Code");
+  expect(stack.textContent).toContain("Ada Lovelace");
+  expect(card(rendered).querySelector('[data-models-stack="codex"]')).toBeNull();
+  await click(add());
+  expect(agentChoices()).not.toContain("muse");
+});
+
+test("Cloud connections do not request local picker harnesses", async () => {
+  const rendered = await render(mockModels.macOnly, "/settings/cloud");
+  expect(card(rendered).querySelector("[data-model-harness]")).toBeNull();
+  expect(ops(rendered.provider, "cmux.chief.backend.list")).toEqual([]);
 });

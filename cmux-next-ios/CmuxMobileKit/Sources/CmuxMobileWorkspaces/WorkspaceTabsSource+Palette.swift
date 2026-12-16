@@ -168,14 +168,7 @@ extension WorkspaceTabsSource {
         return tab.title
     }
 
-    static func symbol(_ tab: WorkspaceTab) -> String {
-        switch tab.kind {
-        case .agent: "sparkle"
-        case .terminal: "apple.terminal"
-        case .browser: "globe"
-        case .simulator: "iphone"
-        }
-    }
+    static func symbol(_ tab: WorkspaceTab) -> String { tab.systemImage }
 
     /// Shows `tabID`: here when it is this workspace's, else in its own workspace's page.
     public func go(toTab tabID: String, in workspaceID: String) {
@@ -244,7 +237,7 @@ extension WorkspaceTabsSource {
             })
         case .prompt(let prompt):
             rows.append(PaletteCommand(id: "newTab.chat", title: "Ask in New Agent Chat", subtitle: prompt,
-                                       systemImage: "sparkle", section: .text) { [weak self] in
+                                       systemImage: CmuxSymbol.agent, section: .text) { [weak self] in
                 self?.submitText(.prompt(prompt))
             })
         }
@@ -317,8 +310,8 @@ extension WorkspaceTabsSource {
                                 title: muted ? "Unmute Chat Notifications" : "Mute Chat Notifications",
                                 systemImage: muted ? "bell" : "bell.slash") { [weak self] in
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
-            self?.show(muted ? "Notifications from this chat are on again on this iPhone."
-                             : "This chat's notifications arrive quietly on this iPhone.", symbol: ToastSymbol.done)
+            self?.show(muted ? "Notifications from this chat are on again on this \(CmuxMobileDevice.name)."
+                             : "This chat's notifications arrive quietly on this \(CmuxMobileDevice.name).", symbol: ToastSymbol.done)
         }]
     }
 }

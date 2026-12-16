@@ -90,11 +90,13 @@ export default componentEntry<ModelPickerProps>({
       props: {
         ...base,
         switching: { harness: "gemini", name: "Installing Gemini CLI…" },
-        setup: {
-          text: "Installing Gemini CLI…",
-          detail: "added 412 packages in 9s",
-          busy: true,
-          actions: [{ label: "Cancel", run: () => undefined }],
+        setups: {
+          gemini: {
+            text: "Installing Gemini CLI…",
+            detail: "added 412 packages in 9s",
+            busy: true,
+            actions: [{ label: "Cancel", run: () => undefined }],
+          },
         },
       },
       play: open,

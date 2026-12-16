@@ -1,12 +1,15 @@
 use super::{candidates, options, rows, verbs};
 
-const ROOT: &str = "USAGE\n  cmux attach\n\nYOU\n  chat          Start a chat\n  vm            Your VMs\n  --json        Print JSON\n";
+const ROOT: &str = "USAGE\n  cmux attach\n\nYOU\n  chat          Start a chat\n  vm            Your VMs\n  workspace     Your workspaces\n  --json        Print JSON\n";
 const VM: &str = "QUICK START\n  cmux vm ls | status | pause [NAME]\n  cmux vm exec dev -- uname -a\nMACHINES\n  list-machines   List them\n";
 
 fn help(args: &[&str]) -> Option<String> {
     match args {
         [] => Some(ROOT.to_owned()),
         ["vm"] => Some(VM.to_owned()),
+        ["workspace"] => {
+            Some("  list   List workspaces\n  create   Create a workspace\n".to_owned())
+        }
         ["vm", "exec"] => Some("usage: cmux vm exec [--json] [--timeout-ms MS]".to_owned()),
         _ => None,
     }
@@ -35,7 +38,23 @@ fn scopes_verbs_and_options_complete_from_the_help() {
 
 #[test]
 fn the_readers_take_rows_usage_lines_and_options() {
-    assert_eq!(rows(ROOT), ["chat", "vm"]);
+    assert_eq!(rows(ROOT), ["chat", "vm", "workspace"]);
     assert!(verbs("vm", VM).contains(&"pause".to_owned()));
     assert_eq!(options("[--json] --timeout-ms MS, --Bad x--y --a-"), ["--json", "--timeout-ms"]);
+}
+
+#[test]
+fn completion_understands_help_topics_and_interleaved_output_flags() {
+    assert_eq!(complete(&["help", "work"]), ["workspace"]);
+    for topic in ["start", "shorthands", "keys"] {
+        assert!(complete(&["help", ""]).contains(&topic.to_owned()));
+    }
+    for flag in ["--json", "--jsonl", "--quiet"] {
+        assert_eq!(complete(&["workspace", flag, "li"]), ["list"]);
+        assert_eq!(complete(&[flag, "workspace", "li"]), ["list"]);
+    }
+    // A forwarding separator ends cmux's command words; an option value
+    // must not be treated as a scope.
+    assert!(complete(&["workspace", "--", "li"]).is_empty());
+    assert!(complete(&["--session", "work"]).is_empty());
 }
