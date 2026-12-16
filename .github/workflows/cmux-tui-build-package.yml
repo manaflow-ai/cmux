@@ -853,14 +853,14 @@ jobs:
       # save back to R2 on feat-cmux-next.
       - name: Probe and restore per-binary CAS from R2
         id: bin-cas-probe
-        if: ${{ (inputs.package_npm != true && inputs.package_pypi != true && inputs.attest_packages != true && vars.CMUX_TUI_BIN_CAS != '0') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (inputs.package_npm != true && inputs.package_pypi != true && inputs.attest_packages != true && format('{0}', vars.CMUX_TUI_BIN_CAS) != '0') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 4
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CAS_TARGET: ${{ matrix.build_target }}
           LTO: ${{ inputs.lto }}
-          RELEASE_PROFILE: ${{ inputs.release_profile }}
+          BIN_CAS_PROFILE: ${{ inputs.release_profile }}
           DEV_PROFILE: ${{ inputs.dev_profile }}
           DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux }}
           DARWIN_CROSS_KEY: ${{ steps.darwin-cross.outputs.key }}
@@ -875,7 +875,7 @@ jobs:
           python3 scripts/cmux-next/tui_binary_cas.py probe \
             --target "$CAS_TARGET" \
             --lto "$LTO" \
-            --release-profile "$RELEASE_PROFILE" \
+            --release-profile "$BIN_CAS_PROFILE" \
             --acpmux-features "$acpmux_features" \
             --state "$RUNNER_TEMP/tui-binary-cas/state.json" \
             --cas-dir "$RUNNER_TEMP/tui-binary-cas" \
@@ -1980,7 +1980,7 @@ jobs:
       # Save only the newly compiled (cache-missed) binaries to R2 per-binary CAS on feat-cmux-next
       # before r2-cargo-strip removes target/<triple>/release binaries.
       - name: Save per-binary CAS artifacts to R2
-        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && inputs.package_npm != true && inputs.package_pypi != true && inputs.attest_packages != true && vars.CMUX_TUI_BIN_CAS != '0' && steps.bin-cas-probe.outputs.state != '' && steps.bin-cas-probe.outputs.misses != '' && steps.stored.outputs.hit != 'true' }}
+        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && inputs.package_npm != true && inputs.package_pypi != true && inputs.attest_packages != true && format('{0}', vars.CMUX_TUI_BIN_CAS) != '0' && steps.bin-cas-probe.outputs.state != '' && steps.bin-cas-probe.outputs.misses != '' && steps.stored.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         env:
