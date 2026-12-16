@@ -208,6 +208,7 @@ def measure(name, pid, socket_path):
 
 def start_ghostty(app):
     """Ghostty from a fresh home of its own: no blink, no restored windows, `cat` as the command when echo=cat."""
+    import signal  # noqa: F401
     home = Path(work) / "homes" / "ghostty"
     for sub in ("Library/Preferences", "Library/Application Support", "Library/Caches", ".config/ghostty", "tmp"):
         (home / sub).mkdir(parents=True, exist_ok=True)
@@ -221,24 +222,39 @@ def start_ghostty(app):
     env = {"HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home / "tmp") + "/",
            "XDG_CONFIG_HOME": str(home / ".config"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "USER": user,
            "LOGNAME": user, "LANG": "en_US.UTF-8", "SHELL": "/bin/zsh"}
-    log = open(Path(out) / "ghostty.log", "wb")
-    proc = subprocess.Popen([str(Path(app) / "Contents" / "MacOS" / "ghostty")], env=env, cwd=str(home),
-                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    print(f"KEYLAT-LOG started ghostty pid {proc.pid}", flush=True)
-    return proc
+    # Through LaunchServices (`open -n`), as a person starts it: Ghostty's binary started directly stays a CLI process
+    # and never becomes an app (step 588836ae: alive, no NSRunningApplication, "blocked: not running").
+    binary = str(Path(app) / "Contents" / "MacOS" / "ghostty")
+    before = set(subprocess.run(["pgrep", "-f", binary], capture_output=True, text=True).stdout.split())
+    log = str(Path(out) / "ghostty.log")
+    argv = ["open", "-n", "-F", "--stdout", log, "--stderr", log]
+    for key, value in env.items():
+        argv += ["--env", f"{key}={value}"]
+    opened = subprocess.run(argv + ["-a", str(app)], capture_output=True, text=True, timeout=60)
+    pid = 0
+    for _ in range(40):
+        found = [int(p) for p in subprocess.run(["pgrep", "-f", binary], capture_output=True, text=True).stdout.split()
+                 if p not in before]
+        if found:
+            pid = max(found)
+            break
+        time.sleep(0.25)  # harness: LaunchServices starts the process
+    print(f"KEYLAT-LOG started ghostty pid {pid} (open exit {opened.returncode} {opened.stderr.strip()[:200]})", flush=True)
+    return pid
 
-def stop_ghostty(proc):
+def stop_ghostty(pid):
     import signal
     for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 3)):
         try:
-            os.killpg(proc.pid, sig)
+            os.kill(pid, sig)
         except OSError:
             return
-        try:
-            proc.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            pass
+        for _ in range(wait * 10):
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return
+            time.sleep(0.1)  # harness: the process exits
 
 def journey(process, socket_path, env, app, run_out, report):
     import plistlib
@@ -262,12 +278,12 @@ def journey(process, socket_path, env, app, run_out, report):
     if ghostty_app:
         ghostty = start_ghostty(ghostty_app)
         time.sleep(8)  # harness: Ghostty opens its first window
-        if ghostty.poll() is None:
+        if ghostty:
             codes["ghostty"] = subprocess.run([keylat, str(Path(out) / "keylat-ghostty.json"), str(Path(out) / "shots"),
-                                               rounds, per_round, gap_ms, f"ghostty|{ghostty.pid}|"], timeout=2400).returncode
+                                               rounds, per_round, gap_ms, f"ghostty|{ghostty}|"], timeout=2400).returncode
+            stop_ghostty(ghostty)
         else:
-            print(f"KEYLAT ghostty blocked: exited {ghostty.returncode}", flush=True)
-        stop_ghostty(ghostty)
+            print("KEYLAT ghostty blocked: no ghostty process after open", flush=True)
         subprocess.run(["osascript", "-e", f"tell application \"System Events\" to set frontmost of (first process whose unix id is {process.pid}) to true"],
                        timeout=10, capture_output=True)
         time.sleep(2)  # harness: cmux is in front again before the flood phase
