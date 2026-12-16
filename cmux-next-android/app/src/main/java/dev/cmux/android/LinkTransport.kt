@@ -217,7 +217,7 @@ internal class LinkFailure(code: String, val tailnet: TailnetFailure? = null) : 
             TailnetFailure.PHONE_OFF -> "Connect this device to Tailscale and try again."
             TailnetFailure.MAC_OFF -> "Connect the Mac to Tailscale and try again."
             TailnetFailure.UNREACHABLE -> "The Mac is unreachable over Tailscale."
-            TailnetFailure.NO_ANSWER -> "The Mac didn’t answer over Tailscale."
+            TailnetFailure.NO_ANSWER -> "Check Tailscale on the Mac and try again."
             TailnetFailure.SERVICE_TOO_OLD -> "Update cmux on the Mac to connect over Tailscale."
             null -> "Couldn’t connect to the Mac."
         }
