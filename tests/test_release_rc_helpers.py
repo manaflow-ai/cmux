@@ -155,6 +155,7 @@ esac
         self.assertEqual(steps, jobs["build-sign-notarize-blacksmith"]["steps"])
         names = [step.get("name") for step in steps]
         step = steps[names.index("Install build deps (release packaging)")]
+        self.assertLess(names.index(step["name"]), names.index("Save compiled unsigned release checkpoint"))
         self.assertLess(names.index("Select Xcode"), names.index("Set up Node"))
         self.assertLess(names.index("Set up Node"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index("Install build deps"))
@@ -180,15 +181,16 @@ case "${0##*/}" in
     pkg="$npm_config_prefix/lib/node_modules/create-dmg"
     mkdir -p "$pkg"
     echo "$INSTALL_VERSION" > "$pkg/cli.js" ;;
+  codesign|xcodebuild) echo "$0 $*" >> "$UNEXPECTED"; exit 99 ;;
   xcrun) [ "$1" = --find ] && [ "$2" != "$FAULT" ] ;;
 esac
 """
-            for tool in ("node", "npm", "xcrun", "codesign", "ditto", "spctl", "hdiutil"):
+            for tool in ("node", "npm", "xcrun", "xcodebuild", "codesign", "ditto", "spctl", "hdiutil"):
                 (tools / tool).write_text("#!/bin/bash\n" + fake)
                 (tools / tool).chmod(0o755)
             env = dict(PATH=f"{tools}:/usr/bin:/bin", RUNNER_TEMP=tmp, CMUX_TOOLCHAIN_STORE=str(store.parent),
                        NODE_VERSION=node_version, CREATE_DMG_VERSION=version, INSTALL_VERSION=version,
-                       NPM_CALLS=str(root / "npm.calls"),
+                       NPM_CALLS=str(root / "npm.calls"), UNEXPECTED=str(root / "unexpected"),
                        GITHUB_PATH=str(root / "path"), GITHUB_ENV=str(root / "env"))
             for fault, message, installs, code in (
                 ("hit", "Verified resident", 0, 0), ("missing", "archive missing", 1, 0),
@@ -231,6 +233,7 @@ esac
                                  NODE_VERSION="v0" if fault == "wrong-setup" else node_version,
                                  INSTALL_VERSION="0.0.2" if fault == "wrong-install" else version))
                     log = result.stdout + result.stderr
+                    self.assertFalse((root / "unexpected").exists(), "packaging invoked codesign or xcodebuild")
                     self.assertEqual(result.returncode, code, log)
                     self.assertIn(message, log)
                     calls = (root / "npm.calls").read_text().splitlines()

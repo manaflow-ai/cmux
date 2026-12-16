@@ -109,6 +109,37 @@ class Plan(unittest.TestCase):
 
 
 @unittest.skipUnless(READY, WHY)
+class Wrapper(unittest.TestCase):
+    """The runner defaults to acpmux cells only; the workflow's wrapper asks for both kinds."""
+
+    def test_the_runner_defaults_to_acpmux(self):
+        kinds = []
+
+        def fake_run(cell, work, index):
+            kinds.append(cell.kind)
+            cell.ok, cell.link_ms, cell.remote_build = True, 5, "x"
+            return cell
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(pairs.skew, "shipped_builds", return_value=[(1, NIGHTLY)]), \
+                mock.patch.object(pairs, "fetch_bytes", return_value=channel_file(CHANNEL)), \
+                mock.patch.object(pairs, "resolve", side_effect=lambda side, *a, **k: side), \
+                mock.patch.object(pairs, "as_acpmux", side_effect=lambda binary, work, label: "/l/acpmux"), \
+                mock.patch.object(pairs, "named", side_effect=lambda binary, work, label, name: f"/l/{name}"), \
+                mock.patch.object(pairs, "run_cell", side_effect=fake_run):
+            pairs.main(["--head", HEAD, "--work", tmp, "--nightly-feed", "N", "--stable-feed", "S",
+                        "--out", str(Path(tmp) / "out.txt")])
+        self.assertTrue(kinds)
+        self.assertEqual(set(kinds), {"acpmux"})
+
+    def test_the_wrapper_runs_both_kinds(self):
+        wrapper = ROOT / "scripts" / "ci" / "mac-cloud-pair-skew.sh"
+        if not wrapper.exists():
+            self.skipTest("scripts/ci/mac-cloud-pair-skew.sh is laid from cmux-infra ci-stable in CI")
+        self.assertRegex(wrapper.read_text(), r"mac_cloud_pairs\.py[^\n]*\\\n[^\n]*--kinds acpmux,terminal")
+
+
+@unittest.skipUnless(READY, WHY)
 class TerminalCell(unittest.TestCase):
     """run_terminal_cell against real child processes: only the cmux-tui binary is faked."""
 
