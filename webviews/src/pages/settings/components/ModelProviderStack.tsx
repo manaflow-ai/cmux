@@ -12,8 +12,8 @@ import {
   rememberAccountEmails,
   resolveAccountLabel,
   setAccountLabel,
-  stackAccountLabel,
   useAccountLabels,
+  stackAccountLabel,
 } from "../../shared/accountLabels";
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
@@ -243,7 +243,11 @@ export function ModelProviderStack({
           else anyNonDaemon = true;
           continue;
         }
-        if (member.harnessAccount && member.harnessAccount.id !== "claude-login") {
+        if (
+          member.harnessAccount &&
+          member.harnessAccount.id !== "claude-login" &&
+          member.harnessAccount.id !== "antigravity-login"
+        ) {
           anyDaemonAttempted = true;
           const reply = await store.runHarnesses({
             action: "accountRename",
@@ -259,7 +263,7 @@ export function ModelProviderStack({
         continue;
       }
 
-      if (member.account.id !== "claude-login") {
+      if (member.account.id !== "claude-login" && member.account.id !== "antigravity-login") {
         anyDaemonAttempted = true;
         const reply = await store.runHarnesses({
           action: "accountRename",
@@ -465,13 +469,17 @@ function HarnessStackChildRow({
   const plan = planName(account.family, mergedPlan ?? account.plan);
   // A plan Settings does not know names nothing, not "Subscription" (the model picker does the same).
   const tierTag = account.key ? "API key" : plan;
-  const cardFamily = account.family === "claude" || account.family === "codex" ? account.family : null;
+  const cardFamily =
+    account.family === "claude" || account.family === "codex" || account.family === "antigravity"
+      ? account.family
+      : null;
   const allowEmptyRename =
     account.id === "claude-login" ||
+    account.id === "antigravity-login" ||
     (members?.some((m) =>
       m.kind === "connection"
         ? m.connection.kind === "claude-login" || m.connection.kind === "native-login"
-        : m.account.id === "claude-login",
+        : m.account.id === "claude-login" || m.account.id === "antigravity-login",
     ) ??
       false);
   const defaultLabel = stackAccountLabel(account.id, account.name, account.email, accountNumber, (n) =>
