@@ -41,13 +41,15 @@ without automatic parsing. Receipts record automatic selection and its base.
 
 ```sh
 python3 scripts/verify-local.py --affected
-python3 scripts/verify-local.py --affected origin/main --list
-python3 scripts/verify-local.py --affected origin/main --receipt -
+python3 scripts/verify-local.py --affected origin/feat-cmux-next --list
+python3 scripts/verify-local.py --affected origin/feat-cmux-next --receipt -
 ```
 
 `--affected` selects from local edits, including new and deleted files. Supply a
 base ref to include committed branch changes since its merge-base with HEAD.
-`--list` explains the static selection without running checks. Combine
+The examples use NEXT's integration branch; substitute the local base ref for
+other branches or stacked work. `--list` explains the static selection without
+running checks. Combine
 `--affected` with `--swift-changed` to also parse changed Swift files, or use
 `--only` instead when you want to choose checks yourself.
 
@@ -71,6 +73,7 @@ untracked files; matching observations still do not establish an exact snapshot.
 python3 scripts/verify-local.py --all --list
 python3 scripts/verify-local.py --only project --only test-wiring
 python3 scripts/verify-local.py --only localization
+python3 scripts/verify-local.py --jobs 2
 python3 scripts/verify-local.py --receipt /tmp/cmux-preflight.json
 ```
 
@@ -80,7 +83,7 @@ For a Swift edit, let Git select the files to parse before a native build:
 # Default static checks plus staged, unstaged and nonignored untracked Swift:
 python3 scripts/verify-local.py --swift-changed
 # Also include committed branch changes since the merge-base with a local ref:
-python3 scripts/verify-local.py --swift-changed origin/main
+python3 scripts/verify-local.py --swift-changed origin/feat-cmux-next
 # Just parsing during the edit loop:
 python3 scripts/verify-local.py --only swift-syntax --swift-changed
 ```
@@ -146,11 +149,13 @@ Each failure prints a bounded diagnostic tail and an exact `--only` rerun comman
 `--all` runs the complete static recipe so one pass reveals independent failures.
 `--only` runs the named subset and says which checks actually ran; it does not
 infer affected tests from a diff. `--repo` targets another checkout. Each check
-has a 60-second deadline, adjustable with `--timeout`; Ctrl-C stops the active
-process group and marks the remaining checks skipped. Each before/after Git source
-observation has a separate 30-second total budget. An expired observation is unknown
-source, not evidence of source drift; the receipt identifies the timeout and the
-preflight exits nonzero.
+has a 60-second deadline, adjustable with `--timeout`. `--jobs N` runs up to N
+independent checks concurrently (the default is 1). Choose a value suited to
+your available CPU and memory; the selected checks and receipt format stay the
+same. Ctrl-C stops active check processes and marks unfinished checks skipped.
+Each before/after Git source observation has a separate 30-second total budget.
+An expired observation is unknown source, not evidence of source drift; the
+receipt identifies the timeout and the preflight exits nonzero.
 
 Exit 0 means the selected checks passed or only an empty Swift selection was
 skipped; inspect the receipt's status to distinguish them. Failure, missing tools,

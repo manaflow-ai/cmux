@@ -83,7 +83,7 @@ class DevBuildManifestTests(unittest.TestCase):
         self.assertEqual(len(m["tree_sha"]), 40)
         self.assertEqual(m["active_pr"], 83001)
         self.assertEqual(m["supersede_key"], "pr:83001")
-        self.assertEqual(m["dedup_key"], f"{m['tree_sha'][:16]}:clean:debug")
+        self.assertEqual(m["dedup_key"], f"v2:{m['tree_sha']}:clean:debug")
 
         pr_nums = [p["number"] for p in m["included_prs"]]
         self.assertIn(83001, pr_nums)

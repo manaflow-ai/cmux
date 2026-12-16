@@ -18,6 +18,8 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 CLASSES = ("precomputable", "reusable", "simulatable", "irreducible")
 NIGHTLY = ".github/workflows/nightly.yml"
 
@@ -39,7 +41,7 @@ def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> 
     context = {k: v for k, v in definition.items() if k != "jobs"}
     # Mirror nightly_timing.py's historical job-name normalization for collision detection.
     def historical_name(name: str) -> str:
-        return re.sub(r"\s*\(.*\)$", "", re.sub(r"\$\{\{.*?\}\}", "", name)).strip()
+        return re.sub(r"\s*\(.*\)$", "", gh_expressions.EXPRESSION.sub("", name)).strip()
 
     job_names = Counter(historical_name(j.get("name") or k) for k, j in definition["jobs"].items())
     for job_id, job in definition["jobs"].items():

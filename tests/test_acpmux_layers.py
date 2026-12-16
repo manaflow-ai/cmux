@@ -128,6 +128,20 @@ class CheckAgainstBase(unittest.TestCase):
         self.write("src/lib.rs", 'mod base_mod;\n#[path = "base_mod.rs"]\nmod hub_mod;\n')
         self.assert_cut_rejected("also owned by retained module hub_mod")
 
+    def test_a_module_file_kept_in_another_modules_folder_is_its_own(self) -> None:
+        # `place` was promoted out of cli but its file stays in `cli/` (lib.rs names it), and a
+        # hub module keeps a file in base's folder: each file belongs to the module naming it.
+        self.write("src/lib.rs", 'mod base_mod;\n#[path = "cli_mod/place.rs"]\nmod place;\n'
+                   'mod cli_mod;\nmod hub_mod;\n')
+        self.write("src/cli_mod/mod.rs", "pub struct Cli;\n")
+        self.write("src/cli_mod/place.rs", '#[path = "place_tests.rs"]\nmod tests;\n')
+        self.write("src/cli_mod/place_tests.rs", "\n")
+        self.write("src/hub_mod.rs", '#[path = "base_mod/served.rs"]\nmod served;\n')
+        self.write("src/base_mod/served.rs", "\n")
+        result = self.cut("--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 modules, 3 files", result.stdout)
+
     def test_cut_rejects_an_existing_destination(self) -> None:
         target = self.root / "cmux-tui/crates/acpmux-base"
         target.mkdir()

@@ -1,4 +1,4 @@
 interface:
   display_name: "cmux Browser"
   short_description: "Discover and automate cmux browser tabs (a browser surface per tab id) without changing focus."
-  default_prompt: "Use this skill for cmux browser automation. Check `cmux browser --help`, find the authorized browser surface with `cmux --json tab list`, pass its tab_ id to every page command, preserve visible focus, and use semantic waits or a fresh snapshot to verify the expected effect. Keep browser dialogs in Browser Use; follow cmux-computer-use for separately authorized native app steps."
+  default_prompt: "Use this skill for cmux browser automation. Check `cmux browser --help`, find the authorized browser surface with `cmux --json tab list`, pass its tab_ id to every page command, preserve visible focus, and use semantic waits or a fresh snapshot to verify the expected effect. Keep browser dialogs in Browser Use; follow the `cmux-computer-use` skill for separately authorized native app steps."

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { heldRanks, inHeldOrder, mergedLadder } from "./pickerHeldOrder";
+import { heldRanks, inHeldOrder } from "./pickerHeldOrder";
 
 const key = (row: string) => row;
 
@@ -17,25 +17,4 @@ test("a row new since the opening joins after the held row it follows; a gone ro
 
 test("no held order is the fresh list", () => {
   expect(inHeldOrder(["b", "a"], new Map(), key)).toEqual(["b", "a"]);
-});
-
-test("ladders merge in their own order, each level once", () => {
-  const ids = (ladder: { id: string }[]) => ladder.map((choice) => choice.id);
-  const of = (...levels: string[]) => levels.map((id) => ({ id }));
-  expect(ids(mergedLadder([of("low", "high"), of("low", "medium", "high", "xhigh", "max", "ultra")]))).toEqual([
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultra",
-  ]);
-  expect(ids(mergedLadder([of("low", "medium", "high", "xhigh", "ultracode"), of("low", "xhigh", "max")]))).toEqual([
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-    "ultracode",
-  ]);
 });

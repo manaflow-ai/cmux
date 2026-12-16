@@ -8,6 +8,29 @@ import { imessageError, type IMessageView } from "./imessage";
 
 export type IMessageLook = "list" | "grouped" | "details";
 
+function IMessageActionButton({
+  action,
+  label,
+  disabled,
+  onPerform,
+}: {
+  action: Parameters<IMessageView["perform"]>[0];
+  label: string;
+  disabled: boolean;
+  onPerform: IMessageView["perform"];
+}) {
+  return (
+    <button
+      type="button"
+      className="acpmux-session-info-link"
+      disabled={disabled}
+      onClick={() => void onPerform(action)}
+    >
+      {label}
+    </button>
+  );
+}
+
 export const IMessageConnector = memo(function IMessageConnector({
   view,
   look = "list",
@@ -18,11 +41,6 @@ export const IMessageConnector = memo(function IMessageConnector({
   const t = useT();
   const { data, busy, expanded, perform, toggle, stillTrying } = view;
   const connected = data.status === "connected";
-  const button = (action: Parameters<typeof perform>[0], label: string) => (
-    <button type="button" className="acpmux-session-info-link" disabled={busy} onClick={() => void perform(action)}>
-      {label}
-    </button>
-  );
   const threads =
     look === "grouped"
       ? [...data.threads.filter((thread) => !thread.is_group), ...data.threads.filter((thread) => thread.is_group)]
@@ -44,7 +62,9 @@ export const IMessageConnector = memo(function IMessageConnector({
             {t("composer.envConnected")}
           </button>
         ) : data.status === "not_connected" ? (
-          <span className="acpmux-session-info-row__end">{button("connect", t("imessage.connect"))}</span>
+          <span className="acpmux-session-info-row__end">
+            <IMessageActionButton action="connect" label={t("imessage.connect")} disabled={busy} onPerform={perform} />
+          </span>
         ) : (
           <span className="acpmux-session-info-row__end">{t("imessage.setup")}</span>
         )}
@@ -62,8 +82,18 @@ export const IMessageConnector = memo(function IMessageConnector({
         <div className="acpmux-imessage-body">
           <p className="acpmux-imessage-copy">{t("imessage.diskHelp")}</p>
           <div className="acpmux-imessage-actions">
-            {button("full_disk_access", t("imessage.grantDisk"))}
-            {button("disconnect", t("permission.feedbackCancel"))}
+            <IMessageActionButton
+              action="full_disk_access"
+              label={t("imessage.grantDisk")}
+              disabled={busy}
+              onPerform={perform}
+            />
+            <IMessageActionButton
+              action="disconnect"
+              label={t("permission.feedbackCancel")}
+              disabled={busy}
+              onPerform={perform}
+            />
           </div>
         </div>
       )}
@@ -71,9 +101,24 @@ export const IMessageConnector = memo(function IMessageConnector({
         <div className="acpmux-imessage-body">
           <p className="acpmux-imessage-copy">{t("imessage.automationHelp")}</p>
           <div className="acpmux-imessage-actions">
-            {button("automation", t("imessage.allowMessages"))}
-            {button("skip_automation", t("question.skip"))}
-            {button("disconnect", t("permission.feedbackCancel"))}
+            <IMessageActionButton
+              action="automation"
+              label={t("imessage.allowMessages")}
+              disabled={busy}
+              onPerform={perform}
+            />
+            <IMessageActionButton
+              action="skip_automation"
+              label={t("question.skip")}
+              disabled={busy}
+              onPerform={perform}
+            />
+            <IMessageActionButton
+              action="disconnect"
+              label={t("permission.feedbackCancel")}
+              disabled={busy}
+              onPerform={perform}
+            />
           </div>
         </div>
       )}
@@ -103,8 +148,20 @@ export const IMessageConnector = memo(function IMessageConnector({
             <p className="acpmux-imessage-copy">{t("imessage.noThreads")}</p>
           )}
           <div className="acpmux-imessage-actions">
-            {!data.sends_enabled && button("automation", t("imessage.allowMessages"))}
-            {button("disconnect", t("imessage.disconnect"))}
+            {!data.sends_enabled && (
+              <IMessageActionButton
+                action="automation"
+                label={t("imessage.allowMessages")}
+                disabled={busy}
+                onPerform={perform}
+              />
+            )}
+            <IMessageActionButton
+              action="disconnect"
+              label={t("imessage.disconnect")}
+              disabled={busy}
+              onPerform={perform}
+            />
           </div>
         </div>
       )}

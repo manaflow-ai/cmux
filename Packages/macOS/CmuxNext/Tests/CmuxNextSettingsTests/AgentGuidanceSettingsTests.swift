@@ -1,24 +1,24 @@
 import CmuxNextSettings
 import Testing
 
-/// `agents.guidance.*`: every switch is on by default, and each turns off on its own, as the
-/// acpmux daemon reads them when it creates a chat (`agent_guidance.rs`).
+/// `agents.guidance.*`: built-in guidance switches default off (`claude`, `codex`, `otherAgents`),
+/// while `userSkills` defaults on, matching `agent_guidance.rs`.
 struct AgentGuidanceSettingsTests {
     private static func snapshot(_ root: JSONValue) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
     }
 
-    @Test func allOnByDefault() {
+    @Test func builtinGuidanceOffAndUserSkillsOnByDefault() {
         let settings = Self.snapshot(.object([:])).agentGuidance
-        #expect(settings.claude && settings.codex && settings.otherAgents && settings.userSkills)
+        #expect(!settings.claude && !settings.codex && !settings.otherAgents && settings.userSkills)
     }
 
-    @Test func eachSwitchTurnsOffAlone() {
+    @Test func eachSwitchTogglesIndependently() {
         let root: JSONValue = .object([
-            "agents": .object(["guidance": .object(["codex": .bool(false), "userSkills": .bool(false)])]),
+            "agents": .object(["guidance": .object(["codex": .bool(true), "userSkills": .bool(false)])]),
         ])
         let settings = Self.snapshot(root).agentGuidance
-        #expect(settings.claude && !settings.codex && settings.otherAgents && !settings.userSkills)
+        #expect(!settings.claude && settings.codex && !settings.otherAgents && !settings.userSkills)
     }
 
     @Test func everyKeyIsInTheSchema() {

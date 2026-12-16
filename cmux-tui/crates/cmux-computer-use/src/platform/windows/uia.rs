@@ -408,7 +408,27 @@ unsafe fn runtime_identity(el: &IUIAutomationElement) -> Option<u64> {
     }
 }
 
+/// At a traversal limit we only need to know whether another element
+/// exists. Building its property and pattern cache would be wasted work.
+fn walk_next<T>(
+    limited: bool,
+    truncated: &mut bool,
+    exists: impl FnOnce() -> bool,
+    cached: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if limited {
+        *truncated |= exists();
+        None
+    } else {
+        cached()
+    }
+}
+
 impl Walk<'_> {
+    fn at_limit(&self) -> bool {
+        self.elements.len() >= self.options.max_nodes || Instant::now() >= self.deadline
+    }
+
     fn node(&mut self, el: &IUIAutomationElement, depth: usize) -> Element {
         let index = self.elements.len();
         self.elements.push(el.clone());
@@ -448,29 +468,36 @@ impl Walk<'_> {
             identity,
             ..Element::default()
         };
-        if depth + 1 >= self.options.max_depth {
-            // SAFETY: a COM call on this thread's objects.
-            if unsafe { self.state.walker.GetFirstChildElementBuildCache(el, &self.state.cache) }
-                .is_ok()
-            {
-                self.truncated = true;
-            }
-            return node;
-        }
-        // SAFETY: COM calls on this thread's objects.
-        let mut child =
-            unsafe { self.state.walker.GetFirstChildElementBuildCache(el, &self.state.cache) }.ok();
+        let state = self.state;
+        let walker = &state.walker;
+        let cache = &state.cache;
+        let limited = depth + 1 >= self.options.max_depth || self.at_limit();
+        let mut child = walk_next(
+            limited,
+            &mut self.truncated,
+            // SAFETY: COM calls on this thread's objects.
+            || unsafe { walker.GetFirstChildElement(el) }.is_ok(),
+            || unsafe { walker.GetFirstChildElementBuildCache(el, cache) }.ok(),
+        );
         while let Some(c) = child {
-            if self.elements.len() >= self.options.max_nodes || Instant::now() >= self.deadline {
+            // The provider call may itself have consumed the remaining time.
+            if self.at_limit() {
                 self.truncated = true;
                 break;
             }
             node.children.push(self.node(&c, depth + 1));
-            // SAFETY: as above.
-            child =
-                unsafe { self.state.walker.GetNextSiblingElementBuildCache(&c, &self.state.cache) }
-                    .ok();
+            child = walk_next(
+                self.at_limit(),
+                &mut self.truncated,
+                // SAFETY: COM calls on this thread's objects.
+                || unsafe { walker.GetNextSiblingElement(&c) }.is_ok(),
+                || unsafe { walker.GetNextSiblingElementBuildCache(&c, cache) }.ok(),
+            );
         }
         node
     }
 }
+
+#[cfg(test)]
+#[path = "uia_walk_tests.rs"]
+mod walk_tests;
