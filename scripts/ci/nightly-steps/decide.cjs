@@ -168,6 +168,28 @@ if (!VALID_RC_VARIANTS.has(rawRcVariants)) {
   core.setFailed(`variants must be one of auto, all, split, arm64, x86_64, universal (got '${rawRcVariants}')`);
   return;
 }
+// A pin is an assertion about the dispatch commit, never a checkout override.
+// Only a workflow that supplies this input can request signing without publication.
+const rcPrepareSha = process.env.RC_PREPARE_SHA || '';
+const rcPrepareOnly = rcPrepareSha !== '';
+if (rcPrepareOnly) {
+  if (context.eventName !== 'workflow_dispatch' || !isRcVersionRef ||
+      !/^[0-9a-f]{40}$/.test(rcPrepareSha) || rcPrepareSha !== context.sha) {
+    core.setFailed('RC preparation requires a manual rc/vX.Y.Z dispatch pinned to its full commit SHA.');
+    return;
+  }
+  if (!['arm64', 'x86_64', 'universal', 'all'].includes(rawRcVariants)) {
+    core.setFailed('RC preparation requires variants=arm64, x86_64, universal or all.');
+    return;
+  }
+  if (isRcDryRun || fastBuild || buildOnly || seedOnly || process.env.CONTINUE_ONLY === 'true' ||
+      process.env.NOTARY_TEST_PASSWORDS === 'true' || process.env.NOTARY_TEST_BROWSER_DATA === 'true' ||
+      process.env.NOTARY_PROBE === 'true' || (process.env.NOTARY_IMPORT_PART || 'none') !== 'none') {
+    core.setFailed('RC preparation cannot be combined with another build or notary mode.');
+    return;
+  }
+}
+core.setOutput('rc_prepare_only', rcPrepareOnly ? 'true' : 'false');
 if (isRcDryRun && rawRcVariants === 'arm64') {
   core.setFailed('An RC dry run must compile Intel; variants=arm64 skips x86_64.');
   return;
@@ -197,7 +219,7 @@ const variants = fastBuild
 // non-arm64 legs are optional so an Intel or universal flake never blocks Apple silicon RC testers.
 const optionalVariants = !fastBuild && track === 'nightly-next'
   ? ['x86_64']
-  : !fastBuild && track === 'rc' && !isRcDryRun && variants.length > 1
+  : !fastBuild && track === 'rc' && !isRcDryRun && !rcPrepareOnly && variants.length > 1
     ? variants.filter((v) => v !== 'arm64')
     : [];
 // Compile only the slices these variants consume (single-arch arm64 or x86_64 compiles only that arch).
@@ -555,6 +577,8 @@ if (resumeOutsideLoop) {
   decisionReason = 'Manual fast dogfood build: build an arm64 artifact without publishing the Nightly feed.';
 } else if (republish) {
   decisionReason = `Republish run ${process.env.REPUBLISH_RUN} attempt ${process.env.REPUBLISH_ATTEMPT}: build nothing; publish its verified DMG with this run's publication tooling.`;
+} else if (rcPrepareOnly) {
+  decisionReason = `Prepare RC ${rcMode} at ${headSha} for signing and notarization without publishing.`;
 } else if (context.eventName === 'workflow_dispatch') {
   decisionReason = 'Manual dispatch bypasses the push throttle; build the selected revision.';
 } else {
@@ -562,7 +586,7 @@ if (resumeOutsideLoop) {
 }
 core.notice(decisionReason);
 
-const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
+const shouldPublish = !rcPrepareOnly && !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
 if (isRcDryRun) {
   core.notice(`RC dry run (${requestedRef}): builds unsigned RC variants and publishes nothing.`);
 }
@@ -654,7 +678,7 @@ core.setOutput('import_paused', importPaused ? 'true' : 'false');
 core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 // Kept name: the browser-data absence proof runs for this output.
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
-core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
+core.setOutput('no_publish', rcPrepareOnly || notaryPaused || notaryTest ? 'true' : 'false');
 // NIGHTLY_NEXT_ONE_JOB defaults to on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac.
 // Set the repository variable to off to use the split build/sign path (Leo, 2026-11-12).
 // A plain manual dispatch of nightly-next takes the one-Mac path too, once the workflow's gates read one_job

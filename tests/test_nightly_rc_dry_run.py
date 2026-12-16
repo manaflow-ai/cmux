@@ -56,6 +56,68 @@ def decide(ref: str, event: str = "push", rc_dry: str = "", ok: bool = True) -> 
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcPrepareTests(unittest.TestCase):
+    ref = "refs/heads/rc/v2.0.0"
+    pin = "a" * 40  # context.sha in the stub
+
+    def test_prepare_requires_every_selected_variant_and_keeps_rc_signing(self) -> None:
+        for mode, variants, archs in (
+            ("arm64", ["arm64"], "arm64"),
+            ("x86_64", ["x86_64"], "x86_64"),
+            ("universal", ["universal"], "arm64 x86_64"),
+            ("all", ["arm64", "x86_64", "universal"], "arm64 x86_64"),
+        ):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"RC_PREPARE_SHA": self.pin, "RC_VARIANTS": mode}):
+                d = decide(self.ref, "workflow_dispatch")
+                self.assertEqual(d["should_publish"], "false")
+                self.assertEqual(d["no_publish"], "true")
+                self.assertEqual(d["rc_prepare_only"], "true")
+                self.assertEqual(d["head_sha"], self.pin)
+                self.assertEqual(json.loads(d["variants"]), variants)
+                self.assertEqual(d["compile_archs"], archs)
+                self.assertEqual(d["optional_variants"], "")
+                self.assertEqual(d["environment"], "release")
+                self.assertEqual(d["sign_channel"], "rc")
+                self.assertEqual(d["profile_channel"], "RC")
+                for key in ("should_build", "force"):
+                    self.assertEqual(d[key], "true", key)
+                for key in ("rc_dry_run", "build_only", "fast_build", "notary_paused", "notary_test", "one_job"):
+                    self.assertEqual(d[key], "false", key)
+
+    def test_prepare_rejects_wrong_source_event_or_mode_before_signing(self) -> None:
+        cases = [
+            (ref, "workflow_dispatch", {}) for ref in (
+                "refs/heads/main", "refs/heads/nightly-next", "refs/heads/feat-cmux-next",
+                "refs/heads/rc/check", "refs/heads/rc-dry/check", "refs/tags/rc/v2.0.0",
+            )
+        ]
+        cases.extend((self.ref, event, {}) for event in ("push", "schedule"))
+        cases.extend((self.ref, "workflow_dispatch", env) for env in (
+            {"RC_PREPARE_SHA": " "}, {"RC_PREPARE_SHA": "a" * 7}, {"RC_PREPARE_SHA": "b" * 40},
+            {"RC_VARIANTS": ""}, {"RC_VARIANTS": "auto"}, {"RC_VARIANTS": "split"},
+            {"FAST_BUILD": "true"}, {"BUILD_ONLY": "true"}, {"SEED_ONLY": "true"},
+            {"CONTINUE_ONLY": "true"}, {"LOOP_RETRY": "1"}, {"UNSIGNED_RUN": "12"},
+            {"REPUBLISH_RUN": "12"}, {"NOTARY_PROBE": "true"}, {"NOTARY_IMPORT_PART": "full"},
+            {"NOTARY_TEST_BROWSER_DATA": "true"}, {"NOTARY_TEST_PASSWORDS": "true"}, {"RC_DRY": "intel"},
+        ))
+        for ref, event, overrides in cases:
+            env = {"RC_PREPARE_SHA": self.pin, "RC_VARIANTS": "arm64", **overrides}
+            with self.subTest(ref=ref, event=event, overrides=overrides), patch.dict(os.environ, env):
+                d = decide(ref, event, rc_dry=env.get("RC_DRY", ""), ok=False)
+                self.assertIn("__failed", d)
+                for key in ("environment", "should_build", "should_publish", "sign_channel"):
+                    self.assertNotIn(key, d)
+
+    def test_ordinary_dispatch_still_publishes(self) -> None:
+        with patch.dict(os.environ, {"RC_PREPARE_SHA": "", "RC_VARIANTS": "all"}):
+            d = decide(self.ref, "workflow_dispatch")
+        self.assertEqual(d["rc_prepare_only"], "false")
+        self.assertEqual(d["should_publish"], "true")
+        self.assertEqual(d["no_publish"], "false")
+        self.assertEqual(d["optional_variants"], "x86_64 universal")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcDryRunTests(unittest.TestCase):
     def test_rc_dry_ref_builds_every_rc_variant_and_publishes_nothing(self) -> None:
         for ref in ("refs/heads/rc-dry/intel-check", "refs/heads/rc/dry/intel-1"):

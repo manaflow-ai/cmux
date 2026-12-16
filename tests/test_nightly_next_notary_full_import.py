@@ -20,6 +20,7 @@ own NIGHTLY_NEXT_BROWSER_DATA_IMPORT is what a published run sees, and
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import unittest
@@ -34,7 +35,7 @@ WORKFLOW = nightly_text()
 
 def import_block() -> str:
     start = WORKFLOW.index("// cx-f58x notary tests: one nightly-next submission")
-    end_marker = "core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');"
+    end_marker = "core.setOutput('no_publish', rcPrepareOnly || notaryPaused || notaryTest ? 'true' : 'false');"
     end = WORKFLOW.index(end_marker, start)
     return WORKFLOW[start:end] + end_marker
 
@@ -58,14 +59,14 @@ def decide(env: dict[str, str], track: str = "nightly-next") -> dict[str, str]:
         "const core = { setOutput: (k, v) => { outputs[k] = String(v); },"
         " setFailed: (m) => failures.push(String(m)), notice: () => {} };\n"
         f"const track = {json.dumps(track)};\n"
-        "const continueOnly = false; const appBuildSelected = true;\n"
+        "const rcPrepareOnly = false; const continueOnly = false; const appBuildSelected = true;\n"
         "const notaryProbe = process.env.NOTARY_PROBE === 'true';\n"
         + import_block()
         + "\nconsole.log(JSON.stringify({outputs, failures}));\n"
     )
     full_env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                 "NIGHTLY_NEXT_BROWSER_DATA_IMPORT": "compiled-out", **env}
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True, stdin=subprocess.DEVNULL)
+    out = subprocess.run([shutil.which("node") or "node", "-e", script], capture_output=True, text=True, env=full_env, check=True, stdin=subprocess.DEVNULL)
     return json.loads(out.stdout)
 
 
