@@ -140,8 +140,8 @@ if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "wait" ]; then
 fi
 if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "submit" ] && [[ "${3:-}" == */stapled-app/* ]]; then
   # The second submission: the DMG rebuilt around the stapled app.
-  if [ "${CMUX_TEST_STAPLED_TIMEOUT:-0}" = 1 ]; then
-    printf '{"message":"Timeout of 25m reached before processing completed.","id":"fixture-stapled-id"}\n' >&2
+  if [ -n "${CMUX_TEST_STAPLED_TIMEOUT_ID:-}" ]; then
+    printf '{"message":"Timeout of 25m reached before processing completed.","id":"%s"}\n' "$CMUX_TEST_STAPLED_TIMEOUT_ID" >&2
     exit 1
   fi
   printf '{"id":"fixture-stapled-id","status":"%s"}\n' "${CMUX_TEST_STAPLED_STATUS:-Accepted}"
@@ -156,6 +156,10 @@ if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "submit" ]; then
   printf '{"id":"fixture-id","status":"%s"}\n' "${CMUX_TEST_NOTARY_STATUS:-Accepted}"
 fi
 if [ "${1:-}" = "notarytool" ] && [ "${2:-}" = "info" ]; then
+  if [ "${CMUX_TEST_DROP_FIRST_INFO:-}" = true ] && [ "$(grep -c '^xcrun notarytool info ' "$CMUX_TEST_CALL_LOG")" = 1 ]; then
+    echo "NSURLErrorDomain Code=-1005 https://appstoreconnect.apple.com/notary/v2/submissions/$3?" >&2
+    exit 1
+  fi
   if [ "${3:-}" = fixture-first-id ]; then
     # The accepted first DMG of a handed-off stapled-app DMG.
     printf '{"id":"%s","status":"Accepted"}\n' "${3:-}"
@@ -665,7 +669,7 @@ rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DM
 STAPLED_GITHUB_OUTPUT="$TMP_DIR/stapled.github-output"
 : > "$STAPLED_GITHUB_OUTPUT"
 first_dmg_sha=""
-if ! CMUX_TEST_STAPLED_TIMEOUT=1 TEST_NOTARY_PENDING_ON_TIMEOUT=true GITHUB_OUTPUT="$STAPLED_GITHUB_OUTPUT" \
+if ! CMUX_TEST_STAPLED_TIMEOUT_ID="$lost_id" TEST_NOTARY_PENDING_ON_TIMEOUT=true GITHUB_OUTPUT="$STAPLED_GITHUB_OUTPUT" \
   run_stapled >/dev/null 2>"$TMP_DIR/stapled-timeout.err"; then
   echo "FAIL: a stapled-app DMG still in Apple's queue must hand off, not fail" >&2
   cat "$TMP_DIR/stapled-timeout.err" >&2
@@ -676,7 +680,7 @@ handed_dmg_sha="$(shasum -a 256 "$DMG" | awk '{print $1}')"
 # and the state names it, so a later run continues it without a new one.
 if ! grep -Fxq "submission_pending=true" "$STAPLED_GITHUB_OUTPUT" \
   || ! grep -Fxq "stapled_app_pending=true" "$STAPLED_GITHUB_OUTPUT" \
-  || ! grep -Fxq "submission_id=fixture-stapled-id" "$DMG.notarization.state" \
+  || ! grep -Fxq "submission_id=$lost_id" "$DMG.notarization.state" \
   || ! grep -Fxq "status=In Progress" "$DMG.notarization.state" \
   || ! grep -Fxq "stapled_app=true" "$DMG.notarization.state" \
   || ! grep -Fxq "wait_timed_out=true" "$DMG.notarization.state" \
@@ -687,13 +691,46 @@ if ! grep -Fxq "submission_pending=true" "$STAPLED_GITHUB_OUTPUT" \
   || ! grep -Fxq "first_dmg_sha256=$(shasum -a 256 "${DMG%.dmg}.first.dmg" | awk '{print $1}')" "$DMG.notarization.state" \
   || ! grep -q '^xcrun notarytool submit .*/stapled-app/cmux-nightly-immutable-stapled-app.dmg ' "$LOG" \
   || [ ! -s "$DMG.notarization.log" ] \
-  || ! grep -q 'fixture-stapled-id' "$DMG.notarization.log" \
+  || ! grep -Fq "$lost_id" "$DMG.notarization.log" \
   || grep -q '^xcrun stapler staple .*\.dmg$' "$LOG" \
   || [ -e "$IMMUTABLE" ]; then
   echo "FAIL: a pending stapled-app DMG must hand off its own submission and DMG for a later run" >&2
   cat "$LOG" "$DMG.notarization.state" >&2
   exit 1
 fi
+# Restore that exact timeout checkpoint. The first info reply drops on each
+# invocation. A pending readback cannot staple, and acceptance must still pass
+# both ticket checks, including the app inside the submitted image.
+for verdict in "In Progress" Accepted; do
+  : > "$LOG"
+  : > "$STAPLED_GITHUB_OUTPUT"
+  rc=0
+  CMUX_NOTARY_CONTINUE_STATE="$DMG.notarization.state" CMUX_CHANNEL=next \
+    CMUX_TEST_DROP_FIRST_INFO=true CMUX_TEST_NOTARY_STATUS="$verdict" GITHUB_OUTPUT="$STAPLED_GITHUB_OUTPUT" \
+    run_stapled >"$TMP_DIR/restore.log" 2>&1 || rc=$?
+  if [ "$(grep -c "^xcrun notarytool info $lost_id " "$LOG")" -ne 2 ] \
+    || grep -Eq '^(create-dmg |codesign .*--sign |keychain create|xcrun notarytool (submit|wait) )' "$LOG"; then
+    echo "FAIL: restore must retry only the saved submission's status once" >&2
+    cat "$LOG" "$TMP_DIR/restore.log" >&2
+    exit 1
+  fi
+  if [ "$verdict" = Accepted ]; then
+    if [ "$rc" -ne 0 ] || ! grep -Fxq 'notary_status=Accepted' "$STAPLED_GITHUB_OUTPUT" \
+      || ! grep -Fxq "xcrun stapler validate $APP" "$LOG" \
+      || ! grep -Fxq "xcrun stapler validate $DMG" "$LOG" \
+      || ! grep -Fxq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG" \
+      || ! cmp -s "$DMG" "$IMMUTABLE"; then
+      echo "FAIL: restored submission must pass all ticket checks before delivery" >&2
+      exit 1
+    fi
+  elif [ "$rc" -eq 0 ] || grep -q '^xcrun stapler staple' "$LOG" || [ -e "$IMMUTABLE" ] \
+    || [ "$(shasum -a 256 "$DMG" | awk '{print $1}')" != "$handed_dmg_sha" ]; then
+    echo "FAIL: an unconfirmed retry must preserve the pending DMG without delivery" >&2
+    exit 1
+  fi
+done
+echo "PASS: a lost continuation lookup recovers the saved second submission without a fresh upload"
+
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
 if CMUX_TEST_STAPLED_STATUS=Invalid run_stapled >/dev/null 2>"$TMP_DIR/stapled-rejected.err"; then

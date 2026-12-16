@@ -360,6 +360,15 @@ else
 fi >"$NOTARY_SUBMIT_OUTPUT" 2>&1
 NOTARY_SUBMIT_EXIT=$?
 set -e
+# A later run already checked the saved final DMG's digest. If its info
+# request lost the connection, reuse the bounded readback for that UUID.
+# Here the entire output is the single failed request, so its offset is 0.
+if [ -n "$CONTINUE_STATE" ] && [ "${CONTINUE_STAPLED_APP:-}" = true ] && [ "$STAPLE_APP_IN_DMG" = true ] \
+  && [ "$NOTARY_SUBMIT_EXIT" -gt 0 ] && [ "$NOTARY_SUBMIT_EXIT" -lt 128 ] \
+  && notary_confirm_lost_wait "$NOTARY_SUBMIT_OUTPUT" "$CONTINUE_SUBMISSION_ID" 0; then
+  echo "Confirmed saved stapled-app submission $CONTINUE_SUBMISSION_ID after a lost status reply" >&2
+  NOTARY_SUBMIT_EXIT=0
+fi
 # A submit that never reached Apple (no submission named, a connect failure) is submitted again.
 if [ "$NOTARY_SUBMIT_EXIT" -ne 0 ] && [ -z "$CONTINUE_STATE" ]; then
   submit_wait=()
