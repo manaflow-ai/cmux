@@ -1,4 +1,22 @@
-use super::{HOME_CONFIRM_MS, HOME_STALE_MS, Home, hint, is_region, next_home, slot_object_name};
+use super::{
+    HOME_CONFIRM_MS, HOME_STALE_MS, Home, hint, home_from_lookup, is_region, next_home,
+    slot_object_name,
+};
+
+#[test]
+fn a_slot_object_from_before_homes_keeps_its_slot_in_place_during_a_rollout() {
+    // Mixed rollout: the router runs the new build, the slot's object still the old one, which
+    // answers a plain POST 426. The slot keeps its old object; nothing is turned away.
+    let home = home_from_lookup(426, "Upgrade required");
+    assert_eq!(home, Some(None));
+    assert_eq!(slot_object_name("slot", home.flatten()), "slot");
+    // A new object says its home, or that it has none yet.
+    assert_eq!(home_from_lookup(200, "weur\n"), Some(Some("weur")));
+    assert_eq!(home_from_lookup(200, ""), Some(None));
+    // A failure that says nothing of the home stays one.
+    assert_eq!(home_from_lookup(500, ""), None);
+    assert_eq!(home_from_lookup(404, ""), None);
+}
 
 #[test]
 fn each_continent_gets_its_region() {

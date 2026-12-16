@@ -54,6 +54,22 @@ describe("cmux-next docs", () => {
     expect(palette.find((entry) => entry.id === "commandPalette")?.shortcut).toBe("⇧⌘P");
   });
 
+  test("the NEXT shortcut guide shows a keybindings array with real action IDs", () => {
+    const markdown = buildLocalGuide()["keyboard-shortcuts.md"];
+    const example = markdown.match(/```json\n([\s\S]*?)\n```/)?.[1];
+    expect(example).toBeDefined();
+    const entries = JSON.parse(example!);
+    expect(Array.isArray(entries)).toBe(true);
+    expect(entries.length).toBeGreaterThan(0);
+    const actionIds = new Set<string>(surfaces.actions.map((action: { id: string }) => action.id));
+    for (const entry of entries) {
+      expect(typeof entry.key).toBe("string");
+      expect(actionIds.has(entry.command)).toBe(true);
+    }
+    expect(markdown).toContain("keybindings.json");
+    expect(markdown).toContain("cmux keybinding resolve");
+  });
+
   test("every link between cmux-next pages names a real page", () => {
     const broken = nextDocPages.flatMap((page) => (page.links ?? []).filter((slug) => !nextDocPage(slug)).map((slug) => `${page.slug} -> ${slug}`));
     expect(broken).toEqual([]);

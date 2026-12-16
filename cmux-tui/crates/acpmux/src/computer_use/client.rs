@@ -640,16 +640,27 @@ impl<D: Daemon> Caller<D> {
                     .get_mut()
                     .write_all(line.as_bytes())
                     .map_err(|e| Attempt::Transport(e.to_string()))?;
-                read_json(&mut reader).map_err(|e| Attempt::Transport(e.to_string()))?;
+                loop {
+                    let reply =
+                        read_json(&mut reader).map_err(|e| Attempt::Transport(e.to_string()))?;
+                    if reply.get("id") != request.get("id") {
+                        continue;
+                    }
+                    if reply.get("ok").and_then(Value::as_bool) != Some(true) {
+                        return Err(Attempt::Worker(
+                            "the worker refused session attachment".into(),
+                        ));
+                    }
+                    break;
+                }
                 Ok((reader, unbounded))
             })
         else {
             return;
         };
-        *attached = Some(endpoint.clone());
         unbounded();
         let (slot, held) = (std::sync::Arc::clone(&self.attached), endpoint.clone());
-        let _ = std::thread::Builder::new().name("cu-attach".into()).spawn(move || {
+        let watcher = std::thread::Builder::new().name("cu-attach".into()).spawn(move || {
             // Nothing comes on it; it ends when the worker goes.
             let mut sink = [0u8; 256];
             while matches!(reader.get_mut().read(&mut sink), Ok(n) if n > 0) {}
@@ -659,6 +670,12 @@ impl<D: Daemon> Caller<D> {
                 *attached = None;
             }
         });
+        // Publish presence only after the matching acknowledgment and a
+        // watcher that can clear it. The slot lock is still held, so a watcher
+        // that exits immediately clears the published state after this.
+        if watcher.is_ok() {
+            *attached = Some(endpoint.clone());
+        }
     }
 
     /// The cmux workspace the agent runs in: its name is the cursor's default tag.

@@ -14,7 +14,12 @@ workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 
+[features]
+# The byte-at-a-time feed (`src/feed_reference.rs`), for the fuzz targets in `fuzz/`.
+reference = []
+
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 # The parity harness's oracle: Ghostty's VT core, the emulator the Mac pane
 # and the phone's surface both run.
 ghostty-vt = { path = "../ghostty-vt" }

@@ -133,6 +133,41 @@ class AdapterTests(unittest.TestCase):
         with patch.object(a.subprocess, "check_output", side_effect=FileNotFoundError("git")):
             self.assertEqual(a.observe(Path(".")), {"commit": None, "tree": None, "clean": None})
 
+    def test_git_observation_shares_one_deadline(self):
+        with patch.object(a, "monotonic", side_effect=[0, 0, 4, 10, 20], create=True), \
+                patch.object(a.subprocess, "check_output",
+                             side_effect=["", b"", "a" * 40, "b" * 40]) as git:
+            observed = a.observe(Path("."))
+        self.assertEqual(observed["commit"], "a" * 40)
+        self.assertTrue(observed["clean"])
+        self.assertEqual([call.kwargs["timeout"] for call in git.call_args_list],
+                         [30, 26, 20, 10])
+
+    def test_git_observation_stops_when_shared_budget_is_exhausted(self):
+        with patch.object(a, "monotonic", side_effect=[0, 0, 30], create=True), \
+                patch.object(a.subprocess, "check_output", return_value="") as git:
+            observed = a.observe(Path("."))
+        self.assertEqual(git.call_count, 1)
+        self.assertEqual(observed, {"commit": None, "tree": None, "clean": None,
+                                    "reason": "git_observation_timeout"})
+
+    def test_git_observation_subprocess_timeout_is_unknown_source(self):
+        with patch.object(a.subprocess, "check_output",
+                          side_effect=subprocess.TimeoutExpired("git", 30)) as git:
+            observed = a.observe(Path("."))
+        self.assertEqual(git.call_count, 1)
+        self.assertIsNone(observed["commit"])
+        self.assertEqual(observed["reason"], "git_observation_timeout")
+
+    def test_unavailable_source_is_distinct_from_observed_drift(self):
+        r = a.envelope()
+        r["source"]["before"] = {"commit": "a" * 40, "clean": True}
+        r["source"]["after"] = {"commit": None, "tree": None, "clean": None,
+                                "reason": "git_observation_timeout"}
+        reasons = a.assess(r)["assessment"]["qualifications"]
+        self.assertIn("dirty_or_unknown_source", reasons)
+        self.assertNotIn("source_drift_observed", reasons)
+
     def test_assessment_is_idempotent(self):
         for path in sorted((ROOT / "fixtures").glob("*.json")):
             with self.subTest(path=path.name):
@@ -216,6 +251,21 @@ class AdapterTests(unittest.TestCase):
                 result = a.local(repo)
             self.assertEqual(a.check(result, "tests")["status"], "passed")
             self.assertTrue(a.check(result, "tests")["executed"])
+            self.assertIsNone(result["environment"]["toolchain"])
+
+    def test_python_version_timeout_does_not_hide_test_execution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "tests").mkdir()
+            (repo / a.RECIPE).write_text("# fixture")
+            completed = subprocess.CompletedProcess([], 0, "Ran 1 test in 0.01s\nOK\n", "")
+            with patch.object(a, "observe", return_value={"commit": None, "clean": None}), \
+                    patch.object(a.subprocess, "check_output",
+                                 side_effect=subprocess.TimeoutExpired("python3", 5)) as probe, \
+                    patch.object(a.subprocess, "run", return_value=completed):
+                result = a.local(repo)
+            self.assertEqual(probe.call_args.kwargs["timeout"], 5)
+            self.assertEqual(a.check(result, "tests")["status"], "passed")
             self.assertIsNone(result["environment"]["toolchain"])
 
     def test_interrupted_local_stays_interrupted(self):

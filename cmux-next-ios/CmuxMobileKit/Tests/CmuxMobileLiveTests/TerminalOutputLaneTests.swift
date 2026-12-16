@@ -3,8 +3,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// A terminal's output channel opens on the stream of the tab on screen when lane routing is
-/// on, and on the main stream when it is off.
+/// A terminal's output channel opens on the stream of the tab on screen.
 @Suite struct TerminalOutputLaneTests {
     /// A link that records which kind of channel each open asked for.
     final class Link: MacLink, @unchecked Sendable {
@@ -27,17 +26,10 @@ import Testing
         func close() async {}
     }
 
-    @Test func withLaneRoutingOnATerminalsOutputOpensOnTheLaneOfTheTabOnScreen() async throws {
+    @Test func aTerminalsOutputOpensOnTheLaneOfTheTabOnScreen() async throws {
         let link = Link()
-        let channel = try await TerminalOutputLane.open(on: link, args: [:], routed: true)
+        let channel = try await TerminalOutputLane.open(on: link, args: [:])
         await channel.close(code: "eof", reason: "test")
         #expect(link.opens == ["chat:daemon"])
-    }
-
-    @Test func withLaneRoutingOffATerminalsOutputOpensOnTheMainStream() async throws {
-        let link = Link()
-        let channel = try await TerminalOutputLane.open(on: link, args: [:], routed: false)
-        await channel.close(code: "eof", reason: "test")
-        #expect(link.opens == ["main:daemon"])
     }
 }

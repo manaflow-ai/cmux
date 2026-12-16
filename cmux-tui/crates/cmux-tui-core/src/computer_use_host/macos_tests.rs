@@ -103,7 +103,11 @@ fn only_cmux_helper_ids_stage_at_their_fixed_path() {
     assert!(!is_helper_bundle_id("com.example.screen-sharing"));
     assert!(!is_helper_bundle_id("com.cmuxterm.app.../x.screen-sharing"));
     assert_eq!(
-        staging_root(Path::new("/Users/me"), "com.cmuxterm.app.nightly.screen-sharing"),
+        staging_root(
+            Path::new("/Users/me"),
+            Path::new("/nowhere/cmux NIGHTLY Helper.app"),
+            "com.cmuxterm.app.nightly.screen-sharing"
+        ),
         Path::new(
             "/Users/me/Library/Application Support/cmux-next/helper/com.cmuxterm.app.nightly.screen-sharing"
         )
@@ -121,7 +125,7 @@ fn an_unsigned_or_foreign_helper_is_never_staged() {
     let unsigned = root.join("cmux Screen Sharing.app");
     helper(&unsigned, "com.cmuxterm.app.screen-sharing", true);
     assert!(stage(&unsigned, &home).is_err());
-    assert!(!staging_root(&home, "com.cmuxterm.app.screen-sharing").exists());
+    assert!(!staging_root(&home, &unsigned, "com.cmuxterm.app.screen-sharing").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
 

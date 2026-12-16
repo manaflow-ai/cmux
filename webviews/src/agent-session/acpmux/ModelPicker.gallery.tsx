@@ -39,7 +39,17 @@ const update: UpdateOffer = {
 
 /// One outdated agent CLI, as Lawrence's menu had it (msg 48182, 2026-11-23): Claude Code and its Update.
 const oneHarnessUpdate: HarnessUpdates = {
-  rows: [{ harness: "claude", agent: "Claude Code", version: "2.1.4", latest: "2.2.0", update: () => undefined }],
+  rows: [
+    {
+      harness: "claude",
+      agent: "Claude Code",
+      version: "2.1.4",
+      latest: "2.2.0",
+      own: true,
+      update: () => undefined,
+      skip: () => undefined,
+    },
+  ],
   updateAll: () => undefined,
 };
 

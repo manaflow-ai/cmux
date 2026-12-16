@@ -50,7 +50,7 @@ pub const MAX_ARCHIVED_DATA: u64 = 512 << 20;
 /// The most changed files whose times are read for the last activity.
 const MAX_STATS: usize = 4000;
 /// How long the walk of one worktree's ignored data may take.
-const DATA_WALK: Duration = Duration::from_secs(15);
+pub(crate) const DATA_WALK: Duration = Duration::from_secs(15);
 
 /// A repository and its linked worktrees.
 #[derive(Debug, Serialize)]
@@ -425,13 +425,13 @@ pub(crate) fn scan_repos(
     type PreparedSlot = Mutex<Option<Result<PreparedRepo, Option<String>>>>;
     let prepared: Vec<PreparedSlot> = (0..repositories.len()).map(|_| Mutex::new(None)).collect();
     if workers <= 1 {
-        for (idx, (common, paths)) in repositories.iter().enumerate() {
+        for ((common, paths), slot) in repositories.iter().zip(&prepared) {
             let res = if Instant::now() >= deadline {
                 Err(None)
             } else {
                 prepare_repo(common, &[], guarded, paths).map_err(Some)
             };
-            *prepared[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
         }
     } else {
         let next = AtomicUsize::new(0);
@@ -440,16 +440,17 @@ pub(crate) fn scan_repos(
                 scope.spawn(|| {
                     loop {
                         let idx = next.fetch_add(1, Ordering::Relaxed);
-                        if idx >= repositories.len() {
+                        let (Some((common, paths)), Some(slot)) =
+                            (repositories.get(idx), prepared.get(idx))
+                        else {
                             break;
-                        }
-                        let (common, paths) = &repositories[idx];
+                        };
                         let res = if Instant::now() >= deadline {
                             Err(None)
                         } else {
                             prepare_repo(common, &[], guarded, paths).map_err(Some)
                         };
-                        *prepared[idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
                     }
                 });
             }
@@ -487,14 +488,18 @@ pub(crate) fn scan_repos(
     let task_results: Vec<TaskFactsSlot> = (0..pending.len()).map(|_| Mutex::new(None)).collect();
     let git_workers = git_worker_count(pending.len());
     let run_one = |task_idx: usize| {
+        let Some(slot) = task_results.get(task_idx) else { return };
         if Instant::now() >= deadline {
-            *task_results[task_idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
+            *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
             return;
         }
-        let (r_idx, w_idx) = pending[task_idx];
-        let Ok(prep) = &repos_state[r_idx] else { return };
-        let entry = &prep.entries[w_idx];
-        let res = match &plans[r_idx][w_idx] {
+        let Some(&(r_idx, w_idx)) = pending.get(task_idx) else { return };
+        let Some(Ok(prep)) = repos_state.get(r_idx) else { return };
+        let Some(entry) = prep.entries.get(w_idx) else { return };
+        let Some(plan) = plans.get(r_idx).and_then(|repo_plans| repo_plans.get(w_idx)) else {
+            return;
+        };
+        let res = match plan {
             WorktreePlan::MemoHit(cached) => {
                 let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.as_ref().clone() };
                 remote_facts(
@@ -513,7 +518,7 @@ pub(crate) fn scan_repos(
             }
             WorktreePlan::Gone => Err("its folder is gone".to_string()),
         };
-        *task_results[task_idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(res));
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(res));
     };
 
     if git_workers <= 1 {
@@ -540,13 +545,14 @@ pub(crate) fn scan_repos(
     // Map task outputs back to (r_idx, w_idx) and update `walk_memo` on the calling thread.
     let mut by_slot: HashMap<(usize, usize), Option<Result<Facts, String>>> =
         HashMap::with_capacity(pending.len());
-    for (task_idx, key) in pending.into_iter().enumerate() {
-        let val = task_results[task_idx].lock().unwrap_or_else(|e| e.into_inner()).take().flatten();
+    for (key, slot) in pending.into_iter().zip(&task_results) {
+        let val = slot.lock().unwrap_or_else(|e| e.into_inner()).take().flatten();
         by_slot.insert(key, val);
     }
 
     let mut outcomes = Vec::with_capacity(repos_state.len());
-    for (r_idx, state) in repos_state.drain(..).enumerate() {
+    // `plans` has one row per repository and one plan per entry (built from the same lists above).
+    for (r_idx, (state, repo_plans)) in repos_state.drain(..).zip(&plans).enumerate() {
         let prep = match state {
             Ok(prep) => prep,
             Err(Some(err)) => {
@@ -560,8 +566,7 @@ pub(crate) fn scan_repos(
         };
         let mut timed_out = false;
         let mut worktrees = Vec::with_capacity(prep.entries.len());
-        for (w_idx, entry) in prep.entries.into_iter().enumerate() {
-            let plan = &plans[r_idx][w_idx];
+        for (w_idx, (entry, plan)) in prep.entries.into_iter().zip(repo_plans).enumerate() {
             let facts_res = match plan {
                 WorktreePlan::Gone => Err("its folder is gone".to_string()),
                 WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh => {
@@ -818,8 +823,12 @@ fn scan_entries(
         (0..entries.len()).map(|_| Mutex::new(None)).collect();
     let workers = git_worker_count(pending.len());
     let run_idx = |entry_idx: usize| {
-        let entry = &entries[entry_idx];
-        let res = match &plans[entry_idx] {
+        let (Some(entry), Some(plan), Some(slot)) =
+            (entries.get(entry_idx), plans.get(entry_idx), results.get(entry_idx))
+        else {
+            return;
+        };
+        let res = match plan {
             WorktreePlan::MemoHit(cached) => {
                 let mut facts = Facts { owner: owner(&cached.git_dir), ..cached.as_ref().clone() };
                 remote_facts(entry, common_dir, overrides, bases, finished_memo, cache, &mut facts)
@@ -830,7 +839,7 @@ fn scan_entries(
             }
             WorktreePlan::Gone => Err("its folder is gone".to_string()),
         };
-        *results[entry_idx].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
     };
 
     if workers <= 1 {
@@ -844,29 +853,27 @@ fn scan_entries(
                 scope.spawn(|| {
                     loop {
                         let p = next.fetch_add(1, Ordering::Relaxed);
-                        if p >= pending.len() {
-                            break;
-                        }
-                        run_idx(pending[p]);
+                        let Some(&idx) = pending.get(p) else { break };
+                        run_idx(idx);
                     }
                 });
             }
         });
     }
 
+    // `plans` and `results` have one row per entry (built from `entries` above).
     entries
         .into_iter()
-        .enumerate()
-        .map(|(idx, entry)| {
-            let facts_res = match &plans[idx] {
+        .zip(plans.iter().zip(results))
+        .map(|(entry, (plan, slot))| {
+            let facts_res = match plan {
                 WorktreePlan::Gone => Err("its folder is gone".to_string()),
                 WorktreePlan::MemoHit(_) | WorktreePlan::ReadFresh => {
-                    let res = results[idx]
-                        .lock()
+                    let res = slot
+                        .into_inner()
                         .unwrap_or_else(|e| e.into_inner())
-                        .take()
                         .unwrap_or_else(|| Err("scan worker produced no result".to_string()));
-                    if matches!(plans[idx], WorktreePlan::ReadFresh)
+                    if matches!(plan, WorktreePlan::ReadFresh)
                         && use_memo
                         && let Ok(read) = &res
                     {
@@ -1076,7 +1083,7 @@ fn facts(
             }
             Some(b'u') => changed_paths.push(nth_field(&text, 10)),
             Some(b'?') => {
-                let path = text[2..].to_string();
+                let path = text.get(2..).unwrap_or_default().to_string();
                 if path.ends_with('/') {
                     // `-uall` lists files; a folder is a nested repository,
                     // which `git add` would keep as a bare gitlink.
@@ -1096,12 +1103,21 @@ fn facts(
         overrides,
         &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"],
     )?;
+    let output_deadline = Instant::now() + DATA_WALK;
     for record in records(&ignored) {
         let path = String::from_utf8_lossy(record).into_owned();
-        if is_build_output_at(root, &path) {
-            facts.build_output.push(path);
-        } else {
+        if !is_build_output_at(root, &path) {
             facts.ignored_data.push(path);
+            continue;
+        }
+        let candidate = root.join(path.trim_end_matches('/'));
+        match crate::repository_boundary::check(root, &candidate, output_deadline) {
+            Ok(()) => facts.build_output.push(path),
+            Err(why) => {
+                // An unarchivable worktree can still be trimmed. Keep this
+                // path out of the trim list as well as blocking reclamation.
+                facts.unarchivable.get_or_insert(why);
+            }
         }
     }
 
@@ -1176,19 +1192,7 @@ fn remote_facts(
     Ok(())
 }
 
-/// Whether an ignored path (relative to `root`) is build output: it, or a
-/// folder it is in, has a build output name and one of its marker files
-/// beside it.
-pub fn is_build_output_at(root: &Path, path: &str) -> bool {
-    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
-    (0..parts.len()).any(|index| {
-        let Some((_, markers)) = BUILD_OUTPUT.iter().find(|(name, _)| *name == parts[index]) else {
-            return false;
-        };
-        let parent = parts[..index].iter().fold(root.to_path_buf(), |dir, part| dir.join(part));
-        markers.is_empty() || markers.iter().any(|marker| parent.join(marker).exists())
-    })
-}
+pub use crate::repository_boundary::is_build_output_at;
 
 /// Tracked files `git status` does not show: an `assume-unchanged` entry,
 /// or a `skip-worktree` one whose file is on disk (outside a sparse
@@ -1234,9 +1238,14 @@ fn submodule_only_here(dir: &Path) -> Option<String> {
         Ok(ignored) => ignored,
         Err(error) => return unreadable(error),
     };
+    let deadline = Instant::now() + DATA_WALK;
     records(&ignored)
         .map(|r| String::from_utf8_lossy(r).into_owned())
-        .find(|path| !is_build_output_at(dir, path))
+        .find(|path| {
+            let candidate = dir.join(path.trim_end_matches('/'));
+            !is_build_output_at(dir, path)
+                || crate::repository_boundary::check(dir, &candidate, deadline).is_err()
+        })
         .map(|path| format!("has ignored data {path}"))
 }
 
