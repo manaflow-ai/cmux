@@ -1321,7 +1321,12 @@ jobs:
           # and prefix-mapped compilation cache so Nightly, RC, and Release builds warm
           # each other incrementally instead of compiling cold on every cut.
           derived_data="$PWD/build-universal"
-          if [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" && ! -L "$CMUX_DERIVED_DATA_SLOT" ]]; then
+          if [[ -z "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
+            cache_slot=unset
+          elif [[ -L "$CMUX_DERIVED_DATA_SLOT" ]]; then
+            cache_slot=symlink
+          else
+            cache_slot=selected
             slot_root="${CMUX_DERIVED_DATA_SLOT%/}"
             slot_dd="$slot_root/release-${RELEASE_VARIANT}"
             mkdir -p "$slot_dd" "$slot_root/CompilationCache"
@@ -1355,12 +1360,18 @@ jobs:
             derived_data="$slot_dd"
           fi
 
+          fleet_plugin=no
           cache_settings=()
           if [[ -f scripts/ci/fleet-compilation-cache.sh ]]; then
             while IFS= read -r setting; do
               [[ -n "$setting" ]] && cache_settings+=("$setting")
+              if [[ "$setting" == COMPILATION_CACHE_ENABLE_PLUGIN=YES ]]; then
+                fleet_plugin=yes
+              fi
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
+          # This describes the initial build's configuration, not a cache hit.
+          echo "Release compiler cache slot=$cache_slot fleet_plugin=$fleet_plugin"
 
           run_build() {
             local caching="$1"
