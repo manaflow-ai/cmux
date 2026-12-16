@@ -335,6 +335,7 @@ class TaskEnv:
         if any(s.get("fixture") == "web" for s in self.task["setup"]):
             self.vars["web_port"] = str(_free_port())
             self.vars["web_url"] = f"http://127.0.0.1:{self.vars['web_port']}/"
+        own_browser_windows: set[str] = set()  # the browser windows this trial's web fixtures opened
         for step in self.task["setup"]:
             step = self.render(step)
             if "dir" in step:
@@ -367,13 +368,21 @@ class TaskEnv:
                     self.procs.append(penv.start_fixture(step["fixture"], state, self.work, **opts))
                     if web_app:  # the fixture state and browser window are the ready signals
                         _wait_port(opts["port"])
-                        h = penv.start_app("browser", f"http://127.0.0.1:{opts['port']}/", self.work)
+                        h = penv.start_app("browser", f"http://127.0.0.1:{opts['port']}/", self.work,
+                                           own=own_browser_windows)
                         self.apps.append(h)
                         self.handles[step["name"]] = h
                         if penv.platform_name() == "macos":
                             # A cold browser launch shows its window seconds after `open` returns; a fixture
                             # started meanwhile (the person) would take focus and then lose it to that window.
-                            penv.mac_new_windows(h, timeout=15.0)
+                            new_windows = penv.mac_new_windows(h, timeout=15.0)
+                            if h["windows_before"] and not new_windows:
+                                # two web fixtures (multi-agent's two forms) need two windows, never two tabs
+                                raise RuntimeError(
+                                    f"the browser opened {step['name']}'s page as a tab of this trial's window "
+                                    f"{sorted(h['windows_before'])}, not a window of its own: set it to open "
+                                    "pages in windows (cueval-guest.sh sets Safari's TabCreationPolicy)")
+                            own_browser_windows |= {str(w.get("window_id")) for w in new_windows}
             elif "snapshot" in step:
                 self.snapshots[step["snapshot"]] = "fake" if self.fake else penv.snapshot(step["snapshot"])
         if start_processes:

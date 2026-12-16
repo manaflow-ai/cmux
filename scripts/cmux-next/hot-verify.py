@@ -1252,7 +1252,7 @@ class Side:
         if state.get("dev_server") and not keep_server:
             with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
                 env = {**os.environ, **self.env()}
-                subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
+                subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "off"], env=env, capture_output=True,
                                timeout=60)
         recorder = state.get("recorder_pid")
         # Only the recorder this look started, by its pid and name: record-window, or the kit's own
@@ -1963,9 +1963,15 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 ok, answer = False, {"error": f"a {kind} step needs the capture kit (--kit)"}
         except (OSError, ValueError, KeyError, LookError, subprocess.SubprocessError) as error:
             ok, answer = False, {"error": str(error)[:500]}
+        if not ok and kind in ("action", "rpc") and still_running(json.dumps(answer, default=str)):
+            # The app took the step and is still doing it (action.run answers in_progress after about 2 s), as
+            # arrive() already reads it: wait it out and go on. cmux#85486's look (2026-12-16) counted the default
+            # walk's Settings this way as failed, and captures-identical threw away the whole look.
+            ok, entry["in_progress"] = True, True
+            time.sleep(IN_PROGRESS_SETTLE)
         entry["ok"] = ok
         entry["ms"] = round((time.monotonic() - started) * 1000)
-        if answer is not None and (step.get("record") or not ok):
+        if answer is not None and (step.get("record") or not ok or entry.get("in_progress")):
             entry["answer"] = json.dumps(answer, default=str)[:4000]
         results.append(entry)
     return results
@@ -2781,7 +2787,7 @@ def start_dev_server_behind(tree: Path, side: Side, env: dict) -> int | None:
     logged = cache_dir() / f"dev-server-start-{side.name}.log"
     logged.parent.mkdir(parents=True, exist_ok=True)
     with open(logged, "w") as out:
-        started = subprocess.Popen([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree),
+        started = subprocess.Popen(["bash", str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree),
                                     "--port", str(free_port())], env=env, stdin=subprocess.DEVNULL, stdout=out,
                                    stderr=subprocess.STDOUT, start_new_session=True)
     side.remember(dev_server_starter_pid=started.pid)
@@ -2864,13 +2870,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
             page_log.start()
-            served = subprocess.run([str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
+            served = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", page_log.url], env=env,
                                     capture_output=True, text=True, timeout=60)
             if served.returncode != 0:
                 raise LookError(f"web-overlay.sh server {page_log.url}: {why_exited(served)}")
             bundles = look_page_log.stage(bundles, scratch / "page-log-bundles")
         clock = time.monotonic()
-        done = subprocess.run([str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
+        done = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "install", str(bundles), "--commit", head], env=env,
                               capture_output=True, text=True, timeout=300)
         if done.returncode != 0:
             raise LookError(f"web-overlay.sh install: {why_exited(done)}")
@@ -2913,7 +2919,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     if port is None:
         port = free_port()
     side.remember(dev_server=True)
-    done = subprocess.run([str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
+    done = subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "--local", "--worktree", str(tree), "--port",
                            str(port)], env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
         raise LookError(f"web-overlay.sh server --local: {why_exited(done)}")
@@ -4047,7 +4053,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             return None
         # Clear any web overlay or dev server from the prior look so before shots see clean base app.
         with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-            subprocess.run([str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+            subprocess.run(["bash", str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
                            capture_output=True, text=True, timeout=60)
         if isinstance(getattr(shoot, "sockets", None), dict):
             shoot.sockets[pid] = sock
@@ -4244,7 +4250,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 # The copy keeps running with no sink: web-dev.json names no server again, so its pages load the
                 # overlay with the app's own start check, as a look without a page log leaves them.
                 with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-                    subprocess.run([str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
+                    subprocess.run(["bash", str(HERE / "web-overlay.sh"), "server", "off"], env={**os.environ, **side.env()},
                                    capture_output=True, text=True, timeout=60)
         keep_warm = (bool(getattr(args, "keep_side", False)) and kit is None and built_app is None
                      and not planned.get("ffi_baseline") and "rust" not in (planned.get("layers") or []))
@@ -4257,7 +4263,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         elif keep_warm and not args.watch:
             # Leave the warm side copy running for subsequent --reuse-side looks after clearing the overlay.
             with contextlib.suppress(OSError, subprocess.SubprocessError, LookError):
-                subprocess.run([str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
+                subprocess.run(["bash", str(HERE / "web-overlay.sh"), "off"], env={**os.environ, **side.env()},
                                capture_output=True, text=True, timeout=60)
             shutil.rmtree(scratch, ignore_errors=True)
             log(f"keeping warm side {side.name} running for --reuse-side")
