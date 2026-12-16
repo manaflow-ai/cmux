@@ -2553,7 +2553,7 @@ struct ConnectMacEmptyState: View {
                             .font(theme.type.body)
                             .foregroundStyle(theme.colors.label)
                             .multilineTextAlignment(.center)
-                        PrimaryCapsule("Switch to \(elsewhere.team.name)") { switchTeam(elsewhere.team.id) }
+                        PrimaryCapsule(String(localized: "Switch to \(elsewhere.team.name)", bundle: .module)) { switchTeam(elsewhere.team.id) }
                             .accessibilityIdentifier("workspaces.connect-mac.switch")
                     }
                     .padding(.bottom, 28)
