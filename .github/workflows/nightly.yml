@@ -1113,7 +1113,7 @@ jobs:
       - name: Restore the published web bundles
         id: web-bundle-r2
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
+        uses: ./.github/actions/cache-restore-r2
         env: &ci-cache-env
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_NAMESPACE: any
@@ -1121,10 +1121,18 @@ jobs:
           backend: r2
           path: web-bundles-out
           key: cmux-next-web-bundles-v1-${{ steps.web-bundle-key.outputs.key }}
+      - name: Restore the published web bundles from files.cmux.com
+        id: web-bundle-files
+        if: steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-key.outputs.key != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          WEB_BUNDLE_KEY: ${{ steps.web-bundle-key.outputs.key }}
+        run: bash scripts/nightly/restore-published-web-bundles.sh "$WEB_BUNDLE_KEY" web-bundles-out
       - name: Build the web bundles
         env:
           SOURCE_KEY: ${{ steps.web-bundle-key.outputs.key }}
-          RESTORED: ${{ steps.web-bundle-r2.outputs.cache-hit }}
+          RESTORED: ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' || steps.web-bundle-files.outputs.hit == 'true' }}
         run: scripts/ci/nightly-steps/inputs-web-bundles.sh build "$SOURCE_KEY" "$RESTORED"
       - name: Upload the web bundles
         id: upload-the-web-bundles
@@ -1811,15 +1819,25 @@ jobs:
         id: app-web-r2
         if: *shared-if-7
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
+        uses: ./.github/actions/cache-restore-r2
         env: *ci-cache-env
-        with: &web-restore-inputs
+        with:
           backend: r2
           path: web-bundles-out
           key: cmux-next-web-bundles-v1-${{ steps.app-web-key.outputs.key }}
-      - name: Download the web bundles built beside the app (cmux-next)
-        if: &same-if-27 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
+      - &x30-files
+        name: Restore the published web bundles from files.cmux.com (cmux-next)
+        id: app-web-files
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && steps.app-web-r2.outputs.cache-hit != 'true' && steps.app-web-key.outputs.key != ''
         continue-on-error: true
+        timeout-minutes: 3
+        env:
+          WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
+        run: s=.publish-tooling/scripts/nightly/restore-published-web-bundles.sh; [ -f "$s" ] || s=scripts/nightly/restore-published-web-bundles.sh; bash "$s" "$WEB_BUNDLE_KEY" web-bundles-out
+      - name: Download the web bundles built beside the app (cmux-next)
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && steps.app-web-r2.outputs.cache-hit != 'true' && steps.app-web-files.outputs.hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
         uses: *a-download
         with:
           pattern: cmux-nightly-web-bundles
@@ -1832,7 +1850,7 @@ jobs:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
+          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit == 'true' || steps.app-web-files.outputs.hit == 'true' }}
           WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
           COLD_CACHE: ${{ needs.decide.outputs.cold_cache }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
@@ -1934,8 +1952,9 @@ jobs:
         run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
-        if: *same-if-27
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
         continue-on-error: true
+        timeout-minutes: 2
         uses: *a-download
         with:
           pattern: cmux-nightly-notices
@@ -2472,7 +2491,7 @@ jobs:
           if [[ "$(git config --bool core.sparseCheckout || :)" == true && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
             attrs=(--worktree-attributes)
           fi
-          GIT_NO_LAZY_FETCH=1 git archive "${attrs[@]}" -o "$t" "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py scripts/cmux-next/pkg scripts/import-apple-developer-id-intermediates.sh scripts/apple-developer-id-certs scripts/sparkle_generate_appcast.sh scripts/prebuild_sparkle_deltas.sh scripts/derive_sparkle_public_key.swift
+          GIT_NO_LAZY_FETCH=1 git archive "${attrs[@]}" -o "$t" "$GITHUB_SHA" scripts/ci scripts/nightly/deltas-variant-from-feed.sh scripts/prune_nightly_release_assets.py scripts/cmux-next/pkg scripts/import-apple-developer-id-intermediates.sh scripts/apple-developer-id-certs scripts/sparkle_generate_appcast.sh scripts/prebuild_sparkle_deltas.sh scripts/derive_sparkle_public_key.swift
           echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Upload this workflow commit's scripts
         if: steps.scripts-pack.outcome == 'success'
@@ -5705,8 +5724,17 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
+      - name: Download published variant from CDN feed
+        id: variant-feed
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          CHANNEL_FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
+          DELTA_INPUT_DIR: nightly-delta/input
+        run: bash scripts/nightly/deltas-variant-from-feed.sh
       - name: Download published variant
         id: variant-download
+        if: steps.variant-feed.outcome != 'success'
         continue-on-error: true
         timeout-minutes: 8
         uses: *a-download
@@ -5716,10 +5744,10 @@ jobs:
           name: *variant-name
           path: nightly-delta/input
       - name: Empty the variant download directory before the retry
-        if: "!cancelled() && steps.variant-download.outcome == 'failure'"
+        if: "!cancelled() && steps.variant-feed.outcome != 'success' && steps.variant-download.outcome == 'failure'"
         run: rm -rf nightly-delta/input
       - name: Download published variant (retry)
-        if: "!cancelled() && steps.variant-download.outcome == 'failure'"
+        if: "!cancelled() && steps.variant-feed.outcome != 'success' && steps.variant-download.outcome == 'failure'"
         timeout-minutes: 15
         uses: *a-download
         with: *generate-deltas-variant-download
@@ -6525,6 +6553,7 @@ jobs:
       - *x28
       - *x29
       - *x30
+      - *x30-files
       - *x31
       - *x32
       - &one-release-build
@@ -7223,13 +7252,8 @@ jobs:
       - *x27
       - *x28
       - *x29
-      - name: Restore the published web bundles (cmux-next)
-        id: app-web-r2
-        if: *shared-if-7
-        continue-on-error: true
-        uses: ./.github/actions/cache-restore-r2
-        env: *ci-cache-env
-        with: *web-restore-inputs
+      - *x30
+      - *x30-files
       - *x31
       - *x32
       - *x33
@@ -7482,13 +7506,14 @@ jobs:
       - *x28
       - *x29
       - *x30
+      - *x30-files
       - name: Build the web bundles (cmux-next, unsigned store packages)
         if: steps.nightly-product.outputs.hit != 'true'
         env:
           CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
-          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
+          RESTORED: ${{ steps.app-web-r2.outputs.cache-hit == 'true' || steps.app-web-files.outputs.hit == 'true' }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32
       - *x33
