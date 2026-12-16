@@ -227,14 +227,14 @@ class WorkflowTests(unittest.TestCase):
         for name in ("publish", "order"):
             self.assertIn("github.ref == 'refs/heads/nightly-next'", self.job(self.text, name))
 
-    def test_there_is_one_dispatcher_so_no_cron_publishes_over_a_pending_drill(self):
-        # A drill is several runs (publish, the probe, a later pull) on one feed and receipt: a cron
-        # publish landing between them replaced the receipt the dispatched drill was bound to
-        # (2026-12-16). The hq probe is the only dispatcher.
-        head = self.text.split("\njobs:\n")[0]
-        self.assertNotIn("schedule:", head.split("\non:\n")[1])
-        self.assertNotIn("cron:", head.split("\non:\n")[1])
-        self.assertRaises(ValueError, self.job, self.text, "start")
+    def test_main_s_cron_dispatches_each_step_on_nightly_next(self):
+        self.assertIn('- cron: "15 9 * * 1"', self.text)
+        self.assertIn('- cron: "15 10 * * 1"', self.text)
+        job = self.job(self.text, "start")
+        self.assertIn("github.event_name == 'schedule'", job)
+        self.assertIn("github.event.schedule == '15 9 * * 1' && 'publish' || 'pull'", job)
+        self.assertIn("--ref nightly-next -f step=\"$STEP\"", job)
+        self.assertEqual(workflow_jobs.secret_names(job), set())
 
     def test_a_failed_pull_still_writes_its_receipt(self):
         job = self.job(self.text, "receipt")
