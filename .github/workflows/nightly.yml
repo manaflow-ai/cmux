@@ -2202,7 +2202,7 @@ jobs:
       - &restore-daemon-go
         name: Restore pinned Go for the SSH daemon assets
         if: *same-if-3
-        run: bash scripts/ci/nightly-steps/restore-daemon-go.sh || true
+        run: bash .github/scripts/nightly/restore-daemon-go.sh || true
       - &x51
         name: Set up Go for the SSH daemon assets
         if: *same-if-3

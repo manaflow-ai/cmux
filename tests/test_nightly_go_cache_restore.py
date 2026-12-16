@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-SCRIPT = ROOT / "scripts/ci/nightly-steps/restore-daemon-go.sh"
+SCRIPT = ROOT / ".github/scripts/nightly/restore-daemon-go.sh"
 
 
 class NightlyGoCacheRestore(unittest.TestCase):
@@ -37,7 +37,7 @@ class NightlyGoCacheRestore(unittest.TestCase):
                 self.assertEqual(prev.get("name"), "Restore pinned Go for the SSH daemon assets", name)
                 self.assertEqual(prev.get("if"), step.get("if"), name)
                 self.assertEqual(step["with"]["go-version-file"], "daemon/remote/go.mod")
-                self.assertEqual(prev["run"], "bash scripts/ci/nightly-steps/restore-daemon-go.sh || true")
+                self.assertEqual(prev["run"], "bash .github/scripts/nightly/restore-daemon-go.sh || true")
                 self.assertIn("export TOOLCHAIN_R2_ALL=1", SCRIPT.read_text())
         self.assertEqual(seen, 2)
 
@@ -49,7 +49,7 @@ class NightlyGoCacheRestore(unittest.TestCase):
             (root / "daemon/remote/go.mod").write_text(pin)
             ci = root / "scripts/ci"
             ci.mkdir(parents=True)
-            (ci / "nightly-steps").mkdir()
+            (root / ".github/scripts/nightly").mkdir(parents=True)
             (ci / "nightly-steps/restore-daemon-go.sh").write_text(SCRIPT.read_text())
             (ci / "toolchain-r2.sh").write_text(
                 ("restore_go() { :; }\n" if supported else "") +
