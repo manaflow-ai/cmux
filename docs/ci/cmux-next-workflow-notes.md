@@ -1149,6 +1149,10 @@ packs the app it built and hands it on; crash-ends-app runs the gate on the
 gui_runner placement (else mac-gui, RFD 0185), a runner with a console login,
 because a runner with no GUI session never draws the first frame. The gate's
 first check fails fast with "infra/display" on a runner with no GUI session.
+It is a display suite, so it stays off the per-push path (RFD 0013): the
+compile packs the app only after a merge, on full-ci and on ready-to-land.
+land-judge's routing replay refused it per push (PR 82820: 105 more mac-gui
+runner-seconds a push on 10 runners already behind).
 
 ## note-78
 
@@ -2997,7 +3001,9 @@ Above `crash-ends-app` in `.github/workflows/cmux-next.yml`.
 The crash gate runs here, on a console runner, on the app cmux-scheme-compile
 built and handed on (note-77). This job is its check: red when a crash froze
 the app instead of ending it, or when the runner had no GUI session
-(infra/display). A push's compile that a newer push replaced while it waited
+(infra/display). With no app handed on (a pull request push with neither
+full-ci nor ready-to-land), it takes the Linux route and reports the gate as
+not run, no red. A push's compile that a newer push replaced while it waited
 for its concurrency group is no red here: the newer push's run carries the
 verdict (scripts/ci/needs_verdict.py SUPERSEDED_RULE).
 

@@ -66,15 +66,56 @@ class SplitScriptTests(unittest.TestCase):
         self.assertEqual(run("both", self.tmp).returncode, 2)
 
 
+# The display suite stays off the per-push path (RFD 0013: display suites are post-merge): land-judge's routing
+# replay of PR 82820 at 9362ec11 refused 105 more mac-gui runner-seconds a push on 10 runners whose queue the base
+# replay already left 99 jobs behind. The compile packs the app only after a merge, on full-ci or on ready-to-land;
+# with no app handed on, the result job reads that on the base's Linux route and runs no gate.
+OFF_PUSH = ("github.event_name != 'pull_request' || github.event.action == 'labeled' && "
+            "github.event.label.name == 'ready-to-land' || contains(github.event.pull_request.labels.*.name, "
+            "'ready-to-land') || (contains(github.event.pull_request.labels.*.name, 'full-ci') && "
+            "(github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && "
+            "github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))")
+
+
+def job_text(name, end=None):
+    text = WORKFLOW.read_text()
+    start = text.index(f"\n  {name}:\n")
+    return text[start:text.index(f"\n  {end}:\n") if end else None]
+
+
 class GateRunnerTests(unittest.TestCase):
-    def test_the_gate_job_takes_only_gui_routes(self):
-        text = WORKFLOW.read_text()
-        job = text[text.index("\n  crash-ends-app:\n"):]
-        runs_on = re.search(r"\n    runs-on: (.*)\n", job).group(1)
+    def test_the_gate_takes_only_gui_routes_when_an_app_is_handed_on(self):
+        runs_on = re.search(r"\n    runs-on: (.*)\n", job_text("crash-ends-app")).group(1)
+        head = "${{ !needs.cmux-scheme-compile.outputs.crash_app && ("
+        self.assertTrue(runs_on.startswith(head), runs_on)
+        no_app, _, gui = runs_on[len(head):].partition(") || (")
+        self.assertIn("fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/crash-ends-app']", no_app)
         for not_gui in ("RUNNER_POOLS", "CI_SIDE_LANE_RUNNER", "mac-std", "cmux-linux", "ubuntu"):
-            self.assertNotIn(not_gui, runs_on)
-        self.assertTrue(runs_on.endswith("|| 'mac-gui' }}"), runs_on)
-        self.assertIn("outputs.gui_runner", runs_on)
+            self.assertNotIn(not_gui, gui)
+        self.assertTrue(gui.endswith("|| 'mac-gui') }}"), gui)
+        self.assertIn("outputs.gui_runner", gui)
+
+    def test_the_compile_packs_the_app_only_off_the_per_push_path(self):
+        compile_job = job_text("cmux-scheme-compile", "crash-ends-app")
+        step = compile_job[compile_job.index("- name: Pack the app for the crash gate"):]
+        cond = re.search(r"\n        if: (.*)\n", step).group(1)
+        self.assertIn(f"&& ({OFF_PUSH})", cond)
+
+    def test_a_push_the_gate_is_kept_off_is_no_red(self):
+        job = job_text("crash-ends-app")
+        self.assertIn(f"OFF_PUSH: ${{{{ {OFF_PUSH} }}}}", job)
+        step = job[job.index("- name: Read the crash gate result"):]
+        script = step[step.index("run: |\n") + len("run: |\n"):]
+        lines = []
+        for line in script.splitlines():
+            if line and not line.startswith(" " * 10):
+                break  # the block scalar ends at the next less-indented line
+            lines.append(line[10:])
+        script = "\n".join(lines)
+        for off, code in (("false", 0), ("true", 1)):
+            env = dict(os.environ, OUTCOME="", COMPILE="success", OFF_PUSH=off)
+            done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(done.returncode, code, done.stdout + done.stderr)
 
     def test_the_compile_only_packs(self):
         text = WORKFLOW.read_text()
