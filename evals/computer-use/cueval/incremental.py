@@ -7,7 +7,14 @@ driver under test (the bytes of the arm's server binary, or CUEVAL_DRIVER_REV wh
 build). The ledger (default out/ledger.json) keeps, per case, the hash its last run had and that run's
 verdict. A case is skipped when its hash is unchanged, every trial of its last run passed, it ran at least
 as many trials as asked, and that verdict is younger than CUEVAL_INCREMENTAL_MAX_AGE_DAYS (7): what the
-model or the OS does drifts even when nothing here changed. Failed and partial cases always run again.
+model or the OS does drifts even when nothing here changed, and none of its last CUEVAL_RETIRE_N (3) runs
+failed or was partial. Failed, partial and flaky cases always run again.
+
+Retired: a case whose last CUEVAL_RETIRE_N runs all passed every trial with this same inputs hash is retired
+and skipped with no age bound, until an input changes (task, arm, agent, model, prompt, harness, fixture,
+driver). Its ledger entry keeps the rev it retired at and its streak; the scoreboard counts it apart.
+Leo, 2026-12-16: "if things pass and it's not unreliable, we should just retire-ish some of it". N is 3: a
+case that fails one trial in three passes three runs of three trials in a row with (2/3)^9, about 3%.
 
 A skipped case is carried, never counted as run: it is written to carried.jsonl with the run it came from,
 and the scoreboard shows ran and carried apart. Partial credit (`partial`) is the share of a trial's rubric
@@ -29,6 +36,11 @@ SCHEMA = "cueval-ledger/v1"
 HARNESS = ("runner.py", "tasks.py", "platform_env.py", "mcp.py", "arms.py", "waterfall.py", "metrics.py")
 MAX_AGE_ENV = "CUEVAL_INCREMENTAL_MAX_AGE_DAYS"
 DRIVER_REV_ENV = "CUEVAL_DRIVER_REV"
+RETIRE_ENV = "CUEVAL_RETIRE_N"
+
+
+def retire_n() -> int:
+    return max(1, int(os.environ.get(RETIRE_ENV, "3")))
 
 
 def _file_digest(path: str) -> str:
@@ -136,13 +148,22 @@ def plan(cases: list[tuple[str, str, str]], ledger: dict, trials: int, now: dt.d
     now = now or dt.datetime.now(dt.timezone.utc)
     if max_age_days is None:
         max_age_days = float(os.environ.get(MAX_AGE_ENV, "7"))
+    n_retire = retire_n()
     run, carried = [], []
     for arm_id, task_id, digest in cases:
         last = ledger.get("cases", {}).get(key(arm_id, task_id))
-        if (last and last.get("hash") == digest and last.get("verdict") == "pass"
-                and int(last.get("n", 0)) >= trials and _age_days(last.get("at"), now) <= max_age_days):
-            carried.append({"arm": arm_id, "task": task_id, "hash": digest, **{
-                k: last.get(k) for k in ("verdict", "ok", "n", "partial", "wall_s", "tokens", "run_id", "at", "rev", "model")}})
+        same = bool(last) and last.get("hash") == digest and last.get("verdict") == "pass" \
+            and int(last.get("n", 0)) >= trials
+        reason = None
+        if same and int(last.get("streak", 0)) >= n_retire:
+            reason = "retired"
+        elif (same and _age_days(last.get("at"), now) <= max_age_days
+              and all(v == "pass" for v in (last.get("recent") or ["pass"])[-n_retire:])):
+            reason = "unchanged"
+        if reason:
+            carried.append({"arm": arm_id, "task": task_id, "hash": digest, "reason": reason, **{
+                k: last.get(k) for k in ("verdict", "ok", "n", "partial", "wall_s", "tokens", "run_id", "at", "rev",
+                                         "model", "streak", "retired_rev")}})
         else:
             run.append((arm_id, task_id))
     return run, carried
@@ -160,6 +181,7 @@ def record(ledger: dict, rows: list[dict], hashes: dict[str, str], rev: str | No
            at: str | None = None) -> dict:
     """Fold one run's scored rows into the ledger; HASHES maps key(arm, task) to that case's inputs hash."""
     at = at or dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    n_retire = retire_n()
     groups: dict[str, list[dict]] = {}
     for r in rows:
         groups.setdefault(key(r["arm"], r["task"]), []).append(r)
@@ -170,8 +192,16 @@ def record(ledger: dict, rows: list[dict], hashes: dict[str, str], rev: str | No
         walls = [r["wall_s"] for r in rs if isinstance(r.get("wall_s"), (int, float))]
         toks = [(r.get("input_tokens") or 0) + (r.get("output_tokens") or 0) for r in rs
                 if r.get("input_tokens") is not None or r.get("output_tokens") is not None]
-        ledger.setdefault("cases", {})[k] = {
-            "hash": hashes[k], "verdict": verdict_of(rs), "ok": sum(bool(r.get("success")) for r in rs),
+        prev = ledger.setdefault("cases", {}).get(k) or {}
+        verdict = verdict_of(rs)
+        same = prev.get("hash") == hashes[k] and prev.get("verdict") == "pass"
+        streak = (int(prev.get("streak", 0)) if same else 0) + 1 if verdict == "pass" else 0
+        retired_rev = (prev.get("retired_rev") if same and prev.get("retired_rev") else rev) \
+            if streak >= n_retire else None
+        ledger["cases"][k] = {
+            "streak": streak, "retired_rev": retired_rev,
+            "recent": ((prev.get("recent") or []) + [verdict])[-n_retire:],
+            "hash": hashes[k], "verdict": verdict, "ok": sum(bool(r.get("success")) for r in rs),
             "n": len(rs), "partial": round(sum(parts) / len(parts), 3) if parts else None,
             "wall_s": round(sum(walls), 2), "tokens": sum(toks) if toks else None,
             "run_id": rs[-1].get("run_id"), "model": rs[-1].get("model"), "at": at, "rev": rev}

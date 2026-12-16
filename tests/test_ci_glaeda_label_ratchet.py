@@ -25,7 +25,6 @@ PREFIX = "glaeda-"
 # moves its last job onto the RFD 0185 words; never add one.
 BASELINE: frozenset[str] = frozenset({
     "glaeda-nightly-only-m4pro",  # nightly.yml fallback when vars.CI_NIGHTLY_ONLY_RUNNER is unset
-    "glaeda-trusted-next-signing",  # nightly.yml nightly-next signer pool
 })
 
 
