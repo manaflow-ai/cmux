@@ -542,6 +542,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
     t0 = time.monotonic()
     reset_s = check_s = None
     harness_error = False
+    policy_refused = ""
     cleanup_errors = []
     try:
         env.reset(start_processes=not fake)
@@ -565,6 +566,8 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         tr = Transcript(error=f"{type(e).__name__}: {e}")
         verdict = {"success": False, "checks": [], "refused": False,
                    "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
+        if isinstance(e, armsmod.PolicyRefused):
+            policy_refused = str(e).splitlines()[0][:200]
     finally:
         for stage, cleanup in (("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)):
             try:
@@ -589,6 +592,9 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
     row["fail_cause"] = wf.fail_cause(task, verdict, tr.error, tr.tool_calls, harness_error, tr)
     if cleanup_errors:
         row["cleanup_errors"] = cleanup_errors
+    if policy_refused:
+        # The Mac refused the deny list the task needs: the trial could not run, so it is not scored.
+        row["skipped"] = f"the Mac refused the deny list this task needs: {policy_refused}"
     row["api_attempt"] = attempt
     row["_calls"] = tr.tool_calls
     return row
