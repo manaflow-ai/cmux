@@ -144,7 +144,6 @@ impl Hub {
             #[cfg(test)]
             message_projection_failures: StdMutex::new(std::collections::HashSet::new()),
             harness_homes: StdMutex::new(crate::adopt::HarnessHomes::from_env()),
-            agy_subagent_tailers: StdMutex::new(HashSet::new()),
             inline_btw: StdMutex::new(HashMap::new()),
             events,
             link_v2: Arc::default(),

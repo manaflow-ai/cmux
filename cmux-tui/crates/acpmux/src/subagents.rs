@@ -141,15 +141,8 @@ pub struct SubagentTree {
     /// whether or not its spawn was seen yet (`is_child_session`).
     #[serde(skip)]
     chat: Option<String>,
-    /// Subagent ids (`invoke_subagent` `toolCallId`s) started by Antigravity (`subagents_antigravity.rs`),
-    /// so `send_message`, `manage_subagents`, the live transcript tailer and `_acpmux/subagent_transcript`
-    /// scope strictly to Antigravity subagents owned by this chat.
     #[serde(default)]
-    antigravity_agents: HashSet<String>,
-    /// Pending Antigravity `manage_subagents` inputs keyed by `toolCallId`, in case the terminal
-    /// `tool_call_update` omits `rawInput`/`args`.
-    #[serde(skip)]
-    antigravity_pending_manage: HashMap<String, Value>,
+    antigravity: antigravity::State,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -265,24 +258,6 @@ impl SubagentTree {
                 self.previews.get(child).and_then(|p| p.task.as_deref()).map(truncate_label)
             })
             .filter(|name| !name.trim().is_empty() && name != to)
-    }
-
-    /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
-    /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
-    /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
-    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some nonsense
-    /// line about like... cmux... did something", paraphrased).
-    fn send_recipient(&self, update: &Value) -> Option<String> {
-        if !matches!(
-            update.get("sessionUpdate").and_then(Value::as_str),
-            Some("tool_call" | "tool_call_update")
-        ) {
-            return None;
-        }
-        if update.pointer("/_meta/claude/tool").and_then(Value::as_str) == Some("SendMessage") {
-            return self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?);
-        }
-        self.antigravity_recipient(update)
     }
 
     /// Whether `session_id` is one this session knows: one of its subagents, or a root thread.
@@ -495,7 +470,7 @@ impl SubagentTree {
             }
         }
         self.root_threads.extend(log.root_threads);
-        self.antigravity_agents.extend(log.antigravity_agents);
+        self.antigravity.adopt(log.antigravity);
         self.adopt_expiry(log.expiry, &known);
         self.adopt_recent(log.recent);
         self.adopt_listed(log.listed, &known);
@@ -729,11 +704,10 @@ impl SubagentTree {
                     }
                 }
                 if state == "completed"
-                    && let Some(result) = s(update, "result")
-                    && !result.is_empty()
-                    && result.chars().count() <= RESULT_CHARS
+                    && let Some(r) = s(update, "result")
+                        .filter(|r| !r.is_empty() && r.chars().count() <= RESULT_CHARS)
                 {
-                    event.insert("result".into(), json!(result));
+                    event.insert("result".into(), json!(r));
                 }
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));

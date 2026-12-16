@@ -15,8 +15,24 @@
 //!   subagents to `cancelled`; `list` and failed calls leave states untouched.
 
 use super::{SubagentTree, truncate_label, truncate_last_message};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// Antigravity-specific tracking state kept on [`SubagentTree`].
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(super) struct State {
+    #[serde(default)]
+    pub(super) agents: HashSet<String>,
+    #[serde(skip)]
+    pub(super) pending_manage: HashMap<String, Value>,
+}
+
+impl State {
+    pub(super) fn adopt(&mut self, other: Self) {
+        self.agents.extend(other.agents);
+    }
+}
 
 /// agy's tool that starts a subagent.
 const INVOKE_SUBAGENT: &str = "invoke_subagent";
@@ -48,7 +64,7 @@ impl SubagentTree {
     pub fn antigravity_running(&self) -> Vec<(String, String)> {
         self.running
             .iter()
-            .filter(|(id, _)| self.antigravity_agents.contains(id))
+            .filter(|(id, _)| self.antigravity.agents.contains(id))
             .filter_map(|(id, _)| {
                 let cid = self
                     .previews
@@ -79,7 +95,7 @@ impl SubagentTree {
             return Some(cid.to_owned());
         }
         if let Some(call) = tool_use_id
-            && self.antigravity_agents.contains(call)
+            && self.antigravity.agents.contains(call)
             && let Some(cid) = self
                 .previews
                 .get(call)
@@ -91,22 +107,31 @@ impl SubagentTree {
         None
     }
 
-    /// The human-readable recipient name of an Antigravity `send_message` call, for
+    /// The recipient a Claude Code `SendMessage` or Antigravity `send_message` call names, for
     /// `_meta.acpmux.recipient`.
-    pub(super) fn antigravity_recipient(&self, update: &Value) -> Option<String> {
-        if update.get("name").and_then(Value::as_str) != Some(SEND_MESSAGE) {
+    pub(super) fn send_recipient(&self, update: &Value) -> Option<String> {
+        if !matches!(
+            update.get("sessionUpdate").and_then(Value::as_str),
+            Some("tool_call" | "tool_call_update")
+        ) {
             return None;
         }
-        let input = tool_input(update);
-        let recipient = text(input, "Recipient").or_else(|| text(input, "recipient"))?;
-        self.recipient(recipient)
+        if update.pointer("/_meta/claude/tool").and_then(Value::as_str) == Some("SendMessage") {
+            return self.recipient(update.pointer("/rawInput/to").and_then(Value::as_str)?);
+        }
+        if update.get("name").and_then(Value::as_str) == Some(SEND_MESSAGE) {
+            let input = tool_input(update);
+            let recipient = text(input, "Recipient").or_else(|| text(input, "recipient"))?;
+            return self.recipient(recipient);
+        }
+        None
     }
 
     fn antigravity_invoke(&mut self, update: &Value, owner: Option<&str>) -> Option<Vec<Value>> {
         let call = update.get("toolCallId").and_then(Value::as_str)?;
         let input = tool_input(update);
         let mut event = self.spawn(call, owner)?;
-        self.antigravity_agents.insert(call.to_owned());
+        self.antigravity.agents.insert(call.to_owned());
         let failed = update.get("status").and_then(Value::as_str) == Some("failed");
         if !failed {
             self.note_spawned(call);
@@ -175,25 +200,25 @@ impl SubagentTree {
         let input = tool_input(update);
         if matches!(status, Some("in_progress" | "pending")) {
             if let (Some(call), Some(input)) = (call, input) {
-                if self.antigravity_pending_manage.len() >= MAX_PENDING_MANAGE
-                    && !self.antigravity_pending_manage.contains_key(call)
+                if self.antigravity.pending_manage.len() >= MAX_PENDING_MANAGE
+                    && !self.antigravity.pending_manage.contains_key(call)
                 {
-                    self.antigravity_pending_manage.clear();
+                    self.antigravity.pending_manage.clear();
                 }
-                self.antigravity_pending_manage.insert(call.to_owned(), input.clone());
+                self.antigravity.pending_manage.insert(call.to_owned(), input.clone());
             }
             return None;
         }
         if status == Some("failed") {
             if let Some(call) = call {
-                self.antigravity_pending_manage.remove(call);
+                self.antigravity.pending_manage.remove(call);
             }
             return None;
         }
         if status != Some("completed") {
             return None;
         }
-        let saved = call.and_then(|c| self.antigravity_pending_manage.remove(c));
+        let saved = call.and_then(|c| self.antigravity.pending_manage.remove(c));
         let input = input.or(saved.as_ref());
         let action = text(input, "Action").or_else(|| text(input, "action"))?;
         let targets: Vec<String> = match action {
@@ -215,7 +240,7 @@ impl SubagentTree {
             "kill_all" => self
                 .running
                 .iter()
-                .filter(|(id, _)| self.antigravity_agents.contains(id))
+                .filter(|(id, _)| self.antigravity.agents.contains(id))
                 .map(|(id, _)| id.clone())
                 .collect(),
             _ => return None,
@@ -237,10 +262,11 @@ impl SubagentTree {
         if id.is_empty() {
             return None;
         }
-        if self.antigravity_agents.contains(id) {
+        if self.antigravity.agents.contains(id) {
             return Some(id.to_owned());
         }
-        self.antigravity_agents
+        self.antigravity
+            .agents
             .iter()
             .find(|call| {
                 self.previews.get(call.as_str()).and_then(|p| p.agent_id.as_deref()) == Some(id)

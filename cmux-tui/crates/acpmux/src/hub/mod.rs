@@ -448,7 +448,6 @@ pub(crate) mod settled_view;
 mod shared;
 mod turns_file;
 pub use shared::Shared;
-mod antigravity_subagents;
 mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
@@ -1139,8 +1138,6 @@ pub struct Hub {
     pub(super) message_projection_failures: StdMutex<std::collections::HashSet<String>>,
     /// Where adopt looks for harness sessions.
     pub(super) harness_homes: StdMutex<crate::adopt::HarnessHomes>,
-    /// Sessions currently running an Antigravity child-transcript tailer (`antigravity_subagents.rs`).
-    pub(super) agy_subagent_tailers: StdMutex<HashSet<String>>,
     /// Inline `/btw` side sessions being created, by their request-unique name: the family and
     /// parent env their transcript cleanup reads (`btw.rs` `InlineOwned`). A creation that fails
     /// and is discarded inside `new_session` or `fork` removes that harness transcript too.

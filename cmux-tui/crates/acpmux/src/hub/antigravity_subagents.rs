@@ -7,14 +7,21 @@
 //! `subagent_progress` and `subagent_state_update` records into the chat's log. The task exits as
 //! soon as no Antigravity subagents remain running or the chat is purged.
 
-use super::*;
+use super::super::*;
 use crate::antigravity_transcript::{ChildState, Snapshot, TranscriptTail};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// How often an active Antigravity chat checks its running subagents' `transcript.jsonl` files.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Active per-(Hub, session) tailer keys so at most one tailer runs per session.
+fn active_tailers() -> &'static StdMutex<HashSet<(usize, String)>> {
+    static ACTIVE: OnceLock<StdMutex<HashSet<(usize, String)>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| StdMutex::new(HashSet::new()))
+}
 
 /// Per-subagent incremental tail state held only while the tailer task runs.
 #[derive(Default)]
@@ -34,7 +41,10 @@ struct Delta {
 impl Hub {
     /// Starts the per-session live transcript tailer if `session` has running Antigravity
     /// subagents with known `conversationId`s and no tailer is already active for it.
-    pub(super) fn ensure_antigravity_subagent_tailer(self: &Arc<Self>, session: &Arc<Session>) {
+    pub(in crate::hub) fn ensure_antigravity_subagent_tailer(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) {
         if session.purged.load(Ordering::SeqCst) {
             return;
         }
@@ -47,26 +57,26 @@ impl Hub {
         if !has_running {
             return;
         }
+        let key = (Arc::as_ptr(self) as usize, session.id.clone());
         {
-            let mut active = self.agy_subagent_tailers.lock().unwrap_or_else(|e| e.into_inner());
-            if !active.insert(session.id.clone()) {
+            let mut active = active_tailers().lock().unwrap_or_else(|e| e.into_inner());
+            if !active.insert(key.clone()) {
                 return;
             }
         }
         let hub_weak = Arc::downgrade(self);
         let session_weak = Arc::downgrade(session);
-        let session_id = session.id.clone();
         tokio::spawn(async move {
             let mut tails: HashMap<String, TailEntry> = HashMap::new();
             loop {
                 let (Some(hub), Some(session)) = (hub_weak.upgrade(), session_weak.upgrade())
                 else {
+                    active_tailers().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
                     break;
                 };
                 let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
                 if !keep {
-                    let mut active =
-                        hub.agy_subagent_tailers.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut active = active_tailers().lock().unwrap_or_else(|e| e.into_inner());
                     let restarted = !session.purged.load(Ordering::SeqCst)
                         && !session
                             .subagents
@@ -75,17 +85,14 @@ impl Hub {
                             .antigravity_running()
                             .is_empty();
                     if !restarted {
-                        active.remove(&session_id);
+                        active.remove(&key);
                         break;
                     }
                 }
                 tokio::select! {
                     _ = tokio::time::sleep(POLL_INTERVAL) => {}
                     _ = hub.shutdown.notified() => {
-                        hub.agy_subagent_tailers
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .remove(&session_id);
+                        active_tailers().lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
                         break;
                     }
                 }
@@ -117,7 +124,7 @@ impl Hub {
         let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
             let mut deltas = Vec::new();
             for (subagent_id, conv_id) in running {
-                if !super::subagent_transcript::plain_id(&conv_id) {
+                if !super::super::subagent_transcript::plain_id(&conv_id) {
                     continue;
                 }
                 let entry = work.entry(subagent_id.clone()).or_default();
@@ -166,14 +173,19 @@ impl Hub {
 
     /// Candidate Antigravity stores for `session`: an isolated `HOME` in the chat's spawn profile
     /// env (when configured), followed by `hub.harness_homes().antigravity`.
-    pub(super) async fn antigravity_homes_for(&self, session: &Session) -> Vec<PathBuf> {
+    pub(in crate::hub) async fn antigravity_homes_for(&self, session: &Session) -> Vec<PathBuf> {
         let mut homes = Vec::with_capacity(2);
         let meta = session.meta();
         let resolved = {
             let cfg = self.config.read().await;
-            super::resolve::session_profile(&cfg, &meta.harness, &meta.cwd, meta.remote_origin)
-                .ok()
-                .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
+            super::super::resolve::session_profile(
+                &cfg,
+                &meta.harness,
+                &meta.cwd,
+                meta.remote_origin,
+            )
+            .ok()
+            .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
         };
         if let Some((profile, defaults)) = resolved
             && let Ok(spawned) = self.spawn_profile_for(&meta, &profile, &defaults.env).await
@@ -229,7 +241,7 @@ fn open_child_transcript(homes: &[PathBuf], conv_id: &str) -> Option<std::fs::Fi
         "transcript.jsonl".into(),
     ];
     for home in homes {
-        if let Ok(file) = super::media_read::open_regular_below(home, &parts) {
+        if let Ok(file) = super::super::media_read::open_regular_below(home, &parts) {
             return Some(file);
         }
     }
