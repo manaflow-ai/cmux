@@ -42,13 +42,46 @@ class ChiefInfoTest {
         assertEquals("default", options.modelSelection())
     }
 
-    @Test fun modelAndEffortSelectionsUseDefaultWhenChoiceIsAbsent() {
+    @Test fun modelAndEffortSelectionsUseOfferedRunningValuesWhenChoiceIsAbsent() {
         val report = JSONObject("""
           {"engine":{"harness":"claude","model":"resolved","model_is_default":true,"effort":"balanced"},
            "offered":{"models":[{"id":"resolved","name":"Resolved"}],"efforts":["balanced"]}}
         """)
         val options = ChiefInfoOptions.read(report)
-        assertEquals("default", options.modelSelection())
-        assertEquals("default", options.effortSelection())
+        assertEquals("resolved", options.modelSelection())
+        assertEquals("balanced", options.effortSelection())
+        assertNull(options.currentModel)
+        assertNull(options.currentEffort)
+    }
+
+    @Test fun unresolvedOrUnofferedRunningValuesKeepDefaultRows() {
+        for (flag in listOf(true, false)) {
+            val report = JSONObject("""
+              {"engine":{"harness":"claude","model":"other","model_is_default":$flag,"effort":"minimal"},
+               "offered":{"models":[{"id":"resolved","name":"Resolved"}],"efforts":["low","high"]}}
+            """)
+            val options = ChiefInfoOptions.read(report)
+            assertEquals("default", options.modelSelection())
+            assertEquals("default", options.effortSelection())
+            assertEquals(listOf("resolved"), options.models.map { it.id })
+            assertEquals(if (flag) "other" else null, options.defaultModel?.id)
+        }
+    }
+
+    @Test fun defaultAliasAndExplicitChoiceFollowMacPrecedence() {
+        val report = JSONObject("""
+          {"engine":{"model":"engine","model_is_default":true,"effort":"low"},
+           "offered":{"models":[{"id":"default","resolves_to":"alias"},{"id":"alias"},{"id":"offered"}],
+                      "efforts":["low","high"]}}
+        """)
+        assertEquals("alias", ChiefInfoOptions.read(report).modelSelection())
+        report.getJSONObject("offered").put("default_model", JSONObject().put("id", "offered"))
+        report.put("choice", JSONObject().put("model", "default"))
+        assertEquals("offered", ChiefInfoOptions.read(report).modelSelection())
+        report.put("choice", JSONObject().put("model", "older").put("effort", "legacy"))
+        val chosen = ChiefInfoOptions.read(report)
+        assertEquals("older", chosen.modelSelection())
+        assertEquals("legacy", chosen.effortSelection())
+        assertEquals("older", chosen.models.last().id)
     }
 }

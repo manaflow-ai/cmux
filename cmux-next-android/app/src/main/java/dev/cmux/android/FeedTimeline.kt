@@ -136,23 +136,20 @@ internal object FeedSamples {
             kind: AgentRowKind = AgentRowKind.RESPONSE, detail: String = "",
         ): FeedPost {
             val web = space == "cmux.com"
-            val terminal = space == "ghostty"
             return FeedPost(
                 id, "MacBook Pro", space, when {
-                    terminal -> "t-shell"
                     web -> "t-codex"
                     space == "cmux-next-ios" -> "t-ios-claude"
                     else -> "t-claude"
                 },
-                if (web) "Codex" else if (terminal) "Terminal" else "Claude",
+                if (web) "Codex" else "Claude",
                 AgentRow(id, kind, text, detail, if (kind == AgentRowKind.QUESTION) questions else emptyList()),
-                now - ago * 1000L, prompt, terminal,
-                needsInput = terminal && kind == AgentRowKind.NOTICE,
+                now - ago * 1000L, prompt,
             )
         }
         return listOf(
             response("f-question", 50,
-                "The release branch is green. **412 tests pass** and the dogfood build is signed. Before I tag it I need three decisions.",
+                "The release branch is green: **412 tests pass** and the dogfood build is signed. Before I tag it I need three decisions.",
                 "Cut a release once CI is green on feat-cmux-next-ios", kind = AgentRowKind.QUESTION),
             response("f-pricing", 240, """
                 Fixed the pricing table overflow on small screens. The grid now wraps on narrow displays.
@@ -174,7 +171,6 @@ internal object FeedSamples {
                 "I'm ready to deploy the pricing fix to **staging**. This publishes the Worker and purges the cache for `/pricing`.",
                 "ship it to staging when the tests pass", "cmux.com", AgentRowKind.PERMISSION,
                 "bunx wrangler deploy --env staging"),
-            response("f-terminal", 720, "The terminal agent is waiting for your input.", space = "ghostty", kind = AgentRowKind.NOTICE),
             response("f-math", 900, "Reconnect now uses exponential backoff with jitter, capped at 8 seconds. I added `BackoffTests` for the cap and jitter bounds.",
                 "why does reconnect hammer the relay after sleep?"),
             response("f-run-4", 960, "**Finished** redesigning the workspaces list. Rows show the agent’s status and branch.",

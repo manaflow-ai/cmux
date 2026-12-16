@@ -302,9 +302,51 @@ class OfflineReviewTests(unittest.TestCase):
             "--android", str(self.roots["android"]), "--ios", str(self.roots["ios"]),
             "--apk", str(apk), "--output", str(output),
         ], check=True, capture_output=True)
-        hashes = json.loads(re.search(r'id="manifest">(.*?)</script>', output.read_text()).group(1))["hashes"]
+        manifest = json.loads(re.search(r'id="manifest">(.*?)</script>', output.read_text()).group(1))
+        hashes = manifest["hashes"]
+        self.assertEqual(manifest["verification"], [])
+        self.assertNotIn("Verification", hashes)
         self.assertEqual(hashes["APK"], hashlib.sha256(apk.read_bytes()).hexdigest())
         self.assertEqual(hashes["Matrix"], hashlib.sha256((DOCS / "ios-parity-matrix.md").read_bytes()).hexdigest())
+
+    def test_verification_summary_round_trips_as_text_without_affecting_coverage(self):
+        path = self.root / "verification.json"
+        output = self.root / "review.html"
+        entries = [
+            {"title": "Build </script><script>problem()</script>", "status": "pass", "detail": "A & B"},
+            {"title": "Checks", "status": "fail", "detail": '<img src="https://example.invalid/x">'},
+            {"title": "Evidence", "status": "pending", "detail": "First line\nSecond line · 画面"},
+        ]
+        path.write_text(json.dumps(entries, ensure_ascii=False))
+        subprocess.run([
+            sys.executable, "-IB", str(ROOT / "scripts/android-parity-report.py"),
+            "--android", str(self.roots["android"]), "--ios", str(self.roots["ios"]),
+            "--verification", str(path), "--output", str(output),
+        ], check=True, capture_output=True)
+        html = output.read_text()
+        manifest = json.loads(re.search(r'id="manifest">(.*?)</script>', html).group(1))
+        self.assertEqual(manifest["verification"], entries)
+        self.assertEqual(manifest["hashes"]["Verification"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertNotIn(entries[0]["title"], html)
+        self.assertNotIn("<img src=", html)
+        self.assertNotIn("innerHTML", html)
+        self.assertNotIn(str(self.root), html)
+        for page in re.findall(r'id="rows-\d+">(.*?)</script>', html):
+            self.assertEqual({entry["status"] for entry in json.loads(page)}, {"missing"})
+
+    def test_verification_summary_rejects_malformed_input(self):
+        path = self.root / "verification.json"
+        read = REPORT["read_verification"]
+        with self.assertRaisesRegex(ValueError, "local JSON file"):
+            read(path)
+        path.write_text("[]")
+        self.assertEqual(read(path)[0], [])
+        valid = dict(title="Check", detail="Observation", status="pending")
+        for bad in [valid, None, [None], [{}], [dict(valid, title=" ")], [dict(valid, detail=1)],
+                    [dict(valid, status=["pass"])], [dict(valid, status="verified")], [dict(valid, html="<p>")]]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                path.write_text(json.dumps(bad))
+                read(path)
 
     def test_embedding_preserves_bytes_and_escapes_script_content(self):
         (self.roots["ios"] / "screens/agent-dark.png").write_bytes(png(10))

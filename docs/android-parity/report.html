@@ -55,6 +55,12 @@ summary{cursor:pointer}
 .flagged,.partial{color:var(--warn)}
 .failed{color:var(--fail)}
 .verified{color:var(--pass)}
+#verification{margin:12px 0;padding:9px 12px;background:var(--panel);border:1px solid var(--rule);border-radius:9px;font-size:13px}
+#verification summary{font-weight:620}
+#verification summary small{margin-left:10px;font-weight:480}
+#verification ul{margin:6px 0 0;padding:0}
+#verification li{display:grid;grid-template-columns:60px minmax(110px,20%) minmax(0,1fr);gap:2px 10px;padding:4px 0;border-top:1px solid var(--rule)}
+#verification p{white-space:pre-line}
 #stage{min-width:0}
 #compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
 figure{min-width:0}
@@ -82,6 +88,8 @@ dialog .row{padding:10px;justify-content:space-between}
 footer{border-top:1px solid var(--rule);padding-top:13px;margin-top:19px}
 [hidden]{display:none!important}
 @media(max-width:820px){
+#verification li{grid-template-columns:60px minmax(0,1fr)}
+#verification p{grid-column:2}
 #review{grid-template-columns:1fr;gap:14px}
 aside{padding:0;border:0}
 #list{display:flex;overflow-x:auto;overscroll-behavior:auto;max-height:none;min-height:0;gap:4px}
@@ -104,6 +112,10 @@ nav{margin:10px 0;gap:16px}
 </header>
 <div class="metadata" id="meta"></div>
 <details id="hashes" class="file" hidden><summary>Source files and SHA-256</summary></details>
+<details id="verification" hidden open>
+  <summary>Verification and limitations<small id="verificationCounts"></small></summary>
+  <ul id="verificationList"></ul>
+</details>
 <noscript>This offline viewer requires JavaScript.</noscript>
 <p id="empty" hidden>Generate the report with scripts/android-parity-report.py to include the matrix and captures.</p>
 <nav aria-label="Review sections">
@@ -525,6 +537,20 @@ $('variants').textContent = variants;
 $('empty').hidden = Boolean(pages.matrix);
 $('hashes').hidden = !Object.keys(hashes).length;
 for (const [label,digest] of Object.entries(hashes)) $('hashes').append(el('p',label + ' · ' + digest));
+if (report.verification?.length) {
+  const states = {pass:['Pass','verified'], fail:['Fail','failed'], pending:['Pending','flagged']};
+  const counts = {pass:0, fail:0, pending:0};
+  for (const entry of report.verification) {
+    const [label, color] = states[entry.status];
+    const line = el('li');
+    line.append(el('span',label,'status ' + color),el('strong',entry.title),el('p',entry.detail));
+    $('verificationList').append(line);
+    counts[entry.status]++;
+  }
+  $('verificationCounts').textContent = Object.entries(counts)
+    .filter(([,count]) => count).map(([status,count]) => count + ' ' + status).join(' · ');
+  $('verification').hidden = false;
+}
 for (const [label, value] of [['iOS',meta.ios],['Android',meta.android],['Branch',meta.branch],
   ['Build',meta.build],['Captured',meta.captured],['Generated',meta.generated],['Media',report.encoding]]) {
   if (value) $('meta').append(el('span',label + ' · ' + value));

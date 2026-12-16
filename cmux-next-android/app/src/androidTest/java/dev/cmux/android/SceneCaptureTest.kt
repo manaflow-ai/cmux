@@ -149,7 +149,7 @@ class SceneCaptureTest {
     ): Bitmap {
         val automation = runner.uiAutomation
         val wantsIme = scene.startsWith("email") || scene.startsWith("search") ||
-            scene in setOf("chief-keyboard", "chief-typing", "feed-reply", "agent-find",
+            scene in setOf("chief-keyboard", "chief-typing", "chief-turn-failed", "feed-reply", "agent-find",
                 "browser-address", "browser-find", "terminal-find")
         // Wait through the real welcome animation, sheet transitions and keyboard insets.
         val animationMs = when {

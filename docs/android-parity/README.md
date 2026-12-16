@@ -42,6 +42,20 @@ python3 -IB scripts/android-parity-report.py --compact \
 
 The viewer groups scene names into pages of 48, decodes only the selected pair, and releases its media on navigation. All capture bytes stay embedded in the file in bounded chunks. A large file still requires disk space and memory for its encoded contents. The template and cache are unnecessary when viewing the finished file.
 
+## Disclose build results and limitations
+
+Use `--verification artifacts/android-parity/verification.json` to show an expandable summary above the gallery. Supply a local JSON array in the desired display order. Each entry requires a nonempty `title`, a nonempty `detail` and a `status` of `pass`, `fail` or `pending`.
+
+```json
+[
+  {"title": "iOS fleet build", "detail": "Replace with the tested source revision and build result.", "status": "pending"},
+  {"title": "Android emulator", "detail": "Replace with the APK revision, device and checks run.", "status": "pending"},
+  {"title": "Coverage gaps", "detail": "List missing comparisons and any limits on the evidence.", "status": "pending"}
+]
+```
+
+Replace the template entries with observed results before generating a report. Distinguish captures from earlier builds, demo data and live sessions. Record failed checks and untested states explicitly. All text stays offline and appears as plain text. The report includes the JSON file’s SHA-256. These entries leave scene verification and matrix status unchanged. Omit the flag or use an empty array to hide the summary.
+
 ## Record an assessment
 
 The generator reads an optional `review.json` from the Android capture root, or the file given by `--input PATH`. Use `--branch NAME` and `--build LABEL` to override those metadata fields. Record additional expected variants in the JSON before capturing so omitted passes stay visible. The `*` value applies a variant to every scene. Use `expected` for individual filenames without extensions.

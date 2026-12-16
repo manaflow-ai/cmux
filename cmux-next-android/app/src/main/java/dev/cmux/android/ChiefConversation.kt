@@ -15,6 +15,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.flow.collectLatest
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -221,7 +223,13 @@ internal fun ChiefThread(
     LaunchedEffect(draft.text.isNotBlank(), session.canSend) {
         if (session.canSend) session.signalTyping(draft.text.isNotBlank())
     }
-    LaunchedEffect(Unit) { if (initialDraft.isNotEmpty() || scene == "chief-keyboard") focus.requestFocus() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (initialDraft.isNotEmpty() || demo && scene in setOf("chief-keyboard", "chief-turn-failed")) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
     if (demo && scene == "chief-media") ChiefDraftMediaDemo { file = it }
     ChiefFilePicker(pickingFile) { uri -> pickingFile = false; if (uri != null) file = uri }
     ChiefMediaPicker(picking) { uri -> picking = false; if (uri != null) file = uri }
@@ -356,17 +364,59 @@ internal fun ChiefThread(
                         color = colors.onSurfaceVariant, fontSize = 12.sp)
                 }
             }
-        }
-
-        if (!embedded && session.canSend && retryTurn != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(newest?.failedTurn.orEmpty(), fontWeight = FontWeight.SemiBold)
-                    Text(stringResource(R.string.ios_chief_mobile_chief_failure_detail), color = colors.onSurfaceVariant, fontSize = 13.sp)
+            val failureId = newest?.id?.takeIf { !embedded && session.canSend && retryTurn != null }
+            var dismissed by remember(failureId) { mutableStateOf(false) }
+            LaunchedEffect(failureId) {
+                if (failureId != null) {
+                    // Same lifetime as CmuxMobileToast with an action.
+                    kotlinx.coroutines.delay(8_000)
+                    dismissed = true
                 }
-                TextButton(onClick = {
-                    if (session.agreed) session.send(retryTurn) else retryConfirm = true
-                }) { Text("Try Again") }
+            }
+            if (failureId != null && retryTurn != null && !dismissed) {
+                // Float the failure over history. Inserting a row above the
+                // composer would move the latest reply when the failure clears.
+                val shape = RoundedCornerShape(21.dp)
+                val ink = if (darkMode) Color.White else Color.Black
+                val glass = if (darkMode) Color(0xff343438) else Color(0xfff9f9fa)
+                Row(Modifier.align(Alignment.TopCenter).padding(start = 16.dp, end = 16.dp, top = 106.dp)
+                    .fillMaxWidth().testTag("chief.failure").clip(shape)
+                    .background(glass.copy(alpha = .92f))
+                    .border(.75.dp, ink.copy(alpha = .13f), shape)
+                    .pointerInput(failureId) {
+                        var dx = 0f
+                        var dy = 0f
+                        detectDragGestures(
+                            onDragStart = { dx = 0f; dy = 0f },
+                            onDragEnd = { if (dy <= -40.dp.toPx() || kotlin.math.abs(dx) >= 60.dp.toPx()) dismissed = true },
+                        ) { _, delta -> dx += delta.x; dy += delta.y }
+                    }
+                    .clickable(onClickLabel = "Dismiss") { dismissed = true }
+                    .padding(start = 15.dp, end = 5.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Outlined.WarningAmber, null, Modifier.padding(top = 8.dp).size(16.dp), tint = ink)
+                    Column(Modifier.weight(1f).padding(start = 8.dp, top = 7.dp, bottom = 7.dp)) {
+                        val titleId = when (newest?.failedTurn) {
+                            "Chief’s model is busy." -> R.string.ios_chief_mobile_chief_failure_busytitle
+                            "Chief couldn’t reach its model." -> R.string.ios_chief_mobile_chief_failure_unreachabletitle
+                            "Sign in to Chief’s model on your Mac." -> R.string.ios_chief_mobile_chief_failure_signintitle
+                            else -> R.string.ios_chief_mobile_chief_failure_othertitle
+                        }
+                        Text(stringResource(titleId), color = ink, fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp, lineHeight = 17.sp)
+                        Text(stringResource(R.string.ios_chief_mobile_chief_failure_detail),
+                            color = if (darkMode) Color(0xffb1b1b8) else Color(0xff626268),
+                            fontSize = 13.sp, lineHeight = 17.sp)
+                    }
+                    Box(Modifier.clip(CircleShape).clickable {
+                        if (session.agreed) {
+                            session.send(retryTurn)
+                            jumpToEnd()
+                        } else retryConfirm = true
+                    }.heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 7.dp)) {
+                        Text("Try Again", color = ink, fontSize = 13.sp, lineHeight = 17.sp,
+                            fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
         session.notice?.let { notice ->

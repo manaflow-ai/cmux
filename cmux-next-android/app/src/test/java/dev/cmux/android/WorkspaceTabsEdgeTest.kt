@@ -11,7 +11,15 @@ class WorkspaceTabsEdgeTest {
     fun contentPagingOwnershipMatchesIosRegions() {
         assertTrue(WorkspaceContentPaging.allows("agent", false, false))
         assertTrue(WorkspaceContentPaging.allows("terminal", false, false))
-        assertFalse(WorkspaceContentPaging.allows("screen-sharing", false, false))
+        // The iOS Screen Sharing picker is a local tab with no Mac tab kind.
+        // Page over the picker, but leave the viewer's own gestures alone.
+        assertTrue(WorkspaceContentPaging.allows("screen-sharing", false, false))
+        assertTrue(WorkspaceContentPaging.allows(null, false, false))
+        assertFalse(WorkspaceSwipe.keepsDrag("screen-sharing", 200f, desktopPickerVisible = true))
+        assertTrue(WorkspaceSwipe.keepsDrag("screen-sharing", 200f, desktopPickerVisible = false))
+        assertFalse(WorkspaceContentPaging.allows("screen-sharing", false, true))
+        assertFalse(WorkspaceContentPaging.allows("stream-browser", false, false))
+        assertTrue(WorkspaceContentPaging.allows("stream-browser", true, false))
         assertTrue(WorkspaceContentPaging.allows("browser", true, false))
         assertFalse(WorkspaceContentPaging.allows("browser", false, false))
         assertFalse(WorkspaceContentPaging.allows("simulator", true, true))

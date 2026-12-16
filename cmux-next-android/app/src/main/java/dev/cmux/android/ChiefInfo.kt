@@ -77,6 +77,7 @@ internal data class ChiefInfoOptions(
     val currentEffort: String? = null,
     val recent: List<ChiefRecentTurn> = emptyList(),
     val avatarSupported: Boolean = false,
+    val engineEffort: String? = null,
 ) {
     companion object {
         fun read(report: JSONObject): ChiefInfoOptions {
@@ -87,17 +88,20 @@ internal data class ChiefInfoOptions(
                 val id = model.text("id") ?: return@mapNotNull null
                 ChiefInfoModel(id, model.text("name") ?: id, model.text("resolves_to"))
             }
-            val explicitDefault = offered?.optJSONObject("default_model")?.let { model ->
-                model.text("id")?.let { id -> ChiefInfoModel(id, model.text("name") ?: id, model.text("resolves_to")) }
+            // Match ChiefEngineReport.standingModelID: newer Macs resolve
+            // the running default through one of three report formats.
+            val explicitDefault = offered?.optJSONObject("default_model")
+            val resolvedId = explicitDefault?.text("id")
+                ?: models.firstOrNull { it.id == "default" }?.resolvesTo?.takeIf { it.isNotBlank() }
+                ?: engine?.text("model")?.takeIf { engine.optBoolean("model_is_default") }
+            val resolvedDefault = resolvedId?.takeUnless { it == "default" }?.let { id ->
+                val name = explicitDefault?.text("name")?.takeIf { it.isNotBlank() }
+                    ?: models.firstOrNull { it.id == id }?.name ?: id
+                ChiefInfoModel(id, name)
             }
-            val resolvedDefault = explicitDefault ?: if (engine?.optBoolean("model_is_default") == true) {
-                engine.text("model")?.let { id -> models.firstOrNull { it.id == id } ?: ChiefInfoModel(id, id) }
-            } else null
-            val currentHarness = choice?.text("harness") ?: engine?.text("harness")
-            val currentModel = choice?.text("model")
-                ?: engine?.text("model")?.takeUnless { engine.optBoolean("model_is_default") }
+            val currentHarness = engine?.text("harness") ?: choice?.text("harness")
+            val currentModel = choice?.text("model")?.takeUnless { it == "default" }
             val currentEffort = choice?.text("effort")
-                ?: engine?.text("effort")?.takeUnless { engine.optBoolean("effort_is_default") }
             // Keep a selected value even when an older/newer Mac no longer offers it.
             val completeModels = models.toMutableList()
             if (!currentModel.isNullOrBlank() && currentModel != "default" && completeModels.none { it.id == currentModel }) {
@@ -119,12 +123,17 @@ internal data class ChiefInfoOptions(
             val avatarSupported = report.has("avatar")
             return ChiefInfoOptions(completeModels, offered?.optJSONArray("efforts")?.let { array ->
                 (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
-            } ?: emptyList(), resolvedDefault, harnesses, currentHarness, currentModel, currentEffort, recent, avatarSupported)
+            } ?: emptyList(), resolvedDefault, harnesses, currentHarness, currentModel, currentEffort, recent,
+                avatarSupported, engine?.text("effort"))
         }
     }
 
-    fun modelSelection(): String = currentModel ?: defaultModel?.id ?: "default"
-    fun effortSelection(): String = currentEffort ?: "default"
+    // A choice remains selectable after a Mac upgrade. An implicit value
+    // selects a row only when this Mac actually offers it.
+    fun modelSelection(): String = currentModel ?: defaultModel?.id?.takeIf { id ->
+        models.any { it.id == id }
+    } ?: "default"
+    fun effortSelection(): String = currentEffort ?: engineEffort?.takeIf { it in efforts } ?: "default"
 }
 
 private fun chiefHarnessName(id: String): String = when (id) {
@@ -160,6 +169,7 @@ internal fun ChiefInfo(session: ChiefSession, title: String, open: (String) -> U
 
     fun setEngine(field: String, value: String) {
         if (session.demo || saving) return
+        if (field == "model" && value == modelSelection || field == "effort" && value == effortSelection) return
         saving = true
         scope.launch {
             try {
@@ -217,21 +227,26 @@ internal fun ChiefInfo(session: ChiefSession, title: String, open: (String) -> U
                     DropdownMenuItem(text = { Text(chiefHarnessName(value)) }, onClick = { harnessMenu = false; setEngine("harness", value) })
                 }
             }
-            if (options.models.isNotEmpty() || options.defaultModel != null) {
-                ChiefSettingMenu("Model", options.models.firstOrNull { it.id == modelSelection }?.let(::chiefModelName)
-                    ?: options.defaultModel?.let(::chiefModelName) ?: "Default", modelMenu, { modelMenu = it }) {
-                    if (modelSelection == "default" || options.defaultModel != null) {
-                        DropdownMenuItem(text = { Text(options.defaultModel?.let(::chiefModelName) ?: "Default") }, onClick = { modelMenu = false; setEngine("model", "default") })
-                    }
-                    options.models.filter { it.id != "default" }.forEach { model ->
-                        DropdownMenuItem(text = { Text(chiefModelName(model)) }, onClick = { modelMenu = false; setEngine("model", model.id) })
-                    }
+            val defaultLabel = options.defaultModel?.let { "Default (" + chiefModelName(it) + ")" } ?: "Default"
+            val modelLabel = if (modelSelection == "default") defaultLabel else
+                options.models.firstOrNull { it.id == modelSelection }?.let(::chiefModelName) ?: modelSelection
+            ChiefSettingMenu("Model", modelLabel, modelMenu, { modelMenu = it }) {
+                if (modelSelection == "default") {
+                    DropdownMenuItem(text = { Text(defaultLabel) }, onClick = { modelMenu = false })
+                }
+                options.models.filter { it.id != "default" }.forEach { model ->
+                    DropdownMenuItem(text = { Text(chiefModelName(model)) }, onClick = { modelMenu = false; setEngine("model", model.id) })
                 }
             }
             if (options.efforts.isNotEmpty() || options.currentEffort != null) {
-                ChiefSettingMenu("Effort", options.effortSelection().takeUnless { it == "default" } ?: "Default", effortMenu, { effortMenu = it }) {
-                    DropdownMenuItem(text = { Text("Default") }, onClick = { effortMenu = false; setEngine("effort", "default") })
-                    options.currentEffort?.takeIf { it !in options.efforts }?.let { effort ->
+                val effortLabel = if (effortSelection == "default") {
+                    options.engineEffort?.let { "Default (" + it.replaceFirstChar(Char::uppercase) + ")" } ?: "Default"
+                } else effortSelection.replaceFirstChar(Char::uppercase)
+                ChiefSettingMenu("Effort", effortLabel, effortMenu, { effortMenu = it }) {
+                    if (effortSelection == "default") {
+                        DropdownMenuItem(text = { Text(effortLabel) }, onClick = { effortMenu = false })
+                    }
+                    options.currentEffort?.takeIf { it != "default" && it !in options.efforts }?.let { effort ->
                         DropdownMenuItem(text = { Text(effort.replaceFirstChar(Char::uppercase)) }, onClick = { effortMenu = false; setEngine("effort", effort) })
                     }
                     options.efforts.forEach { effort ->

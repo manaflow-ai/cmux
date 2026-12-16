@@ -121,7 +121,13 @@ internal class FeedModel(
                 )) else it
             }
             "feed-stack" -> all.dropWhile { it.id != "f-run-4" }
-            "feed-terminal" -> all.dropWhile { it.id != "f-terminal" }
+            // The dedicated terminal scene adds an open request. FeedMockData.mockItems
+            // itself contains only the release question and the staging approval.
+            "feed-terminal" -> listOf(FeedPost(
+                "f-terminal", "MacBook Pro", "ghostty", "t-shell", "Terminal",
+                AgentRow("f-terminal", AgentRowKind.NOTICE, "The terminal agent is waiting for your input."),
+                now - 720_000L, terminal = true, needsInput = true,
+            )) + all.dropWhile { it.id != "f-math" }
             "feed-show-more" -> all.dropWhile { it.id != "f-long" }
             "feed-reply" -> all.drop(1)
             "feed-long" -> (0 until 40).flatMap { page ->

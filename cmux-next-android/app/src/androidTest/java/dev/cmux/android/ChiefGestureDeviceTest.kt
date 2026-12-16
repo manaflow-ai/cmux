@@ -131,10 +131,20 @@ class ChiefGestureDeviceTest {
             val prompt = "Failure toast check $mode"
             ui.onNodeWithText("Chief couldn't finish this reply.").assertIsDisplayed()
             ui.onNodeWithText("Chief didn't finish").assertIsDisplayed()
+            ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
+            val banner = ui.onNodeWithTag("chief.failure").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val header = ui.onNodeWithTag("chief.header").fetchSemanticsNode().boundsInRoot
+            val controls = ui.onNodeWithTag("chief.controls").fetchSemanticsNode().boundsInRoot
+            assertTrue(banner.top > header.bottom && banner.bottom < controls.top)
             ui.onNodeWithText("Send your last message again.").assertIsDisplayed()
             ui.onNodeWithText(prompt).assertIsDisplayed()
+            val composer = ui.onNodeWithTag("chief.composer", useUnmergedTree = true)
+            composer.performTextInput("Keep this unsent draft")
             ui.onNodeWithText("Try Again").performClick()
+            composer.assertTextContains("Keep this unsent draft")
             ui.onNodeWithText("Chief didn't finish").assertDoesNotExist()
+            ui.onNodeWithTag("chief.failure").assertDoesNotExist()
+            ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
             ui.onAllNodesWithText(prompt).assertCountEquals(2)
         }
     }

@@ -25,9 +25,12 @@ import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.math.roundToInt
 
+// The Mac picker participates in workspace paging. A remote desktop owns the same drag.
+internal val LocalDesktopPickerVisible = compositionLocalOf<MutableState<Boolean>?> { null }
+
 /** Touch ownership, page travel and release match CmuxTabsKit ContentPaging, in dp. */
 internal object WorkspaceSwipe {
-    fun keepsDrag(kind: String, fromBottom: Float): Boolean {
+    fun keepsDrag(kind: String, fromBottom: Float, desktopPickerVisible: Boolean = false): Boolean {
         val accessory = when (kind) {
             "terminal", "terminal-chat" -> fromBottom <= 104f
             "browser", "stream-browser" -> fromBottom <= 62f
@@ -35,7 +38,8 @@ internal object WorkspaceSwipe {
         }
         // Terminal keys and streamed simulator surfaces own their horizontal drags.
         if (kind == "terminal" || kind == "terminal-chat") return accessory
-        if (kind == "simulator" || kind == "screen-sharing") return true
+        if (kind == "simulator") return true
+        if (kind == "screen-sharing" && !desktopPickerVisible) return true
         return !WorkspaceContentPaging.allows(kind, accessory, inKeptRegion = false)
     }
 
@@ -94,7 +98,8 @@ internal fun WorkspaceSwipeArea(
     val shift by animateFloatAsState(
         travel, animationSpec = if (travel != 0f) snap() else spring(stiffness = 620f), label = "Tab swipe"
     )
-    val gesture = Modifier.pointerInput(index, tab.id, tabs.size, rtl, enabled, rail, quick, bottom, onNew != null) {
+    val picker = remember(tab.id) { mutableStateOf(false) }
+    val gesture = Modifier.pointerInput(index, tab.id, tabs.size, rtl, enabled, rail, quick, bottom, onNew != null, picker.value) {
         val count = tabs.size + if (onNew != null) 1 else 0
         val sign = if (rtl) -1f else 1f
         val width = if (rail) minOf(size.width.toFloat(), 145.dp.toPx()) else size.width.toFloat()
@@ -104,7 +109,7 @@ internal fun WorkspaceSwipeArea(
                 val fromBottom = (size.height - down.position.y) / density
                 val leading = if (rtl) size.width - down.position.x else down.position.x
                 val edge = !rail && leading <= 20.dp.toPx()
-                if ((!edge && !enabled) || (!edge && !rail && WorkspaceSwipe.keepsDrag(tab.kind, fromBottom))) {
+                if ((!edge && !enabled) || (!edge && !rail && WorkspaceSwipe.keepsDrag(tab.kind, fromBottom, picker.value))) {
                     return@awaitEachGesture
                 }
                 val velocity = VelocityTracker()
@@ -195,7 +200,9 @@ internal fun WorkspaceSwipeArea(
         }
     }
     Box(modifier.clipToBounds().then(gesture).then(accessible)) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = shift }) { body() }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationX = shift }) {
+            CompositionLocalProvider(LocalDesktopPickerVisible provides picker) { body() }
+        }
     }
 }
 

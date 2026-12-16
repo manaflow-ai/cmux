@@ -447,6 +447,22 @@ def inline_json(value: object) -> str:
     return json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
 
 
+def read_verification(path: Path) -> tuple[list[dict], str]:
+    """Keep author-supplied build and test results separate from coverage."""
+    if not path.is_file():
+        raise ValueError("--verification expects a local JSON file")
+    raw = path.read_bytes()
+    entries = json.loads(raw)
+    if not isinstance(entries, list):
+        raise ValueError("--verification expects an array of results")
+    for index, entry in enumerate(entries, 1):
+        if (not isinstance(entry, dict) or entry.keys() != {"title", "detail", "status"}
+                or not all(isinstance(value, str) and value.strip() for value in entry.values())
+                or entry["status"] not in {"pass", "fail", "pending"}):
+            raise ValueError(f"Verification result {index} needs a title, detail and status (pass, fail or pending)")
+    return entries, hashlib.sha256(raw).hexdigest()
+
+
 def materialize(
     template: Path, output: Path, report: dict, media: dict[str, Path], *, compact=False, cache=None
 ) -> None:
@@ -503,6 +519,8 @@ def main() -> None:
     parser.add_argument("--ios", type=Path, default=ROOT / "artifacts/ios-parity/evidence")
     parser.add_argument("--android", type=Path, default=ROOT / "artifacts/android-parity")
     parser.add_argument("--input", type=Path, help="Optional review JSON. Defaults to ANDROID/review.json")
+    parser.add_argument("--verification", type=Path, metavar="FILE",
+                        help="Local JSON array of build results, checks and limitations")
     parser.add_argument("--timeline", type=Path, action="extend", nargs="+", default=[],
                         help="One or more batch capture JSON files with intervals and SHA-256 digests")
     parser.add_argument("--matrix", type=Path, default=DOCS / "ios-parity-matrix.md")
@@ -527,6 +545,9 @@ def main() -> None:
     matrix, variants = contracts(args.matrix)
     hashes = {"Matrix": hashlib.sha256(args.matrix.read_bytes()).hexdigest(),
               "Routes": hashlib.sha256((ROOT / "cmux-next-android/parity/scenes.json").read_bytes()).hexdigest()}
+    verification = []
+    if args.verification:
+        verification, hashes["Verification"] = read_verification(args.verification)
     expected = {}
     for path in args.timeline:
         for item, digest in merge_timeline(path, annotations, hashes).items():
@@ -555,7 +576,7 @@ def main() -> None:
             for chunk in iter(lambda: apk.read(1024 * 1024), b""):
                 apk_hash.update(chunk)
         hashes["APK"] = apk_hash.hexdigest()
-    report = dict(meta=meta, matrix=matrix, variants=variants, rows=rows, hashes=hashes)
+    report = dict(meta=meta, matrix=matrix, variants=variants, rows=rows, hashes=hashes, verification=verification)
     materialize(args.template, args.output, report, media, compact=args.compact, cache=args.cache)
     print(f"{args.output} ({args.output.stat().st_size:,} bytes) · {len(matrix)} contracts")
     print(dict(collections.Counter(row["status"] for row in rows)))

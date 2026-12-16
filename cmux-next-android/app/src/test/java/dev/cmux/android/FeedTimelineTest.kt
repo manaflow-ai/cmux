@@ -11,6 +11,15 @@ class FeedTimelineTest {
         workspaceId = "workspace", sourceMac = "mac-a",
     )
 
+    @Test fun defaultFeedMatchesTheTwoPendingRequestsInIosMockItems() {
+        val posts = FeedSamples.posts(10_000_000L)
+        val waiting = posts.filter { FeedFilter.NEEDS_YOU.accepts(it) }
+        assertEquals(listOf("f-question", "f-permission"), waiting.map { it.id })
+        assertEquals(listOf(AgentRowKind.QUESTION, AgentRowKind.PERMISSION), waiting.map { it.row.kind })
+        assertTrue(posts.first().takesReply)
+        assertEquals(listOf(FeedAction.DECLINE, FeedAction.ANSWER), posts.first().swipeActions(false))
+    }
+
     @Test fun foldsOnlyAdjacentChatUpdatesFromTheSameMacAndWorkspace() {
         val posts = listOf(
             post("a"), post("b"), post("c").copy(sourceMac = "mac-b"),

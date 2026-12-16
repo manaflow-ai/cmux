@@ -99,6 +99,11 @@ internal fun DesktopDiscovery(
         }
     }
     val selected = host
+    val picker = LocalDesktopPickerVisible.current
+    DisposableEffect(picker, selected == null) {
+        picker?.value = selected == null
+        onDispose { picker?.value = false }
+    }
     if (selected != null && session == null) {
         DesktopViewer("screen-sharing", { stop() }, initialViewOnly = requestViewOnly)
         return

@@ -1,6 +1,7 @@
 package dev.cmux.android
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.border
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -186,25 +187,37 @@ internal fun FeedCard(
                     else -> Text(post.name.take(1), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (!read) Box(
-                    Modifier.align(Alignment.TopStart).size(9.dp).background(palette.primary, CircleShape)
+                    Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)
+                        .size(9.dp).background(palette.onBackground, CircleShape)
+                        .border(2.dp, palette.background, CircleShape)
                         .semantics { contentDescription = "Unread" },
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val age = DateUtils.getRelativeTimeSpanString(
-                        post.createdAt, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS,
-                        DateUtils.FORMAT_ABBREV_RELATIVE,
-                    ).toString()
-                    Text(
-                        post.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 100.dp),
-                    )
-                    Text(
-                        " · ${post.place} · ${post.mac}", color = muted, fontSize = 14.sp,
-                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(age, fontSize = 12.sp, color = muted, maxLines = 1)
+                    val seconds = (System.currentTimeMillis() - post.createdAt) / 1000
+                    val age = when {
+                        seconds < 45 -> "now"
+                        seconds < 3600 -> "${(seconds / 60).coerceAtLeast(1L)}m"
+                        seconds < 86400 -> "${seconds / 3600}h"
+                        else -> "${seconds / 86400}d"
+                    }
+                    val spokenDate = DateUtils.formatDateTime(androidx.compose.ui.platform.LocalContext.current,
+                        post.createdAt, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            post.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 100.dp),
+                        )
+                        Text(
+                            " · ${post.place}", color = muted, fontSize = 15.sp,
+                            modifier = Modifier.weight(1f, fill = false).semantics {
+                                contentDescription = "${post.place}, ${post.mac}"
+                            }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(" · $age", fontSize = 15.sp, color = muted, maxLines = 1,
+                            modifier = Modifier.clearAndSetSemantics { contentDescription = spokenDate })
+                    }
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
                             Icon(Icons.Outlined.MoreHoriz, "Event actions", tint = muted)
@@ -267,11 +280,7 @@ internal fun FeedCard(
                     post.needsInput -> Button(onClick = { action(FeedAction.OPEN) }) { Text("Open in Terminal") }
                     post.row.kind == AgentRowKind.QUESTION -> {
                         AgentQuestionCard(post.row, answer)
-                        if (post.acceptsDecision(FeedAction.DECLINE)) {
-                            TextButton(onClick = { action(FeedAction.DECLINE) }) {
-                                Text("Decline", color = palette.error)
-                            }
-                        }
+                        if (post.terminal) Button(onClick = { action(FeedAction.OPEN) }) { Text("Open in Terminal") }
                     }
                     post.row.kind == AgentRowKind.PERMISSION -> {
                         if (post.row.detail.isNotBlank()) {
@@ -316,7 +325,14 @@ internal fun FeedCard(
                         }
                     }
                 }
-                if (failure != null) Text(failure, color = palette.error, fontSize = 14.sp)
+                if (failure != null) {
+                    Text(failure, color = palette.error, fontSize = 14.sp)
+                    if (post.acceptsDecision(FeedAction.DECLINE)) {
+                        TextButton(onClick = { action(FeedAction.DECLINE) }) {
+                            Text("Decline", color = palette.error)
+                        }
+                    }
+                }
                 if (replies.isNotEmpty()) {
                     Text("You replied", color = muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.End))
                     for (message in replies) Text(message,
@@ -331,9 +347,15 @@ internal fun FeedCard(
                         FeedAction.SHARE to Icons.Outlined.Share,
                     )
                     for ((event, icon) in buttons) {
-                        IconButton(onClick = { action(event) }, enabled = !pending || event != FeedAction.REPLY,
-                            modifier = Modifier.testTag("feed.action.${post.id}.${event.name}")) {
-                            Icon(icon, event.title, Modifier.size(19.dp), tint = muted)
+                        Row(
+                            modifier = Modifier.testTag("feed.action.${post.id}.${event.name}")
+                                .heightIn(min = 44.dp).weight(1f, fill = false)
+                                .clickable(enabled = !pending || event != FeedAction.REPLY, role = Role.Button) { action(event) },
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, null, Modifier.size(16.dp), tint = muted)
+                            Text(event.title, fontSize = 13.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

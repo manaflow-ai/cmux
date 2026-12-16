@@ -29,7 +29,12 @@ class AgentElevationTest {
         assertFalse(ask.toString().contains("nonce"))
         assertNull(AgentElevation.from(card().put("decisionNonce", "")))
         assertNull(AgentElevation.from(card().put("personInstance", "")))
-        assertNull(AgentElevation.from(card().put("argv", JSONArray().put("test\\nother"))))
+        // argv is already decoded. A literal backslash is visible and quoted, a newline is not.
+        val literal = card().put("argv", JSONArray().put("tool").put("test\\nother"))
+        assertEquals("sudo tool 'test\\nother'", AgentElevation.from(literal)?.command)
+        for (arg in listOf("test\nother", "test\rother", "test\tother", "test\u202Eother")) {
+            assertNull(AgentElevation.from(card().put("argv", JSONArray().put("tool").put(arg))))
+        }
     }
 
     @Test fun onlyAMatchingDecisionDismissesTheCurrentCard() {
