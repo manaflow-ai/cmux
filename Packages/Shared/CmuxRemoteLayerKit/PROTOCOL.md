@@ -360,7 +360,12 @@ any of them add itself.
   (neither `CS_GET_TASK_ALLOW` nor `CS_DEBUGGED`). An added helper that is not sealed, such as one signed without the
   hardened runtime or with the entitlement that turns library validation off, is shown only on the person's word for
   that one start, whether cmux starts it or reaches it by its socket: the pane says so with "Show Once...", the card
-  asks, and the list is unchanged. The person's Add on the card counts for the start it was asked for.
+  asks when the person presses it, and the list is unchanged. The person's Add on the card counts for the start it
+  was asked for. A refused start asks nothing by itself (any program can restart a tab), and one answer covers one
+  card: a question for one start never shares a card, and one asker's question never joins another's. The running
+  process is sealed only when its signature asks for it too (the runtime flag, neither entitlement): a process can
+  set `CS_REQUIRE_LV` on itself after it has loaded other code. cmux starts a helper stopped, checks the code the
+  kernel loaded, and only then lets it run.
   `codesign --sign - --options runtime PATH` signs a helper built on this Mac as sealed (no entitlements: the SDK
   needs none), and `remoteLayer.helpers.check` reports `sealed`.
 - **Unsigned code and scripts are never shown.** A script's process is its interpreter, whose signature says nothing

@@ -37,14 +37,18 @@ package struct DisclaimedSpawn: Sendable, Equatable {
     package var descriptors: [Int32: Descriptor]
     /// The child leads a process group of its own, so a signal to this process's group never reaches it.
     package var ownProcessGroup: Bool
+    /// The child starts stopped, before any of its code runs (`POSIX_SPAWN_START_SUSPENDED`), so the caller can check
+    /// the code the kernel loaded before it runs; `SIGCONT` starts it, `SIGKILL` ends it unrun.
+    package var startSuspended: Bool
 
     package init(executable: String, arguments: [String], environment: [String: String], descriptors: [Int32: Descriptor],
-                 ownProcessGroup: Bool = false) {
+                 ownProcessGroup: Bool = false, startSuspended: Bool = false) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.descriptors = descriptors
         self.ownProcessGroup = ownProcessGroup
+        self.startSuspended = startSuspended
     }
 
     /// Starts the child; its pid. A blocking call (``blockingPosixSpawn(_:_:_:_:_:_:fileID:line:)``): spawn off the
@@ -75,13 +79,14 @@ package struct DisclaimedSpawn: Sendable, Equatable {
     }
 
     /// Runs `body` with the attributes ``spawn(fileID:line:)`` starts the child with: close-on-exec by default, the
-    /// process group, and the disclaim. Throws ``Failure/disclaimUnavailable`` when the disclaim cannot be set.
+    /// process group, stopped or not, and the disclaim. Throws ``Failure/disclaimUnavailable`` when the disclaim cannot be set.
     package func withAttributes<T>(_ body: (UnsafePointer<posix_spawnattr_t?>) throws -> T) throws -> T {
         guard let disclaim = Self.systemDisclaim else { throw Failure.disclaimUnavailable }
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | (ownProcessGroup ? POSIX_SPAWN_SETPGROUP : 0)))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | (ownProcessGroup ? POSIX_SPAWN_SETPGROUP : 0)
+                                                    | (startSuspended ? POSIX_SPAWN_START_SUSPENDED : 0)))
         if ownProcessGroup { posix_spawnattr_setpgroup(&attributes, 0) }
         guard disclaim(&attributes, true) == 0 else { throw Failure.disclaimUnavailable }
         return try body(&attributes)

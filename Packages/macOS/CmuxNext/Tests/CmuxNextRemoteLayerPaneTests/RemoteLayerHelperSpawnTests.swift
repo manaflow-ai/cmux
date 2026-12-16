@@ -1,6 +1,7 @@
 import CmuxNextCompat
 @testable import CmuxNextRemoteLayerPane
 import Darwin
+import Foundation
 import Testing
 
 /// What cmux asks `posix_spawn` for when it starts a helper (``RemoteLayerHelperLauncher/spawn(executable:arguments:socket:environment:)``),
@@ -28,6 +29,38 @@ nonisolated struct RemoteLayerHelperSpawnTests {
         #expect(disclaimed)
         #expect(flags & POSIX_SPAWN_CLOEXEC_DEFAULT != 0)
         #expect(flags & POSIX_SPAWN_SETPGROUP != 0)
+        // Stopped until its code is checked: started running, other code could pass its socket on and exec the added
+        // helper's in its place before the launcher read the process (review of #79207).
+        #expect(spawn.startSuspended)
+        #expect(flags & POSIX_SPAWN_START_SUSPENDED != 0)
+    }
+
+    /// A child started suspended runs none of its code until `SIGCONT`, and `SIGKILL` ends it unrun.
+    @Test func aSuspendedChildRunsNothingUntilItIsResumed() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-suspended-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func child(_ mark: String) throws -> pid_t {
+            try DisclaimedSpawn(executable: "/usr/bin/touch", arguments: [folder.appending(path: mark).path], environment: [:],
+                                descriptors: [0: .nullInput], startSuspended: true).spawn()
+        }
+        func reap(_ pid: pid_t) -> Int32 {
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+            return status
+        }
+        let resumed = try child("resumed")
+        usleep(300_000)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "resumed").path))
+        Darwin.kill(resumed, SIGCONT)
+        #expect(reap(resumed) == 0)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "resumed").path))
+
+        let killed = try child("killed")
+        usleep(300_000)
+        Darwin.kill(killed, SIGKILL)
+        _ = reap(killed)
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "killed").path))
     }
 
     @Test func aHelpersEnvironmentIsTheAllowlistAndItsSocket() {

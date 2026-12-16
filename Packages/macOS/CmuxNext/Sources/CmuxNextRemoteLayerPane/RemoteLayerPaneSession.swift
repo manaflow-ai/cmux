@@ -58,7 +58,9 @@ public final class RemoteLayerPaneSession {
     public var onTitle: ((String) -> Void)?
     /// A helper started or was reached, and its code is an app (``RemoteLayerHelperHandle/app``): its icon is the tab's.
     public var onApp: ((String) -> Void)?
-    /// A start was refused (``Phase/blocked``), or the person asked to add the helper it showed: the app asks them.
+    /// The person pressed Add or Show Once on the pane of a refused start (``Phase/blocked``): the app asks them on the
+    /// card. A refused start alone asks nothing: any program can restart a tab, and the card it raised said the person
+    /// asked, after each decline (review of #79207).
     public var onBlocked: ((RemoteLayerHelperBlock) -> Void)?
     /// The build shown in Preview: a new build of a helper built on this Mac that the person has not chosen to use.
     /// None of the person's input reaches it (``send(_:)``); an agent's does (``agentDriving``).
@@ -155,7 +157,6 @@ public final class RemoteLayerPaneSession {
             lastError = "\(error)"
             let block = RemoteLayerHelperBlock(error)
             set(block.map(Phase.blocked) ?? .ended(reason: "\(error)", crashed: true))
-            if let block { onBlocked?(block) }
             return
         }
         pid = handle.pid

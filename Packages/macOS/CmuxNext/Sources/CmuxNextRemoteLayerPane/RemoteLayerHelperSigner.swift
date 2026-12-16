@@ -66,9 +66,9 @@ nonisolated struct RemoteLayerCode {
     /// Only code its signer vouches for runs in it: macOS checks each library as it loads (library validation, with the
     /// hardened runtime: one signed by the same team, or Apple's; for code signed on this Mac, Apple's alone), and no
     /// debugger may attach to it. The check of a running process covers its executable alone; this is what makes
-    /// that the whole of what runs. A running process by the kernel's status word for it, a file by what its signature
-    /// asks for (false when neither could be read). A helper without it is asked about each time it starts
-    /// (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
+    /// that the whole of what runs. A file by what its signature asks for; a running process by that and the kernel's
+    /// status word for it, both (false when either could not be read). A helper without it is asked about each time it
+    /// starts (``RemoteLayerHelperLauncher/Failure/notSealed(_:)``).
     var sealed: Bool
     private let check: (SecRequirement) -> Bool
     private let checkFiles: () -> Bool
@@ -82,9 +82,17 @@ nonisolated struct RemoteLayerCode {
     /// `CS_GET_TASK_ALLOW` (a debugger may attach) and `CS_DEBUGGED` (one has, and the process may run unsigned code).
     static let debuggableFlags: UInt32 = 0x0000_0004 | 0x1000_0000
 
-    /// Whether a process's status word `flags` keeps it to code its signer vouches for (``sealed``).
+    /// Whether a process's status word `flags` keeps it to code its signer vouches for (``sealed``). Not alone: a
+    /// process may set `CS_REQUIRE_LV` on itself (`csops`'s `CS_OPS_SET_STATUS`) after it has loaded other code, so a
+    /// running process is sealed only when its signature asks for it too (``seals(signatureFlags:entitlements:platform:)``).
     static func seals(status flags: UInt32) -> Bool {
         flags & runtimeFlag != 0 && flags & libraryValidationFlags != 0 && flags & debuggableFlags == 0
+    }
+
+    /// Whether code is Apple's own platform code: a platform identifier in its signature, and Apple's anchor
+    /// (`anchoredByApple`, checked only then). The identifier alone is a byte any signature can carry.
+    static func isPlatform(identifier: Int?, anchoredByApple: () -> Bool) -> Bool {
+        (identifier ?? 0) != 0 && anchoredByApple()
     }
 
     /// Whether a file's signature asks for what ``seals(status:)`` reads from its process: the hardened runtime
@@ -168,7 +176,8 @@ nonisolated struct RemoteLayerCode {
     private static func read(_ code: SecStaticCode, path: String, onDisk: SecStaticCode?, running: Bool = false,
                              check: @escaping (SecRequirement) -> Bool) -> Result<RemoteLayerCode, RemoteLayerSignatureProblem> {
         var info: CFDictionary?
-        let wanted = kSecCSSigningInformation | (running ? kSecCSDynamicInformation : kSecCSRequirementInformation)
+        // A process's signature's entitlements too: whether it is sealed reads them (``sealed``).
+        let wanted = kSecCSSigningInformation | kSecCSRequirementInformation | (running ? kSecCSDynamicInformation : 0)
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: wanted), &info) == errSecSuccess,
               let fields = info as NSDictionary?,
               let identifier = fields.object(forKey: kSecCodeInfoIdentifier) as? String, isPlain(identifier),
@@ -186,10 +195,17 @@ nonisolated struct RemoteLayerCode {
                                              developer: team == nil ? nil : developerName(fields))
         // A process's: the kernel's status word for it. A file's: its signature's flags. None read: as hardened, so
         // own code's files are checked, and not sealed, so an added helper is asked about.
-        let flags = (fields.object(forKey: running ? kSecCodeInfoStatus : kSecCodeInfoFlags) as? NSNumber)?.uint32Value
+        let status = (fields.object(forKey: kSecCodeInfoStatus) as? NSNumber)?.uint32Value
+        let signatureFlags = (fields.object(forKey: kSecCodeInfoFlags) as? NSNumber)?.uint32Value
+        let flags = running ? status : signatureFlags
         let entitlements = fields.object(forKey: kSecCodeInfoEntitlementsDict) as? [String: Any] ?? [:]
-        let platform = ((fields.object(forKey: kSecCodeInfoPlatformIdentifier) as? NSNumber)?.intValue ?? 0) != 0
-        let sealed = flags.map { running ? seals(status: $0) : seals(signatureFlags: $0, entitlements: entitlements, platform: platform) } ?? false
+        let platform = isPlatform(identifier: (fields.object(forKey: kSecCodeInfoPlatformIdentifier) as? NSNumber)?.intValue) {
+            requirement("anchor apple").map(check) == true
+        }
+        // What the signature asks for (its flags and entitlements, bound to the build confirmed below), and for a
+        // process what the kernel holds it to as well: a status word a process tightened itself does not seal it.
+        let asked = signatureFlags.map { seals(signatureFlags: $0, entitlements: entitlements, platform: platform) } ?? false
+        let sealed = asked && (!running || status.map(seals(status:)) == true)
         let checkFiles = {
             guard let onDisk, let sameBuild = requirement(build) else { return false }
             let strict = SecCSFlags(rawValue: kSecCSCheckNestedCode | kSecCSStrictValidate)

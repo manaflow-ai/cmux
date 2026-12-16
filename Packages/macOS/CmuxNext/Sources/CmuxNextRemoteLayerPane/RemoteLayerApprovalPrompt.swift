@@ -107,8 +107,12 @@ public final class RemoteLayerApprovalPrompt {
             return .declinedRecently
         }
         return await withCheckedContinuation { waiter in
-            if let index = queue.firstIndex(where: {
-                $0.request.signer == request.signer && $0.request.changed == request.changed && $0.request.once == request.once
+            // The same question from the same asker waits for the same answer. A word for one start is never shared,
+            // and one asker's card never answers another's: an answer starts only what the card said asked
+            // (review of #79207: a program's opens joined the person's Show Once card, and its one click opened them all).
+            if !request.once, let index = queue.firstIndex(where: {
+                !$0.request.once && $0.request.signer == request.signer && $0.request.changed == request.changed
+                    && $0.request.requester == request.requester
             }) {
                 queue[index].waiters.append(waiter)
                 return

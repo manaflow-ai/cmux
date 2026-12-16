@@ -56,6 +56,32 @@ nonisolated struct RemoteLayerSealedHelperTests {
         }
     }
 
+    /// A process may set `CS_REQUIRE_LV` on itself (`csops`'s `CS_OPS_SET_STATUS`) after it has loaded other code, and
+    /// its status word then reads as sealed. A helper whose signature turns library validation off is still not sealed
+    /// (review of #79207: one with a swapped library could set the flag in that library's initializer).
+    @Test func aStatusWordAProcessTightenedItselfDoesNotSealIt() async throws {
+        let tightened = try Self.helper("tightened", options: ["--options", "runtime"], disablesLibraryValidation: true, tightens: true)
+        let running = try await Self.listen(tightened)
+        defer { running.stop() }
+        var status: UInt32 = 0
+        #expect(remoteLayerTestCSOps(running.pid, 0, &status, MemoryLayout<UInt32>.size) == 0)
+        // What the kernel's word alone says.
+        #expect(RemoteLayerCode.seals(status: status))
+        #expect(!(try RemoteLayerOwnCodeFilesTests.listener(running.socket).sealed))
+        #expect(!(try RemoteLayerCode.process(running.pid).get().sealed))
+    }
+
+    /// Apple's own code by Apple's anchor alone: the platform identifier is a byte any signature can carry.
+    @Test func aPlatformIdentifierCountsOnlyWithApplesAnchor() {
+        #expect(RemoteLayerCode.isPlatform(identifier: 7) { true })
+        #expect(!RemoteLayerCode.isPlatform(identifier: 7) { false })
+        #expect(!RemoteLayerCode.isPlatform(identifier: 0) {
+            Issue.record("the anchor is checked only for a platform identifier")
+            return true
+        })
+        #expect(!RemoteLayerCode.isPlatform(identifier: nil) { true })
+    }
+
     /// An added helper that is not sealed is neither started nor reached without the person's word for that start; with
     /// it, it is, and the word covers that helper's code alone. A sealed one needs none.
     @Test func anAddedHelperThatIsNotSealedNeedsThePersonsWordForEachStart() async throws {
@@ -144,13 +170,26 @@ nonisolated struct RemoteLayerSealedHelperTests {
 
     /// A helper built on this Mac: one executable with no library of its own, which listens at the socket its first
     /// argument names, signed ad hoc with `options`.
-    static func helper(_ name: String, options: [String], disablesLibraryValidation: Bool = false) throws -> String {
+    static func helper(_ name: String, options: [String], disablesLibraryValidation: Bool = false, tightens: Bool = false) throws -> String {
         let folder = FileManager.default.temporaryDirectory.appending(path: "rlp-sealed-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let path = { (file: String) in folder.appending(path: file).path }
         try Data(ReproApp.host.utf8).write(to: folder.appending(path: "host.c"))
         try Data("int lib_value(void) { return 1; }\n".utf8).write(to: folder.appending(path: "lib.c"))
-        try ReproApp.run("/usr/bin/xcrun", ["clang", path("host.c"), path("lib.c"), "-o", path(name)])
+        var sources = [path("host.c"), path("lib.c")]
+        if tightens {
+            // Sets CS_REQUIRE_LV on its own process before main, as a library's initializer could.
+            try Data("""
+                #include <unistd.h>
+                int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+                __attribute__((constructor)) static void tighten(void) {
+                  unsigned int flags = 0x2000;
+                  csops(getpid(), 9, &flags, sizeof flags);
+                }
+                """.utf8).write(to: folder.appending(path: "tighten.c"))
+            sources.append(path("tighten.c"))
+        }
+        try ReproApp.run("/usr/bin/xcrun", ["clang"] + sources + ["-o", path(name)])
         var entitlements: [String] = []
         if disablesLibraryValidation {
             try PropertyListSerialization.data(fromPropertyList: ["com.apple.security.cs.disable-library-validation": true], format: .xml,
@@ -172,3 +211,7 @@ nonisolated struct RemoteLayerSealedHelperTests {
         return ReproApp.Running(socket: socket, process: process)
     }
 }
+
+/// The kernel's code-signing operations (`csops`, not in the SDK's headers): op 0 reads a process's status word.
+@_silgen_name("csops")
+private func remoteLayerTestCSOps(_ pid: pid_t, _ ops: UInt32, _ useraddr: UnsafeMutableRawPointer?, _ usersize: Int) -> Int32

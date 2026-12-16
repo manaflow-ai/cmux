@@ -184,6 +184,8 @@ nonisolated struct ReproApp {
     nonisolated final class Running {
         let socket: String
         private let process: Process
+        /// The running program's pid.
+        var pid: pid_t { process.processIdentifier }
 
         init(socket: String, process: Process) {
             self.socket = socket

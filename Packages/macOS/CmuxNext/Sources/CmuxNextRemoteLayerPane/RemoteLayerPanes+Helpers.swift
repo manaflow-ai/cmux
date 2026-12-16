@@ -81,8 +81,8 @@ extension RemoteLayerPanes {
         return answer
     }
 
-    /// A pane's start was refused, or the person pressed Add on its card: the person started it, so cmux asks them,
-    /// and starts it again on Add. An added helper whose code is not sealed is asked about for this start alone: on
+    /// The person pressed Add or Show Once on a pane whose start was refused: cmux asks them on the card, and starts it
+    /// again on Add. An added helper whose code is not sealed is asked about for this start alone: on
     /// Show Once the pane starts it again with the person's word, and the list is unchanged.
     func blocked(_ block: RemoteLayerHelperBlock, session: RemoteLayerPaneSession) {
         guard let signer = block.signer else { return }

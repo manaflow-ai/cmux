@@ -226,17 +226,17 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             running.insert(pid)
             // The process that runs must be cmux's own code or code the person added, each by its signature: a file
             // swapped after the check above (the sample's too) is caught here, before the pane shows a frame of it or
-            // sends it a key.
+            // sends it a key. It is checked stopped, before any of its code runs: started running, other code could
+            // pass the socket on and exec the added helper's in its place before this check.
             var preview: RemoteLayerHelperSigner?
-            if approvals != nil {
-                do {
-                    preview = try admit(RemoteLayerCode.process(pid), once: once)
-                } catch {
-                    Darwin.kill(pid, SIGKILL)
-                    watchExit(of: pid) { _ in }
-                    throw error
-                }
+            do {
+                if approvals != nil { preview = try admit(RemoteLayerCode.process(pid), once: once) }
+            } catch {
+                Darwin.kill(pid, SIGKILL)
+                watchExit(of: pid) { _ in }
+                throw error
             }
+            Darwin.kill(pid, SIGCONT)
             return RemoteLayerHelperHandle(fd: pair[0], pid: pid, preview: preview, app: RemoteLayerHelperLook.app(containing: path))
         } catch let refused as Failure {
             Darwin.close(pair[0])
@@ -268,13 +268,14 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
     }
 
     /// How a helper starts: `socket` as its fd 3, stdin `/dev/null`, stdout and stderr cmux's, no other descriptor
-    /// (cmux's own are close-on-exec), its own process group (a signal to cmux's group never reaches it), and
-    /// responsibility disclaimed (``DisclaimedSpawn``): macOS checks the helper's privacy permissions (Screen
-    /// Recording, Accessibility, camera, microphone, files) as its own, never as cmux's. cmux holds Screen Recording
-    /// and Accessibility for Computer Use; a helper started without the disclaim would get both.
+    /// (cmux's own are close-on-exec), stopped until its code is checked, its own process group (a signal to cmux's
+    /// group never reaches it), and responsibility disclaimed (``DisclaimedSpawn``): macOS checks the helper's privacy
+    /// permissions (Screen Recording, Accessibility, camera, microphone, files) as its own, never as cmux's. cmux holds
+    /// Screen Recording and Accessibility for Computer Use; a helper started without the disclaim would get both.
     static func spawn(executable: String, arguments: [String], socket: Int32, environment: [String: String]) -> DisclaimedSpawn {
         DisclaimedSpawn(executable: executable, arguments: arguments, environment: environment,
-                        descriptors: [0: .nullInput, 1: .inherit, 2: .inherit, 3: .copy(socket)], ownProcessGroup: true)
+                        descriptors: [0: .nullInput, 1: .inherit, 2: .inherit, 3: .copy(socket)], ownProcessGroup: true,
+                        startSuspended: true)
     }
 
     private func attach(socket path: String, once: RemoteLayerHelperSigner?) throws -> RemoteLayerHelperHandle {

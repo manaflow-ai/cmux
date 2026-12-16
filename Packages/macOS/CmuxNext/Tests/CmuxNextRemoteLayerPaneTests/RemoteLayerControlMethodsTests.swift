@@ -229,6 +229,62 @@ struct RemoteLayerControlMethodsTests {
         session.close()
     }
 
+    /// A refused start shows the blocked pane and asks nothing by itself; only the person's press on the pane raises
+    /// the card (review of #79207: any program's restart raised it, as asked by the person, after each decline).
+    @Test func aRefusedStartAsksOnlyWhenThePersonPresses() async throws {
+        let signer = RemoteLayerHelperSigner(identifier: "stand-in", teamID: nil, cdhash: String(repeating: "a", count: 40), path: "/x")
+        let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
+        launcher.refuse(with: RemoteLayerHelperLauncher.Failure.notSealed(signer))
+        let session = RemoteLayerPaneSession(source: RemoteLayerPaneSessionTests.source, launcher: launcher)
+        var asked: [RemoteLayerHelperBlock] = []
+        session.onBlocked = { asked.append($0) }
+        try await RemoteLayerPaneSessionTests.until { session.phase == .blocked(.notSealed(signer)) }
+        // A restart, as `remoteLayer.restart` from any program makes one.
+        session.start()
+        try await RemoteLayerPaneSessionTests.until { launcher.onces.count == 2 && session.phase == .blocked(.notSealed(signer)) }
+        #expect(asked.isEmpty)
+        session.askAboutBlockedHelper()
+        #expect(asked == [.notSealed(signer)])
+        session.close()
+    }
+
+    /// One answer starts only what its card asked for: a question for one start never shares a card, and one asker's
+    /// question never joins another's (review of #79207: a program's opens joined the person's Show Once card, and
+    /// its one click opened them all).
+    @Test func oneAnswerStartsOnlyWhatItsCardAskedFor() async throws {
+        let panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .memory()))
+        let card = Card(panes, answer: nil)
+        func request(_ cdhash: Character, once: Bool, _ requester: RemoteLayerApprovalRequester) -> RemoteLayerApprovalRequest {
+            let signer = RemoteLayerHelperSigner(identifier: "stand-in", teamID: nil, cdhash: String(repeating: cdhash, count: 40), path: "/x")
+            return RemoteLayerApprovalRequest(signer: signer, name: "x", changed: false, once: once, requester: requester, icon: nil)
+        }
+        // Two starts asked for once: a card each, an answer each.
+        let first = Task { await panes.prompt.ask(request("a", once: true, .person)) }
+        let second = Task { await panes.prompt.ask(request("a", once: true, .person)) }
+        try await RemoteLayerPaneSessionTests.until { card.shown.count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        panes.prompt.answer(.added)
+        try await RemoteLayerPaneSessionTests.until { card.shown.count == 2 }
+        panes.prompt.answer(.declined)
+        let firstAnswer = await first.value
+        let secondAnswer = await second.value
+        #expect(Set([firstAnswer, secondAnswer]) == [.added, .declined])
+
+        // A program's question waits for a card of its own; the same asker's joins.
+        let person = Task { await panes.prompt.ask(request("b", once: false, .person)) }
+        let program = Task { await panes.prompt.ask(request("b", once: false, .outsideCmux("node"))) }
+        let personAgain = Task { await panes.prompt.ask(request("b", once: false, .person)) }
+        try await RemoteLayerPaneSessionTests.until { card.shown.count == 3 }
+        try await Task.sleep(for: .milliseconds(100))
+        panes.prompt.answer(.added)
+        #expect(await person.value == .added)
+        #expect(await personAgain.value == .added)
+        try await RemoteLayerPaneSessionTests.until { card.shown.count == 4 }
+        #expect(card.shown.last?.requester == .outsideCmux("node"))
+        panes.prompt.answer(.declined)
+        #expect(await program.value == .declined)
+    }
+
     /// The card gives up before the request's deadline, so the caller always hears the answer.
     @Test func theCardEndsBeforeTheCallersDeadline() {
         #expect(RemoteLayerApprovalPrompt().lifetime < RemoteLayerControlMethods.personWait)
