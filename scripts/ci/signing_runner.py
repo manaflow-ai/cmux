@@ -76,15 +76,16 @@ from nightly_build_runner import NIGHTLY_SLOT_LABEL, owned_label  # noqa: E402
 # trustedRef host no nightly slot or shared pool label. A shared PR mini's nightly slot cannot sign safely: its other
 # runners run pull request jobs as the same user, whose persistent state outlives a whole-Mac claim.
 SIGNER_LABEL = "glaeda-trusted-next-signing"
-# RFD 0185 canonical version-free signing label (carried alongside SIGNER_LABEL on every trusted signing Mac).
-# Leo, 2026-12-15: "let's just deprecate glaeda etc it's too awkward to have them on labels at least".
+# Compatibility export for the infra-side hedge and guard readers. The
+# version-free label remains accepted on trusted signing minis while callers
+# migrate to SIGNER_LABEL.
 CANONICAL_SIGNER_LABEL = "mac-trusted-signing"
 SIGNER_LABELS = (SIGNER_LABEL, CANONICAL_SIGNER_LABEL)
 
 
 def signing_route_label(label: str) -> bool:
-    """A label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's (canonical or legacy). A
-    drifted OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
+    """The one label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's. A drifted
+    OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
     return label in SIGNER_LABELS
 
 
