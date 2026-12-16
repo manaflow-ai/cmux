@@ -5209,6 +5209,14 @@
       "intro": "This link shows a Mac's screen in cmux, view-only. cmux opens it only if this device can already reach that Mac. The link itself grants no access.",
       "fallback": "If cmux does not open, install cmux and click Open in cmux again. cmux shows the screen only if you are signed in to the account that owns that Mac.",
       "ignoredParams": "cmux ignores parameters it does not use: {params}. The screen still opens."
+    },
+    "artifact": {
+      "metaTitle": "Open artifact in cmux",
+      "metaDescription": "Open a cmux artifact (a report, screenshot or page an agent made) in cmux from a link, with install fallback when cmux is not available.",
+      "title": "Open artifact",
+      "intro": "This link opens an artifact (a report, screenshot or page an agent made) in cmux. cmux opens it only from this Mac's own artifact store. The link itself carries no content.",
+      "fallback": "If cmux does not open, install cmux and click Open in cmux again. The artifact opens only on a Mac that has it.",
+      "ignoredParams": "cmux ignores parameters it does not use: {params}. The artifact still opens."
     }
   },
   "download": {

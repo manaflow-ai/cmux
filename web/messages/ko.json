@@ -3819,6 +3819,14 @@
       "nameLabel": "이름: {value}",
       "hostLabel": "호스트: {value}",
       "harnessLabel": "하네스: {value}"
+    },
+    "artifact": {
+      "metaTitle": "cmux에서 아티팩트 열기",
+      "metaDescription": "에이전트가 만든 보고서, 스크린샷 또는 페이지 같은 cmux 아티팩트를 링크로 cmux에서 엽니다. cmux가 없으면 설치할 수 있습니다.",
+      "title": "아티팩트 열기",
+      "intro": "이 링크는 에이전트가 만든 아티팩트(보고서, 스크린샷 또는 페이지)를 cmux에서 엽니다. cmux는 이 Mac의 아티팩트 저장소에서만 엽니다. 링크 자체에는 내용이 없습니다.",
+      "fallback": "cmux가 열리지 않으면 cmux를 설치한 뒤 cmux에서 열기를 다시 클릭하세요. 아티팩트는 그것을 가진 Mac에서만 열립니다.",
+      "ignoredParams": "cmux는 사용하지 않는 매개변수를 무시합니다: {params}. 아티팩트는 그대로 열립니다."
     }
   },
   "download": {

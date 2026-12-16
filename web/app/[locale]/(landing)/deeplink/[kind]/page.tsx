@@ -13,13 +13,14 @@ import {
   agentOpenHref,
 } from "./deeplink-agent";
 import { SCREEN_ALLOWED_PARAMS, SCREEN_REQUIRED_PARAMS, screenLink } from "./deeplink-screen";
+import { ARTIFACT_ALLOWED_PARAMS, ARTIFACT_REQUIRED_PARAMS, artifactLink } from "./deeplink-artifact";
 
 type SearchValue = string | string[] | undefined;
 type SearchParams = Record<string, SearchValue>;
 
-type LinkKind = "ssh" | "prompt" | "rules" | "agent" | "screen";
+type LinkKind = "ssh" | "prompt" | "rules" | "agent" | "screen" | "artifact";
 
-const LINK_KINDS: readonly LinkKind[] = ["ssh", "prompt", "rules", "agent", "screen"];
+const LINK_KINDS: readonly LinkKind[] = ["ssh", "prompt", "rules", "agent", "screen", "artifact"];
 
 const definitions: Record<
   LinkKind,
@@ -68,6 +69,11 @@ const definitions: Record<
     requiredParams: SCREEN_REQUIRED_PARAMS,
     exampleHref:
       "/deeplink/screen?device=00000000-0000-4000-8000-000000000000&display=1&name=Example",
+  },
+  artifact: {
+    allowedParams: ARTIFACT_ALLOWED_PARAMS,
+    requiredParams: ARTIFACT_REQUIRED_PARAMS,
+    exampleHref: "/deeplink/artifact?id=art_0123456789abcdef",
   },
 };
 
@@ -339,6 +345,7 @@ export function generateStaticParams() {
     { kind: "rule" },
     { kind: "agent" },
     { kind: "screen" },
+    { kind: "artifact" },
   ];
 }
 
@@ -369,7 +376,7 @@ type AddressedLink = {
   openHref: string | null;
   /** The native link when the link cannot open. */
   bareHref: string;
-  ignoredMessage: "ignoredParams" | "screen.ignoredParams";
+  ignoredMessage: "ignoredParams" | "screen.ignoredParams" | "artifact.ignoredParams";
 };
 
 /** The kinds that are addresses, not commands, read leniently; null for the strict kinds. */
@@ -392,6 +399,17 @@ function addressedLink(kind: LinkKind, params: SearchParams): AddressedLink | nu
       openHref: link.model?.href ?? null,
       bareHref: "cmux://mac-screen",
       ignoredMessage: "screen.ignoredParams",
+    };
+  }
+  if (kind === "artifact") {
+    // `cmux artifact create` prints this page's link, which a GitHub PR body can
+    // carry; the page hands `cmux://artifact/<id>` to the app.
+    const link = artifactLink(params);
+    return {
+      ...link,
+      openHref: link.model?.href ?? null,
+      bareHref: "cmux://artifact",
+      ignoredMessage: "artifact.ignoredParams",
     };
   }
   return null;

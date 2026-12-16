@@ -3821,6 +3821,14 @@
       "nameLabel": "名稱：{value}",
       "hostLabel": "主機：{value}",
       "harnessLabel": "工具：{value}"
+    },
+    "artifact": {
+      "metaTitle": "在 cmux 中開啟成品",
+      "metaDescription": "透過連結在 cmux 中開啟 cmux 成品（代理產生的報告、截圖或頁面），未安裝 cmux 時可先安裝。",
+      "title": "開啟成品",
+      "intro": "此連結會在 cmux 中開啟一個成品（代理產生的報告、截圖或頁面）。cmux 只會從這台 Mac 自己的成品儲存區開啟它。連結本身不帶任何內容。",
+      "fallback": "如果 cmux 沒有開啟，請安裝 cmux 後再次點擊「在 cmux 中開啟」。成品只會在擁有它的 Mac 上開啟。",
+      "ignoredParams": "cmux 會忽略它不使用的參數：{params}。成品仍會開啟。"
     }
   },
   "download": {
