@@ -2720,8 +2720,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // frame waits for that, but never longer than this.
         freezeStarted = CACurrentMediaTime()
         let held = ObjectIdentifier(snapshot)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.freezeCap) { [weak self] in
-            guard let self, let view = self.freezeView, ObjectIdentifier(view) == held else { return }
+        // The still itself, not its address: the next still is often allocated where this one
+        // was, and this cap then ended that one's replay 1.5 s after an earlier reset, half parsed
+        // (rebuild after rebuild at the top of a long history: the reader was put thousands of rows off).
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.freezeCap) { [weak self, weak snapshot] in
+            guard let self, let snapshot, self.freezeView === snapshot else { return }
             if self.replayGate.isReplaying {
                 self.replayGate.expire()
                 self.model.mirrorPlaced()
@@ -2769,8 +2772,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         // The next present releases it once its frame covers the page; this
         // is the bound.
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, TerminalHeldFrame.coverCap - elapsed)) { [weak self] in
-            self?.releaseHeldFrameAtCap(held, recover: false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, TerminalHeldFrame.coverCap - elapsed)) { [weak self, weak view] in
+            guard let self, let view, self.freezeView === view else { return }
+            self.releaseHeldFrameAtCap(held, recover: false)
         }
     }
 
@@ -2836,8 +2840,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         freezeStarted = CACurrentMediaTime()
         holdAwaitsReset = true
         let held = ObjectIdentifier(still)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.freezeCap) { [weak self] in
-            guard let self, let view = self.freezeView, ObjectIdentifier(view) == held else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.freezeCap) { [weak self, weak still] in
+            guard let self, let still, self.freezeView === still else { return }
             // No reset came (the Mac kept its grid): the live page shows.
             if self.holdAwaitsReset {
                 self.unfreeze()
