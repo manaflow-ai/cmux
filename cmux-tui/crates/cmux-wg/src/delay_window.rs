@@ -300,13 +300,6 @@ impl DelayWindow {
     /// samples show, as a round would but by up to four times: the window
     /// may have overshot by more than two.
     fn cut(&mut self, now: Instant) {
-        if let Some(&rtt) = self.recent.iter().min()
-            && self.not_ours(rtt)
-        {
-            self.rebase(rtt);
-            self.recent.clear();
-            return self.new_round(now);
-        }
         self.slow_start = false;
         if let (Some(base), Some(&rtt)) = (self.base(), self.recent.iter().min()) {
             let window = f64::from(self.window);
@@ -336,24 +329,6 @@ impl DelayWindow {
             self.stuck = (rounds + 1, Some(least));
             return;
         }
-        self.rebase(least);
-    }
-
-    /// Whether a round trip of `rtt` is more over the base than this connection could have
-    /// queued: everything it had out, in one queue, drains in `out / rate` at the rate the
-    /// round's ACKs came back at. Then the delay is the path's own and no cut drains it. A
-    /// connection that measured 4 ms, on a path that then became 300 ms, was cut to a quarter
-    /// and halved for [`REBASE_ROUNDS`] rounds before the base moved: a 600 KB upload took
-    /// 7 to 9 s for 4 s.
-    fn not_ours(&self, rtt: Duration) -> bool {
-        let Some(base) = self.base() else { return false };
-        let out = f64::from(self.round_flight.max(self.window));
-        self.round_rate > 0.0 && rtt.saturating_sub(base).as_secs_f64() > out / self.round_rate
-    }
-
-    /// `least` is the path's delay now: the base, and the window grows from where it is as a
-    /// new connection's does.
-    fn rebase(&mut self, least: Duration) {
         self.stuck = (0, None);
         if let Some(&(at, _)) = self.base.back() {
             self.base.clear();
@@ -407,9 +382,6 @@ impl DelayWindow {
     /// Set the window from a measured round's smallest sample.
     fn adjust(&mut self, rtt: Duration) {
         let Some(base) = self.base() else { return };
-        if self.not_ours(rtt) {
-            return self.rebase(rtt);
-        }
         let queueing = rtt.saturating_sub(base);
         // Application limited: the window did not bound the round, so the
         // round says nothing about it (another flow's queue included).
