@@ -9,7 +9,8 @@ signing job reads them back with "get-url", which answers only this run's own up
 recorded is the key: the store refuses other bytes on the put, the fetch re-hashes what it read and keeps
 nothing else, and the existing admit step checks it again. No new secret, no GitHub artifact.
 
-These checks run the steps' own scripts from nightly.yml against a fake route and store.
+These checks run the steps' own scripts from nightly.yml (the put's scripts/nightly/signer-scripts-put.py) against a
+fake route and store.
 """
 
 from __future__ import annotations
@@ -156,8 +157,9 @@ class SignerScriptsByDigestTest(unittest.TestCase):
         self.assertIn("GITHUB_RUN_ID", pack["run"])
 
     def run_step(self, script: str, env: dict) -> subprocess.CompletedProcess:
+        # The step runs in the job's checkout: the put calls scripts/nightly/signer-scripts-put.py from there.
         return subprocess.run(["bash", "-c", script], env={**os.environ, **env}, capture_output=True, text=True,
-                              timeout=60)
+                              timeout=60, cwd=ROOT)
 
     def round_trip_env(self, store: Store, tmp: Path, digest: str) -> dict:
         return {"RUNNER_TEMP": str(tmp), "ACTIONS_ID_TOKEN_REQUEST_URL": store.base + "/oidc?api-version=2.0",

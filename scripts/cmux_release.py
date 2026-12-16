@@ -232,7 +232,8 @@ def plan_prepare(
     commands: list[list[str]] = []
     existing_tag_sha = _resolve_tag_commit_sha(tag, api_call)
     tag_deleted = False
-    if existing_tag_sha is not None and existing_tag_sha != target_sha:
+    stale_tag = existing_tag_sha is not None and existing_tag_sha != target_sha
+    if stale_tag:
         delete_cmd = ["git", "push", "origin", f":refs/tags/{tag}"]
         if not replace_unpublished_tag:
             return ReleasePlan(
@@ -247,18 +248,6 @@ def plan_prepare(
                 details={"tag": tag, "existing_tag_sha": existing_tag_sha, "target_sha": target_sha},
                 exit_code=2,
             )
-        commands.append(["gh", "api", "--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}"])
-        if execute:
-            drc, derr = api_call(f"git/refs/tags/{tag}", method="DELETE")
-            if drc != 0:
-                return ReleasePlan(
-                    action="prepare",
-                    status="FAIL",
-                    execute=execute,
-                    summary=f"failed to delete stale unpublished tag {tag}: {derr}",
-                    exit_code=2,
-                )
-            tag_deleted = True
 
     # 3. Check existing draft releases for this tag (reuse exact-SHA draft, block mismatched drafts).
     drafts = [r for r in matching_releases if r.get("draft")]
@@ -300,6 +289,21 @@ def plan_prepare(
                 details={"tag": tag, "existing_draft_id": draft_obj.get("id"), "draft_sha": draft_sha},
                 exit_code=2,
             )
+        # cut-rc.sh creates a new commit even for an identical source tree.
+        # An existing draft pins the commit, so it cannot follow a recut.
+        if need_cut_rc:
+            return ReleasePlan(
+                action="prepare",
+                status="FAIL",
+                execute=execute,
+                summary=(
+                    f"existing draft {draft_obj.get('id')} pins {draft_sha}, but {rc_branch} "
+                    f"is at {rc_head_sha or 'an unknown commit'}. A new cut would create a different commit."
+                ),
+                fix_command="Verify the protected RC head and private draft target before preparing.",
+                details={"draft_sha": draft_sha, "rc_head_sha": rc_head_sha, "rc_branch": rc_branch},
+                exit_code=2,
+            )
         draft_id = str(draft_obj["id"])
         draft_action = "reused"
     else:
@@ -310,7 +314,7 @@ def plan_prepare(
     preflight_summary = "skipped"
     if not skip_preflight:
         build_num = target_build or _read_bundle_build_number(repo_root)
-        existing_tags = [tag] if (existing_tag_sha is not None and not tag_deleted and not replace_unpublished_tag) else []
+        existing_tags = [tag] if (existing_tag_sha is not None and not replace_unpublished_tag) else []
         existing_rels = [
             {
                 "tag_name": r.get("tag_name", ""),
@@ -348,6 +352,21 @@ def plan_prepare(
                 details={"preflight": pf.to_dict()},
                 exit_code=2,
             )
+
+    # Finish all read-only checks before any requested stale tag replacement.
+    if stale_tag and replace_unpublished_tag:
+        commands.append(["gh", "api", "--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}"])
+        if execute:
+            drc, derr = api_call(f"git/refs/tags/{tag}", method="DELETE")
+            if drc != 0:
+                return ReleasePlan(
+                    action="prepare",
+                    status="FAIL",
+                    execute=execute,
+                    summary=f"failed to delete stale unpublished tag {tag}: {derr}",
+                    exit_code=2,
+                )
+            tag_deleted = True
 
     # 6. Cut rc/<tag> only when needed (reusing exact-SHA rc/<tag> avoids triggering a duplicate RC build).
     if need_cut_rc:

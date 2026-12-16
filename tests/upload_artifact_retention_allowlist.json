@@ -187,5 +187,5 @@
   {"step": ".github/workflows/nightly.yml::verify-recovered-nightly-next::macos-matrix-dmg-recovered-${{ github.run_attempt }}", "reason": "the arm64 DMG handed to the macOS matrix legs in the same run (retention class handoff); the legs download it by this run's artifact name (DMG_ARTIFACT); stays an artifact until the handoff moves to R2 or the fleet SSD store"},
   {"step": ".github/workflows/nightly.yml::verify-recovered-nightly-next::macos-matrix-dmg-recovered-${{ github.run_attempt }}#2", "reason": "the arm64 DMG handed to the macOS matrix legs in the same run (retention class handoff); the legs download it by this run's artifact name (DMG_ARTIFACT); stays an artifact until the handoff moves to R2 or the fleet SSD store; #2 is the retry of a failed first upload (tests/test_nightly_artifact_uploads_retry.py)"},
   {"step": ".github/workflows/cmux-next-ui-shells.yml::gallery-shots-fleet::ui-gallery-shots", "reason": "the base's gallery shots a later pull request run's gallery-shots-fleet downloads to diff against (pr-router.yml); retention class publish (7 days) so a quiet week still has a base, down from 30"}
- ]
+]
 }

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-live-code-variant",
+  "step": "Put the signer's scripts in this run's artifact store",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly signer's scripts move by digest through the run's store"
+}

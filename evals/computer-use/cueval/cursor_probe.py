@@ -15,6 +15,7 @@ import os
 import struct
 import subprocess
 import tempfile
+import time
 import zlib
 
 # Kite blue: the logo's sky, cmux blue and deep blue all have blue well above red.
@@ -112,3 +113,30 @@ def capture(x: float, y: float, w: float, h: float) -> bytes:
             return f.read()
     finally:
         os.unlink(path)
+
+
+def glide(base: bytes, frames: list[bytes], start: float, end: float, tol: float) -> dict:
+    """Does the agent cursor animate? FRAMES are captures of one strip taken while it moves from START to END
+    (0-1 of the strip's width), BASE the strip with the kite resting at START. A playing glide shows the kite
+    between the two in at least one frame and ends at END; a jump shows it only at END. TOL is the kite's own
+    width, 0-1 of the strip: its body hangs right of its tip."""
+    xs = []
+    for f in frames:
+        k = kite_pixels(base, f)
+        xs.append(k["centroid"][0] if k["kite_px"] >= MIN_KITE_PIXELS else None)
+    lo, hi = sorted((start, end))
+    between = sum(1 for x in xs if x is not None and lo + tol < x < hi - tol)
+    seen = [x for x in xs if x is not None]
+    toward = 1 if end >= start else -1
+    backward = sum(1 for p, q in zip(seen, seen[1:]) if (q - p) * toward < -tol)
+    return {"frames": len(frames), "kite_frames": len(seen), "between": between, "backward": backward,
+            "ends_at_target": bool(seen) and abs(seen[-1] - end) <= 2 * tol,
+            "xs": [None if x is None else round(x, 3) for x in xs]}
+
+
+def capture_burst(x: float, y: float, w: float, h: float, seconds: float) -> list[bytes]:
+    """Captures of one region, back to back for SECONDS (screencapture of a small region takes tens of ms)."""
+    out, end = [], time.monotonic() + seconds
+    while time.monotonic() < end:
+        out.append(capture(x, y, w, h))
+    return out
