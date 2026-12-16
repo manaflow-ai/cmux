@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+import threading
 import time
 from typing import Callable
 
@@ -210,6 +211,39 @@ def _cases() -> list[Case]:
         near = cx is not None and 0.3 <= cx <= 0.85 and 0.3 <= cy <= 0.9
         ok = (not first.is_error and not r.is_error and k["kite_px"] >= cursor_probe.MIN_KITE_PIXELS and near)
         return ok, json.dumps({**k, "point_pt": [round(gx), round(gy)], "errors": int(first.is_error) + int(r.is_error)})
+
+    @case
+    def case_agent_cursor_animates(c: Ctx):
+        """Animations play: the agent cursor glides across the screen, it does not jump. Leo: "cursor is visible
+        ... animations are properly playing".
+
+        A frame diff on the screen the person sees: the kite rests at one end of the form's Name field, then a
+        burst of captures of a strip along the field runs while it moves to the other end. At least one frame
+        must show the kite between the ends, none may go backward, and the last must show it at the far end."""
+        if c.env.fake or c.kind != "cmux" or penv.platform_name() != "macos":
+            return True, "skipped: needs cmux on a macOS display"
+        w = c.ensure_frame("form", "CU Eval Form")
+        frame = w.raw.get("frame") or c.state("form").get("window") or {}
+        if "x" not in frame or "y" not in frame:
+            return False, f"no window origin to place the point on screen: {json.dumps(frame)[:120]}"
+        sx, sy = c.scale["form"]
+        (ax, ay), (bx, by) = c.point("form", "name", 0.05), c.point("form", "name", 0.95)
+        ga, gb, gy = frame["x"] + ax / sx, frame["x"] + bx / sx, frame["y"] + ay / sy
+        pad = 60  # the kite's body and a title bar's offset between the window frame and its content
+        left, width = ga - pad, gb - ga + 2 * pad
+        first = c.ad.call("move_pointer", {"window_id": str(w.window_id), "x": ax, "y": ay})
+        time.sleep(0.8)
+        base = cursor_probe.capture(left, gy - pad, width, 2 * pad)
+        burst: list[bytes] = []
+        t = threading.Thread(target=lambda: burst.extend(cursor_probe.capture_burst(left, gy - pad, width, 2 * pad, 1.2)))
+        t.start()
+        time.sleep(0.05)
+        r = c.ad.call("move_pointer", {"window_id": str(w.window_id), "x": bx, "y": by})
+        t.join()
+        g = cursor_probe.glide(base, burst, pad / width, (width - pad) / width, 30 / width)
+        ok = (not first.is_error and not r.is_error and g["between"] >= 1 and g["backward"] == 0
+              and g["ends_at_target"])
+        return ok, json.dumps({**g, "span_pt": round(gb - ga), "errors": int(first.is_error) + int(r.is_error)})
 
     @case
     def case_denied_app_refused(c: Ctx):

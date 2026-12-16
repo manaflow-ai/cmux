@@ -33,6 +33,13 @@ with tempfile.TemporaryDirectory() as tmp:
     data = folder / "version with spaces"
     binary = folder / "cmux"
     outside = root / "private"
+    helper_plists = []
+    for kind in ("", " (GPU)", " (Renderer)", " (Plugin)", " (Alerts)"):
+        hp = app / f"Contents/Frameworks/cmux Helper{kind}.app/Contents/Info.plist"
+        hp.parent.mkdir(parents=True)
+        hp.write_bytes(b"plist")
+        hp.chmod(0o600)
+        helper_plists.append(hp)
     for path, mode in [(data, 0o600), (binary, 0o700), (outside, 0o600)]:
         path.write_bytes(b"fixture")
         path.chmod(mode)
@@ -50,8 +57,12 @@ with tempfile.TemporaryDirectory() as tmp:
     seal.rmdir()
     result = run()
     assert result.returncode == 0, result.stderr
-    for path, mode in [(folder, 0o755), (data, 0o644), (binary, 0o755), (outside, 0o600)]:
+    for path, mode in [(folder, 0o755), (data, 0o644), (binary, 0o755), (outside, 0o600)] + [(hp, 0o644) for hp in helper_plists]:
         assert path.stat().st_mode & 0o777 == mode, path
+    embed_cef = Path("scripts/cmux-next/embed-cef.sh").read_text()
+    assert embed_cef.count("chmod 0644 \"$tmp_plist\"") == 2
+    assert "chmod 0644 \"$plist\"" in embed_cef
+    assert "chmod 0644 \"$host_app/Contents/Info.plist\"" in embed_cef
     assert data.read_bytes() == binary.read_bytes() == b"fixture"
     assert (folder / "alias").is_symlink()
     os.link(outside, folder / "shared")
