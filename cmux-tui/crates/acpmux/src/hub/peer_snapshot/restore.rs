@@ -18,9 +18,17 @@
 //! Until a link's restores are decided, prompts to that peer wait for them (`Gate`, at most
 //! [`GATE_WITHIN`], then they fail): a prompt the fresh machine ran first would take the seqs the
 //! restore needs. Only a positive answer releases them: the copies read and none ahead, or each
-//! one taken back whole (or refused as another history). A read that fails (the store's queue
-//! full, its thread gone, no answer, the disk or a copy that does not read) is "maybe ahead": it is read again ([`READ_WAITS`]), and
-//! past them every prompt to the peer fails visibly until it reconnects. A copy not taken back
+//! one taken back whole (or refused as another history). Once the copies are read, only the
+//! sessions with a copy to give back wait (`Decision::pending`): a prompt to any other session of
+//! the peer goes at once, while the others' restores run, one after another, for minutes when
+//! the machine refuses them (a turn runs there). Before, every session of the peer waited for
+//! the last restore, and a prompt to a chat with nothing to give back failed after
+//! [`GATE_WITHIN`], again on each retry, until the peer reconnected.
+//!
+//! A read that fails (the store's queue full, its thread gone, no answer, the disk or a copy that
+//! does not read) is "maybe ahead": it is read again ([`READ_WAITS`]); past them every prompt to
+//! the peer fails visibly, and it goes on being read every [`READ_AGAIN`] while the link is up,
+//! so a store that answers again lets them go without a reconnect. A copy not taken back
 //! holds its own session the same way. Then, with nothing held, the deliveries the peer
 //! accepted and may have lost with its disk are delivered again under their own prompt ids
 //! (`server/outbox.rs` `redeliver_open`); with anything held, none is.
@@ -58,6 +66,10 @@ const READ_WAITS: [Duration; 5] = [
     Duration::from_secs(4),
     Duration::from_secs(8),
 ];
+
+/// How often a read of whether a copy is ahead goes again once [`READ_WAITS`] ran out, while the
+/// link is up: the peer's prompts stay held only until a read answers, not until it reconnects.
+const READ_AGAIN: Duration = Duration::from_secs(30);
 
 /// The longest a prompt to a peer waits for that peer's restores, after which it fails.
 const GATE_WITHIN: Duration = Duration::from_secs(30);
@@ -215,6 +227,9 @@ struct Decision {
     /// not be read whether any copy is ahead. A prompt to a held session fails visibly until a
     /// later link decides again; nothing is delivered again to the peer meanwhile.
     held: Option<HashSet<String>>,
+    /// The sessions whose copy goes back on this link and is not decided yet: a prompt to one of
+    /// them waits (at most [`GATE_WITHIN`]); a prompt to any other session goes.
+    pending: HashSet<String>,
 }
 
 /// For each peer, the link (instance and link epoch) whose restore decision is made. A prompt
@@ -246,29 +261,44 @@ impl Gate {
         decided.get(peer).filter(|d| d.link >= link).cloned()
     }
 
-    /// Waits until `peer`'s current link has its restore decision, while the link is up, at most
-    /// [`GATE_WITHIN`]; then a prompt to `session` goes unless the decision holds it. A link that
-    /// is down waits for nothing: the request is refused as unreachable as before.
+    /// Waits until `peer`'s current link has decided `session`'s restore, while the link is up,
+    /// at most [`GATE_WITHIN`]; then a prompt to `session` goes unless the decision holds it. A
+    /// session with no copy to give back goes as soon as the copies are read, whatever the
+    /// other sessions' restores are at. A link that is down waits for nothing: the request is
+    /// refused as unreachable as before.
     pub(crate) async fn wait(
         &self,
         peer: &crate::peer::Peer,
         session: &str,
+    ) -> Result<Option<Link>, RpcError> {
+        // Read once: the link checked is the one the decision is of.
+        let link = || peer.ready().then(|| (peer.generation, peer.link_epoch()));
+        self.wait_on(&peer.name, session, link).await
+    }
+
+    /// [`Self::wait`] for peer `name`, whose link is `link()` (None: down).
+    async fn wait_on(
+        &self,
+        name: &str,
+        session: &str,
+        link: impl Fn() -> Option<Link>,
     ) -> Result<Option<Link>, RpcError> {
         let deadline = tokio::time::Instant::now() + GATE_WITHIN;
         loop {
             let done = self.done.notified();
             tokio::pin!(done);
             done.as_mut().enable();
-            if !peer.ready() {
+            let Some(link) = link() else {
                 return Ok(None);
-            }
-            // Read once: the link checked is the one the decision is of.
-            let link = (peer.generation, peer.link_epoch());
-            if let Some(d) = self.decision_on(&peer.name, link) {
-                return match d.held {
-                    Some(held) if !held.contains(session) => Ok(Some(link)),
-                    _ => Err(held_error(&peer.name)),
-                };
+            };
+            if let Some(d) = self.decision_on(name, link) {
+                match d.held {
+                    Some(held) if held.contains(session) => return Err(held_error(name)),
+                    // Its own copy goes back on this link: it waits for that, and only that.
+                    Some(_) if d.pending.contains(session) => {}
+                    Some(_) => return Ok(Some(link)),
+                    None => return Err(held_error(name)),
+                }
             }
             // A drop ends the wait at once too: its notice runs no restore, so the link is read
             // again at most every 100 ms.
@@ -277,7 +307,7 @@ impl Gate {
             if tokio::time::timeout_at(deadline.min(poll), done).await.is_err()
                 && tokio::time::Instant::now() >= deadline
             {
-                return Err(held_error(&peer.name));
+                return Err(held_error(name));
             }
         }
     }
@@ -287,7 +317,7 @@ fn held_error(peer: &str) -> RpcError {
     RpcError::new(
         -32000,
         format!(
-            "{peer} came back on an older copy of its disk and this chat's newer history could not be given back to it yet; the prompt was not sent (it is tried again when {peer} reconnects)"
+            "{peer} came back on an older copy of its disk and this chat's newer history could not be given back to it yet; the prompt was not sent (it is tried again)"
         ),
     )
     .with_data(json!({"reason": "restore_pending", "peer": peer}))
@@ -344,7 +374,7 @@ impl PeerSnapshots {
     #[cfg(test)]
     pub(crate) fn seed_restored(&self, peer: &crate::peer::Peer) {
         let link = (peer.generation, peer.link_epoch());
-        self.restoring.decide(&peer.name, Decision { link, held: None });
+        self.restoring.decide(&peer.name, Decision { link, held: None, pending: HashSet::new() });
     }
 }
 
@@ -434,10 +464,19 @@ impl Hub {
             // (the new link's own task does all of it). An answer counts only when the link is
             // still this one once it is in.
             let on_link = || hub.peer(&peer).filter(|p| (p.generation, p.link_epoch()) == link);
-            // Read again on the way while the read fails, at most [`READ_WAITS`] (15.5 s and
-            // the reads' own [`ANSWER_WITHIN`]); never read is every session held.
+            // Read again on the way while the read fails, [`READ_WAITS`] (15.5 s and the reads'
+            // own [`ANSWER_WITHIN`]); past them every session is held, and the read goes on every
+            // [`READ_AGAIN`] while this link is up: a store that answers again lets them go.
             let mut ahead = None;
-            for wait in std::iter::once(Duration::ZERO).chain(READ_WAITS) {
+            let waits = std::iter::once(Duration::ZERO)
+                .chain(READ_WAITS)
+                .chain(std::iter::repeat(READ_AGAIN));
+            for (tries, wait) in waits.enumerate() {
+                if tries == READ_WAITS.len() + 1 {
+                    tracing::warn!(peer, "prompts to this peer are held until a read answers");
+                    let held = Decision { link, held: None, pending: HashSet::new() };
+                    hub.peer_snapshots.restoring.decide(&peer, held);
+                }
                 tokio::time::sleep(wait).await;
                 if on_link().is_none() {
                     return;
@@ -458,11 +497,7 @@ impl Hub {
                     "could not read whether a copy is ahead of the peer; trying again"
                 );
             }
-            let Some((ahead, since)) = ahead else {
-                tracing::warn!(peer, "prompts to this peer are held until it reconnects");
-                hub.peer_snapshots.restoring.decide(&peer, Decision { link, held: None });
-                return;
-            };
+            let Some((ahead, since)) = ahead else { return };
             // What the open deliveries hold as proof goes back with the copy.
             let proofs = od::proofs_past(&hub.outbox, &peer, &rows, &since);
             // Whether a copy is still ahead of the peer's journal: then nothing is delivered again,
@@ -473,7 +508,14 @@ impl Hub {
             // `lastSeq`, not where its recovery began, so a proof the restore did not give back
             // is read against what the journal holds there, as before.
             let mut ends = lasts;
+            // Only the sessions with a copy to give back wait for it: every other session's
+            // prompts go from here on, while these restores run (`Decision::pending`).
+            let mut pending: HashSet<String> = ahead.iter().map(|a| a.0.clone()).collect();
             for (mux, created_at, mut after, mut records) in ahead {
+                // What the restores before this one decided, and the ones left, this included.
+                let decision = Decision { link, held: Some(held.clone()), pending: pending.clone() };
+                hub.peer_snapshots.restoring.decide(&peer, decision);
+                pending.remove(&mux);
                 let Some(mut through) = records.iter().filter_map(seq_of).max() else { continue };
                 let files = restore_files(&hub.outbox, (&peer, &mux, created_at));
                 // One restore of this copy at a time, with its own deadline (`Holds`); a holder
@@ -591,7 +633,8 @@ impl Hub {
                 return;
             }
             let clear = held.is_empty();
-            hub.peer_snapshots.restoring.decide(&peer, Decision { link, held: Some(held) });
+            let decision = Decision { link, held: Some(held), pending: HashSet::new() };
+            hub.peer_snapshots.restoring.decide(&peer, decision);
             if clear {
                 crate::server::outbox::redeliver_open(&hub, &peer, link, ends, since);
             }
@@ -761,3 +804,7 @@ pub(crate) fn row_of(mux: &str, summary: &Value, old: bool) -> Option<(Row, u64)
     let from = u64_of("recoveredAfter").filter(|_| !old).map_or(last, |f| f.min(last));
     Some(((mux.to_owned(), created, from), last))
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "restore_tests.rs"]
+mod tests;

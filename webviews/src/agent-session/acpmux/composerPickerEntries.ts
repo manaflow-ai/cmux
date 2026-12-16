@@ -62,7 +62,8 @@ export function composerPickerEntries(
               auth: authByHarness.get(id),
               ...(entry.family ? { family: entry.family } : {}),
               ...(!missing && entry.unavailable ? { unavailable: entry.unavailable } : {}),
-              ...(!missing && entry.checking ? { checking: true as const } : {}),
+              ...(!missing && entry.signInRefusal ? { signInRefusal: true as const } : {}),
+              ...(!missing && entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
               pickable: !missing && entry.pickable && (entry.acpmuxHarness !== null || !listed),
               // The picker lists it anyway, with its Install… row (Leo 2026-10-26: "show all harnesses").
               ...(missing ? { notInstalled: true as const } : {}),
