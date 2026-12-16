@@ -18,6 +18,7 @@ pub(super) const LOOKUP: &[(&str, Option<&str>)] = &[
     ("chatgpt", Some("openai")),
     ("claude", Some("claudecode")),
     ("claude-code", Some("claudecode")),
+    ("claude-model", Some("claude")),
     ("claude-sr", Some("claudecode")),
     ("claude_code", Some("claudecode")),
     ("claudecode", Some("claudecode")),

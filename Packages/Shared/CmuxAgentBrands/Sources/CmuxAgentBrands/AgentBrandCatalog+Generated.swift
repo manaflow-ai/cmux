@@ -686,6 +686,7 @@ extension AgentBrandCatalog {
         "chatgpt": .openai,
         "claude": .claudecode,
         "claude-code": .claudecode,
+        "claude-model": .claude,
         "claude-sr": .claudecode,
         "claude_code": .claudecode,
         "claudecode": .claudecode,

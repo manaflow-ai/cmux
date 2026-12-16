@@ -1842,6 +1842,11 @@
       "brand": "anthropic"
     },
     {
+      "id": "claude-model",
+      "brand": "claude",
+      "note": "A Claude model's own mark (the spark), for a line that draws its model's maker: the id claude is Claude Code's."
+    },
+    {
       "id": "openai",
       "brand": "openai"
     },

@@ -38,7 +38,7 @@ export type ConnectProgress = { phase: ConnectPhase | null; error: string | null
 export const CONNECT_IDLE: ConnectProgress = { phase: null, error: null };
 
 /// The brand (AgentMark `agentBrand`) of Codex's picker section.
-export const CODEX_CONNECT_BRAND = "openai";
+export const CODEX_CONNECT_BRAND = "codex";
 
 /// The picker entry for a held Cloud send. Both setup surfaces resume the same send.
 export function setupConnect(
@@ -92,7 +92,7 @@ export type ClaudeConnectRowProps = {
 };
 
 /// The brand (AgentMark `agentBrand`) of the picker section the Connect row leads.
-export const CLAUDE_CONNECT_BRAND = "claude";
+export const CLAUDE_CONNECT_BRAND = "claudecode";
 
 /// Validation state for the inline card's token field.
 export type TokenCheck = "empty" | "valid" | "invalid";

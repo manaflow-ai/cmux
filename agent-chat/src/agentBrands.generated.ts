@@ -487,6 +487,7 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "chatgpt": "openai",
   "claude": "claudecode",
   "claude-code": "claudecode",
+  "claude-model": "claude",
   "claude-sr": "claudecode",
   "claude_code": "claudecode",
   "claudecode": "claudecode",
