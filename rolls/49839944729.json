@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49839944729",
+  "recorded_at": "2026-12-16T16:13:05Z",
+  "reason": "cmux-tui 77cad06506f1 changes the image's cmux-tui (pinned b073bf5f702a)",
+  "dry_run": false,
+  "cmux_tui": "77cad06506f199679c121e327d76a8f64a41c36b",
+  "fixes": [
+    {
+      "sha": "b947af27f544423d8a932da1da95e25de0c3ac8e",
+      "mergedAt": "2026-12-16T15:43:25Z",
+      "subject": "acpmux: content-addressed zstd blob offload for large event-log payloads (#85720)"
+    },
+    {
+      "sha": "5a62d4d4048266e238ee9ef831f5bb0cec6fe5f3",
+      "mergedAt": "2026-12-16T15:30:21Z",
+      "subject": "perf(computer-use): eliminate redundant macOS AX IPCs in menu bar walk, frame, and window lookup (#85705)"
+    },
+    {
+      "sha": "c904ba874963c2f7842246cfee3b12ce1b00e91c",
+      "mergedAt": "2026-12-16T15:29:19Z",
+      "subject": "acpmux: run subsession worktree rollback on tokio blocking pool and lower spawn-owner baseline (base red) (#85734)"
+    },
+    {
+      "sha": "dcade7ea9fb8843f57f1282657938568f65e79b1",
+      "mergedAt": "2026-12-16T15:29:05Z",
+      "subject": "acpmux: a prompt answer that comes after outcome_unknown settles the turn as done (#85400)"
+    },
+    {
+      "sha": "2ef14bce7b3272596bcf14d9faa062a385bfe485",
+      "mergedAt": "2026-12-16T15:28:51Z",
+      "subject": "acpmux: tell agents how to read a file after artifact_save (#85563)"
+    },
+    {
+      "sha": "7da2d12ba92ec2cf6751f910a3ca510d13fffe87",
+      "mergedAt": "2026-12-16T15:28:43Z",
+      "subject": "acpmux: check the result before retrying a tool without a key (#85566)"
+    },
+    {
+      "sha": "3e1c0c78ff56f5f2d1d10c4e1efdae553f62e648",
+      "mergedAt": "2026-12-16T15:28:02Z",
+      "subject": "ACPMux: Correct browser visibility in Cloud startup prompts (#85499)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T16:13:05Z",
+    "snapshot_id": "sh-2a92c95cf7784419ac8f7915ac39977e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49839944729): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f34974fcc03597a4029a0f9f10c7418880e2cbcc",
+    "image": "cloud-native-auto-77cad065-49839944729-1",
+    "revision": "ci-49839944729-1",
+    "at": "2026-12-16T16:13:05Z"
+  },
+  "rolled_back": false
+}
