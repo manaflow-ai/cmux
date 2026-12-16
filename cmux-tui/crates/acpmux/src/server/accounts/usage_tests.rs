@@ -129,3 +129,29 @@ async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_w
     assert_eq!(home_seen.trim(), dir.display().to_string());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An added Antigravity account's usage is read in its own folder, never refused as "not an
+/// account" (it was before) and never the default login's: `agy usage` then answers for the
+/// account the person picked. The built-in login still reads the CLI's own store.
+#[test]
+fn an_added_antigravity_account_reads_usage_in_its_own_home() {
+    let dir = home("agy-target");
+    let account = dir.join("accounts/antigravity-2");
+    let file = routes::file_from_json(&json!({
+        "name": "Antigravity 2",
+        "kind": "direct-subscription",
+        "families": ["antigravity"],
+        "accountHome": account.display().to_string(),
+    }))
+    .unwrap();
+    routes::add(Some(&dir.join("routes")), "antigravity-2", &file, false).unwrap();
+    assert_eq!(
+        target(Some(&dir.join("routes")), "antigravity-2").unwrap(),
+        Target::Antigravity(Some(account))
+    );
+    assert_eq!(
+        target(Some(&dir.join("routes")), antigravity_usage::LOGIN_ID).unwrap(),
+        Target::Antigravity(None)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
