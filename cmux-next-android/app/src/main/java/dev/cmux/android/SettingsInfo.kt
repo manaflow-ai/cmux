@@ -174,6 +174,7 @@ internal fun SettingsInfo(page: String, go: (String) -> Unit) {
                     context.startActivity(Intent.createChooser(intent, "Share diagnostics"))
                 }
             }
+            if (!demo) TelemetryControls()
         }
         "acknowledgements" -> {
             SettingsGroup("Android") {

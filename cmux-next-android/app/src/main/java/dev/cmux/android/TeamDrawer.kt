@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -112,7 +113,12 @@ internal fun TeamContainer(
                     )
                 }
                 if (enabled && !opened) {
-                    Box(Modifier.align(AbsoluteAlignment.CenterLeft).width(20.dp).fillMaxHeight().then(swipe))
+                    Box(Modifier.align(AbsoluteAlignment.CenterLeft).width(20.dp).fillMaxHeight().then(swipe)) {
+                        // Reserve only the middle grip. Above and below it, and on the
+                        // opposite edge, the Android system Back gesture stays available.
+                        Spacer(Modifier.align(Alignment.Center).fillMaxWidth().height(200.dp)
+                            .systemGestureExclusion())
+                    }
                 }
             }
             if (wide) drawer()

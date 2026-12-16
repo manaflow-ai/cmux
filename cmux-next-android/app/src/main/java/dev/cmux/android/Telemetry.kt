@@ -119,6 +119,7 @@ internal object LinkEventTelemetry {
 /** One account session, in memory only. Disabling collection destroys its records. */
 internal class TelemetryRecorder(private val maxRecords: Int = 256) {
     private val held = ArrayDeque<TelemetryRecord>()
+    val features = MutableStateFlow<Map<Any, String>>(emptyMap())
     private val consent = MutableStateFlow(false)
     private val size = MutableStateFlow(0)
     val enabled = consent.asStateFlow()
@@ -130,6 +131,7 @@ internal class TelemetryRecorder(private val maxRecords: Int = 256) {
     fun setEnabled(value: Boolean) {
         consent.value = value
         if (!value) {
+            features.value = emptyMap()
             held.clear()
             size.value = 0
             dropped = 0

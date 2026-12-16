@@ -60,6 +60,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     var route by rememberSaveable(start, linkSequence) { mutableStateOf(start) }
+    TelemetryUsage(route)
     val tab = RootTab.forRoute(route, feed)
     var showTeams by rememberSaveable(start, linkSequence) { mutableStateOf(start == "sidebar") }
     var immersive by rememberSaveable(tab) { mutableStateOf(false) }
@@ -140,6 +141,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                                         }
                                     } else WorkspacesRoute(route, menu, setImmersive, open = open) { kind, tabId ->
                                         key(tabId) {
+                                            TelemetryUsage(kind)
                                             val scene = if (route.startsWith(kind)) route else kind
                                             when (kind) {
                                                 "terminal", "terminal-chat" -> TerminalRoute(scene, tabId, open)

@@ -2,9 +2,12 @@ package dev.cmux.android
 
 import android.content.Context
 import android.content.Intent
+import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,16 +26,47 @@ class BrowserDeviceTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val demo get() = context.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE)
 
-    private fun launch(scene: String, body: () -> Unit) {
+    private fun launch(scene: String, body: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra("screen", scene)
         }
-        ActivityScenario.launch<MainActivity>(intent).use {
-            compose.waitUntilAtLeastOneExists(hasTestTag("browser.bottomRow"), 10_000)
-            body()
+        ActivityScenario.launch<MainActivity>(intent).use { activity ->
+            val ready = if (scene == "browser-find") hasContentDescription("Find on Page")
+                else hasTestTag("browser.bottomRow")
+            compose.waitUntilAtLeastOneExists(ready, 10_000)
+            body(activity)
         }
+    }
+
+    @Test fun previewIsBlankWithoutAWebViewErrorGraphic() = launch("browser") { activity ->
+        compose.waitUntil(10_000) {
+            var ready = false
+            activity.onActivity { target ->
+                val web = target.window.decorView.allViews.filterIsInstance<WebView>().firstOrNull()
+                ready = web != null && web.url == "about:blank" && web.progress == 100 &&
+                    web.settings.blockNetworkLoads && !web.settings.javaScriptEnabled
+            }
+            ready
+        }
+        compose.onNodeWithText("localhost").assertIsDisplayed()
+        val image = compose.onNodeWithTag("browser.webView").captureToImage().toPixelMap()
+        val background = image[image.width / 2, image.height / 2]
+        for (y in 2 until image.height / 3 step 4) {
+            for (x in 2 until image.width / 3 step 4) {
+                assertTrue("Unexpected page content at ($x, $y)", image[x, y] == background)
+            }
+        }
+    }
+
+    @Test fun findPreviewSearchesTheOfflineWorkspaceGuide() = launch("browser-find") {
+        compose.onNodeWithContentDescription("Find on Page").performTextInput("workspace")
+        compose.waitUntilAtLeastOneExists(hasText("1/2"), 10_000)
+        compose.onNodeWithContentDescription("Next result").performClick()
+        compose.waitUntilAtLeastOneExists(hasText("2/2"), 5_000)
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("localhost").assertIsDisplayed()
     }
 
     @Test fun bottomRowStaysAlignedAcrossAppearances() {

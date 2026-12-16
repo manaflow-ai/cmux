@@ -35,6 +35,7 @@ internal fun LiveProvider(
     val session = remember(identity, prefs, demo) { LiveSession(identity, prefs, demo) }
     val lifecycle = checkNotNull(LocalView.current.findViewTreeLifecycleOwner()).lifecycle
     if (!demo) {
+        TelemetrySession(session, lifecycle)
         val background = rememberFeedNotificationConnection(session)
         LaunchedEffect(session, background) {
             snapshotFlow { background.value }.collect { enabled ->
@@ -105,6 +106,7 @@ internal class LiveSession(
     private val prefs: SharedPreferences,
     private val demo: Boolean,
 ) {
+    val telemetry = TelemetryRecorder()
     private val roster = MutableStateFlow<List<IdentityTeam>>(emptyList())
     private val devices = MutableStateFlow<List<IdentityMac>>(emptyList())
     private val activeTeam = MutableStateFlow<String?>(null)

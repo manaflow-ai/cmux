@@ -96,6 +96,9 @@ internal fun WebView.prepareBrowser(state: BrowserState, demo: Boolean, preview:
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             if (preview) state.assets?.let { return it.intercept(request) }
+            // loadDataWithBaseURL can use a data: main frame for the offline Find
+            // page. Navigation and subresources stay blocked in the demo.
+            if (demo && request.isForMainFrame && request.url.scheme == "data") return null
             val address = request.url.toString()
             if (address == "about:blank" || (!demo && !preview && BrowserUrlPolicy.isAllowed(address))) return null
             return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
@@ -114,6 +117,8 @@ internal fun WebView.prepareBrowser(state: BrowserState, demo: Boolean, preview:
             state.endSiteImport()
             state.progress = 0
             state.onPageChange(view, url)
+            // The user can type into the Find bar before WebView has finished loading.
+            if (state.panel == "find" && state.findText.isNotEmpty()) view.findAllAsync(state.findText)
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

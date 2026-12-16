@@ -232,7 +232,8 @@ private fun NativeBrowserRoute(
         if (state.panel != null) closePanel() else history(-1)
     }
 
-    LaunchedEffect(profileReady, view, page, attempts, previewApproved, stopped) {
+    val findPreviewInk = if (demo && scene == "browser-find") colors.onBackground.toArgb() else null
+    LaunchedEffect(profileReady, view, page, attempts, previewApproved, stopped, findPreviewInk) {
         val browser = view ?: return@LaunchedEffect
         if (stopped || !profileReady || browser.tag != generation || (demo && attempts == 0 && scene in listOf("browser-error", "browser-loading", "browser-localhost-down"))) {
             return@LaunchedEffect
@@ -248,14 +249,27 @@ private fun NativeBrowserRoute(
             demo -> {
                 if (page != initialUrl && page.isNotBlank()) {
                     state.error = BrowserProblem.Demo
-                } else {
-                    // Demo matches the blank Preview tab, isolated from the network.
-                    val doc = if (scene == "browser-find") "<p>Find text on the current page.</p>" else ""
-                    browser.loadDataWithBaseURL(
-                        null, "<html><head><meta name='viewport' content='width=device-width'></head>" +
-                            "<body style='background:transparent;color:gray'>$doc</body></html>",
-                        "text/html", "UTF-8", null,
+                } else if (findPreviewInk != null) {
+                    // Give WebView's real Find on Page two matches, even when offline.
+                    val ink = (findPreviewInk and 0xffffff).toString(16).padStart(6, '0')
+                    val html = protectedPreviewHtml(
+                        """
+                        <meta name="viewport" content="width=device-width,initial-scale=1">
+                        <title>Workspace guide</title>
+                        <style>
+                            body { margin: 24px auto; padding: 0 24px; max-width: 36rem;
+                                   color: #$ink; font: 17px/1.5 system-ui, sans-serif; }
+                            h1 { margin: 0; font-size: 26px; line-height: 1.2; }
+                            p { margin: 12px 0; }
+                        </style>
+                        <h1>Workspace guide</h1>
+                        <p>Open a workspace to see your chats, terminals, and browser tabs together.</p>
+                        """.trimIndent(),
                     )
+                    browser.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                } else {
+                    // Match the empty iOS Preview without loading a synthetic document.
+                    browser.loadUrl("about:blank")
                 }
             }
             page.isBlank() || page == "about:blank" -> browser.loadUrl("about:blank")
