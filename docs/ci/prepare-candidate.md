@@ -158,8 +158,9 @@ the real run ID and attempt for these example numbers.
 python3 -IB .github/scripts/public_release_tag.py --run 23 --attempt 2
 ```
 
-The command reads the receipt ZIPs, looks up the package digests and hashes
-the three public Stable feeds. It does not download DMGs or write to GitHub
-or R2. Generate the input within the one-day artifact retention window.
+The command reads the receipt ZIPs and package digests. It uses the three
+appcast SHA-256 digests on the latest public GitHub release as the expected
+old feed pins. The publisher independently compares them with R2 before
+writing. The generator never downloads DMGs or writes to GitHub or R2. Generate the input within the one-day artifact retention window.
 If an old feed changed, investigate the intervening publication before using
 new pins. Never retarget a tag to make an older preparation match.

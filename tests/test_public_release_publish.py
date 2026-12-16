@@ -181,7 +181,7 @@ class Handoff(unittest.TestCase):
         workflow = self.api[f"contents/{p.PRODUCER}?ref={self.c['source']}"]
         selector = f"contents/.github/scripts/public_release_tag.py?ref={self.c['source']}"
         workflow["sha"] = "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e"
-        self.api[selector] = {"sha": "738a6f79b791c9a8dcda7c56b0e0b5b9a0d99648"}
+        self.api[selector] = {"sha": "6209948635e13392515c3290f1cf0aa26fe602ae"}
         self.assertFalse(self.promote(False)["fallback_packages"])
         self.api[selector]["sha"] = "f"*40
         with self.assertRaisesRegex(ValueError, "unreviewed producer"):
