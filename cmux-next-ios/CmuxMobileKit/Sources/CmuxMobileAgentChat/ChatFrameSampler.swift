@@ -13,7 +13,19 @@ import Foundation
 /// the bench asks for a frame's samples. A run with it on is not timing evidence: each sample
 /// costs the main thread a backtrace.
 enum ChatFrameSampler {
-    static let isEnabled = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_SAMPLE"] == "1"
+    static let benchSamples = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_SAMPLE"] == "1"
+    static let isEnabled = benchSamples || stallDump != nil
+
+    /// `CMUX_MOBILE_STALL_DUMP=PATH` (a UI test's own file): when the main thread has not gone to sleep for
+    /// `stallSeconds` (one long call, or turn after turn of work), the stacks it ran in that time are added up and appended to PATH, once per
+    /// stall, from the sampling thread (the main thread is the one stuck). A UI test reads the file after an
+    /// app stopped answering it (`ChatJumpTopRapidUITests`).
+    static let stallDump = ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_DUMP"].flatMap { $0.isEmpty ? nil : $0 }
+    private static let stallSeconds = 1.0
+    /// When the main run loop last went to sleep or woke (`mach_absolute_time`), written on the main thread.
+    nonisolated(unsafe) private static var mainBeat: UInt64 = 0
+    /// The main run loop is asleep (between its `beforeWaiting` and `afterWaiting`): idle, not stalled.
+    nonisolated(unsafe) private static var mainAsleep = false
 
     private static let depth = 40
     private static let slots = 8192
@@ -43,10 +55,29 @@ enum ChatFrameSampler {
         action.sa_flags = SA_RESTART
         sigaction(SIGPROF, &action, nil)
         let main = pthread_self()
+        if stallDump != nil {
+            mainBeat = mach_absolute_time()
+            let beat = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue, true, 0) { _, activity in
+                ChatFrameSampler.mainBeat = mach_absolute_time()
+                ChatFrameSampler.mainAsleep = activity == .beforeWaiting
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), beat, .commonModes)
+        }
         let thread = Thread {
+            var timebase = mach_timebase_info_data_t()
+            mach_timebase_info(&timebase)
+            let scale = Double(timebase.numer) / Double(timebase.denom) / 1e9
+            var dumpedBeat: UInt64 = 0
             while true {
                 usleep(1000)
                 pthread_kill(main, SIGPROF)
+                guard let path = stallDump, !mainAsleep else { continue }
+                let beat = mainBeat
+                let stalled = Double(mach_absolute_time() &- beat) * scale
+                if stalled >= stallSeconds, beat != dumpedBeat {
+                    dumpedBeat = beat
+                    writeStall(to: path, since: beat, seconds: stalled, scale: scale)
+                }
             }
         }
         thread.name = "cmux.chat-frame-sampler"
@@ -64,7 +95,8 @@ enum ChatFrameSampler {
     /// up (`summary` does that, once the phase is over and nothing is being timed).
     @MainActor
     static func take(from: CFTimeInterval, to: CFTimeInterval) -> Raw? {
-        guard isEnabled, mainThread != nil else { return nil }
+        // The bench's frames are sampled only when it asks (`CMUX_MOBILE_CHAT_BENCH_SAMPLE`), not for a stall dump alone.
+        guard benchSamples, mainThread != nil else { return nil }
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         let scale = Double(timebase.numer) / Double(timebase.denom) / 1e9
@@ -121,6 +153,52 @@ enum ChatFrameSampler {
     }
 
     @MainActor private static var names: [UnsafeMutableRawPointer: (name: String, own: Bool)] = [:]
+
+    /// From the sampling thread: the samples since `since` added up by their app frames (up to 14, innermost
+    /// first), appended to `path`. Names are looked up here, with no cache: this runs once per stall.
+    private static func writeStall(to path: String, since: UInt64, seconds: Double, scale: Double) {
+        let app = "/\(Bundle.main.bundleURL.lastPathComponent)/"
+        var chains: [String: Int] = [:]
+        var taken = 0
+        var back = written - 1
+        let oldest = max(0, written - slots)
+        while back >= oldest, taken < 2000 {
+            let slot = back % slots
+            back -= 1
+            if times[slot] < since { break }
+            let count = Int(counts[slot])
+            guard count > 0 else { continue }
+            taken += 1
+            var frames: [String] = []
+            var leaf: String?
+            for index in 0..<count {
+                guard let address = addresses[slot * depth + index] else { continue }
+                var info = Dl_info()
+                guard dladdr(address, &info) != 0 else { continue }
+                let file = info.dli_fname.map { String(cString: $0) } ?? "?"
+                let symbol = info.dli_sname.map { short(demangle(String(cString: $0))) } ?? "?"
+                if symbol.contains("ChatFrameSampler") || symbol == "_sigtramp" { continue }
+                if file.contains(app) {
+                    if frames.count < 14 { frames.append(symbol) }
+                } else if leaf == nil, frames.isEmpty {
+                    leaf = symbol
+                }
+            }
+            chains[([leaf ?? "-"] + frames).joined(separator: "\n    < "), default: 0] += 1
+        }
+        var text = String(format: "STALL main thread busy, no sleep for %.2f s, %d samples\n", seconds, taken)
+        for (chain, count) in chains.sorted(by: { $0.value > $1.value }).prefix(6) {
+            text += "  \(count) samples:\n    \(chain)\n"
+        }
+        guard let data = text.data(using: .utf8) else { return }
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
 
     private static func short(_ symbol: String) -> String {
         var text = symbol

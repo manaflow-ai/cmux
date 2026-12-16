@@ -170,6 +170,8 @@ pub(super) fn apply_antigravity_spawn_env(
     if let Ok(private) = crate::agent_login::antigravity_home::private_home(store) {
         env.insert("HOME".into(), private.display().to_string());
     }
+    let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
+    env.insert(name.into(), value.into());
     env.insert("GEMINI_API_KEY".into(), String::new());
     env.insert("GOOGLE_API_KEY".into(), String::new());
 }
@@ -316,7 +318,8 @@ mod tests {
         .unwrap();
         let cmd = crate::agent::harness_command("antigravity", &profile, root.path(), None, None)
             .unwrap();
-        let argv: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let argv: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(argv, vec!["acp", "--gemini-dir", account_home.to_string_lossy().as_ref()]);
     }
 }
