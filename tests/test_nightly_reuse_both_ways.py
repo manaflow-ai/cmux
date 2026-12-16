@@ -21,6 +21,7 @@ key). Both are checked here against the same edits:
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -31,8 +32,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(ROOT / "tests"))
+import app_build_manifest  # noqa: E402
+import nightly_mobile_host_reuse as host  # noqa: E402
 import job_input_fingerprint as fingerprint  # noqa: E402
-from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, git  # noqa: E402
+from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, git, git_fixture_env  # noqa: E402
 
 DIGEST = ROOT / "scripts/ci/app_input_digest.py"
 FILES = {
@@ -61,11 +64,11 @@ FILES = {
 }
 
 
-class BothWays(unittest.TestCase):
+class NightlyFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        git(self.root, "init", "-q")
+        git_fixture_env.init_repo(self.root)
         for name, text in FILES.items():
             self.write(name, text)
         self.commit()
@@ -86,6 +89,8 @@ class BothWays(unittest.TestCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "--allow-empty", "-m", message)
 
+
+class BothWays(NightlyFixture):
     def keys(self) -> tuple[str, str]:
         extra = [f"{name}={value}" for name, value in {**TOOLCHAIN, **FLAGS}.items()]
         product = fingerprint.fingerprint(str(self.root), "HEAD", "nightly-release-product", extra)[0]
@@ -167,6 +172,106 @@ class BothWays(unittest.TestCase):
         before = self.keys()
         gitlink("2" * 40)
         self.assertKeysChanged(before, "a ghostty submodule bump")
+
+
+PLANNER = ROOT / "scripts/measure/nightly-evidence-plan.py"
+HOST_TOOLCHAIN = "a" * 64
+
+
+class EvidencePlan(NightlyFixture):
+    def setUp(self):
+        super().setUp()
+        snapshot = tempfile.TemporaryDirectory()
+        self.addCleanup(snapshot.cleanup)
+        self.store = Path(snapshot.name)
+        self.original = self.edit("cmux-next-ios/rust/src.rs")
+        planned = self.plan()
+        self.digest = planned["app_input_digest"]
+        self.dmg = self.store / "cmux-nightly-next-macos-arm64-7701.dmg"
+        self.dmg.write_bytes(b"fixture")
+        _, self.record = app_build_manifest.build_manifest(dict(
+            APP_INPUT_DIGEST=self.digest, HEAD_SHA=self.original, BUILD_SHA=self.original,
+            DMG=str(self.dmg), RUN_ID="77", NOTARY_SUBMISSION_ID="submission"))
+        self.manifest = self.store / "builds/app" / self.digest / "manifest.json"
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_text(json.dumps(self.record))
+        source = planned["mobile_host"]["source"]
+        key = "b" * 64
+        (self.store / "host.env").write_text(f"source={source}\nkey={key}\ntoolchain={HOST_TOOLCHAIN}\n")
+        cache = self.store / ".nightly-mobile-host"
+        cache.mkdir()
+        self.binary = cache / host.BINARY
+        self.binary.write_bytes(b"mobile")
+        (cache / (host.BINARY + ".ref")).write_text(self.original)
+        (cache / "manifest.json").write_text(json.dumps(dict(
+            key=key, sha256=host.digest(b"mobile"), ref_sha256=host.digest(self.original.encode()))))
+
+    def edit(self, name):
+        self.append(name, "# change\n")
+        self.commit(name)
+        return git(self.root, "rev-parse", "HEAD").strip()
+
+    def plan(self, *options, code=0, candidate="HEAD"):
+        sha = git(self.root, "rev-parse", candidate).strip()
+        result = subprocess.run([sys.executable, "-IB", PLANNER, self.store, "--candidate", sha,
+                                 "--toolchain", HOST_TOOLCHAIN, *options], cwd=self.root, timeout=20,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_docs_reuse_complete_output_and_package_edit_keeps_host(self):
+        docs = self.edit("docs/guide.md")
+        self.edit("scripts/ci/pack_helpers.py")
+        decision = self.store / "decision.env"
+        decision.write_text(f"app_input_digest_sha={docs}\napp_input_digest={self.digest}\nskip_unchanged=true\n"
+                            f"published_sha={self.original}\nwould_reuse=true\n")
+        plan = self.plan("--decision", decision, candidate=docs)
+        self.assertTrue(plan["agrees_with_skip"])
+        self.assertTrue(plan["agrees_with_inputs"])
+        self.assertEqual(plan["app"]["producer"], self.original)
+        self.assertEqual(plan["would_run"], [])
+        package = self.plan()
+        self.assertNotEqual(package["app_input_digest"], self.digest)
+        self.assertEqual(package["app"]["status"], "missing")
+        self.assertEqual(package["mobile_host"]["status"], "completed")
+        self.assertEqual(package["would_run"], ["build-nightly-app"])
+        self.edit("cmux-next-ios/rust/src.rs")
+        self.assertEqual(self.plan()["would_run"], ["build-mobile-host", "build-nightly-app"])
+
+    def test_incomplete_evidence_cannot_skip_work(self):
+        self.manifest.write_text(json.dumps(dict(self.record, notarization_submission_id=None)))
+        self.assertEqual(self.plan()["would_run"], ["locate-notarization"])
+        self.dmg.write_bytes(b"corrupted")
+        self.binary.write_bytes(b"corrupted")
+        bad = self.plan()
+        self.assertEqual([bad[k]["status"] for k in ("app", "mobile_host")], ["invalid"] * 2)
+        self.assertEqual(bad["would_run"], ["build-mobile-host", "build-nightly-app"])
+        self.manifest.unlink()
+        self.manifest.symlink_to(self.store / "unreadable")
+        self.assertEqual(self.plan()["app"]["status"], "unavailable")
+
+    def test_missing_local_inputs_and_read_only_snapshot(self):
+        def inventory():
+            return {p: p.read_bytes() for p in self.store.rglob("*") if p.is_file()}
+
+        before = inventory()
+        self.assertEqual(self.plan()["app"]["status"], "completed")
+        self.assertEqual(inventory(), before)
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
+        self.assertEqual(self.plan(candidate="0" * 40, code=2)["status"], "unavailable")
+        self.manifest.write_text('{"schema": 1, "schema": 1}')
+        self.assertEqual(self.plan()["app"]["status"], "invalid")
+
+    def test_wrong_digest_producer_and_toolchain(self):
+        other = self.edit("scripts/ci/pack_helpers.py")
+        self.manifest.write_text(json.dumps(dict(self.record, commit=other)))
+        plan = self.plan("--toolchain", "c" * 64, candidate=self.original)
+        self.assertEqual(plan["app"]["status"], "invalid")
+        self.assertEqual(plan["mobile_host"]["status"], "missing")
+        decision = self.store / "decision.env"
+        decision.write_text(f"app_input_digest_sha={other}\napp_input_digest={self.digest}\nskip_unchanged=true\n")
+        self.assertEqual(self.plan("--decision", decision, code=2)["status"], "invalid")
+        self.assertEqual(self.plan("--decision", decision, code=2, candidate=self.original)["status"], "invalid")
 
 
 class KeysAgree(unittest.TestCase):
