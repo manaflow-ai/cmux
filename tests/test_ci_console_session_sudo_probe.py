@@ -77,6 +77,15 @@ def main() -> int:
                 or "isolation directory is unavailable" in result.stderr):
             failures.append(f"isolated partial sudoers must fail naming the refusal: {result!r}")
 
+        # Isolated run in the runner's own Aqua session, not the console owner's: a
+        # NOPASSWD for `true` alone must not turn the in-place run its twin without
+        # that line takes into a failure (app-host shards 1, 3 and 7, 2026-12-09).
+        result = run(bindir, temp, "502", "Aqua", "1")
+        if (result.returncode != 37 or result.stdout != "ran"
+                or "::warning::Cannot enter console user" not in result.stderr
+                or "::error::" in result.stderr):
+            failures.append(f"isolated partial sudoers in its own Aqua must run in place: {result!r}")
+
         # Not an isolated run: keep the documented fallback.
         result = run(bindir, temp, "502", "Background", "0")
         if (result.returncode != 37 or result.stdout != "ran"

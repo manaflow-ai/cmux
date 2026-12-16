@@ -55,6 +55,13 @@ export function navItemsForLocale(
   });
 }
 
+/** The first path segment of every classic docs page in the sidebar (`/docs/<slug>`). */
+export function classicDocSlugs(): Set<string> {
+  return new Set(
+    flatNavItems(navItems).flatMap((item) => item.href.match(/^\/docs\/([^/]+)/u)?.[1] ?? []),
+  );
+}
+
 export function navItemContentLocale(item: NavLink, locale: string): Locale {
   const requestedLocale = locale as Locale;
   if (!item.contentLocales || item.contentLocales.includes(requestedLocale)) {
@@ -205,9 +212,11 @@ export const navItems: NavEntry[] = [
       { titleKey: "nextAgentSpend", href: "/docs/next/agent-spend", locales: baseDocsLocales },
       { titleKey: "nextOpenModels", href: "/docs/next/open-models", locales: baseDocsLocales },
       { titleKey: "nextWorkspaces", href: "/docs/next/workspaces", locales: baseDocsLocales },
+      { titleKey: "nextLayout", href: "/docs/next/layout", locales: baseDocsLocales },
       { titleKey: "nextSpaces", href: "/docs/next/spaces", locales: baseDocsLocales },
       { titleKey: "nextPalette", href: "/docs/next/command-palette", locales: baseDocsLocales },
       { titleKey: "nextBrowser", href: "/docs/next/browser", locales: baseDocsLocales },
+      { titleKey: "nextNotifications", href: "/docs/next/notifications", locales: baseDocsLocales },
       { titleKey: "nextMarkdown", href: "/docs/next/markdown", locales: baseDocsLocales },
       { titleKey: "nextRemote", href: "/docs/next/remote", locales: baseDocsLocales },
       { titleKey: "nextServer", href: "/docs/next/server", locales: baseDocsLocales },

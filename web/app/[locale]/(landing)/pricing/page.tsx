@@ -567,7 +567,7 @@ function PricingContent({
 
   return (
     <div className="min-h-screen">
-      <SiteHeader />
+      <SiteHeader edition="classic" />
 
       <main className="w-full max-w-6xl mx-auto px-6 py-16 sm:py-20">
         {/* Post-checkout / billing states from /api/billing/checkout */}
