@@ -4720,8 +4720,11 @@ export class AcpmuxDirectClient {
     // acpmux left this chat's stream out while the page was hidden (`quietHidden`, server/delivery.rs).
     // On a show `wake` asks before `syncView`'s `_acpmux/view`, whose `_acpmux/lagged {reason: "hidden"}`
     // reads the hole: the records left out read as missed, written long ago, and the pane reconnected
-    // and rebuilt the chat on every show. Held at ask or answer: read the hole.
+    // and rebuilt the chat on every show. Held at ask or answer: read the hole. Only a wake or quiet check
+    // reads it: a Stop or send that did not end is a stall the hole does not explain, and reconnects as before.
+    const readsHole = cause === "wake" || cause === "quiet";
     const quietHole = () => {
+      if (!readsHole) return undefined;
       const hole = this.quietHiddenHole;
       return hole?.sessionId === sessionId && hole.generation === generation ? hole.afterSeq : undefined;
     };
