@@ -516,7 +516,7 @@ jobs:
       PREPARE_DRAFT: ${{ inputs.prepare_draft_id }}
       RELEASE_VARIANT: universal
       NIGHTLY_COMPILE_ARCHS: arm64 x86_64
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro') || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
     timeout-minutes: 60
     outputs:
       ready: ${{ (steps.presign-probe.outputs.hit == 'true' || steps.presign-save.outputs.saved == 'true') && 'true' || 'false' }}
