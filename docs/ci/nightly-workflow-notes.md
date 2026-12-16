@@ -545,3 +545,12 @@ nightly-next-one and build-nightly-app), moved here word for word to keep the wo
 - A warm slot holds the submodule commits already: check them out with no network (https refused, so a missing one fails here instead of cloning anonymously), then fetch only with the App's token. Without the mirror rewrite: a clone from a mirror here skips its refs/pins and leaves no HEAD.
 
 - A hybrid ref capture (cmux-next.yml, `hybrid_ref_capture`) fetches the same-tree cmux-tui of the PR head it is dispatched at; an unpublished tree fails it before any build. On 2026-11-26 22:3xZ feat-cmux-next took a merge about every 30 s while cmux-tui-artifacts built one tree per 60-min window, so none of the last 186 commits had a published tree (the newest was 328c5eab, 21:12Z). Dispatch a capture at a PR head whose `scripts/cmux-next/pin-cmux-tui.sh key` answers 200 on files.cmux.com, for example a docs-only branch off the newest published commit.
+
+## note-55
+
+Two comments of nightly.yml moved here word for word to keep the workflow under the room line of
+tests/test_ci_workflow_file_size.py (480,000 bytes):
+
+- pack-nightly-dmg-kit's "Restore pinned Node 22 from the CI cache bucket" (`&restore-pinned-node-22`): setup-node on a Mac with no copy in its tool cache reads GitHub's version manifest; when that request is dropped the action exits 0 with nothing on PATH (run 49626987645: "Attempting to download 22.23.4..." and nothing more, then the pack step's `command -v node` ended the job with a bare exit 1). The restore puts the pinned Node in the tool cache first, so setup-node reads nothing; the check after it installs Node itself (nodejs.org, sha256 checked) or fails the step by name.
+
+- nightly-next-one's "Package unsigned app for signer shadow": The shadow signs what x64 signs: the app after the channel identity (x58) and the SSH manifest (x59), so its bundle id, helper names and server helper match the live app's. Inline (sync), so no process remains when the cert enters at x61.

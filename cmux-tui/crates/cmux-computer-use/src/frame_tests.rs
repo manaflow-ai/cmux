@@ -79,9 +79,8 @@ fn native_size_encoded_png_preserves_pixels_and_geometry() {
     assert_eq!(encoded.geometry.height, 30);
     assert_eq!(encoded.geometry.points_per_pixel, 0.5);
     assert_eq!(encoded.digest, fnv(&expected.rgba));
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.png_base64.unwrap())
-        .unwrap();
+    let bytes =
+        base64::engine::general_purpose::STANDARD.decode(encoded.png_base64.unwrap()).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = decoder.read_info().unwrap();
     let mut decoded = vec![0; expected.rgba.len()];
@@ -147,9 +146,8 @@ fn profile_frame_stages() {
 
             let input = source.clone();
             let start = Instant::now();
-            let unchanged = black_box(
-                process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap(),
-            );
+            let unchanged =
+                black_box(process(input, &rects, DEFAULT_MAX_EDGE, Some(digest), false).unwrap());
             timings[6][run] = start.elapsed().as_secs_f64() * 1000.0;
             assert!(unchanged.unchanged && unchanged.png_base64.is_none());
         }
@@ -225,8 +223,7 @@ fn metadata_observations_preserve_redacted_digest_and_mapping() {
     for max_edge in [20, 100] {
         let full = process_observation(raw.clone(), &rects, max_edge, None, true).unwrap();
         let before = png_encodes();
-        let metadata =
-            process_observation_metadata(raw.clone(), &rects, max_edge, None).unwrap();
+        let metadata = process_observation_metadata(raw.clone(), &rects, max_edge, None).unwrap();
         assert_eq!(metadata.geometry, full.geometry);
         assert_eq!(metadata.digest, full.digest);
         assert_eq!(metadata.redacted, full.redacted);
@@ -257,12 +254,7 @@ fn rounded_resize_preserves_both_axes_at_negative_origins() {
     let edge = g.to_global(37.0, 28.0);
     assert!((edge.x - (-150.0 + 103.0 / 1.25)).abs() < 1e-9);
     assert!((edge.y - (-80.0 + 77.0 / 1.25)).abs() < 1e-9);
-    let r = Rect {
-        x: -150.0,
-        y: -80.0,
-        width: 103.0 / 1.25,
-        height: 77.0 / 1.25,
-    };
+    let r = Rect { x: -150.0, y: -80.0, width: 103.0 / 1.25, height: 77.0 / 1.25 };
     assert_eq!(g.to_pixels(&r), Rect { x: 0.0, y: 0.0, width: 37.0, height: 28.0 });
 }
 
@@ -279,10 +271,7 @@ fn seeded_resize_geometry_preserves_target_positions() {
         let h = 25 + next() % 99;
         let scale = [1.0, 1.25, 1.5, 2.0][(next() >> 16) as usize % 4];
         let max_edge = 17 + next() % 31;
-        let origin = Point {
-            x: (next() % 400) as f64 - 200.0,
-            y: (next() % 400) as f64 - 200.0,
-        };
+        let origin = Point { x: (next() % 400) as f64 - 200.0, y: (next() % 400) as f64 - 200.0 };
         let mut raw = frame(w, h, scale);
         raw.origin = origin;
         let g = process(raw, &[], max_edge, None, false).unwrap().geometry;

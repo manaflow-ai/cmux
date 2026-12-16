@@ -177,18 +177,19 @@ extension MainPaneGutterSuites {
             #expect(same(mainPaneBackground(root), pane))
         }
 
-        /// The app's default window style (`flat` since #76900; the curved `shell` draws no straight
-        /// sidebar line, see below): the sidebar is the pane's color, parted by its hairline edge line.
-        @Test func byDefaultTheSidebarIsThePanesColorWithAnEdgeLine() async {
-            let design = DesignSettingsHeld.Snapshot.take()
-            defer { reset(design) }
-            load(appearance(["chromeStyle": .string(ChromeStyle.flat.rawValue)]))
+        /// The default inside the curved main pane: the sidebar is the pane's color, and the rounded
+        /// shell parts it from the content card by tone, not a straight line (`ChromeStyle.shell`
+        /// leaves `sidebar.border` off since #76900).
+        @Test func byDefaultTheSidebarIsThePanesColorWithNoEdgeLine() async {
+            let saved = DesignSettingsHeld.Snapshot.take()
+            load(.object([:]))
+            defer { MainPaneGutterSuites.pinsCornerFlushOff(false); saved.restore() }
             let (window, root) = openRoot()
             defer { window.close() }
             let pane = root.themeTokens.surfaceBackground.withAlpha(1)
             await settle(root) { same(sidebarBackground(root), pane) }
             #expect(same(sidebarBackground(root), pane), "the sidebar is \(sidebarBackground(root)), the pane \(pane)")
-            #expect(Metrics.sidebarBorderWidth > 0, "the sidebar shows no edge line")
+            #expect(Metrics.sidebarBorderWidth == 0, "the shell sidebar draws an edge line of \(Metrics.sidebarBorderWidth) pt")
             #expect(same(mainPaneBackground(root), pane))
         }
 
