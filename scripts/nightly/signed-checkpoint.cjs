@@ -179,14 +179,59 @@ function restore() {
   assert.equal(read('CMUXCommit'), env.BUILD_SHA.slice(0, 7));
   assert.equal(native('lipo', '-archs', path.join(app, 'Contents/MacOS', read('CFBundleExecutable'))), 'arm64');
 
+  function existsEntry(p) {
+    try {
+      fs.lstatSync(p);
+      return true;
+    } catch (err) {
+      if (err.code === 'ENOENT') return false;
+      throw err;
+    }
+  }
+  function installDir(from, target) {
+    const absTarget = path.resolve(target);
+    const parent = path.dirname(absTarget);
+    const base = path.basename(absTarget);
+    const tag = '.restore-' + process.pid + '-' + crypto.randomBytes(6).toString('hex');
+    const next = path.join(parent, base + tag + '-next');
+    const prev = path.join(parent, base + tag + '-prev');
+    let copied = false;
+    try {
+      fs.renameSync(from, next);
+    } catch (err) {
+      if (err.code !== 'EXDEV') throw err;
+      try {
+        fs.cpSync(from, next, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+      } catch (cpErr) {
+        fs.rmSync(next, { recursive: true, force: true });
+        throw cpErr;
+      }
+      copied = true;
+    }
+    let movedPrev = false;
+    try {
+      if (existsEntry(absTarget)) {
+        fs.renameSync(absTarget, prev);
+        movedPrev = true;
+      }
+      fs.renameSync(next, absTarget);
+    } catch (err) {
+      if (movedPrev && !existsEntry(absTarget)) {
+        try { fs.renameSync(prev, absTarget); } catch (_) {}
+      }
+      fs.rmSync(next, { recursive: true, force: true });
+      throw err;
+    }
+    if (movedPrev) fs.rmSync(prev, { recursive: true, force: true });
+    if (copied) fs.rmSync(from, { recursive: true, force: true });
+  }
+
   // Commit only after every file authenticates and both tickets verify.
   // Installation errors stop this attempt, never mix fresh and restored inputs.
   for (const group of ['remote-daemon-assets', 'cef-runtime', 'language-packs']) {
     const from = path.join(stage, group);
     if (!fs.existsSync(from)) continue;
-    const target = location(group);
-    if (fs.existsSync(target)) fs.renameSync(target, path.join(stage, 'before-' + group));
-    fs.renameSync(from, target);
+    installDir(from, location(group));
   }
   for (const name of [release, immutable]) fs.copyFileSync(dmg, name, fs.constants.COPYFILE_EXCL);
   fs.appendFileSync(env.GITHUB_ENV, 'CHANNEL_APP_PATH=' + app + '\n');

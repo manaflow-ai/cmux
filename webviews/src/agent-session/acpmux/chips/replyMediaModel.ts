@@ -22,7 +22,8 @@ export function webURL(src: string): URL | undefined {
 export function isRemoteMedia(src: string): boolean {
   const url = webURL(src);
   if (!url) return false;
-  const attachment = url.hostname === "github.com" && !url.port && !url.search && !url.hash && ATTACHMENT.test(url.pathname);
+  const attachment =
+    url.hostname === "github.com" && !url.port && !url.search && !url.hash && ATTACHMENT.test(url.pathname);
   return attachment || mediaKind(url.pathname) !== undefined;
 }
 
@@ -33,7 +34,9 @@ export function isRemoteMedia(src: string): boolean {
 export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
   const sources = policy.clickFreeMediaSources;
   if (policy.remoteImages !== "click" || !Array.isArray(sources) || !isRemoteMedia(src)) return false;
-  return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
+  return sources.some(
+    (prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix),
+  );
 }
 
 /// The host request that opens `source` in a tab, as a link to it would open: a web video
@@ -87,11 +90,15 @@ export async function loadPlayableMediaOutcome(
   const known = web ? webGranted.get(source) : undefined;
   if (known) return { src: known };
   const asked = web && auto;
-  const { reply, code } = await callChipHostWithCode("media.load", asked ? { src: source, auto: true } : { src: source });
+  const { reply, code } = await callChipHostWithCode(
+    "media.load",
+    asked ? { src: source, auto: true } : { src: source },
+  );
   const url = (reply as { src?: unknown } | undefined)?.src;
   // The gallery's fixture answers a data URL; the page's CSP plays only its own media URLs, on the
   // pane's own host or the shared page host (`cmux-page://cmux.agent/__media/`).
-  if (typeof url !== "string" || !GRANTED_MEDIA.test(url)) return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
+  if (typeof url !== "string" || !GRANTED_MEDIA.test(url))
+    return { declined: asked && code !== undefined && NEEDS_CLICK.has(code) };
   if (web) webGranted.set(source, url);
   return { src: url };
 }
