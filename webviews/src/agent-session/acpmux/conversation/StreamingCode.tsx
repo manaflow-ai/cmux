@@ -71,7 +71,7 @@ const PlainCodeChunk = memo(function PlainCodeChunk({ text, baseIndex }: { text:
   const lines = useMemo(() => text.split("\n"), [text]);
   return (
     <>
-      {lines.map((line, i) => (
+      {lines.slice(0, CODE_CHUNK_LINES).map((line, i) => (
         <div key={baseIndex + i} className="cv-code-plain__line">
           {line || "​"}
         </div>
