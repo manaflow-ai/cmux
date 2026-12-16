@@ -264,7 +264,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   host.replaceChildren();
-  for (const socket of [...Daemon.open]) socket.close();
+  for (const socket of Daemon.open) socket.close();
   Daemon.open.clear();
   dom.window.localStorage.clear();
   dom.window.sessionStorage.clear();
