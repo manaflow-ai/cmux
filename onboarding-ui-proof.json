@@ -1,7 +1,7 @@
 {
   "steps": [
     {
-      "cmux": ["action", "run", "home.makeItYours"],
+      "rpc": {"method": "action.run", "params": {"action": "home.makeItYours", "origin": "user", "focus": true}},
       "name": "Open Make cmux Yours onboarding",
       "record": true
     },
