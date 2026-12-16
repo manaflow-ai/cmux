@@ -235,32 +235,38 @@ impl Hub {
     }
 
     /// Serves the disk copy (`model_lists`, stale) for each ACP profile that has no list yet and
-    /// was probed under the same profile. Also after a catalog reload: a profile found on the
-    /// login PATH appears only then. Restores cached reasoning efforts so the picker never shows
-    /// "None" before the background probe finishes.
+    /// was probed under the same profile, else the list acpmux ships for its agent
+    /// (`bundled_models.rs`: Antigravity's, whose probe can wait minutes at a cold start). Also
+    /// after a catalog reload: a profile found on the login PATH appears only then. Restores
+    /// cached reasoning efforts so the picker never shows "None" before the background probe
+    /// finishes.
     pub(super) fn serve_acp_cache(
         &self,
         harnesses: &std::collections::BTreeMap<String, HarnessProfile>,
     ) {
-        let cached = self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner);
-        if cached.is_empty() {
+        // A capture fixture's harnesses show no list of this host's, nor a shipped one.
+        if crate::harness_fixture::active().is_some() {
             return;
         }
+        let cached = self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner);
         let lists: Vec<_> = harnesses
             .iter()
             .filter_map(|(name, profile)| {
                 if profile.kind != crate::config::HarnessKind::Acp {
                     return None;
                 }
-                let entry = cached.get(name)?;
-                if entry.profile != AcpCache::profile_key(profile) {
-                    return None;
-                }
-                Some((name.clone(), entry.list.clone()))
+                let kept = cached
+                    .get(name)
+                    .filter(|entry| entry.profile == AcpCache::profile_key(profile))
+                    .map(|entry| entry.list.clone());
+                let list = kept.or_else(|| super::bundled_models::bundled_acp_list(name, profile))?;
+                Some((name.clone(), list))
             })
             .collect();
         drop(cached);
-        self.model_lists.serve_acp_from_disk_with(lists);
+        if !lists.is_empty() {
+            self.model_lists.serve_acp_from_disk_with(lists);
+        }
     }
 
     /// A probe of `name` under `profile` answered: its list goes to disk when the disk copy is
@@ -294,7 +300,8 @@ impl Hub {
                 }
                 hub.model_lists.acp_list(&harness)
             };
-            let Some(list) = list else { return Ok(()) };
+            // The shipped list (`bundled_models.rs`) is no answer of this machine's agent.
+            let Some(list) = list.filter(|list| !list.bundled) else { return Ok(()) };
             let entry = AcpCachedEntry { profile: AcpCache::profile_key(&profile), list };
             if hub.acp_cached.lock().unwrap_or_else(PoisonError::into_inner).get(&harness)
                 != Some(&entry)
@@ -997,3 +1004,6 @@ mod parity_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "bundled_models_tests.rs"]
+mod bundled_tests;
