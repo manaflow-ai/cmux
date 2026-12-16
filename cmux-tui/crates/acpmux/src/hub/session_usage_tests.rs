@@ -147,3 +147,46 @@ fn sample_reads_this_process_tree() {
     assert!(me.load.rss_bytes > 0);
     assert_eq!(got.rss_bytes, me.load.rss_bytes);
 }
+
+/// The per-session status sample is a bounded part of `host_pressure.agents`: this measurement
+/// keeps the cost visible as the number of live agent sessions grows (RFD 0254 Slice 4). Run with
+/// `cargo test -p acpmux --lib session_usage_cost -- --ignored --nocapture --test-threads=1` and
+/// carry the `SESSION-USAGE-COST` lines into the PR's before/after table.
+#[test]
+#[ignore = "manual per-session status cost measurement"]
+fn session_usage_cost_by_session_count() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    const SIZES: [usize; 3] = [100, 1_000, 3_000];
+    const ROUNDS: usize = 10;
+    let t0 = Instant::now();
+    let dt = Duration::from_secs(3);
+    for n in SIZES {
+        let baseline: Vec<_> = (0..n)
+            .map(|i| {
+                (
+                    roots(&format!("s-{i:05}"), &[i as u32 + 1]),
+                    vec![(i as u32 + 1, 0, 1_024)],
+                )
+            })
+            .collect();
+        let current: Vec<_> = (0..n)
+            .map(|i| {
+                (
+                    roots(&format!("s-{i:05}"), &[i as u32 + 1]),
+                    vec![(i as u32 + 1, 3_000_000_000, 2_048)],
+                )
+            })
+            .collect();
+        let started = Instant::now();
+        for _ in 0..ROUNDS {
+            let first = advance(State::default(), baseline.clone(), t0, None);
+            let measured = advance(first, current.clone(), t0 + dt, Some(dt));
+            assert_eq!(measured.last.sessions.len(), n);
+            black_box(measured);
+        }
+        let per_sample_us = started.elapsed().as_secs_f64() * 1e6 / ROUNDS as f64;
+        eprintln!("SESSION-USAGE-COST n={n} per_sample_us={per_sample_us:.1}");
+    }
+}
