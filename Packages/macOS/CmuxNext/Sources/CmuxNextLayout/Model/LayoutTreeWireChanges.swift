@@ -1,13 +1,13 @@
-struct LayoutTreeWireHandleRequest: Encodable {
+nonisolated struct LayoutTreeWireHandleRequest: Encodable {
     var handle: String
 }
 
-struct LayoutTreeWirePaneChange: Decodable {
+nonisolated struct LayoutTreeWirePaneChange: Decodable {
     var pane: PaneID
     var rect: LayoutTreeWireRect
 }
 
-struct LayoutTreeWireDivider: Decodable {
+nonisolated struct LayoutTreeWireDivider: Decodable {
     var id: SplitID
     var axis: SplitAxis
     var frame: LayoutTreeWireRect

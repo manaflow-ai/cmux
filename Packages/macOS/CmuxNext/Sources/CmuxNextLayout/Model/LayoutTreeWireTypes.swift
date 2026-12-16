@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// The rectangle used by `cmux_layout_reducer`'s incremental split-tree wire.
-struct LayoutTreeWireRect: Codable, Equatable {
+nonisolated struct LayoutTreeWireRect: Codable, Equatable {
     var x: Double
     var y: Double
     var w: Double
@@ -17,12 +17,12 @@ struct LayoutTreeWireRect: Codable, Equatable {
     var cgRect: CGRect { CGRect(x: x, y: y, width: w, height: h) }
 }
 
-struct LayoutTreeWireSize: Codable, Equatable {
+nonisolated struct LayoutTreeWireSize: Codable, Equatable {
     var width: Double
     var height: Double
 }
 
-struct LayoutTreeWireStyle: Codable, Equatable {
+nonisolated struct LayoutTreeWireStyle: Codable, Equatable {
     var minimumPane: LayoutTreeWireSize
     var dividerThickness: Double
     var dividerHitThickness: Double

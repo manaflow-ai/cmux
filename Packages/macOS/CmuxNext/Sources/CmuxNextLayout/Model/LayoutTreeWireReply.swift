@@ -1,12 +1,12 @@
 import CoreGraphics
 
-struct LayoutTreeWireOps: Decodable {
+nonisolated struct LayoutTreeWireOps: Decodable {
     var visits: UInt64
     var minimumUpdates: UInt64
     var frameApplies: UInt64
 }
 
-struct LayoutTreeWireReply: Decodable {
+nonisolated struct LayoutTreeWireReply: Decodable {
     var panes: [LayoutTreeWirePaneChange]
     var dividers: [LayoutTreeWireDivider]
     var removedPanes: [PaneID]
@@ -59,6 +59,6 @@ struct LayoutTreeWireReply: Decodable {
     }
 }
 
-struct LayoutTreeWireFreeReply: Decodable {
+nonisolated struct LayoutTreeWireFreeReply: Decodable {
     var removed: Bool
 }
