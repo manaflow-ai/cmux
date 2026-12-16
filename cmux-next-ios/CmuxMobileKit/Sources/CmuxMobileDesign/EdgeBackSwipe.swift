@@ -122,7 +122,7 @@ public enum EdgeBackSwipe {
         rootPops.append(RootPop(navigation: navigation, recognizer: recognizer))
     }
 
-    static func rootPop(of navigation: UINavigationController) -> UIGestureRecognizer? {
+    public static func rootPop(of navigation: UINavigationController) -> UIGestureRecognizer? {
         rootPops.first { $0.navigation === navigation }?.recognizer
     }
 

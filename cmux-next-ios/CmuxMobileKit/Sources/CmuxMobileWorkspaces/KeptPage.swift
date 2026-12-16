@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import Observation
 import SwiftUI
 import UIKit
@@ -25,6 +26,53 @@ public struct KeptPageControl {
     }
 }
 
+/// The workspace pages kept built over the list, the newest last, and the `workspacePage` (the
+/// shell's count of pages shown by code) each was built for: a page kept off screen keeps the
+/// identity it was built with, so a link that shows another workspace never rebuilds it; the
+/// page up takes the new count, as a pushed page is built again when code shows it.
+public struct KeptPages: Equatable {
+    /// The page up and the one left before it: each holds its tabs, transcripts and web views.
+    public static let limit = 2
+
+    public private(set) var pages: [Workspace] = []
+    private var builtAt: [String: Int] = [:]
+
+    public init() {}
+
+    /// `workspace` came up (shown by `page`): it is the newest, and the oldest past the limit is let go.
+    public mutating func show(_ workspace: Workspace, page: Int) {
+        builtAt[workspace.id] = page
+        pages.removeAll { $0.id == workspace.id }
+        pages.append(workspace)
+        if pages.count > Self.limit { pages.removeFirst(pages.count - Self.limit) }
+        builtAt = builtAt.filter { id, _ in pages.contains { $0.id == id } }
+    }
+
+    /// Only `id`'s page stays (another team's workspaces left the list).
+    public mutating func keepOnly(_ id: String?) {
+        pages.removeAll { $0.id != id }
+        builtAt = builtAt.filter { $0.key == id }
+    }
+
+    public func contains(_ id: String) -> Bool { pages.contains { $0.id == id } }
+
+    /// The view identity of `id`'s page: the current count for the page up, else the one it was built with.
+    public func identity(of id: String, up: Bool, page: Int) -> String {
+        "\(id)#\(up ? page : builtAt[id] ?? page)"
+    }
+
+    /// What the layer draws: the kept pages still open, the one `top` names last (above the rest) even
+    /// before it is kept, and which of them is up. A page not kept yet is built off screen on this pass
+    /// and slides in on the next, as a push lays its page out before moving it: built in place under
+    /// the slide, a loading transcript's rows moved 36 to 45 pt after they first stood (the chat bench's
+    /// cold opens).
+    public func layer(top: Workspace?, isOpen: (String) -> Bool) -> (pages: [Workspace], up: String?) {
+        var drawn = pages.filter { $0.id != top?.id && isOpen($0.id) }
+        if let top { drawn.append(top) }
+        return (drawn, top.flatMap { contains($0.id) ? $0.id : nil })
+    }
+}
+
 /// How far the back swipe has moved the page on screen toward the trailing edge, in points (0 at
 /// rest). Read only by the slide's modifiers, so a swipe's frames redraw nothing else.
 @MainActor @Observable public final class KeptPageDrag {
@@ -40,6 +88,13 @@ public struct KeptPageControl {
 /// pops are the swipe (`WorkspaceBackSwipe`) and this one stays out.
 struct KeptBackSwipe: UIViewControllerRepresentable {
     let control: KeptPageControl
+
+    /// Let go `across` points toward the trailing edge at `velocity` (points a second, toward it
+    /// positive): past half the page, or flicked after a start, the swipe goes back to the list; else
+    /// the page springs back. UIKit's interactive pop decides the same way.
+    static func commits(across: CGFloat, velocity: CGFloat, width: CGFloat) -> Bool {
+        across > width / 2 || (velocity > 500 && across > 20)
+    }
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {
@@ -98,8 +153,7 @@ struct KeptBackSwipe: UIViewControllerRepresentable {
                 control.drag.x = min(across, width)
             case .ended:
                 let velocity = pan.velocity(in: page).x * sign
-                let commit = across > width / 2 || (velocity > 500 && across > 20)
-                finish(commit, control: control)
+                finish(KeptBackSwipe.commits(across: across, velocity: velocity, width: width), control: control)
             default:
                 finish(false, control: control)
             }

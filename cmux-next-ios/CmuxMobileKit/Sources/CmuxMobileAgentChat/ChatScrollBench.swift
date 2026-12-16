@@ -2143,6 +2143,13 @@ final class ChatScrollBench: NSObject {
                 totals["openShiftPt"] = num(most("open", "shiftPt"), 1)
                 totals["openShiftFrames"] = sum("open", "shiftFrames")
                 totals["openOpened"] = values("open", "ms").count
+                // Frames over 100 ms on the warm opens alone (a chat opened again) and on the cold ones (a
+                // workspace whose page is built on the open).
+                func over100(_ lines: [[String: Any]]) -> Int {
+                    lines.reduce(0) { $0 + ((($1["hitch"] as? [String: Any])?["over100"] as? NSNumber)?.intValue ?? 0) }
+                }
+                totals["openWarmOver100"] = over100(warm)
+                totals["openColdOver100"] = over100(cold)
                 // The leaves to the list before each open (the pop).
                 totals["leaveOver100"] = sum("open", "leaveOver100")
                 totals["leaveWorstMs"] = num(most("open", "leaveWorstMs"), 1)

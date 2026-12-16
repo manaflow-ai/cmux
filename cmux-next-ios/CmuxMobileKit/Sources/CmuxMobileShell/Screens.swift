@@ -86,10 +86,8 @@ struct WorkspacesScreen: View {
     /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
     /// when no connection banner applies (``WorkspacesList/updatingNotice``).
     @State private var listUpdating = false
-    /// Workspace pages kept built (`keptLayer`), the newest last.
-    @State private var kept: [Workspace] = []
-    /// The `workspacePage` each kept page was built for: a page kept off screen keeps its identity.
-    @State private var builtAt: [String: Int] = [:]
+    /// Workspace pages kept built over the list (`keptLayer`).
+    @State private var kept = KeptPages()
     /// The kept page's back swipe.
     @State private var keptDrag = KeptPageDrag()
     @Environment(\.scenePhase) private var scenePhase
@@ -209,43 +207,38 @@ struct WorkspacesScreen: View {
         .onChange(of: keptTop.map { "\($0.id)#\(page)" }, initial: true) { _, _ in
             // The page shown stays built when it is left, the newest last: shown again, it only slides in.
             guard let keptTop else { return }
-            builtAt[keptTop.id] = page
-            kept.removeAll { $0.id == keptTop.id }
-            kept.append(keptTop)
-            if kept.count > Self.keptLimit { kept.removeFirst(kept.count - Self.keptLimit) }
+            kept.show(keptTop, page: page)
             shell.workspacesStackShowed(keptTop.id)
         }
         // Another team's pages are not kept (its workspaces left the list).
-        .onChange(of: shell.store.activeTeam?.id) { _, _ in kept.removeAll { $0.id != keptTop?.id } }
+        .onChange(of: shell.store.activeTeam?.id) { _, _ in kept.keepOnly(keptTop?.id) }
     }
 
     /// Workspace pages stay built over the list (`kept`) instead of being pushed: a push builds the page
     /// inside its first frame (120 to 230 ms on an iPhone 17 Pro simulator, the chat bench's `open` pass,
     /// 2026-12-16), a kept page shown again only slides in. `CMUX_MOBILE_KEPT_PAGES=0` pushes them (A/B).
+    #if DEBUG
     static let keepsPages = ProcessInfo.processInfo.environment["CMUX_MOBILE_KEPT_PAGES"] != "0"
-    /// The pages kept: the one up and the one left before it (a page holds its tabs and transcripts).
-    static let keptLimit = 2
+    #else
+    static let keepsPages = true
+    #endif
 
     private func keptLayer(top: Workspace?, page: Int, width: CGFloat) -> some View {
         // Kept pages whose workspace closed are let go; the page up handles its own close.
-        var pages = kept.filter { $0.id != top?.id && shell.store.workspace(id: $0.id) != nil }
-        // A page not built yet is built off screen first and slides in on the next update, as a push
-        // lays its page out before moving it: built in place under the slide, a loading transcript's
-        // rows moved 36 to 45 pt after they first stood (the chat bench's cold opens).
-        let showing = top.flatMap { top in kept.contains(where: { $0.id == top.id }) ? top : nil }
-        if let top { pages.append(top) }
+        let layer = kept.layer(top: top) { shell.store.workspace(id: $0) != nil }
+        let showing = layer.up
         return ZStack {
-            ForEach(pages, id: \.id) { ws in
-                let up = ws.id == showing?.id
+            ForEach(layer.pages, id: \.id) { ws in
+                let up = ws.id == showing
                 keptPage(ws, up: up)
-                    .id("\(ws.id)#\(up ? page : builtAt[ws.id] ?? page)")
+                    .id(kept.identity(of: ws.id, up: up, page: page))
                     .modifier(KeptPageSlide(shown: up, width: width, drag: keptDrag))
                     .allowsHitTesting(up)
                     .accessibilityHidden(!up)
                     .zIndex(ws.id == top?.id ? 1 : 0)
             }
         }
-        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: showing?.id)
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: showing)
     }
 
     /// A kept page: its own stack, holding what is pushed over it (`workspacesPath` past its first).

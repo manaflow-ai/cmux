@@ -1729,11 +1729,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return nil
     }
 
-    /// The app went to the background (false) or came back (true): `WorkspaceScreen`'s
-    /// scene phase. The grid's view stays "visible" while the app is in the background.
-    /// The workspace screen went away: TabsView sends no `overviewVisibilityChanged(false)`
-    /// when it is removed with the grid up, and the streamed models outlive this source
-    /// (the shared directory), so the next screen of the tab must not find it frozen.
     /// A kept page (``KeptPageControl``) slid in again: the tab an open asked for shows in place, as
     /// a new screen of this workspace would have opened on it, then the page is on screen again.
     public func shownAgain() {
@@ -1741,6 +1736,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         opened()
     }
 
+    /// The app went to the background (false) or came back (true): `WorkspaceScreen`'s
+    /// scene phase. The grid's view stays "visible" while the app is in the background.
+    /// The workspace screen went away: TabsView sends no `overviewVisibilityChanged(false)`
+    /// when it is removed with the grid up, and the streamed models outlive this source
+    /// (the shared directory), so the next screen of the tab must not find it frozen.
     public func screenDisappeared() {
         usageOnScreen = false
         noteUsage()
