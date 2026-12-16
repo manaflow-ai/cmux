@@ -376,6 +376,16 @@ fn ready_line(child: &mut Child) -> String {
     while stdout.read_line(&mut ready).unwrap() > 0 && !ready.contains("\"ready\":true") {
         ready.clear();
     }
+    if std::env::var_os("PROBE_DAEMON_LOG").is_some() {
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let mut line = String::new();
+            while stdout.read_line(&mut line).unwrap_or(0) > 0 {
+                let _ = std::io::stderr().write_all(format!("PROBE {line}").as_bytes());
+                line.clear();
+            }
+        });
+    }
     ready
 }
 
