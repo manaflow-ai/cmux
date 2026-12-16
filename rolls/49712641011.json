@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49712641011",
+  "recorded_at": "2026-12-16T03:55:49Z",
+  "reason": "cmux-tui 9a57c9c45abd changes the image's cmux-tui (pinned e245a15b51e4)",
+  "dry_run": false,
+  "cmux_tui": "9a57c9c45abdef39e1067433c8f26b011d8bbfb7",
+  "fixes": [
+    {
+      "sha": "c00b2fb3c57e3f97e7c481e844ab1d0a9c08ca8f",
+      "mergedAt": "2026-12-15T19:09:15-08:00",
+      "subject": "feat(wg): media and files keep 5% of the link under a busy chat or list (#83916)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T03:55:49Z",
+    "snapshot_id": "sh-cbfeb8596b4741599a766da9d326f28d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49712641011): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d73bfc5b87d5661cc02db45be8741d852b89160c",
+    "image": "cloud-native-auto-9a57c9c4-49712641011-1",
+    "revision": "ci-49712641011-1",
+    "at": "2026-12-16T03:55:49Z"
+  },
+  "rolled_back": false
+}
