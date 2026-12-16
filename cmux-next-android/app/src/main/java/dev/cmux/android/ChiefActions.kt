@@ -1,6 +1,5 @@
 package dev.cmux.android
 
-import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -24,7 +23,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -126,9 +124,13 @@ internal fun ChiefActions(
     dismiss: () -> Unit,
     open: (String) -> Unit,
     quote: (String) -> Unit,
+    more: () -> Unit,
+    translationAvailable: Boolean,
+    translation: ChiefTranslationEntry?,
+    translate: () -> Unit,
+    toggleTranslation: () -> Unit,
 ) {
     if (row.retracted) return
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val workspace = remember(row.body) { chiefWorkspaceTarget(row.body) }
     val replyable = row.seq != null || session.demo
@@ -202,15 +204,19 @@ internal fun ChiefActions(
             HorizontalDivider(Modifier.padding(vertical = 5.dp))
             if (row.body.isNotEmpty()) {
                 ChiefMenuItem("Copy", Icons.Default.ContentCopy, "Copy message") { copy(row.body) }
+                if (translation?.phase == ChiefTranslationPhase.TRANSLATED) {
+                    val title = if (translation.showsOriginal) "View Translation" else "Show Original"
+                    ChiefMenuItem(title, Icons.Default.Translate, title) { dismiss(); toggleTranslation() }
+                } else if (translationAvailable) {
+                    ChiefMenuItem("Translate", Icons.Default.Translate, "Translate message") { dismiss(); translate() }
+                }
                 ChiefMenuItem("Select", Icons.Default.SelectAll) {
                     selection = TextFieldValue(row.body, TextRange(0, row.body.length))
                 }
-                ChiefMenuItem("Share", Icons.Default.IosShare, "Share message") {
-                    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, row.body)
-                    runCatching { context.startActivity(Intent.createChooser(intent, null)) }
-                        .onFailure { session.notice = "No sharing app is available." }
-                    dismiss()
-                }
+            }
+            ChiefMenuItem("More…", Icons.Default.MoreHoriz, "More actions") {
+                dismiss()
+                more()
             }
             if (workspace != null) ChiefMenuItem("Open Workspace", Icons.Default.Workspaces, "Open workspace $workspace") {
                 dismiss()

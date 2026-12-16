@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,11 +19,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +34,18 @@ internal fun ChiefComposer(
 ) {
     val session = ui.session
     val colors = MaterialTheme.colorScheme
+    if (ui.translations.automaticTranslation && ui.translations.translationSourceTag != null && ui.translations.translationAvailability != null) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                chiefTranslationIndicatorText(ui.translations.translationAvailability!!, ui.translations.translationSourceTag!!),
+                Modifier.weight(1f), color = colors.onSurfaceVariant, fontSize = 13.sp,
+            )
+            if (ui.translations.translationAvailability == ChiefTranslationAvailability.DOWNLOADABLE) {
+                TextButton(onClick = { ui.translations.openTranslationSettings() }) { Text("Download") }
+            }
+            TextButton(onClick = ui.translations::stopAutomaticTranslation) { Text("Stop") }
+        }
+    }
     session.notice?.let { notice ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(notice, Modifier.weight(1f), color = colors.error)
@@ -43,13 +54,6 @@ internal fun ChiefComposer(
     }
     ChiefSkillSuggestions(ui)
     ui.file?.let { ChiefMediaPreview(it, onClear = { ui.file = null }) }
-    ui.reply?.let { target ->
-        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Filled.Reply, null, tint = colors.primary)
-            Text(target.body, Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = { ui.reply = null }) { Icon(Icons.Default.Close, "Cancel reply") }
-        }
-    }
     val density = LocalDensity.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     val sideInset = if (keyboardVisible) {
@@ -120,7 +124,12 @@ private fun RowScope.ChiefMessageField(ui: ChiefThreadState, title: String, subm
             maxLines = 16, textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onBackground, fontSize = 17.sp),
             cursorBrush = SolidColor(colors.primary),
             decorationBox = { inner ->
-                Box { if (ui.draft.text.isEmpty()) Text("Message $title", color = colors.onSurfaceVariant, fontSize = 17.sp); inner() }
+                Box {
+                    if (ui.draft.text.isEmpty()) {
+                        Text(if (ui.reply == null) "Message $title" else "Reply", color = colors.onSurfaceVariant, fontSize = 17.sp)
+                    }
+                    inner()
+                }
             },
         )
         if (ui.ready) IconButton(onClick = {

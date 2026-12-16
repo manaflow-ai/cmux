@@ -115,6 +115,7 @@ internal fun homeInitials(title: String): String =
 internal data class HomeRecipient(
     val id: String, val name: String, val detail: String,
     val agent: Boolean = false, val preview: String = "", val main: Boolean = false,
+    val harness: String? = null,
 )
 
 internal fun homeRecipients(
@@ -140,8 +141,10 @@ internal fun homeRecipients(
         HomeRecipient(row.id, row.title, detail, preview = row.preview, main = row.isPrimary(activeId))
     }
     val agents = workspaces.flatMap { ws ->
-        ws.tabs.filter { it.kind == "agent" }.map {
-            HomeRecipient("agent:${it.id}", it.title, "Agent · ${ws.name}", agent = true)
+        ws.tabs.filter { it.kind == "agent" }.map { tab ->
+            // The user can rename a tab independently of its session's harness.
+            val harness = tab.harness?.replaceFirstChar { it.titlecase(Locale.ROOT) } ?: "Agent"
+            HomeRecipient("agent:${tab.id}", tab.title, "$harness · ${ws.name}", agent = true, harness = tab.harness)
         }
     }
     return (chiefs + agents).distinctBy { it.id }
@@ -167,7 +170,29 @@ internal fun homeResolve(contacts: List<HomeRecipient>, input: String): HomeReci
     return contacts.filter { it.name.foldForSearch().startsWith(needle) }.singleOrNull()
 }
 
-internal data class HomeToken(val label: String, val id: String?)
+internal data class HomeToken(val label: String, val id: String?) {
+    val key: String get() = if (id != null) "c:$id" else "h:${label.lowercase(Locale.ROOT)}"
+}
+
+/** The To field follows ConversationRecipientDraft. A highlighted token is
+ * separate from both the query and the list of already chosen recipients. */
+internal data class HomeRecipientDraft(
+    val tokens: List<HomeToken> = emptyList(),
+    val text: String = "",
+    val selected: HomeToken? = null,
+) {
+    fun add(token: HomeToken) =
+        HomeRecipientDraft(if (tokens.any { it.key == token.key }) tokens else tokens + token)
+
+    fun edit(query: String) = copy(text = query, selected = if (query.isEmpty()) selected else null)
+
+    /** Null leaves ordinary character deletion to the text editor. */
+    fun backspace(): HomeRecipientDraft? = when {
+        selected != null -> copy(tokens = tokens - selected, selected = null)
+        text.isEmpty() && tokens.isNotEmpty() -> copy(selected = tokens.last())
+        else -> null
+    }
+}
 
 internal fun homeRecipientIssue(tokens: List<HomeToken>, contacts: List<HomeRecipient>): String? = when {
     tokens.isEmpty() -> "Add someone in To: first."

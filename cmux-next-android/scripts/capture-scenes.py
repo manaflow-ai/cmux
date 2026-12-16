@@ -140,14 +140,21 @@ def valid_frame(path: Path) -> bool:
 
 
 def completed_movie(video: Path, frames: list[Path]) -> bool:
+    """Accept a resume only when the sidecar and every media byte are valid."""
     try:
         sidecar = json.loads(video.with_suffix(".json").read_text())
-        return (
-            list(sidecar["evidence"]) == [path.stem for path in frames]
-            and sidecar["sha256"] == {
-                path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in [video, *frames]
-            }
-        )
+        if list(sidecar["evidence"]) != [path.stem for path in frames]:
+            return False
+        if video.is_symlink() or not video.is_file():
+            return False
+        REPORT["inspect_media"](video.read_bytes(), ".mp4")
+        for path in frames:
+            if path.is_symlink() or not path.is_file():
+                return False
+            REPORT["inspect_media"](path.read_bytes(), ".png")
+        return sidecar["sha256"] == {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in [video, *frames]
+        }
     except (KeyError, TypeError, OSError, ValueError):
         return False
 
@@ -293,7 +300,8 @@ class Emulator:
                     setting("global", name, "0")
             yield
 
-    def batch(self, frames: dict[str, Path], theme: str, variant: str, video: Path | None):
+    def batch(self, frames: dict[str, Path], theme: str, variant: str, video: Path | None,
+              *, interaction: dict | None = None):
         if video and video.exists():
             try:
                 previous = json.loads(video.with_suffix(".json").read_text())
@@ -306,11 +314,23 @@ class Emulator:
         directory = "files/" + capture_id
         movie = f"/data/local/tmp/{capture_id}.mp4"
         expected = {f"{directory}/{scene}.png": path for scene, path in frames.items()}
+        method = "captureInteraction" if interaction else "captureDemoScenes"
         instrument = [
-            "am", "instrument", "-w", "-r", "-e", "class", f"{APP}.SceneCaptureTest#captureDemoScenes",
+            "am", "instrument", "-w", "-r", "-e", "class", f"{APP}.SceneCaptureTest#{method}",
             "-e", "captureId", capture_id, "-e", "theme", theme, "-e", "variant", variant,
-            "-e", "scenes", "+".join(frames),
         ]
+        if interaction:
+            if list(frames) != [interaction["id"]] or variant not in VARIANTS:
+                raise ValueError("An interaction must target its own frame and a supported variant")
+            instrument.extend(["-e", "interactionId", interaction["id"], "-e", "screen", interaction["scene"]])
+            if interaction.get("steps"):
+                # Keep text, quotes and shell metacharacters inside one opaque argument.
+                raw = json.dumps(interaction["steps"], separators=(",", ":")).encode()
+                instrument.extend(["-e", "steps", base64.b64encode(raw).decode("ascii")])
+            else:
+                instrument.extend(["-e", "action", interaction["action"]])
+        else:
+            instrument.extend(["-e", "scenes", "+".join(frames)])
         if video:
             instrument.extend(["-e", "record", "true"])
         instrument.append(RUNNER)
@@ -320,13 +340,17 @@ class Emulator:
             if video:
                 cleanup.callback(self.shell, "rm", "-f", movie)
             try:
-                result = self.run("shell", *command, timeout=60 + 25 * len(frames))
+                result = self.run("shell", *command, timeout=180 if interaction else 60 + 25 * len(frames))
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 # An app crash can return a nonzero adb status after earlier PNGs
                 # were committed. Salvage those files, but never publish the clip.
                 result = b""
             # adb can return success even for a crashed or failed instrumentation run.
             success = b"OK (1 test)" in result and b"INSTRUMENTATION_CODE: -1" in result
+            if interaction and not success:
+                # An interrupted action can leave an endpoint image in the archive.
+                # Do not let a later still-only resume treat it as a verified step.
+                raise RuntimeError(f"Instrumentation failed. {failure_kind(result)}. No interaction was published.")
             data = self.run("exec-out", "run-as", APP, "tar", "-cf", "-", directory, timeout=90)
             if not data or (not success and len(data) < 1024):
                 raise RuntimeError(f"{failure_kind(result)}. No frames. Check the installed androidTest APK.")
@@ -359,45 +383,11 @@ class Emulator:
                 publish_movie(video, self.run("exec-out", "cat", movie, timeout=90), timeline, frames)
 
 
-    def interaction(self, item: dict, theme: str, output: Path):
-        """Run one opted-in semantic action and stage its screenshot."""
-        interaction_id = item["id"]
-        capture_id = "capture-" + secrets.token_hex(8)
-        directory = "files/" + capture_id
-        output.parent.mkdir(exist_ok=True, parents=True)
-        target = output / f"{interaction_id}-{theme}.png"
-        command = [
-            "shell", "am", "instrument", "-w", "-r", "-e", "class",
-            f"{APP}.SceneCaptureTest#captureInteraction", "-e", "captureId", capture_id,
-            "-e", "interactionId", interaction_id, "-e", "screen", item["scene"],
-            "-e", "theme", theme,
-        ]
-        if item.get("steps"):
-            # adb shell joins its arguments. Keep quotes, spaces and other shell
-            # metacharacters inside a single opaque argument on the device.
-            raw = json.dumps(item["steps"], separators=(",", ":")).encode()
-            command.extend(["-e", "steps", base64.b64encode(raw).decode("ascii")])
-        else:
-            command.extend(["-e", "action", item["action"]])
-        command.append(RUNNER)
-        try:
-            result = self.run(*command, timeout=90)
-            if b"OK (1 test)" not in result or b"INSTRUMENTATION_CODE: -1" not in result:
-                raise RuntimeError(f"interaction {interaction_id} failed")
-            raw = self.run("exec-out", "run-as", APP, "tar", "-cf", "-", directory, timeout=30)
-            expected = f"{directory}/{interaction_id}.png"
-            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
-                member = next((item for item in archive if item.name == expected), None)
-                if member is None or not member.isfile():
-                    raise RuntimeError(f"interaction {interaction_id} produced no screenshot")
-                with archive.extractfile(member) as stream:
-                    frame = stream.read()
-            REPORT["inspect_media"](frame, ".png")
-            pending = target.with_suffix(".pending")
-            pending.write_bytes(frame)
-            pending.replace(target)
-        finally:
-            self.shell("run-as", APP, "rm", "-rf", directory)
+    def interaction(self, item: dict, theme: str, output: Path, video: Path | None = None, variant: str = "default"):
+        """Capture a single action and the resulting frame in the same activity."""
+        key = item["id"]
+        suffix = theme + (f"-{variant}" if variant != "default" else "")
+        self.batch({key: output / f"{key}-{suffix}.png"}, theme, variant, video, interaction=item)
 
 
 def main() -> int:
@@ -455,43 +445,45 @@ def main() -> int:
         parser.error("Use at most 24 scenes per recording batch")
     if args.record_name is not None and (
         not args.record or not re.fullmatch(r"[a-z][a-z0-9-]{0,65}", args.record_name)
-        or len(args.scenes) > args.batch_size
+        or (len(interactions) != 1 if interactions else len(args.scenes) > args.batch_size)
     ):
         parser.error("--record-name needs --record, one batch and a short lowercase name")
     if any(len(set(items)) != len(items) for items in (args.scenes, args.themes, args.variants)):
         parser.error("Duplicate captures requested")
-    count = len(interactions or args.scenes) * len(args.themes) * (1 if interactions else len(args.variants))
+    count = len(interactions or args.scenes) * len(args.themes) * len(args.variants)
     print(f"{count} captures → {args.output}", flush=True)
     if args.dry_run:
         return 0
     if args.record and not shutil.which("ffprobe"):
         parser.error("--record requires ffprobe to verify the recorded time ranges")
-    if interactions and (args.record or args.record_name or args.variants != ["default"]):
-        parser.error("--interactions supports screenshots, themes, and the current display only")
     emulator = Emulator(args.serial, args.adb)
     failures = 0
     args.output.mkdir(exist_ok=True, parents=True)
     for theme in args.themes:
         with emulator.appearance(theme):
-            if interactions:
-                for item in interactions:
-                    target = args.output / f"{item['id']}-{theme}.png"
-                    if args.resume and valid_frame(target):
-                        continue
-                    try:
-                        emulator.interaction(item, theme, args.output)
-                    except ERRORS as error:
-                        if not args.keep_going:
-                            raise
-                        failures += 1
-                        print(f"{theme} {item['id']} failed: {error}", file=sys.stderr)
-                continue
             for variant in args.variants:
                 with emulator.configure(variant):
+                    suffix = theme + (f"-{variant}" if variant != "default" else "")
+                    if interactions:
+                        for item in interactions:
+                            target = args.output / f"{item['id']}-{suffix}.png"
+                            video = None
+                            if args.record:
+                                name = args.record_name or item["id"]
+                                video = args.output.parent / "videos" / f"{name}-{suffix}.mp4"
+                            if args.resume and (completed_movie(video, [target]) if video else valid_frame(target)):
+                                continue
+                            try:
+                                emulator.interaction(item, theme, args.output, video, variant)
+                            except ERRORS as error:
+                                if not args.keep_going:
+                                    raise
+                                failures += 1
+                                print(f"{suffix} {item['id']} failed: {error}", file=sys.stderr)
+                        continue
                     for start in range(0, len(args.scenes), args.batch_size):
                         batch = args.scenes[start:start + args.batch_size]
                         print(f"{variant} {theme} · {start + 1}–{start + len(batch)} of {len(args.scenes)}", flush=True)
-                        suffix = theme + (f"-{variant}" if variant != "default" else "")
                         frames = {scene: args.output / f"{scene}-{suffix}.png" for scene in batch}
                         video = None
                         if args.record:

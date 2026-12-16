@@ -52,6 +52,17 @@ internal data class AgentConfig(
     val effortOptionId: String = "effort",
 )
 
+/** Offline demo defaults mirror the iOS empty-chat fixture before the first picker open. */
+internal fun demoAgentPreset(
+    harness: String?, model: String?, effort: String?, mode: String?,
+): AgentConfig {
+    fun String?.value(fallback: String) = this?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+    return AgentConfig(
+        harness.value("claude"), model.value("claude-opus-5-5"),
+        effort.value("medium"), mode.value("default"),
+    )
+}
+
 internal data class AgentListing(
     val id: String,
     val title: String,

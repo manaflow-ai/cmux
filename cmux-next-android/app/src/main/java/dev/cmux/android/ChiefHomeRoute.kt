@@ -45,7 +45,14 @@ internal fun rememberChiefDirectory(start: String, mac: String?): ChiefDirectory
         val inbox = ChiefHomeStore(live, mac, name, prefs, demo, scene, window, identity, source.team)
         ChiefDirectory(inbox) { reload++ }
     }
-    LaunchedEffect(directory) { directory.inbox.listen() }
+    LaunchedEffect(directory) {
+        // Seed only a pristine, explicit New Message demo. Production, stress
+        // fixtures and user-edited demo workspaces retain their own tabs.
+        if (demo && start.startsWith("chief-compose") && source.rows === WorkspaceDemo.items) {
+            source.rows = newMessageSampleWorkspaces()
+        }
+        directory.inbox.listen()
+    }
     return directory
 }
 
@@ -57,6 +64,7 @@ internal fun ChiefHomeRoute(
     onBack: () -> Unit,
     open: (String) -> Unit,
     promoted: (id: String, title: String) -> Unit,
+    initialDraft: String = "",
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
@@ -132,6 +140,7 @@ internal fun ChiefHomeRoute(
                             }
                         },
                         menu = if (sentTo?.main == false) ::conversations else menu,
+                        initialDraft = initialDraft,
                         open = { destination ->
                             when (destination) {
                                 "chief-compose" -> {

@@ -1,5 +1,7 @@
 package dev.cmux.android
 
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -53,8 +55,12 @@ internal fun chiefText(body: String) = buildAnnotatedString {
 @Composable
 internal fun ChiefMessageRow(
     row: ChiefBubble, session: ChiefSession, quote: String?, accent: Color, zoom: Float,
-    offset: Float, showRead: Boolean, reply: () -> Unit, options: () -> Unit,
+    offset: Float, showRead: Boolean, reply: (() -> Unit)?, options: () -> Unit,
+    selecting: Boolean = false, selected: Boolean = false, toggleSelection: () -> Unit = {},
     actionAnchor: ((Rect) -> Unit)? = null,
+    translatedText: String? = null,
+    translationCaption: String? = null,
+    toggleTranslation: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val chiefColors = LocalChiefColors.current
@@ -69,8 +75,8 @@ internal fun ChiefMessageRow(
     }
     var replyOffset by remember(row.id) { mutableFloatStateOf(0f) }
     val view = LocalView.current
-    val acceptsReply = !row.retracted && (session.demo || row.seq != null)
-    val swipe = Modifier.pointerInput(row.id, row.mine, acceptsReply) {
+    val acceptsReply = !selecting && !row.retracted && (session.demo || row.seq != null)
+    val swipe = if (selecting || reply == null) Modifier else Modifier.pointerInput(row.id, row.mine, acceptsReply) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             var total = 0f
@@ -125,16 +131,28 @@ internal fun ChiefMessageRow(
             } finally {
                 replyOffset = 0f
             }
-            if (finished && ready) dragReply()
+            if (finished && ready) dragReply?.invoke()
         }
     }
     val returning by animateFloatAsState(replyOffset, tween(250, easing = FastOutSlowInEasing), label = "Return reply")
     val displacement = if (replyOffset > 0f) replyOffset else returning
     val rowTranslation = offset + displacement
     val side = if (row.mine) Alignment.End else Alignment.Start
-    val body = remember(row.body) { chiefText(row.body) }
+    val displayText = translatedText ?: row.body
+    val body = remember(displayText) { chiefText(displayText) }
     // Chief asks in the bubble. Replies use the regular composer, including Reply and swipe.
-    Column(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth()) {
+        if (selecting && !row.retracted) {
+            Icon(
+                if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                if (selected) "Selected message" else "Select message",
+                Modifier.align(Alignment.CenterStart).padding(start = 1.dp).size(25.dp)
+                    .clickable(onClickLabel = if (selected) "Deselect message" else "Select message", onClick = toggleSelection)
+                    .semantics { contentDescription = if (selected) "Selected message" else "Select message" },
+                tint = if (selected) colors.primary else colors.onSurfaceVariant,
+            )
+        }
+        Column(Modifier.fillMaxWidth().padding(start = if (selecting) 32.dp else 0.dp)) {
         row.stamp?.let {
             Text(it, Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 8.dp),
                 color = colors.onSurfaceVariant, fontSize = 12.sp)
@@ -155,17 +173,18 @@ internal fun ChiefMessageRow(
             }
             Column(Modifier.fillMaxWidth().graphicsLayer { translationX = rowTranslation.dp.toPx() },
                 horizontalAlignment = side) {
-                if (quote != null) Text(quote, Modifier.graphicsLayer { translationX = -displacement.dp.toPx() }.widthIn(max = width).padding(horizontal = 8.dp, vertical = 4.dp),
+                if (quote != null) Text(remember(quote) { chiefText(quote) }, Modifier.graphicsLayer { translationX = -displacement.dp.toPx() }.widthIn(max = width).padding(horizontal = 8.dp, vertical = 4.dp),
                     color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (row.body.isNotEmpty()) Box(
                     Modifier.widthIn(max = width).then(anchor).testTag("chief.message.${row.id}")
                         .then(swipe)
-                        .combinedClickable(onClick = {}, onLongClick = options,
+                        .combinedClickable(onClick = { if (selecting) toggleSelection() },
+                            onLongClick = if (selecting) null else options,
                             onLongClickLabel = "Message actions")
                         .semantics {
                             val owner = if (row.mine) "You" else "Chief"
                             contentDescription = buildString {
-                                append(owner).append(": ").append(row.body)
+                                append(owner).append(": ").append(displayText)
                                 if (row.time.isNotBlank()) append(". ").append(row.time)
                                 if (row.delivery != null) append(". ").append(row.delivery)
                             }
@@ -186,14 +205,15 @@ internal fun ChiefMessageRow(
                     }
                     Box(Modifier.clip(RoundedCornerShape(21.dp)).background(shade)
                         .padding(horizontal = 14.dp, vertical = 9.dp)) {
-                        if (!row.mine && ("\n" in row.body || "](http" in row.body)) AgentMarkdown(row.body)
+                        if (!row.mine && ("\n" in displayText || "](http" in displayText)) AgentMarkdown(displayText)
                         else Text(body, color = messageText,
                             fontSize = (17 * zoom).sp, lineHeight = (21 * zoom).sp, letterSpacing = (-.23).sp)
                     }
                 }
                 if (row.attachment != null) Box(
                     swipe.then(if (row.body.isEmpty()) anchor else Modifier)
-                        .combinedClickable(onClick = {}, onLongClick = options,
+                        .combinedClickable(onClick = { if (selecting) toggleSelection() },
+                            onLongClick = if (selecting) null else options,
                             onLongClickLabel = "Message actions")
                         .testTag("chief.message.${row.id}.media")
                         .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
@@ -202,11 +222,21 @@ internal fun ChiefMessageRow(
                 row.files.forEachIndexed { index, file ->
                     Box(
                         swipe.then(if (index == 0 && row.body.isEmpty() && row.attachment == null) anchor else Modifier)
-                            .combinedClickable(onClick = {}, onLongClick = options,
+                            .combinedClickable(onClick = { if (selecting) toggleSelection() },
+                                onLongClick = if (selecting) null else options,
                                 onLongClickLabel = "Message actions")
                             .testTag("chief.message.${row.id}.file")
                             .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
                     ) { ChiefRemoteAttachment(session, file) }
+                }
+                translationCaption?.let { caption ->
+                    Text(
+                        caption,
+                        Modifier.padding(top = 3.dp).clickable(onClick = toggleTranslation)
+                            .semantics { contentDescription = caption },
+                        color = colors.primary,
+                        fontSize = 12.sp,
+                    )
                 }
                 if (showRead) Text(
                     buildAnnotatedString {
@@ -221,6 +251,7 @@ internal fun ChiefMessageRow(
                     if (row.retry) TextButton(onClick = { session.retry(row) }) { Text("Try Again") }
                 }
             }
+        }
         }
     }
 }

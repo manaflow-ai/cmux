@@ -89,7 +89,9 @@ internal object IdentityProtocol {
         return uri.toASCIIString()
     }
 
-    fun callbackCode(raw: String, expectedState: String, ageMs: Long): String? {
+    /** Consume a matching terminal response under the caller's session lock.
+     * Unrelated, expired and malformed links leave the outstanding request alone. */
+    fun callbackCode(raw: String, expectedState: String, ageMs: Long, consume: () -> Unit = {}): String? {
         if (raw.length > 16384 || ageMs !in 0L..600_000L || expectedState.isEmpty()) return null
         val uri = runCatching { URI(raw) }.getOrNull() ?: return null
         if (uri.scheme != "stack-auth-mobile-oauth-url" || uri.rawAuthority !in setOf("success", "error") ||
@@ -97,10 +99,18 @@ internal object IdentityProtocol {
         ) return null
         val state = uri.values("state").singleOrNull() ?: return null
         if (!MessageDigest.isEqual(expectedState.toByteArray(), state.toByteArray())) return null
-        if (uri.host == "error" || uri.values("error").isNotEmpty()) {
-            throw IdentityError("Sign-in was cancelled or declined. Please try again.")
+        val errors = uri.values("error")
+        val codes = uri.values("code")
+        if (uri.host == "error" || errors.isNotEmpty()) {
+            consume()
+            // Stack's explicit OAuth cancellation is silent on iOS. Never
+            // interpret a denial or a mixed code/error reply as a cancellation.
+            if (codes.isEmpty() && errors.singleOrNull().equals("oauth_cancelled", ignoreCase = true)) return null
+            throw IdentityError("Couldn’t sign in. Try again.")
         }
-        return uri.values("code").singleOrNull()?.takeIf { it.isNotBlank() }
+        val code = codes.singleOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        consume()
+        return code
     }
 
     /** This is a scheduling hint only. The service verifies the token. */

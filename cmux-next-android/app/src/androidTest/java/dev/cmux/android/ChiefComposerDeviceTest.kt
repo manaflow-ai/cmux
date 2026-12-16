@@ -219,16 +219,42 @@ class ChiefComposerDeviceTest {
     }
 
     /** GE-09 chat-content-pinned-to-composer */
-    @Test fun chatContentPinnedToComposerKeepsLatestReplyVisible() = launch("chief-reply") {
-        awaitTag("chief.transcript")
+    @Test fun chatContentPinnedToComposerKeepsLatestReplyVisible() = launch("chief-reply") { scenario ->
+        awaitTag("chief.replyThread")
+        assertDocked(scenario)
         val transcript = tag("chief.transcript").fetchSemanticsNode().boundsInRoot
         val field = tag("chief.field").fetchSemanticsNode().boundsInRoot
         assertTrue("latest reply has transcript room", transcript.bottom <= field.top + 2f)
         tag("chief.composer").assertIsDisplayed()
         compose.onNodeWithContentDescription("Cancel reply").assertIsDisplayed()
-        val latest = compose.onNodeWithTag("chief.message.approval", useUnmergedTree = true)
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        tag("chief.composer").assertIsFocused()
+        tag("chief.message.finished").assertIsDisplayed()
+        tag("chief.message.approval").assertDoesNotExist()
+        tag("chief.receipt").assertIsDisplayed().assertTextContains("Read")
+        text("Today 5:54 AM").assertIsDisplayed()
+        val latest = tag("chief.message.thanks").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("reply stays above composer", latest.bottom <= field.top + 2f)
+        tag("chief.composer").performTextInput("Keep this reply")
+        compose.onNodeWithContentDescription("Cancel reply").performClick()
+        tag("chief.replyThread").assertDoesNotExist()
+        tag("chief.composer").assertTextContains("Keep this reply")
+        tag("chief.message.approval").assertIsDisplayed()
+    }
+
+    @Test fun sendingRepliesKeepsTheThreadOpenUntilDismissed() = launch("chief-reply") {
+        awaitTag("chief.replyThread")
+        repeat(2) { n ->
+            val message = "Please confirm $n"
+            tag("chief.composer").performTextInput(message)
+            compose.onNodeWithContentDescription("Send").performClick()
+            text(message).assertIsDisplayed()
+            tag("chief.replyThread").assertIsDisplayed()
+            tag("chief.composer").assertIsFocused()
+            tag("chief.message.approval").assertDoesNotExist()
+        }
+        tag("chief.replyThread").performTouchInput { click(androidx.compose.ui.geometry.Offset(2f, height * .5f)) }
+        tag("chief.replyThread").assertDoesNotExist()
+        text("Please confirm 1").assertIsDisplayed()
     }
 
     /** CH-02 glass-menu-close-shape */

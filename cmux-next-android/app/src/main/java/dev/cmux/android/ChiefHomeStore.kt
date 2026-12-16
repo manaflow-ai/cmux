@@ -33,7 +33,7 @@ private fun sampleInbox(): List<HomeConversation> {
 private fun sampleChiefDirectory(): List<HomeConversation> {
     val now = Instant.now()
     fun chief(id: String, name: String, preview: String, minutes: Long) = HomeConversation(
-        id, name, preview, if (id == "main") "Main · Mac Studio" else "Mac Studio",
+        id, name, preview, if (id == "main") "Main · Aziz’s Mac Studio" else "Aziz’s Mac Studio",
         chief = true, main = id == "main", activity = now.minusSeconds(minutes * 60),
     )
     return listOf(
@@ -44,6 +44,39 @@ private fun sampleChiefDirectory(): List<HomeConversation> {
         HomeConversation("conv-infra", "Infra", "Lawrence: the mini fleet is back up."),
         HomeConversation("conv-design", "Design", "New tab bar mocks are in the folder."),
     )
+}
+
+internal fun chiefSampleRows(scene: String): List<HomeConversation> = when (scene) {
+    "chief-home-empty", "chief-home-loading", "chief-home-error" -> emptyList()
+    "chief", "chief-menu", "chief-compose", "chief-compose-picked", "chief-compose-invalid",
+    "chief-compose-agent", "chief-compose-picker", "chief-compose-multiple" -> sampleChiefDirectory()
+    "chief-compose-many" -> buildList {
+        val rows = sampleChiefDirectory()
+        add(rows.first())
+        add(HomeConversation("demo-atlas", "Atlas", detail = "Cloud", chief = true))
+        for (index in 1..26) {
+            add(HomeConversation("conv-chief-$index", "Chief $index", "Standing by.", "Aziz’s Mac Studio", chief = true))
+        }
+        addAll(rows.drop(1))
+    }
+    else -> sampleInbox()
+}
+
+/** The New Message demo lists agent tab titles, while the standard Android
+ * workspace samples show their task titles. Reuse each tab id so choosing a
+ * contact opens the actual demo tab and consumes the draft only there. */
+internal fun newMessageSampleWorkspaces(): List<WsItem> {
+    val tabs = mapOf(
+        "cmux-agent" to "Claude", "web-agent" to "Codex", "ios-agent" to "Claude",
+        "fleet-agent" to "Claude", "ghostty-agent" to "Codex",
+    )
+    val rows = WorkspaceDemo.items.map { row ->
+        row.copy(tabs = row.tabs.map { tab -> tabs[tab.id]?.let { tab.copy(title = it, harness = it.lowercase()) } ?: tab })
+    }
+    val zed = WsItem("zed", "zed", "book", "MacBook Pro", listOf(
+        WsTab("zed-agent", "Claude", "agent", harness = "claude"), WsTab("zed-terminal", "cargo build", "terminal"),
+    ), active = "zed-agent", task = "Port the tab strip", branch = "cmux-fork", age = "2h", offline = true)
+    return rows + zed
 }
 
 /** Keep an in-memory first window only for this account, team and Mac. */
@@ -119,14 +152,7 @@ internal class ChiefHomeStore(
 
     suspend fun listen() {
         if (demo) {
-            rows = when (scene) {
-                "chief-home-empty", "chief-home-loading", "chief-home-error" -> emptyList()
-                "chief", "chief-menu", "chief-compose", "chief-compose-picked" -> sampleChiefDirectory()
-                "chief-compose-many" -> sampleInbox() + (1..25).map { index ->
-                    HomeConversation("extra-$index", "Chief $index", detail = "MacBook Pro", chief = true)
-                }
-                else -> sampleInbox()
-            }
+            rows = chiefSampleRows(scene)
             loading = scene == "chief-home-loading"
             notice = when (scene) {
                 "chief-home-error" -> "Couldn’t load conversations."

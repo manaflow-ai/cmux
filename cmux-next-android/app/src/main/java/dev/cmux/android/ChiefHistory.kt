@@ -19,14 +19,33 @@ internal data class ChiefHistoryPage(
     val primary: Boolean,
     val updated: Long,
     val rows: List<ChiefBubble>,
+    /** Message ids deleted for me. This is durable and never sent to the Mac. */
+    val deleted: Set<String> = emptySet(),
+    /** Monotonic writer token used to discard an older delayed save. */
+    val revision: Long = 0L,
 )
 
 private const val CHIEF_HISTORY_MAX_BYTES = 1_200_000
 private const val CHIEF_HISTORY_MAX_ROW_BYTES = 64 * 1024
 private const val CHIEF_HISTORY_MAX_ROWS_PER_PAGE = 400
+private const val CHIEF_HISTORY_MAX_DELETED_ID_LENGTH = 512
+
+private fun chiefHistoryDeletedIDs(value: JSONArray?): Set<String> {
+    if (value == null) return emptySet()
+    val result = LinkedHashSet<String>()
+    for (index in 0 until value.length()) {
+        val id = value.opt(index) as? String ?: continue
+        if (id.isNotBlank() && id.length <= CHIEF_HISTORY_MAX_DELETED_ID_LENGTH) result += id
+    }
+    return result
+}
 
 internal fun chiefHistoryKey(mac: String): String =
     JSONArray().put("history").put(mac).toString()
+
+/** Equality is allowed so a retry of the same logical save remains idempotent. */
+internal fun chiefHistoryAcceptsRevision(existingRevision: Long, incomingRevision: Long): Boolean =
+    incomingRevision >= existingRevision
 
 /** Project a transcript row into the fields safe to retain offline. */
 internal fun chiefHistoryEncode(row: ChiefBubble): JSONObject? {
@@ -63,16 +82,22 @@ internal fun chiefHistoryDecode(row: JSONObject): ChiefBubble? {
 }
 
 internal fun chiefHistoryPageEncode(page: ChiefHistoryPage): JSONObject {
-    val rows = page.rows.takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE).mapNotNull(::chiefHistoryEncode)
+    val rows = page.rows.filterNot { it.id in page.deleted }.takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE).mapNotNull(::chiefHistoryEncode)
+    val deleted = page.deleted.asSequence()
+        .filter { it.isNotBlank() && it.length <= CHIEF_HISTORY_MAX_DELETED_ID_LENGTH }
+        .sorted().toList()
     return JSONObject().put("id", page.id).put("primary", page.primary)
-        .put("updated", page.updated).put("rows", JSONArray(rows))
+        .put("updated", page.updated).put("revision", page.revision)
+        .put("deleted", JSONArray(deleted)).put("rows", JSONArray(rows))
 }
 
 internal fun chiefHistoryPageDecode(value: JSONObject): ChiefHistoryPage? {
     val id = value.text("id") ?: return null
     if (id.length > 512) return null
     val rows = value.optJSONArray("rows").chiefObjects().mapNotNull(::chiefHistoryDecode)
-    return ChiefHistoryPage(id, value.optBoolean("primary"), value.optLong("updated"), rows)
+    val deleted = chiefHistoryDeletedIDs(value.optJSONArray("deleted"))
+    return ChiefHistoryPage(id, value.optBoolean("primary"), value.optLong("updated"),
+        rows.filterNot { it.id in deleted }, deleted, value.optLong("revision").coerceAtLeast(0L))
 }
 
 /** Encrypted per-account, per-Mac archive. The archive shares the vault lock
@@ -94,18 +119,29 @@ internal class ChiefHistory(
         }
     }
 
-    suspend fun save(id: String, primary: Boolean, rows: List<ChiefBubble>) =
-        withContext(NonCancellable) {
+    suspend fun save(
+        id: String, primary: Boolean, rows: List<ChiefBubble>,
+        deleted: Set<String>, revision: Long,
+    ) = withContext(NonCancellable) {
             require(id.isNotBlank() && id.length <= 512)
             // Acquire the gate in arrival order, then move all decoding,
             // compaction and serialization off the composition thread.
-            ChiefPendingStore.gate.withLock { withContext(Dispatchers.IO) {
+            ChiefPendingStore.gate.withLock { withContext(Dispatchers.IO) write@{
                 val owner = identity.loadChief(account) ?: JSONObject()
                 val pages = owner.optJSONArray(key).chiefObjects().mapNotNull(::chiefHistoryPageDecode)
                     .toMutableList()
+                val previousPage = pages.firstOrNull { it.id == id }
+                // A delayed merge save can finish after a delete save. Its older
+                // token must never restore rows or erase tombstones.
+                if (previousPage != null && !chiefHistoryAcceptsRevision(previousPage.revision, revision)) {
+                    return@write
+                }
                 // Preserve earlier pages without resurrecting a changed row
                 // that now has an attachment, question or retraction.
-                val previous = pages.firstOrNull { it.id == id }?.rows.orEmpty()
+                val previous = previousPage?.rows.orEmpty()
+                val allDeleted = (previousPage?.deleted.orEmpty() + deleted)
+                    .filter { it.isNotBlank() && it.length <= CHIEF_HISTORY_MAX_DELETED_ID_LENGTH }
+                    .toSet()
                 val committed = rows.filter { it.seq != null }
                 val first = committed.firstOrNull()?.seq
                 val prefix = if (first == null) emptyList() else previous.filter { (it.seq ?: first) < first }
@@ -114,7 +150,9 @@ internal class ChiefHistory(
                     id = id,
                     primary = primary,
                     updated = System.currentTimeMillis(),
-                    rows = (prefix + committed).takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE),
+                    rows = (prefix + committed).filterNot { it.id in allDeleted }.takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE),
+                    deleted = allDeleted,
+                    revision = maxOf(revision, previousPage?.revision ?: 0L),
                 )
                 val compacted = chiefHistoryCompact(owner, key, pages)
                 if (compacted.isEmpty()) owner.remove(key)
@@ -152,7 +190,7 @@ internal fun chiefHistoryCompact(
         }
         // Keep a partial page only for the newest conversation.
         if (remaining < 0 && pages.isNotEmpty()) break
-        if (rows.isNotEmpty()) pages += page.copy(rows = rows.asReversed())
+        if (rows.isNotEmpty() || page.deleted.isNotEmpty()) pages += page.copy(rows = rows.asReversed())
         if (remaining < 0) break
     }
     return pages.asReversed()

@@ -94,4 +94,34 @@ class ChiefHistoryTest {
         assertNotEquals(chiefHistoryKey("mac-a"), chiefHistoryKey("mac-b"))
         assertTrue(chiefHistoryKey("mac-a").contains("history"))
     }
+    @Test fun pageRoundTripPersistsLocalDeletesAndWriterRevision() {
+        val page = ChiefHistoryPage(
+            "conversation", true, 42,
+            listOf(ChiefBubble("gone-1", "hidden", seq = 8), ChiefBubble("live", "kept", seq = 9)),
+            deleted = setOf("gone-2", "gone-1"), revision = 17,
+        )
+        val json = chiefHistoryPageEncode(page)
+        val decoded = requireNotNull(chiefHistoryPageDecode(json))
+        assertEquals(setOf("gone-1", "gone-2"), decoded.deleted)
+        assertEquals(17L, decoded.revision)
+        assertEquals(listOf("live"), decoded.rows.map { it.id })
+    }
+
+    @Test fun oldDelayedWriterCannotWinAfterDeleteWriter() {
+        assertTrue(chiefHistoryAcceptsRevision(4, 4))
+        assertTrue(chiefHistoryAcceptsRevision(4, 5))
+        assertFalse(chiefHistoryAcceptsRevision(5, 4))
+    }
+
+    @Test fun compactionRetainsTombstonesWhenRowsDoNotFit() {
+        val huge = "x".repeat(64 * 1024)
+        val page = ChiefHistoryPage(
+            "conversation", true, 1,
+            (1..40).map { ChiefBubble("m$it", huge, seq = it.toLong()) },
+            deleted = setOf("deleted-before-restart"), revision = 3,
+        )
+        val compacted = chiefHistoryCompact(JSONObject(), "key", listOf(page))
+        assertEquals(setOf("deleted-before-restart"), compacted.single().deleted)
+    }
+
 }

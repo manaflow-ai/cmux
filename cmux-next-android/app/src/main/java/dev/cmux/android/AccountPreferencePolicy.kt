@@ -35,6 +35,7 @@ internal object AccountPreferencePolicy {
         if (review) return false
         if (key == "tab") return value is String && RootTab.entries.any { it.route == value }
         if (key == "activeTeam") return value is String && identifier.matches(value)
+        if (validChiefTranslationKey(key)) return value is String && validChiefLanguage(value)
         if (teamSetting.matches(key)) return when (key.substringBefore('.')) {
             "teamTransparent", "notifications" -> value is Boolean
             "teamColor", "teamEmoji" -> value is String && value.length <= 128
@@ -79,6 +80,11 @@ internal object AccountPreferencePolicy {
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 }
+
+/** Only the verified account response can select review content. Match the strict
+ * Boolean in CMUXAuthUser.demonstrationContentEnabled, excluding editable metadata. */
+internal fun reviewContentForVerifiedAccount(user: JSONObject): Boolean =
+    user.optJSONObject("client_read_only_metadata")?.opt("cmuxReviewDemoContent") == true
 
 /** A confirmation or asynchronous write only belongs to the live login that opened it. */
 internal fun matchesLiveLogin(account: JSONObject, marker: String?): Boolean {

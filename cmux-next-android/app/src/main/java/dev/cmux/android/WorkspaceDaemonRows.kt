@@ -116,6 +116,7 @@ internal fun daemonWorkspace(row: JSONObject, now: Long = System.currentTimeMill
                     panePublicId = pane.text("resource_id"),
                     groupId = groupId,
                     agentSession = session,
+                    harness = if (kind == "agent") binding?.text("harness") else null,
                 )
                 tabs += ListedTab(tab, raw, focused && pane.optInt("active_tab", -1) == i, agent, state)
             }

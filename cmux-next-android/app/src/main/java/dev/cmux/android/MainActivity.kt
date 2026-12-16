@@ -184,13 +184,15 @@ private fun AppRoot(
     var reviewAccount by remember { mutableStateOf(false) }
     var entry by remember { mutableStateOf(scene ?: "loading") }
     var restoredEntry by rememberSaveable { mutableStateOf<String?>(null) }
-    var restoredOwner by rememberSaveable { mutableStateOf<String?>(null) }
-    var verifiedOwner by remember { mutableStateOf<String?>(null) }
+    // A route belongs to this exact login and content mode. The irreversible
+    // marker comes from the active preference lease, never a user-entered address.
+    var restoredMarker by rememberSaveable { mutableStateOf<String?>(null) }
+    var verifiedMarker by remember { mutableStateOf<String?>(null) }
     var accountPrefs by remember { mutableStateOf<SharedPreferences?>(null) }
     SideEffect {
         if (entry != "loading" && (!demo || reviewAccount)) {
             restoredEntry = entry
-            restoredOwner = verifiedOwner
+            restoredMarker = verifiedMarker
         }
     }
     var linkSequence by remember { mutableIntStateOf(0) }
@@ -247,11 +249,11 @@ private fun AppRoot(
         val saved = active?.preferences
         reviewAccount = session?.review == true
         demo = reviewAccount
-        verifiedOwner = session?.ownerId
+        verifiedMarker = active?.restorationMarker
         accountPrefs = saved
         val destination = verifiedLaunchRoute(
             session, signedIn, saved?.getBoolean("setupFinished", false) == true,
-            restoredOwner, restoredEntry, saved?.getString("tab", null),
+            restoredMarker, restoredEntry, saved?.getString("tab", null), verifiedMarker,
         )
         if (signedIn && !isOnboarding(destination) && !demo) {
             entry = pendingLink ?: destination
@@ -299,9 +301,9 @@ private fun AppRoot(
             prefs.edit().clear().apply()
             preferences.edit().remove("developer.mock").apply()
         }
-        verifiedOwner = null
+        verifiedMarker = null
         accountPrefs = null
-        restoredOwner = null
+        restoredMarker = null
         restoredEntry = null
         reviewAccount = false
         pendingLink = null
@@ -361,7 +363,7 @@ private fun AppRoot(
                     )
                     // A replacement login must also retire pending dialogs and drafts
                     // when it belongs to the same owner. The marker survives recreation.
-                    else -> key(verifiedOwner, demo, (accountPrefs as? AccountPreferenceLease)?.marker) { LiveProvider {
+                    else -> key(verifiedMarker, demo) { LiveProvider {
                         ParityShell(entry, linkSequence, exit = { route ->
                             when (route) {
                                 "pair" -> entry = "pair-settings"

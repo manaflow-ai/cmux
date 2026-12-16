@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -484,7 +485,17 @@ private fun TerminalCap(
 
 /** Tracks just the finger that started the gesture. A release may be the only
  * sample beyond the dead zone, but must never add a key to an existing drag. */
+// Debug automation can inspect motion counts without recording terminal contents.
+internal val TerminalJoystickProbe = SemanticsPropertyKey<TerminalJoystickDrag>("TerminalJoystickProbe")
+
 internal class TerminalJoystickDrag(private val density: Float) {
+    var touches = 0
+        private set
+    var sentKeys = 0
+        private set
+    var distanceDp = 0f
+        private set
+
     var offset by mutableStateOf(Offset.Zero)
         private set
     var held by mutableStateOf<String?>(null)
@@ -496,6 +507,8 @@ internal class TerminalJoystickDrag(private val density: Float) {
 
     fun begin(id: Int, x: Float, y: Float) {
         cancel()
+        touches++
+        distanceDp = 0f
         pointer = id
         origin = Offset(x, y)
     }
@@ -505,10 +518,14 @@ internal class TerminalJoystickDrag(private val density: Float) {
         try {
             if (release && sent) return null
             offset = Offset(x, y) - origin
+            distanceDp = maxOf(distanceDp, offset.getDistance() / density)
             val direction = terminalDirection(offset.x / density, offset.y / density)
             if (held == direction) return null
             held = direction
-            if (direction != null) sent = true
+            if (direction != null) {
+                sent = true
+                sentKeys++
+            }
             return direction
         } finally {
             if (release) cancel()
@@ -545,15 +562,18 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
             .border(1.dp, palette.foreground.copy(alpha = .12f), CircleShape)
             .semantics {
                 contentDescription = "Cursor joystick"
+                if (BuildConfig.DEBUG) this[TerminalJoystickProbe] = drag
                 if (!enabled) disabled()
                 customActions = listOf("left", "right", "up", "down").map { direction ->
                     CustomAccessibilityAction("Move $direction") { if (enabled) emit(direction); enabled }
                 }
             }
-            .pointerInput(drag) {
+            .pointerInput(enabled, drag) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
-                    val down = awaitFirstDown()
+                    // Own this fixed control before any scroll recognizer can take
+                    // a short flick. The thumb may travel outside its visual circle.
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
                     // Only the initiating finger drives this joystick. The reducer
                     // tracks one pointer, so a stable slot avoids narrowing a Long id.
                     val slot = 0
@@ -561,7 +581,7 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                     down.consume()
                     try {
                         while (true) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed) break
                             // Preserve excursions that return inside the dead zone
                             // before Android delivers its next motion event.

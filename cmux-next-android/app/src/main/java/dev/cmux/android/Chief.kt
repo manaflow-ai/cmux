@@ -92,6 +92,15 @@ private fun ChiefDestinations(
         scene = "chief"
         consumed()
     }
+    val forwardToNewMessage: (ChiefForwardDraft) -> Unit = { forwarded ->
+        if (forwarded.canForward) {
+            conversation = null
+            title = "Chief"
+            draft = forwarded.text
+            scene = "chief-compose-forward"
+            consumed()
+        }
+    }
     val navigate: (String) -> Unit = { destination ->
         when {
             destination.startsWith("conversation:") -> {
@@ -122,17 +131,17 @@ private fun ChiefDestinations(
             }, back, navigate, { id, name ->
                 conversation = id.ifBlank { null }
                 title = name.ifBlank { "Chief" }
-            })
+            }, initialDraft = draft)
         }
         BuildConfig.DEBUG && (scene.startsWith("chief-call") || demo && scene.startsWith("chief-computer")) ->
             ChiefCallRoute(scene, back, navigate, conversation, title)
         else -> key(conversation, demo) {
             if (conversation == null) {
                 history.SaveableStateProvider("primary") {
-                    ChiefConversation(scene, null, title, draft, menu, navigate)
+                    ChiefConversation(scene, null, title, draft, menu, navigate, onForward = forwardToNewMessage)
                 }
             } else {
-                ChiefConversation(scene, conversation, title, draft, returnToRoot, navigate)
+                ChiefConversation(scene, conversation, title, draft, returnToRoot, navigate, onForward = forwardToNewMessage)
             }
             SideEffect { draft = "" }
         }

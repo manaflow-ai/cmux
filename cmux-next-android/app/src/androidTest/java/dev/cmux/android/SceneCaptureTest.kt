@@ -164,6 +164,7 @@ class SceneCaptureTest {
         val id = requireNotNull(args.getString("captureId"))
         val key = requireNotNull(args.getString("interactionId"))
         val route = requireNotNull(args.getString("screen"))
+        val variant = requireNotNull(args.getString("variant"))
         requireRoute(route)
         val theme = requireNotNull(args.getString("theme"))
         require(id.matches(Regex("capture-[a-f0-9]{16}")))
@@ -183,15 +184,31 @@ class SceneCaptureTest {
                 compose.waitForIdle()
                 compose.onNodeWithTag("demo.entry.$route", useUnmergedTree = true).assertExists()
                 val steps = args.getString("steps")
-                if (steps != null) performSteps(steps)
-                else performInteraction(requireNotNull(args.getString("action")))
-                compose.waitForIdle()
-                val frame = capture(scenario, route, "default", afterInteraction = true)
-                try {
-                    val pending = File(destination, "$key.pending")
-                    pending.outputStream().buffered().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                    check(pending.renameTo(File(destination, "$key.png")))
-                } finally { frame.recycle() }
+                fun perform() {
+                    if (steps != null) performSteps(steps)
+                    else performInteraction(requireNotNull(args.getString("action")))
+                    compose.waitForIdle()
+                }
+                fun save(frame: Bitmap) {
+                    try {
+                        val pending = File(destination, "$key.pending")
+                        pending.outputStream().buffered().use { check(frame.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                        check(pending.renameTo(File(destination, "$key.png")))
+                    } finally { frame.recycle() }
+                }
+                if (args.getString("record") == "true") {
+                    // Submit the initial scene before the recorder sees an action.
+                    awaitCommit(scenario)
+                    record(destination) { timing ->
+                        timing.appendLine("$key ${SystemClock.elapsedRealtime()}")
+                        perform()
+                        save(capture(scenario, route, variant, afterInteraction = true))
+                        awaitCommit(scenario)
+                    }
+                } else {
+                    perform()
+                    save(capture(scenario, route, variant, afterInteraction = true))
+                }
             }
         } finally {
             val restore = demoPrefs.edit().clear()
@@ -486,8 +503,12 @@ class SceneCaptureTest {
         afterInteraction: Boolean = false,
     ): Bitmap {
         val automation = runner.uiAutomation
-        val wantsIme = scene.startsWith("email") || scene.startsWith("search") ||
-            scene in setOf("chief-keyboard", "chief-typing", "chief-turn-failed", "feed-reply", "agent-find",
+        val composingRecipient = scene in setOf(
+            "chief-compose", "chief-compose-many", "chief-compose-agent", "chief-compose-invalid",
+            "chief-compose-picked", "chief-compose-multiple",
+        )
+        val wantsIme = composingRecipient || scene.startsWith("email") || scene.startsWith("search") ||
+            scene in setOf("chief-keyboard", "chief-reply", "chief-typing", "chief-turn-failed", "feed-reply", "agent-find",
                 "browser-address", "browser-find", "terminal-find")
         // Wait for Compose to consume the new intent before timing animations.
         // A traversal alone does not guarantee the render thread has submitted
@@ -542,6 +563,7 @@ class SceneCaptureTest {
         val expectedLabel = if (afterInteraction) null else when (scene) {
             "agent-incoming" -> "Rebasing now"
             "chief" -> "Message Chief"
+            "chief-reply" -> "Cancel reply"
             "workspaces" -> "2 need you" // The list plan returns asynchronously from shared Rust.
             "settings" -> "Search Settings"
             "appearance" -> "Appearance"
@@ -569,7 +591,8 @@ class SceneCaptureTest {
                 val config = activity.resources.configuration
                 val ime = WindowInsetsCompat.Type.ime()
                 val visibleIme = ViewCompat.getRootWindowInsets(view)?.isVisible(ime) == true
-                val needsKeyboard = !afterInteraction && scene in setOf("chief-turn-failed", "chief-keyboard", "email")
+                val needsKeyboard = !afterInteraction &&
+                    (composingRecipient || scene in setOf("chief-turn-failed", "chief-keyboard", "chief-reply", "email"))
                 if (needsKeyboard && !visibleIme) return@onActivity
                 if (!wantsIme && visibleIme) {
                     ViewCompat.getWindowInsetsController(view)?.hide(ime)

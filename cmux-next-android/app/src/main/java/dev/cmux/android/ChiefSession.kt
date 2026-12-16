@@ -54,7 +54,9 @@ internal class ChiefSession(
     var stream by mutableStateOf(if (demo && scene == "chief-streaming") "Checking the latest test results…" else "")
     var engine by mutableStateOf(if (demo) ChiefSamples.engine else ChiefEngine())
     var busy by mutableStateOf(false)
-    var peerRead by mutableLongStateOf(0L)
+    var peerRead by mutableLongStateOf(
+        if (demo) rows.firstOrNull { it.id == "thanks" }?.seq ?: 0L else 0L
+    )
     var hasOlder by mutableStateOf(false)
     var hasNewer by mutableStateOf(false)
     var extent by mutableStateOf(ChiefExtent())
@@ -74,9 +76,17 @@ internal class ChiefSession(
     private val providers = mutableMapOf<String, String>()
     private val startedAt = mutableMapOf<String, Long>()
     private val attempts = mutableMapOf<String, Job>()
+    // Local delete-for-me tombstones. They prevent a late snapshot or event from
+    // resurrecting rows deleted on this device, while never sending a remote delete.
+    private val deletedMessageIDs = mutableSetOf<String>()
+    private val deletedClientIDs = mutableSetOf<String>()
     private val listener = Mutex()
     private var history: ChiefHistory? = null
     private var historyWrite: Job? = null
+    // Every archive write carries this token. A cancelled coroutine may already
+    // be inside the NonCancellable vault write, so the archive rejects older
+    // tokens instead of allowing a stale snapshot to resurrect a delete.
+    private var historyRevision = 0L
 
     init {
         if (demo && scene == "chief-typing") scheduleDemoTypingFixture()
@@ -177,9 +187,15 @@ internal class ChiefSession(
                 history = archive
                 if (rows.isEmpty()) archive.load(id)?.let { page ->
                     id = page.id
+                    // Restore device-local tombstones before exposing cached
+                    // rows. They survive a process restart and filter every
+                    // later snapshot/event just as iOS does.
+                    deletedMessageIDs += page.deleted
+                    historyRevision = maxOf(historyRevision, page.revision)
                     // Only count the opened page in the scroll bar. Cached
                     // pages enter its range when the reader reaches them.
-                    rows = page.rows.takeLast(CHIEF_PAGE_ROWS)
+                    rows = page.rows.filterNot { it.id in deletedMessageIDs }
+                        .takeLast(CHIEF_PAGE_ROWS)
                     hasOlder = (rows.firstOrNull()?.seq ?: 0L) > 1
                     extent = extent.include(rows)
                 }
@@ -355,8 +371,9 @@ internal class ChiefSession(
     }
 
     private fun merge(incoming: List<ChiefBubble>, older: Boolean = false) {
-        val ids = incoming.map { it.id }.toSet()
-        val acknowledged = incoming.filter { it.mine }.mapNotNull { it.clientId }.toSet()
+        val safeIncoming = incoming.filterNot { it.id in deletedMessageIDs || it.clientId in deletedClientIDs }
+        val ids = safeIncoming.map { it.id }.toSet()
+        val acknowledged = safeIncoming.filter { it.mine }.mapNotNull { it.clientId }.toSet()
         val completed = acknowledged.intersect(drafts.keys)
         completed.forEach {
             outbox?.delivered(it)
@@ -366,7 +383,8 @@ internal class ChiefSession(
             attempts.remove(it)?.cancel()
         }
         if (completed.isNotEmpty()) action { storage?.remove(completed) }
-        val ordered = (rows.filterNot { it.id in ids || it.clientId in acknowledged } + incoming)
+        val ordered = (rows.filterNot { it.id in ids || it.clientId in acknowledged } + safeIncoming)
+            .filterNot { it.id in deletedMessageIDs || it.clientId in deletedClientIDs }
             .distinctBy { it.id }.sortedBy { it.seq ?: Long.MAX_VALUE }
         extent = extent.include(ordered)
         rows = chiefWindow(ordered, anchor, older)
@@ -377,11 +395,13 @@ internal class ChiefSession(
         val archive = history ?: return
         val snapshot = rows
         historyWrite?.cancel()
+        val revision = ++historyRevision
+        val deletedSnapshot = deletedMessageIDs.toSet()
         historyWrite = scope.launch {
             // Consecutive change events write one bounded window.
             delay(200)
             try {
-                archive.save(target, primary, snapshot)
+                archive.save(target, primary, snapshot, deleted = deletedSnapshot, revision = revision)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -704,6 +724,47 @@ internal class ChiefSession(
             } finally {
                 editingRows.remove(current.id)
             }
+        }
+    }
+
+    /** Delete for me. This mirrors ConversationStore.deleteLocally: it removes
+     * rows from this device, drops pending outbox entries, and records tombstones.
+     * It never emits message.retract or any other remote operation. */
+    fun deleteLocally(rowIDs: Set<String>) {
+        val doomed = rows.filter { it.id in rowIDs }
+        if (doomed.isEmpty()) return
+        val clients = doomed.mapNotNull { it.clientId }.toSet()
+        doomed.forEach { row ->
+            deletedMessageIDs += row.id
+            row.clientId?.let { deletedClientIDs += it }
+            row.clientId?.let { client ->
+                drafts.remove(client)
+                providers.remove(client)
+                startedAt.remove(client)
+                attempts.remove(client)?.cancel()
+                if (row.seq == null) outbox?.dropped(client)
+            }
+        }
+        resetPaging()
+        rows = rows.filterNot { it.id in rowIDs }
+        hasOlder = (rows.firstOrNull()?.seq ?: 0L) > 1
+        hasNewer = (rows.asReversed().firstNotNullOfOrNull { it.seq } ?: 0L) < extent.newest
+        if (demo) {
+            demoReply?.cancel()
+            typing = false
+        }
+        if (clients.isNotEmpty()) action { storage?.remove(clients) }
+        val archive = history
+        val target = id
+        if (archive != null && target != null) {
+            // Cancel the debounce and publish the tombstones immediately. The
+            // revision prevents a save already inside the vault from winning
+            // after this delete.
+            historyWrite?.cancel()
+            val revision = ++historyRevision
+            val deletedSnapshot = deletedMessageIDs.toSet()
+            val visible = rows
+            action { archive.save(target, primary, visible, deleted = deletedSnapshot, revision = revision) }
         }
     }
 

@@ -52,18 +52,24 @@ All path flags are optional. The report generator calls the review file `--input
 
 ## Capture menus and gestures
 
-The [interaction plan](../scripts/interaction-scenes.json) runs 18 additional actions on
+The [interaction plan](../scripts/interaction-scenes.json) runs 78 additional actions on
 the demo routes. It covers the workspace drawer and grid menus, a workspace swipe,
 chat and Feed actions, search and a draft with the keyboard visible. Run this from the
 repository root after installing the matching debug app and instrumentation APKs.
 
 ```sh
 python3 -IB cmux-next-android/scripts/capture-scenes.py --serial emulator-5554 \
-    --interactions cmux-next-android/scripts/interaction-scenes.json --themes dark light
+    --interactions cmux-next-android/scripts/interaction-scenes.json --themes dark light --record --keep-going
 ```
 
 Use the dedicated emulator's serial. The capture test resets demo settings before
 each scene and restores them after the run. Keep each build's output separate.
-The captured result shows the screen after the action. For gesture comparisons,
-also record the motion on both platforms. The iOS keys in this plan are suggestions
-for matching the clips during review.
+With `--record`, each action gets its own screen recording, endpoint image and
+JSON file with timing and SHA-256 checksums. Pass the JSON files to the report
+generator with `--timeline`. Only pair recordings after checking that the iOS
+reference covers the same action. Omit `--record` for endpoint images alone.
+
+Append `--variants default compact wide landscape large-text reduced-motion`
+for all display settings. Use `--resume` only with the same installed APKs and
+plan. A recording is retried if its timeline, checksums or media are missing
+or invalid. Each batch restores the dedicated emulator's original settings.

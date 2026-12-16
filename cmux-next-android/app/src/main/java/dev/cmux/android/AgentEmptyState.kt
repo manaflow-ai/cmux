@@ -26,6 +26,19 @@ internal fun emptyAgentName(harness: String) = when (harness.trim().lowercase())
     else -> harness.trim()
 }
 
+/** The same harness label is used by the header and the first-message prompt.
+ * A pushed empty tab may carry an agent display name while its config is still blank. */
+internal fun displayAgentName(originAgent: String?, harness: String, demo: Boolean): String {
+    val configured = harness.trim()
+    val origin = originAgent?.trim().orEmpty()
+    return when {
+        configured.isNotEmpty() -> emptyAgentName(configured)
+        origin.isNotEmpty() -> emptyAgentName(origin)
+        demo -> "Claude"
+        else -> "Agent"
+    }
+}
+
 internal fun emptyPromptFits(content: Int, available: Int, margin: Int): Boolean =
     content > 0 && available - content >= 2 * margin
 

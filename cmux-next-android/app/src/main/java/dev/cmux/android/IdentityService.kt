@@ -190,10 +190,12 @@ internal class IdentityService(context: Context) {
             currentCoroutineContext().ensureActive()
             val pending = vault.get(PENDING) ?: return@identityIO false
             val state = pending.text("state") ?: return@identityIO false
-            val code = IdentityProtocol.callbackCode(uri.toString(), state, System.currentTimeMillis() - pending.getLong("time"))
-                ?: return@identityIO false
-            // Consume the state before exchange so duplicated callbacks cannot race.
-            vault.put(PENDING, JSONObject().put("request", pending.getString("request")))
+            val ageMs = System.currentTimeMillis() - pending.getLong("time")
+            val code = IdentityProtocol.callbackCode(uri.toString(), state, ageMs) {
+                // Retire the verifier for success, cancellation and provider failure.
+                // A successful exchange still needs the request id to commit.
+                vault.put(PENDING, JSONObject().put("request", pending.getString("request")))
+            } ?: return@identityIO false
             pending to code
         }
         val (request, code) = exchange
@@ -235,7 +237,7 @@ internal class IdentityService(context: Context) {
         session.put("id", id).put("name", user.text("display_name"))
             .put("email", user.text("primary_email") ?: user.text("display_name") ?: "cmux user")
             .put("selected", user.optJSONObject("selected_team")?.text("id"))
-            .put("demo", user.optJSONObject("client_read_only_metadata")?.opt("cmuxReviewDemoContent") == true)
+            .put("demo", reviewContentForVerifiedAccount(user))
         gate.withLock {
             currentCoroutineContext().ensureActive()
             checkRequest(request)

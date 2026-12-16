@@ -1,6 +1,7 @@
 package dev.cmux.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,23 @@ class AgentComposerTest {
         for (draft in listOf("compact", "/compact ", "/clear arg", "/clear\n", "test /clear", "@name", "")) {
             assertTrue(draft, agentSuggestions(draft, commands).isEmpty())
         }
+    }
+
+    @Test
+    fun blankModelDoesNotLeaveADeadPickerPill() {
+        assertTrue(agentModelPickerVisible("claude-opus-5-5"))
+        assertTrue(agentModelPickerVisible(" claude-opus-5-5 "))
+        assertFalse(agentModelPickerVisible(""))
+        assertFalse(agentModelPickerVisible("   "))
+        assertFalse(agentModelPickerVisible("claude-opus-5-5", requested = false))
+    }
+
+    @Test
+    fun demoPresetMatchesTheIOSFirstChatDefaultsAndHonorsStoredPicks() {
+        assertEquals(AgentConfig("claude", "claude-opus-5-5", "medium", "default"),
+            demoAgentPreset(null, null, null, null))
+        assertEquals(AgentConfig("codex", "gpt-6-astra", "high", "ask"),
+            demoAgentPreset(" codex ", " gpt-6-astra ", " high ", " ask "))
     }
 
     @Test

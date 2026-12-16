@@ -14,7 +14,7 @@ import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellati
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -22,11 +22,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -47,14 +50,30 @@ internal fun BoxScope.ChiefTranscriptPane(
     val roster by live.macs.collectAsState()
     val offlineMac = if (demo) null else roster.firstOrNull { it.id == session.macId && !it.online }
         ?.let { workspaceMacReason(it.name, it.offlineReason) }
+    LaunchedEffect(rows, ui.translations, ui.translations.translationSourceTag, ui.translations.translationAvailability) {
+        if (ui.selecting) {
+            ui.selectedIDs = ui.selectedIDs.intersect(rows.filterNot { it.retracted }.map { it.id }.toSet())
+        }
+        ui.translations.scheduleAutomaticTranslation()
+    }
     val focusManager = LocalFocusManager.current
     val leading: () -> Unit = { focusManager.clearFocus(); menu() }
     ChiefScrollEffects(ui, indexed)
-    ChiefThreadList(ui, title, embedded, indexed, leading)
-    if (rows.isEmpty()) ChiefThreadPlaceholder(session, offlineMac, open, reconnect)
-    if (ui.list.isScrollInProgress) ChiefScrollTrack(ui, embedded, indexed)
-    if (!ui.atEnd || session.hasNewer) ChiefCircle("Jump to latest", Icons.Default.KeyboardArrowDown, ui::jumpToEnd,
-        Modifier.align(Alignment.BottomEnd).padding(12.dp))
+    val reply = ui.reply?.takeIf { it.valid(indexed) }
+    // Keep the original list measured at its old anchor. The overlay is the
+    // only transcript exposed to accessibility or allowed to receive input.
+    val backing = if (reply == null) Modifier else Modifier.blur(10.dp).clearAndSetSemantics {}
+    Box(Modifier.matchParentSize().then(backing)) {
+        ChiefThreadList(ui, title, embedded, indexed, leading, reply)
+    }
+    if (reply != null) {
+        key(reply.rootID) { ChiefReplyThread(ui, reply, embedded) }
+    } else {
+        if (rows.isEmpty()) ChiefThreadPlaceholder(session, offlineMac, open, reconnect)
+        if (ui.list.isScrollInProgress) ChiefScrollTrack(ui, embedded, indexed)
+        if (!ui.atEnd || session.hasNewer) ChiefCircle("Jump to latest", Icons.Default.KeyboardArrowDown, ui::jumpToEnd,
+            Modifier.align(Alignment.BottomEnd).padding(12.dp))
+    }
     if (!embedded) ChiefThreadHeader(ui, title, leading, open, primary ?: session.primary, offlineMac)
 }
 
@@ -65,7 +84,8 @@ private fun ChiefScrollEffects(ui: ChiefThreadState, indexed: Map<String, ChiefB
     val rows = session.rows
     val newest = rows.lastOrNull()
     val list = ui.list
-    LaunchedEffect(list, session, rows) {
+    LaunchedEffect(list, session, rows, ui.reply) {
+        if (ui.reply != null) return@LaunchedEffect
         snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { indexed[it.key as? String]?.seq } }.collectLatest { visible ->
             val first = visible.minOrNull()
             val last = visible.maxOrNull()
@@ -84,20 +104,20 @@ private fun ChiefScrollEffects(ui: ChiefThreadState, indexed: Map<String, ChiefB
     // message must neither expose its old body nor remain a valid target.
     LaunchedEffect(rows) {
         if (ui.retryFor != newest?.id) ui.retryFor = null
-        ui.reply?.let { if (indexed[it.id]?.retracted == true) ui.reply = null }
+        ui.reply?.let { if (!it.valid(indexed)) ui.reply = null }
         ui.actions?.let { ui.actions = indexed[it.id]?.takeUnless { current -> current.retracted } }
     }
     LaunchedEffect(newest?.id, session.typing, session.stream) {
         // The committed copy of an old outgoing row or new typing dots must
         // not yank a reader off a history page. submit() jumps explicitly.
-        if (ui.atEnd && !session.hasNewer) list.requestScrollToItem(0)
+        if (ui.reply == null && ui.atEnd && !session.hasNewer) list.requestScrollToItem(0)
     }
 }
 
 @Composable
 private fun ChiefThreadList(
     ui: ChiefThreadState, title: String, embedded: Boolean,
-    indexed: Map<String, ChiefBubble>, leading: () -> Unit,
+    indexed: Map<String, ChiefBubble>, leading: () -> Unit, covering: ChiefReplyTarget?,
 ) {
     val session = ui.session
     val rows = session.rows
@@ -160,21 +180,12 @@ private fun ChiefThreadList(
                 ChiefTypingIndicator(title, offset)
             }
         }
-        items(rows.asReversed(), key = { it.id }) { row ->
-            val quote = row.replyTo?.let { id -> indexed[id]?.body ?: "Original message" }
-            CompositionLocalProvider(LocalChiefColors provides ui.paint) {
-                ChiefMessageRow(
-                    row, session, quote, ui.accent, ui.zoom, offset,
-                    showRead = chiefShouldShowRead(row, newest, session.peerRead),
-                    reply = { ui.answer(row) },
-                    options = {
-                        if (!row.retracted) {
-                            ui.actionBounds = null
-                            ui.actions = row
-                        }
-                    },
-                    actionAnchor = if (ui.actions?.id == row.id) { rect -> ui.actionBounds = rect } else null,
-                )
+        itemsIndexed(rows.asReversed(), key = { _, row -> row.id }) { index, row ->
+            val previous = rows.getOrNull(rows.lastIndex - index - 1)
+            val quote = chiefInlineQuote(row, previous, indexed)
+            val hidden = covering?.contains(row) == true
+            Box(if (hidden) Modifier.drawWithContent {} else Modifier) {
+                ChiefTranscriptMessage(ui, row, newest, offset, quote, covered = covering != null)
             }
         }
         if (session.hasOlder) item {
@@ -182,6 +193,34 @@ private fun ChiefThreadList(
                 Text(if (session.busy) "Loading…" else "Load earlier messages")
             }
         }
+    }
+}
+
+@Composable
+internal fun ChiefTranscriptMessage(
+    ui: ChiefThreadState, row: ChiefBubble, latest: ChiefBubble?, offset: Float = 0f,
+    quote: String? = null, covered: Boolean = false, stamp: String? = row.stamp,
+) {
+    val display = if (stamp == row.stamp) row else row.copy(stamp = stamp)
+    CompositionLocalProvider(LocalChiefColors provides ui.paint) {
+        ChiefMessageRow(
+            display, ui.session, quote, ui.accent, ui.zoom, offset,
+            showRead = chiefShouldShowRead(row, latest, ui.session.peerRead),
+            reply = if (ui.reply == null) ({ ui.answer(row) }) else null,
+            selecting = ui.selecting,
+            selected = row.id in ui.selectedIDs,
+            toggleSelection = { ui.toggleSelection(row) },
+            options = {
+                if (!row.retracted) {
+                    ui.actionBounds = null
+                    ui.actions = row
+                }
+            },
+            actionAnchor = if (!covered && ui.actions?.id == row.id) { rect -> ui.actionBounds = rect } else null,
+            translatedText = ui.translations.translatedText(row),
+            translationCaption = ui.translations.translationCaption(row),
+            toggleTranslation = { ui.translations.toggleTranslation(row) },
+        )
     }
 }
 

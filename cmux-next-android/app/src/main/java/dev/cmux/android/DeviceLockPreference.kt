@@ -22,6 +22,7 @@ internal fun removeAccountPreferences(prefs: SharedPreferences) {
 
 internal class LaunchAccount(val session: LaunchSession, private val lease: AccountPreferenceLease) {
     val current: Boolean get() = lease.current
+    val restorationMarker: String get() = lease.marker
     val preferences: SharedPreferences get() = lease
 }
 

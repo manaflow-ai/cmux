@@ -199,14 +199,33 @@ class TerminalKeysDeviceTest {
         }
     }
 
+    @Test fun accessibleCursorDownUsesTheSameVimKeyEncoder() = launch("terminal-vim") { scenario ->
+        awaitFrame(scenario, "alt && cursorY === 0")
+        awaitCommit(scenario)
+        observeJoystick(scenario)
+        val actions = button("Cursor joystick").fetchSemanticsNode()
+            .config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
+        compose.runOnIdle { assertTrue(actions.single { it.label == "Move down" }.action()) }
+        awaitFrame(scenario, "alt && cursorY === 1 && window.joystickStats.downInputs === 1")
+    }
+
     @Test fun joystickAndTypingUseGhostty() = launch("terminal-vim") { scenario ->
         awaitFrame(scenario, "alt && cursorY === 0")
         awaitCommit(scenario)
         observeJoystick(scenario)
-        button("Cursor joystick").assertIsDisplayed().assertIsEnabled().performTouchInput {
+        val cap = button("Cursor joystick").assertIsDisplayed().assertIsEnabled()
+        val probe = cap.fetchSemanticsNode().config[TerminalJoystickProbe]
+        cap.performTouchInput {
             // Cross the 8 dp dead zone inside the 28 dp cap across several motion
             // events. Release before the 400 ms repeat delay to send exactly one key.
             swipe(center, center + Offset(0f, height * .45f), 160)
+        }
+        compose.runOnIdle {
+            if (probe.touches == 0 || probe.sentKeys != 1) {
+                val metrics = JSONObject().put("touches", probe.touches).put("keysSent", probe.sentKeys)
+                    .put("travelDp", probe.distanceDp.toInt())
+                throw AssertionError("Short joystick flick, last render state $metrics")
+            }
         }
         awaitFrame(scenario, "alt && cursorY === 1 && window.joystickStats.downInputs === 1")
         grid().performTouchInput { swipe(center, center - Offset(0f, height / 5f), 220) }

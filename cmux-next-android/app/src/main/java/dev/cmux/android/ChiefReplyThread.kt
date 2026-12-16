@@ -1,0 +1,104 @@
+package dev.cmux.android
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/** Keep the wire target separate from the loaded root. Neither holds stale
+ * message content, and loading older history never changes the open root. */
+internal data class ChiefReplyTarget(val id: String, val rootID: String) {
+    fun valid(indexed: Map<String, ChiefBubble>): Boolean =
+        indexed[id]?.retracted == false && indexed[rootID]?.retracted == false
+
+    fun contains(row: ChiefBubble): Boolean = row.id == rootID || row.replyTo == rootID
+}
+
+internal fun chiefReplyTarget(id: String, rows: List<ChiefBubble>): ChiefReplyTarget? {
+    val target = rows.firstOrNull { it.id == id && !it.retracted } ?: return null
+    val parent = target.replyTo?.let { parentID -> rows.firstOrNull { it.id == parentID } }
+    if (parent?.retracted == true) return null
+    return ChiefReplyTarget(id, parent?.id ?: id)
+}
+
+/** Adjacent replies already have their context in the transcript. */
+internal fun chiefInlineQuote(
+    row: ChiefBubble, previous: ChiefBubble?, indexed: Map<String, ChiefBubble>,
+): String? {
+    val id = row.replyTo ?: return null
+    if (previous?.id == id || previous?.replyTo == id) return null
+    return indexed[id]?.body ?: "Original message"
+}
+
+internal fun chiefReplyHeading(
+    row: ChiefBubble, zone: ZoneId = ZoneId.systemDefault(), today: LocalDate = LocalDate.now(zone),
+): String? {
+    row.stamp?.let { return it }
+    if (row.time.isBlank()) return null
+    val date = row.createdAtMs?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+    val prefix = when (date) {
+        null, today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+    }
+    return "$prefix ${row.time}"
+}
+
+@Composable
+internal fun BoxScope.ChiefReplyThread(ui: ChiefThreadState, target: ChiefReplyTarget, embedded: Boolean) {
+    val rows = ui.session.rows
+    val thread = remember(rows, target) { rows.filter(target::contains) }
+    val latest = thread.lastOrNull { it.mine && !it.retracted && it.seq != null }
+    val list = rememberLazyListState()
+    val last = thread.lastOrNull()
+    var previous by remember { mutableStateOf(last?.id) }
+    LaunchedEffect(last?.id) {
+        if (previous != last?.id && (last?.mine == true ||
+                list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0)) {
+            list.requestScrollToItem(0)
+        }
+        previous = last?.id
+    }
+    // ConversationVeilBlur.reply. RenderEffect blur is unavailable before
+    // Android 12, so use an opaque background there to keep text legible.
+    val dark = chiefDarkMode
+    val wash = if (dark) Color.Black else Color.White
+    val opacity = if (Build.VERSION.SDK_INT < 31) 1f else if (dark) .41f else .58f
+    Box(Modifier.matchParentSize().background(wash.copy(alpha = opacity))
+        .testTag("chief.replyThread").semantics { paneTitle = "Reply transcript" }
+        .pointerInput(target) {
+            detectTapGestures { if (!ui.selecting) ui.reply = null }
+        }) {
+        LazyColumn(
+            state = list, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag("chief.transcript"),
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (embedded) 56.dp else 106.dp, bottom = 6.dp),
+        ) {
+            items(thread.asReversed(), key = { it.id }) { row ->
+                ChiefTranscriptMessage(ui, row, latest,
+                    stamp = if (row.id == target.rootID) chiefReplyHeading(row) else null)
+            }
+        }
+        if (embedded) ChiefCircle("Cancel reply", Icons.Default.Close, { ui.reply = null },
+            Modifier.align(Alignment.TopEnd).padding(horizontal = 16.dp, vertical = 6.dp))
+    }
+}

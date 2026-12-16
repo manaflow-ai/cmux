@@ -290,7 +290,7 @@ internal object ChiefSamples {
         add(ChiefBubble("request", "Can you start a Claude session on the cmux-next-ios workspace to build the workspaces tab?", true, "5:53 AM", "Today 5:53 AM"))
         add(ChiefBubble("started", "Started Claude in cmux-next-ios on cmux mini 2 with your note as the first prompt. I'll tell you when it needs you.", time = "5:53 AM"))
         add(ChiefBubble("finished", "Claude finished the TabsKit integration. It opened 3 files and ran the build: **BUILD SUCCEEDED**.", time = "5:54 AM"))
-        add(ChiefBubble("thanks", "🙌 thanks", true, "5:54 AM", seq = 7))
+        add(ChiefBubble("thanks", "🙌 thanks", true, "5:54 AM", seq = 7, replyTo = "finished"))
         add(ChiefBubble("approval", "**Heads up:** Claude in cmux is asking to run `cargo test -p cmux-mobile-link`. Want me to allow it?", time = "5:55 AM"))
         if (scene == "chief-typing") {
             add(ChiefBubble("status", "Status?", mine = true, time = "5:56 AM", stamp = "Today 5:56 AM", seq = 9))

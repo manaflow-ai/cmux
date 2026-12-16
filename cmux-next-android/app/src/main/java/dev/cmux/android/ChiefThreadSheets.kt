@@ -31,6 +31,16 @@ internal fun ChiefThreadSheets(
     if (ui.macPicker) ChiefMacSheet(ui)
     val retryConfirm = ui.retryFor != null && ui.retryFor == session.rows.lastOrNull()?.id
     if (ui.consent || retryConfirm) ChiefConsentDialog(ui, retryConfirm, submit)
+    if (ui.confirmDeleteSelection) {
+        val count = ui.selectedIDs.size
+        AlertDialog(
+            onDismissRequest = { ui.confirmDeleteSelection = false },
+            title = { Text(if (count == 1) "Delete Message" else "Delete $count Messages") },
+            text = { Text("These messages will be removed from this device. They will remain on your Mac.") },
+            confirmButton = { TextButton(onClick = ui::deleteSelection) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { ui.confirmDeleteSelection = false }) { Text("Cancel") } },
+        )
+    }
     ui.actions?.let { row ->
         ChiefActions(session, row, ui.actionBounds, ui.paint, ui.zoom,
             reply = { ui.answer(row) }, dismiss = { ui.actions = null; ui.actionBounds = null }, open = open,
@@ -38,9 +48,29 @@ internal fun ChiefThreadSheets(
                 val value = chiefQuote(selection, ui.draft.text)
                 ui.draft = TextFieldValue(value, TextRange(value.length))
                 ui.answer(row)
-            })
+            },
+            more = { ui.startSelection(row) },
+            translationAvailable = ui.translations.translationAvailable,
+            translation = ui.translations.translationEntries[row.id]?.takeIf { it.original == row.body },
+            translate = { ui.translations.openTranslation(row) },
+            toggleTranslation = { ui.translations.toggleTranslation(row) },
+        )
     }
-    BackHandler(ui.reply != null && ui.actions == null && !ui.settings) { ui.reply = null }
+    ui.translations.translationRow?.let { row ->
+        ChiefTranslationChoiceSheet(
+            source = ui.translations.translationSource,
+            languages = ui.translations.translationLanguages(),
+            onChoose = { mode, source ->
+                if (ui.translations.translationSource == null) {
+                    ui.translations.translationSource = ChiefTranslationLanguage(source, chiefTranslationLanguageName(source))
+                } else {
+                    ui.translations.chooseTranslation(mode, source)
+                }
+            },
+            onCancel = ui.translations::closeTranslation,
+        )
+    }
+    BackHandler(!ui.selecting && ui.reply != null && ui.actions == null && !ui.settings) { ui.reply = null }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

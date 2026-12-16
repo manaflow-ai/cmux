@@ -47,6 +47,44 @@ class IdentityProtocolTest {
         assertFalse(failure.message.orEmpty().contains("privatePayload"))
     }
 
+    @Test fun explicitProviderCancellationIsSilentAndRetiresTheAttempt() {
+        for (host in listOf(IdentityProtocol.SUCCESS, IdentityProtocol.ERROR)) {
+            var consumed = 0
+            for (reason in listOf("oauth_cancelled", "OAUTH_CANCELLED")) {
+                val link = "$host?state=expected&error=$reason&error_description=ignored"
+                assertNull(IdentityProtocol.callbackCode(link, "expected", 0) { consumed++ })
+            }
+            assertEquals(2, consumed)
+        }
+    }
+
+    @Test fun onlyTheMatchingProviderReturnCanRetireAnAttempt() {
+        var consumed = 0
+        val cancel = IdentityProtocol.ERROR + "?state=expected&error=oauth_cancelled"
+        assertNull(IdentityProtocol.callbackCode(cancel, "other", 0) { consumed++ })
+        assertNull(IdentityProtocol.callbackCode(cancel, "expected", 600_001) { consumed++ })
+        assertNull(IdentityProtocol.callbackCode("$cancel&state=expected", "expected", 0) { consumed++ })
+        assertNull(IdentityProtocol.callbackCode("$cancel#other", "expected", 0) { consumed++ })
+        assertEquals(0, consumed)
+        val success = IdentityProtocol.SUCCESS + "?state=expected&code=sample"
+        assertEquals("sample", IdentityProtocol.callbackCode(success, "expected", 1) { consumed++ })
+        assertEquals(1, consumed)
+    }
+
+    @Test fun providerDenialsAndAmbiguousResponsesRetireTheAttemptWithASafeError() {
+        val failure = IdentityProtocol.ERROR + "?state=expected&error_description=ignored"
+        val errors = listOf("", "&error=access_denied", "&error=oauth_cancelled&code=sample",
+            "&error=oauth_cancelled&error=another")
+        var consumed = 0
+        for (query in errors) {
+            val error = assertThrows(IdentityError::class.java) {
+                IdentityProtocol.callbackCode(failure + query, "expected", 0) { consumed++ }
+            }
+            assertEquals("Couldn’t sign in. Try again.", error.message)
+        }
+        assertEquals(errors.size, consumed)
+    }
+
     @Test
     fun browserDestinationUsesHttpsWithoutEmbeddedCredentials() {
         val target = "https://provider.example/authorize?client=mobile"

@@ -50,6 +50,26 @@ class AccountPreferencePolicyTest {
         assertEquals(0, AccountPreferencePolicy.capture(keys.associateWith { true }, false).length())
     }
 
+    @Test fun reviewContentRequiresTheVerifiedServersBoolean() {
+        val flag = "cmuxReviewDemoContent"
+        val user = JSONObject()
+            .put("primary_email", "review@example.invalid")
+            .put("display_name", "Reviewer")
+            .put("client_metadata", JSONObject().put(flag, true))
+            .put("demo", true)
+        assertFalse(reviewContentForVerifiedAccount(user))
+        val metadata = JSONObject()
+        user.put("client_read_only_metadata", metadata)
+        for (value in listOf(false, "true", 1, 2.5, JSONObject.NULL, JSONObject().put("enabled", true))) {
+            metadata.put(flag, value)
+            assertFalse(reviewContentForVerifiedAccount(user))
+        }
+        metadata.put(flag, true)
+        assertTrue(reviewContentForVerifiedAccount(user))
+        user.remove("primary_email")
+        assertTrue(reviewContentForVerifiedAccount(user))
+    }
+
     @Test fun ownerRecordsSurviveReloginAndLiveMarkersDoNot() {
         val owner = AccountPreferencePolicy.record("account-a", false)
         assertFalse(owner.contains("account-a"))

@@ -149,7 +149,9 @@ class ChiefMediaDeviceTest {
         compose.onNodeWithText(orphan).performTouchInput { swipeRight(startX = 32.dp.toPx()) }
         compose.onNodeWithText("Build Fleet").assertDoesNotExist()
         await(hasContentDescription("Cancel reply"))
-        compose.onAllNodesWithText(orphan).assertCountEquals(2)
+        compose.onNodeWithTag("chief.replyThread").assertIsDisplayed()
+        compose.onNodeWithText(orphan).assertIsDisplayed()
+        compose.onNodeWithText("Original message").assertDoesNotExist()
         compose.onNodeWithContentDescription("Cancel reply").performClick().assertDoesNotExist()
     }
 

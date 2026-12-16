@@ -5,10 +5,13 @@ from __future__ import annotations
 
 from pathlib import Path
 import base64
+import io
 import json
 import runpy
 import subprocess
 import tempfile
+import tarfile
+import re
 import unittest
 from unittest.mock import patch
 
@@ -110,6 +113,111 @@ class CaptureIsolationTests(unittest.TestCase):
                     self.assertEqual(command[:3], ("shell", "am", "instrument"))
                     self.assertEqual(command[command.index("class") + 1], f"dev.cmux.android.SceneCaptureTest#{method}")
                     self.assertEqual(command[-1], capture["RUNNER"])
+
+
+    def test_resume_rejects_a_corrupt_png_even_when_its_sidecar_hash_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frame = root / "interaction-filter-dark.png"
+            movie = root / "interaction-filter-dark.mp4"
+            frame.write_bytes(b"corrupt-png")
+            movie.write_bytes(b"verified-mp4")
+            sidecar = {
+                "evidence": {"interaction-filter-dark": {"recording": {"key": movie.stem}}},
+                "sha256": {p.name: __import__("hashlib").sha256(p.read_bytes()).hexdigest()
+                           for p in (movie, frame)},
+            }
+            movie.with_suffix(".json").write_text(json.dumps(sidecar))
+            def inspect(data, suffix):
+                if suffix == ".png":
+                    raise ValueError("corrupt PNG")
+            with patch.dict(capture["REPORT"], inspect_media=inspect):
+                self.assertFalse(capture["completed_movie"](movie, [frame]))
+
+    def test_variant_interaction_uses_the_matching_capture_id_and_configuration(self):
+        emulator = object.__new__(Emulator)
+        item = dict(id="interaction-filter", action="workspaces-filter-menu", scene="workspaces")
+        with patch.object(emulator, "batch") as invoke:
+            emulator.interaction(item, "light", Path("out"), variant="wide")
+            invoke.assert_called_once_with(
+                {"interaction-filter": Path("out/interaction-filter-light-wide.png")},
+                "light", "wide", None, interaction=item,
+            )
+
+    def test_successful_movie_publishes_sidecar_and_can_resume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frame = root / "interaction-filter-dark.png"
+            frame.write_bytes(b"verified-png")
+            movie = root / "interaction-filter-dark.mp4"
+            with patch.dict(capture["REPORT"],
+                            inspect_media=lambda data, suffix: None,
+                            video_duration=lambda path: 2.0):
+                capture["publish_movie"](
+                    movie, b"verified-mp4", "start 1000\ninteraction-filter 2000\nstop 3000\n",
+                    {"interaction-filter": frame},
+                )
+            self.assertTrue(movie.is_file())
+            sidecar = movie.with_suffix(".json")
+            self.assertTrue(sidecar.is_file())
+            with patch.dict(capture["REPORT"], inspect_media=lambda data, suffix: None):
+                self.assertTrue(capture["completed_movie"](movie, [frame]))
+            self.assertEqual(
+                json.loads(sidecar.read_text())["evidence"]["interaction-filter-dark"]["recording"]["android"],
+                [0, 2.0],
+            )
+
+    def test_interrupted_interaction_leaves_png_unpublished_and_png_does_not_resume_recording(self):
+        emulator = object.__new__(Emulator)
+        emulator.command = [ADB, "-s", SERIAL]
+        item = dict(id="interaction-filter", action="workspaces-filter-menu", scene="workspaces")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "interaction-filter-dark.png"
+            movie = root / "interaction-filter-dark.mp4"
+            payload = b"verified-png" * 120
+            def archive_for(capture_id):
+                archive = io.BytesIO()
+                with tarfile.open(fileobj=archive, mode="w:") as tar:
+                    info = tarfile.TarInfo(f"files/{capture_id}/interaction-filter.png")
+                    info.size = len(payload)
+                    tar.addfile(info, io.BytesIO(payload))
+                return archive.getvalue()
+
+            def run(*parts, **_options):
+                if parts[:2] == ("exec-out", "run-as"):
+                    capture_id = re.search(r"files/(capture-[a-f0-9]{16})", parts[-1]).group(1)
+                    return archive_for(capture_id)
+                return b""  # instrumentation failed, cleanup is harmless
+
+            emulator.run = run
+            with patch.dict(capture["REPORT"], inspect_media=lambda data, suffix: None):
+                with self.assertRaisesRegex(RuntimeError, "Instrumentation failed"):
+                    emulator.batch(
+                        {"interaction-filter": target}, "dark", "default", movie,
+                        interaction=item,
+                    )
+            self.assertFalse(target.exists(), "interrupted interaction must not count on resume")
+            self.assertFalse(movie.exists())
+            self.assertFalse(movie.with_suffix(".json").exists())
+            self.assertFalse(capture["completed_movie"](movie, [target]))
+
+    def test_recording_covers_the_requested_interaction_and_rejects_a_missing_timeline(self):
+        emulator = Emulator(SERIAL, ADB)
+        item = dict(id="interaction-filter", action="workspaces-filter-menu", scene="workspaces")
+        with tempfile.TemporaryDirectory() as directory, patch.object(emulator, "run", return_value=b"") as invoke:
+            movie = Path(directory) / "interaction-filter-dark.mp4"
+            with self.assertRaises(RuntimeError):
+                emulator.interaction(item, "dark", Path(directory), movie)
+            command = invoke.call_args_list[0].args
+            self.assertEqual(command[0], "shell")
+            self.assertIn("am instrument", command[1])
+            self.assertNotIn("shell am instrument", command[1])
+            self.assertIn("SceneCaptureTest#captureInteraction", command[1])
+            self.assertIn("-e record true", command[1])
+            self.assertIn("-e action workspaces-filter-menu", command[1])
+            self.assertFalse(movie.exists())
+            self.assertFalse(movie.with_suffix(".json").exists())
 
     def test_multistep_arguments_survive_the_device_shell(self):
         emulator = Emulator(SERIAL, ADB)

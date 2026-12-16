@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,7 @@ internal fun ChiefConversation(
     menu: () -> Unit,
     open: (String) -> Unit,
     composition: ChiefHomeComposition? = null,
+    onForward: (ChiefForwardDraft) -> Unit = {},
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
@@ -46,6 +48,7 @@ internal fun ChiefConversation(
             scene, session, title, initialDraft, menu, open,
             reconnect = { if (demo) session.retryDemo() else if (inbox != null) inbox.reconnect() else reconnect++ },
             composition = composition,
+            onForward = onForward,
         )
     }
 }
@@ -60,8 +63,9 @@ internal fun ChiefThread(
     scene: String, session: ChiefSession, title: String, initialDraft: String,
     menu: () -> Unit, open: (String) -> Unit, reconnect: () -> Unit,
     composition: ChiefHomeComposition? = null,
+    onForward: (ChiefForwardDraft) -> Unit = {},
 ) {
-    val ui = rememberChiefThreadState(scene, session, initialDraft, composition)
+    val ui = rememberChiefThreadState(scene, session, initialDraft, composition, onForward)
     val embedded = composition?.embedded == true
     val submit = rememberChiefSubmit(ui, composition)
     ChiefThreadLifecycle(ui, embedded)
@@ -88,11 +92,21 @@ internal fun ChiefThread(
             if (!embedded || composition?.primary != true) {
                 ChiefTranscriptPane(ui, title, embedded, menu, open, reconnect, composition?.primary)
             }
-            if (!embedded) ChiefFailureBanner(ui)
+            if (!embedded && ui.reply == null) ChiefFailureBanner(ui)
         }
-        ChiefComposer(ui, title, embedded, open, submit)
+        if (ui.selecting) {
+            ChiefSelectionToolbar(
+                count = ui.selectedIDs.size,
+                canForward = ui.selectionDraft.canForward,
+                blockedReason = ui.selectionDraft.blockedReason,
+                onDelete = ui::requestDeleteSelection,
+                onForward = ui::forwardSelection,
+                onCancel = ui::cancelSelection,
+            )
+        } else ChiefComposer(ui, title, embedded, open, submit)
     }
     ChiefThreadSheets(ui, title, open, submit)
+    BackHandler(ui.selecting) { ui.cancelSelection() }
 }
 
 @Composable
@@ -113,8 +127,14 @@ private fun ChiefThreadLifecycle(ui: ChiefThreadState, embedded: Boolean) {
             lifecycle?.removeObserver(observer)
         }
     }
-    LaunchedEffect(newest?.seq, atEnd, session.visible, embedded, session.hasNewer) {
-        if (!embedded && !session.hasNewer && atEnd && session.visible && newest?.mine == false) newest.seq?.let(session::read)
+    LaunchedEffect(newest?.seq, atEnd, session.visible, embedded, session.hasNewer, ui.reply) {
+        // The backing list can still be at the bottom while a different thread covers it.
+        if (!embedded && ui.reply == null && !session.hasNewer && atEnd && session.visible && newest?.mine == false) {
+            newest.seq?.let(session::read)
+        }
+    }
+    LaunchedEffect(session.visible, ui.translations) {
+        if (session.visible) ui.translations.refreshTranslationCapabilities()
     }
     LaunchedEffect(ui.draft.text, session.canSend, session.visible) {
         if (session.canSend) session.noteEditing(session.visible && ui.draft.text.isNotBlank())
@@ -138,6 +158,12 @@ private fun ChiefThreadInput(ui: ChiefThreadState, scene: String, initialDraft: 
         }
     }
     val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(ui.reply, ui.selecting) {
+        if (ui.reply != null && !ui.selecting) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
     LaunchedEffect(Unit) {
         if (initialDraft.isNotEmpty() || demo && scene in setOf("chief-keyboard", "chief-typing", "chief-turn-failed")) {
             focus.requestFocus()

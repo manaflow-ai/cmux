@@ -1,5 +1,6 @@
 package dev.cmux.android
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -39,6 +49,10 @@ internal fun workspaceTabIcon(kind: String): ImageVector = when (kind) {
     else -> Icons.Default.Terminal
 }
 
+/** CmuxTabsKit StripPaging.chipMaxWidth reserves a 10-point gap and a
+ * 36-point peek on each side, with a 200-point upper bound on wide displays. */
+internal fun workspaceStripChipMax(viewport: Float) = (viewport - 2f * (10f + 36f)).coerceIn(60f, 200f)
+
 /** Hold the New Tab label outside the rail until its *entire* measured text
  * clears the soft trailing edge. The plus remains independently tappable. */
 internal fun newTabTitleOpacity(travel: Float, width: Float, railWidth: Float): Float {
@@ -59,11 +73,27 @@ private fun TabBarButton(
                 onClick = onClick,
                 onLongClickLabel = if (onHold == null) null else "Tab history",
                 onLongClick = onHold,
-            ).padding(3.dp).background(colors.surface, CircleShape)
+            ).padding(2.dp).background(colors.surface, CircleShape)
             .border(1.dp, colors.onBackground.copy(alpha = .09f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, Modifier.size(23.dp), tint = colors.onBackground)
+        when (icon) {
+            Icons.Default.FilterNone -> {
+                // Overlapping rounded windows, both outlines visible as in the tab button.
+                Canvas(Modifier.size(23.dp).semantics { contentDescription = label }) {
+                    val side = size.width
+                    val stroke = Stroke(width = side * .08f)
+                    val radius = CornerRadius(side * .09f)
+                    val square = Size(side * .68f, side * .68f)
+                    drawRoundRect(colors.onBackground, Offset(side * .04f, side * .04f), square, radius, style = stroke)
+                    drawRoundRect(colors.surface, Offset(side * .28f, side * .28f), square, radius)
+                    drawRoundRect(colors.onBackground, Offset(side * .28f, side * .28f), square, radius, style = stroke)
+                }
+            }
+            // The visible chevron occupies just over half the Material icon's viewport.
+            Icons.Default.ChevronLeft -> Icon(icon, label, Modifier.size(36.dp), tint = colors.onBackground)
+            else -> Icon(icon, label, Modifier.size(23.dp), tint = colors.onBackground)
+        }
     }
 }
 
@@ -101,7 +131,7 @@ internal fun WorkspaceTabToolbar(
             layout(bar.width, bar.height) {
                 if (!drawerOpen) bar.placeRelative(0, 0)
             }
-        }.padding(horizontal = 10.dp, vertical = 6.dp)
+        }.padding(horizontal = if (horizontal) 14.dp else 10.dp, vertical = 6.dp)
             .testTag("workspace.tabs.toolbar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -117,7 +147,7 @@ internal fun WorkspaceTabToolbar(
         }
         WorkspaceSwipeArea(
             selected, index, tabs, horizontal, onSelect, onBack,
-            modifier = Modifier.weight(1f).height(50.dp),
+            modifier = Modifier.weight(1f).height(50.dp).padding(horizontal = if (horizontal) 8.dp else 0.dp),
             onNew = if (horizontal && allowNew) onNew else null,
             rail = true,
             onTravel = { travel = it },
@@ -157,20 +187,60 @@ internal fun WorkspaceTabToolbar(
                     return@BoxWithConstraints
                 }
                 val compact = maxWidth < 164.dp
-                val chipMax = (maxWidth - if (compact) 54.dp else 86.dp).coerceIn(44.dp, 280.dp)
+                val chipMax = when {
+                    compact -> (maxWidth - 54.dp).coerceAtLeast(44.dp)
+                    horizontal -> workspaceStripChipMax(maxWidth.value).dp
+                    else -> (maxWidth - 86.dp).coerceIn(44.dp, 280.dp)
+                }
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val chipStyle = LocalTextStyle.current.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                val title = selected.title.ifEmpty { "Untitled" }
+                // Standard 16-point inset plus half of ChipMetrics.slack per side.
+                val chipInset = if (compact || chipMax < 112.dp) 9.dp else 18.dp
+                val iconWidth = when {
+                    chipMax <= 78.dp -> 0.dp
+                    selected.kind == "terminal" && !selected.pinned -> 20.dp
+                    else -> 17.dp
+                }
+                val chipWidth = remember(measurer, density, title, chipStyle, chipInset, iconWidth, chipMax) {
+                    val textWidth = with(density) { measurer.measure(title, chipStyle, maxLines = 1).size.width.toDp() }
+                    val iconSpace = if (iconWidth > 0.dp) iconWidth + 7.dp else 0.dp
+                    minOf(chipMax, chipInset * 2 + iconSpace + textWidth)
+                }
+                val sideRoom = (maxWidth - chipWidth) / 2
                 if (horizontal && !compact) {
                     tabs.getOrNull(index - 1)?.let { prior ->
-                        Row(
-                            Modifier.align(Alignment.CenterStart).width(41.dp).fillMaxHeight()
-                                .clip(CircleShape).clickable { onSelect(prior) },
-                            verticalAlignment = Alignment.CenterVertically,
+                        // Measure and tail-truncate the whole neighbor first. Then clip its
+                        // trailing portion at the edge of the strip, never split a grapheme.
+                        val peek = (sideRoom - 10.dp).coerceAtLeast(36.dp)
+                        Box(
+                            Modifier.align(Alignment.CenterStart).width(peek).fillMaxHeight()
+                                .clipToBounds().clickable(role = Role.Button) { onSelect(prior) }
+                                .semantics { contentDescription = "Previous tab, ${prior.title}" }
+                                .drawWithContent {
+                                    drawContent()
+                                    val fade = minOf(30.dp.toPx(), size.width / 2)
+                                    val leading = layoutDirection == LayoutDirection.Ltr
+                                    val brush = if (leading) {
+                                        Brush.horizontalGradient(listOf(colors.background, Color.Transparent), endX = fade)
+                                    } else {
+                                        Brush.horizontalGradient(listOf(Color.Transparent, colors.background),
+                                            startX = size.width - fade)
+                                    }
+                                    drawRect(brush)
+                                },
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
+                            Text(prior.title.ifEmpty { "Untitled" }, style = chipStyle, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant.copy(alpha = .55f),
+                                modifier = Modifier.padding(end = minOf(16.dp, peek / 4))
+                                    .wrapContentWidth(Alignment.End, unbounded = true)
+                                    .widthIn(max = (chipMax - 60.dp).coerceAtLeast(24.dp))
+                                    .clearAndSetSemantics {})
                             if (prior.pane != selected.pane) {
                                 VerticalDivider(Modifier.height(20.dp).padding(end = 4.dp))
                             }
-                            Text(prior.title.takeLast(6), fontSize = 14.sp, maxLines = 1,
-                                color = colors.onSurfaceVariant.copy(.55f),
-                                modifier = Modifier.semantics { contentDescription = "Previous tab, ${prior.title}" })
                         }
                     }
                 }
@@ -186,18 +256,18 @@ internal fun WorkspaceTabToolbar(
                             this.selected = true
                             stateDescription = "Tab ${index + 1} of ${tabs.size}"
                         }.testTag("workspace.tabs.active")
-                        .padding(horizontal = if (compact) 9.dp else 15.dp),
+                        .padding(horizontal = chipInset),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (!compact || chipMax > 78.dp) Icon(
+                    if (iconWidth > 0.dp) Icon(
                         if (selected.pinned) Icons.Default.PushPin else workspaceTabIcon(selected.kind),
-                        null, Modifier.size(15.dp), tint = colors.onBackground,
+                        null, Modifier.size(iconWidth), tint = colors.onBackground.copy(alpha = .75f),
                     )
-                    Text(selected.title, color = colors.onBackground, fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, color = colors.onBackground, style = chipStyle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (horizontal && maxWidth >= 245.dp && selected.title.length <= 8) {
+                if (horizontal && !compact && sideRoom >= 80.dp) {
                     tabs.getOrNull(index + 1)?.let { next ->
                         IconButton(onClick = { onSelect(next) },
                             modifier = Modifier.align(Alignment.CenterEnd).padding(end = 39.dp).width(30.dp)) {
@@ -208,8 +278,6 @@ internal fun WorkspaceTabToolbar(
                 }
                 val last = index == tabs.lastIndex && horizontal && allowNew
                 val titleStyle = MaterialTheme.typography.labelLarge
-                val measurer = rememberTextMeasurer()
-                val density = LocalDensity.current
                 val titleWidth = remember(measurer, density, titleStyle) {
                     with(density) { measurer.measure("New Tab", titleStyle).size.width.toDp().value }
                 }
@@ -225,7 +293,7 @@ internal fun WorkspaceTabToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Add, "New tab", Modifier.size(21.dp), tint = colors.onBackground)
+                        Icon(Icons.Default.Add, "New tab", Modifier.size(23.dp), tint = colors.onBackground)
                     }
                     if (opacity > 0f) Text("New Tab", Modifier.alpha(opacity), style = titleStyle,
                         color = colors.onBackground, softWrap = false, maxLines = 1)

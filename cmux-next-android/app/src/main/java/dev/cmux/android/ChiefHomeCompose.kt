@@ -2,7 +2,11 @@ package dev.cmux.android
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,15 +28,23 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -64,6 +76,7 @@ internal fun ColumnScope.ChiefHomeCompose(
     promote: (HomeRecipient) -> Unit,
     menu: () -> Unit,
     open: (String) -> Unit,
+    initialDraft: String = "",
 ) {
     val palette = MaterialTheme.colorScheme
     val demo = LocalDemo.current
@@ -75,17 +88,20 @@ internal fun ColumnScope.ChiefHomeCompose(
     val messageFocus = remember { FocusRequester() }
     var focusTarget by remember { mutableStateOf("to") }
     var contactsSheet by remember { mutableStateOf(demo && start == "chief-compose-picker") }
-    var input by remember { mutableStateOf(if (demo && start == "chief-compose-agent") "Refactor" else "") }
-    val draft = remember { mutableStateOf(TextFieldValue()) }
+    val draft = remember(start, initialDraft) { mutableStateOf(TextFieldValue(initialDraft)) }
     val attachment = remember { mutableStateOf<String?>(null) }
-    var tokens by remember {
-        mutableStateOf(if (!demo) emptyList() else when (start) {
+    var recipients by remember {
+        val initial: List<HomeToken> = if (!demo) emptyList() else when (start) {
             "chief-compose-invalid" -> listOf(HomeToken("Unknown", null))
-            "chief-compose-multiple" -> listOf(HomeToken("Chief", "main"), HomeToken("Build", "build"))
+            "chief-compose-multiple" -> listOf(HomeToken("Chief", "main"), HomeToken("Builder", "conv-builder"))
             "chief-compose-picked" -> listOf(HomeToken("Chief", "main"))
             else -> emptyList()
-        })
+        }
+        val query = if (demo && start == "chief-compose-agent") "Claude" else ""
+        mutableStateOf(HomeRecipientDraft(initial, query))
     }
+    val tokens = recipients.tokens
+    val input = recipients.text
     val selectedIds = tokens.mapNotNull { it.id }.toSet()
     val matches = remember(contacts, input, selectedIds) {
         homeSuggestions(contacts, input, selectedIds, false)
@@ -94,8 +110,7 @@ internal fun ColumnScope.ChiefHomeCompose(
     val editing = input.isNotBlank() || tokens.isEmpty()
     val target = homeComposeRecipient(tokens, contacts, editing, sentTo)
     fun add(token: HomeToken) {
-        if (token !in tokens) tokens = tokens + token
-        input = ""
+        recipients = recipients.add(token)
         contactsSheet = false
         refusal = false
     }
@@ -104,84 +119,117 @@ internal fun ColumnScope.ChiefHomeCompose(
         val found = homeResolve(contacts, text)
         add(if (found == null) HomeToken(text.trim(), null) else HomeToken(found.name, found.id))
     }
-    fun remove(token: HomeToken) {
-        tokens = tokens - token
-        if (token.id == null) input = token.label
+    fun backspace(): Boolean {
+        val next = recipients.backspace() ?: return false
+        if (next.selected == null) refusal = false
+        recipients = next
+        return true
     }
-    var restoreFocus by remember { mutableStateOf(false) }
+    fun clearSelection() {
+        if (recipients.selected != null) recipients = recipients.copy(selected = null)
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun focusTo(token: HomeToken?) {
+        toFocus.requestFocus()
+        keyboard?.show()
+        recipients = recipients.copy(selected = token)
+    }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    var restoreFocus by remember { mutableStateOf(true) }
     fun dismissContacts() {
         contactsSheet = false
         restoreFocus = true
     }
-    // Request focus in the parent window only once the dialog has been disposed.
-    LaunchedEffect(contactsSheet, restoreFocus, sentTo) {
-        if (restoreFocus && !contactsSheet && sentTo == null) {
+    // On first appearance and each return from Contacts, wait for the
+    // parent window. A picked Chief owns the message field, but To remains
+    // mounted until the first accepted send promotes the conversation.
+    LaunchedEffect(contactsSheet, restoreFocus, sentTo, windowFocused) {
+        if (contactsSheet) {
+            keyboard?.hide()
+        } else if (restoreFocus && sentTo == null && windowFocused) {
             restoreFocus = false
             if (focusTarget == "message" && (target == null || target.agent)) messageFocus.requestFocus()
             else toFocus.requestFocus()
+            keyboard?.show()
         }
     }
     if (sentTo == null) {
         BackHandler(contactsSheet) { dismissContacts() }
         Column(Modifier.fillMaxWidth().zIndex(1f).onSizeChanged { top = it.height }
             .background(Brush.verticalGradient(listOf(palette.background, palette.background.copy(alpha = .94f))))) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.width(48.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text("New Message", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                }
-                IconButton(onClick = onBack) { Icon(Icons.Filled.Close, stringResource(R.string.ios_settings_mobile_signout_confirm_cancel)) }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("New Message", Modifier.align(Alignment.Center), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                ChiefCircle(stringResource(R.string.ios_settings_mobile_signout_confirm_cancel),
+                    Icons.Filled.Close, onBack, Modifier.align(Alignment.CenterEnd))
             }
-            HorizontalDivider()
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("To:", color = palette.onSurfaceVariant)
+            val capsule = RoundedCornerShape(23.dp)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .pointerInput(toFocus) { detectTapGestures { focusTo(null) } }
+                .background(chiefCapsule, capsule)
+                .border(.5.dp, palette.onBackground.copy(alpha = .12f), capsule)
+                .padding(start = 16.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("To:", color = palette.onSurfaceVariant, fontSize = 17.sp)
                 FlowRow(
                     Modifier.weight(1f).heightIn(max = 120.dp).verticalScroll(rememberScrollState()).padding(6.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    val neutral = if (chiefDarkMode) Color(0xff4f4f51) else Color(0xffe9e9e9)
                     tokens.forEach { token ->
                         val tint = if (token.id == null || contacts.none { it.id == token.id }) palette.error else palette.primary
+                        val highlighted = recipients.selected == token
                         Row(
-                            Modifier.background(tint.copy(alpha = .12f), RoundedCornerShape(7.dp))
-                                .clickable(onClickLabel = "Remove recipient") { remove(token) }
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
+                            Modifier.testTag("compose.token.${token.key}")
+                                .heightIn(min = 32.dp).padding(vertical = 4.dp)
+                                .background(if (highlighted) tint else neutral, CircleShape)
+                                .semantics { selected = highlighted }
+                                .clickable(onClickLabel = "Select recipient") { focusTo(token) }
+                                .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(token.label, Modifier.widthIn(max = 160.dp), color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Filled.Close, null, Modifier.size(15.dp), tint = tint)
+                            Text(token.label, Modifier.widthIn(max = 160.dp),
+                                color = if (highlighted) Color.White else tint, fontSize = 15.sp,
+                                lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    BasicTextField(
-                        value = input,
-                        onValueChange = { text ->
-                            val parts = text.split(',', ';', '\n')
-                            parts.dropLast(1).forEach { resolve(it) }
-                            input = parts.last()
-                        },
-                        modifier = Modifier.widthIn(min = 80.dp).weight(1f).padding(vertical = 6.dp).testTag("compose.to")
-                            .focusRequester(toFocus).onFocusChanged { if (it.isFocused) focusTarget = "to" }
-                            .semantics { contentDescription = "Recipients" }
-                            .onPreviewKeyEvent {
-                                if (it.type == KeyEventType.KeyDown && it.key == Key.Backspace &&
-                                    input.isEmpty() && tokens.isNotEmpty()) {
-                                    remove(tokens.last())
-                                    true
-                                } else false
+                    ChiefRecipientInput(::backspace) {
+                        BasicTextField(
+                            value = input,
+                            onValueChange = { text ->
+                                val parts = text.split(',', ';', '\n')
+                                parts.dropLast(1).forEach { resolve(it) }
+                                recipients = recipients.edit(parts.last())
+                                refusal = false
                             },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onBackground),
-                        cursorBrush = SolidColor(palette.primary),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { resolve(input) }),
-                    )
+                            modifier = Modifier.widthIn(min = 80.dp).weight(1f).padding(vertical = 6.dp).testTag("compose.to")
+                                .focusRequester(toFocus).onFocusChanged {
+                                    if (it.isFocused) focusTarget = "to" else clearSelection()
+                                }
+                                .pointerInput(Unit) {
+                                    // Observe the tap without consuming native cursor placement.
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        clearSelection()
+                                    }
+                                }
+                                .semantics { contentDescription = "Recipients" }
+                                .onPreviewKeyEvent {
+                                    it.type == KeyEventType.KeyDown && it.key == Key.Backspace && backspace()
+                                },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onBackground),
+                            cursorBrush = SolidColor(if (recipients.selected == null) palette.primary else Color.Transparent),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { resolve(input) }),
+                        )
+                    }
                 }
-                IconButton(onClick = { contactsSheet = true }, modifier = Modifier.testTag("compose.contacts")) {
-                    Icon(Icons.Filled.AddCircleOutline, "All recipients", tint = palette.primary)
+                IconButton(onClick = { clearSelection(); contactsSheet = true }, modifier = Modifier.testTag("compose.contacts")) {
+                    Icon(Icons.Filled.Add, "All recipients", Modifier.size(30.dp)
+                        .background(palette.onBackground.copy(alpha = .08f), CircleShape).padding(4.dp))
                 }
             }
-            HorizontalDivider()
             ChiefHomeStatus(loading, notice, retry)
-            if (!loading && (tokens.isNotEmpty() || refusal) && issue != null) {
+            if (!loading && refusal && issue != null) {
                 Text(issue, Modifier.testTag("compose.notice").padding(horizontal = 16.dp, vertical = 8.dp), color = palette.error, fontSize = 14.sp)
             }
         }
@@ -190,7 +238,11 @@ internal fun ColumnScope.ChiefHomeCompose(
         ChiefRecipientPickerSheet(
             contacts = contacts,
             selectedIds = selectedIds,
-            onPick = { add(HomeToken(it.name, it.id)); dismissContacts() },
+            onPick = {
+                focusTarget = "to"
+                add(HomeToken(it.name, it.id))
+                dismissContacts()
+            },
             onDismiss = ::dismissContacts,
         )
     }
@@ -224,24 +276,7 @@ internal fun ColumnScope.ChiefHomeCompose(
                 Text("Chiefs", color = palette.onSurfaceVariant, fontWeight = FontWeight.Medium)
             }
             items(matches, key = { it.id }) { contact ->
-                Row(
-                    Modifier.fillMaxWidth().testTag("compose.recipient").clickable { add(HomeToken(contact.name, contact.id)) }.padding(vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(42.dp).background(palette.onSurfaceVariant.copy(alpha = .22f), CircleShape),
-                        contentAlignment = Alignment.Center) {
-                        if (contact.agent) Icon(Icons.Filled.Terminal, null, Modifier.size(21.dp))
-                        else {
-                            val avatar = if (contact.main) LocalChiefInbox.current?.session?.engine?.avatar else null
-                            Text(avatar ?: homeInitials(contact.name), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(contact.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(contact.detail, color = palette.onSurfaceVariant, fontSize = 14.sp, maxLines = 2)
-                    }
-                }
-                HorizontalDivider(Modifier.padding(start = 54.dp))
+                NewMessageSuggestion(contact, input) { add(HomeToken(contact.name, contact.id)) }
             }
             if (matches.isEmpty() && !loading && notice == null) item {
                 Text(if (input.isBlank()) "No conversations available" else "No matches",
@@ -296,10 +331,6 @@ internal fun ColumnScope.ChiefHomeCompose(
                 maxLines = 4,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onSurface),
                 cursorBrush = SolidColor(palette.primary),
-                decorationBox = { inner ->
-                    if (draft.value.text.isEmpty()) Text("Message", color = palette.onSurfaceVariant)
-                    inner()
-                },
             )
             if (target == null && (draft.value.text.isNotBlank() || attachment.value != null)) {
                 IconButton(onClick = {
@@ -307,6 +338,8 @@ internal fun ColumnScope.ChiefHomeCompose(
                     else {
                         contactsSheet = false
                         refusal = true
+                        focusTarget = "to"
+                        restoreFocus = true
                     }
                 }, modifier = Modifier.background(palette.primary, CircleShape)) {
                     Icon(Icons.Filled.ArrowUpward, stringResource(R.string.ios_voice_chieflive_button_send), tint = palette.onPrimary)
@@ -321,4 +354,35 @@ internal fun ColumnScope.ChiefHomeCompose(
             Text(if (draft.value.text.isNotEmpty()) "Continue with draft" else "Open agent chat")
         }
     }
+}
+
+@Composable
+private fun NewMessageSuggestion(contact: HomeRecipient, input: String, select: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().testTag("compose.recipient").clickable(onClick = select).padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(36.dp).background(Color(0xff636366), CircleShape).clearAndSetSemantics {},
+            contentAlignment = Alignment.Center) {
+            Text(chiefRecipientInitials(contact, LocalChiefInbox.current?.session?.engine?.avatar),
+                color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Column(Modifier.padding(start = 12.dp)) {
+            val name = remember(contact.name, input) {
+                buildAnnotatedString {
+                    append(contact.name)
+                    val match = contact.name.indexOf(input, ignoreCase = true)
+                    if (match >= 0 && input.isNotBlank()) {
+                        addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), match, match + input.length)
+                    }
+                }
+            }
+            Text(name, fontSize = 17.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(contact.detail, color = palette.onSurfaceVariant, fontSize = 15.sp,
+                lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    HorizontalDivider(Modifier.padding(start = 48.dp), thickness = .5.dp,
+        color = palette.onBackground.copy(alpha = .10f))
 }

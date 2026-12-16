@@ -49,6 +49,7 @@ internal data class WsTab(
     val screenLabel: String? = null,
     val groupColor: String? = null,
     val groupIcon: String? = null,
+    val harness: String? = null,
 )
 
 internal data class WsSection(

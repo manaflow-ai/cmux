@@ -21,4 +21,12 @@ class AgentEmptyStateTest {
         assertEquals("Codex", emptyAgentName("codex"))
         assertEquals("Remote Tool", emptyAgentName(" Remote Tool "))
     }
+
+    @Test fun emptyPromptUsesTheOriginAgentBeforeTheDemoFallback() {
+        assertEquals("Codex", displayAgentName("codex", "", demo = true))
+        assertEquals("Gemini", displayAgentName(" Gemini ", "", demo = false))
+        assertEquals("Claude", displayAgentName(null, "", demo = true))
+        assertEquals("Agent", displayAgentName(null, "", demo = false))
+        assertEquals("Codex", displayAgentName("claude", "codex", demo = true))
+    }
 }

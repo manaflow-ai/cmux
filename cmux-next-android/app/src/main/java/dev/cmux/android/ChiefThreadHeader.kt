@@ -34,13 +34,19 @@ internal fun BoxScope.ChiefThreadHeader(
     val shade = colors.background
     Box(Modifier.fillMaxWidth().height(94.dp).background(
         Brush.verticalGradient(listOf(shade.copy(alpha = .9f), shade.copy(alpha = .48f), Color.Transparent))))
-    Box(Modifier.fillMaxWidth().height(6.dp).testTag("chief.loadedTop")
-        .clickable(onClickLabel = "Scroll to first loaded message", onClick = ui::jumpToTop))
+    if (ui.reply == null) {
+        Box(Modifier.fillMaxWidth().height(6.dp).testTag("chief.loadedTop")
+            .clickable(onClickLabel = "Scroll to first loaded message", onClick = ui::jumpToTop))
+    }
     Row(Modifier.fillMaxWidth().testTag("chief.header").padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
-        if (primary) ChiefCircle("Open teams", Icons.Default.Menu, leading)
-        else ChiefCircle("Back to Chief", Icons.Default.ChevronLeft, leading)
-        ChiefThreadMenu(ui, open)
+        when {
+            primary -> ChiefCircle("Open teams", Icons.Default.Menu, leading)
+            ui.reply == null -> ChiefCircle("Back to Chief", Icons.Default.ChevronLeft, leading)
+            else -> Spacer(Modifier.size(44.dp))
+        }
+        if (ui.reply == null) ChiefThreadMenu(ui, open)
+        else ChiefCircle("Cancel reply", Icons.Default.Close, { ui.reply = null })
     }
     Column(Modifier.align(Alignment.TopCenter).padding(top = 6.dp).clickable { ui.settings = true },
         horizontalAlignment = Alignment.CenterHorizontally) {

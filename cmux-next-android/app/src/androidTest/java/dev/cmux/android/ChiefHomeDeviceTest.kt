@@ -136,14 +136,15 @@ class ChiefHomeDeviceTest {
         assertTrue(list.frame().top < to.frame().top)
         assertTrue(list.frame().bottom > add.frame().bottom)
         assertTrue(rest >= to.frame().bottom)
-        // The list has a section heading and thirty Chiefs. Inspect the actual
+        // The list has a section heading and 31 Chiefs. Inspect the actual
         // row positions underneath the pinned header and composer.
         list.performScrollToIndex(15)
         val middle = ui.onAllNodesWithTag("compose.recipient").fetchSemanticsNodes().map { it.boundsInWindow }
         assertTrue(middle.any { it.top < to.frame().bottom && it.bottom > list.frame().top })
         assertTrue(middle.any { it.bottom > add.frame().top && it.top < list.frame().bottom })
-        list.performScrollToIndex(30)
-        val last = ui.onNodeWithText("Chief 25").assertIsDisplayed().frame()
+        list.performScrollToIndex(31)
+        val last = ui.onAllNodesWithTag("compose.recipient").onLast()
+            .assertTextContains("Builder").assertIsDisplayed().frame()
         assertTrue(last.bottom <= bar.frame().top + 2)
         list.performScrollToIndex(0)
         assertEquals(rest, first.frame().top, 2f)

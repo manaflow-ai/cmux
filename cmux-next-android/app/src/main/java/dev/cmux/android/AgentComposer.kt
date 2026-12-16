@@ -81,6 +81,10 @@ internal val demoCommands = mapOf(
     "clear" to "Clear this conversation",
 )
 
+/** A blank model is still a valid pre-attach state, but it should not draw a dead pill. */
+internal fun agentModelPickerVisible(model: String, requested: Boolean = true): Boolean =
+    requested && model.trim().isNotEmpty()
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AgentComposer(
@@ -97,6 +101,8 @@ internal fun AgentComposer(
     voice: Boolean,
     setVoice: (Boolean) -> Unit,
     model: String = "",
+    showModelPicker: Boolean = model.isNotBlank(),
+    uploads: FeedArtifactUploads? = null,
     promptAgent: String? = null,
     menu: () -> Unit = {},
     commands: Map<String, String> = if (LocalDemo.current) demoCommands else emptyMap(),
@@ -181,6 +187,11 @@ internal fun AgentComposer(
                 .border(1.dp, colors.onBackground.copy(alpha = 0.08f), shape).padding(1.dp),
         ) {
             if (expanded) {
+                // iOS keeps attachment chips inside the glass card, above the text field.
+                // The route owns upload state so the card can render progress and removal.
+                uploads?.takeIf { it.entries.isNotEmpty() }?.let { available ->
+                    FeedArtifactStrip(available, remove = remove)
+                }
                 var buffer by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
                 // Slash completion, voice and a cleared draft are external changes. A normal
                 // keystroke preserves the IME's selection and composing range.
@@ -242,13 +253,17 @@ internal fun AgentComposer(
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        TextButton(onClick = options, modifier = Modifier.testTag("agent.composer.model")) {
-                            Text(model.ifBlank { "Model" }, color = colors.onSurface,
-                                maxLines = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) 3 else 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                    if (agentModelPickerVisible(model, showModelPicker)) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            TextButton(onClick = options, modifier = Modifier.testTag("agent.composer.model")) {
+                                Text(model, color = colors.onSurface,
+                                    maxLines = if (androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f) 3 else 1,
+                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                            }
                         }
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
                     if (!hasContent) {
                         IconButton(onClick = { setVoice(!voice) }) {

@@ -169,16 +169,11 @@ private fun AgentConversation(
     var showArtifacts by rememberSaveable { mutableStateOf(false) }
     val artifacts = rememberFeedArtifactBrowser({ showArtifacts = true }, FeedArtifactSurface.Agent)
     val initialConfig = if (newTab) LocalNewAgentSettings.current else seed?.second
-    var config by remember {
-        mutableStateOf(
-            initialConfig ?: if (demo) AgentConfig(
-                prefs.getString("agent.harness", "").orEmpty(),
-                prefs.getString("agent.model", "").orEmpty(),
-                prefs.getString("agent.effort", "").orEmpty(),
-                prefs.getString("agent.mode", "").orEmpty(),
-            ) else AgentConfig(),
-        )
-    }
+    val demoPreset = if (demo) demoAgentPreset(
+        prefs.getString("agent.harness", null), prefs.getString("agent.model", null),
+        prefs.getString("agent.effort", null), prefs.getString("agent.mode", null),
+    ) else AgentConfig()
+    var config by remember { mutableStateOf(initialConfig ?: demoPreset) }
     LaunchedEffect(remote?.settings) { remote?.settings?.let { config = it } }
     var showConfig by rememberSaveable { mutableStateOf(demo && start == "agent-picker") }
     var find by rememberSaveable { mutableStateOf(demo && start == "agent-find") }
@@ -668,16 +663,13 @@ private fun AgentConversation(
         } else LaunchedEffect(childPath) { childPath = emptyList() }
     }
 
+    val displayAgent = displayAgentName(origin?.agent, config.harness, demo)
     Column(Modifier.fillMaxSize().background(palette.background)) {
         if (origin != null) {
             AgentChatHeader(
                 origin = origin,
                 title = title.ifBlank { origin.fallbackTitle?.takeIf { it.isNotBlank() } ?: "New chat" },
-                agent = when {
-                    origin.agent != null && config.harness.isBlank() -> origin.agent
-                    config.harness.isBlank() && !demo -> "Agent"
-                    else -> emptyAgentName(config.harness)
-                },
+                agent = displayAgent,
                 status = agentHeaderStatus(loading, offline, busy, rows),
                 hasRows = rows.isNotEmpty(), hasChanges = rows.any { it.kind == AgentRowKind.EDIT },
                 canStop = busy && !offline,
@@ -731,7 +723,7 @@ private fun AgentConversation(
                     // once loading finishes. An attached session may still be empty.
                     val place = host ?: source.rows.singleOrNull { it.id == workspace && (demo || it.macId == mac) }
                     AgentEmptyState(
-                        agent = emptyAgentName(config.harness),
+                        agent = displayAgent,
                         workspace = origin?.workspace ?: place?.name ?: if (demo) "cmux" else null,
                         mac = place?.mac ?: source.macs.firstOrNull { it.id == mac }?.name
                             ?: if (demo) "Mac Studio" else null,
@@ -852,7 +844,6 @@ private fun AgentConversation(
                 IconButton(onClick = { reply = null }) { Icon(Icons.Outlined.Close, "Cancel reply") }
             }
         }
-        if (attachments.isNotEmpty()) FeedArtifactStrip(uploads, remove = { attachments = attachments - it })
         AgentComposer(
             title, draft, { draft = it }, busy, attachments,
             attach = { if (it !in attachments) attachments = attachments + it },
@@ -863,6 +854,8 @@ private fun AgentConversation(
             voice = voice,
             setVoice = { enabled -> voice = enabled; if (!enabled) speaking = null },
             model = config.model,
+            showModelPicker = config.model.isNotBlank(),
+            uploads = uploads,
             commands = if (demo) demoCommands else remote?.commands.orEmpty(),
             menu = { selected = null; showMenu = true },
         )
