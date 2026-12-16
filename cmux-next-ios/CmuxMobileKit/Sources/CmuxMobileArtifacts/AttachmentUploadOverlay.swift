@@ -162,10 +162,10 @@ public struct AttachmentUploadModifier: ViewModifier {
     /// The chip's accessibility value: its upload's phase (UI tests read it too).
     static func accessibilityValueString(_ phase: AttachmentUploadPhase?) -> String {
         switch phase {
-        case .waiting?: String(localized: "Waiting to upload")
-        case .uploading?: String(localized: "Uploading, \(Int(((phase?.fraction ?? 0) * 100).rounded())) percent")
-        case .failed(let message)?: String(localized: "Upload failed: \(message)")
-        case .cancelled?: String(localized: "Upload cancelled")
+        case .waiting?: String(localized: "Waiting to upload", bundle: .module)
+        case .uploading?: String(localized: "Uploading, \(Int(((phase?.fraction ?? 0) * 100).rounded())) percent", bundle: .module)
+        case .failed(let message)?: String(format: String(localized: "mobile.artifacts.uploadFailedReason", defaultValue: "Upload failed: %@", bundle: .module), message)
+        case .cancelled?: String(localized: "Upload cancelled", bundle: .module)
         case .done?, nil: ""
         }
     }
@@ -211,12 +211,12 @@ extension View {
         accessibilityValue(Text(AttachmentUploadModifier.accessibilityValueString(phase)))
             .accessibilityActions {
                 if phase?.isActive == true {
-                    Button(String(localized: "Cancel upload"), action: cancel)
+                    Button(String(localized: "Cancel upload", bundle: .module), action: cancel)
                 }
                 if phase == .cancelled || AttachmentUploadModifier.failureMessage(phase) != nil {
                     // retry-prompt-ok: shown only for an upload the person cancelled (sending it again is
                     // their call) or one still failing past the quiet bound, which retries by itself anyway.
-                    Button(String(localized: "Retry upload"), action: retry)
+                    Button(String(localized: "Retry upload", bundle: .module), action: retry)
                 }
             }
     }
@@ -236,13 +236,13 @@ public enum AttachmentUploadText {
         let style = ByteCountFormatStyle(style: .file)
         switch phase {
         case .uploading(let sent, let total)?:
-            return String(localized: "\(Int64(sent).formatted(style)) of \(Int64(total).formatted(style))")
+            return String(format: String(localized: "mobile.artifacts.bytesOf", defaultValue: "%1$@ of %2$@", bundle: .module), Int64(sent).formatted(style), Int64(total).formatted(style))
         case .waiting?:
-            return byteCount.map { String(localized: "Waiting… \(Int64($0).formatted(style))") } ?? String(localized: "Waiting…")
+            return byteCount.map { String(format: String(localized: "mobile.artifacts.waitingBytes", defaultValue: "Waiting… %@", bundle: .module), Int64($0).formatted(style)) } ?? String(localized: "Waiting…", bundle: .module)
         case .failed?:
-            return String(localized: "Upload failed")
+            return String(localized: "Upload failed", bundle: .module)
         case .cancelled?:
-            return String(localized: "Cancelled")
+            return String(localized: "Cancelled", bundle: .module)
         case .done?, nil:
             return byteCount.map { Int64($0).formatted(style) }
         }

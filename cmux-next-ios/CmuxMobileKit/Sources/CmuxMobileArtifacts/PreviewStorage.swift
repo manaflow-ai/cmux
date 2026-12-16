@@ -8,7 +8,7 @@ public struct PreviewInsufficientSpace: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         let name = (path as NSString).lastPathComponent
         let formatted = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-        return "Not enough free space on this iPhone to preview \(name) (\(formatted))"
+        return String(format: String(localized: "mobile.artifacts.noSpace", defaultValue: "Not enough free space on this iPhone to preview %1$@ (%2$@)", bundle: .module), name, formatted)
     }
 }
 
@@ -23,13 +23,13 @@ enum PreviewStorage {
         #if os(iOS) || os(macOS)
         let values = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         guard let bytes = values.volumeAvailableCapacityForImportantUsage else {
-            throw ArtifactUnavailable("Couldn't check free space on this iPhone.")
+            throw ArtifactUnavailable(String(localized: "Couldn't check free space on this iPhone.", bundle: .module))
         }
         return bytes
         #else
         let values = try FileManager.default.attributesOfFileSystem(forPath: folder.path)
         guard let bytes = values[.systemFreeSize] as? NSNumber else {
-            throw ArtifactUnavailable("Couldn't check free space on this device.")
+            throw ArtifactUnavailable(String(localized: "Couldn't check free space on this device.", bundle: .module))
         }
         return bytes.int64Value
         #endif

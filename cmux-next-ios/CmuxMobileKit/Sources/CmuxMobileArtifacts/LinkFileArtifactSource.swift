@@ -39,7 +39,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
             guard let url = URL(string: artifact.reference) else { throw ArtifactNotFound(reference: artifact.reference) }
             return .web(url)
         case .directory:
-            throw ArtifactUnavailable("Open a file inside this folder.")
+            throw ArtifactUnavailable(String(localized: "Open a file inside this folder.", bundle: .module))
         default:
             break
         }
@@ -47,7 +47,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
             throw ArtifactUnavailable("\(artifact.reference) isn't inside a known folder on \(macName).")
         }
         guard let link = await link() else {
-            throw ArtifactUnavailable("Connect to \(macName) to open \(artifact.name).")
+            throw ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.connectToOpen", defaultValue: "Connect to %1$@ to open %2$@.", bundle: .module), macName, artifact.name))
         }
         let file = try await Self.read(path: path, over: link, macName: macName, for: artifact,
                                        capacity: availableCapacity, store: fileStore, keptFor: thumbnailCacheScope)
@@ -60,7 +60,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
     public func loadMovie(path: String, maximumBytes: Int64) async throws -> ManagedPreviewFile {
         guard path.hasPrefix("/") else { throw ArtifactUnavailable("\(path) isn't an absolute path on \(macName).") }
         guard let link = await link() else {
-            throw ArtifactUnavailable("Connect to \(macName) to open \((path as NSString).lastPathComponent).")
+            throw ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.connectToOpen", defaultValue: "Connect to %1$@ to open %2$@.", bundle: .module), macName, (path as NSString).lastPathComponent))
         }
         let artifact = TerminalArtifact(reference: path, kind: .video)
         return try await Self.read(path: path, over: link, macName: macName, for: artifact,
@@ -171,11 +171,11 @@ public struct LinkFileArtifactSource: ArtifactSource {
         typealias Metadata = PreviewHeader
         guard let header = try await receive(channel, within: idleTimeout, macName: macName) else {
             if let closed = channel.closedBy { throw unavailable(closed, path: path, macName: macName) }
-            throw ArtifactUnavailable("Couldn't read the file size from \(macName).")
+            throw ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.sizeUnreadable", defaultValue: "Couldn't read the file size from %@.", bundle: .module), macName))
         }
         guard header.count <= 1024, let metadata = try? JSONDecoder().decode(Metadata.self, from: header),
               metadata.size >= 0 else {
-            throw ArtifactUnavailable("Couldn't read the file size from \(macName).")
+            throw ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.sizeUnreadable", defaultValue: "Couldn't read the file size from %@.", bundle: .module), macName))
         }
         return metadata
     }
@@ -194,7 +194,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
             try PreviewStorage.check(destination, path: path, size: expectedSize ?? 0,
                                      remaining: expectedSize ?? 0, capacity: capacity)
             guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
-                throw ArtifactUnavailable("Couldn't save \((path as NSString).lastPathComponent) on this iPhone.")
+                throw ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.saveFailed", defaultValue: "Couldn't save %@ on this iPhone.", bundle: .module), (path as NSString).lastPathComponent))
             }
             created = true
             let handle = try FileHandle(forWritingTo: destination)
@@ -203,7 +203,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
                 while let chunk = try await Self.receive(channel, within: idleTimeout, macName: macName) {
                     try Task.checkCancellation()
                     if let expectedSize, Int64(chunk.count) > expectedSize - written {
-                        throw ArtifactUnavailable("The file changed while downloading. Try again.")
+                        throw ArtifactUnavailable(String(localized: "The file changed while downloading. Try again.", bundle: .module))
                     }
                     try PreviewStorage.check(destination, path: path, size: expectedSize ?? written + Int64(chunk.count),
                                              remaining: expectedSize.map { $0 - written } ?? Int64(chunk.count), capacity: capacity)
@@ -218,7 +218,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
                 throw Self.unavailable(closed, path: path, macName: macName)
             }
             if let expectedSize, written != expectedSize {
-                throw ArtifactUnavailable("The file changed while downloading. Try again.")
+                throw ArtifactUnavailable(String(localized: "The file changed while downloading. Try again.", bundle: .module))
             }
         } catch {
             if created { try? FileManager.default.removeItem(at: destination) }
@@ -264,10 +264,10 @@ public struct LinkFileArtifactSource: ArtifactSource {
     static func unavailable(_ error: LinkError, path: String, macName: String) -> ArtifactUnavailable {
         let name = (path as NSString).lastPathComponent
         return switch error.code {
-        case "not_found": ArtifactUnavailable("\(name) isn't on \(macName) anymore.")
-        case "bad_request": ArtifactUnavailable("\(name) isn't a regular file.")
-        case "unknown_service": ArtifactUnavailable("Update cmux on \(macName) to preview this file.")
-        default: ArtifactUnavailable(error.message.isEmpty ? "Couldn't read \(name) from \(macName)." : error.message)
+        case "not_found": ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.gone", defaultValue: "%1$@ isn't on %2$@ anymore.", bundle: .module), name, macName))
+        case "bad_request": ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.notRegular", defaultValue: "%@ isn't a regular file.", bundle: .module), name))
+        case "unknown_service": ArtifactUnavailable(String(format: String(localized: "mobile.artifacts.updateMac", defaultValue: "Update cmux on %@ to preview this file.", bundle: .module), macName))
+        default: ArtifactUnavailable(error.message.isEmpty ? String(format: String(localized: "mobile.artifacts.readFailed", defaultValue: "Couldn't read %1$@ from %2$@.", bundle: .module), name, macName) : error.message)
         }
     }
 

@@ -797,11 +797,11 @@ struct SessionArtifactsSheet: View {
         let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
                                                  limit: TerminalArtifact.heldLimit)
         ArtifactsBrowser(
-            title: "Files and Artifacts",
+            title: String(localized: "Files and Artifacts", bundle: .module),
             artifacts: collected.artifacts,
             source: collected.source(fallback: store.source.artifactSource),
             state: surface.artifacts,
-            emptyMessage: "Files, folders, images and links \(store.summary.agentName) reads, edits, runs or mentions show up here."
+            emptyMessage: String(format: String(localized: "mobile.agentChat.artifacts.empty", defaultValue: "Files, folders, images and links %@ reads, edits, runs or mentions show up here.", bundle: .module), store.summary.agentName)
         )
     }
 }
