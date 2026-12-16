@@ -1352,7 +1352,9 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
         // No value read inside a scope (the item has none to compare).
         let primed_press = menu_key.is_some();
         let before = if menu_key.is_some() { None } else { readback::Known::value(&el) };
-        // Read before the press: what it must show elsewhere.
+        // Read before the press: what it must show elsewhere, and its center so the cursor still
+        // shows where the press landed if pressing the element dismisses or moves it.
+        let pre_frame = if in_menu_bar { None } else { el.frame() };
         let effects = if menu_key.is_some() { None } else { press_effects(&el, action) };
         let mut out = match el.perform(action) {
             Ok(()) if menu_key.is_some() => ActionOutcome::delivered(&route_name(action)),
@@ -1370,6 +1372,10 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
         // (Safari's View items report y 900): no cursor there.
         if in_menu_bar {
             out.cursor_at = None;
+        } else if out.cursor_at.is_none()
+            && let Some(frame) = pre_frame
+        {
+            out = out.at(roles::center(&frame));
         }
         // Not after a scope: validation itself can change an item's title or
         // mark, and an app primed a moment ago may write its document on
