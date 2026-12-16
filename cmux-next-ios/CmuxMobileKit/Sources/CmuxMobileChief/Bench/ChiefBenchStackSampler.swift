@@ -42,7 +42,7 @@ public final class ChiefBenchStackSampler: @unchecked Sendable {
     /// Samples kept per phase (a minute and a half at the interval above).
     static let capacity = 45_000
     /// Stacks written per phase, the most sampled first.
-    static let stacksWritten = 600
+    public static let stacksWritten = 600
 
     private let target: thread_t
     private let stackLow: UInt
