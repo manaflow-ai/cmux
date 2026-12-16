@@ -13,6 +13,9 @@ import type { MoveView, PlaceMode, PlaceState } from "./place/placeModel";
 /// A move the page runs for a chat, or its failed end (kept until the next move of that chat).
 export type CloudV2MoveNow = {
   kind: OffloadKind;
+  policy?: "auto";
+  /// The local chat that a move opened this bridge chat to move. Retries use it to name the source explicitly.
+  sourceSession?: string;
   state: "moving" | "failed";
   startedMs: number;
   /// The bridge's refusal: its code (`conflict`, `busy`, ...), its words and the files a conflict names.
@@ -32,7 +35,7 @@ export type CloudV2Mover = {
   /// Cloud v2 is on.
   on(): boolean;
   /// Move to Cloud or Bring Back for `session`; false when the move is not Cloud v2's (the app's runs then).
-  move(kind: OffloadKind, session: string): Promise<boolean>;
+  move(kind: OffloadKind, session: string, policy?: "auto", sourceSession?: string): Promise<boolean>;
   /// AutoCloud for a moved chat: `auto`, or back to a fixed place.
   policy(session: string, policy: "here" | "auto" | "cloud"): Promise<CloudV2Meta | undefined>;
 };
@@ -141,7 +144,7 @@ export function cloudV2MoveView(
 
 /// The chat's place with Cloud v2 on. A bridge chat is in Cloud unless the bridge says it came back; it offers Local
 /// and Cloud only when it has a face on this computer (a chat started in Cloud stays there), and AutoCloud for a moved
-/// chat. A chat of this computer offers Local and Cloud: picking Cloud is the move. The app's plan gate, Keep
+/// chat. A chat of this computer offers Local, Cloud and AutoCloud: picking Cloud or AutoCloud is the move. The app's plan gate, Keep
 /// Running and hybrid start are the app's Cloud's and are not carried.
 export function cloudV2PlaceState(
   place: PlaceState | undefined,
@@ -163,13 +166,13 @@ export function cloudV2PlaceState(
       ...(view ? { move: view } : {}),
     };
   }
-  // A chat of this computer: the app's own state without its Cloud's gate, and never its AutoCloud (the bridge
-  // has none for a chat it has not moved).
+  // A chat of this computer: the app's own state without its Cloud's gate. AutoCloud moves it through the bridge,
+  // so it is available before the bridge chat exists.
   return {
     mode: "local",
     at: "local",
     ...(place?.cloudName ? { cloudName: place.cloudName } : {}),
-    modes: ["local", "cloud"],
+    modes: ["local", "cloud", "auto"],
     ...(view ? { move: view } : {}),
   };
 }
@@ -215,7 +218,9 @@ export async function cloudV2SetMode(session: string, mode: PlaceMode): Promise<
   const v2 = cloudV2Mover();
   if (!v2) return false;
   if (mode === "auto") {
-    if (!chats.get(session)?.onBridge) return false;
+    const chat = chats.get(session);
+    if (!chat) return false;
+    if (!chat.onBridge) return v2.move("move", session, "auto");
     return (await v2.policy(session, "auto")) !== undefined;
   }
   const chat = chats.get(session);
@@ -232,5 +237,5 @@ export async function cloudV2Retry(session: string): Promise<boolean> {
   const v2 = cloudV2Mover();
   const move = moves.get(session);
   if (!v2 || move?.state !== "failed") return false;
-  return v2.move(move.kind, session);
+  return v2.move(move.kind, session, move.policy, move.sourceSession);
 }

@@ -304,6 +304,109 @@ test("the composer's Move to Cloud uses a spare as the signed-in person, and a s
   local.close();
 }, 400_000);
 
+test("the composer's AutoCloud move sets policy before the bridge chat is served", async () => {
+  const signup = await fetch(`${app.url}/v1/auth/signup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "composer-auto@example.test", password: "test composer auto" }),
+  });
+  expect(signup.status).toBe(200);
+  const { user, team } = (await signup.json()) as SessionResponse;
+  const cookie = signup.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const { token } = await client.call<CreateTokenResponse>("POST", "/v1/tokens", { name: "composer auto" }, { cookie });
+  const spare = await until(() => app.sql.get<{ machine_id: string }>("SELECT machine_id FROM lifecycle_spares WHERE size = 'sm' AND state = 'paused'"));
+  const local = new Local();
+  const b = bridge(local, "auto-page", {}, token);
+  const repo = makeRepo("auto-move-proj");
+  const chat = await local.start(repo);
+  expect(await local.say(chat, "the word is heron")).toBe("turn 1: the word is heron");
+
+  const cloud = await b.open(repo);
+  const moveCalls: Array<{ call: string; body?: any }> = [];
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = ((input, init) => {
+    const url = input instanceof Request ? new URL(input.url) : new URL(String(input));
+    if (url.pathname.includes("/v1/move/chats")) moveCalls.push({ call: `${init?.method ?? "GET"} ${url.pathname}`, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    return fetchBefore(input, init);
+  }) as typeof fetch;
+  let up: Meta;
+  try {
+    expect((await b.option(cloud, CLOUD.moveFromAuto, chat)).move).toMatchObject({ state: "moving", to: "cloud" });
+    up = await b.moved(cloud);
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+  expect(up.move).toMatchObject({ state: "done", to: "cloud" });
+  expect(up.moved).toMatchObject({ local: chat, place: "cloud", policy: "auto" });
+  const registered = moveCalls.findIndex(({ call }) => call === "POST /v1/move/chats");
+  const activated = moveCalls.findIndex(({ call }) => call.endsWith("/to-cloud"));
+  expect(registered).toBeGreaterThanOrEqual(0);
+  expect(activated).toBeGreaterThan(registered);
+  expect(moveCalls.some(({ call }) => call.endsWith("/policy"))).toBe(false);
+  expect(moveCalls[registered]!.body.policy).toBeUndefined();
+  expect(moveCalls[activated]!.body.policy).toBe("auto");
+  expect(app.control.getThread(up.threadId!)).toMatchObject({ machineId: spare.machine_id, createdBy: user.id, teamId: team.id });
+  expect(local.chats.get(chat)!.session).toBeNull();
+  local.close();
+}, 400_000);
+
+test("a busy existing chat refuses AutoCloud without changing its policy", async () => {
+  const local = new Local();
+  const b = bridge(local, "auto-busy");
+  const repo = makeRepo("auto-busy-proj");
+  const chat = await local.start(repo);
+  const localChat = await local.get(chat);
+  const registered = await client.call<{ chat: { id: string } }>("POST", "/v1/move/chats", {
+    agent: localChat.agent,
+    agentSessionId: localChat.agentSessionId,
+    title: "busy AutoCloud chat",
+    localCwd: localChat.cwd,
+    hostId: b.deps.hostId,
+  });
+  local.chats.get(chat)!.working = true;
+  const cloud = await b.open(repo);
+  expect((await b.option(cloud, CLOUD.moveFromAuto, chat)).move).toMatchObject({ state: "moving", to: "cloud" });
+  const refused = await b.moved(cloud);
+  expect(refused.move).toMatchObject({ state: "failed", code: "busy" });
+  expect(refused.move!.message).toMatch(/turn is running/);
+  expect((await client.call<{ chat: { policy: string; place: string } }>("GET", `/v1/move/chats/${registered.chat.id}`)).chat).toMatchObject({ policy: "here", place: "local" });
+  expect(local.chats.get(chat)!.session).not.toBeNull();
+  local.close();
+}, 400_000);
+
+test("an AutoCloud upload failure resumes locally without leaving an auto policy", async () => {
+  const local = new Local();
+  const b = bridge(local, "auto-upload-failure");
+  const repo = makeRepo("auto-upload-failure-proj");
+  const chat = await local.start(repo);
+  const localChat = await local.get(chat);
+  const registered = await client.call<{ chat: { id: string } }>("POST", "/v1/move/chats", {
+    agent: localChat.agent,
+    agentSessionId: localChat.agentSessionId,
+    title: "upload failure AutoCloud chat",
+    localCwd: localChat.cwd,
+    hostId: b.deps.hostId,
+  });
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = ((input, init) => {
+    const url = input instanceof Request ? new URL(input.url) : new URL(String(input));
+    const method = input instanceof Request ? input.method : init?.method;
+    if (url.pathname.startsWith("/v1/move/blobs/") && method === "PUT") return Promise.resolve(new Response("upload failed", { status: 502 }));
+    return fetchBefore(input, init);
+  }) as typeof fetch;
+  try {
+    const cloud = await b.open(repo);
+    expect((await b.option(cloud, CLOUD.moveFromAuto, chat)).move).toMatchObject({ state: "moving", to: "cloud" });
+    const failed = await b.moved(cloud);
+    expect(failed.move).toMatchObject({ state: "failed" });
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+  expect((await client.call<{ chat: { policy: string; place: string } }>("GET", `/v1/move/chats/${registered.chat.id}`)).chat).toMatchObject({ policy: "here", place: "local" });
+  expect(local.chats.get(chat)!.session).not.toBeNull();
+  local.close();
+}, 400_000);
+
 test("a move's start and end are said to the chat unasked, stamped as that move: the page may ask only on a press", async () => {
   const local = new Local();
   const b = bridge(local, "told-bridge");

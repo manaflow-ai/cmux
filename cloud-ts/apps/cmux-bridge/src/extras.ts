@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
-import { setPolicy } from "../../../packages/client/src/move.ts";
+import { registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
 import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
@@ -20,6 +20,7 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 // below is an option of the chat, named `cloud_...`:
 //
 //   cloud_move_from  <local chat id>     Move to Cloud: that chat's session continues in this one
+//   cloud_move_from_auto <local chat id> Move to Cloud and enable AutoCloud atomically
 //   cloud_move       here | here_force | here_interrupt | cloud | status      Bring Back, move again
 //   cloud_policy     here | auto | cloud                                      AutoCloud
 //   cloud_github     status | connect | carry | forget                        the GitHub card
@@ -43,6 +44,7 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 
 export const CLOUD = {
   moveFrom: "cloud_move_from",
+  moveFromAuto: "cloud_move_from_auto",
   move: "cloud_move",
   policy: "cloud_policy",
   github: "cloud_github",
@@ -160,6 +162,8 @@ export class Extras {
     switch (id) {
       case CLOUD.moveFrom:
         return this.moveFrom(s, value);
+      case CLOUD.moveFromAuto:
+        return this.moveFrom(s, value, "auto");
       case CLOUD.move:
         return this.move(s, value);
       case CLOUD.policy:
@@ -247,11 +251,22 @@ export class Extras {
   }
 
   /** Move to Cloud, asked of the new `cloud-v2` chat the page opened for it. */
-  private moveFrom(s: ExtSession, localId: string) {
+  private moveFrom(s: ExtSession, localId: string, policy?: "auto") {
     if (!localId) throw new Error("name the chat to move");
     if (s.threadId) throw new Error("this chat already runs in Cloud");
     this.run(s, { state: "moving", to: "cloud" }, async () => {
-      const moved = await toCloud(this.deps, localId);
+      if (policy) {
+        const chat = await this.deps.local.get(localId);
+        await registerChat(this.deps.client, {
+          cwd: chat.cwd,
+          agent: chat.agent,
+          agentSessionId: chat.agentSessionId,
+          title: chat.title,
+          home: this.deps.home,
+          hostId: this.deps.hostId,
+        });
+      }
+      const moved = await toCloud(this.deps, localId, policy ? { policy } : undefined);
       this.registry.put({ ...moved.entry, session: s.id });
       s.movedChat = moved.entry.chatId;
       s.cwd = moved.entry.cwd;

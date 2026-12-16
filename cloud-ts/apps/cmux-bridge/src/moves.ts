@@ -166,11 +166,9 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
     const r = await moveToCloud(
       d.client,
       { cwd: chat.cwd, agent: chat.agent, agentSessionId: chat.agentSessionId, title: chat.title, home: d.home, hostId: d.hostId },
-      { size: d.size, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
+      { size: d.size, policy: o.policy, prompt: o.prompt, model: chat.model, step: d.step, ...(credentials ? { credentials } : {}) },
     );
     if (!r.thread) throw new Error("Cloud stored the chat but started no thread");
-    let policy = r.chat.policy;
-    if (o.policy && o.policy !== policy) policy = (await runStep(d, "set_policy", () => setPolicy(d.client, r.chat.id, o.policy!))).chat.policy;
     const before = d.registry.find(r.chat.id);
     const entry = d.registry.put({
       chatId: r.chat.id,
@@ -180,7 +178,7 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
       local: sessionId,
       session: before?.session,
       threadId: r.thread.id,
-      policy,
+      policy: r.chat.policy,
       place: "cloud",
       updatedAt: 0,
     });
