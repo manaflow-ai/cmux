@@ -299,7 +299,7 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
 /// hub, Stack) may be pointed at it.
 const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
 
-/// A tailnet backend: `https://<machine>.tail1234.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
+/// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
 /// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
 /// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
 pub(crate) fn is_tailnet_origin(value: &str) -> bool {
@@ -316,9 +316,9 @@ pub(crate) fn is_tailnet_origin(value: &str) -> bool {
 }
 
 /// The team's tailnet (its MagicDNS suffix): a tailnet origin is one machine of it,
-/// `https://<machine>.tail1234.ts.net[:port]`. Any other `*.ts.net` name is refused: a Tailscale
+/// `https://<machine>.tail137216.ts.net[:port]`. Any other `*.ts.net` name is refused: a Tailscale
 /// Funnel name of another tailnet is public, so it is no dev stack of ours.
-pub(crate) const TEAM_TAILNET_SUFFIX: &str = ".tail1234.ts.net";
+pub(crate) const TEAM_TAILNET_SUFFIX: &str = ".tail137216.ts.net";
 
 /// The public suffix of a tag stack's origins (scripts/cmux-next/cloud-dev-stack/gateway).
 const PUBLIC_STACK_SUFFIX: &str = ".wdev.cmux.dev";
@@ -889,23 +889,23 @@ mod tests {
 
     #[test]
     fn a_tailnet_stack_may_name_its_own_host_only_and_no_one_else_may_name_a_tailnet_host() {
-        let stack = "https://cmux-dev-backend-1.tail1234.ts.net:3850";
+        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
         let mut own = config(stack);
         own.configuration.platform_origin =
-            "https://cmux-dev-backend-1.tail1234.ts.net:3851".into();
+            "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
         validate(&own, stack).unwrap();
         let mut other = config(stack);
-        other.configuration.platform_origin = "https://other-host.tail1234.ts.net".into();
+        other.configuration.platform_origin = "https://other-host.tail137216.ts.net".into();
         assert!(validate(&other, stack).is_err());
         let mut from_dev = config(crate::DEVELOPMENT_API);
         from_dev.configuration.platform_origin =
-            "https://cmux-dev-backend-1.tail1234.ts.net:3851".into();
+            "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
         assert!(validate(&from_dev, crate::DEVELOPMENT_API).is_err());
     }
 
     #[test]
     fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_never_uses_dev() {
-        let stack = "https://cmux-dev-backend-1.tail1234.ts.net:3850";
+        let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
         let home = Home::new();
         let resolver = Resolver::new("com.cmuxterm.app.debug.cnx-tag", &home.0).unwrap();
         let selected = resolver.resolve(Some(stack)).unwrap();
@@ -915,9 +915,9 @@ mod tests {
         // Once fetched, every later launch reads the stack's services from the cache, no network.
         let mut served = config(stack);
         served.configuration.mobile_origin =
-            "https://cmux-dev-backend-1.tail1234.ts.net:3851".into();
+            "https://cmux-dev-backend-1.tail137216.ts.net:3851".into();
         served.configuration.device_hub_origin =
-            "https://cmux-dev-backend-1.tail1234.ts.net:3852".into();
+            "https://cmux-dev-backend-1.tail137216.ts.net:3852".into();
         let path = cache_path(&resolver, stack).unwrap();
         atomic_cache(&path, &serde_json::to_vec(&served).unwrap()).unwrap();
         let launch = without_fetch(&resolver, selected.clone()).expect("cached: no fetch");
@@ -941,7 +941,7 @@ mod tests {
     #[test]
     fn the_egress_gate_passes_a_tailnet_stack() {
         for origin in
-            ["https://cmux-dev-backend-1.tail1234.ts.net:4693", "https://api.s7.wdev.cmux.dev"]
+            ["https://cmux-dev-backend-1.tail137216.ts.net:4693", "https://api.s7.wdev.cmux.dev"]
         {
             assert_ne!(cmux_egress::verdict(origin), cmux_egress::Verdict::Unlisted, "{origin}");
         }

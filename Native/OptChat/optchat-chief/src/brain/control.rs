@@ -1376,7 +1376,7 @@ impl Brain {
                 self.stuck_note(
                     id,
                     format!(
-                        "[{id}] has been {what} for {} (it is alive). The fleet queue: http://100.64.0.246:18765/status. Tell it to stop waiting, or leave it.",
+                        "[{id}] has been {what} for {} (it is alive). The fleet queue: http://100.89.225.106:18765/status. Tell it to stop waiting, or leave it.",
                         minutes(for_ms)
                     ),
                     &lines,

@@ -804,7 +804,7 @@ describe("device registry route", () => {
     for (const host of [
       "100.64.0.1",
       "100.127.255.255",
-      "100.100.5.7",
+      "100.64.0.99",
       "fd7a:115c:a1e0::1",
     ]) {
       expect(hostIsTailscaleAttachable(host)).toBe(true);
