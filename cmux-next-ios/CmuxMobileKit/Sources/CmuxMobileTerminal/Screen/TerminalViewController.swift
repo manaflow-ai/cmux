@@ -381,6 +381,44 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return "top row \(row) '\(text.trimmingCharacters(in: .whitespaces).prefix(24))'"
     }
 
+    /// The rows a rebuild put the reader back on (the mark's rows at its anchor) and the row
+    /// they were put at, checked against the mirror's rows when the still goes.
+    private var probePlaced: (head: [String], row: Int, screenRows: Int, total: Int)?
+
+    /// Where those rows are, read row by row through the viewport: at the row they were put at
+    /// (+0), or some rows from it (the place moved by as much when the still went).
+    private func probePlaceCheck() -> String {
+        guard let placed = probePlaced else { return "" }
+        probePlaced = nil
+        guard placed.head.contains(where: { !$0.isEmpty }) else { return "; place check: blank rows" }
+        let reader = rowReader
+        func trimmed(_ text: String) -> String {
+            var text = Substring(text)
+            while let last = text.last, last == " " || last == "\n" || last == "\r" || last == "\t" { text = text.dropLast() }
+            return String(text)
+        }
+        let about = "(screen read \(placed.screenRows) rows at a report of \(placed.total); now \(scrollbar.total)/\(scrollbar.offset), asked \(viewportTop))"
+        var unread = 0
+        for distance in 0...12 {
+            for shift in distance == 0 ? [0] : [-distance, distance] {
+                var same = true
+                for (index, expected) in placed.head.enumerated() {
+                    guard let text = reader.text(TerminalAbsoluteRow(placed.row + shift + index)) else {
+                        unread += 1
+                        same = false
+                        break
+                    }
+                    if trimmed(text) != expected {
+                        same = false
+                        break
+                    }
+                }
+                if same { return "; place check: the reader's rows are at \(shift >= 0 ? "+" : "")\(shift) of row \(placed.row) \(about)" }
+            }
+        }
+        return "; place check: the reader's rows are not within 12 rows of row \(placed.row), \(unread) unread \(about)"
+    }
+
     /// How the frames since the last sample were placed.
     private var placeDebug = ""
 
@@ -2304,6 +2342,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
                 rowShift = hit.anchor.row - (rebuild.readerRow ?? mark.row)
                 found = "by text"
+                #if DEBUG
+                probePlaced = (Array(mark.rows[mark.anchorIndex..<min(mark.rows.count, mark.anchorIndex + TerminalReadingMark.length)]),
+                               hit.anchor.row, screen?.count ?? -1, total)
+                #endif
             }
         }
         let offsetBefore = scrollView.contentOffset.y
@@ -2476,6 +2518,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sizingLog.notice("reading mark restored row \(placed.row, privacy: .public) -> \(anchor.row, privacy: .public) of \(total, privacy: .public)")
         probeNote("place restored: row \(placed.row) -> \(anchor.row) of \(total)")
         probeRebuild("placed")
+        #if DEBUG
+        probePlaced = (Array(placed.rows[placed.anchorIndex..<min(placed.rows.count, placed.anchorIndex + TerminalReadingMark.length)]),
+                       anchor.row, screen?.count ?? -1, total)
+        #endif
         scroll.restoreReading(anchor)
         restoredMark = (placed, anchor)
     }
@@ -2882,10 +2928,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The new grid is presented: the area takes its rows in this pass,
         // with the still's removal (one commit).
         if areaSwapPending { swapArea() }
-        if freezeView != nil {
-            probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state)); \(probeTopRow)")
-            probeRebuild("released")
-        }
+        #if DEBUG
+        if freezeView != nil { probeNote("still released after \(Int((CACurrentMediaTime() - freezeStarted) * 1000)) ms (state=\(scroll.state)); \(probeTopRow)\(probePlaceCheck())") }
+        #endif
+        if freezeView != nil { probeRebuild("released") }
         freezeView?.removeFromSuperview()
         freezeView = nil
         stillScrolls = false

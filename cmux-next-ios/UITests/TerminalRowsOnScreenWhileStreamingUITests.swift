@@ -210,26 +210,31 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
             }
             return nil
         }
-        // Every reset that came to a reader with no finger on the page and none flinging it.
+        // Every reset: a still over the rows until they are back, and the same line at the top of
+        // the page when it goes (no finger moves the page when one comes: the indicator is let go
+        // at the oldest row, and the page stands there). At rest, Jump to bottom stays throughout.
         var atRest = 0
-        for (index, note) in timeline.enumerated() where note.contains("reset: no finger state=reading") {
-            atRest += 1
+        for (index, note) in timeline.enumerated() where note.contains("reset: ") {
+            let resting = note.contains("reset: no finger state=reading")
+            if resting { atRest += 1 }
             let rest = timeline[(index + 1)...]
             let end = rest.firstIndex { $0.contains("reset: ") } ?? timeline.endIndex
             let span = timeline[(index + 1)..<end]
             guard let released = span.first(where: { $0.contains("still released") }) else {
-                XCTFail("no still over the rows rebuilt under a reader at rest: \(note) then \(Array(span))")
+                XCTFail("no still over the rows being rebuilt: \(note) then \(Array(span))")
                 continue
             }
             let until = span.firstIndex(of: released) ?? end
             // The reader stays above the prompt throughout: the row that takes them back to it stays too.
-            if timeline[(index + 1)..<until].contains(where: { $0.contains("jump to bottom hidden") }) {
+            if resting, timeline[(index + 1)..<until].contains(where: { $0.contains("jump to bottom hidden") }) {
                 XCTFail("Jump to bottom left while the rows under a reader were rebuilt: \(Array(timeline[index...until]))")
             }
-            guard let before = line(note), let after = line(released) else { continue }
-            XCTAssertLessThanOrEqual(abs(after - before), 2,
-                                     "a reader at rest lost their place: line \(before) at the reset, \(after) when the still went: \(Array(timeline[index...until]))")
+            guard !note.contains("finger down"), let before = line(note), let after = line(released) else { continue }
+            XCTAssertEqual(after, before, "the page is on another line after its rows were rebuilt: line \(before) at the top at the reset, \(after) when the still went: \(Array(timeline[index...until]))")
         }
+        // The screen's own check when a still goes: the rows the reader was on, read where they were put.
+        let moved = timeline.filter { $0.contains("place check: the reader's rows are at") && !$0.contains("rows are at +0 of") }
+        XCTAssertEqual(moved, [], "the reader's rows were put some rows from where they are")
         XCTAssertGreaterThanOrEqual(atRest, 2, "older rows never arrived under a reader at rest: \(timeline.filter { $0.contains("reset: ") })")
         let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
         XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
