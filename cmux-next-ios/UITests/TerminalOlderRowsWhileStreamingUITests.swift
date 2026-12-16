@@ -141,6 +141,20 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// the page when the still goes is within the pull's travel of the one there at the reset.
     @MainActor
     func testOlderRowsArriveUnderAMovingFinger() throws {
+        try underAFinger(appearance: .light)
+    }
+
+    /// The same in the dark appearance.
+    @MainActor
+    func testOlderRowsArriveUnderAMovingFingerInDark() throws {
+        try underAFinger(appearance: .dark)
+    }
+
+    @MainActor
+    private func underAFinger(appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .light }
+        let look = appearance == .dark ? "dark" : "light"
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "30",
@@ -154,7 +168,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
         func keep(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "under-a-finger-\(name)"
+            shot.name = "under-a-finger-\(look)-\(name)"
             shot.lifetime = .keepAlways
             add(shot)
         }
@@ -177,9 +191,9 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         keep("3-two-pulls-later")
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
-        print("UNDER_A_FINGER_BENCH \(result.label)")
+        print("UNDER_A_FINGER_BENCH \(look) \(result.label)")
         let summary = XCTAttachment(string: result.label)
-        summary.name = "under-a-finger-bench-result"
+        summary.name = "under-a-finger-\(look)-bench-result"
         summary.lifetime = .keepAlways
         add(summary)
         let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
@@ -222,6 +236,20 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// (`-CmuxMobileFloodBenchAgentStyle codex`) and cuts every eighth such frame.
     @MainActor
     func testThePageStartsAtTheFirstRowWrittenWhileCodexPrintsThroughAScrollRegion() throws {
+        try codexTop(appearance: .light)
+    }
+
+    /// The same in the dark appearance.
+    @MainActor
+    func testThePageStartsAtTheFirstRowWrittenWhileCodexPrintsThroughAScrollRegionInDark() throws {
+        try codexTop(appearance: .dark)
+    }
+
+    @MainActor
+    private func codexTop(appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .light }
+        let look = appearance == .dark ? "dark" : "light"
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "30",
@@ -235,7 +263,7 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
         func keep(_ name: String) {
             let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "codex-top-\(name)"
+            shot.name = "codex-top-\(look)-\(name)"
             shot.lifetime = .keepAlways
             add(shot)
         }
@@ -255,9 +283,9 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         keep("3-at-the-top")
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
-        print("CODEX_TOP_BENCH \(result.label)")
+        print("CODEX_TOP_BENCH \(look) \(result.label)")
         let summary = XCTAttachment(string: result.label)
-        summary.name = "codex-top-bench-result"
+        summary.name = "codex-top-\(look)-bench-result"
         summary.lifetime = .keepAlways
         add(summary)
         let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
