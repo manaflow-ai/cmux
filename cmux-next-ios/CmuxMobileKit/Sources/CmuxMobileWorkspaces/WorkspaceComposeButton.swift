@@ -184,6 +184,11 @@ struct WorkspaceComposeButton: View, Equatable {
                 .blur(radius: open ? 0 : 10)
                 .opacity(open ? 1 : 0)
                 .allowsHitTesting(open)
+                // Closed, the rows (scaled to 0.4, transparent, behind the button) leave the
+                // accessibility tree. Hiding the container alone left its buttons in it: VoiceOver and
+                // the UI test still reached "New Terminal Workspace" over the list's last rows. Ignoring
+                // the children while closed folds them into this one hidden element.
+                .accessibilityElement(children: open ? .contain : .ignore)
                 .accessibilityHidden(!open)
             pill(panelWidth: panelWidth)
                 .padding(open ? Self.pillInset : 0)
