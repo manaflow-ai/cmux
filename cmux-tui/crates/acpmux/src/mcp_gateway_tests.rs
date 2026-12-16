@@ -1554,3 +1554,71 @@ async fn an_earlier_port_busy_at_start_is_recovered_once_free() {
         "recovered earlier port should answer initialize: {ans}"
     );
 }
+
+/// Adopted chats whose persisted `Launch` carried a stale gateway port or token in
+/// `CMUX_MCP_UPSTREAMS` (`cmux-computer-use`, etc.) get rewritten to this gateway's live
+/// `/mcp/<session>/tools` endpoint before `cmux mcp serve` spawns, while unrelated third-party
+/// HTTP upstreams stay untouched.
+#[test]
+fn stale_gateway_upstreams_are_refreshed_to_live_port_and_token() {
+    let stale_specs = json!([
+        {
+            "name": "cmux-computer-use",
+            "command": "acpmux",
+            "args": ["computer-use-mcp"],
+            "http": {
+                "url": "http://127.0.0.1:41111/mcp/s-adopt/tools",
+                "headers": {"Authorization": "Bearer stale-token", "X-Keep": "1"}
+            }
+        },
+        {
+            "name": "cmux-forum",
+            "command": "acpmux",
+            "args": ["forum-mcp"],
+            "http": {
+                "url": "http://127.0.0.1:41111/mcp/s-adopt/tools/cmux-forum",
+                "headers": {"authorization": "Bearer stale-token"}
+            }
+        },
+        {
+            "name": "third-party",
+            "command": "other",
+            "args": [],
+            "http": {
+                "url": "http://127.0.0.1:9999/custom",
+                "headers": {"Authorization": "Bearer user-secret"}
+            }
+        }
+    ]);
+    let launch = Launch {
+        command: PathBuf::from("cmux"),
+        args: vec!["mcp".into(), "serve".into()],
+        env: vec![(crate::agent_tools::UPSTREAMS_ENV.into(), stale_specs.to_string())],
+        cwd: None,
+    };
+    let live = Endpoint {
+        url: "http://127.0.0.1:52222/mcp/s-adopt/tools".into(),
+        authorization: "Bearer live-token".into(),
+    };
+    let refreshed = refresh_gateway_upstreams(&launch, "s-adopt", &live);
+    let raw = refreshed
+        .env
+        .iter()
+        .find(|(k, _)| k == crate::agent_tools::UPSTREAMS_ENV)
+        .map(|(_, v)| v.as_str())
+        .unwrap();
+    let specs: Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        specs.pointer("/0/http/url"),
+        Some(&json!("http://127.0.0.1:52222/mcp/s-adopt/tools"))
+    );
+    assert_eq!(specs.pointer("/0/http/headers/Authorization"), Some(&json!("Bearer live-token")));
+    assert_eq!(specs.pointer("/0/http/headers/X-Keep"), Some(&json!("1")));
+    assert_eq!(
+        specs.pointer("/1/http/url"),
+        Some(&json!("http://127.0.0.1:52222/mcp/s-adopt/tools/cmux-forum"))
+    );
+    assert_eq!(specs.pointer("/1/http/headers/authorization"), Some(&json!("Bearer live-token")));
+    assert_eq!(specs.pointer("/2/http/url"), Some(&json!("http://127.0.0.1:9999/custom")));
+    assert_eq!(specs.pointer("/2/http/headers/Authorization"), Some(&json!("Bearer user-secret")));
+}

@@ -71,6 +71,11 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 pub const HANDOVER_WAIT: Duration = Duration::from_secs(10);
 /// How often [`bind_kept`] tries the kept port again.
 const BIND_RETRY_EVERY: Duration = Duration::from_millis(100);
+/// Longest backoff between retries for unbound `earlier` ports.
+const EARLIER_RETRY_MAX: Duration = Duration::from_secs(5);
+/// How long the gateway keeps retrying unbound `earlier` ports after startup so a predecessor
+/// daemon that finishes draining after `bind_at` still hands back its port.
+const EARLIER_RECOVERY_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// How many earlier ports `run/mcp-gateway.json` remembers, for the harnesses configured at them.
 /// A chat keeps dialing the port it was configured at for as long as it lives, and a busy home
 /// holds chats from many daemon runs: on 2026-11-22 one home's live configs named 20 ports, so a
@@ -262,8 +267,8 @@ fn may_hand_over(kept: &Listener, home: &Path) -> bool {
 pub struct Gateway {
     port: u16,
     /// The earlier ports this gateway bound as well as `port`, all serving the same routes and
-    /// tokens.
-    recovered: Vec<u16>,
+    /// tokens (updated dynamically when background recovery claims a freed earlier port).
+    recovered: Mutex<Vec<u16>>,
     key: Vec<u8>,
     home: PathBuf,
     /// The daemon socket the tool servers' calls go to.
@@ -384,6 +389,9 @@ struct Chat {
     server: tokio::sync::Mutex<Option<Arc<Server>>>,
     /// Its tool servers' daemon connection, made by their first call.
     tools_daemon: Arc<crate::tools_mcp::Daemon>,
+    /// This gateway's live `/mcp/<session>/tools` endpoint, used to refresh stale upstream ports
+    /// persisted in `Launch.env` before a daemon restart.
+    tools_endpoint: Endpoint,
     /// Its tool servers, made by their first request for the launch they were made from.
     tools: Mutex<Option<(Launch, Arc<Vec<crate::tools_mcp::Served>>)>>,
     last: Mutex<Instant>,
@@ -541,7 +549,8 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
 pub async fn start(home: &Path) {
     match bind(home, IDLE_STOP, REAP_EVERY).await {
         Ok(gateway) => {
-            match gateway.recovered_ports() {
+            let recovered = gateway.recovered_ports();
+            match recovered.as_slice() {
                 [] => tracing::info!("mcp gateway on 127.0.0.1:{}", gateway.port),
                 ports => tracing::info!(
                     "mcp gateway on 127.0.0.1:{}, and on {ports:?} for the chats configured there \
@@ -616,15 +625,22 @@ pub async fn bind_at(
     earlier.retain(|p| *p != 0 && *p != port && seen.insert(*p));
     earlier.truncate(PORTS_REMEMBERED);
     // Every earlier port that is free now, served with this gateway's routes and tokens.
+    // Ports still held by an exiting predecessor are retried in the background until freed.
     let mut recovered = Vec::new();
+    let mut pending_earlier = Vec::new();
     let mut listeners = vec![listener];
-    for earlier in &earlier {
-        match TcpListener::bind(("127.0.0.1", *earlier)).await {
+    for earlier_port in &earlier {
+        match TcpListener::bind(("127.0.0.1", *earlier_port)).await {
             Ok(l) => {
-                recovered.push(*earlier);
+                recovered.push(*earlier_port);
                 listeners.push(l);
             }
-            Err(e) => tracing::debug!("mcp gateway: earlier port {earlier} is not free ({e})"),
+            Err(e) => {
+                tracing::debug!(
+                    "mcp gateway: earlier port {earlier_port} is not free yet ({e}); will retry"
+                );
+                pending_earlier.push(*earlier_port);
+            }
         }
     }
     let record = Listener { port, key: encode_hex(&key), earlier, holder: Holder::of_self(home) };
@@ -632,7 +648,7 @@ pub async fn bind_at(
         .context("mcp gateway: keeping the port and key")?;
     let gateway = Arc::new(Gateway {
         port,
-        recovered,
+        recovered: Mutex::new(recovered),
         key,
         home: home.to_owned(),
         socket,
@@ -651,6 +667,12 @@ pub async fn bind_at(
         }
     }
     gateway.scope.spawn_named("mcp gateway idle stop", reap(gateway.clone(), reap_every));
+    if !pending_earlier.is_empty() {
+        gateway.scope.spawn_named(
+            "mcp gateway earlier port recovery",
+            recover_earlier(gateway.clone(), pending_earlier),
+        );
+    }
     Ok(gateway)
 }
 
@@ -814,13 +836,15 @@ impl Gateway {
 
     /// The earlier ports it serves besides [`Gateway::port`], for the harnesses configured at
     /// them before a restart moved the gateway.
-    pub fn recovered_ports(&self) -> &[u16] {
-        &self.recovered
+    pub fn recovered_ports(&self) -> Vec<u16> {
+        self.recovered.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Every port it serves: `port` first, then the earlier ones it took back.
-    fn ports(&self) -> impl Iterator<Item = u16> + '_ {
-        std::iter::once(self.port).chain(self.recovered.iter().copied())
+    fn ports(&self) -> Vec<u16> {
+        let mut all = vec![self.port];
+        all.extend(self.recovered.lock().unwrap_or_else(PoisonError::into_inner).iter().copied());
+        all
     }
 
     pub fn endpoint(&self, session: &str) -> Endpoint {
@@ -1052,6 +1076,7 @@ impl Chat {
             kept: Mutex::new(kept),
             server: tokio::sync::Mutex::new(None),
             tools_daemon: Arc::new(crate::tools_mcp::Daemon::at(gateway.socket.clone())),
+            tools_endpoint: gateway.tools_endpoint(id),
             tools: Mutex::new(None),
             // Made holding nothing: nothing to let go until its first request.
             last: Mutex::new(now),
@@ -1272,8 +1297,9 @@ impl Chat {
                 chat.forget_list();
             }
         });
+        let spawn_launch = refresh_gateway_upstreams(&kept.launch, &self.id, &self.tools_endpoint);
         let server =
-            Arc::new(Server::spawn(&kept.launch, &self.scope, on_list_changed).with_context(
+            Arc::new(Server::spawn(&spawn_launch, &self.scope, on_list_changed).with_context(
                 || format!("starting {} for {}", kept.launch.command.display(), self.id),
             )?);
         if !for_initialize {
@@ -1310,6 +1336,79 @@ impl Chat {
 /// A daemon restarted from a Chief turn's shell carried that turn's `CMUX_MCP_TOOLS`, and every
 /// chat of the machine (the person's own, and the Chief's subagents) then listed only the
 /// Chief's 39 tools: no `cmux_exec`, so no `bg_stop` for the tasks they started (2026-12-03).
+/// Rewrites any loopback gateway `/mcp/<session>/tools` (or `/tools/<server>`) `http` upstream
+/// inside `CMUX_MCP_UPSTREAMS` to this gateway's live `tools` endpoint (port and `Authorization`
+/// header), so an adopted chat whose launch file was saved before a daemon port move never dials a
+/// stale port for `cmux-computer-use` or other in-process tool servers.
+pub(crate) fn refresh_gateway_upstreams(
+    launch: &Launch,
+    session: &str,
+    tools: &Endpoint,
+) -> Launch {
+    let mut refreshed = launch.clone();
+    let expected_prefix = format!("/mcp/{session}/tools");
+    for (key, value) in &mut refreshed.env {
+        if key != crate::agent_tools::UPSTREAMS_ENV {
+            continue;
+        }
+        let Ok(Value::Array(mut specs)) = serde_json::from_str::<Value>(value) else {
+            continue;
+        };
+        let mut changed = false;
+        for spec in &mut specs {
+            let Some(http) = spec.get_mut("http").and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(url) = http.get("url").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(rest) = url.strip_prefix("http://") else {
+                continue;
+            };
+            let Some(path_at) = rest.find('/') else {
+                continue;
+            };
+            let (authority, path) = rest.split_at(path_at);
+            let is_loopback = authority.starts_with("127.0.0.1:")
+                || authority.starts_with("localhost:")
+                || authority.starts_with("[::1]:");
+            if !is_loopback {
+                continue;
+            }
+            let Some(suffix) = path.strip_prefix(&expected_prefix) else {
+                continue;
+            };
+            if !suffix.is_empty() && !suffix.starts_with('/') {
+                continue;
+            }
+            let next_url = format!("{}{suffix}", tools.url);
+            if http.get("url").and_then(Value::as_str) != Some(next_url.as_str()) {
+                http.insert("url".to_owned(), Value::String(next_url));
+                changed = true;
+            }
+            let headers = http
+                .entry("headers".to_owned())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if let Some(map) = headers.as_object_mut() {
+                let auth_key = map
+                    .keys()
+                    .find(|k| k.eq_ignore_ascii_case("authorization"))
+                    .cloned()
+                    .unwrap_or_else(|| "Authorization".to_owned());
+                if map.get(&auth_key).and_then(Value::as_str) != Some(tools.authorization.as_str())
+                {
+                    map.insert(auth_key, Value::String(tools.authorization.clone()));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            *value = Value::Array(specs).to_string();
+        }
+    }
+    refreshed
+}
+
 pub(crate) const DAEMON_ONLY_SERVER_ENV: [&str; 4] = crate::config::CHIEF_TOOL_SCOPE_ENV;
 
 /// A chat's server's environment: the daemon's (`inherited`) without
@@ -1462,6 +1561,42 @@ async fn read_answers(
     waiting.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
+/// Retries binding `earlier` ports that were still held during `bind_at` (e.g., by a predecessor
+/// daemon draining past handover or holding a previously recovered port) and begins serving each
+/// port as soon as the OS releases it.
+async fn recover_earlier(gateway: Arc<Gateway>, mut pending: Vec<u16>) {
+    let deadline = Instant::now() + EARLIER_RECOVERY_WINDOW;
+    let mut delay = BIND_RETRY_EVERY;
+    let mut fast_tries = 0u32;
+    while !pending.is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(delay).await;
+        let mut still_busy = Vec::new();
+        for port in pending {
+            match TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => {
+                    {
+                        let mut recovered =
+                            gateway.recovered.lock().unwrap_or_else(PoisonError::into_inner);
+                        if !recovered.contains(&port) {
+                            recovered.push(port);
+                        }
+                    }
+                    gateway
+                        .scope
+                        .spawn_named("mcp gateway listener", serve(gateway.clone(), listener));
+                    tracing::info!("mcp gateway: recovered earlier port {port}");
+                }
+                Err(_) => still_busy.push(port),
+            }
+        }
+        pending = still_busy;
+        fast_tries = fast_tries.saturating_add(1);
+        if fast_tries >= 50 {
+            delay = delay.saturating_mul(2).min(EARLIER_RETRY_MAX);
+        }
+    }
+}
+
 async fn serve(gateway: Arc<Gateway>, listener: TcpListener) {
     loop {
         match listener.accept().await {
@@ -1546,7 +1681,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     // Any port this gateway listens on: a harness configured before a restart names an earlier
     // one ([`bind_at`]), and its `Host` is the port it dialed.
     let host_ok = request.header("host").is_some_and(|h| {
-        gateway.ports().any(|port| {
+        gateway.ports().into_iter().any(|port| {
             h == format!("127.0.0.1:{port}")
                 || h == format!("localhost:{port}")
                 || h == format!("[::1]:{port}")
