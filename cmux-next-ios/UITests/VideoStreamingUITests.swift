@@ -5,8 +5,8 @@ import XCTest
 /// as the user watches like YouTube, and the native player's buffered-progress bar shows bytes
 /// arriving").
 ///
-/// Every scene runs on the demo Mac (`-cmux-mobile-video-stream-demo`): a 40 s recording of up to
-/// 10 Mbit/s (tens of MB; the HUD's `bytes=` says how many) and a 3 s clip, served over a 16 Mbit/s
+/// Every scene runs on the demo Mac (`-cmux-mobile-video-stream-demo`): a 40 s recording of about
+/// 6 Mbit/s (about 30 MB; the HUD's `bytes=` says how many) and a 3 s clip, served over a 16 Mbit/s
 /// link (`cmux-mobile-video-kbps`), faster than the video plays, as a home or office link is. A
 /// whole read and a stream pay the same bytes per second. The HUD (`-cmux-mobile-video-hud`) says how each video
 /// plays (`mode=stream|whole`) and how long from the tap to its first frame; each run prints
@@ -115,17 +115,19 @@ final class VideoStreamingUITests: XCTestCase {
         let hud = try playing(app, name: name, mode: mode)
         step(app, "\(name)-1-first-frame")
         // The controls with the buffered bar, twice: the arrived part grows as bytes come.
+        // The track takes no touches, so it is never hittable: the slider over it says the
+        // controls are up, and the track's value is read once they are.
         let buffered = app.descendants(matching: .any).matching(identifier: "conversation.video.buffered").firstMatch
-        try require(showControls(app, buffered), "the buffered bar", app)
+        let slider = app.sliders["Playback Position"].firstMatch
+        try require(showControls(app, slider) && buffered.exists, "the buffered bar", app)
         let early = buffered.value as? String ?? ""
         step(app, "\(name)-2-buffered-early")
         pause(4.0)
-        _ = showControls(app, buffered)
+        _ = showControls(app, slider)
         let later = buffered.value as? String ?? ""
         step(app, "\(name)-3-buffered-later")
         print("VIDEOSTREAM-RESULT \(name)-buffered early=\(early) later=\(later)")
         // A seek to three quarters (0:30): the part there is read and plays.
-        let slider = app.sliders["Playback Position"].firstMatch
         try require(showControls(app, slider), "the scrubber's slider", app)
         let seekStart = Date()
         slider.adjust(toNormalizedSliderPosition: 0.75)

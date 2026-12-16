@@ -6,14 +6,14 @@ import Foundation
 import UIKit
 
 /// DEBUG: the large recording the streaming runs play (`-cmux-mobile-video-stream-demo`): 40 s at
-/// 960x540, fresh random blocks in each frame so it keeps most of its 10 Mbit/s (tens of MB), and its time drawn large
+/// 960x540, fresh noise in each frame so it keeps its 6 Mbit/s (about 30 MB), and its time drawn large
 /// in each frame, so a recording of a seek shows where it landed. Its index is at the end of the
 /// file, as a Mac's screen recording's is: the player reads the end first, a range read.
 public enum StreamingVideoDemoFiles {
     public static let seconds = 40
 
     public static func largeRecordingURL() async throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-stream-demo-40s-v3.mp4")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-stream-demo-40s-v4.mp4")
         if FileManager.default.fileExists(atPath: url.path) { return url }
         let part = url.deletingLastPathComponent().appendingPathComponent(".stream-demo-\(UUID().uuidString).mp4")
         try await Task.detached(priority: .userInitiated) { try await write(to: part) }.value
@@ -34,25 +34,13 @@ public enum StreamingVideoDemoFiles {
         return .file(url)
     }
 
-    private static func fillBlocks(_ base: UnsafeMutableRawPointer, row: Int, width: Int, height: Int) {
-        let block = 8
-        var colours = [UInt32](repeating: 0, count: (width / block + 1) * (height / block + 1))
-        colours.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
-        let across = width / block + 1
-        for y in 0..<height {
-            let line = base.advanced(by: y * row).assumingMemoryBound(to: UInt32.self)
-            let blockRow = (y / block) * across
-            for x in 0..<width { line[x] = colours[blockRow + x / block] | 0xFF00_0000 }
-        }
-    }
-
     private static func write(to url: URL) async throws {
         let width = 960, height = 540, fps = 30
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = false
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 10_000_000, AVVideoMaxKeyFrameIntervalKey: fps],
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000, AVVideoMaxKeyFrameIntervalKey: fps],
         ])
         input.expectsMediaDataInRealTime = false
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
@@ -71,11 +59,9 @@ public enum StreamingVideoDemoFiles {
             CVPixelBufferLockBaseAddress(buffer, [])
             if let base = CVPixelBufferGetBaseAddress(buffer) {
                 let row = CVPixelBufferGetBytesPerRow(buffer)
-                // Fresh random 8x8 blocks in every frame. No frame predicts another, and each block's
-                // own colour is low-frequency energy the encoder can't quantize away, so it spends its
-                // bit rate. Per-pixel noise came out flat at 1.5 MB for 40 s, under the stream
-                // threshold, as cycled noise did before it.
-                fillBlocks(base, row: row, width: width, height: height)
+                // Fresh noise in every frame: no frame predicts another, so the encoder spends its
+                // whole bit rate.
+                arc4random_buf(base, row * height)
                 let second = frame / fps
                 if let context = CGContext(data: base, width: width, height: height, bitsPerComponent: 8, bytesPerRow: row,
                                            space: CGColorSpaceCreateDeviceRGB(),
@@ -84,8 +70,10 @@ public enum StreamingVideoDemoFiles {
                     context.translateBy(x: 0, y: CGFloat(height))
                     context.scaleBy(x: 1, y: -1)
                     // Each second its own hue over the grain, so a seek's landing shows in a still too.
-                    UIColor(hue: CGFloat((second * 37) % 100) / 100, saturation: 0.7, brightness: 0.6, alpha: 0.45).setFill()
-                    UIRectFill(CGRect(x: 0, y: 0, width: width, height: height))
+                    // Blended over the noise: `UIRectFill` copies, which replaced the noise with a flat
+                    // colour and left the encoder nothing to spend its bits on (1.2 MB for 40 s).
+                    context.setFillColor(UIColor(hue: CGFloat((second * 37) % 100) / 100, saturation: 0.7, brightness: 0.6, alpha: 0.45).cgColor)
+                    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
                     let tenths = frame * 10 / fps
                     let text = String(format: "%02d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10) as NSString
                     text.draw(at: CGPoint(x: 140, y: 190), withAttributes: [.font: font, .foregroundColor: UIColor.white])
