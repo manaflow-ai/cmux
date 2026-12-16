@@ -69,6 +69,29 @@ const REFUSED_KIND: &str = "refused";
 /// a refused or oversized request, and a link that is down, which the peer row already says.
 /// A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
 pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
+    refused_start_known(error, |_| true)
+}
+
+/// The harness name an `unknown harness "NAME"` refusal names (`Config::resolve_harness`).
+pub fn unknown_harness(message: &str) -> Option<String> {
+    let rest = message.trim_start().strip_prefix("unknown harness ")?;
+    let quoted = rest.strip_prefix('"')?;
+    Some(quoted[..quoted.find('"')?].to_owned())
+}
+
+/// [`refused_start`], where `known_here` says whether this machine knows a harness name. A host
+/// that says it does not know a harness this machine does not know either was asked for a name
+/// no one has: that is the caller's mistake, not the host's fault, and the host stays in the
+/// pick. A harness only the host lacks still counts. 2026-12-16: one start that asked for
+/// `gpt-6.2-sol` as a harness took the only lane host under its cap out of the pick for ten
+/// minutes, and every placement went to a host far past its cap as the overloaded fallback.
+pub fn refused_start_known(
+    error: &crate::rpc::RpcError,
+    known_here: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if unknown_harness(&error.message).is_some_and(|name| !known_here(&name)) {
+        return None;
+    }
     let reason = error.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str);
     let data_says = |field: &str| error.data.as_ref().is_some_and(|d| d.get(field).is_some());
     let callers = |r: &str| {
@@ -222,7 +245,10 @@ impl Failures {
 /// a start that worked forgets what was recorded for it. Written off the caller's task; a start
 /// with nothing to change writes nothing.
 pub fn note_start_outcome(host: &str, error: Option<&crate::rpc::RpcError>) {
-    let why = error.and_then(refused_start);
+    let known_here = |name: &str| {
+        crate::config::Config::load().is_ok_and(|cfg| cfg.resolve_harness(name).is_ok())
+    };
+    let why = error.and_then(|e| refused_start_known(e, known_here));
     if why.is_none() && (error.is_some() || !Failures::load().has(host)) {
         return;
     }
