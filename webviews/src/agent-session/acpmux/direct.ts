@@ -12886,6 +12886,10 @@ export class AcpmuxDirectClient {
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
   }
+  /** The host-bound session this pane was opened for, if any (not a transient fallback). */
+  get boundSession(): string | undefined {
+    return this.host.sessionId;
+  }
   /// A held send must still own the selected chat and the chat the pane acts on.
   /// During an attach hold these can differ, so neither is sufficient alone.
   matchesForkSource(sessionId: string): boolean {

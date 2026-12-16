@@ -3692,10 +3692,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // that shows its chat (below) and waits on it meanwhile; only another chat shows that chat.
     const keptSubagent = ownSubagentPane
       ? keptPaneSubagent(
-          subagentView ?? requestedSubagent,
+          requestedSubagent ?? subagentView,
           paneSubagentHome.current,
           shownSessionId,
-          subagentView === undefined,
+          requestedSubagent !== undefined || subagentView === undefined,
         )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
@@ -8671,7 +8671,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // carries its place and turn (a subagent's pane).
       if (now === sessionId) {
         setScrollAnchor(anchor);
-        if (revealAfter) revealRef.current(revealAfter);
+        if (revealAfter) revealRef.current(revealAfter, sessionId);
       }
       // Another chat was picked while the anchor was read (a page action, automation): it stands.
       else setAdoptingSession((current) => (current === sessionId ? undefined : current));
@@ -8685,7 +8685,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setScrollAnchor(anchor);
     await adopt({ sessionId }).then(
       (selected) => {
-        if (selected && revealAfter) revealRef.current(revealAfter);
+        if (selected && revealAfter) revealRef.current(revealAfter, sessionId);
         // A chat the daemon does not list draws why; that is this page's first paint too.
         if (!selected) setAdoptingSession((current) => (current === sessionId ? undefined : current));
       },

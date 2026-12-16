@@ -18,9 +18,19 @@ extension AgentPaneView {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: turnId, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
               let json = String(data: data, encoding: .utf8) else { return }
-        let toneArg = openedSubagent
-            .flatMap { SubagentTabTitles.shared.tone(of: $0.subagent, of: $0.session) }
-            .map { ", \($0)" } ?? ""
-        deliver([.revealTurn(turnId)], scripts: ["window.cmuxAcpmuxBridge?.revealTurn?.(\(json)\(toneArg));"])
+        let tone = openedSubagent.flatMap { SubagentTabTitles.shared.tone(of: $0.subagent, of: $0.session) }
+        let session = openedSubagent?.session
+        let toneArg = tone.map { ", \($0)" } ?? ""
+        let pendingTone = tone.map { ",tone:\($0)" } ?? ""
+        let pendingSession: String
+        if let session,
+           let sessionData = try? JSONSerialization.data(withJSONObject: session, options: [.fragmentsAllowed, .withoutEscapingSlashes]),
+           let sessionJSON = String(data: sessionData, encoding: .utf8) {
+            pendingSession = ",session:\(sessionJSON)"
+        } else {
+            pendingSession = ""
+        }
+        let script = "if(window.cmuxAcpmuxBridge?.revealTurn){window.cmuxAcpmuxBridge?.revealTurn?.(\(json)\(toneArg));}else{window.__cmuxPendingRevealTurn={turn:\(json)\(pendingTone)\(pendingSession)};}"
+        deliver([.revealTurn(turnId, tone: tone, session: session)], scripts: [script])
     }
 }

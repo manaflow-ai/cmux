@@ -97,8 +97,12 @@ struct AgentPaneSubagentRevealTests {
         let plain = AgentPageEvent.revealTurn("turn-42")
         #expect(plain.value == .string("turn-42"))
 
-        // Plain turns keep `.string` encoding for backward compatibility.
+        // Plain turns keep `.string` encoding for backward compatibility; subagent reveals carry tone and session.
         #expect(plain.kind == "revealTurn")
+        let subagentEvent = AgentPageEvent.revealTurn("subagent:agent-1", tone: 4, session: session)
+        #expect(subagentEvent.value["turn"] == .string("subagent:agent-1"))
+        #expect(subagentEvent.value["tone"] == .number(4))
+        #expect(subagentEvent.value["session"] == .string(session))
 
         let model = AgentPaneModel(host: MockHost(), sessionId: session)
         let file = try #require(AgentPageTestRoot.page)
