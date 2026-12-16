@@ -276,6 +276,10 @@
       "kind": "dispatch",
       "why": "Requests a cmux-tui tree build for a commit; runs no check."
     },
+    "code-index-module-maps.yml": {
+      "kind": "seed",
+      "why": "Saves the tip's module maps to the code-index namespace of the NEXT cache bucket; a pull request may read them, never write them."
+    },
     "device-hub-logs.yml": {
       "kind": "probe",
       "why": "Reads the device hub's production logs; a push to its own file is the self-test."

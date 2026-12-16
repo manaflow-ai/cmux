@@ -12,7 +12,7 @@ Implemented event lines can appear on subscribe, attach, or control lifecycle st
 
 | Stream | How to start | Event names |
 | --- | --- | --- |
-| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-scheduled-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-conversation-presence`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `feed-view-changed`, `feed-reports-changed`, `stash-changed` (page relays only), `apps-changed` (page relays only), `tasks-changed` (page relays only), `computer-use-activity` (local owner connections, macOS), `swap.done` (local owner connections), `agent-resume-offer` (local owner connections), `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
+| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `sidebar-doc-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-scheduled-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-conversation-presence`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `feed-view-changed`, `feed-reports-changed`, `stash-changed` (page relays only), `apps-changed` (page relays only), `tasks-changed` (page relays only), `computer-use-activity` (local owner connections, macOS), `swap.done` (local owner connections), `agent-resume-offer` (local owner connections), `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
 | Attach stream v5 | `attach-surface` command | `vt-state`, `output`, `detached`, `overflow` |
 | Attach stream v6 PTY | `attach-surface` command | `vt-state`, `resized`, `output`, `colors-changed`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Attach stream v7 render mode | `attach-surface` command | `render-state`, `render-delta`, `scroll-changed`, `detached`, `overflow` |
@@ -42,6 +42,7 @@ Control lifecycle notices are sent on the authenticated control queue. They do n
 | `workspace-changed` | subscribe (`deltas`) | `workspace` | protocol 12 additive extension; capability `workspace-metadata-v1` |
 | `frontend-projection-changed` | subscribe | projection subject | protocol 7 |
 | `personal-changed` | subscribe | session | protocol 12; capability `profiles-v1` |
+| `sidebar-doc-changed` | subscribe | session | protocol 12 additive extension; the client echoes `sidebar-doc-deltas-v1` in `set-client-info` |
 | `bookmarks-changed` | subscribe | `browser_profile_id` | protocol 12; capability `bookmarks-v1` |
 | `history-changed` | subscribe | none | protocol 12; capability `history-v1` |
 | `feed-view-changed` | subscribe (owner clients) | none | capability `feed-client-v1` |
@@ -411,6 +412,38 @@ the commands after it) commits a change. The payload is
 `{event:"personal-changed", personal_revision:uint64}`; interested frontends
 refetch `list-personal`. An unchanged retry publishes nothing. Personal state
 does not advance `workspace_revision`.
+
+### sidebar-doc-changed
+
+| Field | Value |
+| --- | --- |
+| event | `sidebar-doc-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; the client echoes `sidebar-doc-deltas-v1` in `set-client-info` |
+
+Sent to a subscriber that says `sidebar-doc-deltas-v1` in `set-client-info`
+before `subscribe`: the rows of the sidebar document (`sidebar.get`,
+`sidebar-doc-v1`) written since this subscription was last told, so a client
+that holds the document does not read it whole after every change. The daemon
+reads the stored document when a tree, layout or personal event or a
+`surface-exited` is about to be written (the events a client read `sidebar.get`
+again on) and writes this event first when the document changed.
+
+`changes` is the batch a mirror of the document applies (the `sidebar_item`,
+`sidebar_section` rows of `session.events`): one
+`{kind:"state_upsert", resource, id, value}` for each section or item that was
+added or changed, with the row as `sidebar.get` has it, and one
+`{kind:"state_delete", resource, id}` for each that is gone. A client applies
+it only when `previous_revision` is the `revision` of the document it holds; it
+ignores an event whose `revision` is not above the one it holds, and reads
+`sidebar.get` again for any other. `previous_revision` equal to `revision`
+(with no rows) means the daemon cannot say what changed. One event can cover
+several commits. A remote device's event leaves out the rows of a workspace it
+may not see, as its `sidebar.get` does.
+
+```text
+object{event:"sidebar-doc-changed",previous_revision:string,revision:string,changes:[object{kind:"state_upsert"|"state_delete",resource:"sidebar_item"|"sidebar_section",id:string,value?:json}]}
+```
 
 ### bookmarks-changed
 

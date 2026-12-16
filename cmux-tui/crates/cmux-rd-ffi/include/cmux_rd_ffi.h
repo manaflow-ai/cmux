@@ -519,6 +519,7 @@ typedef struct CmuxRdLineReader CmuxRdLineReader;
 #define CMUX_RD_LINE_ERROR 2048u
 /* Typed pre-media carrier failure permits WebRTC on the same approved session. */
 static const uint32_t CMUX_RD_LINE_FALLBACK_WEBRTC = 4096u;
+static const uint32_t CMUX_RD_LINE_WINDOWS = 8192u;
 
 typedef struct CmuxRdLine {
     uint32_t fields;               /* CMUX_RD_LINE_* bits */
@@ -536,6 +537,9 @@ typedef struct CmuxRdLine {
     const uint32_t *displays;      /* display_count pairs: width, height, ... (pixels) */
     size_t display_count;
     uint64_t current;              /* index in displays of the display shown first */
+    const uint8_t *windows;        /* the windows a viewer may show alone: "ID WxH TITLE" lines, '\n' between,
+                                      the title percent-encoded */
+    size_t windows_len;
 } CmuxRdLine;
 
 /* NULL only when allocation fails. */
