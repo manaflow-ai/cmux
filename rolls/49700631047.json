@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49700631047",
+  "recorded_at": "2026-12-16T02:38:44Z",
+  "reason": "cmux-tui 5d01b5ed6401 changes the image's cmux-tui (pinned 1f9ce5f05e78)",
+  "dry_run": false,
+  "cmux_tui": "5d01b5ed640174802e93f6e8d34a30e0fa553bb5",
+  "fixes": [
+    {
+      "sha": "0d169ba74130073b4d299aaf7a809ae7fbc98065",
+      "mergedAt": "2026-12-16T01:52:08Z",
+      "subject": "acpmux WorkFold: an answered request leaves the live fold (#85059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T02:38:44Z",
+    "snapshot_id": "sh-15f85fd7399546d8ad5473953059b840",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49700631047): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9b4855cbd4c2ad824b96e8d27f058028e488556a",
+    "image": "cloud-native-auto-5d01b5ed-49700631047-1",
+    "revision": "ci-49700631047-1",
+    "at": "2026-12-16T02:38:44Z"
+  },
+  "rolled_back": false
+}
