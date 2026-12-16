@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Offline deterministic tests for scripts/cmux-next/release_tui_slice_preflight.py and release.yml gating."""
+"""Offline release preflight and NIGHTLY evidence tests.
+
+Use --export-nightly-fixture NEW_DIR to generate synthetic inputs only. Stdout
+contains the synthetic fixture pin and the argv for replaying the verifier.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -783,13 +787,16 @@ class NightlyArtifactEvidenceTests(unittest.TestCase):
         (self.root / "receipt.json").write_bytes(data)
         return hashlib.sha256(data).hexdigest()
 
-    def expect(self, status, reason=None, *, pinned=True):
+    def command(self, directory, *, pinned=True):
         cmd = [sys.executable, "-IB", str(ROOT / "scripts/cmux-next/nightly_artifact_evidence.py"),
-               str(self.root), "--candidate", COMMIT, "--input-digest", INPUT, "--run-id", RUN,
+               str(directory), "--candidate", COMMIT, "--input-digest", INPUT, "--run-id", RUN,
                "--tui-key", KEY, "--tui-producer", PRODUCER]
         if pinned:
             cmd.extend(["--receipt-sha256", self.pin])
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+        return cmd
+
+    def expect(self, status, reason=None, *, pinned=True):
+        proc = subprocess.run(self.command(self.root, pinned=pinned), capture_output=True, text=True, timeout=10,
                               env={"HOME": str(self.root), "PATH": os.environ["PATH"]})
         self.assertEqual(proc.returncode, ["verified", "missing", "unavailable", "mismatched"].index(status),
                          proc.stdout + proc.stderr)
@@ -807,7 +814,7 @@ class NightlyArtifactEvidenceTests(unittest.TestCase):
         self.assertIsNone(self.manifest["notarization_submission_id"])
         self.expect("verified")
 
-    def test_saved_index_from_checkpoint_writer(self):
+    def seal_fixture(self):
         # Reproduce the one-job checkpoint using synthetic bytes and a one-use
         # key. The CLI receives only the resulting record and its public pin.
         identity = self.receipt["identity"]
@@ -846,7 +853,35 @@ process.stdout.write(Buffer.concat([cipher.update(data.subarray(12, -16)), ciphe
         self.receipt["index"] = json.loads(result.stdout)
         self.assertEqual(self.receipt["index"]["notary"], NOTARY)
         self.pin = self.save()
+
+    def test_saved_index_from_checkpoint_writer(self):
+        self.seal_fixture()
         self.expect("verified")
+
+    def test_portable_fixture(self):
+        destination = self.root / "example"
+        export = [sys.executable, "-IB", str(Path(__file__).resolve()), "--export-nightly-fixture", str(destination)]
+        proc = subprocess.run(export, capture_output=True, text=True, timeout=20, check=True)
+        example = json.loads(proc.stdout)
+        self.assertEqual({f.name for f in destination.iterdir()},
+                         {"receipt.json", "manifest.json", "cmux-tui.version", self.dmg.name})
+        cmd = self.command(destination, pinned=False) + ["--receipt-sha256", example["receipt_sha256"]]
+        self.assertIs(example["synthetic"], True)
+        self.assertEqual(example["argv"], cmd)
+        unpinned = subprocess.run(cmd[:-2], capture_output=True, text=True, timeout=10)
+        self.assertEqual(unpinned.returncode, 2)
+        self.assertEqual(json.loads(unpinned.stdout)["status"], "unavailable")
+        self.assertEqual(json.loads(subprocess.check_output(cmd, timeout=10))["status"], "verified")
+        # Keep the DMG unchanged. A different submission cannot complete recovery.
+        path = destination / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["notarization_submission_id"] = "11111111-1234-5678-90ab-cdef12345678"
+        path.write_text(json.dumps(manifest))
+        conflict = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        self.assertEqual(conflict.returncode, 3)
+        self.assertIn("manifest.notarization_submission_id", json.loads(conflict.stdout)["mismatched"])
+        self.assertNotEqual(subprocess.run(export, capture_output=True, timeout=20).returncode, 0)
+        self.assertEqual(json.loads(path.read_text()), manifest)
 
     def test_adopted_tui_needs_exact_publisher_and_tree(self):
         self.version.update(commit=COMMIT, adopted_from=PRODUCER, url=f"https://files.cmux.com/cmux-tui/{COMMIT}/manifest.json")
@@ -931,5 +966,26 @@ process.stdout.write(Buffer.concat([cipher.update(data.subarray(12, -16)), ciphe
         self.expect("unavailable", "cmux-tui.version")
 
 
+def export_nightly_fixture(destination):
+    # This entry point accepts no source files, keys or real run parameters.
+    if destination.exists():
+        raise SystemExit("Choose a new directory for the synthetic fixture.")
+    fixture = NightlyArtifactEvidenceTests()
+    try:
+        fixture.setUp()
+        fixture.seal_fixture()
+        fixture.expect("verified")
+        destination.mkdir(mode=0o700)
+        for name in ("manifest.json", "receipt.json", "cmux-tui.version", fixture.dmg.name):
+            with (destination / name).open("xb") as out:
+                out.write((fixture.root / name).read_bytes())
+        print(json.dumps(dict(synthetic=True, receipt_sha256=fixture.pin, argv=fixture.command(destination))))
+    finally:
+        fixture.doCleanups()
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--export-nightly-fixture":
+        export_nightly_fixture(Path(sys.argv[2]))
+    else:
+        unittest.main()
