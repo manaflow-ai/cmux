@@ -2566,6 +2566,7 @@ jobs:
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
           python3 tests/test_release_ghostty_stage.py
+          python3 tests/test_release_one_command_helper.py
           python3 tests/test_release_publish_preflight.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_release_fast_linux_preflight_gate.py
