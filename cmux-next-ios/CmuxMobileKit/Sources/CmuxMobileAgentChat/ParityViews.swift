@@ -677,7 +677,7 @@ struct HandoffReviewScreen: View {
                     Image(systemName: "arrow.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     AgentGlyph(harness: target.family ?? target.id)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Continue in \(target.name)", bundle: .module).font(.headline)
+                        Text(String(localized: "mobile.agentChat.handoff.continueIn", defaultValue: "Continue in \(target.name)", bundle: .module)).font(.headline)
                         Text("From \(store.summary.agentName) in \(store.summary.workspaceTitle)", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                     }
                 }

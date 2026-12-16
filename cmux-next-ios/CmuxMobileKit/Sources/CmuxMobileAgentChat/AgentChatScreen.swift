@@ -876,7 +876,7 @@ struct AgentChatEmptyState: View {
         } else if store.isNewChat {
             VStack(spacing: 12) {
                 Text("What should \(store.summary.agentName) do?", bundle: .module).font(.title3.weight(.semibold))
-                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
+                Text(String(localized: "mobile.agentChat.workspaceOnMac", defaultValue: "\(store.summary.workspaceTitle) on \(store.summary.macName)", bundle: .module)).font(.subheadline).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)
