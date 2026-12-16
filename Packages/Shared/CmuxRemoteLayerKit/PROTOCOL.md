@@ -244,7 +244,9 @@ cmux app call remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 
 **`remoteLayer.state`** with `{"tab": KEY}` returns one pane's state, or every pane's under `tabs`: `phase`, `name`,
 `title`, `pid`, `context_id`, `starts`, `exits`, `last_error`, `sent_seq`, `acked_seq`, `route`, `preview`, and what the pane
-shows (text input, cursor, accessibility node count, focus, size, scale, dark).
+shows (text input, cursor, accessibility node count, focus, size, scale, dark). `store_tab` is the id `cmux tab`
+commands know the tab by (null for a tab only this app holds): `cmux tab STORE_TAB close` closes it, and they do not
+take the key. Every `tab` parameter below takes either.
 
 The helpers the person added, and reading and driving panes:
 

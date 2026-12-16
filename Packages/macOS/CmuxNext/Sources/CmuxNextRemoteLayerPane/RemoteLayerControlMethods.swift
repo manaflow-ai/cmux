@@ -67,7 +67,7 @@ public enum RemoteLayerControlMethods {
                 return try await shot(panes, tab: tab)
             }.withDeadline(.fixed(shotWait)),
             .mainActor("remoteLayer.restart") { call in .value(try answer(tab(call, panes.restart(tab:)))) },
-            // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab close` closes it).
+            // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab <store_tab> close` closes it).
             .mainActor("remoteLayer.quit") { call in .value(try answer(tab(call, panes.quit(tab:)))) },
         ]
         #if DEBUG
