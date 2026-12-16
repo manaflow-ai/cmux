@@ -778,10 +778,26 @@ def ensure_agentpane():
             show_chat_workspace()
         return LOAD["agentpane_pane"]
     if SESSION.split("/")[0] == "light":
-        cli("workspace", "create", "--name", "typing chat", "--focus", "--shell", "exec /bin/zsh -f")
-        ws, panes = wait(lambda: (lambda r: r if r[0] and r[1] else None)(named_workspace("typing chat")), 20) or (None, [])
+        # Create through the app socket first. The CLI can resolve a different terminal daemon when a tagged
+        # measurement app owns a per-build runtime scope, leaving the workspace invisible to this process's snapshot.
+        before = {w.get("id") for w in workspaces() if w.get("id")}
+        created = action("newTab", {"name": "typing chat"}, focus=True, timeout=60)
+
+        def fresh_workspace():
+            for workspace in workspaces():
+                if workspace.get("id") in before or workspace.get("kind") == "home":
+                    continue
+                panes = [p for screen in workspace.get("screens") or [] for p in screen.get("panes") or []
+                         if not p.get("dock")]
+                if panes:
+                    return workspace.get("id"), panes
+            return None
+
+        ws, panes = wait(lambda: (lambda r: r if r else None)(named_workspace("typing chat")), 30) or (None, [])
+        if not ws:
+            ws, panes = wait(fresh_workspace, 30) or (None, [])
         if not ws or not wait(lambda: workspace_shown(ws), 15):
-            raise RuntimeError("typing chat workspace did not open")
+            raise RuntimeError(f"typing chat workspace did not open: action={str(created)[:240]}")
         LOAD.update(agentpane_ws=ws, agentpane_terminal=panes[0]["id"])
     pane, engine_name = open_agent_chat()
     if not pane:
@@ -1053,8 +1069,11 @@ def type_keys(count, params, column):
         if rest > 0:
             time.sleep(rest)  # one key in flight at a time
     # The last frame lands: a complete probe row for every key typed.
+    # Under the many-pane stress load the final frame can land after the key RPCs have all returned. Keep the
+    # drain bounded, but long enough to distinguish that scheduling tail from a missing measurement.
     wait_until(lambda: sum(1 for r in probe_rows()[rows_before:] if r.get("complete") == "1" and r.get(column)) >= count,
-               "a probe row for the last key", timeout=5, raise_on_timeout=False)
+               "a probe row for the last key", timeout=max(15.0, min(60.0, count * opts.interval * 2)),
+               raise_on_timeout=False)
     rows = [r for r in probe_rows()[rows_before:] if r.get("complete") == "1" and r.get(column)]
     return rows, trips, verdicts
 
@@ -1324,6 +1343,10 @@ def zsh_prompt(tab):
 
 def workspace_shown(ws):
     """A pane on screen shows one of workspace `ws`'s tabs (snapshot.get vs debug.surfaces)."""
+    topology = (rpc("snapshot.get") or {}).get("topology") or {}
+    if any(window.get("workspace") == ws for window in topology.get("windows") or []
+           if isinstance(window, dict)):
+        return True
     tabs = {t.get("id") for w in workspaces() if w.get("id") == ws for sc in w.get("screens") or []
             for p in sc.get("panes") or [] for t in p.get("tabs") or []}
     return bool(tabs & {p.get("selected_tab") for p in surface_panes()})
