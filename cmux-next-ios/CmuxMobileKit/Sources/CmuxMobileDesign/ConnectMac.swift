@@ -254,20 +254,21 @@ public struct ConnectMacSteps: View {
 
     private var signInText: Text {
         if let email, !email.isEmpty {
-            return Text("Sign in to cmux on your Mac as \(Text(Self.address(email)).fontWeight(.semibold)).", bundle: .module)
+            return Text("Sign in to cmux on your Mac as \(Self.address(email).fontWeight(.semibold)).", bundle: .module)
         }
         return Text("Sign in to cmux on your Mac with this account.", bundle: .module)
     }
 
     /// An account address as the person must type it on their Mac. The sentence around it is in the
     /// phone's language, and German hyphenation split "manaflow.dev" into "manaf-low.dev", a hyphen
-    /// the address does not have. Marked as no language (`zxx`), the address gets no hyphenation; it
-    /// still wraps at the line breaks the text system allows in it.
-    static func address(_ email: String) -> AttributedString {
-        var text = AttributedString(email)
-        text.languageIdentifier = "zxx"
-        return text
+    /// the address does not have. Typeset as no language (`zxx`), the address gets no hyphenation; it
+    /// still wraps where an address may break, after its own hyphens.
+    static func address(_ email: String) -> Text {
+        Text(verbatim: email).typesettingLanguage(addressLanguage)
     }
+
+    /// No linguistic content: the typesetting language that gives an address no hyphenation.
+    static let addressLanguage = Locale.Language(identifier: "zxx")
 
     /// The largest text size a step's number draws at: its circle grows with the text only on iPad.
     public static func numberTypeLimit(largeMarkers: Bool) -> DynamicTypeSize {
