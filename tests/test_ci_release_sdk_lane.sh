@@ -29,11 +29,45 @@ require_job_contains() {
   fi
 }
 
-require_job_contains \
-  "$RELEASE_FILE" \
-  "build-ghostty-cli-helper" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-15'\'' || (vars.CI_PAID_MACOS_OVERFLOW == '\''1'\'' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}' \
-  "release must build the real Ghostty CLI helper on macOS 15"
+# Replay release 49676786085. The helper builds once, before the signing matrix.
+PYTHONPATH="$ROOT_DIR/tests" python3 - "$RELEASE_FILE" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+from test_ci_nightly_labels_reserved import evaluate
+
+jobs = yaml.safe_load(Path(sys.argv[1]).read_text())["jobs"]
+helper = jobs["build-ghostty-cli-helper"]
+context = {
+    "github.repository_owner": "manaflow-ai",
+    "github.repository": "manaflow-ai/cmux",
+    "github.event_name": "workflow_dispatch",
+    "github.ref": "refs/heads/rc/v2.0.0-latest",
+    "github.run_attempt": 1,
+    "vars.RUNNER_POOLS.macos_15": "glaeda-std-xcode-27.2",
+    "vars.MACOS_RUNNER_15": "override",
+}
+for changes, expected in [
+    ({}, ["cmux-mac", "xcode-27.2"]),
+    ({"github.run_attempt": 2}, context["vars.RUNNER_POOLS.macos_15"]),
+    ({"vars.CI_PAID_MACOS_OVERFLOW": "1"}, "override"),
+    ({"github.repository_owner": "fork", "github.repository": "fork/cmux"}, "macos-15"),
+]:
+    actual = evaluate(helper["runs-on"], {**context, **changes})
+    assert actual == expected, (changes, actual, expected)
+
+assert helper["permissions"] == {"contents": "read"}
+assert "environment" not in helper and "needs" not in helper
+steps = {step["name"]: step for step in helper["steps"]}
+assert steps["Checkout"]["with"]["ref"] == "${{ github.sha }}"
+assert steps["Checkout"]["with"]["persist-credentials"] is False
+build = steps["Build universal Ghostty CLI helper"]["run"]
+assert "./scripts/build-ghostty-cli-helper.sh --universal" in build
+assert "for arch in arm64 x86_64" in build and '-verify_arch "$arch"' in build
+for job in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
+    assert "build-ghostty-cli-helper" in jobs[job]["needs"]
+PY
 
 require_job_contains \
   "$RELEASE_FILE" \
@@ -112,7 +146,7 @@ if ! grep -Fq '[[ "$SDK_VERSION" == ' "$CI_FILE"; then
 fi
 
 if ! grep -Fq "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0" "$RELEASE_FILE"; then
-  echo "FAIL: release.yml must download the macOS 15-built helper artifact" >&2
+  echo "FAIL: release.yml must download the universal helper artifact" >&2
   exit 1
 fi
 
