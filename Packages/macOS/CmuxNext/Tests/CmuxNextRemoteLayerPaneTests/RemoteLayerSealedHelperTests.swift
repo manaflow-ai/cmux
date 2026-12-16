@@ -214,4 +214,4 @@ nonisolated struct RemoteLayerSealedHelperTests {
 
 /// The kernel's code-signing operations (`csops`, not in the SDK's headers): op 0 reads a process's status word.
 @_silgen_name("csops")
-private func remoteLayerTestCSOps(_ pid: pid_t, _ ops: UInt32, _ useraddr: UnsafeMutableRawPointer?, _ usersize: Int) -> Int32
+nonisolated private func remoteLayerTestCSOps(_ pid: pid_t, _ ops: UInt32, _ useraddr: UnsafeMutableRawPointer?, _ usersize: Int) -> Int32
