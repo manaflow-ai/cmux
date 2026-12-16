@@ -63,6 +63,9 @@
 #                                   Where `mac-budget` is on PATH (Leo's laptop), an agent's launch first waits for
 #                                   room in the Mac's memory budget (SIDE_INSTANCE_BUDGET_WAIT_S, default 1800)
 #                                   and is recorded with its owner and a deadline for the budget's reaper
+#   side-instance.sh seed-chat NAME [--fixture NAME|PATH] [--id ID]
+#                                   put one recorded chat (a sanitized chat-sim fixture) in the copy's acpmux home,
+#                                   so a slot with no signed-in account still shows a transcript (slot_chat_seed.py)
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
@@ -73,6 +76,19 @@
 #   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
 #   side-instance.sh cli NAME -- ARGS...
 #                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh windows NAME [--json]
+#                                   every window the copy has (debug.window_list): id, kind, visible, size, title; sheets,
+#                                   Settings, the palette and popovers included (Computer Use lists only the main window)
+#   side-instance.sh shot NAME --out F.png [--title T | --kind K | --id N] [--all]
+#                                   the app draws one of its own windows into F.png (debug.window_snapshot: webviews and
+#                                   sheets included, no Screen Recording grant, parked copies too). No selector: the key
+#                                   window, with a sheet or card over it winning. --all: OUT-<id>.png for every match
+#   side-instance.sh open-settings NAME [--setting KEY] [--out F.png]
+#                                   open Settings (at the pane that holds KEY, e.g. tabs.newTabTemplate) through the
+#                                   `openSettings` action, not Cmd-comma, which Computer Use blocks; with --out, then
+#                                   wait for the window and shot it
+#   side-instance.sh open-palette NAME [--out F.png]
+#                                   the same for the command palette (`commandPalette` action)
 #   side-instance.sh agents-ready NAME [--timeout S]
 #                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
 #                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
@@ -1203,6 +1219,15 @@ PY
       if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
     fi
     ;;
+  seed-chat)
+    # A recorded chat in the copy's acpmux home (slot_chat_seed.py): a slot has no signed-in account, so its chat
+    # starts no agent, but it can show a transcript. Before launch: the daemon reads its sessions at start.
+    [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+    seed_key="$(sed -n 's/^key=//p' "$marker")"
+    [[ -n "$seed_key" ]] || die "$name has no build key in its marker"
+    seed_account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || die "no account home"
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/slot_chat_seed.py" "$seed_account/.acpmux/builds/$seed_key" "$@"
+    ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
     if running; then
@@ -1256,6 +1281,40 @@ PY
     [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  windows|shot)
+    app_of >/dev/null
+    sock="$(socket_of)"
+    [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
+    [[ "$cmd" == windows ]] && set -- list "$@"
+    touch "$dir/cli-used" 2>/dev/null || true
+    exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" "$@"
+    ;;
+  open-settings|open-palette)
+    copy="$(app_of)"
+    sock="$(socket_of)"
+    out="" setting=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --out) out="${2:?--out needs a file}"; shift 2 ;;
+        --setting) [[ "$cmd" == open-settings ]] || usage 1; setting="${2:?--setting needs a key}"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    touch "$dir/cli-used" 2>/dev/null || true
+    action=openSettings; kind=settings
+    [[ "$cmd" == open-palette ]] && { action=commandPalette; kind=palette; }
+    (eval "$(cli_env)"; "$copy/Contents/Resources/bin/cmux" action run "$action" ${setting:+--setting "$setting"}) || die "the $action action failed in $name"
+    if [[ -n "$out" ]]; then
+      # The action answers while the window still opens: wait for a visible window of the kind, up to 15 s.
+      for _ in $(seq 1 30); do
+        python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" list | grep -qiE "$kind" && break
+        /bin/sleep 0.5
+      done
+      /bin/sleep 1
+      python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" shot --out "$out" --kind "$kind" ||
+        python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" shot --out "$out" --title "$kind"
+    fi
     ;;
   agents-ready)
     timeout=120
