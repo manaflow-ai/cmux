@@ -6,7 +6,8 @@
 
 Every .html under --root is served at its relative path (`/` is index.html), with {name} replaced by --vars
 (HTML-escaped) and the post() helper put before </head>. A page records what the person or agent did with
-post({key: value}); each patch is merged into --state (JSON, atomically) as web_app.py does, latest post per key.
+post({key: value}); each patch is merged into --state (JSON, atomically) as web_app.py does, latest post per key
+(its _seq is the page's clock, so a later page's post wins over an earlier page's).
 `state.visited` lists the pages loaded, in order. Nothing outside --root is served, and only .html, .css and .svg.
 
 The pages are a pack's own markup (no vendor assets): packs live outside this repo (CUEVAL_TASK_DIRS, tasks.py).
@@ -24,8 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 POST = """<script>
-var _seq=0;
-function post(patch){_seq+=1;patch._seq=_seq;return fetch('/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});}
+var _n=0;
+function post(patch){_n+=1;patch._seq=Date.now()*1000+_n%1000;return fetch('/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});}
 post({visit:location.pathname});
 </script>"""
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
