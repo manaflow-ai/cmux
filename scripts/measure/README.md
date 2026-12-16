@@ -1,5 +1,11 @@
 # Measurement harnesses
 
+## Swift policy fixture
+
+The [swift-policy bench](../bench/README.md#swift-optimization-and-inactive-detector)
+runs `swift_policy.py` and `swift-policy.swift` on a spare fleet Mac. Use
+`python3 scripts/measure/swift_policy.py --plan` for the offline matrix.
+
 ## Cold inbox deadline receipt
 
 `cold-batch-runtime-receipt.py` checks a sanitized private-daemon capture after
