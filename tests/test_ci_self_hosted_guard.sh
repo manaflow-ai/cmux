@@ -1589,7 +1589,7 @@ PYTHON
   local nightly_only_tail="vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}"
   strip_nightly_only_tail() {
     local workflow="$1" text="$2"
-    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$nightly_only_tail" ]]; then
+    if [[ ( "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" || "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ) && "$text" == *"$nightly_only_tail" ]]; then
       text="${text%"$nightly_only_tail"}}}"
     fi
     printf '%s\n' "$text"
@@ -1616,7 +1616,7 @@ PYTHON
   local signer_tail="|| 'glaeda-trusted-next-signing' }}"
   strip_signer_tail() {
     local workflow="$1" text="$2"
-    if [[ "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" && "$text" == *"$signer_tail" ]]; then
+    if [[ ( "$workflow" == "$ROOT_DIR/.github/workflows/nightly.yml" || "$workflow" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ) && "$text" == *"$signer_tail" ]]; then
       text="${text%"$signer_tail"}}}"
     fi
     printf '%s\n' "$text"
@@ -1689,8 +1689,10 @@ PYTHON
       content="${content/"$next_repository_guard"/}"
       content="${content/"$nightly_main_trusted_selector"/}"
       content="${content/"$nightly_next_side_selector"/}"
-    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ]]; then
-      # Ignore only the repository comparison; scan both runner choices.
+    elif [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-classic-handoff.yml" ||
+            "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly-build-app.yml" ]]; then
+      # These reusable nightly workflows receive runner choices from nightly.yml's guarded selectors.
+      # Ignore only the repository comparison and scan both runner choices.
       content="${content/"$next_repository_guard"/}"
     fi
     # A pull request workflow keeps the exemption only while its fork pull
