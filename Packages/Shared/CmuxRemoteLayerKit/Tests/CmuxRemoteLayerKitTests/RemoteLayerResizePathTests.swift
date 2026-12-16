@@ -161,6 +161,14 @@ struct RemoteLayerResizePathHelperTests {
         return (helper, channel, received, path)
     }
 
+    /// A helper's window needs a screen. Without one the test does not run, and says so in the log: a test that passes
+    /// without running looks like one that ran.
+    static func hasScreen(_ function: String = #function) -> Bool {
+        if !NSScreen.screens.isEmpty { return true }
+        print("\(function): not run, no screen (NSScreen.screens is empty)")
+        return false
+    }
+
     static func until(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         var waited = 0
         while !condition(), waited < 300 {
@@ -187,7 +195,7 @@ struct RemoteLayerResizePathHelperTests {
     }
 
     @Test func aConnectedHelperIsNeverNappedAndLetsGoWhenThePaneCloses() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
+        guard Self.hasScreen() else { return }
         let (helper, channel, _, path) = try await Self.connected()
         defer { unlink(path) }
         #expect(helper.holdsActivity)
@@ -196,7 +204,7 @@ struct RemoteLayerResizePathHelperTests {
     }
 
     @Test func aBurstOfSizesIsDrawnOnceAtTheNewest() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
+        guard Self.hasScreen() else { return }
         let (helper, channel, received, path) = try await Self.connected()
         // The helper's channel holds it weakly (an app keeps its helper): kept here, or it is gone after `hello`.
         defer { withExtendedLifetime(helper) {}; channel.close(); unlink(path) }
@@ -208,7 +216,7 @@ struct RemoteLayerResizePathHelperTests {
     }
 
     @Test func theNewestSizeIsDrawnInTheTurnThatDeliversIt() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
+        guard Self.hasScreen() else { return }
         let order = OSAllocatedUnfairLock(initialState: [String]())
         let (helper, channel, received, path) = try await Self.connected { size in
             if size.width == 500 { order.withLock { $0.append("drawn") } }
@@ -224,7 +232,7 @@ struct RemoteLayerResizePathHelperTests {
     }
 
     @Test func whatChangedWithASizeIsSentAfterItsCommit() async throws {
-        guard !NSScreen.screens.isEmpty else { return }
+        guard Self.hasScreen() else { return }
         let (helper, channel, received, path) = try await Self.connected(view: CaretAtTheRightEdge())
         defer { withExtendedLifetime(helper) {}; channel.close(); unlink(path) }
         try await Self.until { received.sizesAndCarets.contains("caret 398") }
