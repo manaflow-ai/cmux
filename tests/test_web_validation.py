@@ -22,6 +22,21 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
+class ReactFleetHandoff(unittest.TestCase):
+    # The route itself (react_apps_fleet.py) lives in cmux-infra and is tested there.
+
+    def test_aggregate_requires_affected_landing_and_caches_test_success(self):
+        workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        aggregate = workflow.split("\n  react-apps-check:\n")[1].split("\n  webviews-test-durations:")[0]
+        tier = re.search(r"WEB_LAND_TIER: (.+)", aggregate)[1]
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||", tier)
+        saves = re.findall(r"      - name: Save the green marker[^\n]*\n        if: ([^\n]+)", aggregate)
+        self.assertEqual(len(saves), 2)
+        for condition in saves:
+            self.assertIn("needs.react-apps-check-shard.result == 'success'", condition)
+            self.assertIn("needs.react-apps-base-check.result == 'success'", condition)
+
+
 class CmuxNextBaseWebVerdict(unittest.TestCase):
     """feat-cmux-next pushes run ci-web's checks under the same `web / ...` names as PRs.
 

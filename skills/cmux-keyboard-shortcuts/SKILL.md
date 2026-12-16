@@ -5,17 +5,84 @@ description: "Guide and apply cmux keyboard shortcut customization. Use when the
 
 # cmux-keyboard-shortcuts
 
-Turn a user's workflow preferences into cmux shortcut bindings in `~/.config/cmux/cmux.json`: guide, propose compact templates, apply the selected changes, and confirm the config parses with recognized keys.
+Choose the running build before editing shortcuts. NEXT and Classic have
+different settings owners and binding formats.
 
-## Contributor rule: adding a new shortcut
+## cmux NEXT
 
-Every new cmux-owned keyboard shortcut is the `defaultShortcut` of its `ActionDescriptor` in `Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog+*.swift`, visible and editable in the Settings shortcut editor, supported as `shortcuts.bindings.<actionId>` in `~/.config/cmux/cmux.json`, and documented in `web/app/[locale]/(landing)/docs/keyboard-shortcuts/page.tsx` and the configuration docs. All four, not a subset.
+Prefer Settings > Keyboard Shortcuts for editing and resetting bindings. The
+NEXT binding owner reads `keybindings.json` beside the target build's settings
+file: on macOS the default is `~/.config/cmux-next/keybindings.json`, and on
+Linux it is `~/.config/cmux/keybindings.json`. A tagged build or
+`CMUX_NEXT_CONFIG_FILE` override changes the directory too. See
+[cmux-settings](../cmux-settings/SKILL.md) for the settings path rules.
 
-## Prerequisites
+Start by inspecting the running app; these commands are read-only:
+
+```sh
+cmux keybinding list --query "Focus Pane"
+cmux keybinding list --command focusLeft
+cmux keybinding list --source user
+cmux keybinding resolve "cmd+opt+left"
+cmux keybinding context
+```
+
+Use `--window ID` with resolve or context when the target window matters.
+The live binding table includes sources, context, removals and conflicts; a
+legacy schema list cannot tell you which entry wins in the running app.
+
+For a requested file edit, preserve existing entries, comments and ordering.
+Snapshot the entries you change, then add or edit the narrow JSONC array
+entries. For example, an additional chord for Focus Pane Left is:
+
+```json
+[
+  { "key": "ctrl+k h", "command": "focusLeft" }
+]
+```
+
+This is an entry example, not a replacement for the whole file. Check for
+conflicts in the intended context before assigning it. A sequence has up to
+four space-separated strokes. The first normally needs Cmd or Ctrl; bare
+first strokes are allowed only with a qualifying page or key-mode `when`
+clause that excludes text input. Optional `when` and `args` fields scope and
+parameterize an action. Multiple entries can bind the same command.
+
+A command prefixed with `-` removes a default or app binding; with no key
+it removes all such bindings for that command. It does not remove user
+entries. For a replacement, remove the specific old default binding and
+add the new one, or change the existing user entry. For a reset, use the
+editor or remove only that command's user entries and removal entries.
+Read back with `cmux keybinding list --command ID` and use
+`cmux keybinding resolve "KEYS"` in the intended context. Report the
+observed result, any remaining conflicts and how to revert your edit.
+`cmux settings validate` alone cannot establish keyboard binding validity.
+
+In a checkout, look up current NEXT action IDs and defaults in
+`plans/cmux-next/action-surfaces.json` (the action catalog export).
+For the file grammar and edit semantics, see
+`cmux-tui/crates/cmux-config/src/keybindings/`.
+
+### Contributor rule: adding a NEXT shortcut
+
+Declare the default in the action's `ActionDescriptor` in
+`Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog+*.swift`.
+Verify the Keyboard Shortcuts editor, binding resolution, and generated
+NEXT keyboard-shortcut reference all agree. The Classic schema/helper and
+the templates below are not the NEXT binding catalog.
+
+## Classic cmux
+
+The remaining helper commands and templates target Classic's
+`~/.config/cmux/cmux.json`. For NEXT, translate the requested layout into
+verified NEXT action IDs and binding entries using the workflow above;
+do not run these recipes against the NEXT file.
+
+### Prerequisites
 
 - Work from a cmux checkout or worktree root when possible.
 - Use `skills/cmux-settings/scripts/cmux-settings` for every read/write. It reads JSONC, writes atomically, and validates JSON plus recognized settings keys.
-- Action IDs: `skills/cmux-settings/references/shortcut-actions.md`. Current defaults: `web/data/cmux-shortcuts.ts` or the `defaultShortcut` values in `CmuxNextActions/ActionCatalog+*.swift`.
+- Classic action IDs: `skills/cmux-settings/references/shortcut-actions.md`. Classic defaults: `web/data/cmux-shortcuts.ts`.
 
 ```bash
 if [[ -z "${CMUX_SETTINGS:-}" ]]; then
@@ -37,11 +104,7 @@ fi
 
 - Setting path: `shortcuts.bindings.<actionId>`.
 - Single stroke: `"cmd+b"`.
-- Chord: `["ctrl+b","c"]`. The second stroke can be bare, and a one-item array (`["cmd+b"]`) is read as that single key, not a chord. What the first stroke may be depends on the build:
-  - classic takes any modifier, and Space; it also ships bare-first chords, such as `] f` and `[ f` in the diff viewer.
-  - cmux NEXT needs Cmd or Ctrl: only those start a chord there, and it drops a chord whose first stroke has neither, with a diagnostic, even for an action that takes a bare single key.
-
-  Prefer a Cmd or Ctrl first stroke when you do not know the build: it works on both.
+- Chord: `["ctrl+b","c"]`. The second stroke can be bare, and a one-item array (`["cmd+b"]`) is read as that single key, not a chord. Classic accepts any modifier and Space, and has bare-first chords in contexts such as the diff viewer.
 - Several keys for one action: `{"any": ["ctrl+tab", "cmd+]"]}`. Each item is a single stroke or a chord, and every one runs the action. The first item is the key menus and the command palette show. An empty list (`{"any": []}`) unbinds. Numbered families take one key.
 - Unbind: prefer `null` for explicit unbinds. `""`, `"none"`, `"clear"`, `"unbound"`, and `"disabled"` are accepted aliases, but `null` is the clearest JSON value and matches the templates below.
 - `selectSurfaceByNumber`, `selectWorkspaceByNumber` and `focusPaneByNumber` must use a digit from 1 to 9. `cmd+1` means the full `cmd+1` through `cmd+9` family.

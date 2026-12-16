@@ -186,6 +186,15 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("tools/new is a Cargo workspace with no entry", result.stdout)
 
+    def test_a_cargo_fuzz_workspace_needs_no_entry(self) -> None:
+        self.change("cmux-tui/crates/fast/fuzz/Cargo.toml", '[package]\nname = "fast-fuzz"\n\n[workspace]\n')
+        result = self.script("check")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.change("tools/fuzz/Cargo.toml", '[package]\nname = "other-fuzz"\n\n[workspace]\n')
+        result = self.script("check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("tools/fuzz is a Cargo workspace with no entry", result.stdout)
+
     def test_an_entry_that_is_not_a_workspace_fails_the_check(self) -> None:
         self.change(".github/rust-workspaces.toml", LIST + '\n[[workspace]]\nroot = "gvs"\nskip = "t"\n'
                     '\n[[workspace]]\nroot = "ws/crates/a"\nrun = true\n')

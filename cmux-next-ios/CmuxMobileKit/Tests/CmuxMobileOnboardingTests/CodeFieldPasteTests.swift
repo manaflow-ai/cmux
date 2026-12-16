@@ -99,6 +99,33 @@ import UIKit
         #expect(heard == ["FWT88N"])
     }
 
+    /// The suggestion as Messages writes it: grouped with a space, or in the
+    /// phone's own digits (an Arabic-region SMS), fills every box at once.
+    @Test(arguments: [("FWT 88N", "FWT88N"), ("١٢٣ ٤٥٦", "123456"), ("ＦＷＴ８８Ｎ", "FWT88N")])
+    func autofillFillsEveryBox(suggestion: String, expected: String) throws {
+        let view = try field(pasting: nil)
+        var heard: [String] = []
+        view.onChange = { heard.append($0) }
+        #expect(!view.textField(view.field, shouldChangeCharactersIn: NSRange(location: 0, length: 0), replacementString: suggestion))
+        #expect(view.code == expected)
+        #expect(heard == [expected])
+        #expect(EmailCodeEntry().isComplete(view.code))
+    }
+
+    /// The email's line with its code in groups pastes the code.
+    @Test func pasteFindsAGroupedCodeInTheEmailLine() throws {
+        let view = try field(pasting: "Your code is FWT 88N")
+        view.field.paste(nil)
+        #expect(view.code == "FWT88N")
+    }
+
+    /// The field asks iOS for one-time codes from Mail and Messages.
+    @Test func theFieldAsksForOneTimeCodes() throws {
+        let view = try field(pasting: nil)
+        view.configure(characters: .alphanumeric, length: 6, contentType: .oneTimeCode)
+        #expect(view.field.textContentType == .oneTimeCode)
+    }
+
     /// Dictation revises its own words in place: the revision replaces the range
     /// it names, not more characters after it (it made FWFWT8 before).
     @Test func dictationRevisesInPlace() throws {

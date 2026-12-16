@@ -51,6 +51,14 @@ public struct WorkspacesList: View {
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
     @State private var query = ""
+    /// Counts the bar's Search tab taps (``ShellModel``'s `openWorkspacesSearch`): each new count
+    /// opens the search field, focused, keyboard up (``openSearch()``).
+    var searchRequest = 0
+    /// The last ``searchRequest`` acted on, so a list built after the tap (its first visit) opens
+    /// the field once, and one shown again later does not.
+    @State private var handledSearchRequest = 0
+    @State private var searchPresented = false
+    @FocusState private var searchFocused: Bool
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
     /// Holds "Updating…" until a refresh over the rows has run ``QuietStatusGate/threshold``
@@ -123,6 +131,7 @@ public struct WorkspacesList: View {
                 filter: MacFilter = MacFilter(),
                 selectedWorkspaceID: String? = nil,
                 updating: Binding<Bool>? = nil,
+                searchRequest: Int = 0,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
         self.updatingNotice = updating
@@ -137,6 +146,7 @@ public struct WorkspacesList: View {
         self.terminal = terminal
         _filter = State(initialValue: filter)
         self.selectedWorkspaceID = selectedWorkspaceID
+        self.searchRequest = searchRequest
         self.open = open
     }
 
@@ -269,7 +279,7 @@ public struct WorkspacesList: View {
                                        startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
                 create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
-            .navigationTitle("Workspaces")
+            .navigationTitle(MobileNavigationText.workspaces)
             .background { WorkspacesToolbarHost(host: self) }
             // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
@@ -677,7 +687,9 @@ public struct WorkspacesList: View {
                     emptyState(inbox)
                 }
             }
-            .cmuxMobilePullDownSearch(text: $query)
+            .cmuxMobilePullDownSearch(text: $query, isPresented: $searchPresented)
+            .searchFocused($searchFocused)
+            .onChange(of: searchRequest) { _, _ in openSearch() }
             // A filter change is the person's: the list animates it.
             .animation(theme.motion.smooth.animation.unlessReduceMotion, value: inbox.scope)
             // verify/fast-connect.md: a Mac's rows turn live (one check for the list, not one per row).
@@ -692,6 +704,7 @@ public struct WorkspacesList: View {
             }
             .onAppear {
                 isShown = true
+                openSearch()
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
             }
             .onDisappear { isShown = false }
@@ -872,7 +885,7 @@ public struct WorkspacesList: View {
             var entries: [(String, WorkspacesListItem)] = []
             if pages.header(inbox.recent.count), !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
-                entries.append(("title.recent", .title(inbox.isMacOrder ? "Workspaces" : "Recent")))
+                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : "Recent")))
             }
             var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
             if inbox.isMacOrder {
@@ -1087,6 +1100,20 @@ public struct WorkspacesList: View {
     func startRenameGroup(_ group: MacWorkspaceGroup, macID: String) {
         groupNameText = group.name
         renamingGroup = GroupTarget(group: group, macID: macID)
+    }
+
+    /// The bar's Search tab asked for the search (a ``searchRequest`` not yet acted on): the field
+    /// comes out of its tuck under the bar, takes focus, and the keyboard comes up. The query
+    /// stays as the person left it.
+    private func openSearch() {
+        guard searchRequest != handledSearchRequest else { return }
+        handledSearchRequest = searchRequest
+        searchPresented = true
+        Task { @MainActor in
+            // The field takes focus once the search controller is active, a turn later.
+            await Task.yield()
+            searchFocused = true
+        }
     }
 
     /// Brings a workspace's row into the middle of the list and flashes it (the Mac's Reveal
@@ -1739,7 +1766,7 @@ struct WorkspacesFilterMenu: View, Equatable {
     var body: some View {
         Menu {
             // The Mac sidebar's Group ▸ Group by None / Group by Folder, for this list.
-            Section("Group") {
+            Section(String(localized: "mobile.workspaces.group", defaultValue: "Group", bundle: .module)) {
                 ForEach(WorkspaceListGrouping.allCases, id: \.self) { value in
                     Toggle(isOn: Binding(get: { model.grouping == value }, set: { if $0 { host.setGrouping(value) } })) {
                         Label(value.title, systemImage: value.systemImage)
@@ -1750,9 +1777,11 @@ struct WorkspacesFilterMenu: View, Equatable {
             if model.showsFilter { macToggles }
         } label: {
             if model.showsFilter {
-                Label("Filter", systemImage: model.scope == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                Label(String(localized: "mobile.workspaces.filter", defaultValue: "Filter", bundle: .module),
+                      systemImage: model.scope == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             } else {
-                Label("View Options", systemImage: model.grouping == .folder ? "folder.circle" : "line.3.horizontal.decrease")
+                Label(String(localized: "mobile.workspaces.options", defaultValue: "View Options", bundle: .module),
+                      systemImage: model.grouping == .folder ? "folder.circle" : "line.3.horizontal.decrease")
             }
         }
         // `workspaces.filter` only when it filters Macs (the rigs read it as the Mac filter).
@@ -2292,6 +2321,8 @@ struct WholeWordsText: View {
 /// "Codex is working · Fix pricing page" (shimmering), "**Done** · Claude:
 /// Audit runner labels", else the branch or directory.
 struct StatusLine: View {
+    private static let done = String(localized: "mobile.workspaces.done", defaultValue: "Done", bundle: .module)
+
     let workspace: Workspace
     let status: WorkspaceStatus
     var macName: String?
@@ -2305,7 +2336,7 @@ struct StatusLine: View {
                 // One text under the shimmer, so it truncates as one line.
                 ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
             case .done:
-                if let task { Text("\(emphasis("Done")) · \(agentName ?? "Agent"): \(task)") } else { emphasis("Done") }
+                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? "Agent"): \(task)") } else { emphasis(Self.done) }
             case .creating:
                 Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
             case .idle, .offline:
@@ -2352,9 +2383,11 @@ struct StatusLine: View {
         switch status {
         case .needsYou: return [tab?.waitingPhrase ?? "Needs you", tab?.task].compactMap(\.self)
         case .working: return [tab.map { "\($0.agentName) is working" } ?? "Working", tab?.task].compactMap(\.self)
-        case .done: return ["Done", tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
+        case .done: return [done, tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
         case .creating: return ["Creating"]
-        case .idle: return ["idle", place(workspace, macName: macName)].filter { !$0.isEmpty }
+        case .idle:
+            let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
+            return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
         case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
     }

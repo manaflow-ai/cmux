@@ -100,13 +100,16 @@ nonisolated extension SidebarLayout {
     /// on a parent, its fold and roll-up. A filter opens every fold: the order and the chevrons both
     /// draw it open. Without `tree` the order is the model's, flat.
     static func treeRows(_ nodes: [SidebarNode], tree live: SidebarSessionTreeState?, filtering: Bool) -> [TreeRow] {
-        treeRows(workspaceIDs(nodes), workspace: { if case let .workspace(ws) = nodes[$0] { ws } else { nil } },
+        // Without lineage there are no hidden children, folds or roll-ups to compute.
+        guard live?.parents.isEmpty == false else { return nodes.indices.map { TreeRow(index: $0) } }
+        return treeRows(workspaceIDs(nodes), workspace: { if case let .workspace(ws) = nodes[$0] { ws } else { nil } },
                  tree: live, filtering: filtering)
     }
 
     /// `treeRows` of one list, a section's loose rows or a group's members: `ids` its workspaces, `workspace` by index.
     static func treeRows(_ ids: [WorkspaceID?], workspace: @escaping (Int) -> SidebarWorkspace?, tree live: SidebarSessionTreeState?,
                          filtering: Bool) -> [TreeRow] {
+        guard live?.parents.isEmpty == false else { return ids.indices.map { TreeRow(index: $0) } }
         let state: (Int) -> SidebarAgentState = { i in
             guard let ws = workspace(i) else { return .idle }
             return SidebarAgentState.of(ws, lane: live?.laneStates[ws.id] ?? live?.states[ws.id])
