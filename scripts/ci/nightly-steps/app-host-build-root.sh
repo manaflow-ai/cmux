@@ -32,17 +32,23 @@ derived_data=build-universal
 # compare the contents of a file whose time changed with the hash in its build record, so only edited files and the
 # files that depend on them compile. The flag joins the build's one OTHER_SWIFT_FLAGS (a second one on the command
 # line would replace the first).
+# Hashing alone did not stop it (cmux-infra#9669): one nightly Mac built c89108b8 then 7ebfdf92, no app Swift file changed,
+# the same swiftc arguments, and all 10,945 files still compiled, each a compilation cache replay (xcodebuild 351 s).
+# -driver-show-incremental prints the driver's reason for each file it schedules ("remark: Incremental
+# compilation: ..."), which names what resets it; one or two nightlies of remarks, then the fix that reads them.
 nightly_host_root_swift_file_hashing() {
-  local flag=-enable-incremental-file-hashing i
+  local flag i
   declare -p notary_test_flags >/dev/null 2>&1 && (( ${#notary_test_flags[@]} > 0 )) || return 0
-  for i in "${!notary_test_flags[@]}"; do
-    if [[ "${notary_test_flags[i]}" == OTHER_SWIFT_FLAGS=* ]]; then
-      [[ " ${notary_test_flags[i]} " == *" $flag "* ]] || notary_test_flags[i]+=" $flag"
-      return 0
-    fi
+  for flag in -enable-incremental-file-hashing -driver-show-incremental; do
+    for i in "${!notary_test_flags[@]}"; do
+      if [[ "${notary_test_flags[i]}" == OTHER_SWIFT_FLAGS=* ]]; then
+        [[ " ${notary_test_flags[i]} " == *" $flag "* ]] || notary_test_flags[i]+=" $flag"
+        continue 2
+      fi
+    done
+    # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
+    notary_test_flags=("OTHER_SWIFT_FLAGS=\$(inherited) $flag" "${notary_test_flags[@]}")
   done
-  # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
-  notary_test_flags=("OTHER_SWIFT_FLAGS=\$(inherited) $flag" "${notary_test_flags[@]}")
 }
 # Fixed reasons only. The earlier slot prepare does not identify the host tree used for Release.
 host_fallback=not_enabled

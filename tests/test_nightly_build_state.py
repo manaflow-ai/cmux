@@ -657,10 +657,10 @@ class HostBuildRoot(unittest.TestCase):
         Swift file on a kept DerivedData (runs 49876653763 and 49880672575, 504-536 s). The host root's build hashes
         contents, in the one OTHER_SWIFT_FLAGS."""
         out = self.build('1', flags=['OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A', 'build'])
-        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A -enable-incremental-file-hashing\nflag=build\n', out)
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A -enable-incremental-file-hashing -driver-show-incremental\nflag=build\n', out)
         self.commit({'Sources/a.swift': 'let a = 2\n'})
         out = self.build('2', flags=['build'])
-        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing\nflag=build\n', out)
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing -driver-show-incremental\nflag=build\n', out)
         # A slot that cannot take the root builds in its own tree with its settings as they were.
         busy = self.root / 'busy'
         busy.mkdir()
@@ -670,6 +670,7 @@ class HostBuildRoot(unittest.TestCase):
             out = self.build('1', flags=['build'], hold=busy)
         self.assertIn('flag=build\n', out)
         self.assertNotIn('file-hashing', out)
+        self.assertNotIn('show-incremental', out)
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
