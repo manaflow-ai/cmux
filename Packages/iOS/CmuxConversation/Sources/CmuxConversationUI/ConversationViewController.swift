@@ -1833,9 +1833,22 @@ public final class ConversationViewController: UIViewController {
     /// fetch before the deceleration gets there.
     func maybeLoadOlder(targetOffsetY: CGFloat? = nil) {
         guard hasPositionedInitially, store.hasLoadedNewest, !isScrollingToTop else { return }
+        // A page that is in the store but not in the rows yet (measured off the main thread, or held
+        // until the scroll is over) leaves the distance from the top stale: the rows still end where
+        // they ended before it, so the reader reads as at the top and every scroll tick asked for the
+        // page above that one too. Taps on the status bar in quick succession read 29 to 72 pages that
+        // way for one burst, from the phone's history with no wait, past the window's cap, and held the
+        // main thread for seconds (Aziz, 2026-12-16: "i still experience the crash when double jumping
+        // to top in super successive fashion"). The page's own landing asks again from where it put the
+        // reader (`rebuild`).
+        if liveGate.isMeasuring || liveGate.isHoldingPage { return }
         let fromTop = (targetOffsetY ?? collectionView.contentOffset.y) + collectionView.adjustedContentInset.top
         switch ConversationHistoryPrefetch.decision(distanceFromTop: fromTop, viewport: collectionView.bounds.height) {
-        case .load: store.loadOlder()
+        case .load:
+            #if DEBUG
+            noteOlderAsk()
+            #endif
+            store.loadOlder()
         case .stop: store.olderNoLongerWanted()
         case .none: break
         }
@@ -2035,6 +2048,9 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // A status-bar tap leaves the bottom on purpose.
         isPinnedToBottom = false
         isScrollingToTop = true
+        #if DEBUG
+        stormAfterTap()
+        #endif
         return true
     }
 

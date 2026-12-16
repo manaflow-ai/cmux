@@ -408,13 +408,24 @@ struct ChiefMockScript {
     static func history(identity: ChiefIdentity, now: Date) -> [ConversationMessage] {
         // `-cmux-mobile-chief-long-history`: 40 older lines first, so the transcript scrolls well
         // past a screen with the keyboard down (ChatBottomPinUITests reads it mid-history).
-        let older: [(me: Bool, minutesAgo: Double, text: String)] = ProcessInfo.processInfo.arguments
-            .contains("-cmux-mobile-chief-long-history") ? (0..<40).map { index -> (me: Bool, minutesAgo: Double, text: String) in
-                let me = index % 3 == 1
-                let text = me ? "Earlier note \(index + 1): what's next on the list?"
+        // `CMUX_MOBILE_CHIEF_HISTORY=N` (ChiefTopTapStormUITests): N older messages instead, Chief's a paragraph each,
+        // so the transcript pages up through many 50-message pages that land measured off the main thread.
+        let generated = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHIEF_HISTORY"].flatMap(Int.init) ?? 0
+        let olderCount = generated > 0 ? generated : ProcessInfo.processInfo.arguments.contains("-cmux-mobile-chief-long-history") ? 40 : 0
+        let older: [(me: Bool, minutesAgo: Double, text: String)] = (0..<olderCount).map { index -> (me: Bool, minutesAgo: Double, text: String) in
+            let me = index % 3 == 1
+            let text: String
+            if generated > 0 {
+                text = me ? "Earlier note \(index + 1): what's next on the list, and is the branch ready to merge?"
+                    : "Update \(index + 1). The build queue moved on and the checks for that branch are still running. "
+                    + "Two agents touched the same file, so I asked the second one to rebase on the first. The simulator run "
+                    + "failed on the keyboard test; the agent is looking at the trace. I'll tell you when it needs a decision."
+            } else {
+                text = me ? "Earlier note \(index + 1): what's next on the list?"
                     : "Earlier update \(index + 1): the build queue moved on and the checks for that branch are still running."
-                return (me, Double(30 * 60 + (40 - index) * 7), text)
-            } : []
+            }
+            return (me, Double(30 * 60) + Double(olderCount - index) * (generated > 0 ? 0.1 : 7), text)
+        }
         let lines: [(me: Bool, minutesAgo: Double, text: String)] = older + [
             (false, 26 * 60, "Morning. Overnight: Codex finished the docs page fix on cmux.com (**14 tests pass**), and the fleet build for feat-cmux-next-ios is **green**."),
             (true, 26 * 60 - 2, "nice. anything waiting on me?"),
