@@ -185,7 +185,7 @@
     "tooling-tests": {
       "workflow": "cmux-next-tooling-tests-batch.yml",
       "paths": [],
-      "jobs": {"tooling-tests": "tooling-tests"}
+      "jobs": {"tooling-tests": "tooling-tests", "manual-lane": "manual-lane"}
     },
     "pr-pipeline-linux": {
       "workflow": "cmux-next-pr-pipeline-linux-batch.yml",
