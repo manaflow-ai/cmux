@@ -50,6 +50,8 @@ struct ChatComposer: View {
     /// Fork Conversation… in the picker's menu (the tab's destinations); nil: no row.
     var fork: (@MainActor () -> Void)?
     @State private var showPhotos = false
+    /// What the + menu's rows do (`ChatPlusMenu`): kept for the composer's life.
+    @State private var menuActions = ChatPlusMenuActions()
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
     @State private var showCamera = false
@@ -300,7 +302,9 @@ struct ChatComposer: View {
                 } else {
                     if hasPicker, !pillOwnRow { pickerMenu }
                     Spacer(minLength: 0)
-                    if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+                    // Its own view: the reading changes with every usage update while the agent
+                    // runs, and read here it redrew the whole card (and rebuilt an open + menu).
+                    ChatComposerUsageRing(store: store)
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
@@ -363,67 +367,22 @@ struct ChatComposer: View {
 
     // MARK: Controls
 
+    /// Its own view, built again only when what it lists changes (`ChatPlusMenu`): the card
+    /// redraws with every letter typed and with its other state (the queue, the running turn).
+    /// Its rows' actions reach it through one object kept for the composer's life, never as new
+    /// closures: a closure is a new value on every redraw, so the menu looked changed to SwiftUI
+    /// and was built again (iOS 27 did not always let `.equatable()` stop that).
     private var plusMenu: some View {
-        Menu {
-            Section {
-                if CameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { showCamera = true }
-                } else {
-                    // Simulators and devices without a camera: say why instead of failing on tap.
-                    Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
-                    }
-                    .disabled(true)
-                }
-                Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
-                Button("Files", systemImage: "paperclip") { showFiles = true }
-            }
-            Section {
-                if let plan = store.planModeSwitch {
-                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
-                        get: { plan.isOn(currentModeID: store.currentModeID) },
-                        set: { store.setMode(plan.mode(on: $0)) }
-                    ))
-                }
-                if !store.modes.isEmpty {
-                    Menu {
-                        Picker("Permission mode", selection: Binding(
-                            get: { store.currentModeID ?? "" },
-                            set: { store.setMode($0) }
-                        )) {
-                            ForEach(store.modes) { Text($0.name).tag($0.id) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Permission Mode", systemImage: "lock.shield")
-                    }
-                }
-                if !commands.isEmpty {
-                    Menu {
-                        ForEach(commands) { command in
-                            Button {
-                                text = "/\(command.name) "
-                                focus.wrappedValue = true
-                            } label: {
-                                Text("/\(command.name)")
-                                Text(command.description)
-                            }
-                        }
-                    } label: {
-                        Label("Commands", systemImage: "slash.circle")
-                    }
-                }
-            }
-        } label: {
-            // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
-            Image(systemName: "plus")
-                .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
-                .foregroundStyle(.primary)
-                .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
-                .contentShape(.rect)
+        let actions = menuActions
+        actions.camera = { showCamera = true }
+        actions.photos = { showPhotos = true }
+        actions.files = { showFiles = true }
+        actions.command = { name in
+            text = "/\(name) "
+            focus.wrappedValue = true
         }
-        .accessibilityLabel("Add")
+        return ChatPlusMenu(store: store, commands: commands, actions: actions)
+            .equatable()
     }
 
     /// The agent offers a model, a mode or an effort to pick, or a chat that has not started is
@@ -1115,6 +1074,119 @@ struct AttachmentThumb: View {
         .padding(.trailing, 6)
     }
 }
+#if DEBUG
+/// How many times the chat composer's + menu was built (`ChatPlusMenuStableTests`).
+@MainActor enum ChatPlusMenuProbe {
+    /// Per chat (its store), so another chat on screen in the same test run never counts.
+    static var builds: [ObjectIdentifier: Int] = [:]
+}
+#endif
+
+/// The composer's context ring, reading the store's usage in its own body, so the usage updates
+/// that come while the agent runs redraw the ring alone, not the card around it.
+struct ChatComposerUsageRing: View {
+    let store: AgentChatStore
+
+    var body: some View {
+        if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+    }
+}
+
+/// What the + menu's rows do, in the composer. One instance for the composer's life (its
+/// `@State`), its closures set again on each redraw to the composer's current ones: every field of
+/// `ChatPlusMenu` is then the same value from one redraw to the next.
+@MainActor final class ChatPlusMenuActions {
+    var camera: @MainActor () -> Void = {}
+    var photos: @MainActor () -> Void = {}
+    var files: @MainActor () -> Void = {}
+    /// A command picked: its name goes into the draft.
+    var command: @MainActor (String) -> Void = { _ in }
+}
+
+/// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
+/// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
+/// typed, the queue, the running turn) leave it as it is: a menu rebuilt while it is open drops
+/// the finger's highlight and the tap with it. Its body reads the store's modes and the current
+/// one, so a mode list or a mode switch still rebuilds it.
+struct ChatPlusMenu: View, Equatable {
+    let store: AgentChatStore
+    let commands: [ACPAvailableCommand]
+    /// The composer's one actions object (the same instance on every redraw).
+    let actions: ChatPlusMenuActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.actions === rhs.actions && lhs.commands == rhs.commands
+    }
+
+    var body: some View {
+        #if DEBUG
+        ChatPlusMenuProbe.builds[ObjectIdentifier(store), default: 0] += 1
+        #endif
+        // Read here, not only in the toggle's and picker's getters, so a mode switch (from the
+        // Mac, the agent or the pill) rebuilds the menu with its check in the right place.
+        let current = store.currentModeID
+        return Menu {
+            Section {
+                if CameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { actions.camera() }
+                } else {
+                    // Simulators and devices without a camera: say why instead of failing on tap.
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
+                }
+                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
+                Button("Files", systemImage: "paperclip") { actions.files() }
+            }
+            Section {
+                if let plan = store.planModeSwitch {
+                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
+                        get: { plan.isOn(currentModeID: current) },
+                        set: { store.setMode(plan.mode(on: $0)) }
+                    ))
+                }
+                if !store.modes.isEmpty {
+                    Menu {
+                        Picker("Permission mode", selection: Binding(
+                            get: { current ?? "" },
+                            set: { store.setMode($0) }
+                        )) {
+                            ForEach(store.modes) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Permission Mode", systemImage: "lock.shield")
+                    }
+                }
+                if !commands.isEmpty {
+                    Menu {
+                        ForEach(commands) { command in
+                            Button {
+                                actions.command(command.name)
+                            } label: {
+                                Text("/\(command.name)")
+                                Text(command.description)
+                            }
+                        }
+                    } label: {
+                        Label("Commands", systemImage: "slash.circle")
+                    }
+                }
+            }
+        } label: {
+            // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
+            Image(systemName: "plus")
+                .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel("Add")
+    }
+}
+
 /// UIImagePickerController's camera (SwiftUI has no camera picker).
 struct CameraPicker: UIViewControllerRepresentable {
     static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }

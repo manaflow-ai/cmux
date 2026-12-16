@@ -72,12 +72,13 @@ final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
 
     @MainActor
     func testTerminalAttachMenu() {
-        // On the base too (feat-cmux-next a4836e746c8d, before the lazy picker), the terminal attach menu stays open
-        // after the Photo Library tap in the simulator and no picker shows, in light and dark: not this change's doing.
-        // Kept, non-strict, so its shots stay in the run and a fix shows up as a pass.
+        // On iOS 27.2 simulators the terminal attach menu stays open after XCUITest's Photo Library tap and no picker
+        // shows, in light and dark, before and after the menu was made stable (`TerminalAttachMenu`); a plain touch on
+        // the same row opens the picker there, and on iOS 26.5 this test passes. Kept, non-strict, so its shots stay
+        // in the run and a fix shows up as a pass.
         let pre = XCTExpectedFailure.Options()
         pre.isStrict = false
-        XCTExpectFailure("the terminal attach menu ignores the Photo Library tap on the base as well", options: pre)
+        XCTExpectFailure("XCUITest's tap on the terminal attach menu's row is ignored on iOS 27.2 simulators", options: pre)
         run("terminal", args: ["-cmux-mobile-demo", "ws-terminal-armed"], settle: 7) { app in
             C.steps([
                 { C.tap(C.any(app, "terminal.composer.attach"), "attach") },
