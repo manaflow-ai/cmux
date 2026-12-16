@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "dirty-tree-refusal",
+      "kind": "dirty_tree",
+      "state": {
+        "dirty": true
+      },
+      "signal": "dirty-tree refusal",
+      "source": "cmux-infra release deploy dirty-tree refusal"
+    },
+    {
+      "id": "broken-cache-route",
+      "kind": "cache_route",
+      "state": {
+        "routes": {
+          "artifact": "missing-cache"
+        }
+      },
+      "signal": "broken cache route",
+      "source": "owned-runners cache route incident"
+    },
+    {
+      "id": "scaler-float-none",
+      "kind": "scaler",
+      "state": {
+        "scale": null
+      },
+      "signal": "float + NoneType scaler crash",
+      "source": "cmux-ci#772"
+    },
+    {
+      "id": "route-loop",
+      "kind": "route_loop",
+      "state": {
+        "routes": {
+          "a": "b",
+          "b": "a"
+        }
+      },
+      "signal": "route loop",
+      "source": "cmux-infra#5011"
+    }
+  ]
+}

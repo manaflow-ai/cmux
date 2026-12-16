@@ -1,0 +1,181 @@
+# test-category: guard why=Land gates and their base replays use ci-stable scripts and guards
+"""Land gates lay the ci-stable overlay on their merge and base worktrees (RFD 0284).
+
+cmux#79347 at 3e79c292 (2026-12-10): the pool's land gates laid ci-stable over the checkout, then merged it into
+feat-cmux-next's tip in a fresh worktree and ran that tree's own scripts/ci, which lacked command_lines and
+apt-retry.sh: 63 test files red that ci-stable passes. After: the overlaid files are laid over the merge tree.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "feat-parity-check.sh"
+REPLAY_STEPS_TEMPLATE = """import subprocess
+import sys
+TABLE = "t"
+def load(table): return table
+def controller_land_gates(table, changed): return ["overlaid"]
+if __name__ == "__main__":
+    check = {check!r}
+    sys.exit(subprocess.call(["bash", "scripts/ci/new_red_only.sh", "fixture", "--", "bash", "-c", check]))
+"""
+REPLAY_STEPS = REPLAY_STEPS_TEMPLATE.format(check="cat scripts/ci/finding; if test -f b.txt; then cat b.txt; fi; exit 1")
+GUARD_REPLAY_STEPS = REPLAY_STEPS_TEMPLATE.format(
+    check="test ! -e tests/infra-only.py && test ! -e scripts/ci/infra-only.sh || exit 2; exec python3 tests/guard.py",
+)
+STEPS = """import sys
+TABLE = "t"
+def load(table): return table
+def controller_land_gates(table, changed): return ["overlaid"]
+if __name__ == "__main__":
+    print("ci_steps: %s" % VERSION)
+    sys.exit(0 if VERSION == "ci-stable" else 1)
+"""
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+class LandGatesCarryTheOverlay(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        origin = self.dir / "origin.git"
+        git(self.dir, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
+        self.work = self.dir / "work"
+        git(self.dir, "clone", "-q", str(origin), str(self.work))
+        (self.work / "scripts" / "ci").mkdir(parents=True)
+        (self.work / "scripts" / "ci" / "ci_steps.py").write_text('VERSION = "stale tree"\n' + STEPS)
+        (self.work / "a.txt").write_text("a\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "base")
+        self.base = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        (self.work / "b.txt").write_text("b\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-qm", "the pull request")
+
+    def gates(self):
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="")
+        env.pop("CMUX_CI_STABLE_ROOT", None)
+        return subprocess.run(["bash", str(SCRIPT), "land-gates", self.base], cwd=self.work, env=env,
+                              capture_output=True, text=True, timeout=120)
+
+    def guard_fixture(self, staged_on):
+        root = self.dir / "trusted ci-stable"
+        scripts = root / "scripts" / "ci"
+        tests = root / "tests"
+        staged = root / "staged" / "tests"
+        for path in (scripts, tests, staged):
+            path.mkdir(parents=True)
+        for script in (SCRIPT.name, "new_red_only.sh", "staged_tests.py", "ci_process_tree.py"):
+            shutil.copyfile(SCRIPT.with_name(script), scripts / script)
+        (scripts / "ci_steps.py").write_text(GUARD_REPLAY_STEPS)
+        (scripts / "infra-only.sh").write_text("exit 1\n")
+        (tests / "infra-only.py").write_text('raise SystemExit("private guard")\n')
+        (root / "infra-only.txt").write_text("# Private paths\nscripts/ci/infra-only.sh\ntests/infra-only.py\n")
+
+        def guard_source(version):
+            return f'''print("guard checkout: {version}")
+print("FAIL: test_{version} (fixture.Guards)")
+raise SystemExit(1)
+'''
+
+        (tests / "guard.py").write_text(guard_source("current"))
+        (staged / "guard.py").write_text(guard_source("staged"))
+        guard = self.work / "tests" / "guard.py"
+        git(self.work, "reset", "--hard", self.base)
+        guard.parent.mkdir()
+        guard.write_text(guard_source("staged" if staged_on == "base" else "stale"))
+        git(self.work, "add", "tests")
+        git(self.work, "commit", "-qm", "base guard")
+        base = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        if staged_on is None:
+            # The candidate leaves the guard alone: a pull request's own unstaged guard edit fails staged_tests check
+            # before any gate runs (test_only_base_matches_staged_guard), so only the base's stale bytes are replaced.
+            (self.work / "a.txt").write_text("candidate\n")
+            git(self.work, "add", "a.txt")
+        else:
+            guard.write_text(guard_source("staged" if staged_on == "candidate" else "unstaged"))
+            git(self.work, "add", "tests")
+        git(self.work, "commit", "-qm", "candidate guard")
+
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="true", CMUX_CI_STABLE_ROOT=str(root))
+        got = subprocess.run(["bash", str(scripts / SCRIPT.name), "land-gates", base], cwd=self.work, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual((tests / "guard.py").read_text(), guard_source("current"))
+        self.assertEqual((staged / "guard.py").read_text(), guard_source("staged"))
+        self.assertEqual(git(self.work, "status", "--porcelain"), "")
+        return got
+
+    def test_trusted_guard_replaces_stale_candidate_and_base_without_private_tests(self):
+        got = self.guard_fixture(staged_on=None)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertEqual(got.stdout.count("guard checkout: current"), 2)
+        self.assertIn("red on the base too", got.stdout)
+
+    def assert_guard_difference(self, got, candidate, base):
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertIn("the same check on the base", got.stdout)
+        before, after = got.stdout.split("the same check on the base", 1)
+        self.assertIn(f"guard checkout: {candidate}", before)
+        self.assertIn(f"guard checkout: {base}", after)
+        self.assertIn("adds failures the base lacks:", after)
+        self.assertIn(f"FAIL: test_{candidate}", after.split("adds failures the base lacks:", 1)[1])
+
+    def test_only_candidate_matches_staged_guard(self):
+        self.assert_guard_difference(self.guard_fixture(staged_on="candidate"), "staged", "current")
+
+    def test_only_base_matches_staged_guard(self):
+        # The candidate edits a staged guard to bytes nobody staged: staged_tests check stops the gate before any run,
+        # naming the one-line restage, instead of silently running ci-stable's copy in place of the edit.
+        got = self.guard_fixture(staged_on="base")
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertIn("tests/guard.py:", got.stdout)
+        self.assertIn("staged_tests.py stage --pr", got.stdout)
+        self.assertNotIn("guard checkout:", got.stdout)
+
+    def test_the_overlay_reaches_the_merge_tree(self):
+        (self.work / "scripts" / "ci" / "ci_steps.py").write_text('VERSION = "ci-stable"\n' + STEPS)
+        (self.work / "scripts" / "ci" / "apt-retry.sh").write_text("# new in ci-stable\n")
+        got = self.gates()
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("2 scripts/ci file(s) of this checkout's ci-stable overlay laid over it", got.stdout)
+        self.assertIn("ci_steps: ci-stable", got.stdout)
+
+    def test_no_overlay_runs_the_tree_as_before(self):
+        got = self.gates()
+        self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+        self.assertNotIn("overlay laid over it", got.stdout)
+
+    def test_the_overlay_reaches_the_base_replay_and_preserves_a_pr_failure(self):
+        ci = self.work / "scripts" / "ci"
+        (ci / "ci_steps.py").write_text(REPLAY_STEPS)
+        shutil.copyfile(SCRIPT.with_name("new_red_only.sh"), ci / "new_red_only.sh")
+        (ci / "finding").write_text("FAIL: test_infra (fixture.Guards)\n")
+
+        inherited = self.gates()
+        self.assertEqual(inherited.returncode, 0, inherited.stdout + inherited.stderr)
+        self.assertIn("laid the fleet land-gate CI overlay on the base", inherited.stdout)
+        self.assertIn("red on the base too", inherited.stdout)
+
+        finding = "FAIL: test_pr_change (fixture.Guards)"
+        (self.work / "b.txt").write_text(finding + "\n")
+        git(self.work, "add", "b.txt")
+        git(self.work, "commit", "-qm", "introduce a new failure")
+        own = self.gates()
+        self.assertEqual(own.returncode, 1, own.stdout + own.stderr)
+        self.assertIn(finding, own.stdout.split("adds failures the base lacks:", 1)[1])
+        self.assertNotIn("FAIL: test_infra", own.stdout.split("adds failures the base lacks:", 1)[1])
+
+
+if __name__ == "__main__":
+    unittest.main()

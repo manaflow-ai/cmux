@@ -1,0 +1,13 @@
+# Repository files read by CmuxMobileKit tests through CheckoutPath.of.
+# Keep the sparse checkout in cmux-next-ios-kit.yml in sync with this list.
+cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
+cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/CmuxMobileKit/Sources
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift
+schemas/deeplinks/agent-link.json
+schemas/notice-timing/notice-timing.json
+cmux-tui/spec/full-access-modes.json
+cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json
+cmux-next-ios/contract/telemetry/connection_window.json
+cmux-next-ios/contract/telemetry/link_event.json

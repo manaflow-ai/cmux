@@ -1,0 +1,145 @@
+2026-12-10T17:17:13.8952739Z ##[endgroup]
+2026-12-10T17:17:16.0874418Z Step results: 12 of 24 routed steps reused, 22 keyed.
+2026-12-10T17:17:16.0875286Z ##[group]setup (linux)
+2026-12-10T17:17:16.0875476Z 
+2026-12-10T17:17:16.0875801Z ##[endgroup]
+2026-12-10T17:17:16.7599855Z ##[group]tool (bun)
+2026-12-10T17:17:16.7600399Z bun 1.4.4 from https://github.com/oven-sh/bun/releases/download/bun-v1.4.4
+2026-12-10T17:17:16.7601048Z ##[endgroup]
+2026-12-10T17:17:16.8086169Z ##[group]generated-drift
+2026-12-10T17:17:16.8086505Z no generated file drift
+2026-12-10T17:17:16.8086940Z ##[endgroup]
+2026-12-10T17:17:20.4130147Z ##[group]profanity
+2026-12-10T17:17:20.4130415Z ................................
+2026-12-10T17:17:20.4130740Z ----------------------------------------------------------------------
+2026-12-10T17:17:20.4131056Z Ran 32 tests in 2.670s
+2026-12-10T17:17:20.4131163Z 
+2026-12-10T17:17:20.4131331Z OK
+2026-12-10T17:17:20.4131781Z ##[endgroup]
+2026-12-10T17:17:24.2469955Z ##[group]cmux-tui-spec-routes
+2026-12-10T17:17:24.2477451Z ##[error].github/workflows/cmux-tui-windows-check.yml: the pull_request paths miss "scripts/ci/apt-retry.sh", an input of cargo check (x86_64-pc-windows-gnu) (`python3 scripts/ci/affected_jobs.py fix` adds it)
+2026-12-10T17:17:24.2479465Z ##[endgroup]
+2026-12-10T17:17:24.5176554Z ##[group]static-capability-runtime-only
+2026-12-10T17:17:24.5176904Z ..
+2026-12-10T17:17:24.5177140Z ----------------------------------------------------------------------
+2026-12-10T17:17:24.5177485Z Ran 2 tests in 7.701s
+2026-12-10T17:17:24.5177631Z 
+2026-12-10T17:17:24.5177740Z OK
+2026-12-10T17:17:24.5178069Z ##[endgroup]
+2026-12-10T17:17:24.7750278Z ##[notice]step shell-guards-reading-changes stopped: blocking step cmux-tui-spec-routes failed (fail-fast)
+2026-12-10T17:17:24.7751752Z ##[group]shell-guards-reading-changes
+2026-12-10T17:17:24.7752004Z ...........
+2026-12-10T17:17:24.7752282Z ----------------------------------------------------------------------
+2026-12-10T17:17:24.7752552Z Ran 11 tests in 0.852s
+2026-12-10T17:17:24.7752723Z 
+2026-12-10T17:17:24.7752844Z OK
+2026-12-10T17:17:24.7753375Z tests/test_app_bundle_license_compliance.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7753820Z tests/test_ci_bun_store.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7754269Z tests/test_ci_ghosttykit_archive_cache.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7754775Z tests/test_ci_ghosttykit_checksum_verification.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7755216Z tests/test_ci_ghosttykit_download_stall.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7755739Z tests/test_ci_ghosttykit_release_check.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7756167Z tests/test_ci_github_egress_direct.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7756637Z tests/test_ci_homebrew_cask_macos_dependency.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7757320Z tests/test_ci_self_hosted_guard.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7757720Z tests/test_ci_toolchain_r2.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7758175Z tests/test_ci_universal_release_settings.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7758642Z tests/test_ci_xcodebuild_with_diagnostics.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7759076Z tests/test_codesign_timestamp_retry.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7759522Z tests/test_ghostty_zig_version_sync.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7759930Z tests/test_ios_live_person_slot.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7760393Z tests/test_nightly_require_app_cmux_tui_tree.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7760855Z tests/test_nightly_universal_build.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7761261Z tests/test_notarize_nightly_dmg.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7762160Z tests/test_reload_app_module_emission.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7762622Z tests/test_reload_build_only_keeps_tagged_app.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7763070Z tests/test_reload_dev_sign_identity.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7763503Z tests/test_reload_live_web.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7763946Z tests/test_reload_local_backend_mode.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7764381Z tests/test_reload_log_per_account.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7764842Z tests/test_reload_package_resolution_key.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7765411Z tests/test_reload_refuses_shipped_tags.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7765853Z tests/test_reload_release_configuration.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7766312Z tests/test_reload_shared_derived_data.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7766754Z tests/test_reload_tmp_compat_link_best_effort.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7767324Z tests/test_reload_xcodebuild_lock_root.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7767794Z tests/test_sparkle_build_monotonic_modes.sh  <- cmux-tui/build-support/notices/toolchains/toolchain_notices.py
+2026-12-10T17:17:24.7768146Z 4 changed path(s) select 31 shell guard(s)
+2026-12-10T17:17:24.7768595Z ##[group]tests/test_app_bundle_license_compliance.sh
+2026-12-10T17:17:24.7768988Z tests/test_app_bundle_license_compliance.sh reads the ghostty-next submodule: bash scripts/ci/init-submodule.sh ghostty-next
+2026-12-10T17:17:24.7769614Z init-submodule: ghostty-next git directory from the cache in 0 s (r2-cache: restored submodule-gitdir-v1-ghostty_next-75b1fa096ece582a98cc4e8b2dbc32beb3d8281b; pin present: true)
+2026-12-10T17:17:24.7770218Z Submodule 'ghostty-next' (https://github.com/manaflow-ai/ghostty-next.git) registered for path 'ghostty-next'
+2026-12-10T17:17:24.7770737Z Submodule path 'ghostty-next': checked out '75b1fa096ece582a98cc4e8b2dbc32beb3d8281b'
+2026-12-10T17:17:24.7771177Z init-submodule: ghostty-next at 75b1fa096ece in 1 s (attempt 1)
+2026-12-10T17:17:24.7771549Z toolchain_notices: Rust and Zig standard library notices match the toolchain pins
+2026-12-10T17:17:24.7772035Z check_bundle_notices: every Mach-O in /tmp/tmp.oLBIJxefMU/cmux.app has its notices
+2026-12-10T17:17:24.7772406Z verified app bundle licenses: /tmp/tmp.oLBIJxefMU/cmux.app
+2026-12-10T17:17:24.7772738Z toolchain_notices: Rust and Zig standard library notices match the toolchain pins
+2026-12-10T17:17:24.7773127Z check_bundle_notices: every Mach-O in /tmp/tmp.oLBIJxefMU/cmux.app has its notices
+2026-12-10T17:17:24.7773477Z verified app bundle licenses: /tmp/tmp.oLBIJxefMU/cmux.app
+2026-12-10T17:17:24.7773742Z ...................................
+2026-12-10T17:17:24.7774038Z ----------------------------------------------------------------------
+2026-12-10T17:17:24.7774305Z Ran 35 tests in 0.409s
+2026-12-10T17:17:24.7774444Z 
+2026-12-10T17:17:24.7774556Z OK
+2026-12-10T17:17:24.7774844Z PASS: app bundle license compliance verifier rejects incomplete artifacts
+2026-12-10T17:17:24.7775333Z ##[endgroup]
+2026-12-10T17:17:24.7775698Z ##[group]tests/test_ci_bun_store.sh
+2026-12-10T17:17:24.7776054Z tests/test_ci_bun_store.sh reads the ghostty submodule: bash scripts/ci/init-submodule.sh ghostty
+2026-12-10T17:17:24.7776661Z init-submodule: no cached ghostty git directory (r2-cache: no entry for submodule-gitdir-v1-ghostty-cb1ef7091cdef0b581ee2cbd83742b653253523e); fetching from https://github.com/manaflow-ai/ghostty.git
+2026-12-10T17:17:24.7777692Z Submodule 'ghostty' (https://github.com/manaflow-ai/ghostty.git) registered for path 'ghostty'
+2026-12-10T17:17:24.7778171Z Cloning into '/home/runner/work/cmux/cmux/ghostty'...
+2026-12-10T17:17:24.7778470Z From https://github.com/manaflow-ai/ghostty
+2026-12-10T17:17:24.7778762Z  * branch            cb1ef7091cdef0b581ee2cbd83742b653253523e -> FETCH_HEAD
+2026-12-10T17:17:24.7779161Z Submodule path 'ghostty': checked out 'cb1ef7091cdef0b581ee2cbd83742b653253523e'
+2026-12-10T17:17:24.7779483Z init-submodule: ghostty at cb1ef7091cde in 1 s (attempt 1)
+2026-12-10T17:17:24.7779906Z PASS: bun store puts the pinned bun back with no download (toolchain-r2 and private-bun)
+2026-12-10T17:17:24.7780374Z ##[endgroup]
+2026-12-10T17:17:24.7780733Z ##[group]tests/test_ci_ghosttykit_archive_cache.sh
+2026-12-10T17:17:24.7781064Z PASS: GhosttyKit archive cache reuses verified archives and stays behind the pinned checksum
+2026-12-10T17:17:24.7781582Z ##[endgroup]
+2026-12-10T17:17:24.7782138Z ##[group]tests/test_ci_ghosttykit_checksum_verification.sh
+2026-12-10T17:17:24.7782516Z Downloading GhosttyKit.xcframework.tar.gz for ghostty 7dd589824d4c9bda8265355718800cccaf7189a0
+2026-12-10T17:17:24.7782858Z Verified and extracted GhosttyKit.xcframework
+2026-12-10T17:17:24.7783202Z PASS: GhosttyKit verification enforces pinned checksums and excludes native Sentry
+2026-12-10T17:17:24.7783641Z ##[endgroup]
+2026-12-10T17:17:24.7784027Z ##[group]tests/test_ci_ghosttykit_download_stall.sh
+2026-12-10T17:17:24.7784412Z ##[endgroup]
+2026-12-10T17:17:24.7785208Z ##[notice]step crash-ratchet-base stopped: blocking step cmux-tui-spec-routes failed (fail-fast)
+2026-12-10T17:17:24.7786088Z ##[group]crash-ratchet-base
+2026-12-10T17:17:24.7786206Z 
+2026-12-10T17:17:24.7786467Z ##[endgroup]
+2026-12-10T17:17:24.7790167Z ##[notice]step persisted-formats stopped: blocking step cmux-tui-spec-routes failed (fail-fast)
+2026-12-10T17:17:24.7791524Z ##[group]persisted-formats
+2026-12-10T17:17:24.7792179Z persisted-formats: persisted-formats/formats.toml: storage key 'cmux.acpmux.cloud.signedIn': webviews/src no longer names it, so what it held is gone after the update. Keep reading it once and move its value to the new key (the migration), or mark the entry `retired = "why losing it costs no work"`
+2026-12-10T17:17:24.7793116Z persisted-formats: webviews/src/agent-session/acpmux/cloudOptions/chatCloudOptions.ts: storage key 'cmux.acpmux.cloudOptionsByProject' is not in persisted-formats/formats.toml; add a [[storage_key]] entry
+2026-12-10T17:17:24.7793871Z persisted-formats: webviews/src/pages/settings/recentWallpapers.ts: storage key 'cmux.settings.recentWallpapers' is not in persisted-formats/formats.toml; add a [[storage_key]] entry
+2026-12-10T17:17:24.7794699Z persisted-formats: 3 problem(s); see cmux-tui/persisted-formats/formats.toml's and persisted-formats/formats.toml's headers
+2026-12-10T17:17:24.7795246Z ##[endgroup]
+2026-12-10T17:17:24.7797361Z ##[notice]step security-holes stopped: blocking step cmux-tui-spec-routes failed (fail-fast)
+2026-12-10T17:17:24.7798247Z ##[group]security-holes
+2026-12-10T17:17:24.7798470Z .........
+2026-12-10T17:17:24.7798757Z ----------------------------------------------------------------------
+2026-12-10T17:17:24.7799048Z Ran 9 tests in 0.002s
+2026-12-10T17:17:24.7799197Z 
+2026-12-10T17:17:24.7799331Z OK
+2026-12-10T17:17:24.7799717Z ratchet: this change adds a security hole (above); fix it. A reviewed false positive: an `# zizmor: ignore[<audit>]` comment on its line, with the reason
+2026-12-10T17:17:24.7800228Z ratchet: CMUX_STATIC_ANALYSIS_BLOCKING=0, so the holes above do not fail the job
+2026-12-10T17:17:24.7800658Z ratchet: zizmor over the 0 workflows and actions a111de07ecce adds or edits against a1905c581864
+2026-12-10T17:17:24.7801179Z gitleaks 8.30.1, scope: -m --first-parent a1905c5818646f9f7ba7e7c3a995795d7eb43594..a111de07ecce13d3f80d8ac3d3a850d28f0bd145, findings: 0 (values redacted)
+2026-12-10T17:17:24.7801516Z 
+2026-12-10T17:17:24.7801626Z == by rule
+2026-12-10T17:17:24.7801852Z 
+2026-12-10T17:17:24.7801985Z == findings (rule commit file:line)
+2026-12-10T17:17:24.7802246Z full report: /tmp/tmpryd_cu1b/gitleaks.txt
+2026-12-10T17:17:24.7802581Z SA_SUMMARY tool=gitleaks findings=0 seconds=1
+2026-12-10T17:17:24.7802833Z .....
+2026-12-10T17:17:24.7803247Z ##[endgroup]
+2026-12-10T17:17:24.9825076Z ##[notice]step web-tests-1 skipped: blocking step cmux-tui-spec-routes failed
+2026-12-10T17:17:24.9826409Z ##[notice]step web-tests-2 skipped: blocking step cmux-tui-spec-routes failed
+2026-12-10T17:17:24.9827845Z ##[notice]step web-tests-3 skipped: blocking step cmux-tui-spec-routes failed
+2026-12-10T17:17:24.9828983Z ##[notice]step web-tests-4 skipped: blocking step cmux-tui-spec-routes failed
+2026-12-10T17:17:24.9832460Z ##[warning]https://gh-events.cmux.com/github/step-results lookup HTTP 400: Bad Request; 1 result(s) stored anyway
+2026-12-10T17:17:24.9833637Z ##[error]step cmux-tui-spec-routes exited 1; see its log group
+2026-12-10T17:17:25.0001784Z ##[error]Process completed with exit code 1.
+2026-12-10T17:17:25.0105534Z ##[group]Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

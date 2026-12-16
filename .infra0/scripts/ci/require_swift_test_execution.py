@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Validate SwiftPM execution evidence and preserve every discovered test."""
+
+import argparse
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+# The summary's symbol is ✔, ✘ or ━ in a terminal, an SF Symbol (Private Use plane) where those draw.
+SWIFT_SUMMARY = re.compile(
+    r"^\s*(?:[\u200b\ufeff]*[✔✘━\U00100000-\U0010FFFD]\s+)?Test run with (\d+) tests?"
+    r"(?: in \d+ suites?)? (passed|failed) after .+\.$"
+)
+XCTEST_SUMMARY = re.compile(
+    r"^\s*Executed (?P<tests>\d+) tests?, with "
+    r"(?:(?P<skipped>\d+) tests? skipped and )?(?P<failures>\d+) failures?"
+    r" \((?P<unexpected>\d+) unexpected\) in .+ seconds?\s*$"
+)
+XCTEST_COMPLETION = re.compile(
+    r"^\s*Test Suite ['\"](?:All tests|Selected tests)['\"] (passed|failed) at .+$"
+)
+# Swift Testing names each test it skips (a disabled trait, or its suite's), and the suite whose own trait
+# skipped it ("➜ Suite SidebarMultiViewHomeTests skipped: "the drag tests need a display""; with no comment,
+# "skipped."). Its run summary still counts skipped tests ("Test run with 2 tests in 1 suite passed"), so a run
+# of skips reads as a pass. The line starts with its skip symbol: ➜ or ↷ in a terminal, ✘ in older releases
+# (after a zero-width space), an SF Symbol (Private Use plane) where those draw. A custom display name may have
+# spaces ("➜ Suite "Food truck tests" skipped: ...").
+SKIP_SYMBOL = "[\u200b\ufeff]*[➜↷✘\U00100000-\U0010FFFD]"
+# A ✘ line also reports issues ("✘ Test a() recorded an issue at F.swift:3:5: ... skipped"): no skip names
+# an issue, and a name never ends in a colon.
+# A test or suite that cancelled itself (Test.cancel(), "was cancelled") did not run either, and its run
+# summary passes too.
+SWIFT_SKIPPED_TEST = re.compile(r"^\s*" + SKIP_SYMBOL
+                                + r" Test (?P<name>(?:(?! recorded an issue).)+?)(?<!:)"
+                                + r" (?:skipped|was cancelled)(?:(?::| after [^:]*?:) (?P<reason>.+?)| after .+?)?\.?\s*$")
+SWIFT_SKIPPED_SUITE = re.compile(r"^\s*" + SKIP_SYMBOL
+                                 + r" Suite (?P<name>.+?) (?:skipped|was cancelled)(?:(?::| after [^:]*?:) (?P<reason>.+?)| after .+?)?\.?\s*$")
+
+
+def skip_report(output: str) -> tuple[int, int, list[str]]:
+    """(tests that ran, tests skipped, the skipped suites and the skipped tests by reason). A failed run raises,
+    as in execution_count; a completed run with no test run and none skipped too. One whose every test skipped
+    (Swift Testing or XCTest) is ran 0. A Swift Testing test counts once whether its own trait or its suite's
+    skipped it."""
+    swift_count, xctest_ran, xctest_skipped = run_counts(output)
+    swift_skipped = 0
+    reasons: list[str] = []
+    test_reasons: dict[str, int] = {}
+    for line in ANSI.sub("", output).splitlines():
+        suite = SWIFT_SKIPPED_SUITE.fullmatch(line)
+        if suite:
+            reasons.append(f"suite {suite['name']}: {suite['reason'] or 'no reason given'}")
+            continue
+        test = SWIFT_SKIPPED_TEST.fullmatch(line)
+        if test:
+            swift_skipped += 1
+            test_reasons[test["reason"] or "no reason given"] = test_reasons.get(test["reason"] or "no reason given", 0) + 1
+            continue
+    reasons += [f"{count} test{'s' if count != 1 else ''}: {reason}" for reason, count in test_reasons.items()]
+    if xctest_skipped:
+        reasons.append(f"{xctest_skipped} XCTest test{'s' if xctest_skipped != 1 else ''}")
+    # Swift Testing's summary counted its skipped tests as run
+    ran = max(0, swift_count - swift_skipped) + xctest_ran
+    skipped = swift_skipped + xctest_skipped
+    if not ran and not skipped:
+        raise ValueError("no completed nonzero Swift test execution was recorded")
+    return ran, skipped, reasons
+
+
+def execution_count(output: str) -> int:
+    swift_count, xctest_count, _ = run_counts(output)
+    count = swift_count + xctest_count
+    if not count:
+        raise ValueError("no completed nonzero Swift test execution was recorded")
+    return count
+
+
+def run_counts(output: str) -> tuple[int, int, int]:
+    """(Swift Testing's summary count, XCTest tests run, XCTest tests skipped) of a log; raises on a failed run.
+    XCTest counts only the summary following the overall completion."""
+    swift_count = xctest_count = xctest_skipped = 0
+    xctest_completed = False
+    for line in ANSI.sub("", output).splitlines():
+        swift = SWIFT_SUMMARY.fullmatch(line)
+        if swift:
+            if swift[2] == "failed":
+                raise ValueError("Swift Testing reported a failed test run")
+            swift_count = max(swift_count, int(swift[1]))
+        completion = XCTEST_COMPLETION.fullmatch(line)
+        if completion:
+            if completion[1] == "failed":
+                raise ValueError("XCTest reported a failed test run")
+            xctest_completed = True
+            continue
+        xctest = XCTEST_SUMMARY.fullmatch(line)
+        if xctest:
+            if int(xctest["failures"]) or int(xctest["unexpected"]):
+                raise ValueError("XCTest reported test failures")
+            # Child-suite summaries can precede a crashed/incomplete run.
+            # Count only the summary following the overall completion.
+            if xctest_completed:
+                executed = int(xctest["tests"]) - int(xctest["skipped"] or 0)
+                if executed > xctest_count or (executed == xctest_count and not xctest_count):
+                    xctest_count, xctest_skipped = executed, max(xctest_skipped, int(xctest["skipped"] or 0))
+            xctest_completed = False
+        elif line.strip():
+            xctest_completed = False
+    return swift_count, xctest_count, xctest_skipped
+
+
+def discovery_filters(output: str) -> list[str]:
+    filters = set()
+    for line in output.splitlines():
+        identifier = line.strip()
+        if not identifier:
+            continue
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*\..+", identifier):
+            raise ValueError(f"unrecognized Swift test discovery record: {identifier!r}")
+        if "/" in identifier:
+            suite, _ = identifier.split("/", 1)
+            filters.add("^" + re.escape(suite) + "/")
+        else:
+            # A top-level @Test has no suite separator. It still must run.
+            # Swift Testing may append a source-location component when
+            # matching filters, even though `swift test list` omits it.
+            filters.add("^" + re.escape(identifier) + "($|/)")
+    if not filters:
+        raise ValueError("no Swift tests discovered")
+    return sorted(filters)
+
+
+def require_discovery_filters(output: str, requested: list[str]) -> None:
+    discovery_filters(output)
+    identifiers = [line.strip() for line in output.splitlines() if line.strip()]
+    for requested_filter in requested:
+        if not any(re.search(requested_filter, identifier) for identifier in identifiers):
+            raise ValueError(f"no discovered test matches {requested_filter!r}")
+
+
+def require_priority_discovery(output: str, priority_filter: str, skip_filter: str) -> list[str]:
+    """Require every selected suite to exist, accounting for the isolated-suite skip."""
+    discovery_filters(output)
+    names = r"([A-Za-z_][A-Za-z_0-9]*(?:\|[A-Za-z_][A-Za-z_0-9]*)*)"
+    match = (re.fullmatch(r"\[\./\]\(" + names + r"\)\[\./\]", priority_filter)
+             or re.fullmatch(r"\.\*\(" + names + r"\)\\\.", priority_filter))
+    if not match:
+        raise ValueError("unrecognized changed-suite filter")
+    identifiers = [line.strip() for line in output.splitlines() if line.strip()]
+    selected = re.compile(priority_filter)
+    excluded = re.compile(skip_filter) if skip_filter else None
+    rows = []
+    active = 0
+    for name in dict.fromkeys(match[1].split("|")):
+        boundary = re.compile(r"[./]" + re.escape(name) + r"[./]")
+        found = [identifier for identifier in identifiers if boundary.search(identifier)]
+        if not found:
+            raise ValueError(f"no discovered test matches suite {name!r}")
+        eligible = [identifier for identifier in found if not excluded or not excluded.search(identifier)]
+        if not eligible:
+            rows.append(f"{name}: deferred (isolated suite)")
+            continue
+        if any(not selected.search(identifier) for identifier in eligible):
+            raise ValueError(f"changed-suite filter does not select every eligible test in {name!r}")
+        active += len(eligible)
+        rows.append(f"{name}: {len(eligible)} discovered eligible test(s)")
+    if not active:
+        raise ValueError("no eligible changed-suite tests after isolated-suite exclusions")
+    return rows
+
+def require_selected_inventory(full: str, selected: str, targets: list[str]) -> None:
+    """Require exactly the full inventory's tests in the selected test modules."""
+    requested = set(targets)
+    if (not requested or len(requested) != len(targets)
+            or any(not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", target) for target in targets)):
+        raise ValueError("selected target names must be distinct Swift module identifiers")
+    discovery_filters(full)
+    discovery_filters(selected)
+    full_ids = Counter(line.strip() for line in full.splitlines() if line.strip())
+    selected_ids = Counter(line.strip() for line in selected.splitlines() if line.strip())
+    available = {identifier.split(".", 1)[0] for identifier in full_ids}
+    if requested - available:
+        raise ValueError(f"no full-inventory tests for selected targets: {', '.join(sorted(requested - available))}")
+    expected = Counter({identifier: count for identifier, count in full_ids.items()
+                        if identifier.split(".", 1)[0] in requested})
+    missing, extra = expected - selected_ids, selected_ids - expected
+    if missing or extra:
+        raise ValueError(f"selected test inventory mismatch: missing {sum(missing.values())} "
+                         f"({', '.join(sorted(missing)[:3])}); unexpected {sum(extra.values())} "
+                         f"({', '.join(sorted(extra)[:3])})")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--log", type=Path)
+    source.add_argument("--list-filters", type=Path)
+    parser.add_argument("--require-filter", action="append", default=[])
+    parser.add_argument("--require-priority-filter", help="with --list-filters: require every selected suite")
+    parser.add_argument("--exclude-priority-filter", default="", help="the execution lane's isolated-suite skip")
+    parser.add_argument("--require-executed", action="store_true",
+                        help="with --log: require at least one completed, non-skipped test")
+    parser.add_argument("--skip-report", type=Path,
+                        help="with --log: write 'RAN SKIPPED', then the skipped suites and the skips by reason")
+    parser.add_argument("--full-discovery", type=Path,
+                        help="with --list-filters: full-package discovery for selected-product parity")
+    parser.add_argument("--selected-target", action="append", default=[],
+                        help="with --full-discovery: expected Swift test module, repeatable")
+    args = parser.parse_args()
+    if bool(args.full_discovery) != bool(args.selected_target) or (args.full_discovery and not args.list_filters):
+        parser.error("--full-discovery and --selected-target require each other and --list-filters")
+    try:
+        if args.log:
+            output = args.log.read_text(encoding="utf-8", errors="replace")
+            if args.skip_report or args.require_executed:
+                ran, skipped, reasons = skip_report(output)
+                if args.skip_report:
+                    args.skip_report.write_text("\n".join([f"{ran} {skipped}", *reasons]) + "\n", encoding="utf-8")
+                if args.require_executed and not ran:
+                    raise ValueError(f"required tests did not run: all {skipped} tests skipped")
+                print(ran)
+            else:
+                print(execution_count(output))
+        else:
+            output = args.list_filters.read_text(encoding="utf-8")
+            if args.require_priority_filter is not None:
+                print("\n".join(require_priority_discovery(
+                    output, args.require_priority_filter, args.exclude_priority_filter)))
+            else:
+                require_discovery_filters(output, args.require_filter)
+                if args.full_discovery:
+                    require_selected_inventory(args.full_discovery.read_text(encoding="utf-8"),
+                                               output, args.selected_target)
+                print("\n".join(discovery_filters(output)))
+    except (OSError, ValueError) as error:
+        print(f"Swift test execution guard: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

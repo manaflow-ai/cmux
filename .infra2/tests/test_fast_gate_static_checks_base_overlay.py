@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""The static checks' base export runs the same CI overlay the merge checkout runs.
+
+2026-12-13: the fleet worker laid cmux-infra's ci-stable scripts/ci over cmux#80844's checkout (4 Swift files changed),
+while scripts/ci/fast_gate_static_checks.py exported the base with `git archive`, the base's own committed copy. A guard
+whose script or linted file differs between the two ("Fleet rule lints" on scripts/ci/cmux_next_screen_sharing_host.py,
+"Persisted formats") read as findings the pull request added, and four PRs on older bases failed "static checks
+(changed inputs)" on controller placement. export() now lays the merge checkout's uncommitted scripts/ci and tests
+files on the base, as guards_reached.sh (cmux-infra#6665) and new_red_only.sh do.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fast_gate_static_checks as mod  # noqa: E402
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True).stdout
+
+
+class BaseExportCarriesTheOverlay(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "repo"
+        (self.repo / "scripts" / "ci").mkdir(parents=True)
+        (self.repo / "tests").mkdir()
+        (self.repo / "app").mkdir()
+        git(self.repo, "init", "-q")
+        (self.repo / "scripts" / "ci" / "guard.py").write_text("committed guard\n")
+        (self.repo / "tests" / "test_guard.py").write_text("committed test\n")
+        (self.repo / "app" / "view.swift").write_text("base view\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "parent")
+        (self.repo / "app" / "view.swift").write_text("base view 2\n")
+        git(self.repo, "commit", "-q", "-am", "base")
+        self.base = git(self.repo, "rev-parse", "HEAD").strip()
+        # The pull request: a Swift-only change, committed.
+        (self.repo / "app" / "view.swift").write_text("head view\n")
+        git(self.repo, "commit", "-q", "-am", "head")
+        # The overlay: ci-stable's copy laid over the checkout, uncommitted, plus a file new to the tree.
+        (self.repo / "scripts" / "ci" / "guard.py").write_text("ci-stable guard\n")
+        (self.repo / "scripts" / "ci" / "helper.py").write_text("ci-stable helper\n")
+        (self.repo / "tests" / "test_guard.py").write_text("ci-stable test\n")
+        # An uncommitted file outside the overlay roots is not the overlay and stays out of the base.
+        (self.repo / "app" / "view.swift").write_text("scratch edit\n")
+
+    def test_the_base_export_runs_the_merge_checkouts_ci_copy(self):
+        into = Path(self.tmp.name) / "base"
+        into.mkdir()
+        mod.export(self.repo, self.base, into)
+        self.assertEqual((into / "scripts" / "ci" / "guard.py").read_text(), "ci-stable guard\n")
+        self.assertEqual((into / "scripts" / "ci" / "helper.py").read_text(), "ci-stable helper\n")
+        self.assertEqual((into / "tests" / "test_guard.py").read_text(), "ci-stable test\n")
+        self.assertEqual((into / "app" / "view.swift").read_text(), "base view 2\n")
+        # The export is still the base's tree to git: HEAD is the base and HEAD^1 resolves.
+        self.assertEqual(git(into, "rev-parse", "HEAD").strip(), self.base)
+        git(into, "rev-parse", "--verify", "HEAD^1")
+
+    def test_a_checkout_with_no_overlay_exports_the_base_as_committed(self):
+        git(self.repo, "checkout", "-q", "--", ".")
+        for extra in ("scripts/ci/helper.py",):
+            (self.repo / extra).unlink()
+        into = Path(self.tmp.name) / "base"
+        into.mkdir()
+        mod.export(self.repo, self.base, into)
+        self.assertEqual((into / "scripts" / "ci" / "guard.py").read_text(), "committed guard\n")
+        self.assertFalse((into / "scripts" / "ci" / "helper.py").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,3 @@
+# Python packages cmux's guard tests import (cmux/run_guards.py installs them into a cached venv when missing).
+PyYAML>=6
+bashlex>=0.18
