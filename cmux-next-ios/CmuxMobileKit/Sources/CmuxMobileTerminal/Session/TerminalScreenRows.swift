@@ -14,6 +14,13 @@ public struct TerminalScreenRows: Equatable, Sendable {
     /// `wraps[i]`: row i continues on row i + 1 (a soft wrap).
     public private(set) var wraps: [Bool]
 
+    /// The rows alone, from the rectangle read: a search for a reader's rows reads their text,
+    /// not their wraps (aligning the wraps is the longer half of the work).
+    public init(rectangle: String) {
+        rows = rectangle.split(separator: "\n", omittingEmptySubsequences: false).map(Self.trimmed)
+        wraps = Array(repeating: false, count: rows.count)
+    }
+
     public init(rectangle: String, logical: String, columns: Int) {
         rows = rectangle.split(separator: "\n", omittingEmptySubsequences: false).map(Self.trimmed)
         wraps = Array(repeating: false, count: rows.count)
