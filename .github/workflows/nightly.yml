@@ -3662,7 +3662,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
-          name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
@@ -5843,7 +5843,7 @@ jobs:
         with:
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: &published-variant cmux-nightly-variant-${{ matrix.variant }}
           path: ${{ runner.temp }}/nightly-delta/input
       - name: Build the deltas without the key
         env:
@@ -5931,7 +5931,7 @@ jobs:
         with: &generate-deltas-variant-download
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: *published-variant
           path: nightly-delta/input
       - name: Empty the variant download directory before the retry
         if: "!cancelled() && steps.variant-download.outcome == 'failure'"
