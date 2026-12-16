@@ -10,10 +10,10 @@ import { execProbe, execProbeCommand, execProbeHop, execProbeMarkdown, machineSt
 import { rpcFailureReason } from "./cloud-journey";
 import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, meteredMachineTime, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
 import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
-import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
+import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, stubBesideLogin, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
   journeyTextReply, MODEL_STUB_PY, newReds, capacityOnly, probeRow, readEnvFile, readyMs, resolveBackend, scrub, summaryMarkdown, swiftRawString, agentReady, milestoneLines, spareTaken } from "./cloud-journey";
-import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, CODEX_STUB_CONFIG, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
+import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, codexStubConfig, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
 import { directExec, settleBackground, keyProbeCommand, keyProbeDetail, keyProbeStatus, parseKeyProbe, KEY_PROBE_PY } from "./cloud-journey";
 import { deleteJourneyMachines, journeyMachineEligible, leakProof, machineLine, parseDeleteEntries, provenLeak, type MachineScope } from "./cloud-journey";
 import { desktopLinkDial, desktopLinkVerdict, maskAddresses, rdFrame, teamIdsIn, RD_FEEDBACK } from "./cloud-journey";
@@ -480,6 +480,20 @@ describe("cloud journey", () => {
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(404) as never)).rejects.toThrow("has no POST /v1/auth/github-actions yet");
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(401) as never)).rejects.toThrow("no valid CI_SESSION_TRUST row matches it");
   });
+  test("--sign-in oidc retries a transient GitHub token endpoint failure", async () => {
+    const statuses = [504, 502, 200];
+    let calls = 0;
+    const fake = async (_method: string, url: string) => {
+      calls++;
+      if (url.startsWith("https://gh.example/")) return { status: statuses.shift()!, body: calls < 3 ? {} : { value: "gh-jwt" } };
+      return { status: 200, body: { access_token: "stack-token", user: "user", session_expires_at: "later" } };
+    };
+    await expect(oidcSignIn("https://cloud-api.cmux.dev", {
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer",
+    }, [], fake as never)).resolves.toMatchObject({ token: "stack-token" });
+    expect(calls).toBe(4);
+  });
   test("backend names map to the cmux API Worker of each environment", () => {
     expect(resolveBackend("staging").api).toBe("https://cloud-api-staging.cmux.dev");
     expect(resolveBackend("prod")).toEqual({ name: "prod", api: "https://cloud-api.cmux.dev", stack: "prod" });
@@ -691,13 +705,13 @@ server.shutdown()
   });
   test("Codex: the stub config pins the stub's model and keeps the made-up sign-in off chatgpt.com", () => {
     const dir = mkdtempSync(join(tmpdir(), "journey-codex-config-"));
-    // Runs CODEX_STUB_CONFIG on a config.toml, then reads it back with Python's own TOML parser.
+    // Runs codexStubConfig() on a config.toml, then reads it back with Python's own TOML parser.
     const point = (before: string | null) => {
       const file = join(dir, "config.toml");
       rmSync(file, { force: true });
       if (before !== null) writeFileSync(file, before);
       const run = (args: string[], input: string) => spawnSync("python3", args, { input, encoding: "utf8" });
-      const r = run(["-", "4711", file], CODEX_STUB_CONFIG);
+      const r = run(["-", "4711", file], codexStubConfig());
       expect(r.stderr).toBe("");
       expect(r.stdout.trim()).toBe("stub-ready");
       const read = run(["-c", "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))", file], "");
@@ -758,6 +772,16 @@ describe("cloud journey: Claude login route (cmux#40159)", () => {
     expect(loginPathAfterClaim({ receipt: false, launchCredential: true, launchOnMiss: true })).toBe("launch");
     // Codex, --gateway or --start-via app: no launch credential path, so the copy stays.
     expect(loginPathAfterClaim({ receipt: false, launchCredential: false, launchOnMiss: false })).toBe("copy");
+  });
+
+  test("the model stub never runs beside a login copy, whose installer refuses the stub's base URL", () => {
+    // 2026-12-07: 3 of 4 hourly prod Claude stub journeys failed "pass Claude login :: installer exit 72".
+    expect(stubBesideLogin({ provider: "claude", loginMayCopy: true })).toBe(false);
+    expect(stubBesideLogin({ provider: "claude", loginMayCopy: false })).toBe(true);
+    expect(stubBesideLogin({ provider: "codex", loginMayCopy: false })).toBe(false);
+    const installer = readFileSync(INSTALLER_SWIFT, "utf8");
+    expect(installer).toContain("'ANTHROPIC_BASE_URL'");
+    expect(installer).toContain("sys.exit(72)");
   });
 });
 
@@ -921,14 +945,28 @@ describe("cloud journey: leaked machine sweep", () => {
     ])).toEqual(["vm_idle"]);
   });
 
+  // Fixture notes can name a script that the job never runs. Drop only
+  // whole comment lines so quoted arguments and shell expansions survive.
+  const workflowCode = (text: string) => text.replace(/^[ \t]*#.*$/gm, "");
+  const referencesJourney = /cloud-journey(\.ts|-ci\.sh)|cloud-resume-matrix-shard\.sh/;
+
+  test("journey workflow references distinguish fixture notes from commands", () => {
+    const note = "    # cloud-journey.ts reads this fixture on import";
+    expect(referencesJourney.test(workflowCode(note))).toBe(false);
+    for (const command of ["bun cloud-journey.ts", "bash cloud-journey-ci.sh", "bash cloud-resume-matrix-shard.sh"]) {
+      const job = workflowCode(note + "\n    run: |\n      " + command + " # run the journey");
+      expect(referencesJourney.test(job)).toBe(true);
+    }
+  });
+
   test("the age bound outlasts every workflow job that runs a journey, twice over", () => {
     const dir = join(import.meta.dir, "../../.github/workflows");
     const seen: string[] = [];
     const long: string[] = [];
     const dayJobs: string[] = [];
     for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
-      const text = readFileSync(join(dir, f), "utf8");
-      if (!/cloud-journey(\.ts|-ci\.sh)|cloud-resume-matrix-shard\.sh/.test(text)) continue;
+      const text = workflowCode(readFileSync(join(dir, f), "utf8"));
+      if (!referencesJourney.test(text)) continue;
       seen.push(f);
       // A file that runs a long journey (its machines named `… long`) is held to the long bound; every other to 3 h.
       const isLong = /--resume-matrix|--wake-echo|cloud-resume-matrix-shard\.sh/.test(text);
@@ -938,7 +976,7 @@ describe("cloud journey: leaked machine sweep", () => {
       // that does (a matrix that runs it through another script) holds every job. A job that runs none, like
       // backend.yml's `test` (95 min, #56565), makes no journey machine and so needs no age bound.
       const jobs = (text.split(/^jobs:\s*$/m)[1] ?? text).split(/^(?=  [A-Za-z0-9_-]+:\s*$)/m);
-      const journeyJobs = jobs.filter((j) => /cloud-journey(\.ts|-ci\.sh)|cloud-resume-matrix-shard\.sh/.test(j));
+      const journeyJobs = jobs.filter((j) => referencesJourney.test(j));
       for (const job of journeyJobs.length ? journeyJobs : jobs) {
         const name = /^  ([A-Za-z0-9_-]+):/.exec(job)?.[1] ?? "?";
         // The resume matrix's 24 h cell (machine-day: pauses past LONG_PAUSE_MAX_S, machines named `… day`).

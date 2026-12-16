@@ -8,6 +8,10 @@ final class PaletteClickView: NSView {
     var fillsBackground = false {
         didSet { needsDisplay = true }
     }
+    /// Concentric fill radius supplied by an enclosing container (such as `PaletteScopeBarView`); nil uses `Metrics.buttonCornerRadius`.
+    var fillCornerRadius: CGFloat? {
+        didSet { if fillCornerRadius != oldValue { needsDisplay = true } }
+    }
     /// The foot's buttons: a capsule of the hover fill under the pointer (Yab's foot button, ink 0.06), at once.
     var highlightsOnHover = false {
         didSet {
@@ -17,6 +21,7 @@ final class PaletteClickView: NSView {
     private var isHovered = false {
         didSet { if isHovered != oldValue { needsDisplay = true } }
     }
+    private var hoverArea: NSTrackingArea?
 
     override func mouseDown(with event: NSEvent) {
         onClick?()
@@ -31,9 +36,8 @@ final class PaletteClickView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        guard highlightsOnHover else { return }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        // Its own area only: removing every area also dropped AppKit's tool-tip areas.
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeAlways], enabled: highlightsOnHover)
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -63,7 +67,7 @@ final class PaletteClickView: NSView {
         guard fillsBackground else { return }
         performWithTheme {
             Palette.selectionFill.setFill()
-            let radius = Metrics.buttonCornerRadius(fitting: bounds.size)
+            let radius = fillCornerRadius ?? Metrics.buttonCornerRadius(fitting: bounds.size)
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         }
     }
@@ -168,7 +172,8 @@ final class PalettePreviewPaneView: NSView {
             guard shown else { continue }
             let frame = NSRect(x: left, y: y, width: width, height: lineHeight)
             line.fill.frame = frame
-            line.fill.layer?.cornerRadius = PaletteLayout.keycapCornerRadius
+            line.fill.layer?.cornerCurve = .continuous
+            line.fill.layer?.cornerRadius = PaletteLayout.nestedCornerRadius(inset: inset, fitting: frame.size)
             let textHeight = PaletteText.height(line.label)
             let textY = y + (lineHeight - textHeight) / 2
             let labelWidth = min(PaletteText.fittingWidth(line.label), width * 0.45)

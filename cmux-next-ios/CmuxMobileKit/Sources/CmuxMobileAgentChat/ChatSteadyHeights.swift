@@ -14,15 +14,17 @@ import UIKit
 enum ChatListEngine {
     static let switchName = "chat.list"
 
-    /// Developer builds (Debug, Demo) run `steady` unless the switch says `classic`; every other
-    /// build runs `classic`. Unit tests construct the transcript directly and keep `classic`.
+    /// A unit test that means to run the list the app runs says so for its own task
+    /// (`$steadyInThisTest.withValue(true)`), around the making of its transcript: the other
+    /// tests of the process keep `classic`.
+    @TaskLocal static var steadyInThisTest = false
+
+    /// Every build runs `steady` (with the first-show check) unless the switch says `classic`; only
+    /// developer builds (Debug, Demo) have the switch. Unit tests construct the transcript directly
+    /// and keep `classic`.
     static var isSteady: Bool {
-        #if DEBUG
-        if NSClassFromString("XCTestCase") != nil { return false }
+        if NSClassFromString("XCTestCase") != nil { return steadyInThisTest }
         return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) != "classic"
-        #else
-        return false
-        #endif
     }
 
     /// `steady-trust`: a SwiftUI row's cell takes the height measured off screen and never measures

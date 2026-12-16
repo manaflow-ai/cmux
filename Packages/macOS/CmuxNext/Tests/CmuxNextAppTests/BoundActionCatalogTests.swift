@@ -47,7 +47,8 @@ struct BoundActionCatalogTests {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
-        let missing = services.registry.uncataloguedBindings.filter { !Self.awaitingRepin.contains($0) }
+        let uncatalogued = services.registry.uncataloguedBindings
+        let missing = uncatalogued.filter { !Self.awaitingRepin.contains($0) }
         #expect(missing.isEmpty, """
             handlers bound to ids the catalog does not have (a typo, or an action the pinned app \
             FFI lacks: re-pin first, docs/ci/app-ffi-release.md): \(missing.map(\.rawValue))

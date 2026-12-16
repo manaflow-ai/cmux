@@ -1,5 +1,6 @@
 import CmuxAgentQuestion
 import CmuxMobileArtifacts
+import CmuxMobileTransport
 import struct CmuxMobileModel.AgentHarnessChoice
 import Foundation
 
@@ -89,7 +90,8 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// The daemon retried the failed turn under a new attempt id.
     case turnRetried(previousTurnID: String, turnID: String)
     case turnStarted(turnId: String, at: Date)
-    case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date)
+    /// `stopCause`: what stopped it (acpmux hub/stop_cause.rs), nil when the record names none.
+    case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date, stopCause: String? = nil)
     /// The record seq of a turn's `turn_result`: the turn a fork through it keeps
     /// (`acp.session.fork {throughSeq}`, the Mac's Edit and Resend of an earlier prompt).
     case turnSeq(turnId: String, seq: Int)
@@ -134,10 +136,23 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// showed: they go in before `beforeTurnID`, continuing the turn the chat had last.
     /// `done`: the gap is filled.
     case gapPage([AgentSessionEvent], done: Bool)
+    /// The chat's first turns, read ahead from the start of the log while older history is still
+    /// on the Mac (``AgentSessionSource/loadFirstPage()``): whole turns, oldest first, with turns
+    /// still on the Mac between them and the oldest the chat holds. Empty: there is none any more.
+    case firstPage([AgentSessionEvent])
+    /// The turns after the first page (or after the last such page), read forward as the reader
+    /// scrolls down from it (``AgentSessionSource/loadAfterFirstPage()``). `done`: they reach
+    /// the oldest turn the chat held, nothing is left between. `failed`: the read did not land.
+    case forwardPage([AgentSessionEvent], done: Bool, failed: Bool)
     /// Whether the source is still reading the chat's history from the Mac (true) or has caught
     /// up with it (false). While it reads, the chat shows what it already has (kept rows) or a
     /// loading state, never the empty new-chat screen (``AgentChatStore/isLoadingHistory``).
     case historyLoading(Bool)
+    /// The source's read of the chat from the Mac is failing on a link that is up (the words to
+    /// say), or is not failing any more (nil: it caught up, or the link dropped and the
+    /// connection's own line speaks). A state the source takes back, unlike ``clientError(_:)``,
+    /// which answers something the person did and stays until they dismiss it or send again.
+    case loadFailed(String?)
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
     /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows
@@ -267,6 +282,23 @@ public struct AgentAttachment: Hashable, Sendable, Codable, Identifiable {
         return nil
     }
 
+    /// Whether the composer sends this to the Mac as it is added (``AttachmentUploads``): a file
+    /// or a video, which the prompt links by its path there. An image goes inside the prompt, and
+    /// a PDF small enough to go inline is read at send; a file already on the Mac goes as its link.
+    public var uploadsWhenAdded: Bool {
+        guard macPath == nil, imageMIMEType == nil, data != nil || fileURL != nil else { return false }
+        if kind == .image { return false }
+        if isPDF, (data?.count ?? byteCount ?? .max) <= Self.maxDocumentBytes { return false }
+        return true
+    }
+
+    /// What ``uploadsWhenAdded`` sends.
+    public var uploadPayload: LinkUpload.Payload? {
+        if let data { return .data(data) }
+        if let fileURL { return .file(fileURL) }
+        return nil
+    }
+
     /// The attachment as a preview reads it (composer and sent message alike).
     public var localFile: LocalFile { LocalFile(id: id, name: name, data: data, isImage: kind == .image, fileURL: fileURL) }
 
@@ -326,6 +358,10 @@ public protocol AgentSessionSource: AnyObject {
     func discardHandoff(_ draft: AgentHandoffDraft) async
     /// Loads the session's referenced files for the artifacts browser.
     var artifactSource: any ArtifactSource { get }
+    /// Sends a composer attachment to the Mac as soon as it is added (the chip's progress ring),
+    /// returning its path there, which the prompt then links. nil: the source uploads a prompt's
+    /// files when it is sent (a chat not started yet, a mock), and the chips show no progress.
+    var attachmentUploader: AttachmentUploads.Uploader? { get }
     /// The bytes of an attachment a recorded prompt names but this phone does not hold (an
     /// image another device or an earlier launch sent), or nil when the source can't read it.
     func attachmentData(_ attachment: AgentAttachment) async -> Data?
@@ -349,6 +385,22 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// Read the chat's first page ahead, once, while older history is still on the Mac: delivered
+    /// as ``AgentSessionEvent/firstPage(_:)`` (or as the last older page when it reaches the
+    /// turns held). Sources that hold the whole history do nothing.
+    func loadFirstPage()
+    /// Whether the source reads a first page (``loadFirstPage()``). Jump to top no longer uses it:
+    /// it goes to the oldest turn this phone holds, never to turns still on the Mac.
+    var readsFirstPage: Bool { get }
+    /// The reader is on the first page and nears its end: read the turns after it, delivered as
+    /// ``AgentSessionEvent/forwardPage(_:done:failed:)``.
+    func loadAfterFirstPage()
+    /// The reader left the first page before its turns met the ones held.
+    func leaveFirstPage()
+    /// How much of the chat the Mac still has before the oldest turn this phone has read, as a
+    /// share of what it has read (records not read over records read; nil: not known, or none).
+    /// A list as long as the whole chat keeps room for those turns by it (`ChatListLength`).
+    var earlierShare: Double? { get }
 
     // Chat polish parity (the Mac's copy rows, Session Info, bookmarks, permissions, Event
     // Inspector and Replay Conversation). Sources without one throw `AgentFeatureUnavailable`.
@@ -382,10 +434,16 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
+    public var attachmentUploader: AttachmentUploads.Uploader? { nil }
     public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) { ([], events()) }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public func loadFirstPage() {}
+    public var readsFirstPage: Bool { false }
+    public func loadAfterFirstPage() {}
+    public func leaveFirstPage() {}
+    public var earlierShare: Double? { nil }
     public func markSeen() {}
     public func stoppedReading() {}
     public var loadsHistory: Bool { false }

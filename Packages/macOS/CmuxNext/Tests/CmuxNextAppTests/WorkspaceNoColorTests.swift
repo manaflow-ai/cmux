@@ -66,13 +66,15 @@ struct WorkspaceNoColorTests {
     }
 
     /// Leo 2026-10-23 trimmed the workspace row menu: Remove All Workspace Colors is on a group's
-    /// menu and in the palette, not on every row.
-    @Test func removeAllWorkspaceColorsIsOnTheGroupMenuAndInThePalette() throws {
+    /// menu and in the palette, not on every row. The pointer menu trim (#76346) then left the bulk
+    /// action available from the palette and CLI.
+    @Test func removeAllWorkspaceColorsStaysAvailableInThePaletteAndCLI() throws {
         let catalog = ContextMenuCatalog.shared
-        #expect(catalog.referencedIDs(catalog.entries(for: .workspaceGroup)).contains("workspace.removeAllColors"))
+        #expect(!catalog.referencedIDs(catalog.entries(for: .workspaceGroup)).contains("workspace.removeAllColors"))
         #expect(!catalog.referencedIDs(catalog.entries(for: .workspaceRow)).contains("workspace.removeAllColors"))
         let descriptor = try #require(ActionRegistry.standard().descriptor(for: "workspace.removeAllColors"))
         #expect(descriptor.surfaces.contains(.palette))
+        #expect(descriptor.cliName == "workspace remove-all-colors")
     }
 
     /// Remove All Workspace Colors sets every listed group that draws a color to no color, once each.

@@ -1,9 +1,12 @@
 //! Provider reset and retry hints. Times are absolute milliseconds since Unix epoch.
-use chrono::{LocalResult, TimeZone, Utc};
+use chrono::{Datelike, LocalResult, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde_json::Value;
 
 const MAX_HINT_DELAY_MS: u64 = 8 * 24 * 60 * 60 * 1000;
+/// A reset that names its calendar day ("resets Dec 14 at 3pm") is the provider's own word for
+/// a weekly or monthly window, so it is believed further out than a bare wait.
+const MAX_DATED_DELAY_MS: u64 = 32 * 24 * 60 * 60 * 1000;
 
 fn seconds(s: &str) -> Option<u64> {
     s.trim().parse::<u64>().ok().filter(|v| *v > 0)
@@ -122,10 +125,40 @@ fn resets_in(error: &str, now_ms: u64) -> Option<u64> {
     bounded_deadline(now_ms.checked_add(total)?, now_ms)
 }
 
+/// The calendar day a weekly limit names ahead of its clock, as Claude Code writes it: "You've hit
+/// your weekly limit · resets Dec 14 at 3pm (America/Los_Angeles)" (2026-12-09). Unread, a desktop
+/// chat on that limit was held for a guessed hour, replayed, failed again at once, and replayed
+/// again (`bridge_hold.rs`). Gives the month, the day and what follows ("3pm ...").
+fn month_day(tail: &str) -> Option<(u32, u32, &str)> {
+    const MONTHS: [&str; 12] =
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let letters = tail.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (word, rest) = tail.split_at_checked(letters)?;
+    if word.len() < 3 {
+        return None;
+    }
+    let month = MONTHS.iter().position(|m| word.starts_with(m))?;
+    let rest = rest.trim_start_matches('.').trim_start();
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if !(1..=2).contains(&digits) {
+        return None;
+    }
+    let (day, rest) = rest.split_at_checked(digits)?;
+    let day = day.parse::<u32>().ok().filter(|d| (1..=31).contains(d))?;
+    let rest = ["st", "nd", "rd", "th"].iter().find_map(|s| rest.strip_prefix(s)).unwrap_or(rest);
+    let rest = rest.trim_start_matches(',').trim_start();
+    let rest = rest.strip_prefix("at ").unwrap_or(rest).trim_start();
+    Some((u32::try_from(month).ok()? + 1, day, rest))
+}
+
 fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     let lower = error.to_ascii_lowercase();
     let at = lower.find("resets ")? + "resets ".len();
     let tail = lower.get(at..)?.trim_start();
+    let (dated, tail) = match month_day(tail) {
+        Some((month, day, rest)) => (Some((month, day)), rest),
+        None => (None, tail),
+    };
     let end = tail.bytes().take_while(u8::is_ascii_digit).count();
     if end == 0 {
         return None;
@@ -157,6 +190,15 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     if let Ok(named) = zone.parse::<Tz>() {
         let utc = Utc.timestamp_millis_opt(now_ms as i64).single()?;
         let local_now = utc.with_timezone(&named);
+        if let Some((month, day)) = dated {
+            // This year's day, else next year's once it has passed.
+            return [local_now.year(), local_now.year() + 1]
+                .into_iter()
+                .filter_map(|year| chrono::NaiveDate::from_ymd_opt(year, month, day))
+                .filter_map(|date| named_deadline_ms(named, date, hour, minute, now_ms))
+                .find(|&deadline| deadline > now_ms)
+                .and_then(|deadline| dated_deadline(deadline, now_ms));
+        }
         let mut deadline = named_deadline_ms(named, local_now.date_naive(), hour, minute, now_ms)?;
         if deadline <= now_ms {
             deadline = named_deadline_ms(
@@ -172,6 +214,19 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     let offset = fixed_offset(&zone.to_ascii_lowercase())?;
     let local_now = now.to_offset(offset);
     let clock = time::Time::from_hms(hour, minute, 0).ok()?;
+    if let Some((month, day)) = dated {
+        let month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
+        let day = u8::try_from(day).ok()?;
+        return [local_now.year(), local_now.year() + 1]
+            .into_iter()
+            .filter_map(|year| time::Date::from_calendar_date(year, month, day).ok())
+            .filter_map(|date| {
+                let at = time::PrimitiveDateTime::new(date, clock).assume_offset(offset);
+                u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
+            })
+            .find(|&deadline| deadline > now_ms)
+            .and_then(|deadline| dated_deadline(deadline, now_ms));
+    }
     let mut deadline = u64::try_from(
         time::PrimitiveDateTime::new(local_now.date(), clock)
             .assume_offset(offset)
@@ -190,6 +245,10 @@ fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
         .ok()?;
     }
     Some(deadline)
+}
+
+fn dated_deadline(deadline: u64, now_ms: u64) -> Option<u64> {
+    deadline.checked_sub(now_ms).filter(|delay| *delay <= MAX_DATED_DELAY_MS).map(|_| deadline)
 }
 
 fn bounded_deadline(deadline: u64, now_ms: u64) -> Option<u64> {

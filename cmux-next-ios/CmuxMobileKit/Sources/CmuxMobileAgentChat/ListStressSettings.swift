@@ -90,6 +90,11 @@ public struct ListStressSettings: Equatable, Sendable {
     public var giant: Bool
     /// `CMUX_MOBILE_LIST_TALL_ANSWER=1` (chat): the newest answer is the 240-line log.
     public var tallAnswer: Bool
+    /// `CMUX_MOBILE_LIST_TALL_PARAGRAPH=N` (chat): the newest answer is one paragraph of N words
+    /// (`MockStressContent.paragraph`), taller than one label draws from about 4,000.
+    public var tallParagraph: Int?
+    /// `CMUX_MOBILE_LIST_TALL_CODE=N` (chat): the newest answer is one code block of N lines.
+    public var tallCode: Int?
     /// `CMUX_MOBILE_LIST_REFRESH_SECONDS=S`: a mock pull to refresh lasting S seconds.
     public var refreshSeconds: Double?
     /// `CMUX_MOBILE_LIST_PULL_TRACE=1`: the per-frame pull-to-refresh trace.
@@ -148,6 +153,8 @@ public struct ListStressSettings: Equatable, Sendable {
         noCardPictures = environment["CMUX_MOBILE_LIST_NO_CARD_PICTURES"] == "1"
         giant = environment["CMUX_MOBILE_LIST_GIANT"] == "1"
         tallAnswer = environment["CMUX_MOBILE_LIST_TALL_ANSWER"] == "1"
+        tallParagraph = environment["CMUX_MOBILE_LIST_TALL_PARAGRAPH"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+        tallCode = environment["CMUX_MOBILE_LIST_TALL_CODE"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
         refreshSeconds = environment["CMUX_MOBILE_LIST_REFRESH_SECONDS"].flatMap(Double.init)
         pullTrace = environment["CMUX_MOBILE_LIST_PULL_TRACE"] == "1"
         flood = environment["CMUX_MOBILE_LIST_FLOOD"].flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
@@ -184,6 +191,13 @@ public struct ListStressSettings: Equatable, Sendable {
 /// Deterministic agent-shaped text for the rig's replayed turns.
 enum MockStressContent {
     static let largeDiffLines = 2400
+
+    /// One paragraph of `words` words with no break in it, every tenth word numbered and the last
+    /// one "tallend<words>": an answer that is one very long paragraph.
+    static func paragraph(words: Int) -> String {
+        let filler = ["the", "dialer", "retries", "after", "each", "relay", "answer", "with", "backoff", "capped", "at", "thirty", "seconds"]
+        return (0..<max(words - 1, 0)).map { $0 % 10 == 0 ? "w\($0)x" : filler[$0 % filler.count] }.joined(separator: " ") + " tallend\(words)"
+    }
 
     /// A pasted raw log as a prompt: lines of mixed scripts and widths that wrap unevenly, with
     /// emoji and CJK (taller fallback fonts), tabs, ANSI escapes and an unbroken 400-character token.

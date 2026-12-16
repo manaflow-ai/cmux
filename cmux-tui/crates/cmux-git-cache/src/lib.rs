@@ -43,7 +43,9 @@
 pub mod archive;
 pub mod auth;
 pub mod breaker;
+mod busy_mac;
 pub mod cli;
+pub mod cpu;
 pub mod crates;
 pub mod credential;
 pub mod gitconfig;
@@ -51,6 +53,7 @@ pub mod lazy;
 mod low_priority;
 pub mod mirror;
 pub mod pkt;
+pub mod quiet;
 pub mod room;
 pub mod route;
 pub mod server;

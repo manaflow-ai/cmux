@@ -129,6 +129,25 @@ pub(crate) async fn hold_for_calm(
     }
 }
 
+/// End `hold` (a wait the watch started on its own) once the owner app is gone (`gone` turns or
+/// is true), as if it ended calm. With the app gone no pane holds a connection, so the swap cuts
+/// nothing a person sees; held on, it lands once the relaunched app's panes have connected again.
+/// Leo's NIGHTLY, 2026-12-08 19Z-21Z: each nightly update quit the app, the new bundle replaced
+/// this daemon, the watch held the swap for load, the app came back 2.5 s later and its version
+/// handoff restarted the daemon under its fresh panes: one drop per update, 4 in 3 h. A daemon no
+/// app owns never sees `gone` turn true, so nothing changes for it.
+pub(crate) async fn until_owner_gone(
+    mut gone: tokio::sync::watch::Receiver<bool>,
+    hold: impl std::future::Future<Output = bool>,
+) -> bool {
+    let left = async move { gone.wait_for(|gone| *gone).await.is_ok() };
+    tokio::select! {
+        biased;
+        true = left => true,
+        held = hold => held,
+    }
+}
+
 /// Run `hold`, a wait the update watch started on its own (the update lock, chat starts, an
 /// overloaded host), unless a client asks for the swap meanwhile ([`request_swap`], `asked`):
 /// `Some` with the hold's answer, or `None` when the ask cut it short. The watch sits in the hold,
@@ -229,6 +248,43 @@ pub(crate) fn request_swap() -> Option<String> {
     Some(why)
 }
 
+/// How long the folder this daemon's executable is in may stay gone, with no build back there,
+/// before the daemon exits. A daemon started from an app in a job's temporary folder ran on, with
+/// no parent, after the job ended and the folder was deleted: it held the account's acpmux home
+/// for hours from an app no one could start again. An update moves a bundle away and puts the new
+/// one there within seconds, well inside this bound; a host update holding the update lock is
+/// waited for first ([`LEASE_HOLD`]).
+pub(crate) const INSTALL_GONE_EXIT: Duration = Duration::from_secs(300);
+/// How often a gone install folder is looked at again while it stays gone.
+const INSTALL_GONE_LOOK: Duration = Duration::from_secs(15);
+
+/// [`INSTALL_GONE_EXIT`], shortened by `ACPMUX_TEST_INSTALL_GONE_EXIT_MS` in every build (the
+/// daemon lifecycle test).
+fn install_gone_exit() -> Duration {
+    if let Some(ms) =
+        std::env::var("ACPMUX_TEST_INSTALL_GONE_EXIT_MS").ok().and_then(|v| v.parse().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    INSTALL_GONE_EXIT
+}
+
+/// Whether the folder `installed` is in is gone (not found; one that cannot be read is not gone).
+pub(crate) fn install_gone(installed: &Path) -> bool {
+    installed.parent().is_some_and(|dir| {
+        std::fs::symlink_metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// Why the watch ended: the daemon stops either way.
+pub(super) enum Ended {
+    /// The new build took over a KeepAlive launchd job: exit for launchd to start it.
+    ForLaunchd,
+    /// The folder this daemon runs from has been gone [`INSTALL_GONE_EXIT`] with no build back
+    /// there: exit, not restart (nothing could start from it again).
+    InstallGone(String),
+}
+
 /// What woke the watch.
 enum Wake {
     /// The kernel watch saw the path or a folder above it change.
@@ -242,7 +298,9 @@ enum Wake {
 /// Watch the installed executable; swap once an update replaced it. The path, its identity and
 /// the kernel watch are taken here, when this is called (before the daemon says ready: an update
 /// right after ready is then a change, never the baseline); the future resolves only to exit for a KeepAlive job.
-pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> + Send + 'static {
+pub(super) fn watch(
+    args: Vec<String>,
+) -> impl std::future::Future<Output = Ended> + Send + 'static {
     let start = start();
     if let Some((installed, owned, _, _)) = &start {
         *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -255,6 +313,9 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
         let mut watching = true;
         // The next wait after a failed swap, by attempt; none after the last.
         let mut failed = 0usize;
+        // Since when the install folder has been gone ([`install_gone`]), while it is.
+        let mut gone_since: Option<Instant> = None;
+        let gone_exit = install_gone_exit();
         // lifetime-ok: this watcher is intentionally long-lived and wakes on kernel events or bounded retries.
         loop {
             let retry = failed.checked_sub(1).and_then(|i| RETRY_AFTER.get(i)).copied();
@@ -268,6 +329,7 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                 },
                 () = SWAP_NOW.notified() => Wake::Asked,
                 () = tokio::time::sleep(retry.unwrap_or(Duration::MAX)), if retry.is_some() => Wake::Retry,
+                () = tokio::time::sleep(INSTALL_GONE_LOOK.min(gone_exit)), if gone_since.is_some() => Wake::Changed,
             };
             let Some(why) = owned.lost() else {
                 failed = 0;
@@ -297,8 +359,28 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
             }
             if owned.lost().is_none() {
                 failed = 0;
+                gone_since = None;
                 continue;
             }
+            // The folder it runs from is gone (a job's temporary app deleted under it): no build
+            // comes back there, so past the bound the daemon exits rather than serve on from it.
+            if install_gone(&installed) {
+                let since = *gone_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= gone_exit {
+                    return Ended::InstallGone(format!(
+                        "{why}; the folder of {} has been gone {}s with no build back there",
+                        installed.display(),
+                        since.elapsed().as_secs()
+                    ));
+                }
+                tracing::info!(
+                    "update: {why}; the folder of {} is gone: this daemon exits if no build is back there within {}s",
+                    installed.display(),
+                    gone_exit.saturating_sub(since.elapsed()).as_secs()
+                );
+                continue;
+            }
+            gone_since = None;
             // The same build back at the installed path (an update put back the one it replaced,
             // or wrote this build again): no restart, only a new baseline.
             if runnable(&installed)
@@ -353,14 +435,24 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                     }
                 }
             }
-            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
+            if !matches!(wake, Wake::Asked)
+                && crate::gauges::host_overloaded()
+                && super::owner_exit::owner_gone()
+            {
+                tracing::info!(
+                    "update: the host is overloaded, but the owner app is gone: swapping now, before its panes connect again"
+                );
+            } else if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
                 tracing::info!(
                     "update: the host is overloaded; holding the swap up to {}s",
                     LOAD_HOLD.as_secs()
                 );
                 match unless_asked(
                     &SWAP_NOW,
-                    hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    until_owner_gone(
+                        super::owner_exit::gone_watch(),
+                        hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    ),
                 )
                 .await
                 {
@@ -398,7 +490,7 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
             })
             .await
             {
-                Ok((Swapped::New, ServiceRestart::ExitForLaunchd)) => return,
+                Ok((Swapped::New, ServiceRestart::ExitForLaunchd)) => return Ended::ForLaunchd,
                 Ok((Swapped::New, _)) => return std::future::pending().await,
                 Ok((Swapped::KeptOld(why), _)) => {
                     failed += 1;
@@ -542,6 +634,11 @@ impl Swap for ExeSwap {
         for k in super::STARTER_SESSION_MARKS {
             successor.env_remove(k);
         }
+        // Nor its starter's turn values and git context (`config::is_caller_scoped_key`): a
+        // daemon an older build started from a git hook hands the successor none of it.
+        for k in crate::config::inherited_caller_scoped_keys() {
+            successor.env_remove(k);
+        }
         // It follows the owner this daemon follows now (a relaunched app adopted after an update,
         // `owner_exit::adopt_if_relaunched`), not the pid this daemon inherited, which an update
         // quit; and it learns the owner's executable, so it can adopt the relaunched app too.
@@ -657,7 +754,7 @@ fn service_restart() -> ServiceRestart {
                 "--user",
                 "restart",
                 "--no-block",
-                crate::cli::daemon_service::SYSTEMD_SERVICE,
+                crate::daemon_service::SYSTEMD_SERVICE,
             ]
             .map(String::from)
             .to_vec(),
@@ -693,7 +790,7 @@ fn service_restart() -> ServiceRestart {
 /// Whether an XPC marker names one of acpmux's launchd jobs.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_acpmux_launchd_label(label: &str) -> bool {
-    label == crate::cli::daemon_service::LAUNCHD_LABEL
+    label == crate::daemon_service::LAUNCHD_LABEL
         || label.starts_with(crate::daemon::login_placement::LABEL_PREFIX)
 }
 
@@ -706,10 +803,18 @@ fn launchd_restart_plan(
     mut print: impl FnMut(&str) -> Option<String>,
 ) -> ServiceRestart {
     let gui = format!("gui/{uid}/{label}");
+    // The Background domain: a Mac with no GUI login loads com.acpmux.daemon here. Unprobed, the handover fell
+    // through to `kickstart -k gui/UID/LABEL`, which launchd answers 113 (no such service), so every update logged
+    // "the new build did not take over" and the daemon was restarted again and again.
+    let user = format!("user/{uid}/{label}");
     let system = format!("system/{label}");
     let mut gui_without_pid = false;
-    for job in [&gui, &system] {
+    let mut user_loaded = false;
+    for job in [&gui, &user, &system] {
         let output = print(job);
+        if job == &user {
+            user_loaded = output.is_some();
+        }
         let owner = output
             .as_deref()
             .and_then(|text| launchd_field(text, "pid"))
@@ -737,12 +842,12 @@ fn launchd_restart_plan(
     // The legacy LaunchAgent has a stable, exact label. If launchctl's GUI output is
     // unavailable or has no parseable pid, keep the old label-specific handoff rather
     // than detaching a second daemon. Hashed LaunchDaemon labels remain fail-closed.
-    if label == crate::cli::daemon_service::LAUNCHD_LABEL && gui_without_pid {
+    if label == crate::daemon_service::LAUNCHD_LABEL && gui_without_pid {
         return ServiceRestart::Command(vec![
             "launchctl".into(),
             "kickstart".into(),
             "-k".into(),
-            gui,
+            if user_loaded { user } else { gui },
         ]);
     }
     ServiceRestart::SupervisedButUnresolved { label: label.into(), pid }

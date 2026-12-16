@@ -260,14 +260,14 @@ test("a login turned off after the chat opened is not carried, whatever was read
   login.warm(1000);
   const first = await login.startFieldsSoon(2000);
   expect(first.github?.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
-  expect(first.github?.token).toBeUndefined();
+  expect("token" in (first.github ?? {})).toBe(false);
   expect(ghRuns()).toBe(ran + 1);
   login.warm(1000);
   await until(() => ghRuns() >= ran + 2);
   await sleep(2 * SLOW);
   const second = await login.startFieldsSoon(1000 + 61_000);
   expect(second.github?.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
-  expect(second.github?.token).toBeUndefined();
+  expect("token" in (second.github ?? {})).toBe(false);
   // Read ahead once, and again at the start: the first read was too old to stand for it.
   expect(ghRuns()).toBe(ran + 3);
 });

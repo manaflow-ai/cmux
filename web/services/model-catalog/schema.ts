@@ -18,6 +18,7 @@ export const DOCS_URL_HOSTS = [
   "docs.anthropic.com",
   "docs.claude.com",
   "github.com",
+  "kiro.dev",
   "opencode.ai",
   "vercel.com",
 ] as const;

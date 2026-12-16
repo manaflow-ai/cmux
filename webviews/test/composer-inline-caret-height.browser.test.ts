@@ -9,7 +9,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane, probeEngineOrSkip } from "./support/requireBrowserLane";
 
 await requireBrowserLane("composer-inline-caret-height.browser.test.ts", async () => {
   setDefaultTimeout(600_000);

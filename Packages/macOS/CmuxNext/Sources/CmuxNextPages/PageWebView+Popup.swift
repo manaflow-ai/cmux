@@ -59,7 +59,9 @@ extension PageWebView {
         return .object(["picked": picked.map(JSONValue.string) ?? .null])
     }
 
-    private func noteNativeChoice(at uptime: TimeInterval) {
+    /// Records a real native UI choice (a host popup, context menu, or native palette pick) as the
+    /// person's gesture on this page so follow-up calls pass `PageCallContext.userGesture`.
+    public func noteNativeChoice(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if chromiumSession != nil { chromiumUserInput(at: uptime) }
         else { webViewIfLoaded?.noteNativeMenuSelection(at: uptime) }
     }

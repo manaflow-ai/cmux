@@ -15,6 +15,7 @@ root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/scripts/measure" "$root/scripts/ci/lib"
 cp "$here/launch-fresh-install.sh" "$here/launch-premain.sh" "$here/launch-fresh-install-prompts.py" "$root/scripts/measure/"
+cp "$here/../ci/startup_paths.py" "$here/../ci/ci_process_tree.py" "$root/scripts/ci/"
 echo 'cmux_signing_runtime_guard() { return 0; }' >"$root/scripts/ci/lib/signing-runtime-guard.sh"
 fail() { echo "launch-fresh-install marker: $*" >&2; exit 1; }
 
@@ -94,28 +95,41 @@ cat >"$bin/pgrep" <<'SH'
 case "$2" in CoreServicesUIAgent) echo 100 ;; SecurityAgent) echo 300 ;; *) exit 1 ;; esac
 SH
 cat >"$bin/cua" <<'SH'
-#!/bin/sh
-echo "$2 $3" >>"$CUA_LOG"
-case "$2" in
-  list_windows) case "$3" in
-    *100*) if [ -e "$CUA_LOG.clicked" ]; then  # the pressed prompt is gone
-        echo '{"structuredContent":{"windows":[{"window_id":1,"is_on_screen":true},{"window_id":3,"is_on_screen":true}]}}'
-      else echo '{"structuredContent":{"windows":[{"window_id":1,"is_on_screen":true},{"window_id":2,"is_on_screen":true},{"window_id":3,"is_on_screen":true}]}}'; fi ;;
-    *300*) echo '{"structuredContent":{"windows":[{"window_id":9,"is_on_screen":true,"title":"Keychain Not Found"}]}}' ;;
-  esac ;;
-  get_window_state) case "$3" in
-    *'"window_id": 3'*) echo '{"structuredContent":{"elements":[{"role":"AXStaticText","value":"Something else"},{"role":"AXButton","title":"Cancel","element_token":"t3"}]}}' ;;
-    *) echo '{"structuredContent":{"elements":[{"role":"AXStaticText","value":"\"(null)\" is an app downloaded from the Internet. Are you sure you want to open it?"},{"role":"AXButton","title":"Open","element_token":"o"},{"role":"AXButton","title":"Cancel","element_token":"c"}]}}' ;;
-  esac ;;
-  click) : >"$CUA_LOG.clicked"; echo '{}' ;;
-esac
+#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1:] == ["mcp"]
+snapshot = None
+clicked = False
+for request in map(json.loads, sys.stdin):
+    if "id" not in request:
+        continue
+    payload = {}
+    if request["method"] == "tools/call":
+        tool = request["params"]["name"]
+        args = request["params"]["arguments"]
+        with open(os.environ["CUA_LOG"], "a") as log:
+            print(tool, json.dumps(args), file=log)
+        if tool == "list_windows":
+            ids = [9] if args["pid"] == 300 else ([1, 3] if clicked else [1, 2, 3])
+            payload = {"windows": [dict(window_id=i, is_on_screen=True) for i in ids]}
+        elif tool == "get_window_state":
+            snapshot = args["window_id"]
+            assert args["pid"] == 100 and snapshot != 1
+            text = "Something else" if snapshot == 3 else "“Test” is an app downloaded from the Internet."
+            payload = {"elements": [dict(role="AXStaticText", value=text),
+                                    dict(role="AXButton", title="Cancel", element_token="c")]}
+        elif tool == "click":
+            assert snapshot == args["window_id"] == 2
+            clicked = True
+            payload = {"success": True}
+    print(json.dumps({"id": request["id"], "result": {"structuredContent": payload}}), flush=True)
 SH
 chmod +x "$bin/pgrep" "$bin/cua"
 export CUA_LOG="$root/cua.log"
 : >"$CUA_LOG"
-out="$(PATH="$bin:$PATH" python3 -I "$root/scripts/measure/launch-fresh-install-prompts.py" "$bin/cua" press Cancel "1" "after q-1")"
+out="$(PATH="$bin:$PATH" python3 -I "$root/scripts/measure/launch-fresh-install-prompts.py" "$bin/cua" press Cancel "1" "after q-1" Test.app)"
 clicks="$(grep '^click ' "$CUA_LOG" || true)"
-[[ "$(wc -l < <(printf '%s\n' "$clicks"))" == 1 && "$clicks" == *'"window_id": 2'*'"element_token": "c"'* ]] || fail "wrong presses: $clicks"
+[[ "$(wc -l < <(printf '%s\n' "$clicks"))" -eq 1 && "$clicks" == *'"window_id": 2'*'"element_token": "c"'* ]] || fail "wrong presses: $clicks"
 grep -q '"pid": 300' "$CUA_LOG" && grep -E '^(get_window_state|click) .*"pid": 300' "$CUA_LOG" && fail "touched SecurityAgent: $(cat "$CUA_LOG")"
 grep -q '"action": "left: a keychain.*"owner": "SecurityAgent"' < <(printf '%s\n' "$out") || fail "the keychain panel is not named: $out"
 grep -q '"action": "pressed Cancel, prompt gone".*"window_id": 2' < <(printf '%s\n' "$out") || fail "no pressed row: $out"

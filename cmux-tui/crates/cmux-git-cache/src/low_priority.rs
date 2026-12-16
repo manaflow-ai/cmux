@@ -3,6 +3,13 @@
 //! Uses `nice -n 19` plus `ionice -c 2 -n 7` on Linux when `ionice` is on `PATH`. macOS and
 //! minimal Linux containers ship no `ionice`, so wrapping unconditionally in `ionice` fails every
 //! background mirror fill and repack with exit 127.
+//!
+//! On macOS `nice` alone leaves the disk at full priority: a fill's `index-pack` of
+//! manaflow-ai/cmux (4.37M objects) wrote at the same I/O tier as the person's apps and kept
+//! fseventsd busy on Leo's Mac (2026-12-10). There `taskpolicy -d throttle` puts the git (and the
+//! `index-pack`/`pack-objects` it starts, which inherit it) on the throttled disk tier. Not `-b`:
+//! background QoS also throttles the network and starves a job that has a deadline on a loaded
+//! Mac (hq `docs/handbook/job-outgrows-its-timeout.md` rule 9), and every fill has one.
 
 use std::ffi::OsStr;
 use std::sync::OnceLock;
@@ -61,26 +68,45 @@ fn ionice_available() -> bool {
     })
 }
 
-pub(crate) fn command_with(has_nice: bool, has_ionice: bool) -> Command {
+/// macOS's `taskpolicy`, by absolute path: an app's `PATH` often leaves out `/usr/sbin`.
+const TASKPOLICY: &str = "/usr/sbin/taskpolicy";
+
+fn taskpolicy_available() -> bool {
+    static HAS_TASKPOLICY: OnceLock<bool> = OnceLock::new();
+    *HAS_TASKPOLICY
+        .get_or_init(|| cfg!(target_os = "macos") && std::path::Path::new(TASKPOLICY).is_file())
+}
+
+/// The program and arguments that run `git` at background priority: each wrapper present
+/// `exec`s the next, so a timeout's kill still reaches git.
+pub(crate) fn argv_with(
+    has_nice: bool,
+    has_ionice: bool,
+    has_taskpolicy: bool,
+) -> Vec<&'static str> {
+    let mut argv = Vec::new();
     if has_nice {
-        let mut cmd = Command::new("nice");
-        cmd.args(["-n", "19"]);
-        if has_ionice {
-            cmd.args(["ionice", "-c", "2", "-n", "7"]);
-        }
-        cmd.arg("git");
-        cmd
-    } else if has_ionice {
-        let mut cmd = Command::new("ionice");
-        cmd.args(["-c", "2", "-n", "7", "git"]);
-        cmd
-    } else {
-        Command::new("git")
+        argv.extend(["nice", "-n", "19"]);
     }
+    if has_ionice {
+        argv.extend(["ionice", "-c", "2", "-n", "7"]);
+    }
+    if has_taskpolicy {
+        argv.extend([TASKPOLICY, "-d", "throttle"]);
+    }
+    argv.push("git");
+    argv
+}
+
+pub(crate) fn command_with(has_nice: bool, has_ionice: bool, has_taskpolicy: bool) -> Command {
+    let argv = argv_with(has_nice, has_ionice, has_taskpolicy);
+    let mut cmd = Command::new(argv[0]);
+    cmd.args(&argv[1..]);
+    cmd
 }
 
 pub(crate) fn command() -> Command {
-    command_with(nice_available(), ionice_available())
+    command_with(nice_available(), ionice_available(), taskpolicy_available())
 }
 
 #[cfg(test)]
@@ -93,9 +119,12 @@ mod tests {
     async fn low_priority_git_runs_with_and_without_ionice() {
         for (label, mut cmd) in [
             ("detected", command()),
-            ("nice-only", command_with(true, false)),
-            ("bare-git", command_with(false, false)),
-        ] {
+            ("nice-only", command_with(true, false, false)),
+            ("bare-git", command_with(false, false, false)),
+        ]
+        .into_iter()
+        .chain(taskpolicy_available().then(|| ("taskpolicy", command_with(true, false, true))))
+        {
             cmd.arg("--version");
             let ran = crate::mirror::run(cmd, None, Duration::from_secs(30)).await.expect(label);
             assert!(
@@ -110,6 +139,23 @@ mod tests {
                 String::from_utf8_lossy(&ran.stdout)
             );
         }
+    }
+
+    /// The disk tier is lowered on macOS, and never with `-b` (background QoS starves a fill
+    /// with a deadline on a loaded Mac and throttles its network).
+    #[test]
+    fn a_mac_fill_runs_on_the_throttled_disk_tier_not_background_qos() {
+        assert_eq!(
+            argv_with(true, false, true),
+            ["nice", "-n", "19", TASKPOLICY, "-d", "throttle", "git"]
+        );
+        assert_eq!(argv_with(false, false, false), ["git"]);
+        assert_eq!(
+            argv_with(true, true, false),
+            ["nice", "-n", "19", "ionice", "-c", "2", "-n", "7", "git"]
+        );
+        assert!(!argv_with(true, true, true).contains(&"-b"));
+        assert_eq!(taskpolicy_available(), cfg!(target_os = "macos"));
     }
 
     #[test]

@@ -177,7 +177,7 @@ impl Peer {
         }
     }
 
-    fn unused_for(&self) -> Duration {
+    pub(crate) fn unused_for(&self) -> Duration {
         let at = *self.wanted.demand.used_at.lock().unwrap_or_else(|e| e.into_inner());
         Instant::now().saturating_duration_since(at)
     }

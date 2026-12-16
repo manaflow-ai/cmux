@@ -4,11 +4,11 @@
 //! online machine of the user's own (same login, not tagged, not shared
 //! in), a few at a time and at most [`MAX_PROBES`].
 
-use crate::cli::host_enroll::SshFailure;
-use crate::cli::host_peering::{Io, Live, Ran};
-use crate::cli::hosts::checked_host;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::host_enroll::SshFailure;
+use crate::host_peering::{Io, Live, Ran};
+use crate::hosts::checked_host;
+use crate::output::print_json;
 use crate::tailnet::{Node, Status};
 use anyhow::Result;
 use serde::Serialize;
@@ -195,7 +195,7 @@ pub(crate) async fn list_with(
 }
 
 pub(crate) async fn run(client: &Client, probe: bool, json_out: bool) -> Result<()> {
-    crate::cli::host_enroll::lead_process_group_if_asked();
+    crate::host_enroll::lead_process_group_if_asked();
     let (tailnet, list) = list_with(&Live(Some(client)), probe).await?;
     if json_out {
         print_json(&json!({"tailnet": tailnet, "candidates": list}));

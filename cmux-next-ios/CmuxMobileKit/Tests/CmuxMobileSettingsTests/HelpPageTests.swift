@@ -28,6 +28,8 @@ import CmuxTelemetryUplink
         let suite = "HelpPageTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // An upgrade without a saved choice behaves like a new install.
+        #expect(!TelemetryPreference.appStoreShares(defaults))
         #expect(TelemetryPreference.appStoreShares(defaults) == TelemetryPreference.appStoreDefaultOn)
         TelemetryPreference.setUserChoice(true, defaults: defaults)
         #expect(TelemetryPreference.appStoreShares(defaults))

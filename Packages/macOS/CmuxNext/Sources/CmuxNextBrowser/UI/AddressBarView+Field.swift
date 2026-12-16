@@ -14,7 +14,7 @@ extension AddressBarView: OmnibarPopupSurface {
 
     func pastedText() -> String? {
         let string = NSPasteboard.general.string(forType: .string)
-        let raw = string?.isEmpty == false ? string! : (NSURL(from: NSPasteboard.general)?.absoluteString ?? "")
+        let raw = string.flatMap { $0.isEmpty ? nil : $0 } ?? (NSURL(from: NSPasteboard.general)?.absoluteString ?? "")
         let text = OmnibarRules.sanitizedForPaste(raw).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
     }
@@ -32,6 +32,7 @@ extension AddressBarView: OmnibarPopupSurface {
     }
 
     func showRows(_ rows: [BrowserSuggestion], highlighted: Int?) {
+        keptCard.end() // the rows are this tab's own
         guard let window else { return }
         panel.show(rows, highlighted: highlighted, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window)
     }
@@ -58,7 +59,8 @@ extension AddressBarView: OmnibarPopupSurface {
 
     func highlightRow(_ row: Int?) { panel.highlight(row) }
 
-    func dismissRows() { panel.dismiss() }
+    /// A card kept over its tab's close stays where it is (`OmnibarKeptCard`); any other goes at once.
+    func dismissRows() { if keptCard.isKept, panel.isVisible { panel.keep() } else { panel.dismiss() } }
 }
 
 extension AddressBarView: OmnibarFieldEditorSink {

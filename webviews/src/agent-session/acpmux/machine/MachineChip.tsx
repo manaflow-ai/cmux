@@ -19,7 +19,7 @@
 // Session Info's machine row opens this same menu (`trigger="row"`, MachineRowMenu.tsx; Leo, 2026-12-01: "the device
 // name section can be like either context menu where it's like the bottom center composer thing"), with the chat's
 // place choices (Local, AutoCloud, Cloud) and the plan's gate at its foot.
-import { memo, useEffect, useId, useMemo, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import {
   Menu,
   MenuButton,
@@ -43,17 +43,15 @@ import {
 } from "../hybrid/machinePlace";
 import { MACHINE_KIND_LABELS } from "../session-info/environmentSectionModel";
 import { ChevronIcon } from "../ComposerPickers";
-import { EnvironmentIcon } from "../EnvironmentPicker";
+import { EnvironmentIcon } from "../environmentPickerIcons";
 import type { OffloadKind, OffloadReasons } from "../environments";
-import { useHeaderState, type HeaderMoveTarget } from "../header/headerState";
+import type { HeaderMoveTarget } from "../header/headerState";
 import { useT, type Translate } from "../i18n";
 import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
 import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
 import { CHAT_COLUMN } from "../modelPickerLayout";
-import { SESSION_INFO } from "../session-info/sessionInfoSelectors";
 import { peerCloudMachine } from "../peerCloudMachine";
-import type { PlaceClaims } from "../place/usePlace";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import {
   STATE_WORDS,
@@ -70,7 +68,6 @@ import {
   type MachineChipWhere,
   failedLines,
 } from "./machineChipModel";
-import { machineChipActions } from "./machineChipActions";
 import "./machineChip.css";
 
 export type MachineChipActions = {
@@ -232,7 +229,6 @@ export function MachineChipView({
   const t = useT();
   const failedId = useId();
   const retrying = useRef(false);
-  const rowButton = useRef<HTMLButtonElement | null>(null);
   const where = machineWhere(place, machine);
   // The name on screen: never a raw id (useMachineName); the id stays for the lookup and the tooltip.
   const shown = useMachineName(where.kind, where.name);
@@ -327,7 +323,6 @@ export function MachineChipView({
           data-menu="Machine"
           data-state={state}
           aria-haspopup="menu"
-          buttonRef={rowButton}
         >
           <span className="acpmux-machine-chip-icon">
             {state === "ready" ? <EnvironmentIcon kind={where.kind} name={name} /> : <StateDot state={state} />}
@@ -357,12 +352,11 @@ export function MachineChipView({
       )}
       <MenuPopup
         label={label}
+        // Session Info's row: the menu opens at the row and covers the rows under it (Share screen, the folder, the
+        // branch) on purpose. Leo, 2026-12-05: 'you guys saying "waah overlap" well that's the whole point' /
+        // "you might as well just leave it overlapped". Never re-anchor it under the panel or to the left.
         side={row ? "bottom" : "top"}
         align={row ? "end" : "center"}
-        // Session Info's row: the menu hangs under the whole panel, at its trailing edge, so it covers none of the
-        // rows behind it (Share screen, the folder, the branch) the way a menu under the row did. Leo, 2026-12-05,
-        // on the one-list chooser: "i think those are actually kind of fine? we can fix forwrd".
-        {...(row ? { anchor: () => rowButton.current?.closest(SESSION_INFO) ?? rowButton.current } : {})}
         {...(!row ? { boundary: CHAT_COLUMN } : {})}
         className="acpmux-quick-menu acpmux-machine-menu"
       >
@@ -511,96 +505,3 @@ export function MachineChipView({
     </Menu>
   );
 }
-
-/// The chip in the composer's foot: nothing until the chat has started.
-function MachineChipMount({
-  session,
-  kind,
-  name,
-  localName,
-  ramFreeGB,
-  load1,
-  cores,
-  connected,
-  summaryKnown = true,
-  onRefresh,
-  offloads,
-  offloadReasons,
-  onOffload,
-  onMoveTo,
-  say,
-  claims,
-}: {
-  session: string | undefined;
-  /// Where the chat's agent runs (chatMachine.ts), as primitives so a token's render keeps the memo.
-  kind: MachineChipWhere["kind"];
-  name?: string | undefined;
-  localName?: string | undefined;
-  /// The machine's last reading (acpmux peer health), as primitives for the same reason.
-  ramFreeGB?: number | undefined;
-  load1?: number | undefined;
-  cores?: number | undefined;
-  /// Whether acpmux holds a live link to the peer (false when disconnected/asleep).
-  connected?: boolean | undefined;
-  /// False while a reopened chat's summary has not arrived yet, avoiding a brief "This Mac" flash.
-  summaryKnown?: boolean | undefined;
-  /// Refreshes peer health and tab state when the menu opens.
-  onRefresh?: (() => void) | undefined;
-  offloads?: readonly OffloadKind[] | undefined;
-  offloadReasons?: OffloadReasons | undefined;
-  onOffload?: ((kind: OffloadKind) => void) | undefined;
-  onMoveTo?: ((id: string) => void) | undefined;
-  say?: (text: string) => void;
-  claims?: () => PlaceClaims;
-}) {
-  const { place, moveTargets } = useHeaderState();
-  const machine = useMemo<MachineChipWhere>(() => ({ kind, ...(name ? { name } : {}) }), [kind, name]);
-  const resources = useMemo<MachineResources | undefined>(
-    () =>
-      ramFreeGB !== undefined && cores !== undefined
-        ? {
-            ramFreeGB,
-            // Omit the load meter (cores: 0) when load1 is missing rather than fabricating 0/N cores busy.
-            cores: load1 !== undefined ? cores : 0,
-            coresBusy: load1 !== undefined ? Math.round(load1) : 0,
-            ...(load1 !== undefined ? { load1 } : {}),
-            busy: false,
-            lowMemory: false,
-          }
-        : undefined,
-    [ramFreeGB, load1, cores],
-  );
-  const actions = useMemo(
-    () =>
-      session
-        ? machineChipActions(
-            session,
-            (move) => onOffload?.(move),
-            (id) => onMoveTo?.(id),
-            say,
-            claims,
-          )
-        : undefined,
-    [session, onOffload, onMoveTo, say, claims],
-  );
-  if (!actions) return null;
-  const activePlace = place && (!place.move?.session || place.move.session === session) ? place : undefined;
-  if (!summaryKnown && !activePlace) return null;
-  return (
-    <MachineChipView
-      machine={machine}
-      localName={localName}
-      place={activePlace}
-      resources={resources}
-      connected={connected}
-      onRefresh={onRefresh}
-      offloads={offloads}
-      offloadReasons={offloadReasons}
-      targets={onMoveTo ? moveTargets : []}
-      actions={actions}
-    />
-  );
-}
-
-/// Drawn again only when its props change: the composer renders on every streamed token.
-export const MachineChip = memo(MachineChipMount);

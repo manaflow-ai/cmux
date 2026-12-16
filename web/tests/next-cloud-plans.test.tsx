@@ -77,7 +77,9 @@ describe("cmux Cloud plans", () => {
     expect(page.match(/Then \$0\.08 an hour/g)).toHaveLength(1);
     expect(page.match(/Then machines pause until next month unless you upgrade\./g)).toHaveLength(2);
     expect(page).toContain("Billed by the second, shown by the minute");
-    expect(page).toContain("Model usage is not included.");
+    // Every plan, and no plan, has free shared-data model usage when signed in; a plan adds zero data retention
+    // (cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
+    expect(page.match(/Model usage is free in shared-data mode for everyone signed in\. Zero data retention usage comes with the plan\./g)).toHaveLength(3);
   });
 
   test("Japanese copy carries the same numbers", async () => {

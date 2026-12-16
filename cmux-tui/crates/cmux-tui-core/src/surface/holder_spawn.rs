@@ -65,7 +65,16 @@ impl Surface {
             env,
         };
         let service = HolderService::for_root(&spawn.host_root)?;
-        let terminal = service.spawn(&request, &spawn.seed)?;
+        let terminal = service.spawn(&request, &spawn.seed).map_err(|error| {
+            if cmux_holder::spawn_found_no_free_pty(&error) {
+                anyhow::Error::new(crate::terminal_host_protocol::HostLaunchFailure::bounded(
+                    crate::terminal_host_protocol::HostLaunchFailureKind::PtyCapacityExhausted,
+                    error.to_string(),
+                ))
+            } else {
+                error.into()
+            }
+        })?;
         crate::debug_spans::mark("surface.holder_spawned");
         let launched = Self::run_on_holder(
             &terminal,

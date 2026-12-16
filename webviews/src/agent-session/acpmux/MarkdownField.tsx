@@ -35,6 +35,7 @@ import {
   selectionParts,
   sliceHoldsInline,
   wholeSelected,
+  INLINE_NODE,
   INLINE_REMOVE,
   onlyInline,
 } from "./composer/inlineNode";
@@ -61,6 +62,7 @@ import { CMUX_LINK_ICONS, knownCmuxLink, subscribeCmuxLinks } from "./chips/cmux
 import { agentMaskUrl } from "../shared/agentBrandMask";
 import { iconMaskUrl } from "./icons/iconMask";
 import { toolOfHref, TOOL_MENTIONS } from "./toolMentions";
+import { loadToolMentionTiles } from "./toolMentionTileStore";
 import { subscribeLanguage, translate } from "./i18n";
 import { subscribeIconFamily } from "./icons/iconPack";
 import { cmuxLinkLook } from "./chips/cmuxLinkLook.experiment";
@@ -95,7 +97,7 @@ import { undoInputRule } from "@milkdown/kit/prose/inputrules";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
-import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
+import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
@@ -137,7 +139,12 @@ function draftLinkTitles(): DeeplinkTitles {
           ? undefined
           : ((info.kind === "chat" ? agentMaskUrl(info.harness) : undefined) ??
             iconMaskUrl(CMUX_LINK_ICONS[info.kind])),
-    image: (info) => (info.tool ? TOOL_MENTIONS.find((tool) => tool.icon === info.tool)?.image : undefined),
+    image: (info) => {
+      if (!info.tool) return undefined;
+      const tile = TOOL_MENTIONS.find((tool) => tool.icon === info.tool)?.image;
+      if (!tile) void loadToolMentionTiles().catch(() => undefined);
+      return tile;
+    },
   };
 }
 
@@ -650,13 +657,15 @@ function typedText(remark: RemarkParser, markdown: string): string {
   return clean(String(remark.stringify(asWritten(tree) as unknown as Parameters<RemarkParser["stringify"]>[0])));
 }
 
-/** Whether the document holds any text; stops at the first text node, where `textContent` would
- * join a long prompt's every character per key. */
-function hasText(doc: ProseNode): boolean {
+/** Whether the document holds any draft content (text, inline attachment chip, or quote block);
+ * stops at the first match, where `textContent` would join a long prompt's every character per key. */
+function hasDraftContent(doc: ProseNode): boolean {
   let found = false;
   doc.descendants((node) => {
     if (found) return false;
-    if (node.isText && node.text) found = true;
+    if ((node.isText && node.text) || node.type.name === INLINE_NODE || node.type.name === "blockquote") {
+      found = true;
+    }
     return !found;
   });
   return found;
@@ -671,13 +680,29 @@ function readDomSelection(view: EditorView) {
   observer?.flush?.();
 }
 
+function inlineTextLength(block: ProseNode, to: number, leafTextLength: number | undefined): number {
+  let length = 0;
+  let pos = 0;
+  for (let index = 0; index < block.childCount && pos < to; index += 1) {
+    const child = block.child(index);
+    const end = pos + child.nodeSize;
+    if (child.isText) length += Math.min(end, to) - pos;
+    else if (end <= to)
+      length += leafTextLength ?? (child.type.spec.leafText ? child.type.spec.leafText(child).length : 0);
+    pos = end;
+  }
+  return length;
+}
+
 function caretOf(view: EditorView): number {
   const { selection, doc } = view.state;
   const first = doc.firstChild;
   if (!first) return 0;
   const start = 1;
   const end = start + first.content.size;
-  if (selection.from < start || selection.from > end) return first.textContent.length + 1;
+  if (selection.from < start || selection.from > end)
+    return (first.isTextblock ? inlineTextLength(first, first.content.size, undefined) : first.textContent.length) + 1;
+  if (first.isTextblock) return inlineTextLength(first, selection.from - start, 1);
   return doc.textBetween(start, selection.from, "\n", "\n").length;
 }
 
@@ -869,17 +894,56 @@ function liftEmptyListItem(state: EditorState, dispatch?: EditorView["dispatch"]
   return liftListItem(item)(state, dispatch);
 }
 
-/// Inserts a new line: splits a non-empty list item, lifts an empty one out of its list, or runs
-/// ProseMirror's base Enter command.
+/// Finds the enclosing `table` ancestor depth at `$pos`, or -1 outside a table.
+function tableDepthAt($pos: ResolvedPos, table: NodeType): number {
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if ($pos.node(depth).type === table) return depth;
+  }
+  return -1;
+}
+
+/// Exits a table into a paragraph below it so Shift-Return / Option-Return inside a pasted table
+/// moves onto a new line (table cells hold a single paragraph, so `baseKeymap.Enter` cannot split
+/// them and Milkdown's `hardbreakFilterPlugin` drops hardbreaks inside tables).
+function exitTableLine(state: EditorState, dispatch?: EditorView["dispatch"]): boolean {
+  const { table, paragraph } = state.schema.nodes;
+  if (!table || !paragraph) return false;
+  const { $head, $from } = state.selection;
+  const headDepth = tableDepthAt($head, table);
+  const $pos = headDepth >= 0 ? $head : $from;
+  const tableDepth = headDepth >= 0 ? headDepth : tableDepthAt($from, table);
+  if (tableDepth < 0) return false;
+  const afterPos = $pos.after(tableDepth);
+  const parent = $pos.node(tableDepth - 1);
+  const indexAfter = $pos.indexAfter(tableDepth - 1);
+  const nextSibling = indexAfter < parent.childCount ? parent.child(indexAfter) : null;
+  if (nextSibling?.type === paragraph && nextSibling.content.size === 0) {
+    if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, afterPos + 1)).scrollIntoView());
+    return true;
+  }
+  if (!parent.canReplaceWith(indexAfter, indexAfter, paragraph)) return false;
+  const empty = paragraph.createAndFill();
+  if (!empty) return false;
+  if (dispatch) {
+    const tr = state.tr.insert(afterPos, empty);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, afterPos + 1)).scrollIntoView());
+  }
+  return true;
+}
+
+/// Inserts a new line: splits a non-empty list item, lifts an empty one out of its list, runs
+/// ProseMirror's base Enter command, or exits a table into a paragraph below it.
 function splitOrLiftLine(state: EditorState, dispatch?: EditorView["dispatch"], editorView?: EditorView): boolean {
   const item = state.schema.nodes.list_item;
   const enter = baseKeymap.Enter!;
-  return chainCommands(...(item ? [splitListItem(item), liftEmptyListItem, enter] : [enter]))(
+  return chainCommands(...(item ? [splitListItem(item), liftEmptyListItem, enter] : [enter]), exitTableLine)(
     state,
     dispatch,
     editorView,
   );
 }
+
+const plainEnter = chainCommands(baseKeymap.Enter!, exitTableLine);
 
 /// The plain field's keys (`literal` / `plainInput`), in place of the rich keymap. Plain omnibar input
 /// still needs the browser's editing shortcuts; the rich keymap that provides them is removed in plain
@@ -888,8 +952,8 @@ function literalKeymap(lines: { readonly current: boolean }): Plugin {
   return keymap({
     ...baseKeymap,
     "Mod-a": selectAll,
-    "Shift-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
-    "Alt-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
+    "Shift-Enter": (state, dispatch, editorView) => !lines.current || plainEnter(state, dispatch, editorView),
+    "Alt-Enter": (state, dispatch, editorView) => !lines.current || plainEnter(state, dispatch, editorView),
     "Mod-z": undo,
     "Shift-Mod-z": redo,
     "Mod-y": redo,
@@ -1139,7 +1203,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   /// Asks the surface about typed or pasted text first; true when it consumed it.
   const beforeInput = (editorView: EditorView, text: string, paste = false) =>
     latest.current.onBeforeInput?.(text, {
-      empty: !hasText(editorView.state.doc),
+      empty: !hasDraftContent(editorView.state.doc),
       composing: composing.current || editorView.composing,
       paste,
     }) === true;

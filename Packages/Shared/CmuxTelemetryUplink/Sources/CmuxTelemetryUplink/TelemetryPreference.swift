@@ -1,8 +1,8 @@
 import Foundation
 
-/// The person's choice about sharing diagnostics (Settings → Help → Diagnostics → Share diagnostics).
+/// The person's choice about sharing diagnostics (Settings → Share diagnostics).
 ///
-/// Only an App Store build honours it: the cmux team and TestFlight builds always send
+/// Only an App Store build honours it: the cmux team and cmux INTERNAL builds always send
 /// (docs/OBSERVABILITY.md, "Who sends"). Nil means the person has not chosen, and the build's
 /// default applies (the uplink owns that default).
 public struct TelemetryPreference {
@@ -10,10 +10,8 @@ public struct TelemetryPreference {
     /// The `UserDefaults` key the Settings switch and the uplink share.
     public static let key = "diagnostics.share"
 
-    /// Whether an App Store build shares diagnostics until the person chooses. Off until the
-    /// privacy-policy decision lands (PrivacyInfo.xcprivacy, the App Store Connect privacy label and
-    /// the review note); flipping it is that PR's one-line change. The uplink, Sentry and the
-    /// Settings switch all read this, never their own copy.
+    /// The uplink, Sentry and Settings share this fallback for new installs and upgrades.
+    /// An explicit choice always takes precedence for regular App Store accounts.
     public static let appStoreDefaultOn = false
 
     /// What an App Store build does now: the person's choice, else ``appStoreDefaultOn``.

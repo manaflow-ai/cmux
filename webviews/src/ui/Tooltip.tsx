@@ -177,7 +177,7 @@ export function Tooltip({
               // On the App's glass under the page (glass/hostGlass.ts): a card at the popover level, a
               // label at the chip level, the native tooltip's glass, blurring what it covers in place.
               {...(wraps
-                ? { "data-host-glass": "popover", "data-tooltip-card": "" }
+                ? { "data-host-glass": "popover", "data-host-glass-role": "card", "data-tooltip-card": "" }
                 : { "data-host-glass": "chip", "data-host-glass-cover": "" })}
             >
               {shortcut && <KeyHint keys={shortcut} className="ui-tooltip-hint" />}
@@ -301,9 +301,10 @@ export function AnchoredCard({
             id={id}
             className={cx("ui-tooltip ui-card ui-glass", className)}
             data-surface-role="hoverCard"
-            // The App's popover glass under the page (glass/hostGlass.ts); a card given `under` blurs
-            // what it covers itself.
+            // The App's hover card surface under the page (glass/hostGlass.ts, role `card`: the native
+            // hover card's, themed); a card given `under` blurs what it covers itself.
             data-host-glass="popover"
+            data-host-glass-role="card"
             data-host-glass-cover={under ? undefined : ""}
             data-state={state}
             data-instant={instant ? "" : undefined}

@@ -75,15 +75,21 @@ final class HomeChiefMicroHeader: NSView {
 }
 
 /// A hoverable borderless-at-rest row for the V3 minimal control card (`Harness`, `Model`, `Effort`,
-/// `Speed`, `Show Chief Pet`, `Primary Chief`, Connections, Automations). Keeps `control` as a direct
+/// `Speed`, `Primary Chief`, Connections, Automations). Keeps `control` as a direct
 /// subview so callers checking `control.superview` hide and show the whole row cleanly.
 @MainActor
 final class HomeChiefQuietRowView: NSView {
     static let minHeight: CGFloat = 34
+    /// A row in one of the popover's cards (``HomeChiefFormGroup/init(list:)``).
+    static let cardHeight: CGFloat = 36
     static let horizontalPadding: CGFloat = 8
     static let verticalPadding: CGFloat = 3
 
     let label = ThemedLabel(labelWithString: "")
+    /// False in a card: the row lifts its picker's ink on hover, with no fill (Messages' info rows).
+    var showsHoverFill = true {
+        didSet { applyTheme() }
+    }
     private weak var pickerChild: HomeChiefQuietPopUpButton?
     private var hover: PointerHover?
     private var isHovering = false {
@@ -146,6 +152,13 @@ final class HomeChiefQuietRowView: NSView {
         applyTheme()
     }
 
+    /// A row of one of the popover's cards: 36 pt high, no hover fill.
+    static func card(title: String, control: NSView) -> HomeChiefQuietRowView {
+        let row = HomeChiefQuietRowView(title: title, control: control, minHeight: cardHeight)
+        row.showsHoverFill = false
+        return row
+    }
+
     /// A multi-line hoverable row with arbitrary leading and trailing views (Connections, Automations).
     init(leading: NSView, trailing: NSView, minHeight: CGFloat = 36) {
         super.init(frame: .zero)
@@ -197,7 +210,7 @@ final class HomeChiefQuietRowView: NSView {
     private func applyTheme() {
         layer?.cornerRadius = Metrics.buttonCornerRadius
         performWithTheme {
-            let fill: NSColor? = isHovering && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil
+            let fill: NSColor? = isHovering && showsHoverFill && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil
             layer?.backgroundColor = fill?.cgColor
         }
     }

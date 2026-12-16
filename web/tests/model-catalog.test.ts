@@ -44,6 +44,7 @@ describe("projectCatalog", () => {
       ["hermes", "Hermes Agent", "hermes", "probe"],
       ["deepseek", "DeepSeek", "deepseek", "probe"],
       ["openclaw", "OpenClaw", "openclaw", "probe"],
+      ["kiro", "Kiro", "kiro", "probe"],
     ]);
     expect(catalog).toMatchObject({ schemaVersion: 1, generatedAt: NOW.toISOString(), source: "live" });
   });
@@ -152,6 +153,30 @@ describe("projectCatalog", () => {
     expect(() => validateCatalog(broken)).toThrow();
   });
 
+  test("specialized sub-line variants dated later than their base release do not lead catalog harnesses", () => {
+    const withVariant = structuredClone(feed) as Record<string, { models: Record<string, unknown> }>;
+    withVariant.openai!.models["gpt-2-base"] = {
+      id: "gpt-2-base",
+      name: "GPT 2 Base",
+      family: "gpt-base",
+      release_date: "2026-11-17",
+      tool_call: true,
+    };
+    withVariant.openai!.models["gpt-2-base-specialized"] = {
+      id: "gpt-2-base-specialized",
+      name: "GPT 2 Base Specialized",
+      family: "gpt-base",
+      release_date: "2026-11-24",
+      tool_call: true,
+    };
+    const projected = projectCatalog(withVariant, NOW);
+    const codex = harness(projected, "codex");
+    const ids = codex.models.map((model) => model.id);
+    expect(ids).toContain("gpt-2-base");
+    expect(ids).not.toContain("gpt-2-base-specialized");
+    expect(projected.models["openai/gpt-2-base-specialized"]).toBeDefined();
+  });
+
   test("a feed with no Claude or Codex models is refused", () => {
     expect(() => projectCatalog({ anthropic: { id: "anthropic", name: "Anthropic", models: {} } }, NOW)).toThrow();
     expect(() => projectCatalog("nope", NOW)).toThrow();
@@ -247,6 +272,7 @@ describe("the checked-in catalog", () => {
       "hermes",
       "deepseek",
       "openclaw",
+      "kiro",
     ]);
     expect(harness(catalog, "claude").models.length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(catalog))).toBeLessThan(MAX_CATALOG_BYTES);

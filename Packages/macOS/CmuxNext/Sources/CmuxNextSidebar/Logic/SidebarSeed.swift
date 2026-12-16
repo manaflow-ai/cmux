@@ -22,6 +22,15 @@ public struct SidebarSeed {
     /// `suppressed`: a failed first connection is terminal for this seed; a transient `connecting` callback must not
     /// re-arm the bars. Its `saved` is filled from `sections` at each merge.
     private var state = RustSidebarRules.SeedState()
+    /// The last `seed_merge` request and its plan. The rule is a pure function of the request and every sidebar
+    /// show asks it, mostly with nothing changed; an equal request reuses the plan instead of a JSON round trip
+    /// through `cmux_layout_reducer_json` on the main thread (field hang a2c77fb9fe).
+    private var seedMemo: (request: SeedRequest, plan: RustSidebarRules.SeedPlan)?
+    struct SeedRequest: Equatable {
+        var state: RustSidebarRules.SeedState, live: [RustSidebarRules.SeedSection], launching: Bool, failed: [String], unloaded: [String]
+    }
+    /// How many `seed_merge` calls reached Rust (tests).
+    private(set) var seedRustCalls = 0
     public let grace: SidebarPlaceholderGrace
     /// Keeps automatic connection labels quiet while retaining the saved rows (`holdingConnectingLabels`).
     public let connecting: SidebarPlaceholderGrace
@@ -52,7 +61,18 @@ public struct SidebarSeed {
                 .init(id: $0.id.rawValue, local: $0.kind == .local, status: $0.status.rawValue, needs_attention: $0.status.needsAttention)
             }, has_workspaces: !section.workspaces.isEmpty)
         }
-        guard let plan = RustSidebarRules.seed(request), plan.steps.count == live.count else { return live }
+        let key = SeedRequest(state: state, live: request.live ?? [], launching: launching, failed: request.failed ?? [],
+                              unloaded: request.unloaded ?? [])
+        let plan: RustSidebarRules.SeedPlan
+        if let memo = seedMemo, memo.request == key {
+            plan = memo.plan
+        } else {
+            seedRustCalls += 1
+            guard let answer = RustSidebarRules.seed(request) else { return live }
+            seedMemo = (key, answer)
+            plan = answer
+        }
+        guard plan.steps.count == live.count else { return live }
         // Cancel a pending grace callback before it can repopulate rows from the launch-only projection.
         if plan.settle_now { grace.keep([]) }
         var filled = live

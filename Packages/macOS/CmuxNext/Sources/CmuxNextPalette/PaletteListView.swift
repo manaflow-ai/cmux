@@ -60,6 +60,9 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
     private var hoveredID: String?
     /// No rubber band while every result fits.
     private var scrollFit: ScrollFitElasticity?
+    /// Raycast's knob (Lucas 2026-12-08, measured on a 2x capture): 6 pt wide, 2 pt from the card's edge, the
+    /// ink at about 40 % on the dark card; twice the shared thin knob, so it reads as a handle on the big card.
+    static let knobLook = ThinScroller.KnobLook(thickness: 6, expandedThickness: 8, alpha: 0.4, expandedAlpha: 0.5)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -68,6 +71,7 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         // The sidebar's thin knob on no track: the stock scroller drew a gray track on a Mac set to
         // show legacy scroll bars and took its width from every row (Lawrence 2026-11-15).
         SystemScrollers.followThin(self)
+        (verticalScroller as? ThinScroller)?.knobLook = Self.knobLook
         automaticallyAdjustsContentInsets = false
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("palette.column"))
         table.addTableColumn(column)
@@ -209,8 +213,22 @@ final class PaletteListView: OverlayScrollView, NSTableViewDataSource, NSTableVi
         refresh(id, hoverAnimated: animated)
     }
 
+    /// The list at rest: its first row (a header too) right under the top inset, nothing under the field.
+    func scrollToTop() {
+        let top = NSPoint(x: contentView.bounds.minX, y: -contentInsets.top)
+        guard contentView.bounds.origin != top else { return }
+        contentView.scroll(to: top)
+        reflectScrolledClipView(contentView)
+    }
+
     func scrollToSelection() {
         guard let id = selectedID, let row = rowIndexByID[id] else { return }
+        // The first result (only headers above it) puts the list at rest: scrolled to the row only, the list kept
+        // its header under the field, a header's height in (Lucas 2026-12-15, Cmd-Shift-P).
+        if rows[..<row].allSatisfy(\.isHeader) {
+            scrollToTop()
+            return
+        }
         // Keep the section header visible when selecting a section's first row.
         if row > 0, case .header = rows[row - 1] { table.scrollRowToVisible(row - 1) }
         table.scrollRowToVisible(row)
@@ -322,10 +340,7 @@ final class PaletteTableView: NSTableView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseMoved(with event: NSEvent) {

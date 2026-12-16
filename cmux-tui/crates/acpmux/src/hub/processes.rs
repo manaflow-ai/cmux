@@ -1229,39 +1229,18 @@ fn process_window_values(
 /// table mutex, stopping as soon as the page fills. An oversized command/detail becomes
 /// an explicit identity-preserving stub; a cursor/identity too large even for a stub is
 /// reported as an ordinary RPC error.
+#[path = "processes_paged.rs"]
+mod paged;
+#[cfg(test)]
+use paged::process_page_values_with_options;
+pub(crate) use paged::{ProcessListOrder, ProcessListState};
+
 fn process_page_values(
     processes: Vec<Process>,
     has_more: bool,
     budget: usize,
 ) -> Result<Value, RpcError> {
-    let mut rows = Vec::new();
-    let (mut used, mut last_id, mut next) = (64_usize, None::<String>, has_more);
-    for mut process in processes {
-        let id = process.id.clone();
-        let cursor_bytes = serde_json::to_string(&id)
-            .map_err(|e| RpcError::internal(format!("cannot encode process cursor: {e}")))?
-            .len();
-        process.output_bytes = process.output_file.as_deref().map(output_len);
-        let mut row = serde_json::to_value(process)
-            .map_err(|e| RpcError::internal(format!("cannot encode process row: {e}")))?;
-        let mut bytes = row.to_string().len();
-        if bytes.saturating_add(cursor_bytes).saturating_add(64) > budget {
-            let full_bytes = bytes;
-            row = process_stub(&row, full_bytes);
-            bytes = row.to_string().len();
-            if bytes.saturating_add(cursor_bytes).saturating_add(64) > budget {
-                return Err(RpcError::too_large(full_bytes));
-            }
-        }
-        if !rows.is_empty() && used.saturating_add(bytes).saturating_add(cursor_bytes) > budget {
-            next = true;
-            break;
-        }
-        used = used.saturating_add(bytes).saturating_add(1);
-        last_id = Some(id);
-        rows.push(row);
-    }
-    Ok(json!({"processes": rows, "nextCursor": if next { last_id } else { None }}))
+    paged::process_page_values_with_options(processes, has_more, budget, false, None, output_len)
 }
 
 /// Takes the output file a shell's session update names

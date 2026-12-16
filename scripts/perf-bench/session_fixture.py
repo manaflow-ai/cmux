@@ -23,7 +23,8 @@ What one fixture holds (``plan``; every count is fixed by the workspace count, n
               (changelog, keybindings, app store, automations, settings, cloud, the native New Tab page)
   sidebar     40 groups holding 3 of 4 workspaces, 1 in 100 pinned, 1 in 10 archived
 
-Cache: `$CI_SHARED_CACHE_DIR/session-fixtures/<key>` (else `~/.cache/cmux-session-fixtures`). The key is a hash of
+Cache: `$SESSION_FIXTURE_CACHE_DIR/<key>`, else `$CI_SHARED_CACHE_DIR/session-fixtures/<key>`, else
+`~/.cache/cmux-session-fixtures/<key>`. The key is a hash of
 the plan's inputs (the version of this file's mix, the workspace count, the tag) and the daemon's schema versions read
 from this checkout's cmux-tui sources (``schema_versions``), so a schema change builds a new fixture and nothing else
 does. A fixture is `session_real.py`'s saved-session folder (`state/` and `session-real.json`), so `session_real.py
@@ -40,7 +41,9 @@ Commands (each prints one `SESSION-FIXTURE <json>` line):
   ensure   the fixture's folder: from the cache, else built (needs no GUI)
   install  ensure, then put it in place as the tag's state (the app must not run); `uninstall` puts the old one back
   launch   ensure, then `session_real.py launch --saved`: install, launch, wait for every workspace in the app's model,
-           memory of the app and its daemons, a still of the window, the quit and the uninstall
+           memory of the app and its daemons, a still of the window, the quit and the uninstall.
+           `--sample-launch SECONDS`: then one more launch beside a `sample` of the app, whose report names what the
+           main thread did under the first-frame gate and the launch (which step grows with the session)
   fleet    `--sizes 1500,15000`: launch for each size, one report (`--suite=session-fixture` of split-spring.sh)
 
 Only on a fleet Mac, never on a person's Mac: a build starts thousands of shells (parked again in batches).
@@ -60,6 +63,7 @@ import tempfile
 import threading
 import time
 import uuid
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -72,6 +76,7 @@ MIX_VERSION = 1
 PAGE_PORT = 47811
 GROUPS = 40
 KEEP = 4  # fixtures kept per worker (the newest by use)
+LIST_WORKSPACES_MAX = 3000  # above this the whole workspace list is not asked for in one reply (see Filler.sidebar)
 PAGE_KINDS = ("changelog", "keybindings", "app-store", "automations", "settings", "cloud", "native-new-tab")
 COMMAND = "while :; do date; sleep 20; done"
 OTHER_MAC = "install:fixture-other-mac"
@@ -205,7 +210,10 @@ class Conn(sr.Conn):
     def resource(self, operation, params, key=None):
         rid = f"fx-{self.next_id}"
         self.next_id += 1
-        request = {"protocol": "cmux.protocol/2", "type": "request", "id": rid, "operation": operation, "params": params}
+        # Every resource names its machine and session; the daemon refuses one without them ("required selector is
+        # missing", the first fixture build on a Mac: no sidebar group and no archive was made).
+        request = {"protocol": "cmux.protocol/2", "type": "request", "id": rid, "operation": operation,
+                   "params": {"machine": "current", "session": "current", **(params or {})}}
         if key:
             request["idempotency_key"] = key
         self.sock.sendall((json.dumps(request) + "\n").encode())
@@ -390,14 +398,28 @@ class Filler:
             if isinstance(items, dict):
                 items = [dict(value, id=value.get("id", key)) if isinstance(value, dict) else value for key, value in items.items()]
             # Each workspace's own ids (numeric, key, public ws_ id) -> its fixture number, from one read of the tree.
+            # From what the fill itself was answered (each made workspace's id and key, in the forms a sidebar item
+            # spells them), and at sizes where the daemon can still answer it, from one read of the tree as well. At
+            # 15,000 workspaces `list-workspaces` is one reply too large for the daemon's outbound buffer: it closed the
+            # connection, and the first 15,000 build lost 39 minutes of work there.
             ids = {}
-            for entry in conn.must("list-workspaces").get("workspaces", []):
-                found = re.fullmatch(r"fx-(\d{5})", str(entry.get("name") or ""))
-                if not found:
-                    continue
-                for key, value in entry.items():
-                    if isinstance(value, str) and key not in ("name", "title", "cwd") and len(value) >= 6:
-                        ids[value] = int(found.group(1))
+            for number, made in self.made.items():
+                for value in (made.get("workspace"), made.get("key")):
+                    if isinstance(value, str) and len(value) >= 6:
+                        bare = value.replace("-", "")
+                        for form in (value, bare, bare[3:] if bare.startswith("ws_") else "ws_" + bare):
+                            ids[form] = number
+            # How many items the fill's own ids place, with no tree read: at a size that also reads the tree this says
+            # whether the large sizes, which cannot, will find their items.
+            out["items_found_by_fill_ids"] = sum(1 for item in items or [] if isinstance(item, dict) and self.number_of(item, ids) is not None)
+            if len(self.made) <= LIST_WORKSPACES_MAX:
+                for entry in conn.must("list-workspaces").get("workspaces", []):
+                    found = re.fullmatch(r"fx-(\d{5})", str(entry.get("name") or ""))
+                    if not found:
+                        continue
+                    for key, value in entry.items():
+                        if isinstance(value, str) and key not in ("name", "title", "cwd") and len(value) >= 6:
+                            ids[value] = int(found.group(1))
             item_of = {}  # fixture number -> item id
             for item in items or []:
                 if isinstance(item, dict):
@@ -463,6 +485,9 @@ class Filler:
 # ---------------------------------------------------------------- the cache
 
 def cache_root():
+    """SESSION_FIXTURE_CACHE_DIR, else the fleet worker's shared cache, else ~/.cache/cmux-session-fixtures."""
+    if os.environ.get("SESSION_FIXTURE_CACHE_DIR"):
+        return os.environ["SESSION_FIXTURE_CACHE_DIR"]
     base = os.environ.get("CI_SHARED_CACHE_DIR")
     return os.path.join(base, "session-fixtures") if base else os.path.join(sr.pwd.getpwuid(os.getuid()).pw_dir,
                                                                              ".cache", "cmux-session-fixtures")
@@ -473,10 +498,11 @@ def du_mb(path):
     return round(int(out[0]) / 1024, 1) if out and out[0].isdigit() else None
 
 
-def build(app, workspaces, to, threads=6, batch=10):
+def build(app, workspaces, to, threads=6, batch=10, tag=None):
     """Makes the fixture of `workspaces` for the bundle `app` in the new folder `to` (session_real's saved-session
-    folder) with no app: its daemon headless as the app's session, filled by ``Filler``, stopped keeping the layout."""
-    tag = sr.tag_of_app(app)
+    folder) with no app: its daemon headless as the app's session, filled by ``Filler``, stopped keeping the layout.
+    `tag`: the session of another tag's app (the bundle's daemon makes it; only that tag's app can launch on it)."""
+    tag = sr.check_tag(tag) if tag else sr.tag_of_app(app)
     binary = os.path.join(os.path.realpath(app), "Contents/Resources/bin/cmux-tui")
     if not os.path.isfile(binary):
         raise SystemExit(f"session_fixture: no daemon in {app} ({binary})")
@@ -559,10 +585,10 @@ def build(app, workspaces, to, threads=6, batch=10):
     return result
 
 
-def ensure(app, workspaces, root=None, threads=6, rebuild=False):
+def ensure(app, workspaces, root=None, threads=6, rebuild=False, tag=None):
     """The fixture folder of `workspaces` for `app`: from the cache when its key is there, else built into it.
-    {key, path, cached, build_seconds, size_mb, ...}."""
-    tag = sr.tag_of_app(app)
+    {key, path, cached, build_seconds, size_mb, ...}. `tag`: as ``build``'s."""
+    tag = sr.check_tag(tag) if tag else sr.tag_of_app(app)
     inputs = key_inputs(tag, workspaces)
     key = fixture_key(inputs)
     root = root or cache_root()
@@ -580,7 +606,7 @@ def ensure(app, workspaces, root=None, threads=6, rebuild=False):
         # A build that did not finish (no `ok`), or --rebuild: set aside, never reused, removed by `evict`.
         os.rename(path, f"{path}.stale-{uuid.uuid4().hex[:8]}")
     stage = os.path.join(root, f"{key}.building-{os.getpid()}-{uuid.uuid4().hex[:6]}")
-    result = build(app, workspaces, stage, threads=threads)
+    result = build(app, workspaces, stage, threads=threads, tag=tag)
     os.rename(stage, path)
     with open(ok, "w", encoding="utf-8") as handle:
         json.dump({"build_seconds": result["build_seconds"], "size_mb": result["size_mb"], "host": sr.host_facts().get("host"),
@@ -695,8 +721,10 @@ def launch_times(app):
         return {}
 
 
-def launch(app, workspaces, out, measure_seconds=20, timeout=600, socket_only=False):
-    """ensure, then `session_real.py launch --saved`: the launch on the fixture, the app's model, memory, a still."""
+def launch(app, workspaces, out, measure_seconds=20, timeout=600, socket_only=False, sample_launch=0):
+    """ensure, then `session_real.py launch --saved`: the launch on the fixture, the app's model, memory, a still.
+    `sample_launch` seconds: then a second launch beside a `sample` of the app (`<out>/sampled`), which names what the
+    main thread did under the first-frame gate and the launch; the first launch's times stay the ones for a table."""
     made = ensure(app, workspaces)
     os.makedirs(out, exist_ok=True)
     before = launch_times(app)
@@ -731,15 +759,36 @@ def launch(app, workspaces, out, measure_seconds=20, timeout=600, socket_only=Fa
                                                             "pre_main_ms", "workspaces", "launch_kind")}
     shown = ((result.get("launch") or {}).get("app_counts_at_load") or {}).get("workspaces") or 0
     result["verified"] = shown >= workspaces
+    if sample_launch and result["verified"]:
+        result["sampled_launch"] = sampled_launch(app, made["path"], os.path.join(out, "sampled"), sample_launch, timeout, socket_only)
     return result
 
 
-def run_fleet(app, sizes, out, socket_only=False):
+def sampled_launch(app, saved, out, seconds, timeout=600, socket_only=False):
+    """One more launch on the fixture at `saved`, beside a `sample` of the app from its spawn for `seconds`
+    (`session_real.py launch --sample-launch`): the sample's report, the launch marks of that launch and its exit."""
+    cmd = [sys.executable, os.path.join(HERE, "session_real.py"), "launch", "--app", app, "--saved", saved, "--out", out,
+           "--timeout", str(timeout), "--restore-timeout", "0", "--quit-timeout", "180", "--steps", "counts",
+           "--sample-launch", str(seconds)]
+    if socket_only:
+        cmd.append("--socket-only")
+    result = {"exit": subprocess.run(cmd).returncode}
+    try:
+        with open(os.path.join(out, "launch.json"), encoding="utf-8") as handle:
+            launched = json.load(handle)
+        result.update({k: launched.get(k) for k in ("launch_sample", "launch_marks_ms", "model_loaded_s", "failures")})
+    except (OSError, ValueError) as error:
+        result["error"] = str(error)
+    return result
+
+
+def run_fleet(app, sizes, out, socket_only=False, sample_launch=0):
     report = {"host": sr.host_facts(), "sizes": {}, "cache": cache_root()}
     for size in sizes:
         say(f"size {size}: ensure, install, launch")
         try:
-            report["sizes"][str(size)] = launch(app, size, os.path.join(out, f"ws{size}"), socket_only=socket_only)
+            report["sizes"][str(size)] = launch(app, size, os.path.join(out, f"ws{size}"), socket_only=socket_only,
+                                                sample_launch=sample_launch)
         except SystemExit as error:
             report["sizes"][str(size)] = {"error": str(error)}
         say(f"size {size}: " + json.dumps(summary_row(report["sizes"][str(size)])))
@@ -771,9 +820,13 @@ def main(argv=None):
             p.add_argument("--threads", type=int, default=6)
         if name == "ensure":
             p.add_argument("--rebuild", action="store_true", help="build again even when the cache has the key")
+            p.add_argument("--tag", help="build the session of another tag's app with this bundle's daemon")
         if name in ("launch", "fleet"):
             p.add_argument("--out", required=True)
             p.add_argument("--socket-only", action="store_true")
+            p.add_argument("--sample-launch", type=int, default=0, metavar="SECONDS",
+                           help="after each size's launch, launch once more beside a `sample` of the app for this long: "
+                                "what the main thread did under the first-frame gate and the launch (<out>/sampled)")
         if name == "fleet":
             p.add_argument("--sizes", default="1500,15000")
             p.add_argument("--json", help="write the report here too")
@@ -783,20 +836,20 @@ def main(argv=None):
     sr.stop_on_signals()
     app = os.path.realpath(args.app)
     if args.command == "key":
-        inputs = key_inputs(sr.tag_of_app(app), args.workspaces)
+        inputs = key_inputs(getattr(args, "tag", None) or sr.tag_of_app(app), args.workspaces)
         out = {"key": fixture_key(inputs), "inputs": inputs, "counts": plan_counts(args.workspaces)}
     elif args.command == "ensure":
-        out = ensure(app, args.workspaces, threads=args.threads, rebuild=args.rebuild)
+        out = ensure(app, args.workspaces, threads=args.threads, rebuild=args.rebuild, tag=args.tag)
     elif args.command == "install":
         out = prepare(app, args.workspaces, threads=args.threads)
     elif args.command == "uninstall":
         finish(app)
         out = {"uninstalled": True}
     elif args.command == "launch":
-        out = launch(app, args.workspaces, args.out, socket_only=args.socket_only)
+        out = launch(app, args.workspaces, args.out, socket_only=args.socket_only, sample_launch=args.sample_launch)
     else:
         sizes = [int(s) for s in args.sizes.split(",") if s.strip()]
-        out = run_fleet(app, sizes, args.out, socket_only=args.socket_only)
+        out = run_fleet(app, sizes, args.out, socket_only=args.socket_only, sample_launch=args.sample_launch)
         if args.json:
             with open(args.json, "w", encoding="utf-8") as handle:
                 json.dump(out, handle, indent=1)

@@ -332,7 +332,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
             // The store's order is the only order (plans/cmux-next/home-chat-pipeline-DESIGN.md 2.3): a
             // projection that came out of these actions in another order is rebuilt in the store's.
             passStep("dispatch", &mark)
-            if diff.rebuild || !orderMatchesStore() { rebuild() }
+            if diff.rebuild || !orderMatchesStore() { rebuild(pinToBottom: opening) }
             passStep("order+rebuild", &mark)
             for a in core.typing(store.state, wanted: typing) { controller.dispatch(a) }
             passStep("typing", &mark)
@@ -402,10 +402,10 @@ final class HomeProjection: @preconcurrency ChatIntents {
     /// The whole window again, without animation (MessagesLab has no action
     /// for it): `.replaceWindow`, then the pin or the first visible row's
     /// window position is restored.
-    func rebuild() {
+    func rebuild(pinToBottom: Bool = false) {
         guard let demo = controller.demo, let store = controller.store else { return }
         rebuilds += 1
-        let pinned = store.state.ui.scroll.pinnedToBottom
+        let pinned = pinToBottom || store.state.ui.scroll.pinnedToBottom
         let anchor = demo.anchorProbe
         let roots = HomeMapping.roots(in: shown, aliases: aliases, summary: shownSummary, media: core.media, links: core.links)
         let msgs = shown.map { HomeMapping.message($0, aliases: aliases, me: me, summary: shownSummary, media: core.media, links: core.links, roots: roots, videos: core.videos) }
@@ -463,6 +463,9 @@ final class HomeProjection: @preconcurrency ChatIntents {
     @discardableResult
     func send() -> String? { send(thread: nil) }
 
+    /// cmux: a typed message the host answers itself instead of sending (true: taken, the field clears).
+    var onTakeSend: ((String) -> Bool)?
+
     /// `deferred`: the thread (root, parent) a held send was made in (`refresh`); nil reads the open view.
     private func send(thread deferred: (root: MessageID?, parent: MessageID?)?) -> String? {
         guard let store = controller.store else { return noteSend("refused: transcript_not_ready") }
@@ -479,6 +482,11 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // MessagesLab d0017ba: the reducer's own rule first (Return with nothing to send does nothing:
         // no .send, no flash, no jump, nothing to HomeStore); then a chip whose attachment is not prepared.
         guard Reducer.canSend(draft), !typed.isEmpty || !attachments.isEmpty else { return noteSend("refused: empty_draft") }
+        // The host takes a typed answer itself (Meet Chief's steps): it is not sent, and the field clears.
+        if deferred == nil, attachments.isEmpty, !typed.isEmpty, let take = onTakeSend, take(typed) {
+            controller.dispatch(.setDraft(""))
+            return noteSend("taken: the host answered it")
+        }
         // The open thread or reply view: the send is a reply in that thread (HomeStore's root id).
         let threadRoot: MessageID?, parent: MessageID?
         if let deferred {

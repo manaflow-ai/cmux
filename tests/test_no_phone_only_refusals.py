@@ -237,7 +237,10 @@ EXCEPTIONS: tuple[Exempt, ...] = (
                "an acpmux too old to check the phone's approval signature (identity)",
                "update cmux on the Mac to approve from this iPhone"),
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift", ("does-not-let-phone",),
-               "the Mac denied this phone's pairing: the approval step itself", "did not allow this iPhone"),
+               "the Mac denied this device's pairing: the approval step itself", r'did not allow this \(CmuxMobileDevice.name)"'),
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacWorkspacesRefusal.swift", ("do-it-on-the-mac",),
+               "the Mac hasn't approved this iPhone (needsPairing): pairing again is the approval step itself",
+               "Pair again, then click Allow on the Mac"),
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacStarts.swift",
                ("does-not-let-phone", "do-it-on-the-mac"),
                "not_paired: the Mac no longer has this phone paired (identity)", "pair again"),
@@ -261,6 +264,12 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift", ("web-reason-codes",),
                "handles acpmux's refusal from a Mac before T45, or for a phone whose Full access is off",
                "remote.adopt_refused"),
+    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift", ("web-reason-codes",),
+               "reads acpmux's start refused outside the Web roots, for a phone whose Full access is off, as the "
+               "Mac's words for a folder a chat can't start in: the Web's own refusal (acpmux remote_guard.rs "
+               "outside_roots -> remote.cwd_outside_roots; Web test remote_new_hints.rs "
+               "each_remote_new_refusal_names_its_reason_and_a_peer_hears_the_allowed_roots)",
+               '"remote.cwd_outside_roots"'),
     # Not a permission.
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/TaskComposer.swift", ("phone-folder-refusals",),
                "the folder a new task picks by default; the person may still pick any folder, home included",
@@ -463,6 +472,11 @@ def matches(path: str, source: str) -> list[tuple[Hit, Pattern]]:
     """Every line of one source file a pattern finds, before EXCEPTIONS (a pure function of its path and text)."""
     if not path.endswith((".rs", ".swift")) or not path.startswith(ROOTS) or is_test_source(path):
         return []
+    # Device-specific copy still reads "iPhone" on a phone. Check that rendering
+    # with the same rules, keeping the source line for diagnostics and exceptions.
+    original = source
+    if path.endswith(".swift"):
+        source = source.replace(r"\(CmuxMobileDevice.name)", "iPhone")
     lowered = source.lower()
     # Lexing only takes matches away, so a file whose raw text no pattern matches has none.
     patterns = [p for p in PATTERNS
@@ -473,7 +487,7 @@ def matches(path: str, source: str) -> list[tuple[Hit, Pattern]]:
     lines: list[tuple[str, str, str] | None] = list(split_source(source, rust))
     if rust:
         lines = without_rust_test_items(lines)  # type: ignore[arg-type]
-    raw_lines = source.split("\n")
+    raw_lines = original.split("\n")
     found: list[tuple[Hit, Pattern]] = []
     for number, line in enumerate(lines, 1):
         if line is None:
@@ -572,6 +586,18 @@ class NoPhoneOnlyRefusals(unittest.TestCase):
         pairing = 'case .refused: "\\(approval.name) didn\'t allow this iPhone"\n'
         self.assertEqual(scan("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectMac.swift", pairing), [])
         self.assertEqual(len(scan("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/Other.swift", pairing)), 1)
+        shell = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift"
+        denied = r'case .denied(let mac)?: .failed("\(mac) did not allow this \(CmuxMobileDevice.name)", identity: identity)'
+        self.assertEqual(scan(shell, denied), [])
+        blocked = denied.replace('name)"', 'name) to open a tab"')
+        self.assertEqual([(h.pattern, h.text) for h in scan(shell, blocked)], [("does-not-let-phone", blocked)])
+        self.assertEqual([h.pattern for h in scan(live, denied)], ["does-not-let-phone"])
+        # The unapproved-iPhone copy is kept only as itself: another Mac-bound line in its file is still caught.
+        refusal_file = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacWorkspacesRefusal.swift"
+        unapproved = 'defaultValue: "\\(name) hasn\'t approved this iPhone. Pair again, then click Allow on the Mac."\n'
+        self.assertEqual(scan(refusal_file, unapproved), [])
+        other = 'defaultValue: "Answer the folder trust question on the Mac first."\n'
+        self.assertEqual([h.pattern for h in scan(refusal_file, other)], ["do-it-on-the-mac"])
         web = 'Err(refused("remote.mode_not_asking"))\n'
         self.assertEqual(scan("cmux-tui/crates/acpmux/src/server/remote_guard.rs", web), [])
         self.assertEqual(len(scan("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxConnection.swift", web)), 1)

@@ -25,11 +25,11 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     /// Show Full URLs", "Manage Search Engines…").
     var extraMenuItems: (() -> [NSMenuItem])?
     weak var sink: (any OmnibarFieldEditorSink)? {
-        didSet { (cell as? AddressFieldCell)?.editor.sink = sink }
+        didSet { (cell as? AddressFieldCell)?.setSink(sink) }
     }
     /// Bench marks (`debug.omnibar_bench`): nil outside a bench run.
     var probe: ((String) -> Void)? {
-        didSet { (cell as? AddressFieldCell)?.editor.probe = probe }
+        didSet { (cell as? AddressFieldCell)?.setProbe(probe) }
     }
 
     override class var cellClass: AnyClass? {
@@ -243,7 +243,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         case .compactURL(let url):
             let attributed = NSMutableAttributedString(string: text, attributes: [
                 .font: font,
-                .foregroundColor: ink.secondaryColor,
+                .foregroundColor: OmnibarStyle.urlPathColor(for: self, default: ink.secondaryColor),
             ])
             let host = BrowserURLDisplay.hostRange(in: text, for: url) ?? NSRange(location: 0, length: (text as NSString).length)
             attributed.addAttribute(.foregroundColor, value: primary, range: host)

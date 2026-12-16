@@ -34,6 +34,10 @@ extension SidebarDocWire {
         var like: Section?
         var section: Section?
         var items: [BandItem]?
+        /// A band section's top-level items and groups together, in document order (the ids of `items` and of its
+        /// groups in `Projection.bandGroups`); nil from a reducer made before the field, and for a section that
+        /// holds none. It may name an item `keep` left out: `SidebarBandRuns` reads only the ids that draw.
+        var order: [String]?
     }
 
     nonisolated struct BandItem: Decodable {

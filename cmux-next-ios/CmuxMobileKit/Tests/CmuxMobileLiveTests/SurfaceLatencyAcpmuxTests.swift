@@ -117,11 +117,11 @@ import Testing
         let sink = LatencyTestSink()
         let connection = AcpmuxConnection(channel: ScriptedChannel(), latency: sink.reporter)
         let cancelled = Task { try await connection.request("_acpmux/watch", .null, timeout: .seconds(30)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(30)) // test: lets the request go out before the cancel; a cancel before it is written records nothing too
         cancelled.cancel()
         _ = try? await cancelled.value
         let waiting = Task { try await connection.request("_acpmux/events", .null, timeout: .seconds(30)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(30)) // test: lets the request go out before the close; a close before it is written records nothing too
         await connection.close()
         _ = try? await waiting.value
         #expect(sink.samples.isEmpty)
@@ -132,7 +132,7 @@ import Testing
         let channel = ScriptedChannel()
         let connection = AcpmuxConnection(channel: channel, latency: sink.reporter)
         let waiting = Task { try await connection.request("_acpmux/harnesses", .null, timeout: .seconds(30)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(for: .milliseconds(30)) // test: lets the request go out before the channel ends; load only lengthens it
         channel.end()
         _ = try? await waiting.value
         #expect(sink.samples.map(\.op) == ["acpmux_harnesses"])

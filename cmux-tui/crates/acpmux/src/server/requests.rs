@@ -14,12 +14,14 @@ mod composer;
 mod context;
 mod create_marks;
 mod events;
+mod handoff_start;
 mod info;
 mod initialize;
 pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
+mod opencode_access;
 mod permission_respond;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -30,6 +32,7 @@ mod queued;
 mod session_new;
 mod session_open;
 mod session_resources;
+mod shutdown;
 mod signature;
 mod start_reason;
 pub use session_open::FEATURE as SESSION_RESUME_FEATURE;
@@ -111,9 +114,8 @@ fn attach_shows(conn: &Conn, params: &Value) -> bool {
     }
 }
 
-/// A create's admission ask (`hub/admission.rs`): `_meta.acpmux.forceAdmit`
-/// (`acpmux new --force-admit`), and whether the person asks here (proven, or
-/// this host's app pane; a peer's `via: app` is its client's word, not proof).
+/// A create's admission ask (`hub/admission.rs`): `forceAdmit`, the Chief's tag
+/// (`chief_asked`), whether the person asks (proven, or this app's pane).
 pub(super) fn ask<'a>(
     conn: &'a Conn,
     params: &Value,
@@ -122,7 +124,8 @@ pub(super) fn ask<'a>(
     let can_force = can_force(conn.origin);
     let force = can_force && force_asked(params);
     let person = person_asks(conn);
-    // A Web client, here or through a peer, learns no host name or path.
+    let chief = can_force && crate::hub::admission::chief_asked(params);
+    // A Web client, here or via a peer, learns no host name or path.
     let web =
         super::remote_guard::control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
     let name = create_name(params);
@@ -138,13 +141,14 @@ pub(super) fn ask<'a>(
             conn.send(&Message::notification(method::MUX_ADMISSION_WAITING, note));
         }) as crate::hub::admission::Waiting<'a>
     });
-    // The harness it asks for, as `session/new` reads it; none: the default harness.
+    // The harness it asks for, as `session/new` reads it; none: the default.
     let harness = mux_meta(params).and_then(|m| m.get("harness")).and_then(Value::as_str);
     let harness = harness.map(str::to_owned);
     crate::hub::admission::Ask {
         force,
         can_force,
         person,
+        chief,
         who,
         local: !web,
         peers,
@@ -267,7 +271,6 @@ pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value
         && let Ok(s) = hub.resolve(key)
     {
         conn.cancel_preparation(&s.id);
-        s.abandon_prepared_connection(&conn.id);
     }
 }
 
@@ -278,6 +281,15 @@ pub(super) async fn handle_notification(
     mut params: Value,
 ) {
     super::remote_guard::note_vouched_phone(hub, conn, &params);
+    // A paired phone's connection that runs nothing more (a replaced credential, a removed phone,
+    // its Full access gone off): its notifications neither, as its requests (`pairing.rs` `gate`).
+    if let Some(refusal) = super::pairing::device_refusal(hub, conn) {
+        if m == method::SESSION_CANCEL {
+            let sent = params.get("sessionId").cloned().unwrap_or(Value::Null);
+            cancel_refused::tell(hub, conn, &sent, &refusal);
+        }
+        return;
+    }
     match m {
         method::SESSION_CANCEL => {
             // Notifications have no response channel, but they still cross
@@ -315,7 +327,6 @@ pub(super) async fn handle_notification(
                     && moved.is_none()
                 {
                     conn.cancel_preparation(&s.id);
-                    s.abandon_prepared_connection(&conn.id);
                     // The person's Stop holds the agents' messages behind it (`hub/cancel.rs`),
                     // a peer's person's too (`person_stop.rs`).
                     if let Err(e) = person_stop::stop(hub, conn, &params, &s).await {
@@ -932,22 +943,7 @@ async fn new_on_peer(
     {
         return Err(RpcError::no_peer(peer_name));
     }
-    // A new chat started while the peer's link is coming back (a network that just returned)
-    // waits for it, as a prompt does (`wait_for_prompt_link`), instead of being refused in a few
-    // ms as not sent: its ask makes the next attempt come within a second (`peer_wanted.rs`).
-    // Before the feature checks below: a link that is down lists no features. A peer down past
-    // its outage window, or whose login was refused, is refused at once by the request, as before.
-    if !peer.ready() && peer.reconnects_soon() {
-        tokio::select! {
-            _ = super::peer_forward::await_link(&peer, super::peer_forward::PROMPT_LINK_WAIT) => {}
-            () = conn.closed() => {
-                return Err(RpcError::internal("the client closed the connection"));
-            }
-        }
-    }
-    if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
-        return Err(super::trust_gate::peer_unsupported(&peer.name));
-    }
+    let trust_link = session_new::prepare_peer_link(&peer, conn, params).await?;
     // A provisioned VM holds one parent session (`hub/agent_vm.rs`): a second
     // parent-less start there is refused. A sub-session start names its parent,
     // or omits it and an agent caller's own session is its parent (`lineage.rs`).
@@ -983,13 +979,13 @@ async fn new_on_peer(
     // own chat, asking, as before the start level was carried (`Carried::Person`).
     let asking = (carried == crate::hub::full_access_children::Carried::Person)
         .then(|| crate::hub::full_access_children::without_carried_policy(&p));
-    let started = match super::remote_guard::hint::new_on(&peer, params, p).await {
+    let started = match super::remote_guard::hint::new_on(&peer, params, p, trust_link).await {
         Err(e)
             if asking.is_some()
                 && e.data.as_ref().is_some_and(|d| d.get("fullAccessRefusedBy").is_some()) =>
         {
             let asking = asking.unwrap_or_default();
-            super::remote_guard::hint::new_on(&peer, params, asking).await
+            super::remote_guard::hint::new_on(&peer, params, asking, trust_link).await
         }
         r => r,
     };
@@ -1668,6 +1664,9 @@ async fn dispatch_method(
         method::MUX_WHO_ELSE => {
             hub.who_else(&params, conn.origin == Origin::Local, conn.origin == Origin::Peer).await
         }
+        method::MUX_WORKSPACE_ROSTER if conn.origin == Origin::Local => {
+            hub.workspace_roster(&params)
+        }
         // Counts this machine's own sends only: a peer's note would mix another daemon's callers.
         method::MUX_SEND_FANOUT if conn.origin == Origin::Local => {
             Ok(crate::send_fanout::handle(conn.caller(), &params, crate::store::now_ms()))
@@ -2148,19 +2147,11 @@ async fn dispatch_method(
             // forge durable message records in another session's journal. A paired
             // `client` device is served as a peer too (`pairing::origin_of`), so the
             // proof is the peer token, not the origin.
-            let message_sender =
-                (conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web)
-                    .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
-                    .flatten()
-                    .and_then(|sender| {
-                        let mut sender: crate::protocol::MessageSender =
-                            serde_json::from_value(sender.clone()).ok()?;
-                        sender.display_name =
-                            sender.display_name.filter(|n| crate::session_handle::valid(n));
-                        (!sender.name.is_empty() && !sender.session_id.is_empty())
-                            .then(|| serde_json::to_value(sender).ok())
-                            .flatten()
-                    });
+            let from_peer = conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web;
+            let message_sender = from_peer
+                .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
+                .flatten()
+                .and_then(|raw| crate::prompt_provenance::links::peer(raw, provenance.as_ref()));
             let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.
@@ -2238,7 +2229,7 @@ async fn dispatch_method(
             // (`hub/lane_report_reads.rs`). Held until this request returns.
             // It reads while its connection is open and it has not cancelled this request: a
             // cancel revokes it (`prompt_cancel.rs`, review F2 of #41361).
-            let reads_reply = flag(crate::cli::output::READS_REPLY_META) == Some(true);
+            let reads_reply = flag(crate::rpc::READS_REPLY_META) == Some(true);
             let reader = (reads_reply || flag("wakeOrFail") == Some(true))
                 .then(|| super::prompt_cancel::ReaderGone::new(hub, conn.ended.subscribe()));
             let reply_reader = reader
@@ -2353,7 +2344,7 @@ async fn dispatch_method(
             }
             // A `$/cancel_request` of this request stops its prompt, and the prompt runs on to
             // its turn's end, never dropped half way (`prompt_cancel.rs`).
-            let stop = super::prompt_cancel::PromptStop::new(hub, &s, reader);
+            let stop = super::prompt_cancel::PromptStop::new(hub, conn, &params, &s, reader);
             opts.on_accepted = stop.watch(opts.on_accepted.take());
             let hub = hub.clone();
             let run = async move {
@@ -2373,7 +2364,6 @@ async fn dispatch_method(
         method::SESSION_CANCEL => {
             let s = hub.resolve(session_key(&params)?)?;
             conn.cancel_preparation(&s.id);
-            s.abandon_prepared_connection(&conn.id);
             if let Err(e) = person_stop::stop(hub, conn, &params, &s).await {
                 tracing::debug!(conn = %conn.id, "cancel: {e}");
             }
@@ -2383,6 +2373,9 @@ async fn dispatch_method(
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let mode = str_param(&params, "modeId")
                 .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
+            if let Some(policy) = opencode_access::pick(mode) {
+                return heap(|| opencode_access::apply(hub, conn, &s, policy)).await;
+            }
             // The person's pick of a mode that does not ask widens a narrower policy first
             // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
             if conn.picks_as_person(hub) {
@@ -2975,13 +2968,7 @@ async fn dispatch_method(
         method::SESSION_SIGNATURE => signature::handle(params),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).
         method::MUX_SESSION_RESOURCES => session_resources::handle(hub, &params).await,
-        method::MUX_HISTORY => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let turns = hub.history(&s, limit);
-            hub.lane_report_history_read(conn.caller(), &s.id, &turns);
-            Ok(json!({"sessionId": s.id, "turns": turns}))
-        }
+        method::MUX_HISTORY => super::history::handle_turns(hub, conn, &params).await,
         method::MUX_SESSION_SEARCH => {
             let s = hub.resolve(session_key(&params)?)?;
             let query = crate::session_search::Query::from_params(&params)
@@ -3097,9 +3084,7 @@ async fn dispatch_method(
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
-        | method::MUX_AUTO_SESSION_TRANSCRIPT => {
-            Err(RpcError::method_not_found(m))
-        }
+        | method::MUX_AUTO_SESSION_TRANSCRIPT => Err(RpcError::method_not_found(m)),
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
         method::MUX_SIDE => {
             let s = hub.resolve(session_key(&params)?)?;
@@ -3145,8 +3130,9 @@ async fn dispatch_method(
             }
             reply
         }
-        name if super::account_sign_in::METHODS.contains(&name) => {
-            heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
+        // Recorded in the account lifecycle around the sign-in itself (`account_lifecycle.rs`).
+        name if super::account_sign_in::lifecycle::handles(name) => {
+            heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await
         }
         method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;
@@ -3167,7 +3153,8 @@ async fn dispatch_method(
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
             // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
             if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
-                super::remote_guard::local_trust_folder(hub, conn.app_origin(hub), &params).await?;
+                let origin = conn.app_origin(hub);
+                super::remote_guard::local_trust_folder(hub, origin, conn.auth, &params).await?;
             }
             super::trust_gate::answer(hub, m, &params).await
         }
@@ -3220,7 +3207,18 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("machine is required"))?;
             let generation =
                 generation.ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let _ = (s, prompt_id, workspace, machine, generation, attempt_id, budget, expires, cancellation, ended);
+            let _ = (
+                s,
+                prompt_id,
+                workspace,
+                machine,
+                generation,
+                attempt_id,
+                budget,
+                expires,
+                cancellation,
+                ended,
+            );
             Err(RpcError::invalid_params("cloud turn preparation is retired"))
         }
         method::AGENT_SESSION_TURN_ABANDON => {
@@ -3234,13 +3232,13 @@ async fn dispatch_method(
                 .get("generation")
                 .and_then(Value::as_u64)
                 .ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let attempt_id = params
+            params
                 .get("attempt_id")
                 .and_then(Value::as_str)
                 .ok_or_else(|| RpcError::invalid_params("attempt_id is required"))?;
-            Ok(
-                json!({"abandoned": s.abandon_prepared(prompt_id, generation, attempt_id, &conn.id)}),
-            )
+            // Cloud turn preparation is retired (above), so no prepared turn exists to abandon.
+            let _ = (s, prompt_id, generation);
+            Ok(json!({"abandoned": false}))
         }
         method::MUX_INBOX_SUBSCRIPTION_SET
         | method::MUX_INBOX_SUBSCRIPTION_REMOVE
@@ -3396,7 +3394,7 @@ async fn dispatch_method(
                 if attach_shows(conn, &params) {
                     hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
                     if person_asks(conn) {
-                        hub.release_session_hold_for_person(&s);
+                        hub.release_for_view(&s);
                     }
                 }
                 view::attach(
@@ -3531,6 +3529,10 @@ async fn dispatch_method(
             let reader = crate::author::author(&params).ok().flatten();
             let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref()));
             let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener, "readThrough": read_through});
+            // The count of changes to lines already written (`Store::log_stamp`, as
+            // `_acpmux/events` says it): a reader that keeps older pages reads them again when
+            // it differs. Its presence says this daemon sends it on every page.
+            reply["logStamp"] = json!(hub.page_log_stamp(&s.id));
             // Asked `settled` and none answered: say so, and write it for the chat's next open.
             if let Some(key) = settled_key {
                 reply["settled"] = Value::Null;
@@ -3557,7 +3559,7 @@ async fn dispatch_method(
             {
                 hub.wake_for(&session, super::trust_gate::for_web(conn.origin, &params), "click");
                 if person_asks(conn) {
-                    hub.release_session_hold_for_person(&session);
+                    hub.release_for_view(&session);
                 }
             }
             Ok(done)
@@ -3650,8 +3652,7 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
-            // A page reads the log from disk: off the runtime's workers (`qos::off_worker`).
-            crate::qos::off_worker(|| events::handle(hub, m, &params, conn.caller()))
+            events::dispatch(hub, m, &params, conn.caller()).await
         }
         // A read, for whoever may read the log, as `_acpmux/attachment`.
         method::MUX_TURN_SHOTS => {
@@ -3800,7 +3801,7 @@ async fn dispatch_method(
             if purge && crate::hub::soft_delete::asks_grace(&params) {
                 return heap(|| hub.soft_delete(&s, condition, why)).await;
             }
-            heap(|| hub.stop_why(&s, purge, condition, why)).await?;
+            heap(|| hub.stop_then_hold(&s, purge, condition, why, &params)).await?;
             Ok(json!({"sessionId": s.id, "purged": purge}))
         }
         // Hibernate an idle session now, or start a hibernated one's agent now (`hub/pause.rs`).
@@ -3933,29 +3934,7 @@ async fn dispatch_method(
         method::MUX_NATIVE_HISTORY => crate::hub::native_history::handle(hub, &params).await,
         method::MUX_SHUTDOWN => {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: handler");
-            // Stopping the daemon ends what runs at the VM boundary too: the owner's call only
-            // (`hub/vm_boundary.rs`).
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            if !crate::hub::vm_boundary::owner(conn.auth, control, &params)
-                && hub.any_at_vm_boundary()
-            {
-                return Err(RpcError::new(
-                    -32000,
-                    "a chat here runs without the sandbox on its owner's own VM; only the owner's own devices stop this daemon",
-                )
-                .with_data(json!({"reason": "remote.unsandboxed_agent"})));
-            }
-            // The person's own daemon is never stopped by a test runner or a client from a
-            // runner's `_work` or a temp folder (`exe_path::shutdown_refusal`). Only the daemon's
-            // own environment can allow those; nothing a client sends does.
-            let allow = crate::daemon::exe_path::allowed_by_env();
-            if let Some(why) =
-                crate::daemon::exe_path::peer_shutdown_refusal(conn.peer.as_ref(), allow)
-            {
-                tracing::warn!("{why}");
-                return Err(RpcError::new(-32000, why)
-                    .with_data(json!({"reason": "shutdown.refused_client"})));
-            }
+            shutdown::check_target(hub, conn, &params)?;
             // `swapIfReplaced` (the app, for a daemon whose bundle an update replaced): swap to the
             // installed build make-before-break instead of stopping, so this daemon serves until
             // the new one asks for the home, and serves on if it never does. A stop here left
@@ -4106,13 +4085,7 @@ async fn dispatch_method(
         }
         method::MUX_HANDOFF_GET => hub.handoff_get(&params),
         method::MUX_HANDOFF_DRAFT => hub.handoff_draft(&params).await,
-        method::MUX_HANDOFF_START => {
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            // Its first prompt is the person's only by the same proof as a prompt's.
-            let sender = (!person_admitted(conn, &params))
-                .then(|| crate::prompt_provenance::HandoffSender { transport: transport_of(conn) });
-            hub.handoff_start(&params, control, sender).await
-        }
+        method::MUX_HANDOFF_START => handoff_start::handle(hub, conn, &params).await,
         method::MUX_HANDOFF_DISCARD => heap(|| hub.handoff_discard(&params)).await,
         // A session move's wait handoff (`bg_rearm.rs`): the person's, here or from a peer.
         method::MUX_BG_REARM => super::bg_rearm::handle(hub, conn, &params).await,
@@ -4300,30 +4273,6 @@ fn preparation_budget(deadline: Option<&Value>, now: u64) -> Result<std::time::D
             RpcError::invalid_params("prepare deadline must be within the next 600 seconds")
         })?;
     Ok(std::time::Duration::from_millis(remaining))
-}
-
-/// No task or timer survives a ready response: the deadline bounds waiting, not snapshot time.
-async fn bounded_preparation<T>(
-    preparation: impl std::future::Future<Output = Result<T, RpcError>>,
-    expires: tokio::time::Instant,
-    mut ended: tokio::sync::watch::Receiver<bool>,
-    mut cancellation: tokio::sync::watch::Receiver<bool>,
-) -> Result<T, RpcError> {
-    let stopped = || RpcError::invalid_params("preparation was canceled or disconnected");
-    if *ended.borrow() || *cancellation.borrow() {
-        return Err(stopped());
-    }
-    let result = tokio::select! {
-        biased;
-        _ = ended.changed() => Err(stopped()),
-        _ = cancellation.changed() => Err(stopped()),
-        _ = tokio::time::sleep_until(expires) => Err(RpcError::invalid_params("prepare deadline has expired")),
-        result = preparation => result,
-    };
-    if *ended.borrow() || *cancellation.borrow() {
-        return Err(stopped());
-    }
-    result
 }
 
 /// A request forwarded to a peer failed: what was forwarded and why, keeping the peer's

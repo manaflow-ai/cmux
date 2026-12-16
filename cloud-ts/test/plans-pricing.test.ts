@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
-import { CREDIT_PACKS, CREDIT_VALUE, DEFAULT_PRICING_PROFILE, PRICING_PROFILES, nextTeamPricing, proratedQuota, OTHER_PLAN_INFERENCE, OTHER_PLAN_UPGRADE_TO, PLAN_PRICING, PRICED_PLANS, PRICES, RETAINED_MULTIPLIER, ZDR_USAGE_PER_DOLLAR, packCredits, planPricingFor, retainedMultiplierFor } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_PACKS, CREDIT_VALUE, DEFAULT_PRICING_PROFILE, PRICING_PROFILES, nextTeamPricing, proratedQuota, OTHER_PLAN_INFERENCE, OTHER_PLAN_UPGRADE_TO, PLAN_PRICING, PRICED_PLANS, PRICES, RETAINED_MULTIPLIER, SIGNED_IN_FREE_QUOTA, ZDR_USAGE_PER_DOLLAR, packCredits, planPricingFor, retainedMultiplierFor } from "@cloud-ts/protocol/ext/pricing";
 import { SIZES } from "@cloud-ts/protocol";
 import { plansFor } from "../server/control/src/features/plans.ts";
 import type { FeatureCtx } from "../server/control/src/features/types.ts";
@@ -67,10 +67,11 @@ test("the table: every plan has a positive, finite number for every quota, and e
     // A window never exceeds the one that contains it, and a cap never exceeds its most.
     const r = p.inference.retained;
     expect(r.five_hour_usd <= r.week_usd && r.week_usd <= r.monthly_usd).toBe(true);
-    // Both tiers count the same way, and the retained one is the told multiple of the other in every window.
+    // Both tiers count the same way. Shared data is free for everyone signed in, the same with every plan: what a
+    // plan buys is zero data retention (cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
     const z = p.inference.zdr;
     expect(z.five_hour_usd <= z.week_usd && z.week_usd <= z.monthly_usd).toBe(true);
-    expect([r.five_hour_usd, r.week_usd, r.monthly_usd]).toEqual([z.five_hour_usd, z.week_usd, z.monthly_usd].map((n) => n * RETAINED_MULTIPLIER));
+    expect(r).toEqual(SIGNED_IN_FREE_QUOTA);
     expect(p.inference.auto_top_up.default_cap_usd <= p.inference.auto_top_up.max_cap_usd).toBe(true);
     // Zero data retention is a share of the plan's price, never the whole of it.
     expect(p.inference.zdr.monthly_usd).toBeLessThanOrEqual(p.price_usd / 2);
@@ -79,7 +80,7 @@ test("the table: every plan has a positive, finite number for every quota, and e
       expect(up.price_usd).toBeGreaterThan(p.price_usd);
       expect(up.machines.minutes_included).toBeGreaterThan(p.machines.minutes_included);
       expect(up.inference.zdr.monthly_usd).toBeGreaterThan(p.inference.zdr.monthly_usd);
-      expect(up.inference.retained.monthly_usd).toBeGreaterThan(r.monthly_usd);
+      expect(up.inference.retained).toEqual(r);
     }
   }
   expect(PLAN_PRICING.next_max.upgrade_to).toBeNull();
@@ -92,44 +93,44 @@ test("the table: every plan has a positive, finite number for every quota, and e
   expect(CREDIT_PACKS.map((p) => packCredits(p))).toEqual([1_050, 2_625, 10_500]);
   expect(PRICES.every((p) => p.input > 0 && p.output > 0 && p.cached_input > 0)).toBe(true);
   // The default profile. Model usage is derived, never typed: $0.40 on zero data retention per plan
-  // dollar, and shared-data mode is the multiple people are told (1.5) times it. Machine time is a number per plan.
+  // dollar; shared-data mode is the same free quota for every plan. Machine time is a number per plan.
   expect(DEFAULT_PRICING_PROFILE).toBe("matched");
   expect([ZDR_USAGE_PER_DOLLAR, RETAINED_MULTIPLIER]).toEqual([0.4, 1.5]);
   const table = (t: typeof PLAN_PRICING) => PRICED_PLANS.map((id) => [t[id].machines.max_active, t[id].machines.minutes_included, t[id].inference.zdr.monthly_usd, t[id].inference.retained.monthly_usd]);
   expect(table(PLAN_PRICING)).toEqual([
-    [8, 9_000, 4, 6],
-    [32, 75_000, 20, 30],
-    [64, 300_000, 80, 120],
+    [8, 9_000, 4, 3],
+    [32, 75_000, 20, 3],
+    [64, 300_000, 80, 3],
   ]);
   expect(planPricingFor("matched")).toEqual(PLAN_PRICING);
   expect(PRICING_PROFILES.matched.zdr_service_tier).toBe("flex");
   // The other offers a backend can be set to.
   expect(table(planPricingFor("safe3x"))).toEqual([
-    [8, 7_500, 4, 6],
-    [32, 48_000, 20, 30],
-    [64, 200_000, 80, 120],
+    [8, 7_500, 4, 3],
+    [32, 48_000, 20, 3],
+    [64, 200_000, 80, 3],
   ]);
   expect(table(planPricingFor("factor7"))).toEqual([
-    [8, 15_000, 4, 6],
-    [32, 90_000, 20, 30],
-    [64, 500_000, 80, 120],
+    [8, 15_000, 4, 3],
+    [32, 90_000, 20, 3],
+    [64, 500_000, 80, 3],
   ]);
   expect(table(planPricingFor("generous"))).toEqual([
-    [8, 22_500, 5, 7.5],
-    [32, 112_500, 25, 37.5],
-    [64, 450_000, 100, 150],
+    [8, 22_500, 5, 3],
+    [32, 112_500, 25, 3],
+    [64, 450_000, 100, 3],
   ]);
   expect(retainedMultiplierFor("generous")).toBe(1.5);
   for (const id of PRICED_PLANS) {
     const p = PLAN_PRICING[id];
     expect(p.inference.zdr.monthly_usd).toBe(p.price_usd * ZDR_USAGE_PER_DOLLAR);
-    expect(p.inference.retained.monthly_usd).toBe(p.inference.zdr.monthly_usd * RETAINED_MULTIPLIER);
+    expect(p.inference.retained).toEqual({ five_hour_usd: 0.4, week_usd: 1, monthly_usd: 3 });
     expect(p.inference.zdr).toEqual({ five_hour_usd: p.inference.zdr.monthly_usd / 8, week_usd: (p.inference.zdr.monthly_usd * 3) / 8, monthly_usd: p.inference.zdr.monthly_usd });
   }
   // NEXT Team, per seat (a proposal: $40 a seat is a placeholder). Machine time is one pool, seats times the per-seat
   // amount; model usage is each person's own; at least two seats; machines at once are Pro's per seat up to Max's.
   const team = nextTeamPricing(3);
-  expect(team).toMatchObject({ per_seat: true, seats: 3, price_usd: 120, machines: { minutes_included: 3 * 40 * 1_500, max_active: 64, sizes: ["sm", "md", "lg"] }, inference_per_person: { zdr: { monthly_usd: 16 }, retained: { monthly_usd: 24 } } });
+  expect(team).toMatchObject({ per_seat: true, seats: 3, price_usd: 120, machines: { minutes_included: 3 * 40 * 1_500, max_active: 64, sizes: ["sm", "md", "lg"] }, inference_per_person: { zdr: { monthly_usd: 16 }, retained: SIGNED_IN_FREE_QUOTA } });
   expect(nextTeamPricing(1).seats).toBe(2);
   expect(nextTeamPricing(4).machines.minutes_included - team.machines.minutes_included).toBe(40 * 1_500);
   // Adding a seat never changes anyone else's own quota; a seat at another price scales the per-person amounts.
@@ -138,10 +139,11 @@ test("the table: every plan has a positive, finite number for every quota, and e
   // A member added halfway through the period gets half the month, and no window above it.
   expect(proratedQuota(team.inference_per_person.zdr, 0.5)).toEqual({ five_hour_usd: 2, week_usd: 6, monthly_usd: 8 });
   expect(proratedQuota(team.inference_per_person.zdr, 0.9).week_usd).toBeCloseTo(1.6, 10);
-  // Only the NEXT plans are priced here. Every other plan id has a row of its own that says "included models: not
-  // available" (never a missing row, never a number derived from its price), and is offered NEXT Plus.
+  // Only the NEXT plans are priced here. Every other plan id has a row of its own (never a missing row, never a number
+  // derived from its price): no zero data retention but credits, the free shared-data quota, and NEXT Plus offered.
   expect(PRICED_PLANS).toEqual(["next_plus", "next_pro", "next_max"]);
-  expect(OTHER_PLAN_INFERENCE).toEqual({ team: null, go: null, plus: null, pro: null, founders: null, max: null, free: null, intro: null, pass: null });
+  const other = { zdr: { five_hour_usd: 0, week_usd: 0, monthly_usd: 0 }, retained: SIGNED_IN_FREE_QUOTA };
+  expect(OTHER_PLAN_INFERENCE).toEqual({ team: other, go: other, plus: other, pro: other, founders: other, max: other, free: other, intro: other, pass: other });
   expect(OTHER_PLAN_UPGRADE_TO).toBe("next_plus");
 });
 

@@ -10,7 +10,9 @@
  *
  *   1. sign in        Stack password sign-in as the agent test account; a `cli` install of its own, whose token the
  *                     daemon gets the way it gets the app's (`cmux --json auth token`, a stub that mints it here).
- *   2. store          GET /v1/auto-sessions answers (a 404 is a stack with no AUTO_SESSION_DO bound).
+ *   2. store          GET /v1/auto-sessions answers. A 404 is expected since cmux#76577 (2026-12-08) retired the
+ *                     Auto store (AUTO_SESSION_DO unbound, routes deleted; Leo, 2026-12-07: "we dont need to serve
+ *                     autocloud"): not a staging outage.
  *   3. machine        a new Cloud machine for this run, running, and the owner's Auto machine
  *                     (GET/PUT /v1/auto-sessions/machine). The same stand-in harness is installed on it.
  *   4. Mac daemon     `cmux-tui acp daemon run` in a fresh HOME with AutoCloud's switch `cloud.autoCloud` on (this
@@ -40,7 +42,7 @@
  *   bun scripts/cmux-next/auto-journey.ts --backend staging --cleanup DIR
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -349,7 +351,7 @@ async function main(): Promise<number> {
     // 2. The store.
     await J.step("store answers (GET /v1/auto-sessions)", async () => {
       const r = await store("GET", "?limit=1");
-      if (r.status === 404) throw new Error("HTTP 404: the staging API has no Auto store bound (AUTO_SESSION_DO), or it runs a build older than the Auto routes");
+      if (r.status === 404) throw new Error("HTTP 404: the Auto store is retired (cmux#76577 removed AUTO_SESSION_DO and /v1/auto-sessions on 2026-12-08); this journey tests a removed feature, not a staging outage");
       if (r.status !== 200) throw new Error(`HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
       return { value: null, detail: `${r.body.sessions?.length ?? 0} session(s) on the first page` };
     });
@@ -429,7 +431,9 @@ async function main(): Promise<number> {
 
     // 4. The Mac daemon: a fresh HOME, AutoCloud on, the stand-in harness, the install's sign-in.
     const home = path.join(out, "home");
-    const socketPath = path.join(os.tmpdir(), `aj-${process.pid}.sock`);
+    // The daemon refuses a state directory under a writable, non-sticky ancestor (the runner's _temp is one), so the
+    // socket lives in its own 0700 folder under /tmp, which is sticky.
+    const socketPath = path.join(mkdtempSync(path.join("/tmp", "aj-")), "d.sock");
     const env: Record<string, string> = { ...(process.env as Record<string, string>) };
     for (const k of ["CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"]) delete env[k];
     const work = path.join(home, "work");

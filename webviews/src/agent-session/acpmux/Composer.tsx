@@ -4,12 +4,11 @@ import { sentWords } from "./computerUse/computerUseState";
 import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
-import { useStableProps } from "./stableProps";
-import { chatMachine, chatPlace } from "./chatMachine";
-import { cloudV2On, isCloudV2Chat } from "./cloudV2";
-import { MachineChip } from "./machine/MachineChip";
+import { chatPlace } from "./chatMachine";
+import { cloudV2On } from "./cloudV2";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -24,6 +23,8 @@ import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
+import "../../theme/askCards.css";
+import "../../theme/annotationEditor.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";
@@ -44,6 +45,7 @@ import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
 import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
+import { ChatViewParked } from "./pickerOpeners";
 import { awaitsOriginals } from "./promptBudget";
 import type { UploadProgressReport, UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
@@ -53,6 +55,7 @@ import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
+import type { QueueReturns } from "./composerRestore";
 import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
@@ -148,7 +151,6 @@ import { useT } from "./i18n";
 import { sendsHeldForHost } from "./sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
-import { useAutoCloudLab } from "./chatDisplay";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
@@ -184,7 +186,11 @@ import {
 } from "./composerPlusRegistry";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { loadRecentCommandNames, recentCommands, rememberRecentCommand } from "./recentCommands";
-import { openPicker } from "./pickerOpeners";
+import { openPicker, openAccountsSwitcher, openAddAccount } from "./pickerOpeners";
+import { openModelSettings } from "./links";
+import { authBlocksSend, authLoginText, authParty, canSessionLogin } from "./sessionAuth";
+import { shortUnsignedBrand, useSignIn } from "./signIn";
+import { UnsignedTopStrip } from "./UnsignedTopStrip";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
@@ -213,12 +219,17 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
   clearAnnotations,
+  annotationFilesReading,
+  annotationReadsSettled,
+  filesTooLargeForMessage,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
   useAnnotationDraft,
   withAnnotations,
   type ResponseAnnotation,
+  trackSentAnnotations,
+  untrackSentAnnotations,
 } from "./annotations/annotationModel";
 import { AnnotationChip } from "./annotations/AnnotationChip";
 import type { ComposerEditCommand } from "./composerEditCommand";
@@ -384,6 +395,7 @@ type Props = {
   onResume?(): Promise<void | boolean>;
   /// Withdraws a queued prompt (`_acpmux/queue_remove`); false if it already started.
   onQueueRemove?(promptId: string): Promise<boolean>;
+  queueReturns?: QueueReturns;
   /// Pulls a queued prompt back into the composer with its text and attachments.
   onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
   /// Pulls multiple queued prompts into the composer at once in queue order; returns per-item removal success.
@@ -392,11 +404,15 @@ type Props = {
   ): Promise<readonly boolean[]>;
   /// Edits a queued prompt (`_acpmux/queue_edit`): text, place, or send now.
   onQueueChange?(promptId: string, edit: QueueEdit): Promise<boolean>;
+  /** Null while the transcript's queued row is outside the mounted window. */
+  queueTranscriptTarget?: HTMLElement | null;
   /// Text of an edit whose prompt started meanwhile; goes back in the prompt.
   onQueueLost?(text: string, promptId: string): void;
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   /// Stable: each thumbnail reads once.
   queueImage?(id: string): Promise<string | undefined>;
+  readLocalQueueDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onQueueRestoreUnavailable?(message: string): void;
   /// Asks a queued prompt in a new side chat and withdraws it (Open in side chat); absent where
   /// no side chat opens.
   onQueueSideChat?(promptId: string, prompt: string): Promise<boolean>;
@@ -529,12 +545,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
-  onMoveTo?(id: string): void;
-  /// Says a refused machine chip action in the pane's toast (its plain error).
-  onMachineNotice?(text: string): void;
-  /// The place control, for a started chat (see ComposerContext).
-  placeControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (see ComposerContext).
   offloadReasons?: OffloadReasons;
@@ -752,24 +762,15 @@ function useRelayProps(props: Props): Props {
 /// The composer redraws only when a prop changes: handlers keep identity across pane renders
 /// (stableHandlers.ts) and the snapshot keeps identity while nothing shown changed
 /// (composer/composerView.ts). A relayed one (`relay`) is the same composer.
-/// Function props called only at send, never while drawing, are held like `on*` handlers. The pane
+/// Function props called only on send or queue restore, never while drawing, are held like `on*` handlers. The pane
 /// passes `holdsSend` inline, so every streamed tool-output chunk redrew the composer in the frames
 /// a typed key waits on.
-const CALL_TIME_PROPS = ["holdsSend"] as const;
+const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
-  // The pane builds the place control inline (pane/PaneComposer.tsx: PlaceChip, HybridChip with their
-  // own `claims`), a new element each render, which redrew the composer on every replayed record.
-  // Same element with same parts is returned (stableProps.ts); `claims` and `say` call the newest,
-  // read only at a pick. Kept per chat.
-  const place = useStableProps(
-    { placeControl: stable.placeControl },
-    undefined,
-    stable.snapshot.sessionId,
-  ).placeControl;
   usePropChurn("composer", stable, acpmuxPerf.enabled, (key) => acpmuxPerf.render(key));
-  return <MemoComposer {...stable} {...(place === undefined ? {} : { placeControl: place })} />;
+  return <MemoComposer {...stable} />;
 }
 
 /// The prompt box with the agent's `/` command menu: the prompt over a bar with +, mode and model
@@ -790,14 +791,18 @@ function ComposerFrame({
   transcriptFollowing,
   onStop,
   onResume,
+  queueReturns,
   onQueueRemove,
   onQueueCancelEdit,
   onQueuePullAll,
   onQueueChange,
+  queueTranscriptTarget,
   onQueueLost,
   onQueueSideChat,
   sendsToSide,
   queueImage,
+  readLocalQueueDraft,
+  onQueueRestoreUnavailable,
   draft,
   chatKnown = true,
   stackAbove = false,
@@ -845,9 +850,6 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
-  onMoveTo,
-  onMachineNotice,
-  placeControl,
   offloads,
   offloadReasons,
   onRefreshMachines,
@@ -884,6 +886,7 @@ function ComposerFrame({
 }: Props) {
   acpmuxPerf.render("composer");
   const t = useT();
+  const signInCtx = useSignIn();
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
   // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
@@ -912,7 +915,10 @@ function ComposerFrame({
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
   // A chat New Tab just started: the box glides down from New Tab's place (composer/composerHandover.ts).
-  useLayoutEffect(() => glideComposerFromHeld(form.current), []);
+  const chatViewParked = useContext(ChatViewParked);
+  useLayoutEffect(() => {
+    if (!chatViewParked) glideComposerFromHeld(form.current);
+  }, [chatViewParked]);
   // Focus-visible in the card (ComposerBox `onFocusVisible`): the form's `data-focused` and the dock's
   // edge read it, avoiding a `:has(> .acpmux-composer-box :focus-visible)` rechecked per inserted node
   // (transcript-motion-model step 7). Written to the DOM, not React state: focus renders nothing.
@@ -1390,11 +1396,13 @@ function ComposerFrame({
     if (!typed.trim()) pickedSkills.current = new Set();
     const texts: string[] = [];
     let restoredAttachments: ComposerAttachment[] = [];
+    let restoredAnnotations = false;
     for (const item of items) {
       let text = item.text;
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
+        restoredAnnotations ||= annotated.annotations.length > 0;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -1405,7 +1413,7 @@ function ComposerFrame({
         restoredAttachments = appendAttachments(restoredAttachments, restored.attachments);
     }
     const pulled = texts.join("\n\n");
-    if (!pulled && !restoredAttachments.length) return;
+    if (!pulled && !restoredAttachments.length && !restoredAnnotations) return;
     // The editor parses tokens synchronously: register payload IDs before replacing its document.
     attachmentsRef.current = appendAttachments(attachmentsRef.current, restoredAttachments);
     // Put back, not typed: the sending Enter says nothing about this change.
@@ -1813,6 +1821,17 @@ function ComposerFrame({
     writePersistedDraft(session, text);
   };
   useEffect(() => persistText(sessionId, promptRef.current.text), [sessionId]);
+  // Detach at commit. Reattach after the session reset and its saved chips, even
+  // when the next chat uses the same component. A later draft read merges this edit.
+  useLayoutEffect(() => () => queueReturns?.detach(), [queueReturns, sessionId, keptRead, relayed]);
+  useEffect(() => {
+    if (!queueReturns || !sessionId || !keptRead || relayed) return;
+    queueReturns.show(sessionId, (items) => {
+      if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
+      noteDraftEdited(sessionId);
+      restoreAllNow.current(items);
+    });
+  }, [queueReturns, sessionId, keptRead, relayed]);
   useEffect(() => {
     if (sessionId || !onUnsentDraft) return;
     const throttle = createUnsentDraftThrottle({
@@ -2338,6 +2357,15 @@ function ComposerFrame({
       setAttachError(t(command.key, { command: command.name }));
       return false;
     }
+    // A file still being read for an annotation is not on its comment yet: this send waits for it, since the
+    // annotation goes with this send and the file would land on one already gone.
+    if (!isCommand && annotationFilesReading(sessionId) > 0 && sessionId) {
+      void annotationReadsSettled(sessionId).then((settled) => {
+        if (settled) resumeSend(() => submitNow.current(force, steer, kept));
+        else setAttachError(t("annotation.readTimedOut"));
+      });
+      return false;
+    }
     // Annotations go with a command's words never: they wait for the next prompt.
     const sentAnnotations = isCommand ? [] : annotationsNow();
     if (!prompt.trim() && placed.attachments.length === 0 && sentAnnotations.length === 0) {
@@ -2354,7 +2382,13 @@ function ComposerFrame({
     const sentDoneWhen = outcomeAskEnabled && !isCommand ? doneWhen : undefined;
     if (sentDoneWhen !== undefined) marked.text = withOutcomeAsk(marked.text, sentDoneWhen);
     // A browser pick's crop goes after the words as an image (designSelection.ts annotationShots).
-    const sent = [...marked.attachments, ...annotationShots(sentAnnotations)];
+    const sent = [...marked.attachments, ...annotationShots(sentAnnotations, sessionId)];
+    // One message carries 31 MiB (acpmux): the annotations' files and the composer's together must fit, said
+    // here with the draft kept, not refused by the host.
+    if (sentAnnotations.length && filesTooLargeForMessage(sent)) {
+      setAttachError(t("annotation.sendTooLarge"));
+      return false;
+    }
     // What the composer draws of the prompt as it goes becomes the sent message from the latest row (conversation/sendMorph.ts).
     noteSendOrigins(sent, composerBox.current);
     // Sent away from the transcript's latest row, it waterfalls over the composer and tucks behind it.
@@ -2367,13 +2401,18 @@ function ComposerFrame({
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
-      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
+      withAnnotations(
+        customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text,
+        sentAnnotations,
+        sessionId,
+      ),
       sent,
       steer,
       kept,
     );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
+    trackSentAnnotations(sessionId, sentAnnotations);
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
       if (tuck) tuckSent(composerBox.current, tuck);
@@ -2400,6 +2439,7 @@ function ComposerFrame({
     if (wentAhead) {
       clear();
       taken.catch(() => {
+        untrackSentAnnotations(sessionId, sentAnnotations);
         if (sentAnnotations.length && sessionId) restoreAnnotations(sessionId, sentAnnotations);
         if (!(field.current?.value() ?? "")) edit(written, written.length);
         setAttachError(t("composer.stillSending"));
@@ -2417,6 +2457,7 @@ function ComposerFrame({
       },
       () => {
         markSending(false);
+        untrackSentAnnotations(sessionId, sentAnnotations);
         const note = t("composer.stillSending");
         setAttachError((current) => (current === note ? undefined : current));
       },
@@ -2578,12 +2619,6 @@ function ComposerFrame({
   // Whether the slot draws Stop: `running` with hysteresis (composer/turnPresence.ts, the Rust model's copy). A turn shorter than the dwell draws none, an end keeps it a moment, and no frame shows or hides it for less than the hold.
   // Only drawing reads it; Esc, resume and labels read `running`. SendSlot owns it, so timer wakes draw the slot alone and a turn's start and end draw the composer once each (#51225).
   const hasDraft = Boolean(!facts.empty || attachments.length || pending.length || annotationDraft.annotations.length);
-  // What a move from the machine chip carries, read at the pick (place/usePlace.ts PlaceClaims).
-  const claimsNow = useRef({ queued: 0, hasDraft: false });
-  useEffect(() => {
-    claimsNow.current = { queued: ownQueue(snapshot.queue).length, hasDraft };
-  });
-  const machineClaims = useCallback(() => claimsNow.current, []);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
@@ -2621,13 +2656,14 @@ function ComposerFrame({
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
       const taken = onSend(
-        withAnnotations("", annotations),
-        annotationShots(annotations),
+        withAnnotations("", annotations, sessionId),
+        annotationShots(annotations, sessionId),
         followUpSteers("return", followUpMode, followUp),
       );
       if (taken === false) return false;
+      trackSentAnnotations(sessionId, annotations);
       // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
-      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+      if (taken instanceof Promise) taken.then(onTaken, () => untrackSentAnnotations(sessionId, annotations));
       else onTaken();
       return true;
     };
@@ -2637,8 +2673,9 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+        takesImages: () => allowImages,
       }),
-    [sessionId],
+    [sessionId, allowImages],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.
@@ -2678,8 +2715,6 @@ function ComposerFrame({
   );
   // A new chat before its first send (locationRow.ts) gets the location strip and suggested prompt; an existing chat opening or loading rows has neither.
   const locationVisible = showsLocationRow(snapshot, chatKnown);
-  // AutoCloud's feature flag (`labs.autoCloud`, default off): off, the machine chip below is not drawn.
-  const autoCloudLab = useAutoCloudLab();
   const suggestion = useMemo<PromptSuggestion | undefined>(
     () =>
       locationVisible &&
@@ -2893,13 +2928,8 @@ function ComposerFrame({
   // Slot as last rendered, kept until its session changes (new object every render).
   if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
   const keepLocationSlot = stripNow.keep;
-  // Page's route to its acpmux, for the machine chip name (chatMachine.ts); ComposerContext keys lists on that name, not this object.
+  // Page's route to its acpmux; ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
-  // The machine chip's machine (chatMachine.ts), as the location row names it.
-  const chipMachine = chatMachine(snapshot.summary, localName, undefined, route);
-  // Its machine's last reading (acpmux's peer health), for the card's meters.
-  const chipPeer = snapshot.summary?.peer;
-  const chipReading = chipPeer ? snapshot.peerResources?.[chipPeer] : undefined;
   const context = locationVisible ? (
     <ComposerContext
       projectChoices={projectChoices}
@@ -2919,7 +2949,6 @@ function ComposerFrame({
       onBrowseFolder={onBrowseFolder}
       onConnect={onConnect}
       {...(onOffload ? { onOffload } : {})}
-      {...(placeControl ? { placeControl } : {})}
       {...(offloads ? { offloads } : {})}
       {...(offloadReasons ? { offloadReasons } : {})}
       summary={snapshot.summary}
@@ -3185,12 +3214,9 @@ function ComposerFrame({
           return;
         }
         if (!text.trim()) {
-          // The list draws at the form's top, over the strip (ComposerQueue.tsx).
           const chat = form.current?.closest(".acpmux-main") ?? form.current;
           // A long queue's fold ("N more queued") sits under its rows, so ↑ reaches it first.
-          const rows = chat?.querySelectorAll<HTMLElement>(
-            ".acpmux-composer-queue .acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold",
-          );
+          const rows = chat?.querySelectorAll<HTMLElement>(".acpmux-queued, .acpmux-queue-foldbar .acpmux-queue-fold");
           const last = rows?.[rows.length - 1];
           if (last) {
             event.preventDefault();
@@ -3299,7 +3325,20 @@ function ComposerFrame({
       // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
       // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
-      if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
+      // Never enter shell mode when the draft already carries attachments, pending uploads, or annotations/quotes.
+      if (
+        !onShell ||
+        cloudStarting ||
+        state.composing ||
+        !state.empty ||
+        attachments.length > 0 ||
+        attachmentsRef.current.length > 0 ||
+        pending.length > 0 ||
+        pendingRef.current.length > 0 ||
+        annotationDraft.annotations.length > 0 ||
+        !data.startsWith("!")
+      )
+        return false;
       enterShell(data.slice(1));
       return true;
     };
@@ -3365,7 +3404,7 @@ function ComposerFrame({
           emptyQuietSlot ||
           (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
         }
-        className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
+        className={`acpmux-send${(shell ? shellText.trim() : !authBlock && !authBlocked && !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
         aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
         title={
           shell
@@ -3396,7 +3435,13 @@ function ComposerFrame({
         <SendSlotGlyph
           glyph={quietActions && !shell ? "return" : "arrow"}
           // Slot state (composer/sendSlotTransitions.ts): draft to send, send not yet taken by host, or nothing.
-          state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
+          state={
+            (shell ? Boolean(shellText.trim()) : !authBlock && !authBlocked && (hasDraft || listening))
+              ? "send-ready"
+              : sendingShown
+                ? "sending"
+                : "idle"
+          }
           memory={morphMemory}
           scope={sessionId}
         />
@@ -3500,11 +3545,6 @@ function ComposerFrame({
           {t(remote.note)}
         </p>
       )}
-      {!remote.note && authBlock && !authChecking && (
-        <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="alert">
-          {authBlock}
-        </p>
-      )}
       {!remote.note && !authBlock && blocked?.reason && !blocked.shownAbove && (
         <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="note">
           {t(blocked.reason)}
@@ -3526,7 +3566,6 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
-      {/* The bottom stack's queue slot (bottomStack.css): above the strip, in the layout flow. */}
       <ComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
@@ -3546,10 +3585,13 @@ function ComposerFrame({
         onLost={onQueueLost}
         onSideChat={onQueueSideChat}
         readImage={queueImage}
+        readLocalDraft={readLocalQueueDraft}
+        onRestoreUnavailable={onQueueRestoreUnavailable}
         commands={commands}
         handle={queueHandle}
         onLeave={leaveQueue}
-        onList={markQueue}
+        onList={queueTranscriptTarget === undefined ? markQueue : undefined}
+        transcriptTarget={queueTranscriptTarget}
       />
       {context}
       {dropHost && (
@@ -3574,6 +3616,44 @@ function ComposerFrame({
       {!shell && <ExtensionChips chips={extensionChips} onPick={pickChip} />}
       <ComposerBox
         handle={box}
+        topBanner={
+          !remote.note && authBlock && !authChecking
+            ? (() => {
+                const verdict = signInCtx?.sessionAuth;
+                const party = verdict && authBlocksSend(verdict) ? authParty(verdict, t) : undefined;
+                const isPlainLocalLogin =
+                  !verdict || !authBlocksSend(verdict) || (verdict.state === "signedOut" && party?.kind === "login");
+                const isRouteAuthNeeded = verdict?.state === "routeAuthNeeded" || party?.kind === "route";
+                const routeCanTerminalLogin = isRouteAuthNeeded && canSessionLogin(verdict);
+                const harnessId = verdict?.harness ?? snapshot.summary?.harness ?? snapshot.summary?.family;
+                const brand = shortUnsignedBrand(harnessId);
+                const lead = isPlainLocalLogin && brand ? `No ${brand} account connected.` : undefined;
+                const detail = isPlainLocalLogin && brand ? "Add an account to send messages." : authBlock;
+                const preferFallback = party?.kind === "cmux" || party?.kind === "apiKey" || isRouteAuthNeeded;
+                const actionLabel =
+                  isRouteAuthNeeded && !routeCanTerminalLogin
+                    ? "Switch account"
+                    : preferFallback
+                      ? authLoginText(verdict, t)
+                      : t("picker.addAccount");
+                const onFallbackAction =
+                  isRouteAuthNeeded && !routeCanTerminalLogin
+                    ? () => {
+                        if (!openAccountsSwitcher() && !openAddAccount()) openModelSettings();
+                      }
+                    : () => signInCtx?.loginSession?.();
+                return (
+                  <UnsignedTopStrip
+                    {...(lead ? { lead } : {})}
+                    detail={detail}
+                    actionLabel={actionLabel}
+                    preferFallback={preferFallback}
+                    onFallbackAction={onFallbackAction}
+                  />
+                );
+              })()
+            : undefined
+        }
         onPersonEdit={() => {
           typedAt.current = performance.now();
         }}
@@ -3816,11 +3896,6 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
-            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
-                `placeControl`). The location strip that also takes it shows only before the first send, so
-                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
-                be able to toggle a chat on and off of autocloud"). */}
-            {!locationVisible && placeControl}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
@@ -3830,42 +3905,7 @@ function ComposerFrame({
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
-        // The machine chip, then the Customize button when its experiment is on (ComposerCustomizer.tsx).
-        footCenter={
-          <>
-            {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {/* The machine chip is gated behind AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) until
-                launch: off, a started chat's composer has no machine picker. A Cloud v2 chat runs on its own
-                machine and does not move from this chip: no chip for it either way. */}
-            {autoCloudLab && !shell && !locationVisible && snapshot.sessionId && !isCloudV2Chat(snapshot.summary) ? (
-              <span className="acpmux-machine-chip-slot" data-place="center">
-                <MachineChip
-                  session={snapshot.sessionId}
-                  kind={chipMachine.kind}
-                  name={chipMachine.name}
-                  localName={localName}
-                  ramFreeGB={chipReading?.ramFreeGB}
-                  load1={chipReading?.load1}
-                  cores={chipReading?.cores}
-                  connected={chipPeer ? snapshot.peerConnected?.[chipPeer] : undefined}
-                  summaryKnown={Boolean(snapshot.summary || route.origin === "remote" || route.origin === "peer")}
-                  onRefresh={onRefreshMachines}
-                  offloads={offloads}
-                  offloadReasons={offloadReasons}
-                  onOffload={onOffload}
-                  onMoveTo={onMoveTo}
-                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
-                  claims={machineClaims}
-                />
-                {/* The Customize button (an experiment) is centered here too: beside the chip it sits
-                    off the chip's end (machineChip.css), never on it. */}
-                <ComposerCustomizer />
-              </span>
-            ) : (
-              <ComposerCustomizer />
-            )}
-          </>
-        }
+        footCenter={<ComposerCustomizer />}
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when
         // the location strip goes, and holds its place (inert, ContextRing) before usage is reported so
         // nothing moves (hq#1957). The context-usage setting (showContextUsage) or its right-click hides

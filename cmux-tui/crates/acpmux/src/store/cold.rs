@@ -345,8 +345,12 @@ impl LocalStore {
             let mut reader =
                 BufReader::with_capacity(256 * 1024, zstd::stream::read::Decoder::new(file)?);
             let mut line = Vec::new();
+            let session_dir = self.dir(id);
+            let mut cache = blob_offload::BlobReadCache::default();
             while reader.read_until(b'\n', &mut line)? > 0 {
-                if let Ok(record) = parse_record(&line) {
+                if let blob_offload::ParsedLine::Ok(record) =
+                    blob_offload::parse_record_hydrated(&session_dir, &line, Some(&mut cache))
+                {
                     visit(record);
                 }
                 line.clear();
@@ -363,8 +367,10 @@ impl LocalStore {
             while reader.read_until(b'\n', &mut line)? > 0 {
                 hash.update(&line);
                 copied += line.len() as u64;
+                let session_dir = self.dir(id);
                 if super::text_index::wanted(&line)
-                    && let Ok(record) = parse_record(&line)
+                    && let blob_offload::ParsedLine::Ok(record) =
+                        blob_offload::parse_record_hydrated(&session_dir, &line, None)
                 {
                     visit(record);
                 }
@@ -753,7 +759,7 @@ impl LocalStore {
     pub(super) fn commit_cold(&self, id: &str, staged: StagedCold) -> Result<bool> {
         let dir = self.dir(id);
         {
-            let mut writers = self.writers.lock_or_recover();
+            let mut writers = self.lock_writers();
             let _cold = self.cold.lock(id);
             // Closed first: a write in flight to it finishes, and none lands until `events/` is
             // renamed (a write runs under its segment's lock: `store/segment_writer.rs`).

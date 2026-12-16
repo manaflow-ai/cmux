@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-live-code-variant",
+  "step": "Pack create-dmg for the signer",
+  "plumbing": true
+}

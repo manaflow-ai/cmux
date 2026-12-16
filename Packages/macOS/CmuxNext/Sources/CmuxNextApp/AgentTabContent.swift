@@ -70,7 +70,7 @@ struct AgentTabContent {
             AgentPaneNewTabFrame.shared.capture(view, in: pane.view.contentHost)
             BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show")
         }
-        if view.model.hasPainted, view.superview is PageOffscreenParking { coverMove(of: view) }
+        if view.arrivesByMove(into: pane.view) { coverMove(of: view) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
     }
@@ -86,25 +86,18 @@ struct AgentTabContent {
         let newTab = view.map { $0.model.newTab != nil } ?? pane.services.agentTabs.isNewTabPage(key)
         // A New Tab page with no saved image of its own draws the last New Tab frame (cx-ec99), one
         // in Chromium too: that page lies outside the window until it painted (``AgentPaneView/holdChromiumPageUntilPainted()``).
-        let newTabFrame = { view?.model.newTab == nil ? nil : AgentPaneNewTabFrame.shared.image(size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance) }
-        let saved = { images.takeCovering(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
-        let image = { saved() ?? newTabFrame() }
-        if paneView.launchImageView == nil, let image = image() { paneView.showLaunchImage(image) } else if paneView.launchImageView == nil {
-            // Built while the saved pages still decode: the page once they have, if this pane still shows the chat unpainted.
+        let newTabFrame = { (view?.model.newTab).flatMap { AgentPaneNewTabFrame.shared.cover(size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, screen: $0) } }
+        let saved = { images.takeCoveringPicture(images.slot(key, machine: pane.daemon.machineID), newTab: newTab, size: paneView.contentHost.bounds.size, appearance: paneView.launchImageAppearance, in: paneView) }
+        let picture = { saved() ?? newTabFrame() }
+        if paneView.launchImageView == nil, let picture = picture() { paneView.showLaunchImage(picture.image, at: picture.page, paneSize: picture.pane) } else if paneView.launchImageView == nil {
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }
-        guard let imageView = paneView.launchImageView, let view else { return }
-        view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) // a Chromium New Tab page, or a chat built again for its renderer, draws over the picture only whole, once it painted
-        paneView.onLaunchImageCleared = { [weak view] in
-            view?.pictureBelowWent()
-        }
-        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } } // over the page as it shows, until the window drew it
-        // The image's limit takes it only once the page has drawn (a chat read at launch can take longer: the frame it would hand the pane
-        // to is empty) and the window shows it in place (the frames after the page's paint showed an empty pane).
-        paneView.launchImageMayClear = view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in
-            guard let imageView else { return }
-            paneView?.clearLaunchImage(ifShowing: imageView)
-        }
+        guard let imageView = paneView.launchImageView else { return }
+        guard let view else { paneView.holdDeferredLaunchImage(ifShowing: imageView); return }
+        view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil)
+        paneView.onLaunchImageCleared = { [weak view] in view?.pictureBelowWent() }
+        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } }
+        paneView.attachLaunchImageClearGuard(ifShowing: imageView, limit: paneLaunchImageLimit, mayClear: view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in if let imageView { paneView?.clearLaunchImage(ifShowing: imageView) } })
     }
 
     /// A parked spare taken into this pane draws nothing until WebKit renders it in its new place

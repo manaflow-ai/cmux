@@ -56,14 +56,20 @@ import Testing
         #expect(ChiefSources.shared.primary.takeCarriedComposer()?.focused == true)
     }
 
-    /// At the Chief root a rightward drag is the conversation's (reply swipe, the send-time drawer):
-    /// the team drawer opens from its Teams button there, and by drag on the other tabs' roots.
-    @Test func theDrawerOpensByDragOnlyOffTheChiefRoot() {
+    /// Aziz, 2026-12-07: "swiping teams sidebar doesnt work when chief tab is focused". The drawer opens
+    /// by drag at every tab root, Chief's conversation included (it shares the swipe with the reply
+    /// swipe, TeamDrawerSwipe); a conversation pushed over Chief keeps its back swipe instead.
+    @Test func theDrawerOpensByDragAtEveryTabRootChiefIncluded() {
         let shell = makeShell()
         shell.tab = .workspaces
         #expect(shell.sidebar.allowsInteractiveOpen)
         shell.tab = .chief
+        #expect(shell.sidebar.allowsInteractiveOpen)
+        shell.openInChief(.agent(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude")))
+        #expect(shell.chiefPath.count == 1)
         #expect(!shell.sidebar.allowsInteractiveOpen)
+        shell.chiefPath = NavigationPath()
+        #expect(shell.sidebar.allowsInteractiveOpen)
     }
 }
 #endif

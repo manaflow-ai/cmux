@@ -55,13 +55,12 @@ extension HomeChannelsSetting {
 }
 
 extension CmuxConfigSnapshot {
-    /// The `home.*` rows: attachment location, the Channels entry, the Chief pet, the messages server, the + menu's
+    /// The `home.*` rows: attachment location, the Channels entry, the messages server, the + menu's
     /// clipboard history and the Chief's engine (read from `root` as it applies, ``homeChiefEngine``; here only its
     /// diagnostic); its toggles are read with the other plain keys (``takePlainKeys(_:)``).
     mutating func takeHome(_ root: JSONValue) {
         if let diagnostic = HomeChiefEngineSetting.parse(root).1 { diagnostics.append(diagnostic) }
         take(HomeKeepLocationSetting.parse(root), \.homeKeepLocation)
-        take(HomeChiefPetSetting.parseMascot(root), \.homeChiefPetMascot)
         take(ChiefDockSetting.parseEdge(root), \.chiefDockEdge)
         take(ChiefDockSetting.parseStyle(root), \.chiefPanelStyle)
         take(HomeServerSetting.parse(root), \.homeServer)

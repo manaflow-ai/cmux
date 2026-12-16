@@ -55,6 +55,10 @@ class App:
             self.windows[self.active] = []
             return self.create()
         if action == "workspace.newAtBottom":
+            # As the app with Home in front: the untargeted run has no workspace object and is disabled.
+            if getattr(self, "disable_untargeted", False) and not params.get("target"):
+                return {"error": {"code": "disabled", "message": "workspace.newAtBottom is disabled right now"}}
+            self.targets = getattr(self, "targets", []) + [params.get("target")]
             return self.create()
         if action == "moveWorkspaceToWindow":
             workspace = params["target"].split(":", 1)[1]
@@ -170,6 +174,18 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("error", row)
         self.assertEqual(app.workspaces, before)
+        self.assertTrue(app.quit)
+
+    def test_a_disabled_untargeted_create_retries_targeted_at_a_workspace(self):
+        """2026-12-10..15: with Home in front the untargeted workspace.newAtBottom is disabled, and every front=home
+        prime (36 of 36) failed "workspace.newAtBottom is disabled right now"; the retry names a workspace."""
+        app = App()
+        app.disable_untargeted = True
+        code, row = self.run_seed(app, "--windows", "1", "--workspaces", "1", "--front", "home")
+        self.assertEqual(code, 0, row)
+        self.assertEqual(row.get("new_workspace_targeted"), 1)
+        self.assertEqual(app.targets, ["workspace:ws_1"])
+        self.assertTrue(app.home)
         self.assertTrue(app.quit)
 
 

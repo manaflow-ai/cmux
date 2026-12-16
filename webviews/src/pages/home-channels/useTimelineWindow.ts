@@ -9,10 +9,13 @@
 // the row at the top of the viewport keeps its place when rows above it change height or older
 // messages are prepended. A `focus` row (a message a link opened) is scrolled to the middle once,
 // after layout, and the reader stops following the bottom.
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 const NEAR_BOTTOM_PX = 48;
 const OVERSCAN_PX = 800;
+/// Hysteresis window for scroll-driven window recomputation: keeps >= 600 px overscan on both sides
+/// while avoiding a React commit + O(N) layout scan on every 120Hz scroll pixel.
+const SCROLL_PUBLISH_STEP_PX = 200;
 const LOAD_OLDER_PX = 200;
 
 interface Metrics {
@@ -34,11 +37,18 @@ class TimelineMetrics {
   };
 
   /** Reads the scroller's position (a scroll event, or after the effect moved it). */
-  readScroll(element: HTMLElement): void {
+  readScroll(element: HTMLElement, force = false): void {
     const { scrollTop, clientHeight } = element;
     // A hidden scroller has no height: keep the last viewport, and publish only a real change.
     const viewport = clientHeight || this.snapshot.viewport;
     if (scrollTop === this.snapshot.scrollTop && viewport === this.snapshot.viewport) return;
+    if (
+      !force &&
+      viewport === this.snapshot.viewport &&
+      scrollTop > 0 &&
+      Math.abs(scrollTop - this.snapshot.scrollTop) < SCROLL_PUBLISH_STEP_PX
+    )
+      return;
     this.publish({ ...this.snapshot, scrollTop, viewport });
   }
 
@@ -116,7 +126,7 @@ export function useTimelineWindow(
   const [metrics] = useState(() => new TimelineMetrics());
   const snapshot = useSyncExternalStore(metrics.subscribe, metrics.getSnapshot);
   const scroller = useRef<HTMLDivElement | null>(null);
-  const { starts, total } = layout(rows, snapshot.heights);
+  const { starts, total } = useMemo(() => layout(rows, snapshot.heights), [rows, snapshot.heights]);
   const from = snapshot.scrollTop - OVERSCAN_PX;
   const to = snapshot.scrollTop + snapshot.viewport + OVERSCAN_PX;
   const items: WindowItem[] = [];
@@ -135,12 +145,23 @@ export function useTimelineWindow(
     anchor: undefined as { key: string; offset: number } | undefined,
     focused: undefined as string | undefined,
   });
-  const anchorFor = (element: HTMLElement) => {
-    const top = element.scrollTop;
-    const index = starts.findIndex((start, i) => (i + 1 < starts.length ? starts[i + 1]! : total) > top);
-    const row = index >= 0 ? rows[index] : undefined;
-    return row ? { key: row.key, offset: top - starts[index]! } : undefined;
-  };
+  const anchorFor = useCallback(
+    (element: HTMLElement) => {
+      const top = element.scrollTop;
+      // O(log N) binary search for the first row whose end exceeds `top`.
+      let lo = 0;
+      let hi = starts.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const end = mid + 1 < starts.length ? starts[mid + 1]! : total;
+        if (end <= top) lo = mid + 1;
+        else hi = mid;
+      }
+      const row = lo < rows.length ? rows[lo] : undefined;
+      return row ? { key: row.key, offset: top - starts[lo]! } : undefined;
+    },
+    [rows, starts, total],
+  );
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -171,8 +192,8 @@ export function useTimelineWindow(
     }
     state.anchor = anchorFor(element);
     // Sync, before paint: the window renders the rows at the new position in the same frame.
-    metrics.readScroll(element);
-  });
+    metrics.readScroll(element, true);
+  }, [rows, conversation, focus, starts, total, metrics, anchorFor]);
 
   return {
     items,

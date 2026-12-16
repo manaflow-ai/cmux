@@ -88,9 +88,6 @@ const statuses: [string, ReactNode, RegExp][] = [
   ]),
 ];
 
-// A wait on subagents is the turn running: the line draws the subagents' mark and count, no words
-// (Leo, 2026-11-23: ""running" doesn't need text. it can usually just be. you can put symbols for
-// state."). Its words stay its hover and its spoken name, so the names (Leo, 2026-11-22) are kept.
 const subagentWaits: [string, ReactNode, string][] = [
   [
     "waiting on subagents",
@@ -134,12 +131,11 @@ const subagentWaits: [string, ReactNode, string][] = [
     "Waiting on subagent lint and 3 more",
   ],
 ];
-for (const [name, node, said] of subagentWaits)
-  test(`the live line's "${name}" status is the subagents' mark and count, its words only spoken`, () => {
+for (const [name, node, label] of subagentWaits)
+  test(`the live line shows "${name}" in the usual shimmer`, () => {
     const html = renderToStaticMarkup(node);
-    expect(words(html)).not.toMatch(/Waiting/);
-    expect(html).toContain("acpmux-live-count");
-    expect(html).toContain(`aria-label="${said}"`);
+    expect(words(html)).toStartWith(label);
+    expect(html).not.toContain("acpmux-live-count");
     expect(shimmers(html)).toBe(true);
   });
 

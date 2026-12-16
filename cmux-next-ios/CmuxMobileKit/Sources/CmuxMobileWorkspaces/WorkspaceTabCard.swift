@@ -20,7 +20,17 @@ struct WorkspaceTabCard: View {
     /// Drawn into a still (`TabsKitStill`: the dock's previews, a dragged card).
     @Environment(\.tabsKitStill) private var still
     let tabID: String
-    let insets: EdgeInsets
+    /// The page's insets the card is laid out with: the source's (`lastInsets`, read here in the
+    /// body so the card follows them), unless given.
+    var fixedInsets: EdgeInsets? = nil
+
+    init(source: WorkspaceTabsSource, tabID: String, insets: EdgeInsets? = nil) {
+        self.source = source
+        self.tabID = tabID
+        self.fixedInsets = insets
+    }
+
+    private var insets: EdgeInsets { fixedInsets ?? source.lastInsets }
 
     var body: some View {
         // The app's tint on the card itself: a card is also drawn outside the app's tabs (the dock's
@@ -100,11 +110,11 @@ struct WorkspaceTabCard: View {
                 }
             case .simulator:
                 if let model = source.simulator(tab) {
-                    StreamedBrowserCard(model: model, placeholder: "iphone", fit: true)
+                    StreamedBrowserCard(model: model, placeholder: CmuxMobileDevice.symbol, fit: true)
                 } else {
                     // On its page's black, in the dark (`WorkspaceTabPage`'s "Connect to ..." page): in
                     // light mode the dock's still drew a dark glyph on black, which read as nothing.
-                    Image(systemName: "iphone").font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
+                    Image(systemName: CmuxMobileDevice.symbol).font(.system(size: 72, weight: .light)).foregroundStyle(.tertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.black)
                         .environment(\.colorScheme, .dark)
