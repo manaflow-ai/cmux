@@ -98,6 +98,13 @@ public final class LinuxMachine {
         setPhase(.loading)
         let size = ByteCountFormatter.string(fromByteCount: Int64(guestBytes), countStyle: .file)
         emitConsole(Data("\u{1B}[2mStarting Linux on this iPhone (\(size), runs offline)…\u{1B}[0m\r\n".utf8))
+        #if DEBUG
+        // A UI test's failed boot: `-cmux-mobile-ondevice-linux-fail CODE` (a linux-host.js error code).
+        if let code = UserDefaults.standard.string(forKey: "cmux-mobile-ondevice-linux-fail") {
+            fail(Self.message(code: code, detail: nil))
+            return
+        }
+        #endif
 
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(GuestFiles(folder: folder), forURLScheme: Self.scheme)

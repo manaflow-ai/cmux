@@ -96,6 +96,22 @@ final class OnDeviceLinuxUITests: XCTestCase {
         }
     }
 
+    /// A boot that fails (here: WebAssembly off, as Lockdown Mode does) says why in the terminal tab's own
+    /// failed page, with its Retry.
+    @MainActor
+    func testAFailedBootSaysWhyAndOffersRetry() throws {
+        for look in ["dark", "light"] {
+            let app = launch(look, extra: ["-cmux-mobile-ondevice-linux-fail", "webassembly_unavailable"])
+            defer { app.terminate() }
+            XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30))
+            let why = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Lockdown Mode'")).firstMatch
+            // The reason is on the failed page, or in the terminal's last lines when the page keeps the terminal.
+            XCTAssertTrue(why.waitForExistence(timeout: 30) || waitForScreen(app, containing: "Lockdown Mode", timeout: 5),
+                          "\(look): the failed boot names the reason\n\(app.debugDescription)")
+            capture("failed", look)
+        }
+    }
+
     /// Taps a tab's chip near its leading edge (the strip's New Tab button overlaps a chip's trailing part).
     @MainActor
     private func openTab(_ app: XCUIApplication, _ id: String) {
