@@ -144,7 +144,7 @@ final class MachineLog: @unchecked Sendable {
         #expect(!machines.all.isEmpty)
         #expect(machines.all.allSatisfy { $0 == "cmux-vm-7" })
         #expect(opened.all.allSatisfy { $0.macID == "mac-studio" && $0.port == port })
-        #expect(!forwarder.forwardsElsewhere(port, than: "mac-studio", machine: "cmux-vm-7"))
+        #expect(!forwarder.forwardsElsewhere(host: nil, port: port, than: "mac-studio", machine: "cmux-vm-7"))
         #expect(forwarder.forwardsElsewhere(port, than: "mac-studio"), "the Mac's own port is another place")
 
         // The tab moves back to the Mac's own page: the next connection names no machine.
