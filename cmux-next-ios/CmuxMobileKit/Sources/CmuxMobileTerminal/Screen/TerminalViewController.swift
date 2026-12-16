@@ -2257,7 +2257,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         var found = "by the end"
         if let mark {
             let reader = rowReader
-            let screen = takeReplayRows("place-read-rows")
+            let screen = takeReplayRows()
             let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
             if let hit = measured("place-find", { placed.find(totalRows: total, rowText: { row in
                 if let screen, row < screen.count { return screen.rows[row] }
@@ -2349,15 +2349,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return !asked
     }
 
-    /// The rows read for this replay, once. `late` (a deadline places the reader now): the
-    /// rows are read here when the read is not back, as they were before it left the main thread.
-    private func takeReplayRows(_ late: StaticString) -> TerminalScreenRows? {
+    /// The rows read for this replay, once. Nil when the read is not back and a deadline places
+    /// the reader now: by the rows that can be read one by one (near the screen) and the end's
+    /// shift then, never by a read of every row on the main thread.
+    private func takeReplayRows() -> TerminalScreenRows? {
         defer {
             replayRows = nil
             placeAwaitsRows = false
         }
-        if let asked = replayRows, asked.back { return asked.rows }
-        return measured(late) { surface.screenRows() }
+        return replayRows.flatMap { $0.back ? $0.rows : nil }
     }
 
     /// The reset being replayed is an older-rows fetch's (its rows are counted from the end).
@@ -2388,7 +2388,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // clamped to the grid; round 9): the rows far from the end are found
         // by their text too, so output during the drop cannot push the reader
         // down (T-LIFE-09/15). Rows past the read's trimmed end use the reader.
-        let screen = total >= restore.mark.rowsFromEnd ? takeReplayRows("restore-read-rows") : nil
+        let screen = total >= restore.mark.rowsFromEnd ? takeReplayRows() : nil
         let session = model.session
         guard let anchor = measured("restore-find", { restore.replayed(totalRows: total, rowText: { row in
             if let screen, row < screen.count { return screen.rows[row] }
