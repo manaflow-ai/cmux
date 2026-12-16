@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import generatedRegistry from "../api.json";
 import { DEVICE_HUB_API, DEVICE_HUB_ROUTES } from "../src/api";
 import { Device, rawCall, signIn } from "./helpers";
 
@@ -22,6 +23,10 @@ describe("device hub API registry", () => {
     await device.register();
     const unsigned = await rawCall("GET", "/v1/api", { headers: { authorization: `Bearer ${account.session}` } });
     expect(unsigned.status).toBe(401);
+  });
+
+  it("keeps the committed api.json generated output in sync", () => {
+    expect(generatedRegistry).toEqual(DEVICE_HUB_API);
   });
 
   it("has one registry row for every router route", () => {
