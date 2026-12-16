@@ -33,6 +33,7 @@ pub(crate) mod classic_import_router;
 mod classic_import_tests;
 #[cfg(test)]
 mod closed_browser_history_tests;
+pub(crate) mod closed_frontend_browser;
 pub(crate) mod closed_history;
 pub(crate) mod closed_history_delete;
 pub(crate) mod closed_history_privacy;
@@ -153,6 +154,8 @@ mod tab_attention_tests;
 #[cfg(test)]
 mod tab_changed_pin_tests;
 pub(crate) use cmux_layout_reducer::sidebar_layout;
+#[cfg(test)]
+mod frontend_browser_owner_tests;
 pub(crate) mod sidebar_layout_ops;
 #[cfg(test)]
 mod sidebar_layout_protocol_tests;
