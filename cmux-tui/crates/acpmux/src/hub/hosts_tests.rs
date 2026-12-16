@@ -1,17 +1,13 @@
 #![cfg(acpmux_tests_hub)]
-
 //! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
 //! remote env check, the process table). Those reads parse only the records they fold: a long
 //! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of
 //! logs, a full core for minutes after each restart).
-
 #[path = "hosts_checkpoint_tests.rs"]
 mod hosts_checkpoint_tests;
-
 use super::*;
 use crate::config::{Config, StoreMode};
 use crate::store::{EventRecord, PARSED_LINES};
-
 /// Sessions and closed turns per session the bench builds; each turn streams `UPDATES` tool
 /// updates of about 1.5 KB, as a coding agent's log does.
 const SESSIONS: usize = 4;
