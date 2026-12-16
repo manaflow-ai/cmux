@@ -154,7 +154,8 @@ test("a limit of the plan is retryable at the bridge, and the start card says it
     limit: { kind: "machines", unit: "machines" },
   });
   expect(card.retryable).toBeUndefined();
-  // Hours used up are not lifted by a retry: the card offers This Mac.
+  // Hours used up are not lifted by a retry: they are a limit too (#75292), so the limit card draws the ways past
+  // them (CloudLimitActions) and the generic ways are not drawn.
   const hours = cloudV2RefusalAnswer({
     code: "cloud_hours_exhausted",
     message: "This plan's 40 machine hours for this month are used.",
@@ -165,7 +166,8 @@ test("a limit of the plan is retryable at the bridge, and the start card says it
     message: "This plan's 40 machine hours for this month are used.",
   });
   const spent = cloudStartEnded(cloudStartBegun("k", "fix it", undefined), "k", hours)!;
-  expect(cloudStartWayOn(spent)).toEqual(["run-here", "dismiss"]);
+  expect(spent).toMatchObject({ state: "failed", limit: { kind: "machine_minutes", unit: "minutes" } });
+  expect(cloudStartWayOn(spent)).toEqual([]);
 });
 
 test("a build with no bridge: the gates are never asked, and the start fails", async () => {
