@@ -5118,7 +5118,43 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-tui/crates/*/tests/**/*.rs", "cmux-tui/crates/*/benches/**/*.rs", "cmux-tui/crates/*/examples/**/*.rs",
           "cmux-tui/vendor/*/tests/**/*.rs", "cmux-tui/vendor/*/benches/**/*.rs", "cmux-tui/vendor/*/examples/**/*.rs",
           "cmux-next-ios/rust/crates/*/tests/**/*.rs", "cmux-next-ios/rust/crates/*/benches/**/*.rs",
-          "cmux-next-ios/rust/crates/*/examples/**/*.rs"]
+          "cmux-next-ios/rust/crates/*/examples/**/*.rs",
+          # Unit test files beside library sources are #[cfg(test)] only (guarded by
+          # tests/test_ios_kit_rust_test_sources.py): the FFI release build never compiles them.
+          "cmux-tui/crates/*/src/**/*_tests.rs", "cmux-tui/crates/*/src/**/*_test.rs", "cmux-tui/crates/*/src/**/tests.rs",
+          "cmux-tui/vendor/*/src/**/*_tests.rs", "cmux-tui/vendor/*/src/**/*_test.rs", "cmux-tui/vendor/*/src/**/tests.rs",
+          "cmux-next-ios/rust/crates/*/src/**/*_tests.rs", "cmux-next-ios/rust/crates/*/src/**/*_test.rs",
+          "cmux-next-ios/rust/crates/*/src/**/tests.rs",
+          # App Store review notes and metadata are never compiled into CmuxMobileKit (ios-review-gate owns them).
+          "cmux-next-ios/AppStoreReview/**",
+          # Desktop-only modules inside shared cmux-rd-* crates (cmux#83870, #84084):
+          # - cmux-rd-core mac_screen/rd_devices/rd_hub are behind #[cfg(feature = "app")], never enabled by iOS;
+          # - cmux-rd-ffi C ABI headers, UI reducers and view modules belong to the desktop app (iOS imports only
+          #   Carrier, InputChannel and Session from receiver.rs, input.rs and session.rs);
+          # - cmux-rd-proto app_line/app_pane/clipboard/rd_doc are desktop/host modules never imported by iOS.
+          # tests/test_ios_kit_rust_test_sources.py guards every one of these exclusions.
+          "cmux-tui/crates/cmux-rd-core/src/mac_screen/**",
+          "cmux-tui/crates/cmux-rd-core/src/rd_devices/**",
+          "cmux-tui/crates/cmux-rd-core/src/rd_hub/**",
+          "cmux-tui/crates/cmux-rd-ffi/include/**",
+          "cmux-tui/crates/cmux-rd-ffi/src/ui/**",
+          "cmux-tui/crates/cmux-rd-ffi/src/view/**",
+          "cmux-tui/crates/cmux-rd-ffi/src/bulk_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/clipboard_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/h264.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/input_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/line_reader_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/mp4.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/rb_client_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/record.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/record_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/session_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/upstream_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/view_ffi.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/app_line.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/app_pane.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/clipboard.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/rd_doc.rs"]
 needs = ["rust"]
 run = '''
 (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
@@ -5263,7 +5299,43 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-tui/crates/*/tests/**/*.rs", "cmux-tui/crates/*/benches/**/*.rs", "cmux-tui/crates/*/examples/**/*.rs",
           "cmux-tui/vendor/*/tests/**/*.rs", "cmux-tui/vendor/*/benches/**/*.rs", "cmux-tui/vendor/*/examples/**/*.rs",
           "cmux-next-ios/rust/crates/*/tests/**/*.rs", "cmux-next-ios/rust/crates/*/benches/**/*.rs",
-          "cmux-next-ios/rust/crates/*/examples/**/*.rs"]
+          "cmux-next-ios/rust/crates/*/examples/**/*.rs",
+          # Unit test files beside library sources are #[cfg(test)] only (guarded by
+          # tests/test_ios_kit_rust_test_sources.py): the FFI release build never compiles them.
+          "cmux-tui/crates/*/src/**/*_tests.rs", "cmux-tui/crates/*/src/**/*_test.rs", "cmux-tui/crates/*/src/**/tests.rs",
+          "cmux-tui/vendor/*/src/**/*_tests.rs", "cmux-tui/vendor/*/src/**/*_test.rs", "cmux-tui/vendor/*/src/**/tests.rs",
+          "cmux-next-ios/rust/crates/*/src/**/*_tests.rs", "cmux-next-ios/rust/crates/*/src/**/*_test.rs",
+          "cmux-next-ios/rust/crates/*/src/**/tests.rs",
+          # App Store review notes and metadata are never compiled into CmuxMobileKit (ios-review-gate owns them).
+          "cmux-next-ios/AppStoreReview/**",
+          # Desktop-only modules inside shared cmux-rd-* crates (cmux#83870, #84084):
+          # - cmux-rd-core mac_screen/rd_devices/rd_hub are behind #[cfg(feature = "app")], never enabled by iOS;
+          # - cmux-rd-ffi C ABI headers, UI reducers and view modules belong to the desktop app (iOS imports only
+          #   Carrier, InputChannel and Session from receiver.rs, input.rs and session.rs);
+          # - cmux-rd-proto app_line/app_pane/clipboard/rd_doc are desktop/host modules never imported by iOS.
+          # tests/test_ios_kit_rust_test_sources.py guards every one of these exclusions.
+          "cmux-tui/crates/cmux-rd-core/src/mac_screen/**",
+          "cmux-tui/crates/cmux-rd-core/src/rd_devices/**",
+          "cmux-tui/crates/cmux-rd-core/src/rd_hub/**",
+          "cmux-tui/crates/cmux-rd-ffi/include/**",
+          "cmux-tui/crates/cmux-rd-ffi/src/ui/**",
+          "cmux-tui/crates/cmux-rd-ffi/src/view/**",
+          "cmux-tui/crates/cmux-rd-ffi/src/bulk_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/clipboard_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/h264.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/input_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/line_reader_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/mp4.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/rb_client_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/record.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/record_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/session_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/upstream_ffi.rs",
+          "cmux-tui/crates/cmux-rd-ffi/src/view_ffi.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/app_line.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/app_pane.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/clipboard.rs",
+          "cmux-tui/crates/cmux-rd-proto/src/rd_doc.rs"]
 needs = ["rust"]
 run = '''
 (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
