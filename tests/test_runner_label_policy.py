@@ -466,7 +466,8 @@ class WorkflowBoundsTakeVersionFreeLabels(unittest.TestCase):
                           f"vars.{name} == 'mac-light'", text)
         self.assertIn("(startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || "
                       "startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
-                      "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-')", text)
+                      "(startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'cmux-runner-') || "
+                      "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-'))", text)
         # No pull request or side variable is ever compared to a trusted label.
         self.assertIsNone(re.search(r"vars\.(?:MACOS_RUNNER_[A-Z0-9_]+|CI_(?:SIDE|LIGHT)_LANE_RUNNER)"
                                     r"(?: == |, )'mac-trusted", text))
@@ -541,9 +542,14 @@ class NightlySlotVariable(unittest.TestCase):
             # cmux-need-secret-nightly VM on a schedule, off the nightly minis.
             self.assertEqual(len(reads), 1, workflow)
             for line in reads:
-                self.assertEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 2, line)
-                self.assertIn("github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, "
-                              "'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER", line)
+                self.assertEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 4, line)
+                self.assertIn(
+                    "github.event_name == 'schedule' && (vars.CI_NIGHTLY_NEXT_BUILD_RUNNER == 'mac-nightly' || "
+                    "startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'mac-nightly-') || "
+                    "startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-')) && "
+                    "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
+                    line,
+                )
 
 
 class NextNightlyTrustedLabels(unittest.TestCase):

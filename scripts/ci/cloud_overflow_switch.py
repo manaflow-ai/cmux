@@ -41,6 +41,16 @@ size), waits for them:
   4 vCPU started 47 of 209. A required check (`clippy (changed cmux-tui
   packages)`, size 8, overflow route RUNNER_POOLS.linux_16, then 32 vCPU) sat
   in that queue.
+- Whatever the outcome, each size moves on its own (plan_sizes()): a
+  CI_OVERFLOW_LINUX* variable on a Blacksmith size whose probe stalled in this
+  pass moves to the first size of its OVERFLOW_FAILOVER_CHAIN that started
+  (Namespace), recorded in CI_CLOUD_SIZE_FAILOVER, and goes back once that
+  size starts again and has been away SIZE_HOLD_MINUTES. RUNNER_POOLS moves
+  the pools, but no pool holds these raw labels: on 2026-12-14 from about
+  22:40Z blacksmith-16vcpu-ubuntu-2404 held 33 to 44 queued jobs (19 started
+  an hour) and blacksmith-32vcpu-ubuntu-2404 6, while CI_OVERFLOW_LINUX_L and
+  _XL kept sending jobs there and Namespace had 144 vCPU free, because the
+  4 vCPU probe started and the pass ended partial.
 
 One probe, one switch: the only state is the variables and the record. The
 failover of each variable (failover_values()) is derived from the lane's
@@ -124,6 +134,9 @@ HEALTH_LABELS = (*PROBE_LABELS, "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcp
                  # The size-class overflow pools' Namespace shapes (.github/runner-vocabulary.json).
                  "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32",
                  "nscloud-ubuntu-24.04-amd64-32x64")
+# No Namespace macOS label is a pool member: its Tahoe image carries Xcode 26.3 at most, and every macOS 26 job
+# selects the Xcode scripts/ci/xcode-pins.txt pins (27.2), so a job that starts there fails at "Select Xcode"
+# (run 49479338595, runner nsc-runner-bst5ha95ofprs, 2026-12-15).
 # Where Linux overflow goes while the probed label stalls: another Blacksmith
 # Linux size, never GitHub-hosted Ubuntu. Every CI_TRUSTED_RUNNER reader
 # accepts ubuntu-24.04 and the 2 and 4 vCPU labels (docs/ci-runners.md), so it
@@ -369,6 +382,10 @@ def plan_off(current: Mapping[str, str | None], failover: Mapping[str, str]) -> 
         before = (current.get(name) or "").strip() or None
         if before == after or not signing_safe(name, after):
             continue
+        if name in OVERFLOW_VARIABLES and before is None:
+            # Unset, a CI_OVERFLOW_LINUX* reader falls back to the owned cmux-linux, not to Blacksmith: overflow
+            # is off, and a Blacksmith stall is no reason to turn it on.
+            continue
         if name != PAID_OVERFLOW_VARIABLE and before is not None and not cloud_label(before):
             continue
         changed[name] = {"before": before, "after": after}
@@ -520,6 +537,85 @@ def toward_started(failover: Mapping[str, str], started: Iterable[str]) -> dict[
         else:
             values[name] = other
     return values
+
+
+# Per-size failover of the overflow variables, apart from the all-sizes record (RECORD_VARIABLE), whose presence
+# means "Blacksmith is down" and which a partial pass with SERVING_PROBE started deletes. {"changed": {name:
+# {"before", "after", "since"}}}; deleted when empty. Read live through the switch token, so the workflow needs no
+# new input.
+SIZE_VARIABLE = "CI_CLOUD_SIZE_FAILOVER"
+# A size moved off stays off at least this long before a started probe brings it back: one probe starting on a
+# size that starts 19 jobs an hour under 40 queued is no proof it serves, and moving back and forth each pass
+# would send each pass's new jobs to the stalled size again.
+SIZE_HOLD_MINUTES = 30
+
+
+def parse_size_record(raw: str | None) -> dict[str, dict[str, str]]:
+    """The per-size record's `changed`, keeping only well-formed entries of the overflow variables."""
+    try:
+        value = json.loads(raw) if (raw or "").strip() else {}
+    except ValueError:
+        return {}
+    changed = value.get("changed") if isinstance(value, dict) else None
+    if not isinstance(changed, dict):
+        return {}
+    return {name: {key: str(entry[key]) for key in ("before", "after", "since") if isinstance(entry.get(key), str)}
+            for name, entry in changed.items()
+            if name in OVERFLOW_VARIABLES and isinstance(entry, dict)
+            and isinstance(entry.get("before"), str) and isinstance(entry.get("after"), str)}
+
+
+def plan_sizes(size_record: Mapping[str, Mapping[str, str]], current: Mapping[str, str | None],
+               healthy: Iterable[str], stalled: Iterable[str], held: Iterable[str], *,
+               now: dt.datetime) -> tuple[dict[str, dict[str, str]], list[Restore], list[str]]:
+    """(the new per-size record, the writes, why each is made) for the overflow variables, one size at a time.
+
+    A CI_OVERFLOW_LINUX* variable on a Blacksmith size whose probe stalled moves to the first label of its
+    OVERFLOW_FAILOVER_CHAIN that started. One already moved goes back to its size once that size's probe started
+    and SIZE_HOLD_MINUTES passed, moves on if its destination stalled since, and is dropped from the record when
+    someone changed it. `held` (the all-sizes record's variables) are that record's and are left alone. A value
+    the record value of none of these is unset or not Blacksmith (owned, Namespace) and is left alone too.
+    """
+    started, stalls = set(healthy), set(stalled)
+    record = {name: dict(entry) for name, entry in size_record.items()}
+    writes: list[Restore] = []
+    notes: list[str] = []
+    for name in OVERFLOW_VARIABLES:
+        if name in set(held):
+            continue
+        now_value = (current.get(name) or "").strip() or None
+        entry = record.get(name)
+        if entry is not None:
+            if now_value != entry["after"]:
+                record.pop(name)
+                notes.append(f"{name}: now {now_value or 'unset'}, not the per-size failover {entry['after']}; "
+                             "someone changed it, so it is left alone")
+                continue
+            since = parse_time(entry.get("since"))
+            away = (now - since).total_seconds() / 60 if since is not None else SIZE_HOLD_MINUTES
+            if entry["before"] in started and away >= SIZE_HOLD_MINUTES:
+                record.pop(name)
+                writes.append(Restore(name, entry["before"]))
+                notes.append(f"{name}: {entry['before']} started again; back from {entry['after']}")
+                continue
+            if entry["after"] in stalls:
+                other = next((label for label in OVERFLOW_FAILOVER_CHAIN[name]
+                              if label in started and label != entry["after"]), None)
+                if other is not None:
+                    record[name] = {**entry, "after": other}
+                    writes.append(Restore(name, other))
+                    notes.append(f"{name}: {entry['after']} stalled too; {entry['after']} -> {other}")
+            continue
+        if not (now_value and cloud_label(now_value) and now_value in stalls):
+            continue
+        target = next((label for label in OVERFLOW_FAILOVER_CHAIN[name] if label in started), None)
+        if target is None:
+            notes.append(f"{name}: {now_value} stalled and no size of its failover started; left alone")
+            continue
+        record[name] = {"before": now_value, "after": target, "since": iso(now)}
+        writes.append(Restore(name, target))
+        notes.append(f"{name}: {now_value} stalled while {target} started; {now_value} -> {target}")
+    return dict(sorted(record.items())), writes, notes
 
 
 # Per-label probe health, rewritten by every deciding run: {"checked", "run", "minutes",
@@ -1345,7 +1441,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     stamp = iso(now())
     code = 0
     started = [item for item in labels if item not in stalled] if outcome != "unknown" else []
-    failover = toward_started(failover, started)
+    # Where a Linux variable may go: the decision probes that started and the health-only sizes that started.
+    # The health probes still decide nothing about overflow (outcome reads PROBE_LABELS alone), but the Namespace
+    # sizes of LINUX_FAILOVER_CHAIN are only ever probed among them. Fed `started` alone, a Blacksmith stall left
+    # every Linux variable nowhere to go: on 2026-12-14 21:00Z overflow went "off" with `changed: {}` while every
+    # Namespace size had started at 20:55Z, and Blacksmith Linux sat at about 200 queued, 3 running.
+    healthy = ([*started, *(item for item in extra_decided if item not in extra_stalled)]
+               if outcome != "unknown" else [])
+    failover = toward_started(failover, healthy)
     if outcome != "unknown" and not args.dry_run and switch is not None:
         health = label_health([*labels, *extra_decided], [*stalled, *extra_stalled], checked=stamp,
                               run=f"https://github.com/{repo}/actions/runs/{run_id}", minutes=minutes)
@@ -1390,6 +1493,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                         log(f"- {item.name}: restored {item.value or 'unset'}")
                 switch.delete_variable(RECORD_VARIABLE)
                 log(f"overflow back on; {RECORD_VARIABLE} deleted (it was off since {record.get('since')})")
+                record = None
     else:
         log(f"{stamp}: every probe waited {minutes} min on {label} with no runner; Blacksmith is not serving")
         if not record:
@@ -1414,6 +1518,27 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
                 log(f"overflow off; {RECORD_VARIABLE} holds the values to put back")
                 record = new_record
         else:
+            # A Linux variable the record does not hold that this run can move (a size that started since, or a
+            # record written before Namespace was reachable): the record first, then the variable, as for a new
+            # switch. Without this, a record with nothing Linux in it held Linux overflow on the stalled size
+            # until Blacksmith served again.
+            late = {name: change for name, change in plan_off(current, failover).items()
+                    if name in LINUX_VARIABLES and name not in (record.get("changed") or {})}
+            if late and args.dry_run:
+                for name, change in late.items():
+                    log(f"- {name}: would set {change['after']} (was {change['before'] or 'unset'}; dry run)")
+            elif late and switch is None:
+                log("::error title=Cloud overflow switch::no switch token (GLAEDA_ROUTE_APP_ID); Linux overflow "
+                    "stays on the stalled size. Move it by hand: " + "; ".join(
+                        f"{name} -> {change['after']}" for name, change in late.items()))
+                code = 1
+            elif late:
+                record = {**record, "changed": {**(record.get("changed") or {}), **late}}
+                switch.set_variable(RECORD_VARIABLE, json.dumps(record, sort_keys=True))
+                for name, change in late.items():
+                    switch.set_variable(name, str(change["after"]))
+                    log(f"- {name}: {change['before'] or 'unset'} -> {change['after']}")
+                current = {**current, **{name: str(change["after"]) for name, change in late.items()}}
             migrated, moves = migrate_hosted_linux(record, current, failover)
             if migrated != record:
                 if args.dry_run:
@@ -1453,10 +1578,14 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         if record or args.dry_run:
             for line in rescue_stuck_runs(api, own_run_id=run_id, minutes=minutes, now=now, sleep=sleep,
                                           log=log, dry_run=args.dry_run,
-                                          linux_moves=bool(started),
+                                          linux_moves=bool(healthy),
                                           failovers=failover_destinations(
                                               record or {"changed": plan_off(current, failover)}, labels)):
                 log(f"- {line}")
+    if outcome != "unknown" and not drill:
+        code = max(code, switch_sizes(api, switch, env, record=record, healthy=healthy,
+                                      stalled=[*stalled, *extra_stalled], outcome=outcome, own_run_id=run_id,
+                                      minutes=minutes, now=now, sleep=sleep, log=log, dry_run=args.dry_run))
     out = env.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as handle:
@@ -1467,6 +1596,49 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             handle.write(f"all_started={'true' if every else 'false'}\n")
     write_summary(env, lines)
     return code
+
+
+def switch_sizes(api: GitHub, switch: GitHub | None, env: Mapping[str, str], *, record: Mapping[str, Any] | None,
+                 healthy: Sequence[str], stalled: Sequence[str], outcome: str, own_run_id: int, minutes: int,
+                 now: Callable[[], dt.datetime], sleep: Callable[[float], None], log: Callable[[str], None],
+                 dry_run: bool) -> int:
+    """Move each stalled size's overflow variable on its own (plan_sizes()), then re-run the runs stuck there."""
+    current = current_values(env, OVERFLOW_VARIABLES)
+    if switch is None:
+        if any((current[name] or "") in set(stalled) for name in OVERFLOW_VARIABLES):
+            log("::warning title=Cloud overflow switch::no switch token (GLAEDA_ROUTE_APP_ID); a stalled size's "
+                "overflow variable stays where it is")
+        return 0
+    try:
+        raw = switch.get_variable(SIZE_VARIABLE)
+    except RuntimeError as error:
+        log(f"::warning title=Cloud overflow switch::could not read {SIZE_VARIABLE} ({error}); no size moves")
+        return 0
+    before = parse_size_record(raw)
+    held = set(((record or {}).get("changed") or {}))
+    after, writes, notes = plan_sizes(before, current, healthy, stalled, held, now=now())
+    for note in notes:
+        log(f"- {note}" + (" (dry run)" if dry_run else ""))
+    if dry_run or (after == before and not writes):
+        return 0
+    # The record first, as for the all-sizes switch: a failure halfway still knows the way back.
+    if after:
+        switch.set_variable(SIZE_VARIABLE, json.dumps({"changed": after}, sort_keys=True))
+    for item in writes:
+        switch.set_variable(item.name, str(item.value))
+    if not after:
+        switch.delete_variable(SIZE_VARIABLE)
+    left = {current[item.name] or "" for item in writes if item.name not in before and item.name in after}
+    left |= {before[item.name]["after"] for item in writes if item.name in before and item.name in after}
+    left = {label for label in left if cloud_label(label)}
+    if left and outcome != "stalled":
+        # The all-sizes stall rescues on its own (above); a partial pass re-runs only the runs stuck on the sizes
+        # just left, once each (the dead-label rules: no nightly, signing, deploy or already re-run run is cut).
+        wait = max(minutes, MOVED_MINUTES)
+        for line in rescue_stuck_runs(api, own_run_id=own_run_id, minutes=minutes, now=now, sleep=sleep, log=log,
+                                      dry_run=False, only={label: wait for label in sorted(left)}):
+            log(f"- {line}")
+    return 0
 
 
 def write_summary(env: Mapping[str, str], lines: Sequence[str]) -> None:

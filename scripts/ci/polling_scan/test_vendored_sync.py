@@ -32,5 +32,22 @@ class VendoredSync(unittest.TestCase):
         self.assertEqual(blob_id(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
 
 
+class LocalRetryScope(unittest.TestCase):
+    def test_rollback_dispatch_uses_budget_wait_without_local_retry(self):
+        import yaml
+
+        path = ".github/workflows/nightly-next-rollback-drill.yml"
+        header = "for try in 1 2 3; do"
+        entries = json.loads((HERE / "allowlist.json").read_text())["entries"]
+        self.assertEqual([e["match"] for e in entries if e["path"] == path], [])
+        text = (HERE.parents[2] / path).read_text()
+        self.assertEqual(sum(line.strip() == header for line in text.splitlines()), 0)
+        job = yaml.safe_load(text)["jobs"]["start"]
+        self.assertLessEqual(job["timeout-minutes"], 70)
+        dispatches = [s["run"] for s in job["steps"] if s.get("name") == "Dispatch the step on nightly-next"]
+        self.assertEqual(len(dispatches), 1)
+        self.assertIn("gh workflow run nightly-next-rollback-drill.yml", dispatches[0])
+
+
 if __name__ == "__main__":
     unittest.main()

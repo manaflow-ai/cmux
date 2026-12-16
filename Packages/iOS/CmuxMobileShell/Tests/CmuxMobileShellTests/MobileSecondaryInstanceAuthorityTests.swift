@@ -727,7 +727,9 @@ import Testing
         await client.disconnect()
     }
 
-    @Test(arguments: PromotionWorkspaceRace.allCases)
+    // Awaits router request events rather than 3 s wall-clock waits; the time
+    // limit only turns a request that never arrives into a failure, not a hang.
+    @Test(.timeLimit(.minutes(1)), arguments: PromotionWorkspaceRace.allCases)
     func promotionDoesNotOverwriteNewerForegroundWorkspaceState(
         race: PromotionWorkspaceRace
     ) async throws {
@@ -914,10 +916,11 @@ import Testing
                 )
             }
         }
-        #expect(await oldRouter.waitForCount(
+        await oldRouter.waitUntilRequested(
             of: "mobile.events.unsubscribe",
             atLeast: 1
-        ))
+        )
+        #expect(await oldRouter.count(of: "mobile.events.unsubscribe") >= 1)
         #expect(try await pollUntil {
             await oldRouter.heldRequestCount() == 1
         })
@@ -930,10 +933,11 @@ import Testing
             )
         )
         await oldRouter.releaseAllHeld()
-        #expect(await targetRouter.waitForCount(
+        await targetRouter.waitUntilRequested(
             of: "workspace.list",
             atLeast: 2
-        ))
+        )
+        #expect(await targetRouter.count(of: "workspace.list") >= 2)
         #expect(try await pollUntil {
             await targetRouter.heldRequestCount() == 1
         })
@@ -979,10 +983,11 @@ import Testing
             await targetTransport.deliver(
                 try promotionWorkspaceUpdatedEventFrame()
             )
-            #expect(await targetRouter.waitForCount(
+            await targetRouter.waitUntilRequested(
                 of: "mobile.workspace.list",
                 atLeast: 1
-            ))
+            )
+            #expect(await targetRouter.count(of: "mobile.workspace.list") >= 1)
         }
 
         await targetRouter.releaseAllHeld()

@@ -162,6 +162,25 @@ class PaidPortablePoolSnapshotTests(unittest.TestCase):
         self.assertNotIn("glaeda-linux-x64", snapshot["pools"])
         self.assertEqual(snapshot["label_started"], {owned: iso(2)})
 
+    def test_need_label_queue_and_starts_reach_the_snapshot(self):
+        # runner_pools.py marks a cmux-need-* label dead from these when it started nothing for 15 min while a job
+        # waited: a controller JIT label whose host is down never starts a job. Beside `pools`, whose readers each
+        # assume a macOS, lane or paid label.
+        need = "cmux-need-made-up-shape"
+        run = make_run(event="push", branch="feat-cmux-next")
+        jobs = [
+            {"name": "build", "status": "queued", "labels": [need], "created_at": iso(31)},
+            {"name": "test", "status": "queued", "labels": ["self-hosted", need], "created_at": iso(4)},
+            {"name": "lint", "status": "in_progress", "labels": [need], "created_at": iso(9),
+             "started_at": iso(6), "runner_name": "jit-1"},
+            {"name": "approval", "status": "waiting", "labels": [need], "created_at": iso(60)},
+            {"name": "other", "status": "queued", "labels": ["cmux-needs-x"], "created_at": iso(30)},
+        ]
+        snapshot = janitor.pool_load_snapshot([run], {run["id"]: jobs}, now=NOW)
+        self.assertEqual(snapshot["need"], {need: {"queued": 2, "running": 1, "oldest_queued_minutes": 31}})
+        self.assertNotIn(need, snapshot["pools"])
+        self.assertEqual(snapshot["label_started"], {need: iso(6)})
+
     def test_paid_linux_labels_share_the_rescues_narrow_label_predicate(self):
         run = make_run()
         labels = (LINUX, "blacksmith-2vcpu-linux-2404", "blacksmith-4vcpu-ubuntu-2404-arm")
@@ -202,6 +221,14 @@ class OwnedIdleTests(unittest.TestCase):
         self.assertEqual(counts[self.LABEL], {"online": 5, "busy": 2, "idle": 3})
         self.assertEqual(counts["glaeda-linux-arm64"], {"online": 0, "busy": 0, "idle": 0})
 
+    def test_a_sized_owned_label_is_counted_only_once_a_runner_carries_it(self) -> None:
+        sized = "cmux-linux-16vcpu"
+        counts = janitor.owned_linux_idle([self.runner(busy=False)])
+        self.assertNotIn(sized, counts)
+        roster = [self.runner(busy=False, labels=("self-hosted", sized)), self.runner(busy=True, labels=(sized,)),
+                  self.runner(busy=False, status="offline", labels=(sized,))]
+        self.assertEqual(janitor.owned_linux_idle(roster)[sized], {"online": 2, "busy": 1, "idle": 1})
+
     def test_attaches_counts_to_the_label_pool_entry(self) -> None:
         snapshot = {"pools": {self.LABEL: {"queued": 19, "running": 309, "oldest_queued_minutes": 12}}}
         runners = [self.runner(busy=False) for _ in range(4)] + [self.runner(busy=True)]
@@ -235,6 +262,30 @@ class OwnedIdleTests(unittest.TestCase):
         janitor.attach_owned_idle(snapshot, None, "manaflow-ai/cmux", now=NOW, fetch=fetch)
         self.assertEqual(snapshot["pools"][self.LABEL]["online"], 700)
         self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 200)
+
+    def test_skips_the_runner_groups_blacksmith_manages(self) -> None:
+        # 2026-12-14: 33 of the 48 group pages a sweep read (1,708 of 2,811 runners) were Blacksmith scale sets, whose
+        # runners carry only their scale set's label and never an owned one: about 50 reads a sweep on the routing
+        # App's 5,000-an-hour budget, 46 of the 66 logged on it in one window.
+        owned = [self.runner(busy=False) for _ in range(3)]
+        read: list[str] = []
+
+        def fetch(path: str):
+            read.append(path)
+            if "runner-groups?" in path:
+                return {"runner_groups": [{"id": 7, "name": "Blacksmith scale sets - blacksmith-4vcpu-ubuntu-2404"},
+                                          {"id": 4, "name": "Blacksmith runners 01KS"},
+                                          {"id": 31, "name": "cmux-fleet-linux"}]}
+            if "runner-groups/31/runners" in path:
+                return {"runners": owned}
+            if "runner-groups/" in path:
+                return {"runners": [self.runner(busy=False, labels=("blacksmith-4vcpu-ubuntu-2404",))] * 100}
+            return {"runners": []}
+
+        snapshot = {"pools": {self.LABEL: {"queued": 1, "running": 0, "oldest_queued_minutes": 1}}}
+        janitor.attach_owned_idle(snapshot, None, "manaflow-ai/cmux", now=NOW, fetch=fetch)
+        self.assertEqual(snapshot["pools"][self.LABEL]["idle"], 3)
+        self.assertEqual([p for p in read if "runner-groups/" in p], [p for p in read if "runner-groups/31/" in p])
 
     def test_an_unread_roster_leaves_no_idle_reading(self) -> None:
         for token, fetch in ((None, None), ("t", mock.Mock(side_effect=RuntimeError("HTTP 500")))):
@@ -902,10 +953,11 @@ class WorkflowShapeTests(unittest.TestCase):
         tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job",
                    "Lay ci-stable scripts/ci (RFD 0284)"}  # RFD 0284: the overlay lay steps carry no API work
         steps = [step for step in steps if step.get("name") not in tooling]
-        # Only the glaeda-route App mint comes first (it spends the App's budget, not
-        # GITHUB_TOKEN's), so the freshness probe's one read is on the App's budget too.
+        # Only an App mint comes first (it spends the App's budget, not GITHUB_TOKEN's), so the
+        # freshness probe's one read is on the App's budget too: cmux-bot's, never the routing App's,
+        # whose installation's hourly budget is for the runner mints.
         self.assertEqual(steps[0]["id"], "glaeda-token")
-        self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
         self.assertEqual(steps[1]["id"], "fresh")
         self.assertEqual(steps[1]["env"]["GH_TOKEN"], "${{ steps.glaeda-token.outputs.token || github.token }}")
         for step in steps[2:]:
@@ -4249,6 +4301,13 @@ class UnclaimedLegDetectionTests(unittest.TestCase):
 
 
 class UnclaimedLegPlanTests(unittest.TestCase):
+    def test_an_ios_retry_requiring_the_same_host_runtime_keeps_its_queue_position(self):
+        run, jobs = unclaimed_world(path=".github/workflows/test-ios.yml", label="glaeda-std-xcode-27.2",
+                                    name="mobile-core-package")
+        decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("stay on the owned label", decision.note)
+
     def test_run_39652497071_is_cancelled_for_a_blacksmith_re_run_at_the_live_branch_head(self):
         run, jobs = unclaimed_world(age=50)
         decision = decision_for(unclaimed_plan([run], jobs, {DISPATCH_BRANCH: []}), run)

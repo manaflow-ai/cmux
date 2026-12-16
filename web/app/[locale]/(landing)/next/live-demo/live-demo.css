@@ -6182,7 +6182,7 @@
   flex-direction: column;
   gap: 9px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(139, 148, 158, 0.35) transparent;
 }
@@ -6687,10 +6687,11 @@
   white-space: nowrap;
 }
 
-/* Fix X posts/cards crushing & overlapping when pane resizes short or narrow (7.00.40 PM) */
+/* Allow scrolling inside X while chaining back to the page at top/bottom bounds. */
 :is(.cmux-demo, .cmux-demo-embed) .x-v2 .x-feed {
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: auto;
   scrollbar-width: none;
 }
 
