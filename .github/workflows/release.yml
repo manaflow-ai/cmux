@@ -1,4 +1,6 @@
 name: Release macOS app
+# A draft-bound preparation reserves this source and tag even if a lane later fails.
+run-name: ${{ inputs.prepare_tag && inputs.prepare_draft_id && format('Prepare public {0} draft {1} {2}', inputs.prepare_tag, inputs.prepare_draft_id, inputs.variants || 'all') || '' }}
 
 on:
   push:
@@ -58,7 +60,8 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
   generate-ios-screenshots:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: pick-sign-runner
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     name: Generate iOS App Store screenshots
     # Runs alongside the macOS build so every stable tag still ships screenshot
     # artifacts captured at the exact release ref. It is deliberately not a
@@ -84,7 +87,8 @@ jobs:
       upload: false
 
   build-ghostty-cli-helper:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: pick-sign-runner
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     permissions:
       contents: write
       attestations: write
@@ -161,7 +165,8 @@ jobs:
   # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: pick-sign-runner
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       # actions: write requests an unpublished tree (cmux-tui-tree-request.yml) and reads its runs.
@@ -204,13 +209,15 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    continue-on-error: true
+    # A failed tag decision must stop the run. The actual runner pick remains optional.
+    continue-on-error: ${{ github.event_name != 'push' }}
     # Checkout, then the token mints 1 + 1 and the pick 3.
     timeout-minutes: 8
     permissions:
       actions: read
       contents: read
     outputs:
+      tag_route: ${{ steps.tag-route.outputs.route }}
       owned: ${{ steps.pick.outputs.owned }}
       runner: ${{ steps.pick.outputs.runner }}
       alternate: ${{ steps.pick.outputs.alternate }}
@@ -221,11 +228,18 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay\n.github/scripts"
+
+      - name: Check for a staged release before scheduling any Mac job
+        id: tag-route
+        if: github.event_name == 'push' && github.repository == 'manaflow-ai/cmux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB .github/scripts/public_release_tag.py
 
       - name: Mint the owned-pool routing token
         id: route-token
-        if: github.repository == 'manaflow-ai/cmux' && vars.CI_SIGN_OWNED == '1' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && github.run_attempt == 1 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
+        if: steps.tag-route.outputs.route != 'prepared' && github.repository == 'manaflow-ai/cmux' && vars.CI_SIGN_OWNED == '1' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && github.run_attempt == 1 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -247,13 +261,13 @@ jobs:
           permission-administration: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.repository_owner == 'manaflow-ai'"
+        if: "github.repository_owner == 'manaflow-ai' && steps.tag-route.outputs.route != 'prepared'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Pick the signing runner
         id: pick
-        if: github.repository_owner == 'manaflow-ai'
+        if: github.repository_owner == 'manaflow-ai' && steps.tag-route.outputs.route != 'prepared'
         continue-on-error: true
         timeout-minutes: 3
         env:
@@ -1435,8 +1449,8 @@ jobs:
     permissions:
       contents: write
     environment: release
-    needs: [resolve-variants, build-sign-notarize, build-sign-notarize-blacksmith]
-    if: "!cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && (needs.build-sign-notarize-blacksmith.result == 'skipped' && needs.build-sign-notarize.result || needs.build-sign-notarize-blacksmith.result) == 'success'"
+    needs: [pick-sign-runner, resolve-variants, build-sign-notarize, build-sign-notarize-blacksmith]
+    if: "!cancelled() && needs.pick-sign-runner.outputs.tag_route == 'build' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && (needs.build-sign-notarize-blacksmith.result == 'skipped' && needs.build-sign-notarize.result || needs.build-sign-notarize-blacksmith.result) == 'success'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 30
     steps:

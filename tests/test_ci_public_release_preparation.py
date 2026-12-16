@@ -2,16 +2,16 @@
 import hashlib
 import io
 import json
-import zipfile
-
-import yaml
 import os
 import plistlib
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".github/scripts"))
@@ -148,7 +148,7 @@ class TagRoute(unittest.TestCase):
             return dict(workflow_runs=self.runs, total_count=len(self.runs))
         if path == "actions/runs/23/artifacts?per_page=100":
             return dict(artifacts=self.artifacts, total_count=len(self.artifacts))
-        if path == "actions/runs/23/attempts/2/jobs?per_page=100":
+        if path in ("actions/runs/23/attempts/2/jobs?per_page=100", "actions/runs/23/attempts/3/jobs?per_page=100"):
             return dict(jobs=self.jobs, total_count=len(self.jobs))
         self.fail(path)
 
@@ -171,6 +171,24 @@ class TagRoute(unittest.TestCase):
         self.assertEqual(result["draft"], "19")
         self.assertEqual(result["attempt"], "2")
 
+    def test_cli_and_tag_summary_round_trip(self):
+        import public_release_tag as router
+        expected = self.route()
+        with patch.object(sys, "argv", ["tag", "--run", "23", "--attempt", "2"]), \
+                patch.object(router, "get", side_effect=lambda p: self.run if p == "actions/runs/23/attempts/2"
+                             else self.read(p)), patch.object(router, "receipt_zip", self.zips.__getitem__), \
+                patch.object(router, "public_feed", lambda n: n.encode()), patch.object(sys, "stdout", io.StringIO()) as buf:
+            router.main()
+            self.assertEqual(json.loads(buf.getvalue()), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {key: str(Path(tmp) / key) for key in ("GITHUB_EVENT_PATH", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
+            Path(files["GITHUB_EVENT_PATH"]).write_text(json.dumps(self.event))
+            with patch.dict(os.environ, files), patch.object(sys, "argv", ["tag"]), \
+                    patch.object(router, "select", return_value=expected):
+                router.main()
+            self.assertEqual(Path(files["GITHUB_OUTPUT"]).read_text(), "route=prepared\n")
+            self.assertIn(json.dumps(expected, sort_keys=True), Path(files["GITHUB_STEP_SUMMARY"]).read_text())
+
     def test_partial_wrong_attempt_or_ambiguous_staging_stops_both_paths(self):
         for obj, key, value in ((self.env, "GITHUB_REF_PROTECTED", "false"), (self.event, "forced", True),
                                 (self.event, "ref", "refs/heads/main"), (self.run, "head_branch", "topic"),
@@ -179,6 +197,10 @@ class TagRoute(unittest.TestCase):
                                 (self.zips, 201, b"corrupt")):
             with self.subTest(key=key), patch.dict(obj, {key: value}), self.assertRaises(ValueError):
                 self.route()
+        self.run["display_title"] = "Prepare public v2.0.1 draft 19 split"
+        with self.assertRaises(ValueError):
+            self.route()
+        self.run["display_title"] = "Prepare public v2.0.1 draft 19 all"
         self.runs.append(self.run)
         with self.assertRaises(ValueError):
             self.route()
