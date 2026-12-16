@@ -792,7 +792,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             if let url = pendingURL ?? state.url { load(url) }
             return
         }
-        switch reloadPlan {
+        switch CEFTabReloadPlan(crashed: state.processExit != nil, committedURL: committedURL, url: state.url) {
         case .reloadEntry:
             if bypassingCache { runtime.shim?.reloadIgnoreCache(browserID) } else { runtime.shim?.reload(browserID) }
         case .load(let url):
@@ -803,21 +803,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             machine.apply(.started(id, url: url))
             runtime.shim?.loadURL(browserID, url.absoluteString)
         }
-    }
-
-    /// How Reload recovers the page.
-    enum ReloadPlan: Equatable {
-        /// Chromium reloads its current (last committed) entry.
-        case reloadEntry
-        /// Load this URL (the page died before any load committed).
-        case load(URL)
-    }
-
-    var reloadPlan: ReloadPlan {
-        // With a committed entry Chromium reloads it (history kept); only a
-        // page that died before its first commit is loaded by URL.
-        guard state.processExit != nil, committedURL == nil, let url = state.url else { return .reloadEntry }
-        return .load(url)
     }
 
     /// Answers "Page unresponsive": wait restarts Chromium's hang timer,
