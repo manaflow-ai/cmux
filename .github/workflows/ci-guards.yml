@@ -883,6 +883,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_git_seed.py
 
+      - name: Validate Rustup uses the runner image and private Mac homes
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: bash tests/test_runner_rustup_isolation.sh
+
       - name: Run canonical CMUX CI guard profile
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
