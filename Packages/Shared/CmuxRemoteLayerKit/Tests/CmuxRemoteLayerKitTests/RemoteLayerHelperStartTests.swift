@@ -37,7 +37,8 @@ struct RemoteLayerHelperStartTests {
         let helper = RemoteLayerHelper(name: "admit-test", view: NSView())
         var connections: [Bool] = []
         helper.onConnection = { connections.append($0) }
-        #expect(helper.start(listen: path, admitting: { _ in admit.withLock { $0 } }))
+        let started = helper.start(listen: path, admitting: { _ in admit.withLock { $0 } })
+        #expect(started)
 
         let refused = try RemoteLayerListenerTests.ListeningSocket.connect(to: path)
         defer { Darwin.close(refused) }
