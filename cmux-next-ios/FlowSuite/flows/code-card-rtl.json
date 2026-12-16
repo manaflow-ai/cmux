@@ -1,0 +1,12 @@
+{
+  "id": "code-card-rtl",
+  "title": "On an Arabic phone a command's open output and a code block read left to right: each line starts at the card's left edge and a long line's start is not cut off",
+  "source": ["regression:ios-breaker-claude"],
+  "kit": [],
+  "ui": ["CodeCardLeftToRightUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/CodeCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
+    "cmux-next-ios/UITests/CodeCardLeftToRightUITests.swift"
+  ]
+}

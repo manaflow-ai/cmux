@@ -83,7 +83,12 @@ public struct CodeCard: View {
                     .scrollContentFrame(fills: wrapCode, alignment: .leading)
             }
             .scrollIndicators(.hidden)
+            // Code and a command's output read left to right in every language, as in Xcode and
+            // Terminal: in Arabic the lines were right-aligned and a long line's start was cut off
+            // ("0.1.0 (cmux-next-ios/…" for "Compiling cmux-mobile-link v0.1.0 (…").
+            // The fade too: an overflowing line runs off the right edge.
             .trailingOverflowFade()
+            .environment(\.layoutDirection, .leftToRight)
             .frame(maxHeight: isCapped ? maxHeight - 40 : nil, alignment: .top)
             .clipped()
             .overlay(alignment: .bottom) {
