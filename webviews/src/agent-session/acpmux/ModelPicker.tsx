@@ -1689,8 +1689,14 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(statusNote ? { note: statusNote } : {}),
+        // Refresh models also follows a check that answered with no model at all: Antigravity's
+        // `agy` answers an empty list while its keychain read waits on macOS (2026-12-16: the tab
+        // read "No models yet" with nothing to press), and a new check lists them.
         ...(!signInAction &&
-        (status === "unavailable" || (status === "checking" && !shown.length && !more.length)) &&
+        (status === "unavailable" ||
+          ((status === "checking" || (status === undefined && !cloudServed && !ownModelless && !launchSuffix(entry.id))) &&
+            !shown.length &&
+            !more.length)) &&
         catalogRefresh
           ? {
               logIn: refreshCatalog,
