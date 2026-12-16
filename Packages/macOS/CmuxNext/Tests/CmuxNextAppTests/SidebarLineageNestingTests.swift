@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSettings
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -220,7 +221,7 @@ import Testing
         ])])
         #expect(model.listsHolding(Self.lane).count == 2)
         #expect(model.listsHolding(Self.sub).count == 1)
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         tree.state = SidebarSessionTreeState(parents: [Self.lane: Self.coordinator, Self.sub: Self.lane])
         // In the group, sub draws under lane at depth 1, and lane is a root there (open): sub is visible.
@@ -239,7 +240,7 @@ import Testing
         #expect(!SidebarView.revealsSelection(selectionChanged: false, from: lineage, to: folded))
         #expect(SidebarView.revealsSelection(selectionChanged: true, from: lineage, to: lineage))
         // Before the feed's first pass reveal does nothing; once the lineage is in, the same reveal opens the folds.
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         tree.reveal(Self.reviewer, lists: [{ _ in true }])
         #expect(tree.opened.isEmpty)
@@ -250,7 +251,7 @@ import Testing
 
     /// A drag can move the current selection into a new list without changing its identity or lineage.
     @Test func movingTheSelectionIntoADeepListRevealsItButManualFoldsStay() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         tree.state = SidebarSessionTreeState(parents: Self.parents)
         var separate = Self.sections([Self.coordinator, Self.lane, Self.sub])
@@ -292,7 +293,7 @@ import Testing
     /// made above the selection stays closed (router review on #28103: any spawn reopened it).
     @Test func anUnrelatedSpawnOrCloseKeepsAFoldAboveTheSelection() {
         let other = WorkspaceID("other")
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard, showsStarted: true)
+        let tree = SidebarSessionTree(defaults: UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard, showsStarted: true)
         let model = SidebarModel(sections: Self.sections([Self.coordinator, Self.lane, Self.sub, Self.reviewer, Self.mine, other]))
         var reveal = SidebarSelectionTreeReveal()
         tree.state = SidebarSessionTreeState(parents: Self.parents)
@@ -320,7 +321,7 @@ import Testing
 
     /// The selected row moved under a folded ancestor (its own chain changed): the folds above it open.
     @Test func reparentingTheSelectionUnderAFoldRevealsIt() {
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard, showsStarted: true)
+        let tree = SidebarSessionTree(defaults: UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard, showsStarted: true)
         let model = SidebarModel(sections: Self.sections([Self.coordinator, Self.lane, Self.mine]))
         var reveal = SidebarSelectionTreeReveal()
         tree.state = SidebarSessionTreeState(parents: [Self.lane: Self.coordinator])
@@ -341,7 +342,7 @@ import Testing
     /// The lineage's first arrival (the feed starts after restored windows) reveals the selection, past a fold kept
     /// from the last launch.
     @Test func theFirstLineageRevealsTheSelection() {
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard, showsStarted: true)
+        let tree = SidebarSessionTree(defaults: UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard, showsStarted: true)
         tree.toggle(Self.coordinator)
         let model = SidebarModel(sections: Self.sections([Self.coordinator, Self.lane, Self.sub]))
         var reveal = SidebarSelectionTreeReveal()
@@ -357,7 +358,7 @@ import Testing
 
     /// The row's chevron toggles from what it draws: a deep parent starts folded, so its first press opens it.
     @Test func togglingADeepParentOpensItAndPersists() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         tree.state = SidebarSessionTreeState(parents: Self.parents)
         #expect(tree.drawn?.foldsDeep == true)
@@ -372,7 +373,7 @@ import Testing
 
     /// Selecting a session a deep fold hides opens the folds above it.
     @Test func revealOpensDeepAncestors() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         tree.state = SidebarSessionTreeState(parents: Self.parents)
         let oneList: [(WorkspaceID) -> Bool] = [{ _ in true }]
@@ -385,7 +386,7 @@ import Testing
     /// A row whose parent sits in another list draws at the top level of its own list: no fold hides it, and
     /// selecting it opens nothing in the other list. A cycle nests nothing either.
     @Test func aParentInAnotherListOrACycleHidesAndOpensNothing() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         tree.state = SidebarSessionTreeState(parents: Self.parents)
         // sub is listed apart from lane (another group); lane and coordinator share a list.
@@ -429,7 +430,7 @@ import Testing
         #expect(SidebarSectionsPreferences().showAgentSessions == false)
         #expect(SidebarSectionsPreferences.defaults.showAgentSessions == false)
         #expect(!SidebarTunables.all.contains { $0.key == "sidebar.lineageNesting" })
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults) // no override: the person's setting
         let saved = DesignSettings.shared.sidebarSections.showAgentSessions
         DesignSettings.shared.sidebarSections.showAgentSessions = false
@@ -499,7 +500,7 @@ import Testing
     /// A state-only transition keeps the cheap state path for ordinary work, but a hidden helper becoming blocked
     /// changes the drawn row set and therefore advances the shape revision used by sidebar observation.
     @Test func blockedStateChangesTheHiddenRowsShape() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: false)
         tree.state = SidebarSessionTreeState(parents: [Self.lane: Self.coordinator], states: [Self.lane: .running])
         let initialShape = tree.shapeRevision
@@ -517,7 +518,7 @@ import Testing
     /// list) shows it as its own top-level row while it stays selected, never under its parent; selecting a person's
     /// row changes nothing drawn.
     @Test func aSelectedHiddenSessionShowsAsItsOwnRow() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: false)
         tree.state = SidebarSessionTreeState(parents: Self.parents)
         let order = Self.sections([Self.coordinator, Self.lane, Self.sub, Self.reviewer, Self.mine])
@@ -531,7 +532,7 @@ import Testing
     /// The toggle on (`sidebar.showAgentSessions`) brings back the nesting as it was: agent-started sessions under
     /// their parents, a parent below the top level folded behind its count.
     @Test func theToggleBringsBackTheNesting() {
-        let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
+        let defaults = UserDefaults(testSuiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults)
         let saved = DesignSettings.shared.sidebarSections.showAgentSessions
         defer { DesignSettings.shared.sidebarSections.showAgentSessions = saved }

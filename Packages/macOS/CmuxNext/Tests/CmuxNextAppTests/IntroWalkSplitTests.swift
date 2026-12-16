@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextPages
 @testable import CmuxNextSettings
 @testable import CmuxNextOnboarding
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -73,7 +74,7 @@ import Testing
 
     @Test func theLogKeepsItsKeyAndWritesTheRustRecords() async throws {
         let suite = "IntroWalkSplitTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }

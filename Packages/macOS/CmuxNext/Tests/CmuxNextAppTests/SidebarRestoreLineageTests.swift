@@ -27,7 +27,7 @@ struct SidebarRestoreLineageTests {
         try #require(chats.count >= 3)
         let id = { (n: Int) in SidebarWorkspaceID(fixture.store.workspaces[chats[n].workspace - 1].id) }
         let (parent, child, adopter) = (id(0), id(1), id(2))
-        let defaults = UserDefaults(suiteName: "restore-lineage-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "restore-lineage-\(UUID().uuidString)")!
         // The last run drew the child under its parent while its lanes were live.
         SidebarSessionTree(defaults: defaults, showsStarted: true).savedParents = [child: parent]
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
@@ -60,7 +60,7 @@ struct SidebarRestoreLineageTests {
 
     /// With no acpmux here, no lanes come to replace the saved lineage: it is not drawn.
     @Test func noAcpmuxDropsTheSavedLineage() {
-        let defaults = UserDefaults(suiteName: "restore-lineage-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "restore-lineage-\(UUID().uuidString)")!
         SidebarSessionTree(defaults: defaults, showsStarted: true).savedParents = [WorkspaceID("b"): WorkspaceID("a")]
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
         SidebarSessionTreeFeed.shared.dropSavedLineage(tree: tree)

@@ -6,6 +6,7 @@ import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -47,7 +48,7 @@ extension LargeSessionObservationTests {
         let saved = DesignSettings.shared.sidebarSections
         DesignSettings.shared.sidebarSections.sessionTree = true
         defer { DesignSettings.shared.sidebarSections = saved }
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "tree-cost-\(UUID().uuidString)")!, showsStarted: true)
+        let tree = SidebarSessionTree(defaults: UserDefaults(testSuiteName: "tree-cost-\(UUID().uuidString)")!, showsStarted: true)
         let lanes = AgentLaneStore()
         for workspace in 1...count { lanes.set(Self.treeSession(workspace), Self.treeLane(Self.treeSession(workspace), .working)) }
         lanes.live = true
@@ -103,7 +104,7 @@ extension LargeSessionObservationTests {
     /// person, and nothing for the same state or while the tree is off.
     @Test func settingOneAgentStateMatchesAWriteOfTheTree() {
         let a = SidebarWorkspaceID("a"), b = SidebarWorkspaceID("b")
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "tree-state-\(UUID().uuidString)")!, showsStarted: true)
+        let tree = SidebarSessionTree(defaults: UserDefaults(testSuiteName: "tree-state-\(UUID().uuidString)")!, showsStarted: true)
         tree.setAgentState(.running, for: a)
         #expect(tree.state == nil, "a state written into a tree that is off")
         tree.state = SidebarSessionTreeState(parents: [b: a], states: [a: .running, b: .idle])

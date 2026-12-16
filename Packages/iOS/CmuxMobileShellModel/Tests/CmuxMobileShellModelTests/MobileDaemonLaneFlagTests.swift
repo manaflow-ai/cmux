@@ -4,7 +4,7 @@ import Testing
 
 struct MobileDaemonLaneFlagTests {
     private func defaults(_ value: Bool?) -> UserDefaults {
-        let store = UserDefaults(suiteName: "daemon-lane-\(UUID().uuidString)")!
+        let store = UserDefaults(testSuiteName: "daemon-lane-\(UUID().uuidString)")!
         if let value { store.set(value, forKey: MobileDaemonLaneFlag.defaultsKey) }
         return store
     }

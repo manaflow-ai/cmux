@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemoteLocalhostService
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -65,7 +66,7 @@ import Testing
     /// profile's store; a tab bound to a machine waits for the asynchronous route, and its closed history is not claimed.
     @Test func onlyAStoreThatNeedsNothingAsynchronousIsConfiguredNow() throws {
         let name = "cmux-next-wake-now-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let machines = MachineRegistry(local: DaemonService())
         let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)

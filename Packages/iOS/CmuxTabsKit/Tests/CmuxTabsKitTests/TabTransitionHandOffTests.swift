@@ -163,7 +163,7 @@ struct TabTransitionHandOffTests {
         #expect(TabTransitionVariant.named("still") == .still)
         #expect(TabTransitionVariant.named("nope") == .safari)
         #expect(Set(TabTransitionVariant.all.map(\.name)).count == 4)
-        let defaults = UserDefaults(suiteName: "tabs-transition-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "tabs-transition-\(UUID().uuidString)")!
         #expect(TabTransitionVariant.fromEnvironment(defaults: defaults, environment: ["CMUX_TABS_TRANSITION": "soft"]) == .soft)
         defaults.set("crisp", forKey: "tabs-transition")
         #expect(TabTransitionVariant.fromEnvironment(defaults: defaults, environment: ["CMUX_TABS_TRANSITION": "soft"]) == .crisp)

@@ -6,6 +6,7 @@ import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemoteLocalhostService
+import CmuxNextTestSupport
 import Foundation
 import Observation
 import Testing
@@ -140,7 +141,7 @@ struct BrowserToolbarReadsDoNotGrowWithPagesTests {
             return WorkspaceSnapshot(id: WorkspaceHandle(rawValue: id), key: WorkspaceKey(rawValue: "ws-\(index)"), name: "w\(index)",
                                      screens: [ScreenSnapshot(id: ScreenID(rawValue: id), layout: .leaf(pane.id), panes: [pane])])
         }))
-        let defaults = UserDefaults(suiteName: "toolbar-reads-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "toolbar-reads-\(UUID().uuidString)")!
         let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
         let panes = store.workspaces.map { $0.screens[0].panes[0] }
         let ids = panes.map { $0.tabs[0].id }

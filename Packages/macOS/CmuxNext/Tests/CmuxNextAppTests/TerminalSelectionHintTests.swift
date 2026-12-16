@@ -50,7 +50,7 @@ import Testing
         defer { window.closeAfterTest() }
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
         window.contentView = view
-        let store = CmuxToastNeverShowStore(defaults: UserDefaults(suiteName: "hint-\(UUID().uuidString)")!)
+        let store = CmuxToastNeverShowStore(defaults: UserDefaults(testSuiteName: "hint-\(UUID().uuidString)")!)
         let center = CmuxToastCenter(neverShow: store)
         let hint = TerminalSelectionHint(view: view, toasts: center)
         hint.pressed([], captured: true)

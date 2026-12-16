@@ -78,7 +78,7 @@ import Testing
             root.driver.isManual = true
             let suite = "cmux.overlayTakesThePointer.\(UUID().uuidString)"
             center = CmuxToastCenter(clock: ContinuousClock(), host: CmuxToastOverlayHost(reduceTransparency: .alwaysOpaque),
-                                     styles: CmuxToastStyleStore(defaults: UserDefaults(suiteName: suite)!))
+                                     styles: CmuxToastStyleStore(defaults: UserDefaults(testSuiteName: suite)!))
             if toastFirst { showToast() }
             if withPage {
                 let page = NSWindow(contentRect: window.frame, styleMask: [.borderless], backing: .buffered, defer: false)

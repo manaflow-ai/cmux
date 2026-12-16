@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// Leo, 2026-11-28, on the relaunch after Restart to Update: "first frame is good, second frame ruins it, then the
@@ -72,7 +73,7 @@ struct UpdatedCardKeptPictureTests {
 
     @Test func theKeptPictureIsTheFirstFrameAndThePageTakesOverWithNoViewChange() throws {
         let suite = "UpdatedCardKeptPictureTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let (host, surfaces) = Self.host(defaults)
         let key = try #require(host.pictureKey)
@@ -99,7 +100,7 @@ struct UpdatedCardKeptPictureTests {
     /// Another look (other words, width or appearance) draws no picture: the card waits for its page as before.
     @Test func aPictureOfAnotherLookIsNotDrawn() throws {
         let suite = "UpdatedCardKeptPictureTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let (host, surfaces) = Self.host(defaults)
         var other = try #require(host.pictureKey)

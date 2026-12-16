@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextFeedback
@@ -10,7 +11,7 @@ import Testing
     let suite = "cmux-feedback-tests-\(UUID().uuidString)"
 
     init() throws {
-        defaults = try #require(UserDefaults(suiteName: suite))
+        defaults = try #require(UserDefaults(testSuiteName: suite))
     }
 
     func makeView(status: Int = 200, log: FeedbackRequestLog = FeedbackRequestLog(),

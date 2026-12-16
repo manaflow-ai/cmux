@@ -174,7 +174,7 @@ import Testing
     }
 
     @Test func readsTheSwitchKeys() throws {
-        let defaults = try #require(UserDefaults(suiteName: "CmuxSpinnerStyleTests"))
+        let defaults = try #require(UserDefaults(testSuiteName: "CmuxSpinnerStyleTests"))
         defaults.removePersistentDomain(forName: "CmuxSpinnerStyleTests")
         #expect(CmuxSpinnerStyle.current(for: .inline, in: defaults) == CmuxSpinnerRole.inline.standard)
         defaults.set("chevron", forKey: "devswitch.ui.spinner.inline")

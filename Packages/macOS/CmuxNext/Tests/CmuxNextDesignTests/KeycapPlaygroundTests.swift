@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesignTokens
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// The Keycap Playground (Lawrence 2026-11-16: "come up with more variations, think about how linear would do it")
@@ -21,7 +22,7 @@ import Testing
     /// The Toast Playground opens the Keycap Playground from its button: the way in before the palette has
     /// `debug.keycapPlayground` (the pinned app FFI gains it with the next re-pin). Without the opener it shows none.
     @Test func theToastPlaygroundOpensTheKeycapPlayground() throws {
-        let defaults = try #require(UserDefaults(suiteName: "KeycapPlaygroundTests.\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(testSuiteName: "KeycapPlaygroundTests.\(UUID().uuidString)"))
         let center = CmuxToastCenter(clock: ContinuousClock(), styles: CmuxToastStyleStore(defaults: defaults))
         let themes = CmuxToastPlaygroundThemes(colors: [:])
         var opened = 0

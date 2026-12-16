@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -9,7 +10,7 @@ import Testing
 @Suite(.serialized) struct ProcessFontSmoothingTests {
     private let suite = "ProcessFontSmoothingTests.\(UUID().uuidString)"
 
-    private func defaults() throws -> UserDefaults { try #require(UserDefaults(suiteName: suite)) }
+    private func defaults() throws -> UserDefaults { try #require(UserDefaults(testSuiteName: suite)) }
 
     /// What a missing app value gives: the Mac's global choice, else smoothing on.
     private static var globalSmooths: Bool {
@@ -52,7 +53,7 @@ import Testing
 
     @Test func onlyZeroTurnsSmoothingOff() {
         #expect(ProcessFontSmoothing(smoothsStems: true).smoothsStems)
-        guard let defaults = UserDefaults(suiteName: suite) else { Issue.record("no suite"); return }
+        guard let defaults = UserDefaults(testSuiteName: suite) else { Issue.record("no suite"); return }
         defer { defaults.removePersistentDomain(forName: suite) }
         for value in [1, 2, 3] {
             defaults.set(value, forKey: ProcessFontSmoothing.defaultsKey)

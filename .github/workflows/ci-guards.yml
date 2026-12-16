@@ -4209,6 +4209,12 @@ jobs:
           python3 -m unittest tests/test_lint_connection_lifetimes.py
           python3 scripts/lint-connection-lifetimes.py
 
+      - name: Fail on a test UserDefaults suite nothing removes
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          python3 scripts/check-test-defaults-leak.py --self-test
+          python3 scripts/check-test-defaults-leak.py
+
       - name: Validate test determinism gate
         if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
         run: |

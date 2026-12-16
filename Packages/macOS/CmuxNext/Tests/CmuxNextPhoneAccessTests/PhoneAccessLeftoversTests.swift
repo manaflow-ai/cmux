@@ -1,4 +1,5 @@
 import CmuxNextPhoneAccess
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 @Suite struct PhoneAccessLeftoversTests {
     private static func withSuite(_ body: (String, UserDefaults) async throws -> Void) async throws {
         let name = "cmux.tests.PhoneAccessLeftovers.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         try await body(name, defaults)
     }

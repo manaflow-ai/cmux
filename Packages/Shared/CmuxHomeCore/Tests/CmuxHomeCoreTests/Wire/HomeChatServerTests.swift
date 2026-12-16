@@ -25,7 +25,7 @@ import Testing
 
     @Test func theChoicePersists() throws {
         let suite = "home-chat-server-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let servers = HomeChatServerStore(defaults: defaults)
         #expect(servers.load() == .hosted)
@@ -40,7 +40,7 @@ import Testing
 
     @Test func aSavedPublicAddressNeverLoads() throws {
         let suite = "home-chat-server-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let tampered = try JSONEncoder().encode(HomeChatServer.selfHosted(URL(string: "http://example.com:7320")!))
         defaults.set(tampered, forKey: HomeChatServerStore.key)
