@@ -40,7 +40,7 @@ public struct TerminalScreen: View {
                         Image(systemName: model.keyboardVisible ? "keyboard.chevron.compact.down" : "keyboard")
                             .contentTransition(.symbolEffect(.replace))
                     }
-                    .accessibilityLabel(model.keyboardVisible ? "Hide Keyboard" : "Show Keyboard")
+                    .accessibilityLabel(model.keyboardVisible ? String(localized: "Hide Keyboard", bundle: .module) : String(localized: "Show Keyboard", bundle: .module))
                     .accessibilityIdentifier("terminal.keyboardToggle")
                     moreMenu
                 }
@@ -63,8 +63,8 @@ public struct TerminalScreen: View {
                     }
                 }
             }
-            Section("Connection") {
-                Text("Mock session · local")
+            Section(String(localized: "Connection", bundle: .module)) {
+                Text(verbatim: "Mock session · local")
             }
         } label: {
             HStack(spacing: 4) {
@@ -73,24 +73,24 @@ public struct TerminalScreen: View {
             }
             .foregroundStyle(.primary)
         }
-        .accessibilityLabel("\(model.title), tabs")
+        .accessibilityLabel(String(localized: "\(model.title), tabs", bundle: .module))
     }
 
     private var moreMenu: some View {
         Menu {
             Section {
-                Button("Files and Links", systemImage: "folder") { model.showArtifacts = true }
-                Button("Paste", systemImage: "doc.on.clipboard") { model.controller?.surface.paste(nil) }
-                Button("Send Ctrl-C", systemImage: "xmark.octagon") { model.keyBar(.chord("c")) }
-                Button("Clear", systemImage: "clear") { model.keyBar(.chord("l")) }
+                Button(String(localized: "Files and Links", bundle: .module), systemImage: "folder") { model.showArtifacts = true }
+                Button(String(localized: "Paste", bundle: .module), systemImage: "doc.on.clipboard") { model.controller?.surface.paste(nil) }
+                Button(String(localized: "Send Ctrl-C", bundle: .module), systemImage: "xmark.octagon") { model.keyBar(.chord("c")) }
+                Button(String(localized: "Clear", bundle: .module), systemImage: "clear") { model.keyBar(.chord("l")) }
             }
             Section {
-                Button("Scroll to bottom", systemImage: "arrow.down.to.line") { model.scrollToBottom() }
+                Button(String(localized: "Scroll to bottom", bundle: .module), systemImage: "arrow.down.to.line") { model.scrollToBottom() }
             }
         } label: {
             Image(systemName: "ellipsis")
         }
-        .accessibilityLabel("More")
+        .accessibilityLabel(String(localized: "More", bundle: .module))
         .accessibilityIdentifier("terminal.more")
     }
 }

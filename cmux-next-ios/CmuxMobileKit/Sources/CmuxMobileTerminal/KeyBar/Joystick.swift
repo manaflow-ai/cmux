@@ -203,8 +203,8 @@ struct Joystick: View {
                 }
         )
         .accessibilityElement()
-        .accessibilityLabel("Cursor joystick")
-        .accessibilityHint("Drag to move the cursor; farther moves faster.")
+        .accessibilityLabel(String(localized: "Cursor joystick", bundle: .module))
+        .accessibilityHint(String(localized: "Drag to move the cursor; farther moves faster.", bundle: .module))
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment: engine.send(.right)

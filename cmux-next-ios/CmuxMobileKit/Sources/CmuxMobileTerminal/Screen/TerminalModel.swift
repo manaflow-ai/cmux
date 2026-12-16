@@ -69,7 +69,7 @@ public final class TerminalModel {
     /// Not observed: it changes with ``shellEnded``, which redraws the line.
     @ObservationIgnored public var restartShell: (@MainActor () async -> Void)?
     /// The Mac's status line for a shell that ended (`terminal.link.exited`).
-    public static let processExitedLine = "Process exited"
+    public static var processExitedLine: String { String(localized: "Process exited", bundle: .module) }
     /// The Mac's restart button title (`terminal.restart.button`).
     public static let restartShellTitle = "Restart Shell Here"
     var sticky = TerminalStickyModifiers()
@@ -463,7 +463,7 @@ public final class TerminalModel {
     @ObservationIgnored private var lastReconcile: CFTimeInterval = 0
 
     /// Classic cmux iOS's placeholder (iMessage's): the field is a message to the program.
-    let composerPlaceholder = "Message"
+    var composerPlaceholder: String { String(localized: "Message", bundle: .module) }
 
     // MARK: Actions
 
@@ -870,7 +870,7 @@ public final class TerminalModel {
         guard !uploads.blocksSend else {
             // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
             // bound (AttachmentUploads retries by itself until then, and in the background after).
-            attachmentError = uploads.isUploading ? nil : "Retry or remove the attachments that didn't upload."
+            attachmentError = uploads.isUploading ? nil : String(localized: "Retry or remove the attachments that didn't upload.", bundle: .module)
             return
         }
         let paths = attachments.compactMap { uploads.path($0.id.uuidString) }

@@ -101,7 +101,7 @@ final class TerminalSurfaceView: UIView {
         backgroundColor = CmuxMobileTerminalThemes.shared.theme(for: nil)?.backgroundColor ?? CmuxMobileGhosttyApp.background
         isOpaque = true
         isAccessibilityElement = true
-        accessibilityLabel = "Terminal"
+        accessibilityLabel = String(localized: "Terminal", bundle: .module)
         accessibilityTraits = .allowsDirectInteraction
     }
 

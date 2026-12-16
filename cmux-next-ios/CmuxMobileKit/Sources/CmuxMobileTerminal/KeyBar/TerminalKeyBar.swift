@@ -30,7 +30,7 @@ struct TerminalKeyBar: View {
                     KeyboardToggleKey(model: model)
                     Joystick(engine: model.joystickEngine)
                     KeyCap(key: .composer, model: model)
-                        .accessibilityLabel(model.composerPresented ? "Hide Text Field" : "Show Text Field")
+                        .accessibilityLabel(model.composerPresented ? String(localized: "Hide Text Field", bundle: .module) : String(localized: "Show Text Field", bundle: .module))
                 }
                 .padding(.leading, TerminalDockMetrics.horizontalInset)
             }
@@ -89,7 +89,7 @@ struct TerminalKeyBar: View {
         .padding(.vertical, -KeyRowGlass.liftRoom)
         .tint(.primary)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("More keys")
+        .accessibilityLabel(String(localized: "More keys", bundle: .module))
         .accessibilityActions {
             ForEach(layout.layout.keys.filter { clipped.keys.contains($0) }, id: \.self) { key in
                 Button(key.accessibilityLabel) { model.keyBar(key) }
@@ -148,7 +148,7 @@ struct KeyBarCustomizeKey: View {
         }
         .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.minKeyWidth))
         .keyGlass()
-        .accessibilityLabel(Text("Customize Keys"))
+        .accessibilityLabel(Text("Customize Keys", bundle: .module))
         .accessibilityIdentifier("terminal.key.customize")
     }
 }
@@ -199,7 +199,7 @@ struct KeyboardToggleKey: View {
         }
         .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.keyRowHeight + 12))
         .keyGlass()
-        .accessibilityLabel(shown ? "Hide Keyboard" : "Show Keyboard")
+        .accessibilityLabel(shown ? String(localized: "Hide Keyboard", bundle: .module) : String(localized: "Show Keyboard", bundle: .module))
         .accessibilityIdentifier("terminal.key.keyboard")
     }
 }
@@ -244,7 +244,7 @@ struct KeyCap: View {
         .buttonRepeatBehavior(key.repeats ? .enabled : .disabled)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
         .accessibilityLabel(key.accessibilityLabel)
-        .accessibilityValue(locked ? "locked" : armed ? "armed" : "")
+        .accessibilityValue(locked ? String(localized: "locked", bundle: .module) : armed ? String(localized: "armed", bundle: .module) : "")
         .accessibilityIdentifier("terminal.key.\(key.identifier)")
     }
 }
