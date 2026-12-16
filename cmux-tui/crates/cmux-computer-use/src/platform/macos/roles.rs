@@ -774,6 +774,28 @@ pub fn is_secure(role: &str, subrole: Option<&str>) -> bool {
     subrole == Some("AXSecureTextField") || role == "AXSecureTextField"
 }
 
+/// Background type_text into a secure field sets its value (replaced, never
+/// appended): typing the same password twice must not double it. Text with
+/// newlines or tabs still goes as keys (a submit or a field change).
+pub fn secure_text_is_set(
+    role: &str,
+    subrole: Option<&str>,
+    has_keys: bool,
+    background: bool,
+) -> bool {
+    background && !has_keys && is_secure(role, subrole)
+}
+
+/// What the tree shows for a secure field: how much it holds, never the text,
+/// so an agent can tell a filled password field from an empty one.
+pub fn secure_value(count: Option<f64>) -> String {
+    match count {
+        Some(n) if n >= 2.0 => format!("{} characters, hidden", n as u64),
+        Some(n) if n >= 1.0 => "1 character, hidden".into(),
+        _ => String::new(),
+    }
+}
+
 /// Never in background: `AXRaise` covers the person's work (`AXShowMenu`:
 /// [`crate::menus`]).
 pub fn is_foreground_action(ax: &str) -> bool {

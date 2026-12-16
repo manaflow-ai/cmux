@@ -703,7 +703,7 @@ impl Walk {
                 .unwrap_or_default()
         };
         let value = if secure {
-            String::new()
+            roles::secure_value(super::readback::secure_count(ax))
         } else {
             let mut s = v[4].as_ref().and_then(value_text).unwrap_or_default();
             if s.chars().count() > MAX_VALUE_CHARS {
