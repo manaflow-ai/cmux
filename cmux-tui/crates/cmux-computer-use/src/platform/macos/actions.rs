@@ -1239,25 +1239,6 @@ pub(super) fn type_text(
         None => super::clicked_field::unnamed_target(d, &t),
     };
     let has_keys = text.contains(['\n', '\r', '\t']);
-    // A secure field hides what it holds, so an agent that cannot tell its
-    // text landed types it again and the password doubles. Typing into one
-    // replaces its value instead (set_value: cleared, set once, read back by
-    // its length), so the same call made twice leaves the same password.
-    if let (Some(el), Some(id)) = (&target, element_id)
-        && roles::secure_text_is_set(
-            &el.string("AXRole").unwrap_or_default(),
-            el.string("AXSubrole").as_deref(),
-            has_keys,
-            delivery == Delivery::Background,
-        )
-    {
-        match set_value(d, window_id, id, text) {
-            Ok(out) => return Ok(out),
-            // Refused before anything was written: typed as before.
-            Err(DesktopError::Unsupported(_)) => {}
-            Err(e) => return Err(e),
-        }
-    }
     // Plain text typed into a text element shows in its value; into
     // anything else (a canvas, a calculator's keypad) it may not show.
     let shows_text = !has_keys && target.as_ref().is_some_and(is_text_element);

@@ -691,27 +691,6 @@ fn the_app_counts_as_primed_until_the_focus_out_is_posted() {
 /// Review 5 (1), 6 (6): long text is posted in chunks (the lock is held per
 /// chunk), never inside a user-perceived character; a stop part way says how
 /// much was typed.
-/// slack-app-level-token: the password field showed an empty value after it
-/// was typed into, the agent typed it again and the token doubled.
-#[test]
-fn a_secure_field_shows_its_length_never_its_text() {
-    assert_eq!(roles::secure_value(None), "");
-    assert_eq!(roles::secure_value(Some(0.0)), "");
-    assert_eq!(roles::secure_value(Some(1.0)), "1 character, hidden");
-    assert_eq!(roles::secure_value(Some(24.0)), "24 characters, hidden");
-}
-
-/// Background text into a secure field replaces its value, so typing it twice
-/// leaves it once; keys (a newline submits) and other fields type as before.
-#[test]
-fn a_secure_field_is_set_not_appended() {
-    assert!(roles::secure_text_is_set("AXTextField", Some("AXSecureTextField"), false, true));
-    assert!(roles::secure_text_is_set("AXSecureTextField", None, false, true));
-    assert!(!roles::secure_text_is_set("AXTextField", Some("AXSecureTextField"), true, true));
-    assert!(!roles::secure_text_is_set("AXTextField", Some("AXSecureTextField"), false, false));
-    assert!(!roles::secure_text_is_set("AXTextField", None, false, true));
-}
-
 #[test]
 fn text_is_posted_in_chunks() {
     assert_eq!(roles::text_chunks("abcdefgh", 3), vec!["abc", "def", "gh"]);

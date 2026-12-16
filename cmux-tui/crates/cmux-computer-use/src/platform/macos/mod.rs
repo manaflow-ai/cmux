@@ -24,6 +24,7 @@ mod menus;
 pub mod overlay;
 mod readback;
 mod roles;
+mod secure_field;
 mod sys;
 #[cfg(test)]
 mod tests;
@@ -809,6 +810,10 @@ impl Desktop for MacDesktop {
         text: &str,
         delivery: Delivery,
     ) -> DResult<ActionOutcome> {
+        // A password field takes its text once (secure_field.rs).
+        if let Some(out) = secure_field::type_once(self, window_id, element_id, text, delivery)? {
+            return Ok(out);
+        }
         actions::type_text(self, window_id, element_id, text, delivery)
     }
 
