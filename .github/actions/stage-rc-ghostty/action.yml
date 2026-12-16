@@ -13,8 +13,6 @@ runs:
     - shell: bash
       env:
         BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-      run: cp "$BUNDLE" rc-ghostty-stage/proof.json
-    - uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-      with:
-        key: ${{ steps.prepare.outputs.key }}
-        path: rc-ghostty-stage
+      run: |
+        cp "$BUNDLE" rc-ghostty-stage/proof.json
+        python3 -I scripts/cmux-next/release_ghostty_stage.py offer

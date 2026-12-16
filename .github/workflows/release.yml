@@ -136,26 +136,9 @@ jobs:
           key: zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}
           restore-keys: zig-packages-
 
-      - name: Key the RC helper by release inputs
-        id: rc-key
-        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
-        continue-on-error: true
-        timeout-minutes: 1
-        run: python3 -I scripts/cmux-next/release_ghostty_stage.py key
-
-      - name: Restore the exact RC helper
-        id: rc-restore
-        if: steps.rc-key.outputs.key != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: rc-ghostty-stage
-          key: ${{ steps.rc-key.outputs.key }}
-
       - name: Verify the RC helper inputs, attestation and slices
         id: rc-verify
-        if: steps.rc-restore.outcome == 'success' && steps.rc-restore.outputs.cache-hit == 'true'
+        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -176,6 +159,12 @@ jobs:
           for arch in arm64 x86_64; do
             lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
           done
+
+      - name: Stage the freshly built Release helper
+        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && steps.rc-verify.outputs.hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/stage-rc-ghostty
 
       - name: Upload universal Ghostty CLI helper
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

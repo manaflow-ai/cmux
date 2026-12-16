@@ -1,6 +1,6 @@
 """An RC push may stage one fresh universal binary before stripping it.
 
-The cache locates candidates only. Verify the signed manifest from nightly.yml
+The store locates candidates only. Verify the signed manifest from nightly or Release
 on this RC branch, then install the bytes it binds, never a resident program.
 """
 import hashlib
@@ -8,11 +8,15 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
+import time
 import sys
 import tempfile
 
 REPO = "manaflow-ai/cmux"
+STORE = Path("/Users/Shared/cmux-toolchain-store/ghostty-v1")
+MAX = 128 << 20
 SOURCE = Path("nightly-helper/ghostty")
 DEST = Path("ghostty-cli-helper/ghostty")
 STAGE = Path("rc-ghostty-stage")
@@ -66,29 +70,49 @@ def check_slices(path):
         raise ValueError("expected precisely the two universal slices")
 
 
+def producer():
+    ref = os.environ["GITHUB_WORKFLOW_REF"]
+    for name in ("nightly", "release"):
+        if ref == f"{REPO}/.github/workflows/{name}.yml@" + os.environ["GITHUB_REF"]:
+            return name
+    raise ValueError("unknown producer")
+
+
+def key(expected):
+    return digest(json.dumps(expected, sort_keys=True).encode())
+
+
 def prepare(expected):
+    name = producer()
     STAGE.mkdir()
-    data = SOURCE.read_bytes()
+    data = (SOURCE if name == "nightly" else DEST).read_bytes()
     BINARY.write_bytes(data)
     check_slices(BINARY)
-    MANIFEST.write_text(json.dumps(dict(inputs=expected, sha256=digest(data),
+    MANIFEST.write_text(json.dumps(dict(inputs=expected, sha256=digest(data), producer=name,
                                         source=os.environ["GITHUB_SHA"]), sort_keys=True))
 
 
-def restore(expected):
-    # Snapshot the signed data and verify that exact copy before publishing the binary.
+def restore(expected, wire=None):
+    # The worker and the workflow independently verify the very same snapshot.
+    if wire is None:
+        wire = envelope()
+    raw, proof, data = wire.split(b"\n", 2)
+    if len(raw) > 16384 or len(proof) > 1 << 20 or not data or len(wire) > MAX:
+        raise ValueError("invalid seed size")
+    info = json.loads(raw)
+    signer = info["producer"]
+    if (signer not in ("nightly", "release") or info["inputs"] != expected
+            or not re.fullmatch("[0-9a-f]{40}", info["source"])
+            or digest(data) != info["sha256"]):
+        raise ValueError("incompatible helper")
     with tempfile.TemporaryDirectory() as tmp:
         manifest = Path(tmp) / "manifest.json"
-        manifest.write_bytes(MANIFEST.read_bytes())
-        info = json.loads(manifest.read_bytes())
-        if info["inputs"] != expected or not re.fullmatch("[0-9a-f]{40}", info["source"]):
-            raise ValueError("incompatible helper inputs")
-        command("gh", "attestation", "verify", str(manifest), "--bundle", str(BUNDLE),
-                "--repo", REPO, "--signer-workflow", REPO + "/.github/workflows/nightly.yml",
+        manifest.write_bytes(raw)
+        bundle = Path(tmp) / "proof.json"
+        bundle.write_bytes(proof)
+        command("gh", "attestation", "verify", str(manifest), "--bundle", str(bundle),
+                "--repo", REPO, "--signer-workflow", f"{REPO}/.github/workflows/{signer}.yml",
                 "--source-ref", os.environ["GITHUB_REF"], "--source-digest", info["source"])
-        data = BINARY.read_bytes()
-        if digest(data) != info["sha256"]:
-            raise ValueError("helper digest mismatch")
         DEST.parent.mkdir(exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=DEST.parent) as staged:
             staged.write(data)
@@ -98,17 +122,67 @@ def restore(expected):
         print(f"Verified universal helper from RC commit {info['source']}")
 
 
+def envelope():
+    # A single compact JSON bundle, never an archive with path-bearing members.
+    proof = json.dumps(json.loads(BUNDLE.read_bytes()), separators=(",", ":")).encode()
+    return MANIFEST.read_bytes() + b"\n" + proof + b"\n" + BINARY.read_bytes()
+
+
+def request(mode, expected, wire=b""):
+    # Only a data mailbox. No runner-side store client, credentials or execution
+    # of shared code. Old workers and separate, read-only job accounts miss.
+    with tempfile.TemporaryDirectory(dir=STORE) as tmp:
+        path = Path(tmp) / "request"
+        path.write_bytes(key(expected).encode() + b"\n" + wire)
+        path.chmod(0o444)
+        os.replace(path, STORE / mode)
+
+
+def offer(expected):
+    info = json.loads(MANIFEST.read_bytes())
+    if info["inputs"] != expected or info["sha256"] != digest(BINARY.read_bytes()):
+        raise ValueError("producer inputs changed")
+    request("offer", expected, envelope())
+
+
+def pull(expected):
+    path = STORE / key(expected)
+    deadline = time.monotonic() + 25
+    previous = None
+    requested = False
+    while True:
+        try:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open(path, flags), "rb") as f:
+                info = os.fstat(f.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > MAX:
+                    raise ValueError("unsafe seed")
+                if previous != (info.st_ino, info.st_mtime_ns):
+                    previous = (info.st_ino, info.st_mtime_ns)
+                    restore(expected, f.read(MAX + 1))
+                    return
+        except (FileNotFoundError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        if not requested:
+            request("pull", expected)
+            requested = True
+        if time.monotonic() >= deadline:
+            raise ValueError("no compatible verified host seed")
+        time.sleep(1)
+
+
 def main(mode):
     expected = inputs()
     if mode == "prepare":
         prepare(expected)
-    if mode == "restore":
-        restore(expected)
-        output = "hit=true"
+    elif mode == "offer":
+        offer(expected)
+    elif mode == "restore":
+        pull(expected)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("hit=true", file=out)
     else:
-        output = "key=rc-ghostty-unstripped-v1-" + digest(json.dumps(expected, sort_keys=True).encode())
-    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-        print(output, file=out)
+        raise ValueError(mode)
 
 
 if __name__ == "__main__":
