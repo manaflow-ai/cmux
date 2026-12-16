@@ -476,19 +476,18 @@ impl Hub {
             .map(|(id, _)| id.clone())
             .or_else(super::fork_request::reserved_id)
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let (turn_cut, codex_fork, opencode_fork) = {
+        let (turn_cut, codex_fork, opencode_fork, fork_family) = {
             let cfg = self.config.read().await;
             let profile = cfg.profile(&parent_meta.harness);
-            let family = parent_meta
-                .family
-                .clone()
-                .or_else(|| profile.map(|p| crate::config::derive_family(&parent_meta.harness, p)));
+            let family = crate::agent_tools::harness_family(&parent_meta, profile);
+            let opencode = family.as_deref() == Some("opencode");
             (
                 profile.and_then(|p| crate::config::turn_cut(&parent_meta.harness, p)),
                 // A Codex parent's profile argv, for the HTTP `cmux` entry check.
                 crate::agent_tools::is_codex(&parent_meta, profile)
                     .then(|| profile.map(|p| p.argv.clone()).unwrap_or_default()),
-                family.as_deref() == Some("opencode"),
+                opencode,
+                family,
             )
         };
         if before.is_some() && turn_cut.is_none() {
@@ -672,6 +671,11 @@ impl Hub {
             }
             let homes = self.harness_homes().with_env(&[&fork_env]);
             let handoff = session.input_handoff.clone().lock_owned().await;
+            // The chat may be older than Claude's retention: its kept transcript (claude_keep.rs).
+            if is_claude {
+                self.restore_claude_transcript(session, homes.claude.clone(), sid.clone(), true)
+                    .await;
+            }
             let copy = match turn_cut {
                 Some(crate::config::TurnCut::Codex) => {
                     super::fork_at::codex_rollout_through_checked(
@@ -783,6 +787,7 @@ impl Hub {
                 ),
                 std::path::Path::new(&cwd),
                 codex,
+                fork_family.as_deref(),
             );
             // The person's own stdio `cmux` entry learns which chat starts it, where cmux gives none.
             // With the parent's answer, for a chat another Mac started (`cmux_tools_answer.rs`).
@@ -940,8 +945,28 @@ impl Hub {
         }
         // A fork keeps the name its chat showed, which no first prompt or harness title replaces (`titles.rs`).
         let (title, title_source) = super::titles::fork_title(&parent_meta);
+        let title = if target.is_none() && own_model.is_none() {
+            self.distinct_fork_title(title)
+        } else {
+            title
+        };
         // Its parent's namespace while it works in the same folder (`session_manifest.rs`).
         let fork_manifest = crate::session_manifest::for_fork(parent_meta.manifest.as_ref(), &cwd);
+        // Its parent still runs helpers and background tasks that the copied conversation shows:
+        // the fork is told they stay with the parent (`fork_helpers.rs`).
+        let helpers_part = if parent_meta.remote_origin || subagent {
+            None
+        } else {
+            self.fork_helpers_part(session, &parent_meta.name, &name, running.is_some())
+        };
+        let delivered_before = !fresh && !moved && parent_meta.cmux_context_delivered;
+        let cmux_context = match helpers_part {
+            Some(part) => Some(fork_helpers::with_part(cmux_context, delivered_before, part)),
+            None => cmux_context,
+        };
+        let helpers_noted = cmux_context
+            .as_deref()
+            .is_some_and(|parts| parts.iter().any(|p| p.source == fork_helpers::SOURCE));
         let mut meta = SessionMeta {
             schema: META_SCHEMA.into(),
             id: id.clone(),
@@ -1053,7 +1078,7 @@ impl Hub {
             cmux_preset_prompt: parent_meta.cmux_preset_prompt.clone(),
             // Fresh reconstruction copies visible history only; hidden guidance must
             // reach the new harness again. Native transcript forks already retain it.
-            cmux_context_delivered: !fresh && !moved && parent_meta.cmux_context_delivered,
+            cmux_context_delivered: delivered_before && !helpers_noted,
             // Rules the parent's transcript carries, which a native fork keeps when its cut is
             // after the turn that carried them; from its own start on, so its own forks keep
             // them at any cut.
@@ -1489,28 +1514,6 @@ impl Hub {
                 child.set("subagentId", json!(c.subagent_id));
             }
             self.append(session, "mux", "fork_child", child);
-        } else {
-            // Publish the durable result before any await can lose the reply. A partial
-            // journal stays reserved and is never mistaken for a completed child on retry.
-            if new.append_errors.load(Ordering::SeqCst) != 0 {
-                return Err(super::fork_before::refused(
-                    "fork.incomplete",
-                    "child journal could not be stored",
-                ));
-            }
-            self.store
-                .flush_session(&new.id)
-                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
-            let mut meta = new.meta.lock().unwrap_or_else(|e| e.into_inner());
-            let mut ready = meta.clone();
-            if let Some(boundary) = ready.fork_before.as_mut() {
-                boundary.ready = true;
-            }
-            self.store
-                .save(&ready)
-                .and_then(|()| self.store.flush_session(&new.id))
-                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
-            *meta = ready;
         }
         // The forked agent session lives in the parent's process. Load it in
         // its own process so one session keeps one child. Fork Conversation
@@ -1528,8 +1531,34 @@ impl Hub {
             crate::routes::copy_chat_binding(&home, &session.id, &new.id)
                 .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
         }
-        new.fork_made();
-        self.save_meta(&new);
+        if before.is_some() {
+            // The route and transcript must both exist before the reservation is
+            // acknowledged. In particular, a crash during route inheritance cannot
+            // turn an unfinished Edit and Resend into a successful retry.
+            if new.append_errors.load(Ordering::SeqCst) != 0 {
+                return Err(super::fork_before::refused(
+                    "fork.incomplete",
+                    "child journal could not be stored",
+                ));
+            }
+            self.store
+                .flush_session(&new.id)
+                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
+            new.fork_made();
+            let mut meta = new.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ready = meta.clone();
+            if let Some(boundary) = ready.fork_before.as_mut() {
+                boundary.ready = true;
+            }
+            self.store
+                .save(&ready)
+                .and_then(|()| self.store.flush_session(&new.id))
+                .map_err(|e| super::fork_before::refused("fork.incomplete", &e.to_string()))?;
+            *meta = ready;
+        } else {
+            new.fork_made();
+            self.save_meta(&new);
+        }
         creation_guard.disarm();
         crate::fork_spec::log(&spec, &session.id, &new.id);
         if let Some(checked) = checked {
@@ -1734,16 +1763,10 @@ impl Hub {
 }
 
 /// The thinking effort `m` runs at: Claude Code's (Ultracode too), else the value of its effort
-/// option, whatever the harness calls it (`reasoning_effort` in Codex).
+/// option, whatever the harness calls it (`reasoning_effort` in Codex, `thinking_level` in
+/// Antigravity, `thought_level` in Pi).
 fn chat_effort(m: &SessionMeta) -> Option<String> {
-    super::model_options::current_effort(m).or_else(|| {
-        let opts = m.config_options.as_deref().and_then(Value::as_array)?;
-        opts.iter()
-            .filter(|o| {
-                o.get("id").and_then(Value::as_str).is_some_and(super::start_defaults::is_effort_id)
-            })
-            .find_map(|o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned))
-    })
+    super::model_options::current_effort(m)
 }
 
 /// Whether `m`'s effort option lists `effort` as a value.

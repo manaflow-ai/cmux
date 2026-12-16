@@ -439,10 +439,10 @@ fn run_auto(global: &GlobalArgs, verb: RustVerb, worktree: Option<&Path>) -> i32
     }
     let mut frame = json!({"id": "cmux-live-auto-1", "cmd": "live-auto", "op": op});
     // `stop` with no --worktree outside a checkout stops every one.
-    if let Some(tree) = tree.as_ref().filter(|_| verb != RustVerb::Status) {
-        if let Some(map) = frame.as_object_mut() {
-            map.insert("worktree".to_owned(), json!(tree.display().to_string()));
-        }
+    if let Some(tree) = tree.as_ref().filter(|_| verb != RustVerb::Status)
+        && let Some(map) = frame.as_object_mut()
+    {
+        map.insert("worktree".to_owned(), json!(tree.display().to_string()));
     }
     let answer = match ask(global, frame) {
         Answer::Ok(answer) => answer,

@@ -181,6 +181,12 @@ pub(crate) struct Mux {
     /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
     /// it since. No keepalive goes out, and a close does not reopen the circuit.
     far_pausing: AtomicBool,
+    /// The far machine closed the circuit (its end of the link ended cleanly: its acpmux
+    /// stopped or restarted, or it closed the circuit itself), as against a link that failed
+    /// (silence, a timeout, a relay drop). A close that reached this machine says the path
+    /// carried it, so a punched circuit that ended so is no sign the punch did not last
+    /// (`punch::Punches::far_closed`).
+    far_closed: AtomicBool,
     /// The dialer's: the circuit rode a fallback relay ([`super::DialStages::fell_back`]), and
     /// when to try moving it back onto the first in its dial order, with the wait after that
     /// (`hub_carrier_kept_fallback.rs`). `None`: it rides the first, nothing to move.
@@ -223,6 +229,7 @@ impl Mux {
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
             far_pausing: AtomicBool::new(false),
+            far_closed: AtomicBool::new(false),
             rehome: Mutex::new(None),
         })
     }
@@ -283,6 +290,11 @@ impl Mux {
             return Duration::ZERO;
         }
         self.quiet_since.lock().unwrap_or_else(|e| e.into_inner()).elapsed()
+    }
+
+    /// Whether the far machine closed the circuit ([`Mux::far_closed`]'s field).
+    pub(crate) fn far_closed(&self) -> bool {
+        self.far_closed.load(Ordering::SeqCst)
     }
 
     /// Why the circuit ended before its `mux` hello was answered, if it did.
@@ -378,6 +390,7 @@ impl Mux {
             let record = match self.link.receive().await {
                 Ok(Some(record)) => record,
                 Ok(None) => {
+                    self.far_closed.store(true, Ordering::SeqCst);
                     self.end_before_hello("the machine closed the circuit before answering");
                     break;
                 }
@@ -537,6 +550,14 @@ impl Mux {
             },
             Ok(CircuitService::Echo) => {
                 self.carry_admitted(id, super::echo_stream(), events, credit).await
+            }
+            Ok(CircuitService::LaneGhBrokerResume { .. }) => {
+                match resume::open_broker(incoming.carrier.lane_gh_broker_gate(), from).await {
+                    Ok((local, serving)) => {
+                        tokio::join!(serving, self.carry_admitted(id, local, events, credit));
+                    }
+                    Err(refusal) => refuse(refusal).await,
+                }
             }
             Ok(CircuitService::LaneGhBroker) => {
                 match broker::open(incoming.carrier.lane_gh_broker_gate(), from).await {
@@ -1130,6 +1151,26 @@ impl KeptCircuits {
         self.live(daemon).into_iter().filter(|mux| mux.heard().elapsed() >= silent).collect()
     }
 
+    /// Take the kept circuit to `daemon` on `lane` out of its slot when it ended because the far
+    /// machine closed it ([`Mux::far_closed`]): true then. A slot a dial holds now is left.
+    pub(crate) fn take_far_closed(&self, daemon: &str, lane: Lane) -> bool {
+        let Some(slot) = self
+            .by_machine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(daemon.to_owned(), lane))
+            .cloned()
+        else {
+            return false;
+        };
+        let Ok(mut kept) = slot.try_lock() else { return false };
+        if kept.live.as_ref().is_some_and(|mux| mux.is_closed() && mux.far_closed()) {
+            kept.live = None;
+            return true;
+        }
+        false
+    }
+
     /// The live kept circuit to `daemon` on `lane`, when one is open now.
     pub(crate) fn live_on(&self, daemon: &str, lane: Lane) -> Option<Arc<Mux>> {
         let slot = self
@@ -1186,3 +1227,7 @@ mod idle_keepalive_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_far_pausing_tests.rs"]
 mod far_pausing_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_far_closed_tests.rs"]
+mod far_closed_tests;

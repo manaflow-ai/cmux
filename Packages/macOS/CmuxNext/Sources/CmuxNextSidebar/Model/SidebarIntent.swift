@@ -117,3 +117,17 @@ public nonisolated enum SidebarIntent: Hashable, Sendable {
     /// Edit mode's Add Items: the App opens App Store Features (its Sidebar cards; the Sidebar filter comes with #22903).
     case addItems
 }
+
+extension SidebarIntent {
+    /// Whether the direct new-workspace control should mark its daemon reply as user-requested.
+    ///
+    /// Other structural intents remain outside this issue's reproduced surface until their
+    /// missing-animation path is observed independently.
+    var marksNewWorkspaceUserIntent: Bool {
+        switch self {
+        case .newWorkspace: true
+        default:
+            false
+        }
+    }
+}

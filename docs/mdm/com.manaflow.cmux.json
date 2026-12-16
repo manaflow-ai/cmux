@@ -1147,19 +1147,19 @@
       "type" : "array"
     },
     "agents.guidance.claude" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Claude Code",
       "type" : "boolean"
     },
     "agents.guidance.codex" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Codex",
       "type" : "boolean"
     },
     "agents.guidance.otherAgents" : {
-      "default" : true,
+      "default" : false,
       "description" : "Gemini, OpenCode and agents you added get the same guidance.",
       "title" : "cmux Guidance for Other Agents",
       "type" : "boolean"
@@ -3992,22 +3992,16 @@
     },
     "browser.toolbarButtons" : {
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "description" : "The rest are in the More menu.",
       "items" : {
         "enum" : [
           "media",
-          "zoom",
           "favorites",
           "downloads",
-          "designMode",
-          "profile",
-          "theme",
-          "devTools"
+          "devTools",
+          "profile"
         ],
         "type" : "string"
       },
@@ -5054,6 +5048,12 @@
       "title" : "Intro Walk",
       "type" : "boolean"
     },
+    "experiments.jumpUp" : {
+      "default" : false,
+      "description" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+      "title" : "Jump Up Button",
+      "type" : "boolean"
+    },
     "experiments.lookDescriptions" : {
       "default" : "phrase",
       "description" : "How each look in the Looks gallery is described.",
@@ -5421,7 +5421,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"

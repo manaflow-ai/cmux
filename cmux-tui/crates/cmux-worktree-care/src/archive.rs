@@ -50,13 +50,18 @@ pub fn trim_guarded(
 ) -> Result<u64, String> {
     let before = available(&worktree.path);
     let processes = uses()?;
+    let deadline = std::time::Instant::now() + crate::inventory::DATA_WALK;
     for entry in &facts.build_output {
         let path = worktree.path.join(entry.trim_end_matches('/'));
         if !path.starts_with(&worktree.path) || procs::inside(&processes, &path).is_some() {
             continue;
         }
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if entry.ends_with('/') != meta.is_dir() {
+            return Err(format!("output changed type: {}", path.display()));
+        }
         preserve(&path)?;
+        crate::repository_boundary::check(&worktree.path, &path, deadline)?;
         let removed = if meta.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -364,12 +369,19 @@ fn trees(
         std::fs::copy(&source, &index).map_err(|e| format!("{}: {e}", source.display()))?;
     }
     let index_tree = git::write_str(wt, Some(&index), &["write-tree"], Bound::Unbounded)?;
-    git::write_str(wt, Some(&index), &["add", "-A", "--sparse"], Bound::Deadline(HASH))?;
+    // Two captures can agree on the same normalized bytes even when a checkout
+    // would change the user's line endings. Reject that conversion on both adds.
+    const CHECK_EOL: &str = "core.safecrlf=true";
+    git::write_str(
+        wt,
+        Some(&index),
+        &["-c", CHECK_EOL, "add", "-A", "--sparse"],
+        Bound::Deadline(HASH),
+    )?;
     for chunk in chunks(&facts.ignored_data) {
-        let mut args: Vec<&OsStr> =
-            vec!["add".as_ref(), "-f".as_ref(), "--sparse".as_ref(), "--".as_ref()];
-        args.extend(chunk.iter().map(|path| OsStr::new(path.trim_end_matches('/'))));
-        git::write(wt, Some(&index), &args, Bound::Deadline(HASH))?;
+        let mut args = vec!["-c", CHECK_EOL, "add", "-f", "--sparse", "--"];
+        args.extend(chunk.iter().map(|path| path.trim_end_matches('/')));
+        git::write_str(wt, Some(&index), &args, Bound::Deadline(HASH))?;
     }
     let files_tree = git::write_str(wt, Some(&index), &["write-tree"], Bound::Unbounded)?;
     Ok((index_tree, files_tree))
@@ -397,14 +409,17 @@ fn chunks(paths: &[String]) -> Vec<&[String]> {
     let mut groups = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (index, path) in paths.iter().enumerate() {
-        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES && index > start {
-            groups.push(&paths[start..index]);
+        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES
+            && index > start
+            && let Some(group) = paths.get(start..index)
+        {
+            groups.push(group);
             (start, bytes) = (index, 0);
         }
         bytes += path.len() + 1;
     }
-    if start < paths.len() {
-        groups.push(&paths[start..]);
+    if let Some(group) = paths.get(start..).filter(|rest| !rest.is_empty()) {
+        groups.push(group);
     }
     groups
 }

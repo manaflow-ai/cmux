@@ -11,17 +11,20 @@
 //! (`media_session.rs`).
 
 pub mod acpmux_lean;
+pub mod acpmux_list_follow;
 pub mod acpmux_policy;
 pub mod acpmux_row_pace;
 pub mod activity;
 pub mod appearance;
 pub mod auth;
+pub mod bandwidth;
 pub mod browser;
 pub mod browser_guard;
 pub mod browser_policy;
 pub mod browser_track;
 pub mod chat_traffic;
 pub mod chief_answers;
+pub mod chief_place;
 pub mod chief_policy;
 pub(crate) mod cloud_acp;
 pub mod config;
@@ -37,6 +40,7 @@ pub mod lane_mark;
 pub mod link_board;
 pub mod link_deflate;
 pub mod link_socket;
+pub mod list_first;
 pub mod localhost;
 pub mod machine;
 pub mod machine_policy;
@@ -53,6 +57,7 @@ mod notify_secfix_tests;
 pub mod notify_terminal;
 mod notify_waiting;
 pub mod pairing;
+pub mod path_probe;
 pub mod peer;
 pub mod policy;
 pub mod push_keys;

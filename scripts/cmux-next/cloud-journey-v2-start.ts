@@ -206,6 +206,62 @@ export function v2FirstTextMarks(o: { created: number; claim: V2Marks; claimed: 
   return { marks, first_token, stub_ms };
 }
 
+/** One v2 start's own split, from the server's marks of the thread that carried the prompt (ms since its POST). */
+export type V2StartPhases = {
+  /** machine_ready - machine_claimed: the wait for the machine's link. */
+  link_ms: number | null;
+  /** session_sent - machine_ready: every feature's work before the session (control.ts place, beforeSessionStart). */
+  before_ms: number | null;
+  /** session_ready - session_sent: the harness answering session.start on the machine. */
+  harness_ms: number | null;
+  /** Each feature's own time before the session (cmux-cloud-v2 startOrder.ts timedBefore, `before_<feature>_ms`). */
+  before: Record<string, number>;
+  /** The feature that took longest, when one took any time. */
+  slowest: string | null;
+};
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
+const span = (a: unknown, b: unknown): number | null => {
+  const x = num(a);
+  const y = num(b);
+  return x === null || y === null ? null : Math.max(0, y - x);
+};
+
+/**
+ * Where thread two's time went before its first text. The journey kept only session_ready and first_text, so a pool
+ * start on a ready standby whose prompt went out 119 s after its POST (run 49153033631, 2026-12-13) named no phase:
+ * its machine was ready at 0 ms, so the time was the features' before the session, and the server's marks already
+ * say which one (`before_<feature>_ms`), but the journey dropped them.
+ */
+export function v2StartPhases(chat: Record<string, unknown> | null | undefined): V2StartPhases {
+  const m = chat ?? {};
+  const before: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m)) {
+    const hit = /^before_([A-Za-z0-9_]{1,64})_ms$/.exec(k);
+    const ms = num(v);
+    if (hit && ms !== null) before[hit[1]!] = ms;
+  }
+  let slowest: string | null = null;
+  for (const [k, v] of Object.entries(before)) if (slowest === null || v > before[slowest]!) slowest = k;
+  return {
+    link_ms: span(m.machine_claimed, m.machine_ready),
+    before_ms: span(m.machine_ready, m.session_sent),
+    harness_ms: span(m.session_sent, m.session_ready),
+    before,
+    slowest,
+  };
+}
+
+/** The phases in one line for the journey's step detail. */
+export function v2PhasesText(p: V2StartPhases): string {
+  const ms = (v: number | null) => (v === null ? "?" : `${v} ms`);
+  const hooks = Object.entries(p.before)
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `${k} ${v} ms`)
+    .join(", ");
+  return `link ${ms(p.link_ms)}, before session ${ms(p.before_ms)}${hooks ? ` (${hooks})` : ""}, harness ${ms(p.harness_ms)}`;
+}
+
 /**
  * The journey's start order: the v2 start first, the v1 create only when v2 refused or did not finish. `v2` answers
  * what it measured, or throws; `v1` is the cold create the journey always had.

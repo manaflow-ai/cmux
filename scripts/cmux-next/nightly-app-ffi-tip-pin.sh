@@ -219,8 +219,8 @@ deepen_since() {
   # (tests/test_ci_no_shallow_dev_fetch.py). The loop below checks it too before calling this.
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] || return 1
   tip="$(git rev-parse "$rev")"
-  git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="$1" "$remote" "$tip" 2>/dev/null \
-    || git fetch --no-recurse-submodules --no-tags --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null
+  git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=120 fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="$1" "$remote" "$tip" 2>/dev/null \
+    || git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=120 fetch --no-recurse-submodules --no-tags --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null
 }
 last=""
 for since in "" "3 days ago" "21 days ago"; do
