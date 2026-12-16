@@ -514,6 +514,26 @@ class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
         self.assertIn("name '*.app' -exec rm -rf", script)
 
 
+class ReleaseWebBundleCacheTests(unittest.TestCase):
+    def test_release_checks_shared_r2_and_local_web_bundle_cache_before_building(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        key_idx = names.index("Source key of the cmux-next web bundles")
+        r2_idx = names.index("Restore the published web bundles from R2")
+        provide_idx = names.index("Provide the cmux-next web bundles")
+        self.assertLess(key_idx, r2_idx)
+        self.assertLess(r2_idx, provide_idx)
+        r2_step = steps[r2_idx]
+        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore")
+        self.assertEqual(r2_step["with"]["backend"], "r2")
+        self.assertIn("cmux-next-web-bundles-v1-", r2_step["with"]["key"])
+        provide_run = steps[provide_idx]["run"]
+        self.assertIn("build-web-bundles.sh --from web-bundles-out", provide_run)
+        self.assertIn("CMUX_WEB_BUNDLE_CACHE_DIR", provide_run)
+        self.assertIn("build-web-bundles.sh --force --out-root", provide_run)
+
+
 class ReleaseRestorePinnedGoTests(unittest.TestCase):
     def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
         doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
