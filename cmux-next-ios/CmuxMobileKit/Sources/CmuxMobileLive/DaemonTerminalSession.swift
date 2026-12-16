@@ -1673,7 +1673,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 let reset = data == TerminalReclaimHold.reset
                 if reset, screenAtReset { continue }
                 screenAtReset = reset
-                if reset { rowsAtReset = remoteRowsForScreen ?? remoteRows }
+                if reset { rowsAtReset = remoteRowsForScreen ?? reportedRows }
             case .hostGrid(_, let rows):
                 remoteRowsForScreen = rows
                 if rows != rowsAtReset { screenAtReset = false }
@@ -1686,7 +1686,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         }
     }
 
-    /// The Mac's rows as the screen last heard them (`hostGrid`), and as they were at the last reset it got.
+    /// The Mac's rows as the screen last heard them (`hostGrid`), and the rows it anchored the last reset
+    /// it got with: the rows it had heard, else the Mac's as reported. Nil while the Mac has reported
+    /// none (a first attach's reset goes before its `vt-state`): the screen then anchors with the
+    /// session's rows as they are when it feeds the reset, by then the Mac's own (a pane's, held back
+    /// from a hidden page), so the first grid the screen hears ends the dedupe. Never the page's own
+    /// claim in their place: a tab beside the one on screen was reset at the pane's rows, opened to
+    /// the rows it claims, and with no second reset its shell's lines stayed where the pane's rows
+    /// began, a screen above the cursor.
     private var remoteRowsForScreen: Int?
     private var rowsAtReset: Int?
 
