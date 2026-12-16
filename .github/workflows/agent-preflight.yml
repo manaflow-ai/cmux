@@ -140,6 +140,17 @@ jobs:
             scripts/ci/workload_entrypoints.py
           sparse-checkout-cone-mode: false
 
+      # The base's scripts/ci copy is frozen (RFD 0284: cmux-infra owns it, and the CI-copy guard refuses edits
+      # here), so its registry validator kept a base-tree read that took 83-99 s in this job's blobless clone, past
+      # the test-registry check's 30 s bound, and failed every PR touching a workflow or test (cmux-infra#9139 fixed
+      # it there). Lay ci-stable's copy over base/scripts/ci like every other job that runs these scripts.
+      - name: Lay ci-stable scripts/ci over the base scripts (RFD 0284)
+        timeout-minutes: 2
+        uses: manaflow-ai/cmux/.github/actions/ci-infra-lay@d622e5f234e6378ab18508986553d2da250ca613
+        with:
+          path: base/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       - name: Resolve PR base and head
         id: meta
         env:
