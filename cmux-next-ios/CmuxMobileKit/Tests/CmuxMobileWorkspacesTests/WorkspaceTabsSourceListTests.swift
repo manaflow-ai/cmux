@@ -151,6 +151,23 @@ import SwiftUI
         #expect(source.kitTabBuilds == before)
     }
 
+    /// A browser tab reads whether its own page is on this iPhone: a tab dropped from `.shared`
+    /// elsewhere (another screen's or test's close drops its tab, shown here or not) rebuilds none
+    /// of this screen's tabs. Every such drop rebuilt every built browser tab once (the whole set of
+    /// phone tabs was one observed value), so this suite's exact build counts
+    /// (`chatStoreAppearingRebuildsItsTab`) read one more build whenever another suite closed a tab
+    /// while they waited.
+    @Test func anotherScreensBrowserTabDroppingRebuildsNoTab() async throws {
+        let store = AppStore.mock(tabMemory: .inMemory())
+        let source = Self.source(store)
+        let workspace = try #require(source.listedWorkspace)
+        #expect(workspace.tabs.contains { $0.kind == .browser })
+        let before = source.kitTabBuilds
+        NativeBrowserTabs.shared.drop(tab: "t-elsewhere-\(UUID().uuidString)", macID: workspace.macID)
+        for _ in 0..<5 { await Task.yield() }
+        #expect(source.kitTabBuilds == before)
+    }
+
     /// Review finding 1: an agent tab's title comes from its chat store; a
     /// store made after the tab was built (in a page or card body) rebuilds
     /// that tab once, after the update, so its title is not frozen.
