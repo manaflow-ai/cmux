@@ -2,8 +2,8 @@
 //! the Cloud machine it shows, so a phone forwards its `localhost` pages
 //! through `cloud.port.forward {machine}` instead of the Mac's own ports.
 
-use anyhow::Context;
 use super::super::*;
+use anyhow::Context;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let command: Command = serde_json::from_value(request)?;
@@ -16,18 +16,12 @@ fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
 
 fn frontend_tabs(mux: &Arc<Mux>) -> anyhow::Result<Vec<Value>> {
     let tree = run(mux, json!({"cmd":"list-workspaces"}))?;
-    let workspaces = tree["workspaces"]
-        .as_array()
-        .context("workspace list missing from tree")?;
+    let workspaces = tree["workspaces"].as_array().context("workspace list missing from tree")?;
     let mut tabs = Vec::new();
     for workspace in workspaces {
-        let screens = workspace["screens"]
-            .as_array()
-            .context("screens missing from workspace")?;
+        let screens = workspace["screens"].as_array().context("screens missing from workspace")?;
         for screen in screens {
-            let panes = screen["panes"]
-                .as_array()
-                .context("panes missing from screen")?;
+            let panes = screen["panes"].as_array().context("panes missing from screen")?;
             for pane in panes {
                 for tab in pane["tabs"].as_array().into_iter().flatten() {
                     if tab["browser_renderer"] == "frontend" {
@@ -48,9 +42,7 @@ fn machine_of(tab: &Value) -> Value {
 fn frontend_browser_tab_records_and_lists_its_cloud_machine() -> anyhow::Result<()> {
     let mux = Mux::new_for_test("frontend-browser-machine", crate::SurfaceOptions::default());
     let terminal = mux.new_workspace(None, None)?.id;
-    let pane = mux
-        .with_state(|state| state.pane_of(terminal))
-        .context("workspace pane missing")?;
+    let pane = mux.with_state(|state| state.pane_of(terminal)).context("workspace pane missing")?;
     run(
         &mux,
         json!({"cmd":"new-frontend-browser-tab","pane":pane,"engine":"cef",
@@ -78,9 +70,7 @@ fn frontend_browser_tab_records_and_lists_its_cloud_machine() -> anyhow::Result<
 fn frontend_browser_tab_refuses_a_malformed_machine() -> anyhow::Result<()> {
     let mux = Mux::new_for_test("frontend-browser-machine-bad", crate::SurfaceOptions::default());
     let terminal = mux.new_workspace(None, None)?.id;
-    let pane = mux
-        .with_state(|state| state.pane_of(terminal))
-        .context("workspace pane missing")?;
+    let pane = mux.with_state(|state| state.pane_of(terminal)).context("workspace pane missing")?;
     for machine in ["", "a b", "../x", &"m".repeat(129)] {
         let error = run(
             &mux,

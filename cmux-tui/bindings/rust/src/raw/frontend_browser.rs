@@ -138,6 +138,7 @@ impl CmuxClient {
             profile_id: optional(create.profile_id),
             owner: optional(create.owner),
             idempotency_key: Optional::Value(create.idempotency_key),
+            machine: Optional::Missing,
             cols: optional(cols),
             rows: optional(rows),
             activate: None,

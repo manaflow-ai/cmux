@@ -154,6 +154,8 @@ mod tab_attention_tests;
 #[cfg(test)]
 mod tab_changed_pin_tests;
 pub(crate) use cmux_layout_reducer::sidebar_layout;
+#[cfg(test)]
+mod frontend_browser_owner_tests;
 pub(crate) mod sidebar_layout_ops;
 #[cfg(test)]
 mod sidebar_layout_protocol_tests;
@@ -179,8 +181,6 @@ pub(crate) mod tab_state_store;
 pub(crate) mod tabs;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod frontend_browser_owner_tests;
 pub(crate) mod values;
 #[cfg(test)]
 mod window_record_damaged_tests;
