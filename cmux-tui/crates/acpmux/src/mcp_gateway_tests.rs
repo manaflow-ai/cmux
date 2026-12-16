@@ -1523,3 +1523,102 @@ fn a_chats_server_never_inherits_the_daemons_tool_list() {
     let env = server_env(daemon, &own);
     assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
 }
+
+#[tokio::test]
+async fn an_earlier_port_busy_at_start_is_recovered_once_free() {
+    let home = tempfile::tempdir().unwrap();
+    let stranded = free_port().await;
+    keep_record(home.path(), stranded, &[]);
+    let holder = TcpListener::bind(("127.0.0.1", stranded)).await.expect("holds earlier port");
+    let g = gateway_waiting(home.path(), Duration::ZERO).await;
+    assert_ne!(g.port(), stranded);
+    assert!(g.recovered_ports().is_empty(), "still busy at startup");
+    let _ep = g.register("s-late-recover", launch(home.path())).unwrap();
+    drop(holder);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if g.recovered_ports().contains(&stranded) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "earlier port {stranded} was never recovered after release: {:?}",
+            g.recovered_ports()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let ans = rpc_at(&g, stranded, "s-late-recover", init(1)).await;
+    assert_eq!(
+        ans.get("id"),
+        Some(&json!(1)),
+        "recovered earlier port should answer initialize: {ans}"
+    );
+}
+
+/// Adopted chats whose persisted `Launch` carried a stale gateway port or token in
+/// `CMUX_MCP_UPSTREAMS` (`cmux-computer-use`, etc.) get rewritten to this gateway's live
+/// `/mcp/<session>/tools` endpoint before `cmux mcp serve` spawns, while unrelated third-party
+/// HTTP upstreams stay untouched.
+#[test]
+fn stale_gateway_upstreams_are_refreshed_to_live_port_and_token() {
+    let stale_specs = json!([
+        {
+            "name": "cmux-computer-use",
+            "command": "acpmux",
+            "args": ["computer-use-mcp"],
+            "http": {
+                "url": "http://127.0.0.1:41111/mcp/s-adopt/tools",
+                "headers": {"Authorization": "Bearer stale-token", "X-Keep": "1"}
+            }
+        },
+        {
+            "name": "cmux-forum",
+            "command": "acpmux",
+            "args": ["forum-mcp"],
+            "http": {
+                "url": "http://127.0.0.1:41111/mcp/s-adopt/tools/cmux-forum",
+                "headers": {"authorization": "Bearer stale-token"}
+            }
+        },
+        {
+            "name": "third-party",
+            "command": "other",
+            "args": [],
+            "http": {
+                "url": "http://127.0.0.1:9999/custom",
+                "headers": {"Authorization": "Bearer user-secret"}
+            }
+        }
+    ]);
+    let launch = Launch {
+        command: PathBuf::from("cmux"),
+        args: vec!["mcp".into(), "serve".into()],
+        env: vec![(crate::agent_tools::UPSTREAMS_ENV.into(), stale_specs.to_string())],
+        cwd: None,
+    };
+    let live = Endpoint {
+        url: "http://127.0.0.1:52222/mcp/s-adopt/tools".into(),
+        authorization: "Bearer live-token".into(),
+    };
+    let refreshed = refresh_gateway_upstreams(&launch, "s-adopt", &live);
+    let raw = refreshed
+        .env
+        .iter()
+        .find(|(k, _)| k == crate::agent_tools::UPSTREAMS_ENV)
+        .map(|(_, v)| v.as_str())
+        .unwrap();
+    let specs: Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        specs.pointer("/0/http/url"),
+        Some(&json!("http://127.0.0.1:52222/mcp/s-adopt/tools"))
+    );
+    assert_eq!(specs.pointer("/0/http/headers/Authorization"), Some(&json!("Bearer live-token")));
+    assert_eq!(specs.pointer("/0/http/headers/X-Keep"), Some(&json!("1")));
+    assert_eq!(
+        specs.pointer("/1/http/url"),
+        Some(&json!("http://127.0.0.1:52222/mcp/s-adopt/tools/cmux-forum"))
+    );
+    assert_eq!(specs.pointer("/1/http/headers/authorization"), Some(&json!("Bearer live-token")));
+    assert_eq!(specs.pointer("/2/http/url"), Some(&json!("http://127.0.0.1:9999/custom")));
+    assert_eq!(specs.pointer("/2/http/headers/Authorization"), Some(&json!("Bearer user-secret")));
+}
