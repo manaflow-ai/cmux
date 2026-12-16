@@ -1752,6 +1752,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     static let hiddenFeedInterval: TimeInterval = 1
 
     private func sessionEvent(_ event: TerminalSessionEvent) {
+        #if DEBUG
+        if case .connection(let state) = event, state.isAttached { debugDrew("attached") }
+        #endif
         switch event {
         case .connection, .exited, .alternateScreen(false):
             // A disconnect, a reattach, the process gone or the app off the
@@ -1776,6 +1779,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 TerminalScrollProbe.shared?.rowsReset()
                 TerminalScrollProbe.shared?.rebuild("reset", rows: scrollbar.total,
                                                     how: scrollView.isTracking ? "finger" : gestureOwnsPage ? "fling" : probePhase.rawValue)
+                debugDrew("reset")
                 #endif
                 holdAwaitsReset = false
                 // The rows being read are rebuilt from the replay: a reader
@@ -2020,6 +2024,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 applyMode(tui: on)
             case .hostGrid(let columns, let rows):
                 replayHold.gridTaken()
+                #if DEBUG
+                if appliedHostColumns != columns || appliedHostRows != rows { debugDrew("\(columns)x\(rows)") }
+                #endif
                 appliedHostColumns = columns
                 appliedHostRows = rows
                 // The Mac's grid changed: a resize the phone sent before is answered.
@@ -3074,6 +3081,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             armGridHoldExpiry()
         }
         if newTUIRows != tuiRows || columns != gridColumns {
+            // What each size the phone claims was measured from (`pair termlog`).
+            sizingLog.notice("page grid \(self.gridColumns, privacy: .public)x\(self.tuiRows, privacy: .public) -> \(columns, privacy: .public)x\(newTUIRows, privacy: .public): page \(Int(bounds.height), privacy: .public) pt, top \(Int(self.chromeTop), privacy: .public), stack top \(Int(stackTop), privacy: .public), bottom inset \(Int(self.embeddedInsets.bottom), privacy: .public), \(self.view.window == nil ? "no window" : "in a window", privacy: .public), \(self.model.pageShown ? "shown" : "not shown", privacy: .public)")
             tuiRows = newTUIRows
             gridColumns = columns
         }
@@ -3145,7 +3154,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// `-cmux-edge-probe`: the grids of the page on screen (TerminalNarrowGridUITests): the
     /// mirror's columns (`termMirror`, the size Ghostty was given `termGhostty`, the grid its
     /// terminal parses at `termGrid`), the phone's grid
-    /// (`termPhone`), the Mac's grid drawn (`termHost`), the last size sent (`termSent`), the
+    /// (`termPhone`), the Mac's grid drawn (`termHost`, and `termDrawn`: each one drawn, with
+    /// the attach and every reset), the last size sent (`termSent`), the
     /// mirror's share of the page's width in percent (`termWidthPct`), a held still over the
     /// screen (`termFreeze`), the grid the screen's last frame says it was laid out at
     /// (`termContent`, the mock Mac's "laid out at CxR" line) and the lengths of the rules on
@@ -3178,6 +3188,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
         EdgeSwipeProbe.set("termSent", sentGrid.map { "\($0.columns)x\($0.rows)" } ?? "-")
         EdgeSwipeProbe.set("termSends", debugSends.isEmpty ? "-" : debugSends.joined(separator: ","))
+        EdgeSwipeProbe.set("termDrawn", debugDrawn.isEmpty ? "-" : debugDrawn.joined(separator: ","))
         let width = view.bounds.width - 2 * Self.sidePadding
         EdgeSwipeProbe.set("termWidthPct", width > 0 ? "\(Int((layout.surfaceWidth / width * 100).rounded()))" : "-")
     }
@@ -3187,6 +3198,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var probeTimer: Timer?
     /// The sizes this page sent, newest last (the probe's `termSends`).
     private var debugSends: [String] = []
+    /// What this page's screen was given, newest last, each with the milliseconds since the
+    /// page was made (the probe's `termDrawn`): `attached` (the session says so), `reset` (a
+    /// replay starts) and each grid drawn that is not the one before it.
+    private var debugDrawn: [String] = []
+    private let debugBorn = CACurrentMediaTime()
+
+    private func debugDrew(_ what: String) {
+        guard EdgeSwipeProbe.enabled else { return }
+        debugDrawn.append("\(what)@\(Int((CACurrentMediaTime() - debugBorn) * 1000))")
+        if debugDrawn.count > 24 { debugDrawn.removeFirst(debugDrawn.count - 24) }
+    }
     #endif
 
     private var maxOffsetY: CGFloat {
