@@ -76,7 +76,7 @@ afterEach(async () => {
   for (const popup of dom.window.document.querySelectorAll(".acpmux-quick-menu")) popup.remove();
   const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
   setChipHost(undefined);
-  const { resetOpenInMenuIcon } = await import("../src/agent-session/acpmux/previewCard/OpenInMenu");
+  const { resetOpenInMenuIcon } = await import("../src/agent-session/acpmux/previewCard/openInMenuIcon");
   resetOpenInMenuIcon();
 });
 

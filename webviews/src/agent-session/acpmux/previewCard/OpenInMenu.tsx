@@ -10,18 +10,9 @@ import { useT } from "../i18n";
 import { copyText } from "../conversation/clipboard";
 import { ChevronDown, Copy, Globe } from "../conversation/icons";
 import { callChipHost } from "../chips/host";
+import { keptCmuxIcon, takeCmuxIcon } from "./openInMenuIcon";
 
 export type Browser = { id: string; name: string; icon?: string };
-
-/// cmux's own app icon for the first row (`browser.list`'s `cmuxIcon`, the running build's icon; Leo
-/// 2026-12-16: "cmux browser" should just have the app icon). Kept for the page's life, so every open
-/// after the first draws it at once; `null` once a host answered without one (a globe then).
-let cmuxIcon: string | null | undefined;
-
-/** Tests start from nothing. */
-export function resetOpenInMenuIcon(): void {
-  cmuxIcon = undefined;
-}
 
 /// `onOpenInPane` opens the URL in cmux's browser pane (the card's existing path). `onOpenChange`
 /// hears the menu open and close (a link's hover card stays up while its menu is open). `chevron`
@@ -40,7 +31,7 @@ export function OpenInMenu({
 }) {
   const t = useT();
   const [browsers, setBrowsers] = useState<Browser[] | undefined>();
-  const [ownIcon, setOwnIcon] = useState(cmuxIcon);
+  const [ownIcon, setOwnIcon] = useState(keptCmuxIcon());
   const onOpenChange = (open: boolean) => {
     heard?.(open);
     // The list is asked for on every open: the host's ids from an older list stop working.
@@ -48,9 +39,7 @@ export function OpenInMenu({
       void callChipHost("browser.list", {}).then((reply) => {
         const answer = reply as { browsers?: Browser[]; cmuxIcon?: unknown } | undefined;
         const list = answer?.browsers;
-        const icon = answer?.cmuxIcon;
-        cmuxIcon = typeof icon === "string" && icon.startsWith("data:image/") ? icon : (cmuxIcon ?? null);
-        setOwnIcon(cmuxIcon);
+        setOwnIcon(takeCmuxIcon(answer?.cmuxIcon));
         setBrowsers(Array.isArray(list) ? list.filter((entry) => typeof entry.id === "string") : []);
       });
   };
