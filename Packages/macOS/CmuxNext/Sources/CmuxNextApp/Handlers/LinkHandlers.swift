@@ -28,7 +28,7 @@ enum LinkHandlers {
             if let url = URL(string: trimmed), AppInstallLink.matches(url, linkScheme: services.linkScheme) { return AppInstallLink.open(trimmed, bundled: services.bundledCLI, window: services.windows.active?.window ?? services.keyWindowSource()) }
             // A screen link (`cmux://mac-screen?device=&display=`, or `https://cmux.com/deeplink/screen?…`): that device's Screen Sharing tab.
             if let url = URL(string: trimmed), let record = MacScreenRecord(link: url, linkScheme: services.linkScheme) { return services.macScreenTabs.openAddress(record, in: nil, focus: !background) }
-            if let url = URL(string: trimmed), let id = DeepLink.artifactID(url, linkScheme: services.linkScheme) { return ArtifactLink.open(id, bundled: services.bundledCLI, window: services.windows.active?.window ?? services.keyWindowSource()) { [weak services] in _ = services.map { s in CmuxAppLinks.openPath($0, services: s) } } }
+            if let url = URL(string: trimmed), let id = DeepLink.artifactID(url, linkScheme: services.linkScheme) { return ArtifactLink.open(id, bundled: services.bundledCLI, window: services.windows.active?.window ?? services.keyWindowSource()) { [weak services] file in if let services { _ = CmuxAppLinks.openPath(file, services: services) } } }
             if let url = URL(string: trimmed), let reference = DeepLink.agentReference(url, linkScheme: services.linkScheme) { // a footer's `cmux://agent?id=aid-…`
                 return try DeepLinkNavigator(services: services).openAgentLink(nil, bare: reference, background ? .bringForward : .raise, asking: true)
             }
