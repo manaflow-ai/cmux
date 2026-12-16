@@ -18,7 +18,7 @@ export function useListKeptLayouts(
   estimator: ListEstimator,
   view: EstimateSource & { rows: readonly AcpmuxRow[]; width: number; estimate: ConversationLayout },
 ) {
-  const { rows, width, estimate, sessionId, look, attachments, registry } = view;
+  const { rows, width, estimate, sessionId, look, attachments, registry, view: transcriptView } = view;
   // `estimate` is the dependency: each one is recorded once, after the commit that drew it.
   useLayoutEffect(() => {
     void estimate;
@@ -27,14 +27,14 @@ export function useListKeptLayouts(
   // Finished turns' parsed text and heights come from disk at a chat's open and at each older page.
   useEffect(() => {
     if (width <= 0 || rows.length === 0) return;
-    void turnRenderCache.hydrateRows(rows, width, gridScale(), heightLook({ look, attachments }));
-  }, [sessionId, rows, width, look, attachments]);
+    void turnRenderCache.hydrateRows(rows, width, gridScale(), heightLook({ look, attachments, view: transcriptView }));
+  }, [sessionId, rows, width, look, attachments, transcriptView]);
   // Chats offered ahead are measured with the look drawn now, so a first show measures none of the
   // rows that did not change since.
-  const drawnWith = useRef({ sessionId, look, attachments, registry, width });
+  const drawnWith = useRef({ sessionId, look, attachments, registry, width, transcriptView });
   useLayoutEffect(() => {
-    drawnWith.current = { sessionId, look, attachments, registry, width };
-  }, [sessionId, look, attachments, registry, width]);
+    drawnWith.current = { sessionId, look, attachments, registry, width, transcriptView };
+  }, [sessionId, look, attachments, registry, width, transcriptView]);
   useEffect(() => {
     let idle: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
