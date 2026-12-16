@@ -11,7 +11,8 @@ public import Foundation
 /// pid, never from the request. A new build of a helper built on this Mac runs in Preview, which none of the person's
 /// input reaches, until they click Use This Build on it. `remoteLayer.shot` gives a pane's picture, another app's
 /// content, only to cmux's own code and programs started inside cmux (``readsPictures(_:_:)``).
-public enum RemoteLayerControlMethods {
+public struct RemoteLayerControlMethods {
+    public init() {}
     /// How long `remoteLayer.open` and `remoteLayer.helpers.add` may wait for the person's answer on the card, as an
     /// action that waits for a person (`ActionDescriptor.personDeadline`); the card gives up first
     /// (``RemoteLayerApprovalPrompt/lifetime``), so the caller always hears its answer.

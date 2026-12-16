@@ -8,7 +8,8 @@ import CmuxTheme
 /// or a helper. The approval card is a child window of glass the shell's snapshot does not draw; the real app's
 /// captures show it.
 @MainActor
-public enum RemoteLayerUiScene {
+public struct RemoteLayerUiScene {
+    public init() {}
     /// Opens the scene `name`'s windows and returns what the caller keeps alive for the shot.
     public static func show(_ name: String) -> [AnyObject] {
         switch name {
