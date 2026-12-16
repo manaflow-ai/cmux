@@ -942,7 +942,7 @@ pub(super) fn shareable_content() -> Res<Id> {
     }
     let content = rx
         .recv_timeout(ANSWER_TIMEOUT)
-        .map_err(|_| "screen capture did not answer (is Screen Recording allowed?)")?
+        .map_err(|_| super::unanswered::reason(ANSWER_TIMEOUT))?
         .map_err(|e| format!("screen capture is not allowed or failed: {e}"))?;
     Ok(content)
 }

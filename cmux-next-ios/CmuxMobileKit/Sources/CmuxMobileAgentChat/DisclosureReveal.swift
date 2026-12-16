@@ -22,6 +22,11 @@ struct TranscriptFoldHold {
     /// Sizes the rows again on the disclosure's spring: the row's height and the rows below follow
     /// the body's edge instead of jumping to their final places on the next layout pass.
     var resize: @MainActor () -> Void = {}
+    /// Lays the list out at the change now, with no animation: a snapped change's row takes its new
+    /// height and the rows below their new places in the frame the body changes in. Left to the
+    /// list's observation, a collapsed body left a blank gap for 4 to 8 frames and the rows below
+    /// then slid up into it (verifier 003).
+    var snap: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
@@ -63,12 +68,16 @@ extension AnyTransition {
 /// state first (`TranscriptFoldHold.swap`); on the next turn of the main loop the change plays on the
 /// spring in SwiftUI (the body's `DisclosureReveal`) and in the list (`TranscriptFoldHold.resize`).
 @MainActor func toggleDisclosure(_ hold: TranscriptFoldHold, key: String? = nil, in disclosures: ChatDisclosures? = nil,
-                                 _ change: @escaping @MainActor () -> Void) {
+                                 snaps: Bool = false, _ change: @escaping @MainActor () -> Void) {
     hold.begin()
-    if UIAccessibility.isReduceMotionEnabled {
+    // `snaps`: a body that changes all at once (a long message's Show more and Show less) resizes in one
+    // frame, the tapped line held: animated, its fold row and its edge moved through the text for
+    // 0.3 to 0.5 s (verifier 002).
+    if snaps || UIAccessibility.isReduceMotionEnabled {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction, change)
+        hold.snap()
         let end = hold.end
         Task { @MainActor in end() }
         return

@@ -111,11 +111,27 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
     /// The body has math: only the web renderer draws it as the Mac does.
     public var needsWeb: Bool
 
-    public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles) -> NativeMarkdownLayout {
+    /// `lineSpacing`: text lines the font's own height plus this apart, as SwiftUI's `.lineSpacing` sets
+    /// them (the chat's `InlineText`, 5 pt), instead of markdown.css's 1.6 line height (the Feed's). The
+    /// chat's long agent message drew 7.45% taller than its SwiftUI card with the Feed's (verifier 007).
+    public static func make(markdown: String, width: CGFloat, styles: NativeTextStyles,
+                            lineSpacing: CGFloat? = nil) -> NativeMarkdownLayout {
         let document = MarkdownDocument(parsing: markdown)
         if document.needsWebRenderer { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
         var builder = Builder(width: width, styles: styles)
+        builder.lineSpacing = lineSpacing
         for block in document.blocks { builder.add(block.kind) }
+        return builder.finish()
+    }
+
+    /// `make` for blocks already parsed: a run of a document's blocks laid out alone (the chat draws its code
+    /// blocks as its own card between such runs, `ChatNativeMarkdownBody`).
+    public static func make(blocks: [MarkdownBlock.Kind], width: CGFloat, styles: NativeTextStyles,
+                            lineSpacing: CGFloat? = nil) -> NativeMarkdownLayout {
+        if blocks.contains(where: \.needsWebRenderer) { return NativeMarkdownLayout(blocks: [], height: 0, needsWeb: true) }
+        var builder = Builder(width: width, styles: styles)
+        builder.lineSpacing = lineSpacing
+        for kind in blocks { builder.add(kind) }
         return builder.finish()
     }
 
@@ -142,6 +158,8 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         /// Text blocks waiting to be merged into one label: paragraphs, headings, lists.
         var run = NSMutableAttributedString()
         var runTop: CGFloat = 0
+        /// `make`'s `lineSpacing`: nil keeps markdown.css's line height.
+        var lineSpacing: CGFloat?
 
         init(width: CGFloat, styles: NativeTextStyles) {
             self.width = width
@@ -149,11 +167,21 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         }
 
         var body: UIFont { styles.font(.body) }
-        var lineHeight: CGFloat { (body.pointSize * 1.6).rounded() }
+        var lineHeight: CGFloat { lineHeight(of: body) }
+        /// A text line's pitch in `font`: markdown.css's 1.6, or the font's height plus `lineSpacing`.
+        func lineHeight(of font: UIFont) -> CGFloat {
+            guard let lineSpacing else { return (font.pointSize * 1.6).rounded() }
+            return pixelCeil(font.lineHeight + lineSpacing)
+        }
         /// CSS puts half a line's extra height above its glyphs; TextKit puts all of a fixed line's
         /// extra (less the leading it adds under the line) above them. A block moved by this
         /// lands where the web renderer drew it (measured on the iOS 26.5 simulator).
-        func halfLeading(_ font: UIFont, _ lineHeight: CGFloat) -> CGFloat { -((lineHeight - font.lineHeight) / 2 - max(0, font.leading)) }
+        /// With `lineSpacing`, SwiftUI's `.lineSpacing` puts none of it above the first line's glyphs: the
+        /// block moves up by all of it (the first glyph sat 2.9 pt below the SwiftUI card's, verifier 007).
+        func halfLeading(_ font: UIFont, _ lineHeight: CGFloat) -> CGFloat {
+            let extra = lineHeight - font.lineHeight
+            return -((lineSpacing == nil ? extra / 2 : extra) - max(0, font.leading))
+        }
 
         /// Space before a block with `top` margin after the previous block's bottom margin.
         mutating func gap(_ top: CGFloat) -> CGFloat {
@@ -163,14 +191,17 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         }
 
         mutating func add(_ kind: MarkdownBlock.Kind) {
-            let margin = Margin.of(kind)
+            var margin = Margin.of(kind)
+            // A fixed line's spacing also sits under the block's last line, where SwiftUI's `.lineSpacing`
+            // puts none: the gap after the block gives it back.
+            if let lineSpacing { margin.bottom = max(0, margin.bottom - lineSpacing) }
             switch kind {
             case .paragraph(let text):
                 appendText(inline(text.replacingOccurrences(of: "\n", with: " "), font: body, lineHeight: lineHeight), margin: margin)
             case .heading(let level, let text):
                 let font: UIFont = level == 1 ? styles.font(.title3, weight: .bold) : level == 2 ? styles.font(.headline)
                     : styles.font(.subheadline, weight: .bold)
-                appendText(inline(text, font: font, lineHeight: (font.pointSize * 1.6).rounded()), margin: margin)
+                appendText(inline(text, font: font, lineHeight: lineHeight(of: font)), margin: margin)
             case .list(let list):
                 appendText(listText(list), margin: margin)
             case .quote(let text):
@@ -243,7 +274,9 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
             let text = NSAttributedString(attributedString: run)
             let size = nativeTextSize(text, width: width)
             blocks.append(.text(text, CGRect(x: 0, y: runTop + halfLeading(body, lineHeight), width: width, height: size.height)))
-            y = runTop + size.height
+            // Moved up by all of a line's spacing, the run ends that much higher too: half more than the
+            // half-leading placement it replaced, whose bottom already matched the SwiftUI card's.
+            y = runTop + size.height - (lineSpacing.map { _ in (lineHeight - body.lineHeight) / 2 } ?? 0)
             run = NSMutableAttributedString()
         }
 
@@ -271,7 +304,8 @@ public struct NativeMarkdownLayout: @unchecked Sendable {
         func inline(_ source: String, font: UIFont, lineHeight: CGFloat, color: UIColor = .label,
                     paragraph: NSParagraphStyle? = nil) -> NSAttributedString {
             NativeMarkdownLayout.inlineText(source, font: font, color: color, styles: styles,
-                                        paragraph: paragraph ?? paragraphStyle(lineHeight: lineHeight, font: font), lineHeight: lineHeight)
+                                        paragraph: paragraph ?? paragraphStyle(lineHeight: lineHeight, font: font), lineHeight: lineHeight,
+                                        swiftUICode: lineSpacing != nil)
         }
 
         func listText(_ list: MarkdownList) -> NSAttributedString {
@@ -373,7 +407,8 @@ extension NativeMarkdownLayout {
 
     /// `codeBackground`: markdown.css's fill behind code spans (web bodies); SwiftUI's Text draws none.
     public static func inlineText(_ source: String, font: UIFont, color: UIColor, styles: NativeTextStyles,
-                                  paragraph: NSParagraphStyle, lineHeight: CGFloat? = nil, codeBackground: Bool = true) -> NSAttributedString {
+                                  paragraph: NSParagraphStyle, lineHeight: CGFloat? = nil, codeBackground: Bool = true,
+                                  swiftUICode: Bool = false) -> NSAttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible
         )
@@ -390,7 +425,16 @@ extension NativeMarkdownLayout {
             if let intent = run.inlinePresentationIntent {
                 if intent.contains(.stronglyEmphasized) { runFont = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold) }
                 if intent.contains(.emphasized) { runFont = styles.italic(runFont) }
-                if intent.contains(.code) {
+                if intent.contains(.code), swiftUICode {
+                    // The chat's `InlineMarkdown`: mono at the text's own size on the fill, no padding; a
+                    // file it names opens its preview (verifier 007: 0.88 drew `delay_window.rs` smaller).
+                    runFont = styles.mono(size: font.pointSize)
+                    attributes[.backgroundColor] = UIColor.cmuxMobileFill
+                    if run.link == nil, let file = MarkdownFilePath(text)?.url {
+                        attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                        attributes[NativeMarkdownLayout.linkKey] = file
+                    }
+                } else if intent.contains(.code) {
                     runFont = codeBackground ? styles.mono(size: (font.pointSize * 0.88).rounded()) : styles.mono(size: font.pointSize)
                     if codeBackground { attributes[.backgroundColor] = UIColor.cmuxMobileFillSelected }
                 }
@@ -402,7 +446,7 @@ extension NativeMarkdownLayout {
                 attributes[NativeMarkdownLayout.linkKey] = link
             }
             attributes[.font] = runFont
-            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+            let isCode = run.inlinePresentationIntent?.contains(.code) == true && !swiftUICode
             if isCode, codeBackground, output.length > 0 {
                 // markdown.css: `code { padding: 1px 3px }`, 3 pt of room on each side of the span.
                 let before = NSRange(location: output.length - 1, length: 1)
