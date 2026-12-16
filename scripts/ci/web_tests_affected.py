@@ -67,7 +67,7 @@ class Tree:
         else:
             if self._cat is None:
                 self._cat = subprocess.Popen(["git", "cat-file", "--batch"], cwd=self.root, stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE)
+                                             stdout=subprocess.PIPE, start_new_session=True)
             assert self._cat.stdin and self._cat.stdout
             self._cat.stdin.write(f"{self.rev}:{path}\n".encode())
             self._cat.stdin.flush()

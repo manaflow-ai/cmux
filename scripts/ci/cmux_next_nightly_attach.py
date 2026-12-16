@@ -39,6 +39,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import cmux_next_pair_e2e as e2e  # noqa: E402  (the token store, the workspace, the log stream)
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 _spec = importlib.util.spec_from_file_location("lkr", ROOT / "scripts" / "measure" / "look-keys-readback.py")
 lkr = importlib.util.module_from_spec(_spec)
@@ -155,7 +164,7 @@ def main() -> int:
     p.add_argument("--build", default="latest")
     a = p.parse_args()
     if not re.fullmatch(r"latest|[0-9]{1,16}", a.build):
-        print("nightly= takes latest or a NIGHTLY build number", file=sys.stderr)
+        safe_print("nightly= takes latest or a NIGHTLY build number", file=sys.stderr)
         return 2
     out = Path(a.out)
     shots = out / "nightly-attach"
@@ -188,7 +197,7 @@ def main() -> int:
         if ready.returncode == 0:
             mac_rec = subprocess.Popen([sys.executable, str(ROOT / "scripts/measure/launch_reveal_record.py"), "record",
                                         str(shots / "mac-video"), "900"], stdout=open(shots / "mac-rec.log", "w"),
-                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
             lkr.wait_for(lambda: "READY" in (shots / "mac-rec.log").read_text(), 70, step=0.2)
         else:
             say(f"Mac recorder: none ({(ready.stdout or ready.stderr).strip()[-200:]}); the phone video still runs")
@@ -223,7 +232,7 @@ def main() -> int:
         phone_rec = subprocess.Popen(simctl + ["io", a.udid, "recordVideo", "--codec", "h264", "--force",
                                                str(out / "nightly-attach.mp4")],
                                      stdout=open(shots / "phone-rec.log", "w"), stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL)
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
         lkr.wait_for(lambda: "Recording started" in (shots / "phone-rec.log").read_text(), 10, step=0.1)
         phone_log = e2e.Stream(simctl + ["spawn", a.udid, "log", "stream", "--level", "info", "--style", "compact",
                                          "--predicate", 'subsystem == "dev.cmux.mobile"'], str(shots / "phone.log"))
@@ -291,7 +300,7 @@ def main() -> int:
         receipt["videos"] = {"phone": "nightly-attach.mp4" if (out / "nightly-attach.mp4").is_file() else None,
                              "mac": [str(v.relative_to(out)) for v in video]}
         (out / "nightly-attach.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        print("NIGHTLY_ATTACH " + json.dumps(receipt), flush=True)
+        safe_print("NIGHTLY_ATTACH " + json.dumps(receipt), flush=True)
     return status
 
 

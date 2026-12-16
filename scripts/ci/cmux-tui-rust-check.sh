@@ -868,7 +868,20 @@ doc_tests() {
 # lists its own scope: --workspace there would compile every crate the run skipped.
 prune_target() {
   local deps="$CARGO_TARGET_DIR/debug/deps" list
+  # The artifact inventory is for this invocation's feature/profile graph, not every writer
+  # of a shared target. Cargo has released its lock when the inventory command finishes.
+  # Only the step-owned checkout target can be swept here; its owner serializes the step.
+  if [[ -n "$fleet_target_helper" || "${CMUX_RUST_CHECK_KEEP_TARGET_DIR:-0}" == 1 ||
+        "$CARGO_TARGET_DIR" != "$root/.build/cmux-tui-rust-target" ]]; then
+    echo "prune: skipped (target owned by the caller or managed cache)"
+    return 0
+  fi
   [[ -d "$deps" ]] || return 0
+  # A linked deps directory can name somebody else's cache even below the default target.
+  if [[ "$(cd "$deps" && pwd -P)" != "$deps" ]]; then
+    echo "prune: skipped (target resolves outside its checkout path)"
+    return 0
+  fi
   list="$(mktemp "${TMPDIR:-/tmp}/rust-check-artifacts.XXXXXX")"
   if ! cargo test "${test_scope[@]}" --locked --no-run --message-format=json >"$list" 2>/dev/null \
     || { [[ "$mode" == all ]] && ! cargo clippy --workspace --exclude cmux-holder-v3 --all-targets --locked --message-format=json >>"$list" 2>/dev/null; }; then

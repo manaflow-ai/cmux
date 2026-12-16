@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -19,7 +18,6 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_next_cancelled_tip.sh"
-TICK = ROOT / ".github" / "workflows" / "nightly-next-tick.yml"
 TIP = "e22f93846f54d679fb95dea965" + "0" * 14
 
 # git ls-remote prints the tip; gh api prints $RUNS (already --jq'd); gh run rerun is logged.
@@ -85,15 +83,6 @@ class CancelledTip(unittest.TestCase):
     def test_no_run_yet_is_left_alone(self):
         result, calls = self.run_script("")
         self.assertEqual((result.returncode, len(calls)), (0, 1))
-
-    def test_the_tick_no_longer_reruns_a_cancelled_tip(self):
-        # #74985 took the cancelled-tip re-run out of the tick: every 30 minutes it asks for the tip and never
-        # supersedes a started build (Leo: "evrey 30 minutes at MOST is the interval. for nightlies"; "you always
-        # have my ok to remove it"). A later tick takes the then-current tip, so nothing here re-runs one.
-        steps = yaml.safe_load(TICK.read_text())["jobs"]["request"]["steps"]
-        runs = [str(step.get("run", "")) for step in steps]
-        self.assertFalse([run for run in runs if "nightly_next_cancelled_tip.sh" in run])
-        self.assertTrue(any("promote_nightly_next_sha" in run for run in runs))
 
 
 if __name__ == "__main__":

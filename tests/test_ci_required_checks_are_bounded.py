@@ -21,6 +21,8 @@ stops matching any job fails this test rather than quietly guarding nothing.
 
 from __future__ import annotations
 
+import copy
+import functools
 import importlib.util
 import re
 import sys
@@ -44,11 +46,6 @@ ALWAYS_BOUNDED = ("ci-status", "web-validation")
 # pull_request workflows that end a superseded run themselves instead of with a
 # concurrency group, and why a group would be wrong there.
 OWN_SUPERSESSION = {
-    # Its pull_request and push runs only debounce: each waits for quiet (at
-    # most a few minutes) and exits 0 once it sees a newer event's run
-    # (next_batch.py `superseded`), within its 15-minute timeout. Cancelling one
-    # instead would read as a red run on the pull request.
-    "cmux-next-batch.yml": "debounce runs supersede themselves and exit 0",
     # Its seconds-long `changed` gate has no group on purpose: it diffs against the previous head, and a push that
     # measures nothing must not cancel the head still being measured. The measuring `report` job cancels per pull
     # request through its own job-level concurrency.
@@ -91,9 +88,16 @@ def _top_level(cond: str) -> str:
     return "".join(out)
 
 
-def load(path: Path) -> dict:
-    parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+@functools.lru_cache(maxsize=512)
+def _parse_workflow(text: str) -> dict:
+    parsed = yaml.safe_load(text)
     return parsed if isinstance(parsed, dict) else {}
+
+
+def load(path: Path) -> dict:
+    # Every read observes the current bytes (including mutation fixtures). Cache
+    # the parse, never the path or the verdict; preserve each caller's own tree.
+    return copy.deepcopy(_parse_workflow(path.read_text(encoding="utf-8")))
 
 
 def triggers(workflow: dict) -> set[str]:
@@ -205,13 +209,8 @@ def main() -> int:
         workflow = workflows.get(WORKFLOWS / name)
         if workflow is None or not reason.strip():
             failures.append(f"OWN_SUPERSESSION names {name}, which no longer exists or has no reason")
-        elif "pull_request" not in triggers(workflow):
+        elif "pull_request" not in triggers(workflow) or workflow.get("concurrency"):
             failures.append(f"{name} no longer needs its OWN_SUPERSESSION entry; remove it")
-        elif workflow.get("concurrency"):
-            # A group here is the bug the entry records, not a reason to drop the entry (#81756 re-added
-            # private-names' group and cancelled its check on 15 open pull requests).
-            failures.append(f"{name} has a run-level concurrency group again, which OWN_SUPERSESSION says it must "
-                            f"not have: {reason}")
 
     if failures:
         print("unbounded CI:", file=sys.stderr)

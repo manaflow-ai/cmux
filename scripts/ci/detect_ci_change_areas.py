@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -309,11 +310,8 @@ def _tree_is_complete(root: str) -> bool:
         return False
 
 
-# One `git grep` of the whole tree takes about 3 s on a runner, and the helper walk runs one per token.
-# cmux#62625 touched 110 scripts: ~165 searches, many of them the same token again, ran past the `changes`
-# job's 5-minute timeout, so every CI run of it ended cancelled. While classify_files() runs, answers are
-# kept per token (the tree does not change under it), and past HELPER_WALK_BUDGET_ENV seconds the walk
-# answers every area, as for a tree it cannot search: the route is wider, never narrower, and it ends.
+# Cache token searches within a classification and fail open at its deadline. cmux#62625 repeated
+# ~165 whole-tree searches and exceeded the changes job's five-minute timeout.
 HELPER_WALK_BUDGET_ENV = "CMUX_CI_HELPER_WALK_BUDGET_S"
 DEFAULT_HELPER_WALK_BUDGET_S = 150.0
 _naming_cache: Optional[dict[tuple[str, str], Optional[list[str]]]] = None
@@ -328,8 +326,7 @@ def _helper_walk_budget_s() -> float:
 
 
 class _helper_walk_scope:
-    """Keeps _files_naming() answers and one deadline for a classification; nested scopes share the
-    outermost. Outside a scope every call searches the tree and no deadline applies, as before."""
+    """Share search results and a deadline across nested walks in one classification."""
 
     def __enter__(self) -> None:
         global _naming_cache, _walk_deadline
@@ -345,40 +342,52 @@ class _helper_walk_scope:
             _walk_deadline = None
             _name_indexes.pop(None, None)
             _scope_index_keys.clear()
+            _cached_overlay_sources.cache_clear()
 
 
 def _helper_walk_out_of_time() -> bool:
     return _walk_deadline is not None and time.monotonic() > _walk_deadline
 
 
-def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedProcess]:
-    """`git grep -I -l -F` for `tokens` over the tree, stopped at the walk's deadline.
+def _helper_walk_time_left() -> Optional[float]:
+    return None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
 
-    The deadline was checked only between searches, so one search started just before it ran on:
-    with 31 other workers reading the tree, a search takes 50-100 s, and the walk answered at
-    300 s against a 150 s budget. None when the search fails or the deadline stops it, which the
-    walk reads as "could not search" and answers every area, as it did past the deadline before.
-    """
+
+def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedProcess]:
+    """Search tracked files, stopping at the walk's deadline even during a single search."""
     command = ["git", "-C", str(root), "grep", "-I", "-l", "-F"]
     for token in tokens:
         command += ["-e", token]
-    timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
     try:
-        result = run_bounded(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
-    except subprocess.TimeoutExpired:
+        result = run_bounded(command, capture_output=True, text=True, timeout=_helper_walk_time_left(), env=_git_env())
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return result if result.returncode in (0, 1) else None
 
 
-# A name index, built once per tree, answers every token of a walk from memory: one read of the tree,
-# split over the machine's cores, instead of one `git grep` per walk level. Each `git grep` reads all
-# ~81,500 tracked files (1.5 GB); alone that is 2-6 s, but under the 32-worker router suite one took
-# 50-100 s, and the routing test's ~17 of them sat at the 150 s budget (191-242 s, red in 2 of 3
-# runs, 2026-12-01). The index holds, per name that a tracked path is made of, the text files that
-# name it as a whole word; a token's files are those holding every name its path is made of, each then
-# checked as `git grep -F` plus the whole-name rule check it, so the answer is the same. A clean
-# worktree keeps its index for the process (the same HEAD tree, the same files); a dirty one for one
-# classification. A tree under NAME_INDEX_MIN_FILES, or a sparse one, greps as before.
+def _read_overlay_sources(root: Path) -> dict[str, bytes]:
+    """Read regular untracked scripts/ci files, including ignored files laid by RFD 0284."""
+    inventory = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--others", "-z", "--", "scripts/ci/"],
+        capture_output=True, check=True, timeout=_helper_walk_time_left(), env=_git_env(),
+    )
+    sources = {}
+    for relative in map(os.fsdecode, inventory.stdout.split(b"\0")[:-1]):
+        if _helper_walk_out_of_time():
+            raise subprocess.TimeoutExpired(inventory.args, 0)
+        path = root / relative
+        if stat.S_ISREG(path.lstat().st_mode):
+            data = path.read_bytes()
+            if b"\0" not in data[:8000]:  # git grep -I's binary rule
+                sources[relative] = data
+    return sources
+
+
+_cached_overlay_sources = lru_cache(maxsize=None)(_read_overlay_sources)
+
+
+# The index reads the tracked tree once in parallel and checks only candidate files per token. A clean
+# worktree keeps its index for the process, a dirty one for a classification. Small and sparse trees grep.
 NAME_INDEX_MIN_FILES = 5000
 _NAME_BYTES = bytes(c if chr(c).isascii() and (chr(c).isalnum() or chr(c) in "_-") else 32 for c in range(256))
 
@@ -550,11 +559,7 @@ def _indexed_naming(root: Path, token: str):
 
 
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
-    """Tracked files that name `token` as a whole name, not inside a longer one.
-
-    `tests/test_foo.py` names the test, not `foo`; the test is its own
-    referrer and is judged by its own rule.
-    """
+    """Tracked and overlaid files naming a whole token. `tests/test_foo.py` names the test's own stem."""
     key = (str(root), token)
     if _naming_cache is not None and key in _naming_cache:
         return _naming_cache[key]
@@ -565,65 +570,59 @@ def _files_naming(root: Path, token: str) -> Optional[list[str]]:
 
 
 def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
-    """Fills the classification's cache for every token in `tokens` it lacks with one `git grep`.
-
-    One whole-tree `git grep` costs the same for one `-e` as for forty: it reads every tracked file
-    either way, and that read is the cost (3.4 s a token alone on a lane VM, 108 s with 31 others
-    running, 2026-11-30, which made the 32-worker test run pass the walk's budget). The batch's hits
-    map back to tokens by each file's bytes, as `git grep -F -e TOKEN` alone matches, then by the same
-    whole-name rule, so every token gets the answer _files_naming_uncached() would give. A failed
-    search or read fills nothing, and each token then searches alone, as before. Outside a
-    classification (no cache) it does nothing.
-    """
+    """Fill the classification cache with one whole-tree grep for all missing tokens."""
     if _naming_cache is None:
         return
     todo = sorted({token for token in tokens if token and (str(root), token) not in _naming_cache})
     if len(todo) < 2 or not _tree_is_complete(str(root)) or _name_index(str(root)) is not None:
         return
-    result = _grep_tree(root, todo)
-    if result is None:
-        return
-    hits: dict[str, list[str]] = {token: [] for token in todo}
-    for candidate in result.stdout.splitlines():
-        try:
-            data = (root / candidate).read_bytes()
-        except OSError:
-            return
-        matched = [token for token in todo if token.encode("utf-8") in data]
-        if not matched:
-            continue
-        text = data.decode("utf-8", errors="replace")
-        for token in matched:
-            if _whole_name(token).search(text):
-                hits[token].append(candidate)
-    for token in todo:
-        _naming_cache[(str(root), token)] = hits[token]
+    hits = _search_naming(root, todo, grep_tracked=True)
+    if hits is not None:
+        _naming_cache.update(((str(root), token), named) for token, named in hits.items())
 
 
 def _whole_name(token: str) -> "re.Pattern[str]":
     return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
 
 
+def _search_naming(root: Path, tokens: list[str], *, grep_tracked: bool) -> Optional[dict[str, list[str]]]:
+    tracked = []
+    if grep_tracked:
+        result = _grep_tree(root, tokens)
+        if result is None:
+            return None
+        tracked = result.stdout.splitlines()
+    hits: dict[str, list[str]] = {token: [] for token in tokens}
+    needles = [(token, os.fsencode(token), _whole_name(token)) for token in tokens]
+    try:
+        # The tracked index survives clean classifications; ignored overlay contents can change with the same HEAD.
+        read_overlay = _cached_overlay_sources if _naming_cache is not None else _read_overlay_sources
+        overlay = read_overlay(root)
+        for candidate in sorted(set(tracked) | overlay.keys()):
+            if _helper_walk_out_of_time():
+                return None
+            data = overlay[candidate] if candidate in overlay else (root / candidate).read_bytes()
+            matched = [(token, pattern) for token, needle, pattern in needles if needle in data]
+            if matched:
+                source = data.decode("utf-8", errors="replace")
+                for token, pattern in matched:
+                    if pattern.search(source):
+                        hits[token].append(candidate)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return hits
+
+
 def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
     if not _tree_is_complete(str(root)):
         return None
     indexed = _indexed_naming(root, token)
-    if indexed is not _NOT_INDEXED:
-        return indexed
-    # -I: a binary file (an image, an archive) names no helper.
-    result = _grep_tree(root, [token])
-    if result is None:
+    if indexed is None:
         return None
-    whole_name = _whole_name(token)
-    named = []
-    for candidate in result.stdout.splitlines():
-        try:
-            text = (root / candidate).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return None
-        if whole_name.search(text):
-            named.append(candidate)
-    return named
+    hits = _search_naming(root, [token], grep_tracked=indexed is _NOT_INDEXED)
+    if hits is None:
+        return None
+    return hits[token] if indexed is _NOT_INDEXED else sorted(set(indexed) | set(hits[token]))
 
 
 def searchable_files(root: Path, pathspec: str) -> Optional[frozenset[str]]:
@@ -1299,7 +1298,7 @@ def _ci_helper_areas(
     """The areas whose routed jobs could execute this scripts/ci helper, or None
     for every area.
 
-    Walks back from the helper through every tracked file that runs it: a
+    Walks back from the helper through tracked and overlaid files that run it: a
     script or composite action is followed in turn; a workflow outside ci.yml's
     call tree, a Linux-only guard test and documentation are dead ends.
     Comments, Python docstrings and the routing tables' path lists do not
@@ -2046,6 +2045,14 @@ LINUX_GUARD_ONLY_SCRIPTS = frozenset({
     "scripts/lint-stored-dispatch-work-items.py",
 })
 
+# cmux-tui's warm-target helpers run only on Linux testbox workflows. Keep
+# these separate from the guard-only list because their referrer policy is
+# different: they may be named by the workflow that invokes them.
+LINUX_ONLY_SCRIPTS = frozenset({
+    "scripts/blacksmith-testbox-target-prune.sh",
+    "scripts/blacksmith-testbox-source-mtimes.py",
+})
+
 
 def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path in CI_CONTROL_PLANE_ONLY or path in CI_PUBLISHING_ONLY:
@@ -2080,6 +2087,8 @@ def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) ->
     if path in {"STYLE.md", "CONTRIBUTING.md", ".github/pull_request_template.md"}:
         return True
     if path in LINUX_GUARD_ONLY_SCRIPTS:
+        return True
+    if path in LINUX_ONLY_SCRIPTS:
         return True
 
     if (
@@ -2118,7 +2127,6 @@ def is_macos_neutral(path: str, macos_ios_packages: Optional[frozenset[str]]) ->
         return True
     return path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/")
 
-
 def is_macos_change(path: str, macos_ios_packages: Optional[frozenset[str]]) -> bool:
     if path.startswith("webviews/src/agent-session/"):
         return True
@@ -2126,15 +2134,12 @@ def is_macos_change(path: str, macos_ios_packages: Optional[frozenset[str]]) -> 
         return True
     return not is_macos_neutral(path, macos_ios_packages)
 
-
 _PACKAGE_TESTS_RE = re.compile(r"Packages/[^/]+/[^/]+/Tests/")
-
 
 def is_test_only_source(path: str) -> bool:
     # The Release app builds only the cmux-next target, so test sources cannot
     # reach it. A new test file also edits project.pbxproj, which is not matched here.
     return bool(_PACKAGE_TESTS_RE.match(path))
-
 
 # Runtime script contents are copied into the app bundle; changing them does
 # not exercise Swift/Release compilation, and the Release lane validates only
@@ -2144,10 +2149,8 @@ def is_test_only_source(path: str) -> bool:
 # fails if one of these becomes a binary.
 RELEASE_BUILD_NEUTRAL_INPUTS = frozenset({"Resources/bin/start-cmux-profiling", "Resources/bin/submit-cmux-profile"})
 
-
 def is_release_build_neutral(path: str) -> bool:
     return is_test_only_source(path) or path in RELEASE_BUILD_NEUTRAL_INPUTS
-
 
 def _test_registry_entries(text: str) -> list[dict]:
     """The test registry's `[[test]]` entries (_test_registry_text), read with tomllib.
@@ -2166,7 +2169,6 @@ def _test_registry_entries(text: str) -> list[dict]:
     if not all(isinstance(entry, dict) for entry in entries):
         raise ValueError("unknown test entry")
     return entries
-
 
 def test_registry_change_is_linux_only(base: str, head: str) -> bool:
     """Ignore only Linux registrations; native execution entries must match."""
@@ -2198,7 +2200,6 @@ def test_registry_change_is_linux_only(base: str, head: str) -> bool:
     except (ImportError, ValueError, TypeError, KeyError):
         return False
 
-
 def test_registry_linux_only(base_path: Optional[Path]) -> bool:
     """`base_path` is the base's registry: one file, or a directory holding the base's tests/ registry files."""
     if base_path is None:
@@ -2209,7 +2210,6 @@ def test_registry_linux_only(base_path: Optional[Path]) -> bool:
         return test_registry_change_is_linux_only(base, _test_registry_text(root))
     except OSError:
         return False
-
 
 def classify_files(paths: Iterable[str], *,
                    ci_workflow_areas: Optional[ChangeAreas] = None,

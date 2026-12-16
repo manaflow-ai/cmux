@@ -142,12 +142,19 @@ def owned(runner: str) -> bool:
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
     # against 254 s on the signer Mac, run 39396919366).
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
+    if re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None:
+        return True
+    return (
+        os.environ.get('RUNNER_ENVIRONMENT', '').strip() == 'self-hosted'
+        and bool(runner)
+        and os.environ.get('RUNNER_NAME', '') == runner
+        and not runner.lower().startswith(('blacksmith-', 'github actions'))
+    )
 
 
 def nightly_only(runner: str) -> bool:
-    """A runner of the dedicated nightly-only Macs (<member>-glaeda-nightly-only[-xl]-K)."""
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-(?:xl-)?[0-9]+', runner) is not None
+    """A runner of the dedicated nightly-only Macs (<member>-[glaeda-]nightly-only[-xl]-K)."""
+    return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda-)?nightly-only-(?:xl-)?[0-9]+', runner) is not None
 
 
 def dedicated(runner: str) -> bool:
@@ -771,14 +778,57 @@ def toolchain_identity() -> str:
     return toolchain
 
 
+SHARED_HOST_CHANNELS = ('nightly-next', 'rc', 'release')
+ONE_JOB_HOST_CHANNELS = (ONE_JOB_STATE, f'rc-{ONE_JOB_STATE}', f'release-{ONE_JOB_STATE}')
+
+
+def sibling_host_roots(root: Path) -> list[Path]:
+    """Other channel host roots beside ROOT (nightly-next <-> rc <-> release), newest mtime first."""
+    candidates: list[Path] = []
+    if root.name in SHARED_HOST_CHANNELS:
+        for name in SHARED_HOST_CHANNELS:
+            if name != root.name:
+                sib = root.parent / name
+                if sib.is_dir() and not sib.is_symlink():
+                    candidates.append(sib)
+    elif root.name == HOST_ROOT_NAME and root.parent.name in ONE_JOB_HOST_CHANNELS:
+        for name in ONE_JOB_HOST_CHANNELS:
+            if name != root.parent.name:
+                sib = root.parent.parent / name / HOST_ROOT_NAME
+                if sib.is_dir() and not sib.is_symlink():
+                    candidates.append(sib)
+    scored: list[tuple[float, Path]] = []
+    for sib in candidates:
+        try:
+            scored.append((last_write(sib), sib))
+        except OSError:
+            pass
+    scored.sort(key=lambda item: (-item[0], item[1].name))
+    return [sib for _, sib in scored]
+
+
+def _dir_has_entries(path: Path) -> bool:
+    try:
+        return path.is_dir() and not path.is_symlink() and any(path.iterdir())
+    except OSError:
+        return False
+
+
+def _apfs_clone_tree(source: Path, staging: Path) -> bool:
+    try:
+        import apfs_clone
+        return apfs_clone.clone_directory(source, staging)
+    except (ImportError, OSError):
+        return False
+
+
 def seed_packages(packages: Path, workspace: Path) -> None:
-    """The host's package checkouts, seeded once from this slot's own (or sibling nightly-next host root for rc)
-    as a clone so nothing is fetched again, without workspace-state.json."""
-    if packages.exists():
+    """The host's package checkouts, seeded once from this slot's own or any warm sibling channel host root
+    (nightly-next <-> rc <-> release) as a clone so nothing is fetched again, without workspace-state.json."""
+    if _dir_has_entries(packages):
         return
     candidates = [workspace / '.spm-cache']
-    if packages.parent.name == 'rc':
-        candidates.append(packages.parent.parent / 'nightly-next' / 'SourcePackages')
+    candidates.extend(sib / 'SourcePackages' for sib in sibling_host_roots(packages.parent))
     for slot in candidates:
         if not slot.is_dir():
             continue
@@ -787,23 +837,82 @@ def seed_packages(packages: Path, workspace: Path) -> None:
             continue
         staging = packages.with_name(f'{packages.name}.seed.{os.getpid()}')
         remove(staging)
-        try:
-            import apfs_clone
-            cloned = apfs_clone.clone_directory(resolved, staging)
-        except (ImportError, OSError):
-            cloned = False
+        cloned = _apfs_clone_tree(resolved, staging)
         try:
             if not cloned:
                 shutil.copytree(resolved, staging, symlinks=True)
             # workspace-state.json holds the slot's absolute artifact paths; kept, every slot of the Mac read
             # that one slot's artifacts (run 43304572615). The build's resolve writes this tree's own.
             remove(staging / 'workspace-state.json')
+            remove(packages)
             staging.replace(packages)
             return
         except OSError as error:
             print(f'::warning title=nightly host build root::package checkouts not seeded ({error})')
             remove(staging)
     packages.mkdir(parents=True, exist_ok=True)
+
+
+def seed_compilation_cache(cache: Path, root: Path) -> str:
+    """APFS clonefile-seed ROOT's CompilationCache from the freshest warm sibling channel (0 extra disk blocks)."""
+    if _dir_has_entries(cache):
+        return ''
+    for sib in sibling_host_roots(root):
+        donor = sib / 'CompilationCache'
+        if not _dir_has_entries(donor):
+            continue
+        staging = cache.with_name(f'{cache.name}.seed.{os.getpid()}')
+        remove(staging)
+        started = time.monotonic()
+        if not _apfs_clone_tree(donor, staging):
+            remove(staging)
+            return ''
+        try:
+            remove(cache)
+            staging.replace(cache)
+            donor_label = sib.parent.name if sib.name == HOST_ROOT_NAME else sib.name
+            print(f'NEXT host CompilationCache seeded from {donor_label} via APFS clonefile '
+                  f'({(time.monotonic() - started) * 1000:.0f} ms)', flush=True)
+            return donor_label
+        except OSError as error:
+            print(f'::warning title=nightly host build root::CompilationCache not seeded ({error})')
+            remove(staging)
+            return ''
+    return ''
+
+
+def seed_derived_data(derived_data: Path, root: Path) -> str:
+    """APFS clonefile-seed a missing ROOT/DerivedData from the freshest warm sibling channel (0 extra disk blocks).
+    Strips prior channel .app bundles, CompilationCache.noindex symlink, and XCBuildData so Xcode replans cleanly."""
+    if (derived_data / 'Build').is_dir():
+        return ''
+    for sib in sibling_host_roots(root):
+        donor = sib / 'DerivedData'
+        if not (donor / 'Build').is_dir() or donor.is_symlink():
+            continue
+        staging = derived_data.with_name(f'{derived_data.name}.seed.{os.getpid()}')
+        remove(staging)
+        started = time.monotonic()
+        if not _apfs_clone_tree(donor, staging):
+            remove(staging)
+            return ''
+        try:
+            remove(staging / 'CompilationCache.noindex')
+            for bundle in sorted((staging / 'Build' / 'Products').glob('*/*.app')):
+                remove(bundle)
+            for name in BUILD_DATABASE:
+                remove(staging / name)
+            remove(derived_data)
+            staging.replace(derived_data)
+            donor_label = sib.parent.name if sib.name == HOST_ROOT_NAME else sib.name
+            print(f'NEXT host DerivedData seeded from {donor_label} via APFS clonefile '
+                  f'({(time.monotonic() - started) * 1000:.0f} ms)', flush=True)
+            return donor_label
+        except OSError as error:
+            print(f'::warning title=nightly host build root::DerivedData not seeded ({error})')
+            remove(staging)
+            return ''
+    return '' 
 
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
@@ -933,6 +1042,30 @@ def prune_host(root: Path, workspace: Path | None = None) -> str:
     return why
 
 
+def report_host_selection(root: Path, clean: str, note: str, after_failure: bool, pruned: bool) -> None:
+    """Checks API receipt for the actual host tree. Reasons can contain source paths, so use fixed codes."""
+    if os.environ.get('GITHUB_ACTIONS') != 'true':
+        return
+    tree = {ONE_JOB_STATE: 'primary', OVERLAP_STATE: 'overlap'}.get(root.parent.name, 'shared')
+    mode = 'clean' if clean else 'incremental'
+    if clean:
+        reason = 'no_prior_build' if clean == 'no earlier build on this builder' else 'unknown'
+    elif after_failure:
+        reason = 'after_failure'
+    elif note == 'the toolchain, a build setting, a lockfile or a submodule changed':
+        reason = 'inputs_changed'
+    elif note in ('no readable record of the last build', 'the last built commit cannot be compared'):
+        reason = 'prior_unknown'
+    else:
+        reason = 'structure_changed' if note else 'kept'
+    try:
+        load = f'{os.getloadavg()[0]:.2f}'
+    except (AttributeError, OSError):
+        load = 'unknown'
+    print(f'::notice title=Nightly Release state::v=1 mode={mode} reason={reason} '
+          f'cas_pruned={int(pruned)} tree={tree} load1_prepare={load} cpus={os.cpu_count() or "unknown"}')
+
+
 def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]:
     """Ready ROOT/DerivedData for the tree cloned into ROOT/src; returns (mode, reason). The caller
     holds ROOT's lock."""
@@ -940,18 +1073,24 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    prune_host(root, workspace)
+    pruned = bool(prune_host(root, workspace))
     reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
     cleanup_start = time.monotonic()
     bundle_candidates = 0
+    seeded_dd_from = ''
     if reason:
         cleanup_mode = 'clean'
         remove(derived_data)
     elif not (derived_data / 'Build').is_dir():
-        cleanup_mode = 'missing'
-        reason = 'no earlier build on this builder'
+        seeded_dd_from = seed_derived_data(derived_data, root)
+        if seeded_dd_from:
+            cleanup_mode = f'seeded:{seeded_dd_from}'
+            note = f'seeded DerivedData from {seeded_dd_from} via APFS clonefile' + (f'; {note}' if note else '')
+        else:
+            cleanup_mode = 'missing'
+            reason = 'no earlier build on this builder'
     else:
         cleanup_mode = 'incremental'
         for bundle in sorted((derived_data / 'Build' / 'Products').glob('*/*.app')):
@@ -960,7 +1099,9 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     print(f'NEXT host product cleanup: mode={cleanup_mode} bundle_candidates={bundle_candidates} '
           f'elapsed_seconds={time.monotonic() - cleanup_start:.3f}', flush=True)
     derived_data.mkdir(parents=True, exist_ok=True)
-    # Without the fleet cache the CAS lives in DerivedData; keep it across clean builds.
+    # Without the fleet cache the CAS lives in DerivedData; keep it across clean builds and seed from sibling channel.
+    if not pruned:
+        seed_compilation_cache(root / 'CompilationCache', root)
     link(derived_data / 'CompilationCache.noindex', root / 'CompilationCache')
     seed_packages(root / 'SourcePackages', workspace)
     link(src / '.spm-cache', root / 'SourcePackages')
@@ -971,6 +1112,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     temporary = state_file.with_suffix('.tmp')
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
+    report_host_selection(root, reason, note, state['after_failure'], pruned)
     if reason:
         log_build(root, 'clean', reason, head)
         return 'clean', reason

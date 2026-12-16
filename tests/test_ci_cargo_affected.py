@@ -209,6 +209,53 @@ class CargoAffectedTest(unittest.TestCase):
         self.assert_crates(["cmux-tui/crates/lonely/src/lib.rs", "cmux-tui/crates/testkit/src/lib.rs"],
                            ["lonely", "testkit", "top"])
 
+    def add_shared_source_package(self, name: str, source: str) -> dict:
+        shared = package(name, f"crates/{name}", targets=[("lib", source)])
+        self.meta["packages"].append(shared)
+        self.meta["workspace_members"].append(shared["id"])
+        return shared
+
+    def test_shared_target_directory_selects_all_owners_and_dependents(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        # A dependent reachable only through the second owner.
+        lonely = next(p for p in self.meta["packages"] if p["name"] == "lonely")
+        lonely["dependencies"].append({
+            "name": "shared", "kind": None, "path": f"{HOST_WS}/crates/shared", "source": None,
+        })
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/lib.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["base", "shared"])
+            self.assertEqual(result.crates, ["base", "lonely", "mid", "shared", "top"])
+            self.meta["packages"].reverse()
+
+    def test_nested_target_directory_wins_over_shared_parent(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        self.add_shared_source_package("nested", "../base/src/bin/main.rs")
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/bin/main.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["nested"])
+            self.assertEqual(result.crates, ["nested"])
+            self.meta["packages"].reverse()
+
+    def test_shared_protocol_owner_escalates_in_either_order(self) -> None:
+        self.add_shared_source_package("shared-protocol", "../base/src/shared.rs")
+        for _ in range(2):
+            self.assert_workspace("cmux-tui/crates/base/src/lib.rs")
+            self.meta["packages"].reverse()
+
+    def test_reference_inside_either_shared_owner_is_retained(self) -> None:
+        self.add_shared_source_package("shared", "../base/src/shared.rs")
+        (self.root / "cmux-tui/crates/testkit/src/more.rs").write_text(
+            'const SOURCE: &str = include_str!("../../base/src/lib.rs");\n')
+        for _ in range(2):
+            result = self.plan("cmux-tui/crates/base/src/lib.rs")
+            self.assertFalse(result.workspace)
+            self.assertEqual(result.direct, ["base", "shared", "testkit"])
+            self.assertEqual(result.crates, ["base", "mid", "shared", "testkit", "top"])
+            self.meta["packages"].reverse()
+
     def test_cargo_args(self) -> None:
         self.assertEqual(self.plan("cmux-tui/crates/testkit/src/lib.rs").cargo_args(),
                          ["-p", "testkit", "-p", "top"])
@@ -306,7 +353,7 @@ class CargoAffectedTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "ci" / "cargo_affected.py"), "--root", str(self.root),
              "--metadata", str(meta), *args],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
 
     def test_cli_prints_cargo_args(self) -> None:
         out = self.run_cli("--changed", "cmux-tui/crates/testkit/src/lib.rs")
@@ -341,6 +388,34 @@ class CargoAffectedTest(unittest.TestCase):
         self.assertEqual(data["crates"], ["testkit", "top"])
         self.assertEqual(data["changed"], ["cmux-tui/crates/testkit/src/lib.rs"])
         self.assertFalse(data["workspace"])
+
+    def test_cli_git_diff_preserves_exact_source_paths(self) -> None:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t",
+               "-c", "commit.gpgsign=false"]
+        subprocess.run([*git, "init", "-q", "-b", "main"], check=True, env=env)
+        subprocess.run([*git, "add", "-A"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "base"], check=True, env=env)
+        subprocess.run([*git, "branch", "base"], check=True, env=env)
+        prefix = "cmux-tui/crates/testkit/src/"
+        changed = [prefix + name for name in ("plain.rs", "with space.rs", "普通.rs",
+                                               "tab\tname.rs", "new\nline.rs", 'quote".rs', "CR\rfile.rs")]
+        for path in changed:
+            (self.root / path).write_text("pub fn fixture() {}\n", encoding="utf-8")
+        # Treat a rename as both the old and new path, as the existing planner intends.
+        (self.root / (prefix + "lib.rs")).rename(self.root / (prefix + "renamed.rs"))
+        changed.extend([prefix + "lib.rs", prefix + "renamed.rs"])
+        subprocess.run([*git, "add", "-A"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", "edit"], check=True, env=env)
+        for quote in ("true", "false"):
+            subprocess.run([*git, "config", "core.quotePath", quote], check=True, env=env)
+            with self.subTest(quote=quote):
+                out = self.run_cli("--base", "base", "--format", "json")
+                self.assertEqual(out.returncode, 0, out.stderr)
+                data = json.loads(out.stdout)
+                self.assertEqual(data["changed"], sorted(changed))
+                self.assertEqual(data["crates"], ["testkit", "top"])
+                self.assertFalse(data["workspace"])
 
 
 if __name__ == "__main__":

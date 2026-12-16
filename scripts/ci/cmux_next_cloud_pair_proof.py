@@ -17,6 +17,9 @@ import subprocess
 import time
 import zipfile
 from pathlib import Path
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 class ProofFailure(RuntimeError):
@@ -179,7 +182,7 @@ class PhoneUI:
         self.bounds = None
 
     def run(self, argv, *, input=None, env=None, check=True):
-        result = subprocess.run(argv, input=input, env=env, capture_output=True, text=True, timeout=45)
+        result = run_bounded(argv, input=input, env=env, capture_output=True, text=True, timeout=45)
         if check and result.returncode:
             # stderr/argv may contain runner input. Never echo them into artifacts.
             raise ProofFailure(f"Cloud UI command failed: {Path(argv[0]).name}")

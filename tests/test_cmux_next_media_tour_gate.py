@@ -136,7 +136,7 @@ def push_event():
 
 
 def dispatch_event(base_sha=""):
-    """The batch queue's tour of a group branch (docs/ci/cmux-next-batch.md#groups)."""
+    """A dispatched tour of a group branch."""
     return {"github": {"event_name": "workflow_dispatch", "repository": REPO, "repository_owner": "manaflow-ai",
                        "ref": "refs/heads/next-batch/1-1", "sha": "c" * 40, "run_id": 9002, "event": {}},
             "inputs": {"base_sha": base_sha}, "vars": {}}
@@ -206,7 +206,7 @@ def main():
            and "held=true" in hold.get("run", "")
            and "steps.hold.outputs.held != 'true'" in route_steps["pick"]["if"],
            "a tip under the tour gap takes no Mac")
-    _check("needs.route.outputs.base" in workflow["jobs"]["tour"]["env"]["BASE_SHA"],
+    _check("needs.route.outputs.base" in workflow_jobs.effective_env(workflow, jobs["tour"]).get("BASE_SHA", ""),
            "the tour compares the last toured tip with the new one")
 
     # The route job decides; without a wanted tour no Mac is taken and nothing is posted.

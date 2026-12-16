@@ -48,6 +48,8 @@ FALLBACK = {
         "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#64451)",
     (".github/workflows/cmux-next-cef-shim-compile.yml", "Compile the shim on a fleet Mac"):
         "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#68742)",
+    (".github/workflows/cmux-next-swift-typecheck.yml", "Typecheck the changed targets on a fleet Mac"):
+        "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (cef-shim's pattern)",
 }
 
 

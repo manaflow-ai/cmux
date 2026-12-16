@@ -1278,10 +1278,12 @@ class FeatWorkflowTests(unittest.TestCase):
         # (a dispatchable job holding a credential names an environment); it is '' on a pull_request event, and the
         # hand-off runs only on one: its `if` starts with that condition, joined by && alone, so the expression
         # never names an environment. Any other environment fails here.
-        routing_only = ("${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) "
-                        "&& 'ci-routing-agent' || '' }}")
+        # cmux#76071 cuts the dead merge_group trigger (RFD 0217 R27), so the list may or may not still name it.
+        routing_only = tuple("${{ !contains(fromJSON('[" + events + "]'), github.event_name) "
+                             "&& 'ci-routing-agent' || '' }}"
+                             for events in ('"pull_request","merge_group"', '"pull_request"'))
         if "environment" in hand_off:
-            self.assertEqual(hand_off["environment"], routing_only)
+            self.assertIn(hand_off["environment"], routing_only)
             self.assertTrue(hand_off["if"].startswith("${{ github.event_name == 'pull_request' && "), hand_off["if"])
             self.assertNotIn("||", hand_off["if"])
         # Its only secrets are the dispatch's identities (#66375, tests/test_ci_pr_dispatch_pool.py): the CI pool's

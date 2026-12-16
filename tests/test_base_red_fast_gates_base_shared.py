@@ -1,10 +1,8 @@
-#!/usr/bin/env python3
-"""fast_gates_base_shared compares a fast gates red with the base the run tested, not only the base's newest commits.
+"""A `fast gates` red the base's other fast gates runs share is the base's, never the pull request's own.
 
-cmux#81947 (2026-12-13): its fast gates (run 49062503378) ran on the merge with base 01a54257, whose `measure bash
-3.2 arrays` gate was red until #81990 (c15ba93b) fixed it. The other PRs' runs that failed the same gate were at
-5517250b, 01a54257's parent. When the land executor judged the PR the base tip was 13 commits past 01a54257, so the
-base's 10 newest commits held neither, and the base's red was called the PR's own (own_red).
+cmux#79645 at 2026-12-11 07:07Z (run 48733744324): feat-cmux-next's nightly-sim.yml had a bare "${base[@]}", so the
+`measure bash 3.2 arrays` gate failed on every PR's dispatch at that base, and a Rust-only PR was refused as "the pull
+request's own". Run: python3 cmux/tests/test_base_red_fast_gates_base_shared.py -v
 """
 from __future__ import annotations
 
@@ -13,147 +11,131 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-
+if str(ROOT / "scripts/ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
 import base_red_excuse as excuse  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
-TESTED = "01a5425769953fe1d3b90a1e852e20d94a59008e"
-PARENT = "5517250b3d7ec47e35bc93b3c1ac4d5703e2d920"
-FIX = "c15ba93be3b191c6c2c6316dc9d97a5c794f784f"
-TIP_WINDOW = [f"{n:040x}" for n in range(1, 10)] + [FIX]  # the base's 10 newest commits at judgement: after the fix
-OLDER = [f"{n:040x}" for n in range(100, 108)]  # 01a54257's older ancestors
+BASE_A, BASE_B = "e" * 40, "6" * 40
+BARE = ('.github/workflows/nightly-sim.yml:103: "${base[...]}" starts empty: python3 scripts/nightly-sim/rc_dry.py -v '
+        '--workflow "$wf" "${base[@]}"')
 
 
-def gate_log(base: str, *, gate_lines: list[str] | None = None) -> str:
-    lines = gate_lines if gate_lines is not None else [
-        'scripts/measure/screen-share-vs-pair.sh:187: "${partner_ips[...]}" starts empty: for ip in "${partner_ips[@]}"; do',
-        'scripts/measure/screen-share-vs-pair.sh:501: "${partner_ips[...]}" starts empty: for ip in "${partner_ips[@]}"; do',
-        "FAIL: 2 bare expansion(s) of an array that starts empty",
-    ]
-    return "\n".join([
-        "2026-12-13T03:46:33.6193217Z ##[group]measure bash 3.2 arrays",
-        *(f"2026-12-13T03:46:33.6193491Z {line}" for line in lines),
-        "2026-12-13T03:46:33.6193929Z real 1.85",
-        "2026-12-13T03:46:33.6194243Z ##[endgroup]",
-        "2026-12-13T03:46:33.6194342Z measure bash 3.2 arrays: failed (exit 1) in 1.9s",
-        f"2026-12-13T03:46:33.6195051Z ##[error]measure bash 3.2 arrays failed on the merge with base {base}",
-        "2026-12-13T03:46:36.5326548Z fast gates: measure bash 3.2 arrays failed",
-    ])
+def log(base: str, *, extra: str | None = None, failed: str = "measure bash 3.2 arrays") -> str:
+    lines = ["##[group]egress gate", "egress gate: no new ungated site", "real 0.15", "##[endgroup]",
+             "egress gate: passed in 0.2s", "##[group]measure bash 3.2 arrays", BARE,
+             *([extra] if extra else []), "FAIL: 1 bare expansion(s) of an array that starts empty", "real 1.02",
+             "user 0.39", "##[endgroup]", "measure bash 3.2 arrays: failed (exit 1) in 1.1s",
+             f"##[error]measure bash 3.2 arrays failed on the merge with base {base}", f"fast gates: {failed} failed"]
+    return "\n".join(f"2026-12-11T07:28:45.70{i:05d}Z {line}" for i, line in enumerate(lines)) + "\n"
 
 
-def dispatch(run_id: int, head: str, pr: int, created: str, conclusion: str = "failure") -> dict:
-    return {"id": run_id, "head_sha": head, "event": "workflow_dispatch", "status": "completed",
-            "conclusion": conclusion, "display_title": f"cmux-next fast gates pr={pr}", "created_at": created}
+def run(rid: int, pr: int, sha: str, conclusion: str = "failure") -> dict:
+    return {"id": rid, "head_sha": sha, "event": "workflow_dispatch", "status": "completed", "conclusion": conclusion,
+            "display_title": f"cmux-next fast gates pr={pr}", "created_at": f"2026-12-11T07:{rid % 60:02d}:00Z"}
 
 
-PR_RUN = dispatch(49062503378, TESTED, 81947, "2026-12-13T03:37:57Z")
-OTHER_PR_RUN = dispatch(49062377998, PARENT, 81915, "2026-12-13T03:36:28Z")
-TIP_GREEN = dispatch(49070000000, FIX, 82001, "2026-12-13T04:30:00Z", "success")
+class Fake:
+    def __init__(self, runs: list[dict], logs: dict[int, str]):
+        self.runs, self.logs, self.read = runs, logs, []
 
+    def json(self, route, *, paginate=False, per_page=100):
+        if "/status" in route:  # the head's combined status: the fast gates' status, posted by run 1
+            return {"statuses": [{"context": excuse.FAST_GATES_STATUS, "state": "failure",
+                                  "description": f"fast gates failed on the merge with base {BASE_A}",
+                                  "target_url": f"https://github.com/{REPO}/actions/runs/1"}]}
+        rid = int(route.split("/actions/runs/")[1].split("/")[0])
+        if route.endswith(f"/actions/runs/{rid}"):
+            return next(r for r in self.runs if r["id"] == rid)
+        page = {"jobs": [{"id": rid * 10, "name": "fast gates", "conclusion": "failure", "run_id": rid}]}
+        return [page] if paginate else page
 
-class FakeGitHub:
-    def __init__(self, logs: dict[int, str]):
-        self.logs = logs
-        self.reads: list[str] = []
-
-    def json(self, route: str, *, paginate: bool = False, per_page: int = 100):
-        self.reads.append(route)
-        if "/jobs?" in route:
-            run = int(route.split("/actions/runs/")[1].split("/")[0])
-            return [{"jobs": [{"id": run * 10, "name": "fast gates", "conclusion": "failure", "run_id": run}]}]
-        if route.startswith(f"repos/{REPO}/commits?sha={TESTED}"):
-            return [{"sha": TESTED}, {"sha": PARENT}, *({"sha": sha} for sha in OLDER)]
-        if route == f"repos/{REPO}/actions/runs/{PR_RUN['id']}":
-            return PR_RUN
-        return None
-
-    def log(self, repo: str, job: dict) -> str:
+    def log(self, repo, job):
+        self.read.append(job["run_id"])
         return self.logs[job["run_id"]]
 
 
-class FakeEvidence:
-    """The base as the executor saw it at judgement: its window and dispatch page are past the tested base."""
+class Base(excuse.Evidence):
+    def __init__(self, github, runs, commits=(BASE_A, BASE_B)):
+        super().__init__(REPO, "feat-cmux-next", github)
+        self._runs, self._commits = runs, list(commits)
+
     parent = None
 
-    def __init__(self, older_runs: list[dict]):
-        self.older_runs = older_runs
-        self.queries: list[str] = []
+    def status_commits(self, per_page=10):
+        return self._commits
 
-    def status_commits(self) -> list[str]:
-        return list(reversed(TIP_WINDOW))
+    def dispatches(self, workflow):
+        return [r for r in self._runs if r["event"] == "workflow_dispatch"]
 
-    def dispatches(self, workflow) -> list[dict]:
-        return [TIP_GREEN]
-
-    def runs(self, workflow) -> list[dict]:
-        return [TIP_GREEN]
-
-    def queried(self, workflow, query: str, per_page: int) -> list[dict]:
-        self.queries.append(query)
-        return list(self.older_runs) if query.startswith("created=") else []
+    def runs(self, workflow):
+        return [r for r in self._runs if r["event"] != "workflow_dispatch"]
 
 
-class TestedBaseIsTheComparison(unittest.TestCase):
-    def test_81947_a_red_the_tested_base_had_is_excused(self):
-        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
-        evidence = FakeEvidence([PR_RUN, OTHER_PR_RUN])
-        said = excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github, evidence,
-                                             name="cmux-next/fast-gates")
-        self.assertIsNotNone(said, "the base's own red at 01a54257 was called the PR's own")
-        self.assertTrue(said.startswith("excused 'cmux-next/fast-gates' (run 49062503378)"), said)
-        self.assertIn("run 49062377998", said)
-        self.assertIn(PARENT[:12], said)
-
-    def test_a_gate_line_the_base_never_printed_stays_the_prs_own(self):
-        mine = gate_log(TESTED, gate_lines=["scripts/new.sh:3: \"${x[...]}\" starts empty: for a in \"${x[@]}\"; do",
-                                            "FAIL: 1 bare expansion(s) of an array that starts empty"])
-        github = FakeGitHub({PR_RUN["id"]: mine, OTHER_PR_RUN["id"]: gate_log(PARENT)})
-        self.assertIsNone(excuse.fast_gates_base_shared(REPO, PR_RUN["id"], mine, github,
-                                                        FakeEvidence([PR_RUN, OTHER_PR_RUN])))
-
-    def test_the_prs_own_earlier_dispatch_is_no_base_evidence(self):
-        own_earlier = dispatch(49061144844, PARENT, 81947, "2026-12-13T03:22:01Z")
-        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), own_earlier["id"]: gate_log(PARENT)})
-        self.assertIsNone(excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
-                                                        FakeEvidence([PR_RUN, own_earlier])))
-
-    def test_tested_base_is_read_from_the_log_then_a_dispatch_head(self):
-        self.assertEqual(excuse.fast_gates_tested_base(gate_log(TESTED), {}), TESTED)
-        self.assertEqual(excuse.fast_gates_tested_base("", PR_RUN), TESTED)
-        self.assertIsNone(excuse.fast_gates_tested_base("", {"event": "pull_request", "head_sha": TESTED}))
-
-    def test_runs_listed_only_up_to_the_runs_own_start(self):
-        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
-        evidence = FakeEvidence([PR_RUN, OTHER_PR_RUN])
-        excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github, evidence)
-        self.assertEqual(evidence.queries, ["created=%3C%3D2026-12-13T03%3A37%3A57Z"])
+def judge(runs, logs, mine=1, commits=(BASE_A, BASE_B)):
+    github = Fake(runs, logs)
+    return excuse.fast_gates_base_shared(REPO, mine, None, github, Base(github, runs, commits))
 
 
-class AFixAtTheTestedBaseWins(unittest.TestCase):
-    """cmux#82052's review F1: a red the base already fixed by the tested base is never excused by an older commit's run.
-    A green fast gates run of another PR at a commit nearer the tested base than the red's commit shows the base had
-    fixed it there."""
-
-    def test_a_green_at_the_tested_base_drops_an_older_commits_red(self):
-        green = dispatch(49062400000, TESTED, 81920, "2026-12-13T03:37:00Z", "success")
-        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
-        self.assertIsNone(excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
-                                                        FakeEvidence([PR_RUN, OTHER_PR_RUN, green])))
-
-    def test_a_green_older_than_the_red_changes_nothing(self):
-        older_green = dispatch(49062300000, OLDER[0], 81900, "2026-12-13T03:30:00Z", "success")
-        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
-        said = excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
-                                             FakeEvidence([PR_RUN, OTHER_PR_RUN, older_green]))
+class BaseSharedFastGatesRed(unittest.TestCase):
+    def test_79645_a_gate_another_pr_failed_the_same_way_at_the_base_is_excused(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        said = judge(runs, {1: log(BASE_A), 2: log(BASE_B)})
         self.assertIsNotNone(said)
-        self.assertIn("run 49062377998", said)
+        self.assertIn("excused 'fast gates' (run 1)", said)
+        self.assertIn("run 2 (cmux-next fast gates pr=80123)", said)
+        self.assertIn("'measure bash 3.2 arrays'", said)
 
-    def test_the_prs_own_earlier_green_is_no_base_fix(self):
-        own_green = dispatch(49061144844, TESTED, 81947, "2026-12-13T03:22:01Z", "success")
-        github = FakeGitHub({PR_RUN["id"]: gate_log(TESTED), OTHER_PR_RUN["id"]: gate_log(PARENT)})
-        self.assertIsNotNone(excuse.fast_gates_base_shared(REPO, PR_RUN["id"], gate_log(TESTED), github,
-                                                           FakeEvidence([PR_RUN, OTHER_PR_RUN, own_green])))
+    def test_a_line_the_base_run_never_printed_stays_the_prs_own(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        mine = log(BASE_A, extra='scripts/new.sh:4: "${x[...]}" starts empty: echo "${x[@]}"')
+        self.assertIsNone(judge(runs, {1: mine, 2: log(BASE_B)}))
+
+    def test_the_same_prs_earlier_dispatch_is_no_base_evidence(self):
+        runs = [run(1, 79645, BASE_A), run(2, 79645, BASE_B)]
+        self.assertIsNone(judge(runs, {1: log(BASE_A), 2: log(BASE_B)}))
+
+    def test_a_run_off_the_base_window_is_no_evidence(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, "1" * 40)]
+        self.assertIsNone(judge(runs, {1: log(BASE_A), 2: log("1" * 40)}))
+
+    def test_a_green_base_run_excuses_nothing(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B, conclusion="success")]
+        self.assertIsNone(judge(runs, {1: log(BASE_A), 2: log(BASE_B)}))
+
+    def test_every_failed_gate_must_be_shared(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        mine = log(BASE_A, failed="measure bash 3.2 arrays, test struct literals").replace(
+            "##[group]egress gate", "##[group]test struct literals\n##[error]x.rs:1: literal\n##[endgroup]\n"
+            "test struct literals: failed (exit 1) in 0.9s\n##[group]egress gate")
+        self.assertIsNone(judge(runs, {1: mine, 2: log(BASE_B)}))
+
+    def test_a_base_push_run_is_evidence(self):
+        push = dict(run(2, 0, BASE_B), event="push", display_title="cmux-next fast gates")
+        self.assertIsNotNone(judge([run(1, 79645, BASE_A), push], {1: log(BASE_A), 2: log(BASE_B)}))
+
+
+class NamedAsLandJudgeNamesTheRed(unittest.TestCase):
+    """cmux#79645 at fa2dc50659f9 (2026-12-11 09:39Z): land-judge refused "never named 'cmux-next/fast-gates' as
+    excused (it said: excused 'fast gates' (run 48751195060) ...)". land-judge covers a red only by a line starting
+    "excused '<its name>'" (tools/land_judge/rules/base_red.covered_by), so the line names the red it was asked about."""
+    HEAD = "f" * 40
+
+    def test_the_fast_gates_status_is_named_by_its_context(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        github = Fake(runs, {1: log(BASE_A), 2: log(BASE_B)})
+        said = excuse.status_job(REPO, self.HEAD, excuse.FAST_GATES_STATUS, github, "feat-cmux-next",
+                                 evidence=Base(github, runs))
+        self.assertIsInstance(said, str)
+        self.assertTrue(said.startswith("excused 'cmux-next/fast-gates' (run 1)"), said)
+        self.assertNotIn("excused 'fast gates'", said)
+
+    def test_a_job_red_keeps_its_own_name(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        github = Fake(runs, {1: log(BASE_A), 2: log(BASE_B)})
+        said = excuse.fast_gates_base_shared(REPO, 1, None, github, Base(github, runs),
+                                             "cmux-next fast gates / fast gates")
+        self.assertTrue(said.startswith("excused 'cmux-next fast gates / fast gates' (run 1)"), said)
 
 
 if __name__ == "__main__":

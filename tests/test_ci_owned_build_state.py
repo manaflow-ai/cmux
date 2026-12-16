@@ -217,7 +217,7 @@ class AdoptAndSave(Fixture):
         self.assertFalse(dead.exists())
 
     def test_saved_and_reused_trees_read_as_just_used(self):
-        # glaeda-disk judges idleness by the tree root's mtime (and two levels below); an R2 restore
+        # cmux-disk judges idleness by the tree root's mtime (and two levels below); an R2 restore
         # unpacks the packages with the archive's old times, which made a fresh save look days idle.
         old = time.time() - 3 * 86400
         self.packages.mkdir(parents=True)
@@ -1052,14 +1052,14 @@ class Prefer(Fixture):
                 return unittest.mock.Mock(stdout=out)
             return fake
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
-            with unittest.mock.patch.object(state.subprocess, "run", side_effect=run(["Sources/A.swift"])) as ran:
+            with unittest.mock.patch.object(state, "run_bounded", side_effect=run(["Sources/A.swift"])) as ran:
                 self.assertIs(state.bucket_seed_rebuilds_app("p-j14-seedsha", self.workspace), False)
             self.assertEqual(ran.call_args_list[1].args[0][:3], ["gh", "api", "repos/o/r/compare/seedsha...abc123"])
-            with unittest.mock.patch.object(state.subprocess, "run", side_effect=run(["Packages/X/Sources/X/A.swift"])):
+            with unittest.mock.patch.object(state, "run_bounded", side_effect=run(["Packages/X/Sources/X/A.swift"])):
                 self.assertIs(state.bucket_seed_rebuilds_app("p-j14-seedsha", self.workspace), True)
-            with unittest.mock.patch.object(state.subprocess, "run", side_effect=run(["Sources/A.swift"] * 300)):
+            with unittest.mock.patch.object(state, "run_bounded", side_effect=run(["Sources/A.swift"] * 300)):
                 self.assertIsNone(state.bucket_seed_rebuilds_app("p-j14-seedsha", self.workspace))
-            with unittest.mock.patch.object(state.subprocess, "run", side_effect=OSError("no gh")):
+            with unittest.mock.patch.object(state, "run_bounded", side_effect=OSError("no gh")):
                 self.assertIsNone(state.bucket_seed_rebuilds_app("p-j14-seedsha", self.workspace))
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": ""}):
             self.assertIsNone(state.bucket_seed_rebuilds_app("p-j14-seedsha", self.workspace))
@@ -1070,7 +1070,7 @@ class Prefer(Fixture):
             '[submodule "vendor/bonsplit"]\n\tpath = vendor/bonsplit\n\turl = x\n'
             '[submodule "ghostty"]\n\tpath = ghostty\n\turl = y\n')
         self.assertEqual(state.submodules(self.workspace), {"vendor/bonsplit", "ghostty"})
-        real = state.subprocess.run
+        real = state.run_bounded
 
         def fake(argv, **kwargs):
             if argv[:2] == ["git", "-C"]:
@@ -1079,7 +1079,7 @@ class Prefer(Fixture):
                 return unittest.mock.Mock(stdout=json.dumps(self.compared))
             return real(argv, **kwargs)
         with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
-             unittest.mock.patch.object(state.subprocess, "run", side_effect=fake):
+             unittest.mock.patch.object(state, "run_bounded", side_effect=fake):
             self.compared = ["vendor/bonsplit"]
             self.assertIs(state.bucket_seed_rebuilds_app("p-j14-seedsha", self.workspace), True)
             # ghostty ships as a prebuilt xcframework, not a package root.
@@ -1124,7 +1124,7 @@ class WorkflowCommandLines(unittest.TestCase):
                 script = script.replace('>> "$GITHUB_OUTPUT"', ">/dev/null")
                 script = script.replace("python3 scripts/ci/owned_build_state.py",
                                         f"{sys.executable} {ROOT / 'scripts/ci/owned_build_state.py'}")
-                result = subprocess.run(["bash", "-c", script], cwd=base, env=env, capture_output=True, text=True)
+                result = subprocess.run(["bash", "-c", script], cwd=base, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 # adopt runs `defaults` on macOS only after a hit; a miss here is fine.
                 self.assertEqual(result.returncode, 0, f"{step['name']}: {result.stderr[-400:]}")
                 self.assertNotIn("owned_build_state.py check STORE", result.stderr, step["name"])
@@ -1233,7 +1233,7 @@ class Wiring(unittest.TestCase):
             if root is not None:
                 env["CMUX_CI_CANONICAL_ROOT"] = root
             result = subprocess.run(["bash", "-c", self.by_id["build-slot"]["run"]], env=env,
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
             read = lambda path: path.read_text() if path.exists() else ""
             return result.returncode, read(env_file), read(out_file)
 

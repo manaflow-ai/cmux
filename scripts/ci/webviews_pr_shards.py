@@ -6,6 +6,7 @@ touches. A feat-cmux-next push runs every shard (ci-web.yml calls this only on a
     webviews_pr_shards.py --all --count N        # every shard: a push, the full-ci label, a failed pick
     webviews_pr_shards.py --base REF [--head REF] --count N --files-of 1,3   # those shards' test files
     webviews_pr_shards.py --base REF [--head REF] --count N --direct-out F   # also shard 1's and the job's touched tests
+    webviews_pr_shards.py --base REF [--head REF] --count N --files-out F    # also write picked shards' test files in one pass
 
 Prints the shard matrix as JSON (`[{"shard": 1, "shard_count": N}, ...]`) on stdout, and why on stderr.
 
@@ -130,7 +131,10 @@ def read_beyond_imports(selector: "wa.Selector", f: str) -> tuple[str, set[str]]
                 and (f in selector.closure(source) or rel in selector.text[source]):
             return f"{f} is loaded by the build input {source}", set()
     reached = set().union(*(selector.closure(t) for t in selector.graph.tests))
-    reads = set().union(*(selector.closure(t) for t in selector.always)) if selector.always else set()
+    # The route-mapped browser tests (selector.gallery) left the always-run set but still reach the reviewed harness,
+    # which reads files: their modules may read a script by name as before.
+    readers_of = selector.always | set(getattr(selector, "gallery", {}))
+    reads = set().union(*(selector.closure(t) for t in readers_of)) if readers_of else set()
     quoted = re.compile(r"[\"'`]" + re.escape(name) + r"[\"'`]")
     readers: set[str] = set()
     for source in sorted(reached - importers - {f}):
@@ -143,26 +147,27 @@ def read_beyond_imports(selector: "wa.Selector", f: str) -> tuple[str, set[str]]
 
 
 WEB_BUNDLE_KEY = Path(__file__).resolve().parents[1] / "cmux-next" / "web-bundle-key.py"
-_READS: dict[int, dict[str, set[str]]] = {}
 
 
 def out_of_tree_reads(selector: "wa.Selector") -> dict[str, set[str]]:
     """{path outside webviews/: the webviews files naming it} by web-bundle-key.py's named_paths, the rule that routes
     react-apps-check on such a path (its --checked inputs), so the router and the pick agree. Raises when the key
     script will not load: touched() then runs every shard."""
-    key = id(selector)
-    if key not in _READS:
+    # Kept on the selector itself: a cache keyed by id(selector) handed a new Selector the reads of a freed one that
+    # had the same id (a test building one Selector per change saw another tree's reads).
+    reads = getattr(selector, "_out_of_tree_reads", None)
+    if reads is None:
         import importlib.util
         spec = importlib.util.spec_from_file_location("cmux_web_bundle_key", WEB_BUNDLE_KEY)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         tops = module.repo_tops(str(selector.root))
-        reads: dict[str, set[str]] = {}
+        reads = {}
         for source, text in selector.text.items():
             for target in module.named_paths(source, text, tops):
                 reads.setdefault(target, set()).add(source)
-        _READS[key] = reads
-    return _READS[key]
+        selector._out_of_tree_reads = reads
+    return reads
 
 
 def touched(selector: "wa.Selector", files: list[str]) -> tuple[set[str] | None, str]:
@@ -234,8 +239,47 @@ def shard_files(repo: Path, shard: int, count: int, selected: set[str] | None) -
     return {wa.WEB + line for line in out.splitlines() if line}
 
 
+_DEFAULT_SHARD_FILES = shard_files
+
+
+def all_shard_files(repo: Path, count: int, selected: set[str] | None,
+                    shards: list[int] | None = None) -> dict[int, set[str]]:
+    """Every requested shard's test files (repo paths) in one run-webviews-tests.sh pass (instead of COUNT spawns).
+
+    When a test monkeypatches shard_files, delegates to shard_files for each requested shard so test doubles keep
+    working identically.
+    """
+    wanted = list(range(1, count + 1)) if shards is None else list(shards)
+    if shard_files is not _DEFAULT_SHARD_FILES:
+        return {shard: shard_files(repo, shard, count, selected) for shard in wanted}
+    env = dict(os.environ, CMUX_WEB_TEST_LIST_ALL_SHARDS="1", CMUX_WEB_TEST_SHARD_COUNT=str(count))
+    env.pop("CMUX_WEB_TEST_SHARD", None)
+    env.pop("CMUX_WEB_TEST_LIST_ONLY", None)
+    env.pop("CMUX_WEB_TEST_FILES", None)
+    env.pop("CMUX_WEB_TEST_FILES_FROM", None)
+    with tempfile.NamedTemporaryFile("w", suffix=".files", delete=False) as listing:
+        if selected:
+            listing.write("\n".join(sorted(f.removeprefix(wa.WEB) for f in selected)) + "\n")
+            env["CMUX_WEB_TEST_FILES_FROM"] = listing.name
+    try:
+        out = subprocess.run(["bash", str(RUNNER)], cwd=repo / "webviews", env=env, capture_output=True, text=True,
+                             check=True).stdout
+    except subprocess.CalledProcessError as err:
+        tail = (err.stderr or "").strip().splitlines()[-3:]
+        raise RuntimeError(f"run-webviews-tests.sh exit {err.returncode}: {' | '.join(tail)[-400:]}") from err
+    finally:
+        os.unlink(listing.name)
+    by_shard: dict[int, set[str]] = {s: set() for s in range(1, count + 1)}
+    for line in out.splitlines():
+        if not line:
+            continue
+        shard_str, _, rel = line.partition("\t")
+        by_shard[int(shard_str)].add(wa.WEB + rel)
+    return by_shard
+
+
 def with_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[str],
-                hits: dict[int, set[str]]) -> dict[int, list[str]]:
+                hits: dict[int, set[str]], split: dict[int, set[str]] | None = None) -> dict[int, list[str]]:
     """Shard 1's touched tests (webviews-relative, maybe none): its own, as it splits SELECTED (None: every file), and
     every touched test in the shards past 1 that HITS holds (each shard's touched tests, repo paths).
 
@@ -244,7 +288,7 @@ def with_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[s
     (the lowest shard holding one): that job paid its own checkout, install, bundle build and engines, about 5 min
     on the owned runner, for a median of 1 test file (11-22 20Z to 11-23 02Z), and shard 1 pays them already.
     """
-    mine = shard_files(repo, 1, count, selected) & direct if direct else set()
+    mine = ((split[1] if split is not None and 1 in split else shard_files(repo, 1, count, selected)) & direct) if direct else set()
     for hit in hits.values():
         mine |= hit
     return {1: sorted(f.removeprefix(wa.WEB) for f in mine)}
@@ -258,9 +302,9 @@ FOLD_MAX = 40
 
 
 def fold_into_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[str],
-                     own: dict[int, list[str]]) -> dict[int, list[str]]:
+                     own: dict[int, list[str]], split: dict[int, set[str]] | None = None) -> dict[int, list[str]]:
     """Shard 1's touched tests plus every test OWN names, as one list for shard 1 alone."""
-    mine = with_shard1(repo, count, selected, direct, {})[1]
+    mine = with_shard1(repo, count, selected, direct, {}, split=split)[1]
     extra = [f for files in own.values() for f in files]
     return {1: sorted({*mine, *extra})}
 
@@ -271,7 +315,8 @@ def sampled_shards(head_sha: str, count: int) -> list[int]:
     return sorted(random.Random(head_sha).sample(rest, min(SAMPLE_COUNT, len(rest))))
 
 
-def pick(repo: Path, base: str, head: str, count: int) -> tuple[list[int], str, dict[int, list[str]]]:
+def pick(repo: Path, base: str, head: str, count: int,
+         _ctx: dict | None = None) -> tuple[list[int], str, dict[int, list[str]]]:
     """The shards to run, why, and for each shard from 2 to N its touched tests (webviews-relative)."""
     everything = list(range(1, count + 1))
     try:
@@ -279,6 +324,9 @@ def pick(repo: Path, base: str, head: str, count: int) -> tuple[list[int], str, 
     except subprocess.CalledProcessError as err:
         return everything, f"cannot diff {base}..{head} ({err.stderr.strip()})", {}
     selector = wa.Selector(repo)
+    if _ctx is not None:
+        _ctx["files"] = files
+        _ctx["selector"] = selector
     sampled_inputs = sorted(f for f in files if SAMPLED.search(f))
     if sampled_inputs and os.environ.get("CI_WEBVIEWS_CI_EDIT_SAMPLE", "1") != "0":
         # The rest of the change decides as it would alone: a build input there still runs every shard.
@@ -290,32 +338,38 @@ def pick(repo: Path, base: str, head: str, count: int) -> tuple[list[int], str, 
         sample = sampled_shards(head_sha, count)
         # The sampled shards run their whole split (the selection is every file for these inputs); touched tests
         # in the other shards past 1 run in shard 1, as below.
-        hits = {shard: shard_files(repo, shard, count, None) & direct for shard in everything[1:]
-                if direct and shard not in sample}
+        needed = [shard for shard in everything[1:] if shard not in sample]
+        split = all_shard_files(repo, count, None, needed) if direct else {}
+        hits = {shard: split[shard] & direct for shard in needed if direct}
         hits = {shard: hit for shard, hit in hits.items() if hit}
         outside = sum(len(hit) for hit in hits.values())
         why = (f"{', '.join(sampled_inputs)} changed: shard 1 and {SAMPLE_WHY} {','.join(map(str, sample))} of "
                f"{count} (from head {head_sha[:12]})" + (f", and {outside} touched tests in shard 1" if hits else ""))
-        return sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits)
+        return sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits, split=split)
     direct, why = touched(selector, files)
     if direct is None:
         return everything, why, {}
     if not direct:
         return [1], "the change touches no webviews test", {1: []}
     selected, _ = selector.select(files)  # what each shard runs (None: every file), as the shards pick it
-    hits = {shard: shard_files(repo, shard, count, selected) & direct for shard in everything[1:]}
+    split = all_shard_files(repo, count, selected, everything[1:])
+    if _ctx is not None:
+        _ctx["selected"] = selected
+        _ctx["has_selected"] = True
+        _ctx["split"] = split
+    hits = {shard: split[shard] & direct for shard in everything[1:]}
     hits = {shard: hit for shard, hit in hits.items() if hit}
     if not hits:
-        return [1], f"{len(direct)} touched tests, all in shard 1", with_shard1(repo, count, selected, direct, {})
+        return [1], f"{len(direct)} touched tests, all in shard 1", with_shard1(repo, count, selected, direct, {}, split=split)
     # One job carries every touched test outside shard 1: a dozen files do not need a runner each, and each shard
     # job pays its own checkout, install and engines before its first test. It takes the lowest picked number.
     first = min(hits)
     own = {first: sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)}
     if len(own[first]) <= FOLD_MAX:
         return ([1], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 folded into shard 1's job",
-                fold_into_shard1(repo, count, selected, direct, own))
+                fold_into_shard1(repo, count, selected, direct, own, split=split))
     return ([1, first], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 in one job",
-            {**own, **with_shard1(repo, count, selected, direct, {})})
+            {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
 
 
 def classes_on() -> bool:
@@ -453,7 +507,8 @@ def fast_why(repo: Path, selector: "wa.Selector", base: str, head: str, f: str) 
     return ""
 
 
-def classify(repo: Path, base: str, head: str, count: int) -> tuple[str, list[int], str, dict[int, list[str]]]:
+def classify(repo: Path, base: str, head: str, count: int,
+             _ctx: dict | None = None) -> tuple[str, list[int], str, dict[int, list[str]]]:
     """(class, the shards to run, the rule that fired, the touched tests of the one shard past 1)."""
     everything = list(range(1, count + 1))
     try:
@@ -464,6 +519,9 @@ def classify(repo: Path, base: str, head: str, count: int) -> tuple[str, list[in
     if why and not full_to_batch():
         return "full", everything, why, {}
     selector = wa.Selector(repo)
+    if _ctx is not None:
+        _ctx["files"] = files
+        _ctx["selector"] = selector
     fast = {f: fast_why(repo, selector, base, head, f) for f in files}
     rest = [f for f in files if not fast[f]]
     if not rest and not why:
@@ -482,29 +540,35 @@ def classify(repo: Path, base: str, head: str, count: int) -> tuple[str, list[in
         head_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", head], capture_output=True, text=True,
                                   check=True).stdout.strip()
         sample = sampled_shards(head_sha, count)
-        hits = {shard: shard_files(repo, shard, count, None) & direct for shard in everything[1:]
-                if direct and shard not in sample}
+        needed = [shard for shard in everything[1:] if shard not in sample]
+        split = all_shard_files(repo, count, None, needed) if direct else {}
+        hits = {shard: split[shard] & direct for shard in needed if direct}
         hits = {shard: hit for shard, hit in hits.items() if hit}
         outside = sum(len(hit) for hit in hits.values())
         more = f" (and {len(wide) - 1} more)" if len(wide) > 1 else ""
         why = (f"{wide[0]}{more}: shard 1 and {SAMPLE_WHY} {','.join(map(str, sample))} of {count} (from head "
                f"{head_sha[:12]})" + (f", and {outside} touched tests in shard 1" if hits else ""))
-        return "sampled", sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits)
+        return "sampled", sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits, split=split)
     if not direct:
         return "sampled", [1], "the change touches no webviews test: shard 1's checks, no test file", {1: []}
     selected, _ = selector.select(rest)
-    hits = {shard: shard_files(repo, shard, count, selected) & direct for shard in everything[1:]}
+    split = all_shard_files(repo, count, selected, everything[1:])
+    if _ctx is not None and rest == files:
+        _ctx["selected"] = selected
+        _ctx["has_selected"] = True
+        _ctx["split"] = split
+    hits = {shard: split[shard] & direct for shard in everything[1:]}
     hits = {shard: hit for shard, hit in hits.items() if hit}
     if not hits:
         return ("sampled", [1], f"{len(direct)} touched tests, all in shard 1",
-                with_shard1(repo, count, selected, direct, {}))
+                with_shard1(repo, count, selected, direct, {}, split=split))
     first = min(hits)
     own = {first: sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)}
     if len(own[first]) <= FOLD_MAX:
         return ("sampled", [1], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 folded into shard 1's job",
-                fold_into_shard1(repo, count, selected, direct, own))
+                fold_into_shard1(repo, count, selected, direct, own, split=split))
     return ("sampled", [1, first], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 in one job",
-            {**own, **with_shard1(repo, count, selected, direct, {})})
+            {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
 
 
 HOW_FULL = ("To run every shard, add the `full-ci` label and re-run (into feat-cmux-next the post-merge batch runs "
@@ -513,20 +577,51 @@ HOW_FULL = ("To run every shard, add the `full-ci` label and re-run (into feat-c
             "to `0`.")
 
 
-def summary(cls: str, shards: list[int], count: int, why: str) -> str:
-    """The step summary's section: the class, the rule that fired, and how to get a full run."""
+def summary(cls: str, shards: list[int], count: int, why: str, route: str = "") -> str:
+    """The step summary's section: the class, the rule that fired, how to get a full run, and the route edges' state
+    (webviews_affected.Selector.route_status): off, its browser tests run only in the post-merge batch."""
     head = f"### react-apps-check: {cls or 'pick'}, {len(shards)} of {count} shards ({','.join(map(str, shards))})\n\n"
-    return head + f"Rule: {why}.\n" + ("" if cls == "full" else f"\n{HOW_FULL}\n")
+    return (head + f"Rule: {why}.\n" + ("" if cls == "full" else f"\n{HOW_FULL}\n")
+            + (f"\n{route_line(route)}\n" if route else ""))
+
+
+def route_line(route: str) -> str:
+    if route.startswith("on:"):
+        return f"Route edges {route}."
+    return (f"**Route edges {route}.** Until that is fixed in cmux-infra's webviews_affected.py, those browser tests "
+            "run only in the post-merge batch, never on a pull request.")
+
+
+def route_status(ctx: dict) -> str:
+    """The pick's Selector's route status, or "" when the pick built none (an every-shard rule fired first)."""
+    selector = ctx.get("selector")
+    try:
+        return selector.route_status() if selector is not None else ""
+    except Exception as err:  # noqa: BLE001 - the summary line never fails the pick
+        return f"unknown ({type(err).__name__}: {err})"
 
 
 def files_of(repo: Path, base: str, head: str, count: int, shards: list[int],
-             direct: dict[str, list[str]] | None = None) -> list[str]:
+             direct: dict[str, list[str]] | None = None,
+             *, selector: "wa.Selector | None" = None,
+             changed_files: list[str] | None = None,
+             cached_selected: tuple[bool, set[str] | None] | None = None,
+             cached_split: dict[int, set[str]] | None = None) -> list[str]:
     """The test files SHARDS run for BASE..HEAD (webviews-relative), as each splits them, and every touched test list
     DIRECT (--direct-out's map) hands a shard: shard 1 runs touched tests from the other shards' shares."""
-    selected, _ = wa.Selector(repo).select(wa.changed(repo, base, head))
+    if cached_selected is not None and cached_selected[0]:
+        selected = cached_selected[1]
+    else:
+        sel = selector if selector is not None else wa.Selector(repo)
+        files = changed_files if changed_files is not None else wa.changed(repo, base, head)
+        selected, _ = sel.select(files)
+    if cached_split is not None and all(s in cached_split for s in shards):
+        split = cached_split
+    else:
+        split = all_shard_files(repo, count, selected, shards)
     out: set[str] = set()
     for shard in shards:
-        out |= shard_files(repo, shard, count, selected)
+        out |= split[shard]
     names = {f.removeprefix(wa.WEB) for f in out}
     for listed in (direct or {}).values():
         names |= set(listed)
@@ -545,6 +640,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="write {shard: [touched test files]}: shard 1's, every touched test outside a sampled shard (JSON)")
     ap.add_argument("--direct-in", type=Path,
                     help="with --files-of: also print the touched tests of this --direct-out map (a missing file adds none)")
+    ap.add_argument("--files-out", type=Path,
+                    help="when picking fewer than --count shards: also write the picked shards' test files (one a line) in this pass")
     ap.add_argument("--summary", type=Path, help="append the pick to this Markdown file (the job's step summary)")
     ap.add_argument("--class-out", type=Path, help="write the push class (fast, sampled, full) to this file")
     ap.add_argument("--full-why", help="with --all: the rule that ran every shard, for --summary (a push, full-ci)")
@@ -573,27 +670,53 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--base is required without --all")
     own: dict[int, list[str]] = {}
     cls = ""
+    ctx: dict = {}
     try:
         if classes_on():
-            cls, shards, why, own = classify(args.repo, args.base, args.head, args.count)
+            cls, shards, why, own = classify(args.repo, args.base, args.head, args.count, _ctx=ctx)
         else:
-            shards, why, own = pick(args.repo, args.base, args.head, args.count)
+            shards, why, own = pick(args.repo, args.base, args.head, args.count, _ctx=ctx)
     except Exception as err:  # noqa: BLE001 - any failure runs every shard
         cls, shards, why, own = ("full" if classes_on() else ""), list(range(1, args.count + 1)), \
             f"the pick failed ({type(err).__name__}: {err})", {}
     if args.class_out:
         args.class_out.write_text(cls + "\n")
+    direct_map = {str(k): v for k, v in own.items()}
     if args.direct_out:
         # No entry for a shard (an empty map on every-shard picks) runs that shard's whole affected split; shard 1's
         # entry, even an empty list, runs just those tests.
-        args.direct_out.write_text(json.dumps({str(k): v for k, v in own.items()}, separators=(",", ":")) + "\n")
+        args.direct_out.write_text(json.dumps(direct_map, separators=(",", ":")) + "\n")
+    if args.files_out:
+        args.files_out.unlink(missing_ok=True)
+        if len(shards) < args.count:
+            try:
+                cached_sel = (True, ctx["selected"]) if ctx.get("has_selected") else None
+                picked_files = files_of(
+                    args.repo, args.base, args.head, args.count, shards, direct_map,
+                    selector=ctx.get("selector"),
+                    changed_files=ctx.get("files"),
+                    cached_selected=cached_sel,
+                    cached_split=ctx.get("split"),
+                )
+                tmp = args.files_out.with_name(args.files_out.name + ".tmp")
+                tmp.write_text("".join(f + "\n" for f in picked_files))
+                os.replace(tmp, args.files_out)
+                print(f"webviews pr shards: {len(picked_files)} test files in shards {chr(44).join(map(str, shards))}",
+                      file=sys.stderr)
+            except Exception as err:  # noqa: BLE001 - best-effort handoff, matches ci-web.yml fallback
+                print(f"webviews pr shards: --files-out skipped ({type(err).__name__}: {err})", file=sys.stderr)
     print(f"webviews pr shards: {len(shards)} of {args.count} ({','.join(map(str, shards))}): {why}", file=sys.stderr)
+    route = route_status(ctx)
+    if route:
+        print(f"webviews pr shards: route edges {route}", file=sys.stderr)
     if args.summary and cls:
         with args.summary.open("a") as out:
-            out.write(summary(cls, shards, args.count, why))
+            out.write(summary(cls, shards, args.count, why, route))
     elif args.summary:
         with args.summary.open("a") as out:
             out.write(f"### react-apps-check shards: {len(shards)} of {args.count} ({','.join(map(str, shards))})\n\n{why}.\n")
+            if route:
+                out.write(f"\n{route_line(route)}\n")
             if SAMPLE_WHY in why:
                 out.write("\nThis run samples shards instead of running all of them. To run every shard, add the "
                           "`full-ci` label and re-run; to turn sampling off for every pull request, set the repository "

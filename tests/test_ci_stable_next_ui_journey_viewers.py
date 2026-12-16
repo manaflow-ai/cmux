@@ -228,6 +228,25 @@ class CliOpenStepTests(unittest.TestCase):
         self.assertTrue(journey.steps[-1]["ok"], journey.steps[-1])
         self.assertEqual(journey.argv[-1][:5], ("--app-socket", "/nonexistent", "open", "--focus", "true"))
 
+    def test_markdown_tab_titled_by_its_heading_passes(self):
+        # cmux NEXT Stable runs 48487634276 and 48504241149 (2026-12-10): the CLI opened the file and its tab was
+        # selected, titled "cmux open", the document's first heading, not its file name; the step failed on the name.
+        with tempfile.TemporaryDirectory() as root:
+            doc = Path(root) / "stable-journey-cli.md"
+            doc.write_text("# cmux open\n\nOpened with the bundled CLI.\n", encoding="utf-8")
+            journey = CliOpenJourney((0, "opened"), shows="cmux open")
+            journey.cli_open_step(doc)
+            self.assertTrue(journey.steps[-1]["ok"], journey.steps[-1])
+
+    def test_another_markdown_tab_selected_fails(self):
+        # The journey's earlier markdown tab (heading "cmux stable journey") must not stand in for the CLI's file.
+        with tempfile.TemporaryDirectory() as root:
+            doc = Path(root) / "stable-journey-cli.md"
+            doc.write_text("# cmux open\n\nOpened with the bundled CLI.\n", encoding="utf-8")
+            journey = CliOpenJourney((0, "opened"), shows="cmux stable journey")
+            journey.cli_open_step(doc)
+            self.assertFalse(journey.steps[-1]["ok"])
+
     def test_cli_error_fails(self):
         journey = CliOpenJourney((3, "no cmux app is running"), shows="stable-journey-cli.md")
         journey.cli_open_step(Path("/tmp/stable-journey-cli.md"))

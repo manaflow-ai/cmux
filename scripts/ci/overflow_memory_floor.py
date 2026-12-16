@@ -29,6 +29,11 @@ from pathlib import Path
 
 import yaml
 
+ROOT_TESTS = Path(__file__).resolve().parents[2] / "tests"
+if str(ROOT_TESTS) not in sys.path:
+    sys.path.append(str(ROOT_TESTS))
+import workflow_jobs  # noqa: E402  (the one runs-on reader)
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # The shapes each overflow variable can name: the Namespace and Blacksmith shapes the pool writer and the operators
@@ -103,7 +108,7 @@ def misfits(root=ROOT):
         for jid, job in ((doc or {}).get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
-            tier = tier_of(str(job.get("runs-on", "")))
+            tier = tier_of(workflow_jobs.runs_on(job))
             if tier is None:
                 continue
             name = job.get("name", jid)

@@ -5,13 +5,15 @@ A missing live build must fail its job so retry/alerting can see it. Cloud chann
 delivery is unrelated: a Linux failure must not prevent publishing Mac bytes.
 """
 import os
+import sys
 import re
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-import workflow_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 from runs_on_labels import _Evaluator, _Parser
 
 ROOT = Path(__file__).resolve().parents[1]

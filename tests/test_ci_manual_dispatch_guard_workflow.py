@@ -2,11 +2,14 @@
 """Contracts for the manual-dispatch guard's CI-side check and its non-main dispatch route."""
 
 from pathlib import Path
+import sys
 import unittest
 
 import yaml
-from test_seed_derived_data import evaluate, github_context
-import workflow_jobs
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gha_expr_eval import evaluate, github_context  # noqa: E402  (beside this file: on sys.path first)
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"

@@ -148,6 +148,13 @@ import github_spend  # noqa: E402 - per-token request counts, reported when the 
 LARGE = "blacksmith-12vcpu-macos-26"
 SMALL = "blacksmith-6vcpu-macos-26"
 LABELS = (LARGE, SMALL)
+# Owned Mac role labels are the legacy Xcode-specific glaeda names and the
+# unified mac-* names used by current workflows. Both appear in the janitor's
+# pool and gate snapshots and need the same queue health accounting.
+def owned_role_label(label: str) -> bool:
+    return label.startswith(("glaeda-", "mac-"))
+
+
 # Every Blacksmith macOS label draws on one organization pool; cmux-next places only on LABELS, but the
 # others' jobs use the same vCPUs (classic CI's vars.MACOS_RUNNER_15 is blacksmith-6vcpu-macos-15).
 POOL_LABELS = (*LABELS, "blacksmith-6vcpu-macos-15")
@@ -625,7 +632,7 @@ def seen(snapshot: Mapping[str, Any] | None, now: dt.datetime) -> Seen | None:
              if _field(pools, label, "queued") else 0.0 for label in LABELS}
     reserved = {label: _field(pools, label, "reserved_queued") for label in LABELS}
     owned = {str(label): float(_field(pools, str(label), "oldest_queued_minutes")) + age
-             for label in pools if str(label).startswith("glaeda-") and _field(pools, str(label), "queued")}
+             for label in pools if owned_role_label(str(label)) and _field(pools, str(label), "queued")}
     if isinstance(gate_labels, Mapping):
         for label in owned:
             entry = gate_labels[label]
@@ -636,8 +643,8 @@ def seen(snapshot: Mapping[str, Any] | None, now: dt.datetime) -> Seen | None:
             except (TypeError, ValueError):
                 owned[label] = OWNED_HEALTH_QUEUE_SECONDS / 60
     owned_queued = {str(label): _field(pools, str(label), "queued")
-                    for label in pools if str(label).startswith("glaeda-") and _field(pools, str(label), "queued")}
-    labels = {str(label) for label in pools if str(label).startswith("glaeda-")}
+                    for label in pools if owned_role_label(str(label)) and _field(pools, str(label), "queued")}
+    labels = {str(label) for label in pools if owned_role_label(str(label))}
     full: dict[str, bool] = {}
     known: dict[str, bool] = {}
     for label in labels:
@@ -655,7 +662,7 @@ def seen(snapshot: Mapping[str, Any] | None, now: dt.datetime) -> Seen | None:
     # one-label key says that label itself starts nothing. Only a fresh snapshot says so: an older one's
     # unserved label may have started since.
     unserved = frozenset(str(key) for key in (snapshot.get("unserved") or ()) if fresh is not None
-                         and isinstance(key, str) and key.startswith("glaeda-") and "+" not in key)
+                         and isinstance(key, str) and owned_role_label(key) and "+" not in key)
     return Seen(waits=waits, age=age, reserved={k: v for k, v in reserved.items() if v}, owned=owned,
                 owned_queued=owned_queued, owned_full=full, owned_full_known=known, snapshot=snapshot,
                 observed_at=now, stale=fresh is None, dead=dead(snapshot, now),

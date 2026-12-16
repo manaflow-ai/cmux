@@ -771,10 +771,20 @@ def charged_jobs(run: Mapping[str, Any]) -> int:
     return run_jobs("test-ios", "" if fields[2] == "simulator" else fields[2])
 
 
-def runner_host(runner: Mapping[str, Any]) -> str:
+def runner_host(runner: Mapping[str, Any], *, all_names: Collection[str] = ()) -> str:
     """The mini a runner instance runs on, from its name (its id when it has none)."""
     name = str(runner.get("name") or "")
-    return RUNNER_INSTANCE_SUFFIX.sub("", name) if name else f"#{runner.get('id')}"
+    if not name:
+        return f"#{runner.get('id')}"
+    if "-glaeda" in name:
+        return RUNNER_INSTANCE_SUFFIX.sub("", name)
+    if all_names:
+        if any(other.startswith(name + "-") and other[len(name) + 1:].isdigit() for other in all_names):
+            return name
+        m = re.fullmatch(r"(.+)-[0-9]+", name)
+        if m and m.group(1) in all_names:
+            return m.group(1)
+    return re.sub(r"-[0-9]+$", "", name)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -809,8 +819,8 @@ def on_runner(job: Mapping[str, Any]) -> bool:
 
 
 def hosted_macos(label: str) -> bool:
-    """A Blacksmith (blacksmith-*-macos-*) or GitHub-hosted (macos-*) label: owned labels are glaeda-*."""
-    return not label.startswith("glaeda-") and "macos" in label
+    """A Blacksmith (blacksmith-*-macos-*) or GitHub-hosted (macos-*) label: owned labels are mac-*/cmux-*/glaeda-*."""
+    return not label.startswith(("glaeda-", "mac-", "cmux-")) and "macos" in label
 
 
 def picked_unmarked(run: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]]) -> bool:

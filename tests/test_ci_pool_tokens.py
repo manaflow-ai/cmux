@@ -77,7 +77,7 @@ class Mint(unittest.TestCase):
             out = subprocess.run(["openssl", "genrsa", "2048"], capture_output=True, text=True, check=True).stdout
             cls.keys.append(out)
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -137,6 +137,19 @@ class Mint(unittest.TestCase):
         self.assertIn("pool token 2: HTTP 401", done.stdout)
         self.assertIn("pool token 3: hour spent", done.stdout)
         self.assertNotIn("ghs_dead", written + done.stdout)
+
+    def test_dead_pool_tokens_and_a_github_token_fallback_are_annotations(self) -> None:
+        # RC cmux-tui run 48672197751 (2026-12-11): all 5 pool tokens answered 401 and the job ran on a spent
+        # github.token with nothing on the run's summary. Both now show as workflow warnings.
+        done, written = self.run_script(CI_POOL_TOKENS="ghs_goblin1 ghs_dead")
+        self.assertIn("::warning title=CI pool tokens expired::pool token 2: HTTP 401", done.stdout)
+        self.assertNotIn("title=CI on github.token", done.stdout)
+        done, written = self.run_script(CI_POOL_TOKENS="ghs_dead ghs_dead")
+        self.assertEqual((done.returncode, written), (0, ""))
+        self.assertIn("::warning title=CI on github.token::no CI pool token is live", done.stdout)
+        self.assertNotIn("ghs_dead", done.stdout)
+        done, _ = self.run_script(CI_POOL_TOKENS="ghs_goblin1")
+        self.assertNotIn("::warning", done.stdout)
 
     def test_given_pool_tokens_join_the_minted_pools(self) -> None:
         done, written = self.run_script(CI_POOL_APPS=self.apps(2), CI_POOL_KEYS="\n".join(self.keys),
@@ -203,6 +216,29 @@ class Wiring(unittest.TestCase):
                 self.assertEqual(env["GH_TOKEN_SPARES"], "${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}")
                 runs = " ".join(str(s.get("run", "")) for s in steps(workflow, job))
                 self.assertIn("gh_budget_wait.sh --install", runs)
+
+
+class Spread(unittest.TestCase):
+    """Leo, 2026-12-09: "we need to route our tokens better. we have like 30k+ so like we need that to be useing all
+    our apps". Runs land on each pool App in proportion to its headroom (calls left per second to its reset)."""
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(SCRIPT.parent))
+        import ci_pool_tokens  # noqa: PLC0415
+        self.mod = ci_pool_tokens
+        self.mod.RATE.clear()
+
+    def test_without_readings_it_rotates_by_run_id(self) -> None:
+        toks = [("a", "ta"), ("b", "tb"), ("c", "tc")]
+        self.assertEqual(self.mod.spread(toks, 1)[0], ("b", "tb"))
+
+    def test_first_pick_follows_headroom_over_many_runs(self) -> None:
+        toks = [("a", "ta"), ("b", "tb"), ("c", "tc")]
+        self.mod.RATE.update({"ta": 1.0, "tb": 3.0, "tc": 0.0})
+        firsts = [self.mod.spread(toks, seed)[0][0] for seed in range(4000)]
+        self.assertNotIn("c", firsts)
+        self.assertAlmostEqual(firsts.count("b") / len(firsts), 0.75, delta=0.04)
+        self.assertEqual(sorted(self.mod.spread(toks, 7)), sorted(toks))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Iterable
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 UI_PATHS = (
@@ -51,7 +54,7 @@ def with_try_line(body: str | None, files: Iterable[Any], pr: str | None) -> str
 
 
 def gh(*args: str, stdin: str | None = None) -> str:
-    return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, check=True, timeout=60).stdout
+    return run_bounded(["gh", *args], input=stdin, capture_output=True, text=True, check=True, timeout=60).stdout
 
 
 def add_try_line(repo: str, pr: str, files: list[Any], event_body: str | None) -> str:

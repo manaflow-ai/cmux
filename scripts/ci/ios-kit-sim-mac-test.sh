@@ -34,15 +34,19 @@ if [[ ${#filters[@]} -eq 0 ]]; then
 fi
 echo "simulator test filter: ${filters[*]}"
 # Xcode's build/test split: the job's "Build the iOS simulator tests for the pool" step (KIT_SIM_PREBUILT=success)
-# already ran `xcodebuild build-for-testing` of this scheme into this DerivedData, so run its .xctestrun with
+# already ran `xcodebuild build-for-testing` of this scheme into its own DerivedData (pool-build), so run its .xctestrun with
 # `test-without-building` instead of a second build. A plain `xcodebuild test` rebuilt it for the concrete
 # destination: base run 46148625284 (11-28 13:21Z) spent 209 s in build-for-testing, then 478 s in this step, whose
 # tests alone run 200 to 260 s (ios_fast_verdict.sh), and 197 s in the bench step for about a minute of tests.
 # Leo, 2026-11-27 (ask-3ff6f851cf): "potentially the build/test dichotomy that xcode sometimes have too...".
 # No products (the build fleet's artifact went to the pool instead, or the build failed): build and test as before.
+# The pool build has its own DerivedData (pool-build, scripts/ci/ios-sim-pool.sh pack), read here only after it
+# succeeded: a build that timed out can still hold its build.db, and a test built into the same folder failed
+# "database is locked" before any test ran (job 152636401901, 2026-12-15).
 derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
 action=test
-if [[ "${KIT_SIM_PREBUILT:-}" == success ]] && compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then
+if [[ "${KIT_SIM_PREBUILT:-}" == success ]] && compgen -G "$derived/pool-build/Build/Products/*.xctestrun" >/dev/null; then
+  derived="$derived/pool-build"
   action=test-without-building
 fi
 echo "simulator tests: xcodebuild $action (KIT_SIM_PREBUILT=${KIT_SIM_PREBUILT:-unset})"
@@ -94,6 +98,13 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# A runner that crashed fails every test it had not finished with one line, "Crash: xctest at <symbol>": print the
+# crash report's message and crashed thread, which name the test and the reason. Empty when nothing crashed.
+# (Read into a variable: under pipefail, `grep -q` ending the pipe early failed it and nothing was printed, step 3b61cfc6f1c1.)
+crashes="$(xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/ios-sim.xcresult" --compact 2>/dev/null | grep -Eo 'Crash: |crashed with signal' | sort -u || true)"
+if [[ -n "$crashes" ]]; then
+  python3 -I "$here/ios_kit_crash_report.py" "$(( SECONDS - started ))" "$RUNNER_TEMP/ios-sim.xcresult" || true
+fi
 # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
 # @MainActor suites their frames measured those suites' work too (T43). Same products, no build. 360 s: the pass ran
 # 183 s of tests for 11 ids on a fleet Mac (T54, 2026-12-06), and the main run at its bound plus this cap stays

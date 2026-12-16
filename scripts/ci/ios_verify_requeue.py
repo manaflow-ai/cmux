@@ -38,6 +38,8 @@ import os
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PARKED_PREFIX = "ios-verify-parked-"
 # `none`: a request job parked a head no fleet step holds yet (it got no dispatch through a spent rate limit).
@@ -60,7 +62,7 @@ def backoff_s(n: int) -> int:
 
 
 def run(*cmd: str, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout)
+    return run_bounded(list(cmd), capture_output=True, text=True, timeout=timeout)
 
 
 def parse(key: str) -> tuple[int, str, list[str]] | None:

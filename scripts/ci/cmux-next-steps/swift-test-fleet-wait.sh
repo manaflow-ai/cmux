@@ -24,19 +24,36 @@ log="${RUNNER_TEMP:-/tmp}/swift-test-fleet.log"
 # The Mac job's CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 27 for an Xcode 27 app, else 26.
 sdk=26
 [[ "${XCODE_APP:-}" == *Xcode_27* ]] && sdk=27
-# A pull request's changed suites: the fleet takes an env value of at most 1024 bytes (cmux-ci ciStepMaxEnvValue),
-# so a longer filter keeps the suites that fit, as the tip suite's does (classify-pull-request-paths.sh), and names the
-# rest; they run in the tip suite after the merge.
-if [[ "${SWIFT_SUITES_ONLY:-}" == 1 && ${#SWIFT_PRIORITY_FILTER} -gt 1014 && "$SWIFT_PRIORITY_FILTER" =~ ^\.\*\((.*)\)\\\.$ ]]; then
+# Swift Testing uses Target.Suite/test identifiers, while XCTest may use dots.
+# Normalize old router filters and the tip suite's boundary form before dispatch.
+# Suite names are identifiers; the fleet's 1024-byte limit includes both boundaries.
+if [[ "${SWIFT_SUITES_ONLY:-}" == 1 ]]; then
+  SWIFT_PRIORITY_FILTER=${SWIFT_PRIORITY_FILTER:-}
+  legacy='^\.\*\(([A-Za-z_][A-Za-z_0-9]*(\|[A-Za-z_][A-Za-z_0-9]*)*)\)\\\.$'
+  boundary='^\[\./\]\(([A-Za-z_][A-Za-z_0-9]*(\|[A-Za-z_][A-Za-z_0-9]*)*)\)\[\./\]$'
+  if ! [[ "$SWIFT_PRIORITY_FILTER" =~ $legacy || "$SWIFT_PRIORITY_FILTER" =~ $boundary ]]; then
+    echo "verdict=fail" >>"$out"
+    echo "::error title=cmux-next swift test (build fleet)::invalid or empty changed-suite filter"
+    exit 1
+  fi
   listed="${BASH_REMATCH[1]}"
   IFS='|' read -r -a suites < <(printf '%s\n' "$listed")
   kept="" cut=()
   for suite in "${suites[@]}"; do
     candidate="${kept:+$kept|}$suite"
-    if (( ${#candidate} + 6 > 1014 )); then cut+=("$suite"); else kept="$candidate"; fi
+    if (( ${#candidate} + 10 > 1024 )); then cut+=("$suite"); else kept="$candidate"; fi
   done
-  SWIFT_PRIORITY_FILTER=".*($kept)\\."
-  echo "::warning title=cmux-next swift test (build fleet)::${#cut[@]} changed suite(s) left out to keep the filter within 1024 bytes: ${cut[*]}"
+  if [[ -z "$kept" ]]; then
+    echo "verdict=fail" >>"$out"
+    echo "::error title=cmux-next swift test (build fleet)::no selected suite fits the fleet env limit"
+    exit 1
+  fi
+  SWIFT_PRIORITY_FILTER="[./]($kept)[./]"
+  echo "### Requested Swift suites: ${kept//|/, }" >>"$summary"
+  if (( ${#cut[@]} )); then
+    echo "::warning title=cmux-next swift test (build fleet)::${#cut[@]} changed suite(s) left out to keep the filter within 1024 bytes: ${cut[*]}"
+    echo "- Deferred to tip suite: ${cut[*]}" >>"$summary"
+  fi
 fi
 status=0
 "$client" run --class isolated --script scripts/ci/cmux-next-steps/swift-test-fleet-step.sh --ref "$REF" \

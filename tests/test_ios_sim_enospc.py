@@ -11,6 +11,7 @@ test here that fails without its fix.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import select
@@ -27,6 +28,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_sim_enospc  # noqa: E402
+
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
 
 TOOL = ROOT / "scripts" / "ci" / "ios_sim_enospc.py"
 SIM = ROOT / "scripts" / "ci" / "cmux-next-ios-sim.sh"
@@ -167,14 +173,9 @@ class Watch(unittest.TestCase):
             pass
 
     def assert_gone(self, pid: int) -> None:
-        for _ in range(50):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return
-            time.sleep(0.1)
-        os.kill(pid, signal.SIGKILL)
-        self.fail("the step's child kept running")
+        if not process_gone.died(pid, within=5):
+            self.kill_quietly(pid)
+            self.fail("the step's child kept running")
 
     def ask(self, watch: subprocess.Popen) -> tuple[int, str]:
         """The cleanup's ask: SIGTERM, then the exit status."""
@@ -185,9 +186,8 @@ class Watch(unittest.TestCase):
 
     def wait_for_cleanup(self, step: subprocess.Popen, kid: int) -> None:
         # The real step is still alive during its trap. Keep the fixture alive until the watch replies too.
-        poller = select.poll()
-        poller.register(step.stdout, select.POLLIN)
-        self.assertTrue(poller.poll(20_000), "the step did not enter its TERM trap")
+        readable, _, _ = select.select([step.stdout], [], [], 20)
+        self.assertTrue(readable, "the step did not enter its TERM trap")
         self.assertEqual(step.stdout.readline(), "cleanup\n")
         self.assert_gone(kid)
 

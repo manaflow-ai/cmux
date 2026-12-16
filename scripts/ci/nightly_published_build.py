@@ -59,12 +59,22 @@ LEGACY = {"sign_stage"}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
-# nightly-next-one (vars.NIGHTLY_NEXT_ONE_JOB, default on) builds and publishes in one job, with the outputs both name.
-ONE_JOB = "nightly-next-one"
+# nightly-next-one (vars.NIGHTLY_NEXT_ONE_JOB, default on) builds and signs; nightly-next-one-publish publishes on a
+# pool runner and forwards every nightly-next-one output (RFD 0217). A run from before the split has nightly-next-one
+# alone, with the same outputs.
+ONE_JOB = "nightly-next-one-publish"
+SIGNER_JOB = "nightly-next-one"
+
+
+def _one(needs: dict) -> dict:
+    for job in (ONE_JOB, SIGNER_JOB):
+        if (needs.get(job) or {}).get("result") not in (None, "", "skipped"):
+            return needs.get(job) or {}
+    return needs.get(ONE_JOB) or needs.get(SIGNER_JOB) or {}
 
 
 def record(needs: dict, run_id: str, attempt: str, sha: str) -> dict[str, str]:
-    one = needs.get(ONE_JOB) or {}
+    one = _one(needs)
     if one.get("result") not in (None, "", "skipped"):
         needs = {**needs, "publish-nightly": one, "build-nightly-app": one}
     out = {"source_run": run_id, "source_attempt": attempt, "source_sha": sha,
@@ -75,7 +85,7 @@ def record(needs: dict, run_id: str, attempt: str, sha: str) -> dict[str, str]:
         outputs = (needs.get(job) or {}).get("outputs") or {}
         for name in names:
             out[prefix + name] = str(outputs.get(name) or "")
-    out["one_pkg"] = str(((needs.get(ONE_JOB) or {}).get("outputs") or {}).get("pkg") or "")
+    out["one_pkg"] = str((one.get("outputs") or {}).get("pkg") or "")
     publish_attempt = str(((needs.get("publish-nightly") or {}).get("outputs") or {}).get("attempt") or "")
     out["publish_attempt"] = publish_attempt if publish_attempt.isdigit() else ""
     # nightly-next-one's notes start from the live feed's published commit (publish-prepare-release-notes.sh):

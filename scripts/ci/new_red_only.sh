@@ -38,21 +38,45 @@ shift
 #  2. test ids: unittest "FAIL: test (mod.Class)" / "ERROR: ...", pytest "FAILED path::test", TAP "not ok N name";
 #     a runner's per-file result "FAILED tests/x.sh (exit N)" (shell_guards_reading_changes.py) or "FAILED: path
 #     (exit N)" (run_python_test_lane.py), so its setup chatter (submodule init, simulator UDIDs) is not read as a
-#     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line);
+#     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line); plus, per
+#     unittest failure, its finding lines (a repo path and a colon, digits masked) keyed by the id (cmux#78248);
 #  3. otherwise every output line (digits masked, so a count is not an identity).
-# A runner's per-file line drops its exit status: "FAILED tests/x.sh (exit 124)" on the head (the file ran past its time
-# under the step's load) and "(exit 1)" on the base name the same red file (cmux#81354 and cmux#81601, 12-12: the
-# same test_ci_self_hosted_guard.sh red failed both). A new failing test inside the file still shows as its own line.
 # Normalized away: colors, the checkout's path (ROOT and the working directory), temp dirs, line:column numbers,
 # "line N" and a subTest's "line=N" (cmux#76955, 2026-12-09: two lines added above a base red at cmux-next.yml:5845
-# printed it as "(workflow='cmux-next.yml', line=5847)", read as a new failure), durations, addresses, long hex ids.
+# printed it as "(workflow='cmux-next.yml', line=5847)", read as a new failure), any numeric subTest value (cmux#84421,
+# 2026-12-15: a new workflow moved a whole-tree subTest's "count=353" to "count=354"), durations, addresses, long hex
+# ids.
 masknum() { sed -E 's/[0-9]+/N/g'; }
 red_lines() {
   local f="$1" root="$2" pick mask=cat
   if grep -q -E '^red: ' "$f"; then
     pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
   elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
-    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^(FAILED [^ ]+) \(exit -?[0-9]+\)$/\1 (exit N)/'; }
+    pick() {
+      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^((FAIL|ERROR): )[0-9]+ /\1N /'
+      # A checker's count summary ("FAIL: 2 runner guard check(s) failed:") is no identity: its leading count is
+      # masked, so a change that fixes one of the base's two reds reads the same line, while each failure's own
+      # line still compares. cmux#76370 (2026-12-13, land-gates job ce4692967fafd79b) fixed one of two base reds of
+      # tests/test_ci_self_hosted_guard.sh and was refused on "FAIL: 1 runner guard check(s) failed:" alone.
+      # A unittest failure's finding lines: inside a "FAIL: id" block, a line that starts with a repo path and a
+      # colon (".github/workflows/nightly.yml: 480,969 bytes ..."), digits masked. A guard that reads the whole tree
+      # fails in one test whatever it finds, so the id alone let a base red hide every finding a change added:
+      # cmux#78248 pushed nightly.yml over the size limit while cmux-next.yml held the same test red on the base.
+      # A Python warning ("path:N: ResourceWarning: unclosed file ...") is no finding: another test's stderr, run
+      # alongside (jobs=2), lands inside the block at random, so head and base differ on noise alone. cmux#81947
+      # (2026-12-13, run 49061575836) was refused on three ResourceWarning lines inside a FAIL block the base shared.
+      # The same class, wider: any line of another test's stream is no finding. The block ends where the lane runner
+      # starts or reports another file ("==> tests/x.py ok", "N of M tests failed"), and a line that starts with
+      # unittest progress dots ("....cmux/ios-fast: post refused") is a passing test's stderr glued to its dots: a
+      # finding starts at its path. cmux#81535 (2026-12-13, job 151025203742) was refused twice on
+      # test_ci_ios_fast_verdict.py's (ok) status chatter read as findings of test_ci_change_areas.py's base red.
+      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test|^==> |^[0-9]+ of [0-9]+ tests? failed/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: / && !/^"?\.\./ && !/:[0-9]+: [A-Za-z]*Warning: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" \
+        | sed -E -e "s#${root//#/\\#}#<root>#g" -e "s#${PWD//#/\\#}#<root>#g" | masknum
+      # The checkout's path goes before the digits do: the base replay's tree is mktemp's new-red-only.XXXXXX, and a
+      # digit in it (new-red-only.BZ5zie) masked to N left the path unmatched, so the base's finding read <tmp> and
+      # the head's <root>. cmux#84176 (2026-12-15, jobs 152638743775 and 152638675371) was refused twice on a
+      # nightly-classic-handoff.yml finding the base printed word for word.
+    }
   else
     mask=masknum
     pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }
@@ -63,6 +87,7 @@ red_lines() {
     -e 's#(/tmp|/var/folders/[^ ]*/T|/private/tmp)/[^ :"]*#<tmp>#g' \
     -e 's#[^ :"]*(new-red-only|tmp)\.[A-Za-z0-9]{6}[^ :"]*#<tmp>#g' \
     -e 's/:[0-9]+(:[0-9]+)?/:N/g; s/(line|lines|col|column|lineno)[ =][0-9]+/\1 N/g' \
+    -e 's/([(, ][A-Za-z_][A-Za-z0-9_]*=)[0-9]+([,)])/\1N\2/g' \
     -e 's/[0-9]+(\.[0-9]+)? ?(ms|s|sec|secs|seconds|minutes)([^A-Za-z]|$)/<t>\3/g; s/in [0-9.]+s/in <t>/g' \
     -e 's/0x[0-9a-fA-F]+/<addr>/g; s/[0-9a-f]{12,40}/<sha>/g' | $mask | sort
 }
@@ -75,39 +100,101 @@ new_reds() {
   b="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-b.XXXXXX")"
   red_lines "$1" "$PWD" > "$h"
   red_lines "$3" "$2" > "$b"
-  awk 'NR==FNR { have[$0]++; next } { if (seen[$0]++ >= have[$0]) print "  " $0 }' "$b" "$h"
+  # A runner's per-file line "FAILED path (exit N)" cut short on either side (exit 124 or 137, the lane's timeout)
+  # matches the other side's per-file line for the same path whatever its exit: the file is red on the base too,
+  # and a timeout says nothing more. The test ids inside it are still compared, so a head id the base lacks fails.
+  # Why: cmux#81253 (run 48980740060, 2026-12-12) timed out tests/test_cmux_next_checks_workflow.py at 359 s on
+  # the head, the base failed the same file with exit 1 in 214 s, and "(exit 124)" read as a new failure.
+  # A file the head's time bound cut (exit 124 or 137 after M s) that the base ran for at least M s, green or red,
+  # is the base's own pace: at the head's bound the base would have been cut too, so it says nothing of the change.
+  # Why: cmux#81535 (job 151061814772, 2026-12-13): tests/test_cmux_next_route.py was cut at 134.4 s at the head
+  # (alone as well) and passed on the base in 145.0 s; "(exit 124)" read as a new failure.
+  local slow
+  slow="$(awk 'function secs(l) { l = $NF; sub(/s$/, "", l); return l + 0 }
+              FILENAME == ARGV[1] { if ($0 ~ /^==> [^ ]+ (ok|FAILED.*) in [0-9.]+s$/) { n = secs($0); if (n > took[$2]) took[$2] = n }; next }
+              $0 ~ /^==> [^ ]+ FAILED \(exit (124|137)\) in [0-9.]+s$/ && ($2 in took) && took[$2] >= secs($0) { print $2 }' "$3" "$1")"
+  awk -v slow="$slow" 'function file(l) { sub(/ \(exit -?[0-9]+\)$/, "", l); return l }
+       function cut(l) { return l ~ / \(exit (124|137)\)$/ }
+       BEGIN { n = split(slow, s, "\n"); for (i = 1; i <= n; i++) if (s[i] != "") paced["FAILED " s[i]] = 1 }
+       FILENAME == ARGV[1] { have[$0]++; if ($0 ~ /^FAILED [^ ]+ \(exit -?[0-9]+\)$/) { based[file($0)] = 1; if (cut($0)) basecut[file($0)] = 1 }; next }
+       { if (seen[$0]++ < have[$0]) next
+         if ($0 ~ /^FAILED [^ ]+ \(exit -?[0-9]+\)$/ && based[file($0)] && (cut($0) || basecut[file($0)])) next
+         if (cut($0) && paced[file($0)]) next
+         print "  " $0 }' "$b" "$h"
   rm -f "$h" "$b"
 }
 
 out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
 [[ "$out" == /* ]] || out="$PWD/$out"
-trap 'rm -f "$out" "${base_out:-}"' EXIT
-( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
-rc=${PIPESTATUS[0]}
+checkpoint=
+head=
+base=
+receipt_key=
+# ci_steps.py gives each routed job a private CI_TOOLS directory and retries a contended step there after
+# killing it. Bind a completed Python head pass to that job's checkout, command and routing inputs.
+comparison_key() {
+  local interpreter wrapper_sum interpreter_sum paths_sum=
+  interpreter="$(command -v "$1")" || return 1
+  wrapper_sum="$(cksum < "$0")" || return 1
+  interpreter_sum="$(cksum < "$interpreter")" || return 1
+  if [[ -n "${CI_PATHS_FILE:-}" ]]; then
+    paths_sum="$(cksum < "$CI_PATHS_FILE")" || return 1
+  fi
+  printf 'v1'
+  printf ' %q' "$head" "$base" "$name" "$wrapper_sum" "$interpreter" "$interpreter_sum" "$PATH" "$paths_sum" "$@"
+}
+if [[ "$name" == python-tests-reading-changes && -n "${CI_TOOLS:-}" && -d "$CI_TOOLS" ]]; then
+  checkpoint="$CI_TOOLS/python-tests-reading-changes-head"
+  head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+  base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
+  if [[ -n "$head" && -n "$base" ]] && git diff --quiet HEAD --; then
+    receipt_key="$(comparison_key "$@")" || receipt_key=
+  fi
+fi
+clean_output() {
+  rm -f "$out" "${base_out:-}"
+  [[ -z "$checkpoint" ]] || rm -f "$checkpoint" "$checkpoint.part"
+}
+complete_red_head() {
+  grep -Eq '^==> [0-9]+ tests in [0-9.]+s \(jobs=[0-9]+, serial=[0-9]+\); [1-9][0-9]* failed$' "$out"
+}
+trap clean_output EXIT
+save_head=false
+# Resume is on by default (Leo's asks ship on); CMUX_NEW_RED_ONLY_RESUME=0 turns it off.
+if [[ "${CMUX_NEW_RED_ONLY_RESUME:-1}" != 0 && -n "$receipt_key" && -f "$checkpoint" ]] &&
+    { IFS= read -r saved && [[ "$saved" == "$receipt_key" ]] && cat > "$out"; } < "$checkpoint" && complete_red_head; then
+  rc=1
+  echo "Resuming $name base comparison with the completed head results for ${head:0:12}."
+else
+  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
+  status=("${PIPESTATUS[@]}")
+  rc=${status[0]}
+  if [[ -n "$receipt_key" && "$rc" == 1 && "${status[1]}" == 0 ]] && complete_red_head; then
+    save_head=true
+  fi
+fi
 (( rc == 0 )) && exit 0
 
-base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
+# NEW_RED_ONLY_BASE_TIER=1 (cmux-next-base-linux.yml sets it): the tree is a feat-cmux-next tip, not a pull request's
+# merge, so a red is the base's own and no parent excuses it. Why: on the base tier HEAD^1 is the previous tip, so
+# the first tip a change broke failed once, every later tip was "red on the base too" and passed, recorded itself
+# as the last green tip, and the red stayed unseen. python-tests-reading-changes was red on 20+ guard test files
+# (checkout bounds, a stale label baseline, RFD 0284 lay steps, upload retention) at f5e68c88 and every tip after,
+# seen only when cmux#84923 touched ci-guards.yml.
+if [[ "${NEW_RED_ONLY_BASE_TIER:-}" == "1" ]]; then
+  echo "::error title=$name::red on this feat-cmux-next tip (exit $rc); the base tier judges the tip itself, so a red its parent shares still fails here: fix it forward on feat-cmux-next"
+  exit "$rc"
+fi
+
+base="${base:-$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)}"
 if [[ -z "$base" ]]; then
   echo "::error title=$name::red (exit $rc), and no base commit (HEAD^1) to tell whether the base is red too"
   exit "$rc"
 fi
-tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -f "$out" "${base_out:-}"; }
-trap cleanup EXIT
-if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
-  echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
-  exit "$rc"
-fi
-echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
-# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
-# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
-# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
-# Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
-# (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
-# of passing tests twice inside one step timeout.
-head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
-base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
+base_out=
 NO_VERDICT_EXIT=75
+python_reader=false
+[[ "$name" =~ ^python-tests-reading-changes(-[0-9]+)?$ ]] && python_reader=true
 # base_unknown WHY: the base could not be judged in time. A file the head fails ("==> PATH FAILED") that the partial
 # base output passed ("==> PATH ok") is the change's red all the same; otherwise no verdict, not blocking.
 base_unknown() {
@@ -123,6 +210,101 @@ base_unknown() {
   echo "ci-step: no verdict: $name: base unknown ($1)"
   exit "$NO_VERDICT_EXIT"
 }
+# An already exhausted replay cannot produce a verdict. Check before the full
+# worktree materialization, then recompute the budget after checkout below.
+if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+  left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+  (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
+fi
+tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
+cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; clean_output; }
+trap cleanup EXIT
+if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
+  echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
+  exit "$rc"
+fi
+# The base runs the same cmux-infra overlay as the head. In a GitHub job, ci.yml lays cmux-infra's scripts/ci and
+# tests over the commit (the ci-infra-overlay-* and ci-infra-tests-* artifacts): files that differ from HEAD or are
+# not tracked. The pull request's own change is committed, so none of these is it. A bare worktree of the base ran
+# the base's older committed copies instead, and every difference read as the change's red: cmux#81253 (run
+# 48980740060, 2026-12-12) changed no scripts/ci file, yet tests/test_ci_no_bare_urlopen.py and
+# tests/test_ci_sparse_checkout_imports.py passed on the base and failed on the head, with the overlay alone.
+if [[ -n "${CMUX_CI_STABLE_ROOT:-}" && "${CMUX_LAND_GATE_WORKTREE:-}" == "$(pwd -P)" ]]; then
+  # The path ties the overlay to the routed worktree, including when a guard creates a nested fixture checkout.
+  # A staged test can match the candidate or the base independently. Resolve against the fresh base tree.
+  python3 -IB "$CMUX_CI_STABLE_ROOT/scripts/ci/staged_tests.py" overlay --root "$CMUX_CI_STABLE_ROOT" --tree "$tree" ||
+    base_unknown "could not lay the ci-stable scripts and tests"
+elif [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
+  mkdir -p "$tree/scripts/ci" && cp -pR "$CMUX_LAND_GATE_CI_OVERLAY/." "$tree/scripts/ci/" ||
+    base_unknown "could not lay the fleet land-gate CI overlay"
+  echo "$name: laid the fleet land-gate CI overlay on the base"
+elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  laid=0
+  while IFS= read -r -d '' p; do
+    [[ -f "$p" ]] || continue
+    mkdir -p "$tree/$(dirname "$p")" && cp -p "$p" "$tree/$p" && laid=$((laid + 1))
+  done < <(git diff -z --name-only --diff-filter=d HEAD -- scripts/ci tests; git ls-files -z -o --exclude-standard -- scripts/ci tests)
+  (( laid == 0 )) || echo "$name: laid the head's cmux-infra overlay ($laid file(s) under scripts/ci and tests) on the base"
+fi
+echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
+# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
+# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
+# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
+# Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
+# (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
+# of passing tests twice inside one step timeout.
+head="${head:-$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)}"
+# recheck_alone: a failure the head shows and the base lacks may be the head run's own contention (the head runs
+# every selected test together; the base re-run runs only the head's failures, so it is lighter). Run the files that
+# carry the new failures once more at the head, narrowed the way the base pass is, and compare that output with the
+# base's. A failure the head repeats stays new; one that passes alone is not. Only python-tests-reading-changes (its
+# wrapper honours CMUX_NEW_RED_ONLY_RECHECK_PATHS); bounded by the step's time; any line it cannot attribute to a
+# file, or a recheck that does not finish, leaves the verdict as it was.
+# Why: cmux#81157 (land-gates job dfda6729, 2026-12-12): tests/test_ci_signing_owned_mac.py hit a 30 s subprocess
+# timeout beside seven other tests at the head (205 s) and passed alone on the base (160 s); it read as a new red.
+cmd=("$@")
+recheck_alone() {
+  "$python_reader" && [[ "${NEW_RED_ONLY_RECHECK:-1}" != 0 ]] || return 0
+  local paths_file recheck_out rleft=0 rbound=() here line text file rc2
+  paths_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck.XXXXXX")"
+  # The file each added line belongs to: its block of the head output, from "==> PATH ..." to the next header.
+  while IFS= read -r line; do
+    text="${line#  }"
+    if [[ "$text" =~ ^FAILED\ ([^\ ]+)\ \(exit ]]; then
+      echo "${BASH_REMATCH[1]}" >> "$paths_file"
+      continue
+    fi
+    file="$(awk -v want="$text" '/^==> [^ ]+ (ok|FAILED)/ { cur = $2; next } $0 == want { print cur; exit }' "$out")"
+    if [[ -z "$file" ]]; then rm -f "$paths_file"; return 0; fi
+    echo "$file" >> "$paths_file"
+  done < <(printf '%s\n' "$added")
+  sort -u -o "$paths_file" "$paths_file"
+  if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+    rleft=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+    if (( rleft < 60 )); then rm -f "$paths_file"; return 0; fi
+    here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    [[ -f "$here/timeout.sh" ]] && rbound=(bash "$here/timeout.sh" --kill-after=5 "$rleft")
+  fi
+  recheck_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-recheck-out.XXXXXX")"
+  echo "$name: $(wc -l < "$paths_file" | tr -d ' ') file(s) carry failures the base lacks; running them once more alone at the head"
+  ( unset CMUX_NEW_RED_ONLY_HEAD_OUT; CMUX_NEW_RED_ONLY_RECHECK_PATHS="$paths_file" \
+      ${rbound[@]+"${rbound[@]}"} "${cmd[@]}" ) 2>&1 | tee "$recheck_out" >&2
+  rc2=${PIPESTATUS[0]}
+  # Every file must have run (a header for it), and the recheck must have ended on its own.
+  if (( ${#rbound[@]} )) && (( rc2 == 124 || rc2 == 137 )); then rm -f "$paths_file" "$recheck_out"; return 0; fi
+  while IFS= read -r file; do
+    grep -Eq "^==> ${file//./\\.} (ok|FAILED)" "$recheck_out" || { rm -f "$paths_file" "$recheck_out"; return 0; }
+  done < "$paths_file"
+  # A recheck that exited 0 has no failure line to compare (new_reds would fall back to free text): all passed alone.
+  if (( rc2 == 0 )); then added=; else added="$(new_reds "$recheck_out" "$tree" "$base_out")"; fi
+  [[ -n "$added" ]] || echo "::notice title=$name::the failures the base lacks passed when the files ran alone at the head: contention in the head run, not this change"
+  rm -f "$paths_file" "$recheck_out"
+}
+base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
+if "$save_head"; then
+  { printf '%s\n' "$receipt_key" && cat "$out"; } > "$checkpoint.part" &&
+    mv -f "$checkpoint.part" "$checkpoint" || true
+fi
 bound=()
 if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
   left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
@@ -136,10 +318,28 @@ base_rc=${PIPESTATUS[0]}
 if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
   base_unknown "ran past the ${left} s the step had left"
 fi
+# The Python runner can exit normally even when its own budget left files untested. If one of those files
+# failed on the head, the absence of its failure from the base is not evidence of an own red.
+if "$python_reader" && awk '
+  FILENAME == ARGV[1] { if (/^==> [^ ]+ FAILED \(exit -?[0-9]+\) in /) failed[$2] = 1; next }
+  /^not run \(past the budget\): / && ($NF in failed) { skipped = 1; exit }
+  END { exit !skipped }' "$out" "$base_out"; then
+  base_unknown "left files that failed on the head untested past its test budget"
+fi
+# A Python reader's base run that went red without its test runner's summary ("==> N tests in ...") never judged
+# its tests: it crashed (a traceback) before or around them. Its output is no failure list, so comparing it would
+# read every head failure as new (or, with luck, none): base unknown, never an answer. Why: cmux#81951 (2026-12-14,
+# cmuxterm-hq run 49228227946): the base replay crashed on `git diff HEAD^1...HEAD` (exit 128, a base tree with no
+# HEAD^1) and tests/test_ci_signing_secrets_need_release_environment.py, red on the base with the same 11 lines,
+# read as the change's red.
+if "$python_reader" && (( base_rc != 0 )) && ! grep -Eq '^==> [0-9]+ tests? in ' "$base_out"; then
+  base_unknown "ended (exit $base_rc) before its test runner reported: a crash, not a verdict"
+fi
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
 elif (( base_rc != 0 )); then
   added="$(new_reds "$out" "$tree" "$base_out")"
+  [[ -z "$added" ]] || recheck_alone
   if [[ -n "$added" ]]; then
     echo "::error title=$name::the base ${base:0:12} is red on this check, and this change adds failures the base lacks:"
     echo "$added"

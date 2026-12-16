@@ -78,7 +78,16 @@ def supervise(state: Path, name: str, lock_fd: int, command: list[str]) -> int:
     try:
         # close_fds (the default) keeps the lock from COMMAND and anything it
         # leaves running, so the lock ends with this process.
-        status = subprocess.call(command, stdin=subprocess.DEVNULL)
+        status = 0
+        # Tagged releases run the generator from the immutable checkout. Resolve
+        # its Rust pin once before parallel cargo tree calls race rustup on a
+        # cold Mac. Keep this inside the supervisor so other builds can overlap.
+        if (name == "notices" and command[0] == "./scripts/cmux-next/generate-third-party-notices.sh"
+                and command[1:3] == ["--tui-source", "tree"] and "--write-cargo-trees" in command
+                and Path("cmux-tui/rust-toolchain.toml").is_file()):
+            status = subprocess.call(["cargo", "--version"], cwd="cmux-tui", stdin=subprocess.DEVNULL)
+        if status == 0:
+            status = subprocess.call(command, stdin=subprocess.DEVNULL)
     except OSError as error:
         print(f"error: {name} could not start: {error}", flush=True)
         status = 127
@@ -142,7 +151,7 @@ def stop_process_group(files: dict[str, Path], name: str) -> bool:
                 time.sleep(0.05)
         raise Timeout("process group is still active")
     except (ImportError, OSError, ValueError, subprocess.SubprocessError, Timeout) as error:
-        print(f"::error::could not confirm {name} stopped: {error}")
+        safe_print(f"::error::could not confirm {name} stopped: {error}")
         return False
 
 

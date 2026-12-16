@@ -70,21 +70,25 @@ NO_RETRY_NEEDED = {
         "--no-fetch with https disallowed: local objects only",
     ("scripts/ci/nightly-steps/warm-checkout.sh", 'fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA"'):
         "from_mirror(): the host's own mirror, called inside the warm checkout's 5-try backoff loop",
-    # #80778 moved the step's run block into this script verbatim; the step is still continue-on-error.
     ("scripts/ci/nightly-steps/inline-11-sign-the-ssh-daemon-provenance.sh", "npm ci --prefix scripts/ci/attest-offline"):
-        "npm retries each registry fetch itself (fetch-retries), and the step is continue-on-error",
+        "npm retries each registry fetch itself (fetch-retries), and its step (Sign the SSH daemon provenance offline) "
+        "is continue-on-error",
+    ("scripts/ci/nightly-steps/retry-ask-push-group.sh", 'ls-remote "${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY.git"'):
+        "ref_sha(): one bounded read whose miss falls back to the API read, inside the script's own backoff loop "
+        "(RETRY_BACKOFF_SECONDS) that asks again",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", '"$published" >/dev/null 2>&1 || true'):
-        "best effort, bounded at 60 s: a miss only skips the shadow digest comparison",
-    ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules --filter=blob:none origin --stdin"):
-        "one batched prefetch of the CI blobs, bounded at 40 s: a miss leaves git's own on-demand fetch per blob, "
-        "and a digest that still fails reads unknown (no shadow reuse)",
-    ("scripts/ci/nightly-steps/retry-ask-push-group.sh", "git -c http.extraheader= ls-remote"):
-        "the first of two sources, bounded at GH_CALL_SECONDS: a miss falls to the API read right after it",
+        "best effort, bounded at 30 s inside the script's budget: a miss only skips the shadow digest comparison",
+    ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "origin --stdin >/dev/null 2>&1 || true"):
+        "best effort, one batched fetch of the CI blobs inside the script's budget: a miss leaves git's own "
+        "on-demand reads, still bounded (tests/test_ci_shadow_digest_budget.py)",
     ("scripts/ci/nightly-steps/newer-push-waiting.sh", 'timeout.sh" 30 git -c protocol.version=2 ls-remote --heads --refs'):
         "one bounded read on purpose: an unknown answer keeps the job's tail, as before",
     ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "cmux-ci-fleet-compile-result/1"):
         "one bounded read inside NEWER_CHECK_SECONDS on purpose (#71443): a failed read answers `down`, which leaves "
         "the slot as before, the same answer main's tick takes from its own single read (request-nightly-next.sh)",
+    ("scripts/ci/nightly-steps/install-create-dmg.sh", 'if ! npm install --global "create-dmg@${CREATE_DMG_VERSION}"; then'):
+        "one try through the loopback proxy on purpose: a dead proxy port fails fast, and the direct-registry "
+        "install right after it retries through net-retry.sh (#8661)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", 'curl -sfL --max-time 100 -o "$prev_dmg"'):
         "the previous DMG for a size comparison: a miss skips the comparison (exit 0)",
     ("scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh", "curl -sfIL --max-time 20"):

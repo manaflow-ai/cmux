@@ -35,7 +35,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RUNNERS = ROOT / ".github" / "runners.json"
 BIG = "blacksmith-32vcpu-ubuntu-2404"
 LABEL = re.compile(r"blacksmith-(\d+)vcpu-ubuntu-2404(?![-\w])")
-POOL = re.compile(r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_(\d+)\b")
+# A declared pool the job runs on. A comparison against the pool's member (cmux-tui-artifacts.yml asks
+# `fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64'` to pick our own label) is a test, not a route.
+POOL = re.compile(r"(?<![!=]=\s)fromJSON\(vars\.RUNNER_POOLS\)\.linux_(\d+)\b(?!\s*[!=]=)")
 CAPABILITY_32 = re.compile(r"outputs\.map\)\.linux_32\b")
 # A job whose same-repository branch names the persistent pool runs there, not on a Blacksmith size; its entry
 # keeps the Blacksmith measurement for the fork branch and any return to Blacksmith.
@@ -115,6 +117,10 @@ class BlacksmithLinuxSizesTest(unittest.TestCase):
                                    "a.yml#map": {"measured": {}, "pending": "#1"}}, fake), [])
         self.assertTrue(problems({"a.yml#small": {"size": 8, "measured": {}}}, fake))
         self.assertTrue(problems({"a.yml#gone": {"size": 4, "measured": {}}}, fake))
+        # A pool read is a route; comparing the pool's member against a label is not.
+        self.assertTrue(reaches_32("vars.X || fromJSON(vars.RUNNER_POOLS).linux_32"))
+        self.assertFalse(reaches_32("fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && 'cmux-owned-build-x64'"))
+        self.assertFalse(reaches_32("'cmux-fleet-linux-x64' != fromJSON(vars.RUNNER_POOLS).linux_32 && 'x'"))
 
 
 if __name__ == "__main__":

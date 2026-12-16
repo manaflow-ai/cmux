@@ -56,6 +56,37 @@ newer_run_url() {
   gh_bounded run list --repo "$REPOSITORY" --workflow nightly.yml --branch nightly-next --limit 20 --json headSha,url \
     --jq ".[] | select(.headSha == \"$1\") | .url" 2>/dev/null | head -n 1 || true
 }
+# Whether the run of the commit nightly-next moved to ($1) is already building: a build or signer job in progress or
+# done green on its latest attempt. 0 building, 1 not yet (its own build has not started), 2 unread.
+# Yielding to a run that has not started building made a livelock (2026-12-16): promotions came every ~8 min and each
+# push run spent ~10 min in decide and resolve, so every stale run left for a newer one that left in turn. Runs 07:53
+# (cancelled by supersede-queued), 08:02 (yielded to 08:10), 08:10 (cancelled), 08:24 (yielded to 08:33): the first
+# compile started at 08:46 and the feed lag reached 125 min. A run leaves only for a newer run that already builds;
+# otherwise it builds its own commit, and publish's latest-wins recheck keeps the feed ordered.
+newer_building() {
+  local id n
+  id="$(gh_bounded run list --repo "$REPOSITORY" --workflow nightly.yml --branch nightly-next --limit 20 \
+    --json headSha,databaseId --jq ".[] | select(.headSha == \"$1\") | .databaseId" 2>/dev/null | head -n 1 || true)"
+  [[ "$id" =~ ^[0-9]+$ ]] || return 2
+  n="$(gh_bounded api "repos/$REPOSITORY/actions/runs/$id/jobs?per_page=100&filter=latest" \
+    --jq '[.jobs[] | select(.name | test("^(nightly-next-build|nightly-next-prebuild|nightly-next-one|build-nightly-app)$"))
+          | select(.status == "in_progress" or (.status == "completed" and .conclusion == "success"))] | length' \
+    2>/dev/null)" || return 2
+  [[ "$n" =~ ^[0-9]+$ ]] || return 2
+  (( n > 0 )) && return 0
+  return 1
+}
+# leave_if_newer_builds <sha>: leave for the newer run only once it builds (above); otherwise keep the slot.
+leave_if_newer_builds() {
+  local rc=0
+  newer_building "$1" || rc=$?
+  if (( rc == 0 )); then leave "$1"; fi
+  if (( rc == 1 )); then
+    echo "nightly-next moved to $1, but its run has not started building: building $TIP_SHA instead of yielding (no yield chain)"
+  else
+    echo "nightly-next moved to $1, and its run's jobs did not read: building $TIP_SHA (an unread answer keeps the slot)"
+  fi
+}
 leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
@@ -276,7 +307,7 @@ newer_marked() {
 if [[ -n "${IN_SLOT:-}" ]]; then
   # Already promoted: the newer push's run builds it (one read, in the job's first minute).
   current="$(poll_head)"
-  moved "$current" && leave "$current"
+  if moved "$current"; then leave_if_newer_builds "$current"; fi
   # A run that reached the signer builds (2026-12-06). It used to leave here for a newer commit on feat-cmux-next
   # that nightly-next had not taken yet: run 47630050893 of 51c9810f3 read "waited 54 min at the slot" on its
   # rerun (resolve's end came from attempt 1, which had built, signed and notarized), left the free signing Mac at
@@ -297,6 +328,9 @@ fi
 # already moved; otherwise it builds at once. The newer push's own run still builds the head and publishes after it.
 echo "$stale, and feat-cmux-next is at $tip: one read of nightly-next, no wait"
 current="$(poll_head)"
-moved "$current" && leave "$current"
-echo "nightly-next has not moved past $TIP_SHA; building it"
+if moved "$current"; then
+  leave_if_newer_builds "$current"
+else
+  echo "nightly-next has not moved past $TIP_SHA; building it"
+fi
 echo "superseded=false" >> "$GITHUB_OUTPUT"

@@ -45,7 +45,7 @@ from typing import Callable, Protocol
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
 import nightly_next_train as train  # noqa: E402
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 GATE_JOB = "nightly-next train Release compile"
 WORKFLOW = "nightly-next-train.yml"
@@ -267,9 +267,8 @@ class GitHubBuilder:
     def _rerun_off_owned(self, run: dict, job: dict | None) -> bool:
         """Re-run a compile an owned Mac refused or never ran, once; True when it was asked.
 
-        pick-train-runner offers an owned label only while a runner is idle, so one can still
-        be refused at "Set up runner" or lose its runner. The re-run of failed jobs keeps the
-        pick and its attempt, so the compile then takes the moving Blacksmith label.
+        The compile's side-lane label is an owned pool, so a runner can still refuse it at
+        "Set up runner" or be lost mid-job; one re-run of the failed jobs queues it again.
         """
         attempt = int(run.get("run_attempt") or 1)
         if self.rerun_asked.get(run["id"]) == attempt:
@@ -322,7 +321,7 @@ def run_car_guards(cars: list[train.Car], command: str) -> tuple[list[str], list
     # tests at once made the cheap guards slow enough to hit the bound, run 46068974948), and its own deadline under
     # GUARD_TIMEOUT_S so it ends with a verdict naming what it did not run.
     env = {**os.environ}
-    env.setdefault("CAR_GUARDS_JOBS", str(max(2, (os.cpu_count() or 4) // GUARD_CARS)))
+    env.setdefault("CAR_GUARDS_JOBS", str(max(2, usable_cpus() // GUARD_CARS)))
     env.setdefault("CAR_GUARDS_DEADLINE", str(GUARD_TIMEOUT_S - 300))
 
     def one(car: train.Car) -> tuple[str, int, str]:

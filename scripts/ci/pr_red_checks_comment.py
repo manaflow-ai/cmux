@@ -396,10 +396,11 @@ def git_head(pr, remote=None):
     """The pull request's head commit from `git ls-remote` (no API call), or None when git cannot say."""
     remote = remote or os.environ.get("PR_HEAD_REMOTE") or "origin"
     try:
+        from ci_process_tree import run_bounded  # noqa: PLC0415 - a timeout stops git's whole tree
         # pr-head-ref: a ref read (ls-remote), not a fetch
-        out = subprocess.run(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
-                             text=True, timeout=30, check=True).stdout
-    except (OSError, subprocess.SubprocessError, ValueError):
+        out = run_bounded(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
+                          text=True, timeout=30, check=True).stdout
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError):
         return None
     sha = out.split()[0] if out.split() else ""
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None

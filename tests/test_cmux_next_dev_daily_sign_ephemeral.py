@@ -22,7 +22,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fork_runner_routing import parse_expression  # noqa: E402
-from test_nightly_trusted_routing import evaluate  # noqa: E402
+from nightly_expr_eval import evaluate  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 import yaml  # noqa: E402
 
@@ -40,7 +41,7 @@ SHARED = ("glaeda-side-std-xcode-26.6", "")
 
 
 def sign_route() -> str:
-    runs_on = str(JOBS["sign"]["runs-on"])
+    runs_on = workflow_jobs.single_runs_on(JOBS["sign"])
     runs_on = re.sub(r"github\.repository_owner != 'manaflow-ai' && '[^']*' \|\|", "", runs_on)
     return runs_on.strip().removeprefix("${{").removesuffix("}}").strip()
 
@@ -63,7 +64,7 @@ class DevDailySignIsEphemeral(unittest.TestCase):
         rng = random.Random(20261105)
         for _ in range(500):
             context = {"github.repository_owner": "manaflow-ai", "github.run_attempt": rng.choice((1, 2, 3))}
-            for ref in sorted(set(REF.findall(route))):  # sorted: seeded draws, stable across hash salts
+            for ref in set(REF.findall(route)):
                 leaf = ref.rsplit(".", 1)[-1]
                 context.setdefault(ref, rng.choice(OWNED if leaf == "owned" else
                                                    BLACKSMITH if ref.startswith("needs.") else SHARED))

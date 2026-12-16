@@ -10,6 +10,7 @@ v* tag push could not build. The guard under test reproduces GitHub's rule for e
 
 from __future__ import annotations
 
+import os
 import importlib.util
 import re
 import subprocess
@@ -613,11 +614,12 @@ GATE = ROOT / "scripts" / "cmux-next" / "prepush-gate.py"
 
 
 def _gate():
-    gate_spec = importlib.util.spec_from_file_location("cmux_prepush_gate_for_perms", GATE)
-    assert gate_spec and gate_spec.loader
-    gate = importlib.util.module_from_spec(gate_spec)
-    sys.modules[gate_spec.name] = gate
-    gate_spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        gate_spec = importlib.util.spec_from_file_location('prepush_gate', GATE)
+        gate = importlib.util.module_from_spec(gate_spec)
+        sys.modules['prepush_gate'] = gate
+        gate_spec.loader.exec_module(gate)
     return gate
 
 
@@ -679,33 +681,45 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
 
 
-def test_prepush_gate_does_not_follow_workflow_symlinks() -> None:
-    """The permission verdict depends on committed blobs, never on a host file."""
-    gate = _gate()
-    with tempfile.TemporaryDirectory() as tmp:
-        repo = Path(tmp) / "repo"
-        subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        env_git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        workflows = repo / ".github" / "workflows"
-        workflows.mkdir(parents=True)
-        (workflows / "ordinary.yml").write_text("on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n")
-        subprocess.run([*env_git, "add", "-A"], check=True)
-        subprocess.run([*env_git, "commit", "-qm", "base"], check=True)
-        base = subprocess.run([*env_git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-        outside = Path(tmp) / "outside.yml"
-        outside.write_text("on: push\njobs: {}\n")
-        (workflows / "linked.yml").symlink_to(outside)
-        subprocess.run([*env_git, "add", "-A"], check=True)
-        subprocess.run([*env_git, "commit", "-qm", "link"], check=True)
-        found = gate.reusable_perms_drift(repo, base, "HEAD")
-        assert any("linked.yml: workflow is not a regular file" in f for f in found), found
-        outside.write_text("not valid workflow YAML: [")
-        assert gate.reusable_perms_drift(repo, base, "HEAD") == found
-        (workflows / "linked.yml").unlink()
-        (workflows / "linked.yml").write_text("on: push\njobs: {}\n")
-        subprocess.run([*env_git, "add", "-A"], check=True)
-        subprocess.run([*env_git, "commit", "-qm", "replace link"], check=True)
-        assert gate.reusable_perms_drift(repo, base, "HEAD") == []
+def test_anchored_and_aliased_permission_blocks_are_judged() -> None:
+    """cmux#80506: nightly.yml wrote a job's permissions as `&publish-perms` and later jobs as `*publish-perms`;
+    the reader took the anchor text for the value and failed every PR. Anchors, aliases and `<<:` merges read
+    the block they name, and an aliased grant is still judged against its callee."""
+    callee = """\
+        on:
+          workflow_call:
+        permissions:
+          contents: write
+          id-token: write
+        jobs:
+          run:
+            runs-on: ubuntu-latest
+            steps:
+              - run: echo hi
+        """
+
+    def caller(first: str, second: str) -> str:
+        return f"""\
+            on: push
+            jobs:
+              first:
+                permissions: {first}
+                uses: ./.github/workflows/callee.yml
+              second:
+                permissions: {second}
+                uses: ./.github/workflows/callee.yml
+            """
+
+    enough = caller("&perms\n                  contents: write\n                  id-token: write", "*perms")
+    assert failures_for({"caller.yml": enough, "callee.yml": callee}) == []
+
+    short = caller("&perms\n                  contents: write", "*perms")
+    failures = failures_for({"caller.yml": short, "callee.yml": callee})
+    assert len(failures) == 2 and all("requests 'id-token: write'" in f for f in failures), failures
+
+    merged = caller("&perms\n                  contents: write", "\n                  <<: *perms\n                  id-token: write")
+    failures = failures_for({"caller.yml": merged, "callee.yml": callee})
+    assert len(failures) == 1 and "first" in failures[0], failures
 
 
 def load_tests(loader, tests, pattern):

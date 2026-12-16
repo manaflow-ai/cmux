@@ -13,6 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import visual_baseline as vb  # noqa: E402
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 SHA = "a" * 40
 
@@ -80,7 +82,7 @@ class PostThroughRateLimitTest(unittest.TestCase):
             code, err = replies[min(len(calls), len(replies)) - 1]
             return subprocess.CompletedProcess(args, code, "", err)
 
-        with mock.patch.object(vb.subprocess, "run", fake_run), mock.patch.object(vb.time, "sleep") as sleep:
+        with mock.patch.object(vb.subprocess, "run", fake_run), own_sleep(vb) as sleep:
             code = vb.post("o/r", SHA, "success", "ok", hold=hold)
         return code, len(calls), sleep.call_count
 

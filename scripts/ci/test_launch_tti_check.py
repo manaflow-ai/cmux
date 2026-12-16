@@ -36,14 +36,14 @@ class FreshCopy(unittest.TestCase):
         (self.app / "Contents" / "MacOS" / "cmux").write_text("launched")
 
     def test_the_copy_goes_to_a_new_folder_and_the_launched_copy_is_removed(self):
-        with mock.patch.object(M.subprocess, "run", fake_ditto):
+        with mock.patch.object(M, "run_bounded", fake_ditto):
             new = M.fresh_copy(self.app, self.pristine, 2)
         self.assertEqual(new, self.root / "app-cold-2" / "cmux NIGHTLY.app")
         self.assertEqual((new / "Contents" / "MacOS" / "cmux").read_text(), "new")
         self.assertFalse(self.app.exists())
 
     def test_each_cold_round_gets_its_own_folder(self):
-        with mock.patch.object(M.subprocess, "run", fake_ditto):
+        with mock.patch.object(M, "run_bounded", fake_ditto):
             first = M.fresh_copy(self.app, self.pristine, 1)
             second = M.fresh_copy(first, self.pristine, 3)
         self.assertNotEqual(first.parent, second.parent)
@@ -54,14 +54,14 @@ class FreshCopy(unittest.TestCase):
         def refuse(path, ignore_errors=False, **_):
             if not ignore_errors:
                 raise PermissionError(1, "Operation not permitted", str(path))
-        with mock.patch.object(M.subprocess, "run", fake_ditto), mock.patch.object(M.shutil, "rmtree", refuse):
+        with mock.patch.object(M, "run_bounded", fake_ditto), mock.patch.object(M.shutil, "rmtree", refuse):
             new = M.fresh_copy(self.app, self.pristine, 1)
         self.assertTrue(new.exists())
 
     def test_a_failed_copy_raises_for_the_round_to_report(self):
         def fail(argv, **_):
             raise subprocess.CalledProcessError(1, argv)
-        with mock.patch.object(M.subprocess, "run", fail):
+        with mock.patch.object(M, "run_bounded", fail):
             with self.assertRaises(subprocess.SubprocessError):
                 M.fresh_copy(self.app, self.pristine, 1)
 
@@ -72,7 +72,7 @@ class FreshCopy(unittest.TestCase):
         def prewarm(app, env):
             seen.append((app, (app / "Contents" / "MacOS" / "cmux").read_text(), env))
             return {"runs": [], "frameworks": {"files": 0, "pages": 0}}
-        with mock.patch.object(M.subprocess, "run", fake_ditto), mock.patch.object(M, "staged_update_prewarm", prewarm):
+        with mock.patch.object(M, "run_bounded", fake_ditto), mock.patch.object(M, "staged_update_prewarm", prewarm):
             new, record = M.updated_copy(self.app, self.pristine, 4, {"HOME": "h"})
         self.assertEqual(seen, [(self.root / "app-cold-stage-4" / "cmux NIGHTLY.app", "new", {"HOME": "h"})])
         self.assertEqual(new, self.root / "app-cold-4" / "cmux NIGHTLY.app")

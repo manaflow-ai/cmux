@@ -185,14 +185,28 @@ create_keychain() {
   "$SECURITY_TOOL" set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$name" >/dev/null
   # First in the search list, the rest kept: a sibling signing job's keychain on
   # this Mac stays searchable (replacing the list dropped it mid-sign).
-  local search=() entry
+  local search=() entry entry_name sibling_live=""
   while IFS= read -r entry; do
     entry="${entry#"${entry%%[![:space:]]*}"}"; entry="${entry%\"}"; entry="${entry#\"}"
-    case "$entry" in ''|*/"$name"|*/"$name"-db) continue ;; esac
+    case "$entry" in ''|"$name"|"$name"-db|*/"$name"|*/"$name"-db) continue ;; esac
     search+=("$entry")
+    case "$entry" in
+      cmux-signing-*.keychain|cmux-signing-*.keychain-db|*/cmux-signing-*.keychain|*/cmux-signing-*.keychain-db)
+        entry_name="${entry##*/}"
+        entry_name="${entry_name%-db}"
+        if { [ -e "$entry" ] || [ -e "$KEYCHAIN_DIR/$entry_name-db" ] || [ -e "$KEYCHAIN_DIR/$entry_name" ]; } \
+            && cmux_signing_lease_live "$entry_name"; then
+          sibling_live="${sibling_live:+$sibling_live }$entry_name"
+        fi
+        ;;
+    esac
   done < <("$SECURITY_TOOL" list-keychains -d user 2>/dev/null || true)
   "$SECURITY_TOOL" list-keychains -d user -s "$name" ${search[@]+"${search[@]}"}
-  refresh_trust_agent
+  if [ -n "$sibling_live" ]; then
+    echo "Keeping the trustd agent running: live sibling signing keychain(s) active ($sibling_live)."
+  else
+    refresh_trust_agent
+  fi
   echo "Signing keychain $name is ready; it locks after ${TIMEOUT_SECONDS}s idle."
 }
 
@@ -207,8 +221,11 @@ create_keychain() {
 # it) signed; a private three-level chain reproduced it on the same two minis
 # and not on the others. So once the keychain is in the search
 # list the agent restarts (launchd starts it again on the next request) and
-# reads it. The signing job holds the whole Mac, so nothing else is
-# mid-evaluation. Best effort: a refusal is reported and signing goes on.
+# reads it — unless a packed sibling signing job already holds a live lease
+# on this Mac (it imported the same intermediates and already restarted trustd;
+# killing trustd mid-evaluation fails the sibling's codesign with
+# errSecInternalComponent, as on RC run 49401538246 attempt 2). Best effort:
+# a refusal is reported and signing goes on.
 refresh_trust_agent() {
   local launchctl="${CMUX_LAUNCHCTL_TOOL:-}" service pid
   if [ -z "$launchctl" ]; then

@@ -36,6 +36,15 @@ SECRETS_ONLY = {
     "sentry-dsyms",
 }
 
+# Declared exceptions to the deployment-false check below, neither in SECRETS_ONLY (their other jobs need not set
+# it). release-next is a secrets-only environment (the NEXT feed token) whose admit job sets `deployment: false`
+# on purpose (#76932; test_nightly_trusted_routing asserts it). release is the nightly track's other result of
+# nightly.yml's decide output; it has only a deployment branch policy, no custom deployment protection rule
+# (checked 2026-12-15), so `deployment: false` is valid on shadow-release-publisher.
+DEPLOYMENT_FALSE_EXCEPTIONS = {"release", "release-next"}
+# nightly.yml's decide job writes this output as 'release-next' (branch nightly-next), 'release', or '' (an RC dry
+# run: no environment); a job naming it is in one of the first two.
+DECIDED_ENVIRONMENT = "${{ needs.decide.outputs.environment }}"
 
 BASE_ONLY = {"artifacts"}
 BASE_ONLY_DEPLOYMENT = ("${{ contains(fromJSON('[\"refs/heads/main\",\"refs/heads/feat-cmux-next\","
@@ -79,6 +88,8 @@ def narrows_base_only(deployment: object) -> bool:
 def environment_names(name: object) -> list[str]:
     """The environments a name can resolve to: itself, or each quoted result of a `${{ c && 'a' || 'b' }}` choice
     (a literal right after `&&` or `||`; one compared with `==` is an operand, not a result)."""
+    if name == DECIDED_ENVIRONMENT:
+        return ["release", "release-next"]
     if isinstance(name, str) and name.startswith("${{"):
         return re.findall(r"(?:&&|\|\|)\s*'([^']+)'", name)
     return [name] if isinstance(name, str) else []
@@ -110,7 +121,7 @@ class SecretsOnlyEnvironmentsLogNoDeployment(unittest.TestCase):
                     names = environment_names(environment.get("name"))
                     self.assertTrue(names, f"{path.name} {name}")
                     for each in names:
-                        self.assertIn(each, SECRETS_ONLY, f"{path.name} {name}")
+                        self.assertIn(each, SECRETS_ONLY | DEPLOYMENT_FALSE_EXCEPTIONS, f"{path.name} {name}")
 
     def test_each_form_that_still_records_a_deployment_is_caught(self) -> None:
         self.assertEqual(records_deployment({}, {"environment": "ci-bot"}), "ci-bot")
@@ -127,6 +138,8 @@ class SecretsOnlyEnvironmentsLogNoDeployment(unittest.TestCase):
         self.assertEqual(records_deployment({}, {"environment": {"name": "artifacts", "deployment": widened}}), "artifacts")
         self.assertEqual(records_deployment({}, {"environment": {"name": "artifacts", "deployment": True}}), "artifacts")
         self.assertEqual(environment_names("${{ inputs.f == 'x' && 'ci-bot' || 'release' }}"), ["ci-bot", "release"])
+        self.assertEqual(environment_names(DECIDED_ENVIRONMENT), ["release", "release-next"])
+        self.assertEqual(environment_names("${{ needs.other.outputs.environment }}"), [])
 
 
 if __name__ == "__main__":

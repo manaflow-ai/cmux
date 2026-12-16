@@ -27,6 +27,8 @@ import importlib.util as _git_fixture_importlib
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
@@ -163,7 +165,8 @@ class Wiring(unittest.TestCase):
             for name, job in jobs(path).items():
                 steps = job.get("steps") or []
                 checkouts = [i for i, s in enumerate(steps) if CHECKOUT.match(s.get("uses", ""))]
-                if not checkouts or not POOL.search(job.get("runs-on", "")):
+                cells = workflow_jobs.runs_on_cells(job)  # None (a matrix nothing resolves) counts as a pool job
+                if not checkouts or cells is not None and not any(POOL.search(cell) for cell in cells):
                     continue
                 before = [s.get("name") for s in steps[: checkouts[0]]]
                 if STEP_NAME not in before:

@@ -45,6 +45,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable, TextIO
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 STILLS = frozenset({".png", ".jpg", ".jpeg", ".gif"})
 CLIPS = frozenset({".mp4", ".mov", ".webm"})
@@ -133,7 +135,7 @@ def _ffprobe(path: Path) -> tuple[int, int] | None:
     if not exe:
         return None
     try:
-        out = subprocess.run([exe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+        out = run_bounded([exe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                               "-of", "csv=p=0:s=x", str(path)], capture_output=True, text=True, timeout=30,
                              stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -146,7 +148,7 @@ def _ffprobe(path: Path) -> tuple[int, int] | None:
 
 def _run(args: list[str], timeout: int = 60) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(args, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return run_bounded(args, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
 

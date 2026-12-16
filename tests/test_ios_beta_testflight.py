@@ -31,6 +31,9 @@ from unittest import mock
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("ios_beta_testflight", ROOT / "scripts/ci/ios_beta_testflight.py")
 b = importlib.util.module_from_spec(SPEC)
@@ -44,7 +47,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 def load(path: Path) -> dict:
-    doc = yaml.safe_load(path.read_text())
+    doc = workflow_jobs.document(path)
     doc["on"] = doc.pop(True, doc.get("on"))  # YAML 1.1 reads the bare key `on` as true
     return doc
 
@@ -53,15 +56,24 @@ def is_mint(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
 
 
+def is_pool_mint(step: dict) -> bool:
+    """The CI pool's read-only token steps (scripts/ci/ci_pool_tokens.py and the pool pick before the App mint): the
+    same class as the cmux-bot read mint, so no secret the people check must come before."""
+    return "ci_pool_tokens.py" in str(step.get("run", "")) or step.get("id") == "app-pool"
+
+
 # The one environment a job that holds only the read-only cmux-bot mint may name (#75796, for
 # tests/test_supplychain_security.py, which wants every dispatchable job holding a credential in an environment).
 # ci-routing-agent has no protection rules, no reviewers and no secrets, so it gates nothing and adds nothing: the
 # guard still runs at once and still holds no secret but the read-only mint. Any other environment fails.
-ROUTING_ONLY = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+# cmux#76071 cuts the dead merge_group trigger (RFD 0217 R27), so the list may or may not still name it.
+ROUTING_ONLY = tuple("${{ !contains(fromJSON('[" + events + "]'), github.event_name) && 'ci-routing-agent' || '' }}"
+                     for events in ('"pull_request","merge_group"', '"pull_request"'))
 
 
 def holds_only_the_routing_environment(job: dict) -> bool:
-    return "environment" not in job or job["environment"] == ROUTING_ONLY
+    environment = workflow_jobs.environment_spec(job)
+    return environment is None or environment in [{"name": routing} for routing in ROUTING_ONLY]
 
 
 def steps_text(job: dict) -> str:
@@ -129,11 +141,12 @@ class Workflows(unittest.TestCase):
         for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
             for name, job in load(path)["jobs"].items():
                 steps = job["steps"]
-                secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
-                if "environment" not in job:
+                secret_steps = [i for i, step in enumerate(steps)
+                                if "secrets." in str(step) and not is_mint(step) and not is_pool_mint(step)]
+                if workflow_jobs.environment_spec(job) is None:
                     self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
                     continue
-                if not secret_steps and job["environment"] == ROUTING_ONLY:
+                if not secret_steps and holds_only_the_routing_environment(job):
                     # Only the read-only mint (its permissions are all read: the quota test below), in an
                     # environment that holds nothing: no secret to order the people check before.
                     mints = [step for step in steps if is_mint(step)]
@@ -144,7 +157,7 @@ class Workflows(unittest.TestCase):
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
                 self.assertLess(people[0], secret_steps[0], f"{path.name}:{name} reads a secret before the people check")
-                self.assertNotIn("secrets.", str(job.get("env", {})).replace("secrets.ASC_API_KEY_ID", "")
+                self.assertNotIn("secrets.", str(workflow_jobs.effective_env(None, job)).replace("secrets.ASC_API_KEY_ID", "")
                                  .replace("secrets.ASC_API_ISSUER_ID", ""), f"{path.name}:{name}")
                 env = steps[people[0]]["env"]
                 self.assertEqual(env["TRIGGERING_ACTOR"], "${{ github.triggering_actor }}", f"{path.name}:{name}")
@@ -169,7 +182,7 @@ class Workflows(unittest.TestCase):
                         continue
                     self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.app.outputs.token }}", f"{path.name}:{name}")
                     self.assertEqual(step["env"]["GH_FALLBACK_TOKEN"], "${{ github.token }}", f"{path.name}:{name}")
-                    mint = [s for s in steps[:index] if s.get("id") == "app"]
+                    mint = [s for s in steps[:index] if s.get("id") in ("app", "app-mint") and is_mint(s)]
                     self.assertTrue(mint and is_mint(mint[-1]), f"{path.name}:{name}:{step['name']} has no mint")
 
     def test_the_build_signs_cmux_beta_with_its_own_identity(self):
@@ -216,7 +229,7 @@ class Workflows(unittest.TestCase):
                      "upload-artifact", "download-artifact", "codesign"):
             self.assertNotIn(word, text)
         promote = doc["jobs"]["promote"]
-        self.assertEqual(promote["environment"], "release")
+        self.assertEqual(workflow_jobs.environment_spec(promote), {"name": "release"})
         step = next(s for s in promote["steps"] if "promote" in str(s.get("run", "")))
         self.assertEqual(step["env"]["TEAM_GROUP"], "${{ vars.IOS_BETA_TEAM_GROUP || 'cmux team' }}")
         self.assertEqual(step["env"]["PUBLIC_GROUP"], "${{ vars.IOS_BETA_PUBLIC_GROUP || 'Public Beta' }}")
@@ -280,7 +293,7 @@ build_number_re='^[0-9]+(\\.[0-9]+)?$'
 app_id=6843544087 app_name="cmux β" submittable=0 marketing=$1 build_number=$2
 """
         return subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + block, "_", marketing, number],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_record_with_no_train_and_no_build_takes_the_first_rc(self):
         for empty in ('{"data":null,"links":{}}', '{"data":[],"links":{}}'):
@@ -799,7 +812,7 @@ class Notes(unittest.TestCase):
                 with self.subTest(existing=existing):
                     if existing:
                         (root / "notes/what-to-test.txt").write_text(existing)
-                    result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                    result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     note = (root / "what-to-test.txt").read_text()
                     self.assertTrue(note.strip())

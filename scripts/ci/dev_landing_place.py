@@ -79,12 +79,15 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 HOLDER_PREFIX = "cmux-next-dev-cas-holder-"
 BRANCH = "feat-cmux-next"
 COMPILE_JOB = "cmux NEXT DEV Release compile (landing)"
+LANDING_WORKFLOWS = ("cmux-next-dev-landing.yml", "cmux-next.yml")
 RUNNER_LABEL_PREFIX = "glaeda-runner-"
 # A DEV daily placement that places nothing: the compile keeps macos-placement's route.
 DAILY_KEEP = {"runs_on": "", "runner_label": "", "pool": "", "host": "", "holder_sha": "", "gap": ""}
@@ -99,10 +102,15 @@ ROOM_SNAPSHOT_MINUTES = 15
 
 
 def host_of(runner_name: str) -> str:
-    """The mini a runner instance runs on: `HOST-glaeda-2` -> `HOST` (bash: ${RUNNER_NAME%-glaeda*})."""
+    """The mini a runner instance runs on: `HOST-glaeda-2` or `HOST-2` -> `HOST`."""
     name = runner_name.lower()
     cut = name.rfind("-glaeda")
-    return name[:cut] if cut > 0 else name
+    if cut > 0:
+        return name[:cut]
+    cleaned = re.sub(r"-(?:nightly-only(?:-xl)?-[0-9]+|nightly-next)$", "", name)
+    if cleaned != name:
+        return cleaned
+    return re.sub(r"-[0-9]+$", "", name)
 
 
 def static_label(runner_name: str) -> str:
@@ -170,7 +178,7 @@ def holder_sha(artifacts: Sequence[Mapping[str, Any]], host: str, repository_id:
 
 def git(repo: str, *args: str, timeout: float = 20) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout)
+        return run_bounded(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -495,8 +503,13 @@ def main(argv: Sequence[str]) -> int:
     def read_in_flight() -> tuple[set[str], set[str]]:
         if api is None:
             return set(), set()
-        runs = api.get(f"/actions/workflows/cmux-next.yml/runs?event=push&branch={BRANCH}&status=in_progress"
-                       "&per_page=30").get("workflow_runs") or []
+        runs = []
+        # The landing compile runs in cmux-next-dev-landing.yml (split out of cmux-next.yml for its size); runs
+        # of cmux-next.yml from before the split still count while they are in flight.
+        for workflow in LANDING_WORKFLOWS:
+            runs += api.get(f"/actions/workflows/{workflow}/runs?event=push&branch={BRANCH}&status=in_progress"
+                            "&per_page=30").get("workflow_runs") or []
+        runs.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
         return in_flight(runs, lambda run_id: api.get(f"/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
                          .get("jobs") or [], env.get("GITHUB_RUN_ID", ""), dt.datetime.now(dt.timezone.utc))
 

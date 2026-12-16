@@ -9,7 +9,9 @@ machine could miss. Every test runs even after a failure so one red run names
 every failing file, and each test's output prints as one block when it ends.
 
 With `--shard K/N` it runs only the K-th of N parts of the lanes' tests, so N
-machines can share a lane. The parts are balanced by the seconds each test took
+machines can share a lane. With `--budget S` no test starts once S seconds have passed: the ones left are named
+as not run (a warning, not a failure), and a test still running then gets BUDGET_GRACE_SECONDS more before it is
+killed, so a wide selection ends with a verdict on what ran instead of its step's timeout (BUDGET, below). The parts are balanced by the seconds each test took
 in CI (SECONDS_FILE; a test without a record counts UNKNOWN_SECONDS), longest
 first onto the least loaded part, and each part keeps registry order.
 """
@@ -50,6 +52,8 @@ UNKNOWN_SECONDS = 5.0
 # tests/test_cmux_next_prepush_gate.py, which runs 4x sharded in cmux-next-slow-checks.txt)
 # cannot bottleneck the lane past the step timeout.
 DEFAULT_FILE_SHARDS = 4
+# Optional sitecustomize shim that routes yaml.safe_load to CSafeLoader (~11x faster workflow parsing).
+FAST_YAML_DIR = Path(__file__).resolve().parent / "fast_yaml"
 
 
 @dataclass
@@ -58,6 +62,7 @@ class Result:
     returncode: int
     seconds: float
     output: str
+    budget_cut: bool = False  # killed by the --budget grace, not by its own timeout
 
 
 def environment_for(entry: dict[str, object]) -> dict[str, str]:
@@ -72,6 +77,53 @@ def environment_for(entry: dict[str, object]) -> dict[str, str]:
     if "fish" in requirements and shutil.which("fish", path=env.get("PATH")) is None:
         raise SystemExit(f"{entry.get('path')}: lane requires fish on PATH")
     return env
+
+
+# --budget: a running test's grace past the budget before it is killed (a failure, as any timeout). Why: on the base
+# tier python-tests-reading-changes selects by every path changed since the last green tip, so a red streak widened
+# the selection until it ran past the step's 900 s with no verdict at all (base linux run 46582641561, 2026-12-01:
+# test_app_ffi_release_workflow.py alone took 327 s, then new_red_only.sh ran the whole selection again on the base).
+BUDGET_GRACE_SECONDS = 60.0
+RETRY_TIMEOUT_SECONDS = 120.0
+RETRY_MIN_SECONDS = 30.0
+# A test whose recorded time (SECONDS_FILE) is past RETRY_TIMEOUT_SECONDS gets this many times its record when it runs
+# alone, or it can never pass the retry: test_app_ffi_release_workflow.py (319.7 s recorded) was killed at 120 s alone on
+# cmux#81758, #81636, #81750 and #81541 (2026-12-12) and counted as a new red while the base ran it green in 237-321 s.
+RETRY_RECORD_FACTOR = 1.5
+
+
+def retry_timeout(path: str, seconds: dict[str, float], room: float | None) -> float:
+    """Seconds a budget-killed test gets alone: the floor, or 1.5x its recorded time, never past the step's room."""
+    want = max(RETRY_TIMEOUT_SECONDS, RETRY_RECORD_FACTOR * seconds.get(path, 0.0))
+    return want if room is None else min(want, room)
+
+
+def step_room() -> float | None:
+    """Seconds left before CI_STEP_DEADLINE (epoch) less a margin; None when no deadline is set."""
+    raw = os.environ.get("CI_STEP_DEADLINE", "")
+    try:
+        return float(raw) - time.time() - 60.0
+    except ValueError:
+        return None
+
+
+def bounded_run(path: str, env: dict[str, str], log_path: Path, timeout: float, deadline: float | None,
+                extra_args: tuple[str, ...] = ()) -> Result | None:
+    """run_one, or None (not run) once DEADLINE (time.monotonic()) has passed; its timeout ends by the grace."""
+    if deadline is not None:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        if left + BUDGET_GRACE_SECONDS < timeout:
+            timeout = left + BUDGET_GRACE_SECONDS
+            cut = True
+        else:
+            cut = False
+    else:
+        cut = False
+    result = run_one(path, env, log_path, timeout, extra_args) if extra_args else run_one(path, env, log_path, timeout)
+    result.budget_cut = cut and result.returncode == TIMEOUT_EXIT
+    return result
 
 
 def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
@@ -91,6 +143,12 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
         home = log_path.with_suffix(".home")
         home.mkdir(mode=0o700, exist_ok=True)
         env = {**env, "CFFIXED_USER_HOME": str(home)}
+    if env.get("CMUX_FAST_YAML") != "0" and FAST_YAML_DIR.is_dir():
+        shim = str(FAST_YAML_DIR)
+        cur = env.get("PYTHONPATH", "")
+        parts = [part for part in cur.split(os.pathsep) if part]
+        if shim not in parts:
+            env = {**env, "PYTHONPATH": os.pathsep.join([shim, *parts])}
     started = time.monotonic()
     try:
         with log_path.open("wb") as log:
@@ -174,7 +232,12 @@ def _is_main_guard(node: ast.If) -> bool:
 def supports_unittest_shard(path: Path) -> bool:
     """True when `path` invokes `unittest_shard.main()` inside its `if __name__ == '__main__':` body."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        # An ASCII source without this identifier cannot contain the call.
+        # Non-ASCII identifiers can normalize to unittest_shard in the AST.
+        if "unittest_shard" not in source and source.isascii():
+            return False
+        tree = ast.parse(source)
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
         return False
     for node in tree.body:
@@ -213,7 +276,8 @@ def combine_shard_results(path: str, shard_results: list[Result]) -> Result:
         for result in shard_results
         if result.output
     ]
-    return Result(path, returncode, seconds, "".join(chunks))
+    return Result(path, returncode, seconds, "".join(chunks),
+                  budget_cut=any(result.budget_cut for result in shard_results))
 
 
 def concurrent_submit_order(paths: list[str], seconds: dict[str, float],
@@ -244,9 +308,16 @@ def main(argv: list[str]) -> int:
 
         fleet_test_host.refuse_here()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lane", action="append", required=True, help="lane to run; repeat to run several together")
+    chosen_lanes = parser.add_mutually_exclusive_group(required=True)
+    chosen_lanes.add_argument("--lane", action="append", help="lane to run; repeat to run several together")
+    # The manual lane is inventory: no workflow step runs its files, so a red one stayed red unseen
+    # (tests/test_ci_fork_runner_routing.py, parked manual while red). The post-merge batch sweeps it
+    # at the merged tip (cmux-next-tooling-tests-batch.yml, job manual-lane); a pull request never does.
+    chosen_lanes.add_argument("--manual-sweep", action="store_true",
+                              help="run every manual-lane test (the post-merge sweep; --lane manual still refuses)")
     parser.add_argument("--jobs", type=int, default=1, help="tests to run at once (serial entries always run alone)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS, help="seconds before one test is killed")
+    parser.add_argument("--budget", type=float, help="seconds after which no test starts (the rest: not run, a warning)")
     parser.add_argument("--list", action="store_true", help="print lane members without executing them")
     parser.add_argument("--shard", type=shard_argument, help="K/N: run only the K-th of N balanced parts")
     parser.add_argument("--path", action="append", default=[],
@@ -257,10 +328,14 @@ def main(argv: list[str]) -> int:
         raise SystemExit("--jobs must be at least 1")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise SystemExit("--timeout must be a positive finite number")
+    if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
+        raise SystemExit("--budget must be a positive finite number")
 
-    for lane in args.lane:
+    for lane in args.lane or []:
         if lane in NON_RUNNABLE_LANES:
             raise SystemExit(f"{lane!r} is inventory, not an executable lane")
+    if args.manual_sweep:
+        args.lane = ["manual"]
 
     try:
         entries = load_tree(ROOT)
@@ -299,7 +374,9 @@ def main(argv: list[str]) -> int:
 
     base = Path(tempfile.mkdtemp(prefix="cmux-lane-logs-"))
     started = time.monotonic()
+    deadline = None if args.budget is None else started + args.budget
     results: list[Result] = []
+    not_run: list[str] = []
     try:
         index = 0
 
@@ -309,8 +386,12 @@ def main(argv: list[str]) -> int:
             return base / f"{index:03d}.log"
 
         for path, env, _ in serial:
-            result = run_one(path, env, slot(), args.timeout)
-            report(result)
+            result = bounded_run(path, env, slot(), args.timeout, deadline)
+            if result is None:
+                not_run.append(path)
+                continue
+            if not result.budget_cut:
+                report(result)
             results.append(result)
 
         seconds = recorded_seconds()
@@ -324,20 +405,40 @@ def main(argv: list[str]) -> int:
                 count = shard_counts[path]
                 if count > 1:
                     submitted[i] = [
-                        pool.submit(run_one, path, env, slot(), args.timeout, ("--shard", f"{k}/{count}"))
+                        pool.submit(bounded_run, path, env, slot(), args.timeout, deadline, ("--shard", f"{k}/{count}"))
                         for k in range(1, count + 1)
                     ]
                 else:
-                    submitted[i] = [pool.submit(run_one, path, env, slot(), args.timeout)]
+                    submitted[i] = [pool.submit(bounded_run, path, env, slot(), args.timeout, deadline)]
             # Print in registry order so logs stay comparable between runs;
             # submitting sharded and longest recorded tests first prevents a late straggler
             # from holding one thread open after the rest of the pool finishes.
             for i in range(len(concurrent)):
                 path = concurrent[i][0]
                 part_results = [future.result() for future in submitted[i]]
+                if any(part is None for part in part_results):
+                    # A shard past the budget leaves the test's verdict incomplete: report it not run, not passed.
+                    not_run.append(path)
+                    continue
                 result = combine_shard_results(path, part_results) if len(part_results) > 1 else part_results[0]
-                report(result)
+                if not result.budget_cut:
+                    report(result)
                 results.append(result)
+        # A budget-grace kill may be contention. Retry alone after the pool drains and report one final result
+        # per file, so the base comparison can attribute failures and ignore diagnostics from the cut attempt.
+        envs = {path: env for path, env, _ in planned}
+        for position, result in enumerate(results):
+            if not result.budget_cut:
+                continue
+            alone_timeout = retry_timeout(result.path, seconds, step_room())
+            if alone_timeout < RETRY_MIN_SECONDS:
+                print(f"{result.path}: budget kill not retried (no room before the step deadline)")
+                report(result)
+                continue
+            print(f"{result.path}: killed by the budget grace beside other tests; retrying once alone ({alone_timeout:.0f}s)")
+            again = run_one(result.path, envs[result.path], slot(), alone_timeout)
+            results[position] = again
+            report(again)
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -348,6 +449,11 @@ def main(argv: list[str]) -> int:
     )
     for result in failed:
         print(f"FAILED: {result.path} (exit {result.returncode})")
+    if not_run:
+        print(f"::warning title=test budget::{len(not_run)} of {len(not_run) + len(results)} tests not run: "
+              f"past the {args.budget:.0f} s budget")
+        for path in not_run:
+            print(f"not run (past the budget): {path}")
     return 1 if failed else 0
 
 

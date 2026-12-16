@@ -141,6 +141,28 @@ class CanonicalFingerprintTests(unittest.TestCase):
             "/private/tmp/cmux-ci-cloud-mac-9-glaeda-1",
         ])
 
+    def test_scheduler_one_job_runners_key_on_their_workspace_slot(self):
+        # A cv2 runner name is new every job; the asker's reused JOBS/ws-<k> slot is not, so two jobs in one slot
+        # share a root (warm) and two slots never do. Outside a slot the name still keys the root.
+        def root(name, workspace):
+            with tempfile.TemporaryDirectory() as fleet_dir:
+                return subprocess.run(
+                    [str(ROOT_SCRIPT), "--print-root"],
+                    env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted",
+                         "RUNNER_NAME": name, "GITHUB_WORKSPACE": workspace,
+                         "CMUX_CI_CANONICAL_ROOT_HELPER": "/nonexistent/glaeda-canonical-root",
+                         "CMUX_CI_FLEET_DIR": fleet_dir}),
+                    text=True, capture_output=True, check=True,
+                ).stdout.strip()
+        ws0 = "/Users/ci/sched-mac-asker/jobs/ws-0/runner/_work/cmux/cmux"
+        ws1 = "/Users/ci/sched-mac-asker/jobs/ws-1/runner/_work/cmux/cmux"
+        a = root("studio-cv2-261210063350-4050", ws0)
+        self.assertEqual(a, "/private/tmp/cmux-ci-studio-cv2-ws-0")
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", ws0), a)
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", ws1), "/private/tmp/cmux-ci-studio-cv2-ws-1")
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", "/Users/ci/sched-mac-asker/jobs/studio-cv2-x/runner/_work/c/c"),
+                         "/private/tmp/cmux-ci-studio-cv2-261210071122-9f0e")
+
     def test_an_ephemeral_self_hosted_runner_keeps_the_shared_default(self):
         # Blacksmith macOS runners report RUNNER_ENVIRONMENT=self-hosted but run
         # one job per VM and are not fleet Macs. A per-runner root there made
@@ -350,6 +372,71 @@ class CanonicalRootMaterializationTests(unittest.TestCase):
         copied = self.root / "src" / "sub" / "keep.txt"
         self.assertEqual(copied.read_text(), "keep")
         self.assertEqual(copied.stat().st_mtime, 1_600_000_000)
+
+
+    def test_verified_cross_volume_sync_repairs_equal_size_and_mtime(self):
+        env = {"CMUX_CI_CANONICAL_SYNC": "1", "CMUX_CI_CANONICAL_VERIFY_CONTENT": "1"}
+        first = self.run_script(extra_env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        source = self.workspace / "sub" / "keep.txt"
+        target = self.root / "src" / "sub" / "keep.txt"
+        stamp = source.stat()
+        target.write_text("stale"[:stamp.st_size])
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(target.stat().st_size, stamp.st_size)
+        self.assertEqual(target.stat().st_mtime_ns, stamp.st_mtime_ns)
+        repaired = self.run_script(extra_env=env)
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(target.stat().st_mtime_ns, stamp.st_mtime_ns)
+        inode = target.stat().st_ino
+        unchanged = self.run_script(extra_env=env)
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(target.stat().st_ino, inode)
+
+    def test_a_root_on_another_volume_is_synced_in_place_exactly(self):
+        # The NIGHTLY publisher's workspace sits on its own volume: no clone there, and copying the whole tree each
+        # run took 110 s. CMUX_CI_CANONICAL_SYNC=1 takes the cross-volume path on one volume.
+        env = {"CMUX_CI_CANONICAL_SYNC": "1", "CMUX_CI_CANONICAL_KEEP": ".spm-cache build-universal"}
+        os.utime(self.workspace / "sub" / "keep.txt", ns=(1_600_000_000_123_456_789, 1_600_000_000_123_456_789))
+        (self.workspace / "gone.txt").write_text("gone")
+        (self.workspace / "link").symlink_to("sub/keep.txt")
+        (self.workspace / "build-universal").mkdir()
+        (self.workspace / "build-universal" / "big").write_text("slot products")
+        first = self.run_script(extra_env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("sync_tree:", first.stderr)
+        src = self.root / "src"
+        kept = src / "sub" / "keep.txt"
+        self.assertEqual(kept.stat().st_mtime_ns, 1_600_000_000_123_456_789)
+        self.assertFalse((src / "build-universal").exists())
+        # The caller's own entries survive; an unchanged file is not rewritten; a deleted one goes; a changed one
+        # and a retargeted link follow the workspace.
+        (src / ".spm-cache").symlink_to(self.base)
+        inode = kept.stat().st_ino
+        (self.workspace / "gone.txt").unlink()
+        (self.workspace / "link").unlink()
+        (self.workspace / "link").symlink_to("elsewhere")
+        (self.workspace / ".git" / "HEAD").write_text("ref: refs/heads/next\n")
+        second = self.run_script(extra_env=env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(kept.stat().st_ino, inode)
+        self.assertFalse((src / "gone.txt").exists())
+        self.assertEqual(os.readlink(src / "link"), "elsewhere")
+        self.assertEqual((src / ".git" / "HEAD").read_text(), "ref: refs/heads/next\n")
+        self.assertTrue((src / ".spm-cache").is_symlink())
+        # Without a keep list the tree is exact: the stray entry goes.
+        third = self.run_script(extra_env={"CMUX_CI_CANONICAL_SYNC": "1"})
+        self.assertEqual(third.returncode, 0, third.stderr)
+        self.assertFalse((src / ".spm-cache").exists() or (src / ".spm-cache").is_symlink())
+
+    def test_a_same_size_edit_with_a_new_time_is_copied(self):
+        env = {"CMUX_CI_CANONICAL_SYNC": "1"}
+        self.assertEqual(self.run_script(extra_env=env).returncode, 0)
+        (self.workspace / "sub" / "keep.txt").write_text("KEEP")
+        result = self.run_script(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "KEEP")
 
     def test_it_refuses_inputs_that_would_produce_a_wrong_build(self):
         cases = {

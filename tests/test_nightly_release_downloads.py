@@ -86,7 +86,7 @@ class DownloadTest(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
         FakeGitHub.port = self.server.server_address[1]
         FakeGitHub.seen = []
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         tmp = tempfile.TemporaryDirectory()
@@ -140,25 +140,24 @@ class WiringTest(unittest.TestCase):
                        "scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"):
             self.assertIn("github-release-download.sh", (ROOT / script).read_text(), script)
 
-    def test_every_step_that_downloads_passes_the_token(self) -> None:
+    def test_every_step_that_downloads_from_github_passes_the_token(self) -> None:
         wanted = {"helper-build.sh": "GH_DOWNLOAD_TOKEN", "helper-source-archive.sh": "GH_DOWNLOAD_TOKEN",
                   "ensure-gh.sh": "GH_PIN_TOKEN", "verify-final-dmg-bundle-size-budget.sh": "GH_DOWNLOAD_TOKEN"}
         seen = {name: 0 for name in wanted}
         for job in yaml.safe_load(WORKFLOW.read_text())["jobs"].values():
             for step in job.get("steps") or []:
-                run = str(step.get("run") or "")
                 for name, env in wanted.items():
-                    if f"nightly-steps/{name}" not in run:
-                        continue
-                    # A cache probe makes no download. A published-feed budget reads its predecessor from R2.
-                    if name == "helper-build.sh" and run.rstrip().endswith('nightly-steps/helper-build.sh" --cache-only'):
-                        continue
-                    step_env = step.get("env") or {}
-                    if name == "verify-final-dmg-bundle-size-budget.sh" and step_env.get("BUNDLE_SIZE_PUBLISHED_FEED"):
-                        self.assertNotIn(env, step_env)
-                        continue
-                    seen[name] += 1
-                    self.assertEqual(step_env.get(env), "${{ github.token }}", step.get("name"))
+                    run = str(step.get("run") or "")
+                    # helper-build.sh --cache-only (cmux#77192) reads only the validated local cache (exit 2 on a
+                    # miss in scripts/build-ghostty-cli-helper.sh): no download, so no token.
+                    if f"nightly-steps/{name}" in run and not (name == "helper-build.sh" and run.rstrip().endswith(
+                            f"nightly-steps/{name}\" --cache-only")):
+                        step_env = step.get("env") or {}
+                        if name == "verify-final-dmg-bundle-size-budget.sh" and step_env.get("BUNDLE_SIZE_PUBLISHED_FEED"):
+                            self.assertNotIn(env, step_env)
+                            continue
+                        seen[name] += 1
+                        self.assertEqual(step_env.get(env), "${{ github.token }}", step.get("name"))
         self.assertTrue(all(seen.values()), seen)
 
 

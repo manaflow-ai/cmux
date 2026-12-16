@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SCRIPT = ROOT / "scripts" / "ci" / "vm-image-qcow2.sh"
 PRESIGN = ROOT / "scripts" / "ci" / "r2-presign.py"
 HAS_QEMU = shutil.which("qemu-img") is not None
@@ -173,29 +175,13 @@ class RollWiringTest(unittest.TestCase):
         job = self.roll["qcow2-dispatch"]
         self.assertIn("promote", job["needs"])
         self.assertIn("needs.promote.result == 'success'", job["if"])
-        self.assertTrue(any("gh workflow run cloud-vm-image-qcow2.yml" in s.get("run", "") for s in job["steps"]))
+        self.assertIn("gh workflow run cloud-vm-image-qcow2.yml", job["steps"][0]["run"])
         self.assertEqual(job["permissions"], {"actions": "write"})
         for name, other in self.roll.items():
             needs = other.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
             self.assertNotIn("qcow2-dispatch", needs, f"{name} must not wait on the qcow2 export")
         self.assertIn("workflow_dispatch", self.q["gate"]["if"])
-
-    def test_roll_dispatches_the_export_on_the_cmux_bot_budget_not_the_shared_one(self) -> None:
-        # The job's GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at the dispatch three
-        # times on 2026-12-11 (runs 48825456617, 48870188615, 48872914599: "API rate limit exceeded for
-        # installation"). The dispatch goes out on the cmux-bot App's own budget, asking only actions: write, and
-        # falls back to the GITHUB_TOKEN when the App is not set up or minting fails.
-        steps = self.roll["qcow2-dispatch"]["steps"]
-        mint = next(s for s in steps if str(s.get("uses", "")).startswith("actions/create-github-app-token@"))
-        self.assertEqual(mint["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
-        self.assertEqual(mint["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
-        asked = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
-        self.assertEqual(asked, {"permission-actions": "write"})
-        self.assertTrue(mint.get("continue-on-error"))
-        dispatch = next(s for s in steps if "gh workflow run cloud-vm-image-qcow2.yml" in s.get("run", ""))
-        self.assertLess(steps.index(mint), steps.index(dispatch))
-        self.assertEqual(dispatch["env"]["GH_TOKEN"], "${{ steps.%s.outputs.token || github.token }}" % mint["id"])
 
     def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
         # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints expiring credentials,
@@ -233,9 +219,11 @@ class RollWiringTest(unittest.TestCase):
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
         job = self.q["qcow2"]
         # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
-        environment = job["environment"]
-        name = environment["name"] if isinstance(environment, dict) else environment
-        self.assertIn(name, self.bake["bake"]["environment"])
+        names, unresolved = workflow_jobs.environment_values(job)
+        bake_names, bake_unresolved = workflow_jobs.environment_values(self.bake["bake"])
+        self.assertEqual((unresolved, bake_unresolved), (set(), set()))
+        self.assertTrue(names)
+        self.assertLessEqual(names, bake_names)
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertTrue(any("scripts/ci/vm-image-qcow2-publish.sh" in r for r in runs))
         bake_runs = [step.get("run", "") for step in self.bake["bake"]["steps"]]

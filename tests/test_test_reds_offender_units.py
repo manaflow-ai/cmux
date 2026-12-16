@@ -8,6 +8,8 @@ lists its offenders in one failure message is compared offender by offender: a h
 the head's own red, named. When neither side's message names an offender (a plain `3 != 4`), it compares by name as
 before and says "unit-level compare unavailable for <check>".
 """
+import os
+import sys
 import contextlib
 import importlib.util
 import io
@@ -15,9 +17,8 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reds)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+import test_reds as reds  # by name: one module object per file (tests/test_script_module_loads.py)
 
 JOB = "Skill policy tests"
 STEP = ["##[group]Run python3 tests/test_every_test_runs.py -v", "python3 tests/test_every_test_runs.py -v",

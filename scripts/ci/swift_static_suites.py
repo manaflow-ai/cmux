@@ -29,12 +29,17 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
 
+# The raw-string probe below looks no farther than eight characters, so
+# match at most seven leading hashes (including its existing suffix behavior).
+LEXICAL_START = re.compile(r'//|/\*|"|#{1,7}"')
 TYPE_DECL = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_][\w.]*)")
-TEST_MARK = re.compile(r"@Test\b|(?<!static )(?<!class )\bfunc\s+test\w*\s*\(\s*\)")
+# Check the method modifiers only once the literal func has matched.
+TEST_MARK = re.compile(r"@Test\b|\bfunc(?<!static func)(?<!class func)\s+test\w*\s*\(\s*\)")
 DIRECTIVE = re.compile(r"^\s*#(if|elseif|else|endif)\b(.*)$")
 DEFINE = re.compile(r"\.define\(\s*\"(\w+)\"\s*(,\s*\.when\(\s*configuration:\s*\.(\w+)\s*\))?\s*\)")
 
@@ -43,6 +48,12 @@ def blank_comments_and_strings(text: str) -> str:
     """`text` with comments blanked and string contents replaced by `x`, same length and lines."""
     out, i, n = list(text), 0, len(text)
     while i < n:
+        # Ordinary source has no effect on the mask. Find the next lexical
+        # boundary in C instead of probing every character in Python.
+        start = LEXICAL_START.search(text, i)
+        if start is None:
+            break
+        i = start.start()
         if text.startswith("//", i):
             while i < n and text[i] != "\n":
                 out[i] = " "
@@ -197,8 +208,19 @@ def scan(text: str, defines: set[str]) -> tuple[set[str], set[str]]:
 
 
 def package_files(package_dir: Path) -> list[Path]:
-    return sorted(p for p in package_dir.rglob("*.swift")
-                  if not any(part.startswith(".build") or part == ".swiftpm" for part in p.relative_to(package_dir).parts))
+    def included(name: str) -> bool:
+        return not (name.startswith(".build") or name == ".swiftpm")
+
+    found = []
+    for root, dirs, files in os.walk(package_dir, followlinks=False):
+        # Do not even enter generated package/cache trees: warm target
+        # directories may contain far more entries than the source checkout.
+        dirs[:] = [name for name in dirs if included(name)]
+        # Preserve rglob's matching entries, including links/directories with
+        # a Swift suffix (the subsequent read handles unreadable entries).
+        found.extend(Path(root) / name for name in (*dirs, *files)
+                     if name.endswith(".swift") and included(name))
+    return sorted(found)
 
 
 def target_of(package_dir: Path, path: Path) -> str:
@@ -206,6 +228,12 @@ def target_of(package_dir: Path, path: Path) -> str:
     if len(parts) >= 2 and parts[0] in ("Tests", "Sources"):
         return parts[1]
     return parts[0] if parts else ""
+
+
+def has_test_mark(text: str) -> bool:
+    # The two TEST_MARK alternatives require literal @Test or lowercase test.
+    # Most production sources contain neither, so avoid a regex walk there.
+    return ("@Test" in text or "test" in text) and TEST_MARK.search(text) is not None
 
 
 def suites(package_dir: Path, configuration: str = "debug", files: list[Path] | None = None) -> dict[str, set[str]]:
@@ -217,7 +245,7 @@ def suites(package_dir: Path, configuration: str = "debug", files: list[Path] | 
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if not TEST_MARK.search(text):
+        if not has_test_mark(text):
             continue
         _, holding = scan(text, defines)
         holding_by_target.setdefault(target_of(package_dir, path), set()).update(holding)
@@ -233,7 +261,7 @@ def runnable(names: list[str], files: list[Path], defines: set[str]) -> tuple[li
     holding: set[str] = set()
     for path in files:
         text = path.read_text(encoding="utf-8", errors="replace")
-        if TEST_MARK.search(text):
+        if has_test_mark(text):
             holding |= scan(text, defines)[1]
     return [n for n in names if n in holding], [n for n in names if n not in holding]
 

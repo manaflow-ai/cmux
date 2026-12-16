@@ -39,7 +39,8 @@
 # label's online runners, else 2, the two macOS guests a Mac may run; $root/slots/N with the holder's pid, a dead holder's slot is taken over) around
 # vm.sh, pulls one at a time ($root/slots/fetch), and marks the majors it uses ($root/inuse/MAJOR@PID): no job
 # sweeps, evicts or deletes the clones of a major a live job uses. verdict=noroom (exit 0) when an image does not fit
-# above the floor even after the LRU eviction and the reclaimer, or no VM slot came free in time: the host's problem,
+# above the floor even after the LRU eviction and the reclaimer, no VM slot came free in time, or the image did not come
+# down within its bound (the pull then goes on in the background, warm): the host's problem,
 # so nightly.yml runs that major again on the route's fallback host instead of holding the build. leg.json in the
 # evidence says {major, host, leg, verdict, reason, seconds, checked}.
 #
@@ -52,7 +53,8 @@
 #
 # Evidence goes to $RUNNER_TEMP/macos-matrix (attempt-N/<major>/shot-<check>.png, result.json, the vm.sh log,
 # crash reports; nightly.yml uploads it) and the job summary. Every process of a run is in a process group of its
-# own and is stopped at its bound, and no clone or image outlives the step.
+# own and is stopped at its bound, and no clone or image outlives the step, except a pull its bound cut, which goes on
+# outside the job to warm the host's cache (warm, below).
 set -uo pipefail
 
 ci="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -388,7 +390,15 @@ fetch_locked() {
 print(next(i["ref"] + "@" + i["digest"] for i in json.load(open(sys.argv[1]))["images"] if i["major"] == sys.argv[2]))' "$images" "$major")"
   mkdir -p "$home"
   local started=$SECONDS
-  if ! TART_HOME="$home" bounded "$bound" "$tart" pull --concurrency "$streams" "$ref" > "$dir/pull-$major.log" 2>&1; then
+  TART_HOME="$home" bounded "$bound" "$tart" pull --concurrency "$streams" "$ref" > "$dir/pull-$major.log" 2>&1
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # Cut at its bound: this host's link is too slow for a cold image in one leg. The pull goes on outside the job
+    # (warm), so the next leg routed here finds it cached; this leg is the host's problem (noroom), not the build's.
+    if [ "$rc" -eq 124 ] && warm "$major" "$ref"; then
+      echo "macOS $major: its $need GB image did not come down within the $bound s bound on this host's link (pull-$major.log); it goes on in the background for the next run ($root/warm-$major.log)"
+      return 2
+    fi
     evict "$major"
     echo "the pull of $ref failed or passed its $bound s bound (pull-$major.log)"
     return 1
@@ -396,6 +406,42 @@ print(next(i["ref"] + "@" + i["digest"] for i in json.load(open(sys.argv[1]))["i
   TART_HOME="$home" bounded 60 "$tart" list --source oci --quiet 2>/dev/null | grep -qF "${ref##*@}" \
     || { echo "the pull of $ref left no image with that digest"; return 1; }
   echo "fetched macOS $major ($ref) in $(( SECONDS - started )) s; $(free_gb) GB free"
+}
+
+# warm MAJOR REF: a pull its leg's bound cut goes on outside the job, in a session of its own (no runner's job-end
+# cleanup stops it), bounded by NIGHTLY_MATRIX_WARM_SECONDS (14400; 0 turns it off), with an in-use marker so no gate
+# sweeps it. One warm per host at a time, so the runners keep the rest of the uplink; Tart does not resume a cut pull,
+# so its partial pull goes first. A warm that fails leaves a home without the pin, which the next gate sweeps.
+# Why (2026-12-16, nightly-next runs 49652413124, 49685353712): macOS 26's fallback host (cmux-macos-vm-5, an M5 Pro
+# mini with 15 cores, 24 GB and a 500 GB disk) pulled at 1 to 4 MB/s under its CI load; a 26.9 GB image needs two
+# hours there, each leg cut it at 1200 s and evicted it, so the next night began at 0% and the fallback leg failed
+# 9 nights of 13. Hosts that already held the image never had the problem.
+warm() {
+  local major="$1" ref="$2" secs="${NIGHTLY_MATRIX_WARM_SECONDS:-14400}" f pid i
+  case "$secs" in ''|*[!0-9]*|0) return 1 ;; esac
+  mkdir -p "$root/warming"
+  for f in "$root/warming"/*; do
+    [ -e "$f" ] || continue
+    pid="$(cat "$f" 2>/dev/null)"
+    if alive "$pid"; then return 1; fi
+    rm -f "$f"
+  done
+  evict "$major" || return 1
+  mkdir -p "$cache/$major"
+  TART_HOME="$cache/$major" /usr/bin/env -u RUNNER_TRACKING_ID /usr/bin/nohup /usr/bin/perl -MPOSIX -e '
+    POSIX::setsid(); my ($root, $major, $secs, $log) = splice(@ARGV, 0, 4);
+    open(my $m, ">", "$root/inuse/$major\@$$") && close $m;
+    if (open(my $w, ">", "$root/warming/$major.tmp")) { print $w "$$\n"; close $w; rename("$root/warming/$major.tmp", "$root/warming/$major") }
+    open(STDOUT, ">", $log); open(STDERR, ">&", \*STDOUT);
+    my $pid = fork; if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
+    my $ok = eval { local $SIG{ALRM} = sub { die "t\n" }; alarm $secs; waitpid($pid, 0); alarm 0; 1 };
+    if (!$ok) { kill "TERM", -$pid; sleep 30; kill "KILL", -$pid; waitpid($pid, 0) }
+    print "warm of macOS $major: ", ($ok && $? == 0 ? "done" : "failed or passed its $secs s bound"), "\n";
+    unlink "$root/inuse/$major\@$$", "$root/warming/$major"' \
+    "$root" "$major" "$secs" "$root/warm-$major.log" "$tart" pull --concurrency "$streams" "$ref" \
+    < /dev/null > /dev/null 2>&1 &
+  for i in $(seq 1 50); do [ -s "$root/warming/$major" ] && return 0; sleep 0.1; done
+  return 1
 }
 
 # A matrix job that got the host only after its signing job stopped waiting (it queued behind another run's) checks

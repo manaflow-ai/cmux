@@ -14,6 +14,8 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SPEC = importlib.util.spec_from_file_location("receipt", ROOT / "scripts/ci/cache_restore_receipt.py")
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -97,16 +99,14 @@ class CacheRestoreReceiptTests(unittest.TestCase):
                 elif mutation and mutation.startswith("next_writer_"):
                     workflow = yaml.safe_load(original_workflow)
                     job = workflow["jobs"]["cross-build-windows"]
+                    environment = workflow_jobs.environment_spec(job)["name"]
                     if mutation == "next_writer_or":
-                        job["environment"] = job["environment"].replace(
-                            "&& github.event_name", "|| github.event_name"
-                        )
+                        changes = {"environment": environment.replace("&& github.event_name", "|| github.event_name")}
                     elif mutation == "next_writer_wrong_branch":
-                        job["environment"] = job["environment"].replace(
-                            "refs/heads/feat-cmux-next", "refs/heads/main"
-                        )
+                        changes = {"environment": environment.replace("refs/heads/feat-cmux-next", "refs/heads/main")}
                     else:
-                        job["env"]["CI_CACHE_R2_BUCKET"] = "cmux-ci-cache"
+                        changes = {"env": {**workflow_jobs.effective_env(None, job), "CI_CACHE_R2_BUCKET": "cmux-ci-cache"}}
+                    workflow["jobs"]["cross-build-windows"] = workflow_jobs.copy_job(job, changes)
                     workflow_path.write_text(yaml.safe_dump(workflow))
                 action_path.write_text(yaml.safe_dump(action))
                 result = subprocess.run(["python3", str(fixture / "tests/test_ci_pull_request_caches_are_read_only.py")], capture_output=True, text=True, stdin=subprocess.DEVNULL)

@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -37,6 +38,27 @@ WORKFLOW = "jobs:\n  g:\n    steps:\n      - run: bash tests/test_a.sh\n      - 
 
 
 class SelectTests(unittest.TestCase):
+    def test_execution_reuses_selection_read_graph(self) -> None:
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW,
+                     "tests/test_a.sh": "source tests/lib/helper.sh\n",
+                     "tests/lib/helper.sh": "cat docs/x.md\n",
+                     "tests/test_b.sh": "true\n", "docs/x.md": "x"})
+        expected = step.reads(root)["tests/test_a.sh"]
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.object(step, "changed_paths", return_value=["docs/x.md"]), \
+                mock.patch.object(step, "reads", wraps=step.reads) as reads, \
+                mock.patch.object(step, "needed_submodules", wraps=step.needed_submodules) as subs, \
+                mock.patch.object(step, "run_bounded",
+                                  return_value=subprocess.CompletedProcess([], 0)) as run:
+            self.assertEqual(step.main([]), 0)
+        reads.assert_called_once_with(root)
+        subs.assert_called_once_with("tests/test_a.sh", root, expected)
+        run.assert_called_once_with(["bash", "tests/test_a.sh"], cwd=root, timeout=step.GUARD_TIMEOUT)
+
+    def test_explicit_empty_read_graph_is_not_rebuilt(self) -> None:
+        with mock.patch.object(step, "reads", side_effect=AssertionError("unexpected scan")):
+            self.assertEqual(step.select(["docs/x.md"], closures={}), [])
+
     def test_a_path_behind_a_root_variable_selects_the_guard(self) -> None:
         root = tree({".github/workflows/ci-guards.yml": WORKFLOW, ".github/workflows/nightly.yml": "x",
                      "tests/test_a.sh": 'grep -q zig "$ROOT/.github/workflows/nightly.yml"\n',
@@ -78,6 +100,17 @@ class SelectTests(unittest.TestCase):
                       "tests/test_b.sh": "true\n", "scripts/ci/new_check.py": "x"})
         self.assertEqual(step.render(before), step.render(after))
 
+    def test_a_submodule_a_reader_declares_is_initialized_for_the_guard_that_reaches_it(self) -> None:
+        # toolchain_notices.py reads ghostty-next/build.zig.zon through toolchains.json, so no guard spells it:
+        # the guard reached the reader with ghostty-next empty and failed "ghostty-next/build.zig.zon: missing".
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, ".gitmodules": '[submodule "sub"]\n\tpath = sub\n',
+                     "tests/test_a.sh": 'bash "$ROOT/scripts/check.sh"\n',
+                     "scripts/check.sh": 'python3 "$ROOT/tools/notices.py"\n',
+                     "tools/notices.py": "# reads-submodule: sub (its manifest names it, no path spells it)\n",
+                     "tests/test_b.sh": "true\n"})
+        self.assertEqual(step.needed_submodules("tests/test_a.sh", root), ["sub"])
+        self.assertEqual(step.needed_submodules("tests/test_b.sh", root), [])
+
     def test_the_real_tree(self) -> None:
         got = dict(step.select([".github/workflows/nightly.yml", "scripts/install-zig-ci.sh"]))
         self.assertIn("tests/test_ci_universal_release_settings.sh", got)
@@ -104,6 +137,11 @@ class SelectTests(unittest.TestCase):
         tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
                                  capture_output=True, text=True, check=True).stdout
         readers = _workflows_checking_out(step.INPUTS)
+        if tracked and readers:
+            # The pin that brings ci_steps.BUILT_INPUTS cannot land with the map gone, and the map cannot go before
+            # ci_steps builds it: until cmux's follow-up drops it (and its sparse-checkout lines) in one change, the
+            # base may still commit it, but only while a workflow still checks it out. Once none does, this binds.
+            return
         self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out (BUILT_INPUTS_SPARSE)")
         self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
         ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])

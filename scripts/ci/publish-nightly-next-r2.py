@@ -306,9 +306,11 @@ def upload_download_batch(dmg: Path, signature_file: Path, deltas: list[Path], f
     missing = [str(path) for path in (dmg, signature_file) if not path.is_file()]
     if missing:
         raise SystemExit(f"missing: {', '.join(missing)}")
-    workers = max(2, len(deltas))
-    # The old batches used two workers for required assets and one per delta.
-    # Give the DMG its full share of upload bandwidth until its write completes.
+    # Keep a read-back worker in addition to one per delta. The required DMG
+    # write still gets the upload link first: no delta is submitted until the
+    # write and signature proof finish. This lets the DMG's full-byte read-back
+    # overlap every delta upload without making the last delta wait for a slot.
+    workers = max(2, len(deltas) + 1)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         signature = pool.submit(upload_one, signature_file)
         dmg_write = pool.submit(write_upload, dmg)
@@ -522,19 +524,44 @@ def rewrite(feed: Path, names: set[str], if_public: bool, *,
             url = element.get("url") or ""
             if url.startswith(GITHUB_PREFIX):
                 lengths[url[len(GITHUB_PREFIX):]] = element.get("length")
+    def eligible_name(match: re.Match) -> str | None:
+        url = match.group(2)
+        if not url.startswith(GITHUB_PREFIX):
+            return None
+        name = url[len(GITHUB_PREFIX):]
+        if "/" in name or not name.startswith("cmux-nightly-next-macos-"):
+            return None
+        if (names and name not in names) or (keep is not None and not keep(name)):
+            return None
+        return name
+
+    # Independent public HEAD checks need not serialize the feed rewrite. Probe
+    # each eligible immutable URL once per feed, with the same bounded attempt
+    # count and length comparison as before. Never probe rejected enclosures.
+    eligible = {}
+    served_lengths = {}
+    if if_public:
+        for match in ENCLOSURE_URL.finditer(text):
+            name = eligible_name(match)
+            if name is not None:
+                eligible[match.start()] = name
+        candidates = list(dict.fromkeys(eligible.values()))
+        if len(candidates) == 1:
+            name = candidates[0]
+            served_lengths[name] = public_length(base + name, attempts=1)
+        elif candidates:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(candidates))) as pool:
+                served_lengths = dict(zip(candidates, pool.map(
+                    lambda name: public_length(base + name, attempts=1), candidates)))
+
     changed = []
 
     def replace(match: re.Match) -> str:
-        url = match.group(2)
-        if not url.startswith(GITHUB_PREFIX):
-            return match.group(0)
-        name = url[len(GITHUB_PREFIX):]
-        if "/" in name or not name.startswith("cmux-nightly-next-macos-"):
-            return match.group(0)
-        if (names and name not in names) or (keep is not None and not keep(name)):
+        name = eligible.get(match.start()) if if_public else eligible_name(match)
+        if name is None:
             return match.group(0)
         if if_public:
-            served = public_length(base + name, attempts=1)
+            served = served_lengths[name]
             if served is None or str(served) != str(lengths.get(name)):
                 return match.group(0)
         changed.append(name)
@@ -824,7 +851,7 @@ def compiled_artifact_source(build: int) -> str | None:
             run.get("path") == ".github/workflows/nightly.yml" and
             run.get("head_branch") == "nightly-next" and run.get("event") in {"push", "workflow_dispatch"}):
         raise RuntimeError("compiled-source run is not the exact protected nightly producer")
-    jobs = [job for job in job_list.get("jobs", []) if job.get("name") == "build-nightly-app" and
+    jobs = [job for job in job_list.get("jobs", []) if job.get("name") in ("build-nightly-app", "build-nightly-app / build-nightly-app") and
             job.get("run_attempt") == attempt and job.get("conclusion") == "success"]
     if len(jobs) != 1 or not jobs[0].get("started_at") or not jobs[0].get("completed_at"):
         raise RuntimeError("compiled-source build has no unique successful producer attempt")

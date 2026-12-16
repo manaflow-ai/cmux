@@ -56,6 +56,8 @@ import time
 import urllib.parse
 from pathlib import Path
 from typing import Callable
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "feat-cmux-next"
@@ -91,7 +93,7 @@ LANE_X86 = "build-machine-channel x86_64 lane "
 
 
 def first_parents(sha: str, depth: int = MAX_DEPTH) -> list[str]:
-    out = subprocess.run(
+    out = run_bounded(
         ["git", "-C", str(ROOT), "rev-list", "--first-parent", f"--max-count={depth + 1}", sha],
         check=False, capture_output=True, text=True, timeout=60,
     )
@@ -236,7 +238,7 @@ def _key() -> Callable[[str], str]:
 def head(sha: str, tip: str) -> str:
     """`head`: the commit a point names (TWIN_NO_WAITER); SHA on any failure. Needs no token."""
     try:
-        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{tip}^{{commit}}"],
+        out = run_bounded(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{tip}^{{commit}}"],
                              check=False, capture_output=True, text=True, timeout=60)
         if out.returncode != 0:
             log(f"no {tip}: point {sha[:12]}")

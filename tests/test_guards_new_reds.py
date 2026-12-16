@@ -240,6 +240,43 @@ class NewReds(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(f"webview test red step (flaky): {file}", done.stdout)
 
+    def test_a_head_red_in_a_file_the_base_ran_no_test_of_is_unknown_not_the_changes(self):
+        # cmux#81642 (job 150992721590): the base replay's gallery frame never mounted (beforeAll threw, bun printed
+        # `(fail) (unnamed)`), so the base ran none of composer-codex-row's tests, and its five named head reds, from
+        # an overloaded head shard, were called the change's. A base file that ran no test is no verdict on its tests.
+        file = "test/composer-codex-row.test.ts"
+        reds = [f"{file} > New Tab 280: the quiet row", f"{file} > New Tab 420: the quiet row"]
+        head = {name: False for name in reds}
+        for first in ({file: False}, {file: False, "test/other.test.ts > x": True}):
+            with self.subTest(first=first):
+                done = self.run_again(head, first, {file: False})
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                for name in reds:
+                    self.assertIn(f"webview test red step (unknown): {name}", done.stdout)
+                self.assertNotIn("(new)", done.stdout)
+                self.assertNotIn("::error", done.stdout)
+        # A later replay that names the test decides it as before: red there is the base's, a pass leaves it the change's.
+        done = self.run_again(head, {file: False}, {name: False for name in reds})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"webview test red step (base): {reds[0]}", done.stdout)
+        done = self.run_again(head, {file: False}, {name: True for name in reds})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"webview test red step (new): {reds[0]}", done.stdout)
+
+    def test_a_hook_failure_is_a_file_red_not_a_test_named_unnamed(self):
+        # bun prints a beforeAll that throws as `(fail) (unnamed)`: no test ran, so the file is red, not a test.
+        with tempfile.TemporaryDirectory() as tmp:
+            log, named_log = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            log.write_text("(fail) (unnamed) [15518.40ms]\n")
+            named_log.write_text("(fail) (unnamed) [9.00ms]\n(fail) chromium > rows hold [3.00ms]\n")
+            summary, out = Path(tmp) / "summary", Path(tmp) / "out.json"
+            summary.write_text(f"FAIL test/a.test.ts {log}\nFAIL test/b.test.ts {named_log}\n")
+            done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"), str(summary), str(out)],
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(json.loads(out.read_text()), {
+                "test/a.test.ts": False, "test/b.test.ts": False, "test/b.test.ts > chromium > rows hold": False})
+
     def test_a_green_head_with_reds_only_on_the_base_is_green(self):
         done = self.run_it({"test/a.test.ts": True, "test/b.test.ts": True}, {"test/a.test.ts": False})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

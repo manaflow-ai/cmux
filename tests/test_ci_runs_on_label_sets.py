@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runs_on_values as rv  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -32,9 +33,6 @@ CARRIED: dict[frozenset[str], str] = {
     frozenset({"cmux-fleet-linux-x64", "cmux-has-netem"}):
         "owned-elastic-runners netem VM (cmux-ci owned_elastic_runners.py netem_request_allowed, NETEM_POOL_LABELS)",
     frozenset({"cmux-mac", "xcode-27.2"}): "owned Mac runners register both (cmux-gh runners --label xcode-27.2)",
-    frozenset({"cmux-mac", "cmux-gui-ready"}):
-        "the CI controller's GUI-session grant registers both (tests/test_ci_session_label_routing.py GUI_GRANT; "
-        "GitHub runners API 2026-12-11: a granted runner online with cmux-mac,cmux-gui-ready)",
 }
 # cmux-linux plus one size word of .github/runner-vocabulary.json's sizes: cmux-ci owned_elastic_runners.py serves every
 # size word (TIER_LABELS in its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job, registered with
@@ -93,9 +91,10 @@ def workflow_sets(directory: Path = WORKFLOWS) -> dict[frozenset[str], list[str]
     for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")]):
         doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
         for job_id, job in ((doc.get("jobs") or {}) if isinstance(doc, dict) else {}).items():
-            if not isinstance(job, dict) or "runs-on" not in job:
+            items = workflow_jobs.runs_on_items(job) if isinstance(job, dict) else []
+            if not items:
                 continue
-            for labels in job_sets(job["runs-on"]):
+            for labels in job_sets(items):
                 if len(labels) >= 2:
                     out.setdefault(labels, []).append(f"{path.name} {job_id}")
     return out

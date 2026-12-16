@@ -109,4 +109,76 @@ CMUX_HOST_OBJECT_CACHE_MAX_GIB=1 bash "$script" restore "$tmp/t8" k1 > "$tmp/out
 [[ ! -e "$filler" ]] || fail "the cap kept the least recently used object"
 [[ -s "$stored" ]] || fail "the cap pruned the object just used"
 
+# 9. save() writes-through to CMUX_HOST_OBJECT_CACHE so the next restore on the same host hits local SSD (0 R2 downloads).
+mkdir -p "$tmp/save-bin" "$tmp/r2-bucket" "$tmp/save-src/sub" "$tmp/save-store"
+head -c 65536 /dev/urandom > "$tmp/save-src/sub/crate.rmeta"
+cat > "$tmp/save-bin/curl" <<'SAVEFAKE'
+#!/usr/bin/env bash
+out="" dump="" upload="" write_fmt="" is_head=0 url="" if_none_match=0
+while (($#)); do
+  case "$1" in
+    --config) shift; cat > /dev/null ;;
+    -o) out="$2"; shift ;;
+    --dump-header) dump="$2"; shift ;;
+    -T) upload="$2"; shift ;;
+    -w) write_fmt="$2"; shift ;;
+    -H) [[ "$2" == If-None-Match:* ]] && if_none_match=1; shift ;;
+    --head) is_head=1 ;;
+    --aws-sigv4|--retry|--retry-delay|--connect-timeout|--max-time|--speed-limit|--speed-time|-X) shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+key="${url##*/}"
+obj="$FAKE_R2_DIR/$key"
+if [[ -n "$upload" ]]; then
+  if [[ "$if_none_match" == 1 && "${FAKE_FORCE_412:-0}" == 1 ]]; then
+    printf "x-amz-meta-generation: 999\r\n" > "${dump:-/dev/null}"
+    [[ -n "$write_fmt" ]] && printf "412"
+    exit 0
+  fi
+  cp "$upload" "$obj"
+  printf "etag: \"e1\"\r\nx-amz-meta-generation: %s\r\n" "${GITHUB_RUN_ID:-100}" > "${dump:-/dev/null}"
+  [[ -n "$write_fmt" ]] && printf "200"
+  exit 0
+fi
+if [[ "$is_head" == 1 ]]; then
+  if [[ -f "$obj" || "${FAKE_FORCE_412:-0}" == 1 ]]; then
+    printf "etag: \"e1\"\r\nx-amz-meta-generation: 999\r\n" > "${dump:-/dev/null}"
+    [[ -n "$write_fmt" ]] && printf "200"
+  else
+    [[ -n "$write_fmt" ]] && printf "404"
+  fi
+  exit 0
+fi
+echo "$url" >> "$FAKE_SAVE_GETS"
+[[ -n "$out" && -f "$obj" ]] || exit 22
+cp "$obj" "$out"
+SAVEFAKE
+chmod +x "$tmp/save-bin/curl"
+
+save_ext="tar.gz"
+command -v zstd >/dev/null 2>&1 && save_ext="tar.zst"
+: > "$tmp/save-gets"
+(
+  export PATH="$tmp/save-bin:$PATH" FAKE_R2_DIR="$tmp/r2-bucket" FAKE_SAVE_GETS="$tmp/save-gets"
+  export CI_CACHE_R2_ENDPOINT="https://r2.example" CI_CACHE_R2_BUCKET="bkt"
+  export CI_CACHE_R2_PUBLIC_URL="https://pub.example"
+  export AWS_ACCESS_KEY_ID="k" AWS_SECRET_ACCESS_KEY="s" GITHUB_RUN_ID="100"
+  export CMUX_HOST_OBJECT_CACHE="$tmp/save-store"
+  bash "$script" save "$tmp/save-src" k9-wt > "$tmp/out9s" 2>&1 || { cat "$tmp/out9s"; fail "save write-through"; }
+  grep -q "r2-cache: host store seeded k9-wt.$save_ext" "$tmp/out9s" || { cat "$tmp/out9s"; fail "expected host store seed on save"; }
+  seeded="$tmp/save-store/pub.example/v1/Linux-X64/objects/k9-wt.$save_ext"
+  [[ -s "$seeded" ]] || fail "seeded object missing at $seeded"
+  bash "$script" restore "$tmp/t9" k9-wt > "$tmp/out9r" 2>&1 || { cat "$tmp/out9r"; fail "restore after save write-through"; }
+  grep -q "r2-cache: host store hit k9-wt.$save_ext" "$tmp/out9r" || { cat "$tmp/out9r"; fail "expected host store hit after save"; }
+  cmp -s "$tmp/save-src/sub/crate.rmeta" "$tmp/t9/sub/crate.rmeta" || fail "restored bytes differ after save write-through"
+  [[ "$(wc -l < "$tmp/save-gets" | tr -d " ")" == 0 ]] || fail "expected 0 R2 downloads after save write-through"
+
+  # 10. A save that loses a 412 race does NOT seed its un-published archive into the host store.
+  FAKE_FORCE_412=1 bash "$script" save "$tmp/save-src" k10-race > "$tmp/out10" 2>&1 || true
+  [[ ! -e "$tmp/save-store/pub.example/v1/Linux-X64/objects/k10-race.$save_ext" ]] || fail "412 race should not seed host store"
+)
+
 echo PASS

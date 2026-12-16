@@ -12,10 +12,14 @@ the job's or the workflow's) below the job's timeout, so a spent hour ends the c
 """
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 DEFAULT_WAIT_S = 3600
@@ -46,7 +50,7 @@ def offenders() -> list[str]:
             minutes = job.get("timeout-minutes")
             if not isinstance(minutes, int) or minutes * 60 >= DEFAULT_WAIT_S:
                 continue  # an expression, or an hour-long publish job that waits out a whole reset on purpose
-            env = {**(doc.get("env") or {}), **(job.get("env") or {})}
+            env = workflow_jobs.effective_env(doc, job)
             for step in steps_after_install(job):
                 raw = {**env, **(step.get("env") or {})}.get("GH_BUDGET_WAIT_MAX_SECONDS")
                 cap = int(raw) if str(raw).isdigit() else DEFAULT_WAIT_S
@@ -64,7 +68,7 @@ class WaitFitsTheJob(unittest.TestCase):
         doc = yaml.safe_load((WORKFLOWS / "gallery-advisory.yml").read_text())
         job = doc["jobs"]["comment"]
         self.assertTrue(installs_shim(job))
-        self.assertLess(int(job["env"]["GH_BUDGET_WAIT_MAX_SECONDS"]), job["timeout-minutes"] * 60)
+        self.assertLess(int(workflow_jobs.effective_env(doc, job)["GH_BUDGET_WAIT_MAX_SECONDS"]), job["timeout-minutes"] * 60)
 
 
 if __name__ == "__main__":

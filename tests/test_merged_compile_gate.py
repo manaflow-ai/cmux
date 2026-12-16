@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/merged_compile_gate.py"
@@ -278,6 +279,102 @@ class OldMergeCommit(unittest.TestCase):
         self.assertIn("push denied", verdict["why"])
 
 
+class MergeOnto(unittest.TestCase):
+    """cmux#79929 (2026-12-13): GitHub's merge commit 1884fd62b189 was made on 7f910789bde9 while the tip was
+    1a0e51633c64, and the lane host running the gate could not push refs/cmux-ci/merge-check (lane-gh pushes branches
+    only), so the gate tried three times and exited 75. Now the build VM merges the head onto the live tip
+    (`cmux-ci compile-check --merge-onto`): nothing is pushed, and a refused push is not tried again."""
+
+    older = "2" * 40
+
+    def stale(self, **kw):
+        return FakeGitHub(parents=(self.older, HEAD), compares={
+            f"{self.older}...{TIP}": {"status": "ahead", "files": [{"filename": FILES_73303[2]}]}}, **kw)
+
+    def test_a_stale_github_merge_compiles_the_head_merged_onto_the_tip_in_the_vm(self):
+        merger, fleet = FakeMerger(), FakeFleet({HEAD: (0, FLEET_PASS)})
+        verdict = mcg.check(REPO, 73303, HEAD, "feat-cmux-next", FILES_73303, api=self.stale(), compile_check=fleet,
+                            merger=merger, retry=retry(), onto=lambda: True)
+        self.assertEqual((verdict["verdict"], verdict["merge"], verdict["made"]), ("pass", HEAD, False))
+        self.assertEqual((merger.made, merger.dropped), ([], []))  # no merge commit made, no ref pushed or deleted
+        self.assertEqual(len(fleet.calls), 2)
+        for call in fleet.calls:
+            self.assertEqual(call[call.index("--ref") + 1], HEAD)
+            self.assertEqual(call[-2:], ["--merge-onto", "feat-cmux-next"])
+        self.assertEqual(verdict["compiled"], {"--app --package CmuxNext": "pass", "--app --release": "pass"})
+
+    def test_a_fresh_github_merge_still_compiles_githubs_commit_and_never_asks_the_client(self):
+        asked = []
+        verdict = mcg.check(REPO, 73303, HEAD, "feat-cmux-next", FILES_73303, api=FakeGitHub(),
+                            compile_check=FakeFleet({MERGE: (0, FLEET_PASS)}), merger=FakeMerger(), retry=retry(),
+                            onto=lambda: asked.append(1) or True)
+        self.assertEqual((verdict["verdict"], verdict["merge"], asked), ("pass", MERGE, []))
+
+    def test_a_local_conflict_refuses_before_any_compile(self):
+        class Conflicting(FakeMerger):
+            def conflicts(self, number, base, tip, head):
+                raise mcg.Conflict(["CONFLICT (content): Merge conflict in CloudMoveCore.swift"])
+
+        fleet = FakeFleet({})
+        verdict = mcg.check(REPO, 73303, HEAD, "feat-cmux-next", FILES_73303, api=self.stale(), compile_check=fleet,
+                            merger=Conflicting(), retry=retry(), onto=lambda: True)
+        self.assertEqual((verdict["verdict"], fleet.calls), ("conflict", []))
+
+    def test_the_tip_the_vm_names_is_the_one_read_after_the_compile(self):
+        named = "6" * 40
+        out = FLEET_PASS + f"==> --merge-onto tip: {named}\n"
+        gh = self.stale(tips=(TIP, named))
+        verdict = mcg.check(REPO, 73303, HEAD, "feat-cmux-next", FILES_73303, api=gh,
+                            compile_check=FakeFleet({HEAD: (0, out)}), merger=FakeMerger(), retry=retry(),
+                            onto=lambda: True)
+        # TIP...named would need a compare this fake does not have: the VM's tip equals the tip read after
+        self.assertEqual((verdict["verdict"], verdict["tip"]), ("pass", named))
+
+    def test_a_refused_push_is_not_tried_again(self):
+        clock = FakeClock()
+        merger = FakeMerger(raise_=mcg.PushRefused("git push of the merge commit: git push: refs/cmux-ci/merge-check/"
+                                                   "79929/x: only branches"))
+        verdict = check(self.stale(), FakeFleet({}), merger=merger, retry_=retry(clock))
+        self.assertEqual(verdict["verdict"], "unknown")
+        self.assertEqual((len(merger.made), clock.slept), (1, []))
+        self.assertNotIn("retried", verdict)
+
+    def test_refusals_are_told_from_a_flaky_push(self):
+        for text in ("git push: refs/cmux-ci/merge-check/1/a: only branches",
+                     "remote: Write access to repository not granted.", "! [remote rejected] x (permission denied)",
+                     "The requested URL returned error: 403"):
+            self.assertTrue(mcg.PUSH_REFUSED.search(text), text)
+        for text in ("fatal: unable to access: Could not resolve host: github.com", "early EOF", "timed out"):
+            self.assertFalse(mcg.PUSH_REFUSED.search(text), text)
+
+    def test_the_cli_asks_the_client_once_and_sends_merge_onto(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            gh = self.stale()
+            answers = {r: gh(r) for r in (f"repos/{REPO}/pulls/73303", f"repos/{REPO}/branches/feat-cmux-next",
+                                          f"repos/{REPO}/commits/{MERGE}", f"repos/{REPO}/compare/{self.older}...{TIP}")}
+            for name, text in (("gh", "#!/usr/bin/env python3\nimport json, sys\n"
+                                      f"answers = json.loads({json.dumps(json.dumps(answers))})\n"
+                                      "print(json.dumps(answers[sys.argv[2]]))\n"),
+                               ("cmux-ci", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FLEET_LOG\"\n"
+                                           "case \"$*\" in *--help*) echo '  --merge-onto BRANCH'; exit 0;; esac\n"
+                                           f"printf '%s' {shlex.quote(FLEET_PASS)}\n")):
+                (d / name).write_text(text)
+                (d / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "FLEET_LOG": str(d / "fleet.log")}
+            done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head", HEAD,
+                                   "--base", "feat-cmux-next", "--changed-files", "-", "--cmux-ci", str(d / "cmux-ci"),
+                                   "--repo-dir", ""],
+                                  input="\n".join(FILES_73303) + "\n", env=env, capture_output=True, text=True,
+                                  timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            log = (d / "fleet.log").read_text().splitlines()
+            self.assertEqual(sum("--help" in line for line in log), 1)
+            sent = [line for line in log if "--help" not in line]
+            self.assertEqual(len(sent), 2)
+            self.assertTrue(all(f"--ref {HEAD}" in line and line.endswith("--merge-onto feat-cmux-next") for line in sent))
+
+
 class Stale(unittest.TestCase):
     def test_a_moved_head_is_stale(self):
         merger = FakeMerger()
@@ -361,12 +458,22 @@ class RealMerger(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             origin, work, tip, head = self.fixture(pathlib.Path(d), tip_b=None)
             merger = mcg.Merger(str(work))
-            made = merger.make(7, "feat-cmux-next", tip, head)
+            with mock.patch.dict(os.environ, {
+                "GIT_AUTHOR_NAME": "cmux merge check",
+                "GIT_AUTHOR_EMAIL": "merge-check@cmux.invalid",
+                "GIT_COMMITTER_NAME": "cmux merge check",
+                "GIT_COMMITTER_EMAIL": "merge-check@cmux.invalid",
+            }):
+                made = merger.make(7, "feat-cmux-next", tip, head)
             self.assertEqual(self.git("rev-list", "--parents", "-n1", made, cwd=work).split()[1:], [tip, head])
             self.assertEqual(self.git("show", f"{made}:a.swift", cwd=work), "let a = 2")
             self.assertEqual(self.git("show", f"{made}:b.swift", cwd=work), "let b = 1\nlet c = 1")
             ref = f"refs/cmux-ci/merge-check/7/{made}"
             self.assertIn(ref, self.git("ls-remote", str(origin), cwd=work))
+            identity = "--format=%an <%ae>%n%cn <%ce>"
+            self.assertEqual(self.git("show", "-s", identity, ref, cwd=origin),
+                             self.git("show", "-s", identity, tip, cwd=work))
+            self.assertEqual(self.git("show", "-s", "--format=%at %ct", ref, cwd=origin), "1700000000 1700000000")
             self.assertEqual(merger.make(7, "feat-cmux-next", tip, head), made)  # same tip and head, same commit
             merger.drop(7, made)
             self.assertNotIn(ref, self.git("ls-remote", str(origin), cwd=work))

@@ -28,7 +28,9 @@ import concurrent.futures
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -36,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 USER_AGENT = "cmux-nightly-next-previous/1"
@@ -115,12 +118,24 @@ def save_to_cache(dmg: Path, cache_dir: Path, prefix: str, variant: str, keep: i
     """Keep the final DMG for later builds' deltas; delete the older ones beyond the newest `keep`."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / dmg.name
-    partial = cache_dir / f".{dmg.name}.partial"
-    try:
-        shutil.copyfile(dmg, partial)
+    started = time.monotonic()
+    method = "copy"
+    # A private staging directory allows APFS copy-on-write clones and keeps the
+    # previous cached image intact if either the clone or regular copy fails.
+    with tempfile.TemporaryDirectory(prefix=".dmg-save-", dir=cache_dir) as scratch:
+        partial = Path(scratch) / dmg.name
+        if sys.platform == "darwin":
+            try:
+                run_bounded(["/bin/cp", "-c", str(dmg), str(partial)], check=True,
+                            timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                method = "clone-capable copy"
+            except (OSError, subprocess.SubprocessError):
+                partial.unlink(missing_ok=True)
+                shutil.copyfile(dmg, partial)
+        else:
+            shutil.copyfile(dmg, partial)
         partial.replace(target)
-    finally:
-        partial.unlink(missing_ok=True)
+    print(f"delta cache: retained {dmg.name} via {method} in {time.monotonic() - started:.3f}s")
     pattern = re.compile(rf"{re.escape(prefix)}-{re.escape(variant)}-(\d+)\.dmg")
     found = sorted(((int(m.group(1)), p) for p in cache_dir.iterdir() if (m := pattern.fullmatch(p.name))),
                    reverse=True)

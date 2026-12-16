@@ -7,9 +7,10 @@
 # each slot's incremental build compared against its own last build several tips back
 # (nightly_build_state.py). Here every dedicated slot builds from the same tree instead:
 #
-# - HOST_ROOT/src is this checkout cloned whole (canonical-build-root.sh: the old tree goes first,
-#   an APFS clone with an rsync fallback, .git and the products earlier steps put in the checkout
-#   come along), HOST_ROOT/DerivedData the kept DerivedData, HOST_ROOT/SourcePackages the packages.
+# - HOST_ROOT/src is this checkout (canonical-build-root.sh: synced in place when the workspace is on
+#   another volume, else the old tree goes first and an APFS clone with an rsync fallback replaces it;
+#   .git and the products earlier steps put in the checkout come along), HOST_ROOT/DerivedData the
+#   kept DerivedData, HOST_ROOT/SourcePackages the packages.
 #   The root is the same path on every nightly Mac.
 # - flock(2) on HOST_ROOT/lock through fd 9 (scripts/cmux-next/host_build_lock.py), never waited for. xcodebuild and
 #   every other child inherit fd 9, so the kernel holds the lock until the last of them exits,
@@ -23,6 +24,8 @@
 host_root=""
 build_root="$PWD"
 derived_data=build-universal
+# Fixed reasons only. The earlier slot prepare does not identify the host tree used for Release.
+host_fallback=not_enabled
 nightly_host_root_take() {
   local default_root="/Users/Shared/cmux-build-fleet/xcode/nightly-next"
   [[ "${BUILD_TRACK:-}" == rc ]] && default_root="/Users/Shared/cmux-build-fleet/xcode/rc"
@@ -31,12 +34,15 @@ nightly_host_root_take() {
   # A cold measurement run (DECIDE_COLD_CACHE_DISABLE) builds on nothing kept.
   [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_NIGHTLY_HOST_BUILD_ROOT:-}" == 1 && -z "${DECIDE_COLD_CACHE_DISABLE:-}" ]] || return 0
   if ! { mkdir -p "$root" && exec 9>>"$root/lock"; }; then
+    host_fallback=lock_open_failed
     echo "::notice title=nightly host build root::cannot open $root/lock; building in this slot's own tree"
     return 0
   fi
   python3 -I scripts/cmux-next/host_build_lock.py acquire "$root/lock" --fd 9 || status=$?
   if (( status != 0 )); then
     exec 9>&-
+    host_fallback=lock_error
+    if (( status == 1 )); then host_fallback=lock_busy; fi
     echo "::notice title=nightly host build root::$root is busy or unusable (status $status); building in this slot's own tree"
     return 0
   fi
@@ -46,7 +52,10 @@ nightly_host_root_take() {
   if git -C "$root/src" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     git -c core.hooksPath=/dev/null fetch --no-recurse-submodules -q --no-tags "$root/src" "+HEAD:refs/nightly-host/last-built" 2>/dev/null || true
   fi
-  if env -u GITHUB_ENV CMUX_CI_CANONICAL_ROOT="$root" scripts/ci/canonical-build-root.sh "$workspace" >&2 \
+  # The kept tree is synced in place when the workspace is on another volume (canonical-build-root.sh); .spm-cache
+  # (linked to HOST_ROOT/SourcePackages) and build-universal (removed) are prepare-host's, so the sync leaves them.
+  if env -u GITHUB_ENV CMUX_CI_CANONICAL_ROOT="$root" CMUX_CI_CANONICAL_KEEP=".spm-cache build-universal" \
+    scripts/ci/canonical-build-root.sh "$workspace" >&2 \
     && [[ "$(git -C "$root/src" rev-parse HEAD 2>/dev/null)" == "$head" ]] \
     && python3 scripts/ci/nightly_build_state.py prepare-host "$root"; then
     # shellcheck disable=SC2034 # read by app-build-release.sh
@@ -65,7 +74,12 @@ nightly_host_root_take() {
     echo "nightly host build root: building $head in $build_root into $derived_data"
   else
     exec 9>&-
+    host_fallback=setup_failed
     echo "::warning title=nightly host build root::setting up $root failed; building in this slot's own tree"
   fi
 }
 nightly_host_root_take
+if [[ -z "$host_root" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  if [[ -n "${DECIDE_COLD_CACHE_DISABLE:-}" ]]; then host_fallback=cold_requested; fi
+  echo "::notice title=Nightly Release state::v=1 mode=fallback reason=$host_fallback tree=slot cas_pruned=unknown load1_prepare=unknown cpus=unknown" || true
+fi

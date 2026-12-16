@@ -36,6 +36,7 @@ import sys
 import unittest
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -141,34 +142,54 @@ def _scope_nodes(scope: ast.AST) -> Iterator[ast.AST]:
         stack.extend(ast.iter_child_nodes(node))
 
 
+def _ast_mentions_jobs(node: ast.AST) -> bool:
+    """Sound AST guard: True iff ast.unparse(node) could contain the word/key `jobs`."""
+    for n in ast.walk(node):
+        if isinstance(n, ast.Name) and n.id == "jobs":
+            return True
+        if isinstance(n, ast.Attribute) and n.attr == "jobs":
+            return True
+        if isinstance(n, ast.Constant):
+            value = n.value
+            if (isinstance(value, str) and "jobs" in value) or (isinstance(value, bytes) and b"jobs" in value):
+                return True
+        if isinstance(n, (ast.arg, ast.keyword)) and n.arg == "jobs":
+            return True
+    return False
+
+
 def _job_names(nodes: list[ast.AST]) -> set[str]:
     names: set[str] = set()
     for node in nodes:
         if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-            source = _text(node.iter)
-            if JOBS_SOURCE.search(source) and not STEPS.search(source):
-                name = _target_name(node.target)
-                if name:
+            name = _target_name(node.target)
+            if name and _ast_mentions_jobs(node.iter):
+                source = _text(node.iter)
+                if JOBS_SOURCE.search(source) and not STEPS.search(source):
                     names.add(name)
-        elif (isinstance(node, ast.Assign) and JOBS_LOOKUP.search(_text(node.value))
-              and not STEPS.search(_text(node.value))):
-            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) for t in node.targets) and _ast_mentions_jobs(node.value):
+                value_text = _text(node.value)
+                if JOBS_LOOKUP.search(value_text) and not STEPS.search(value_text):
+                    names.update(t.id for t in node.targets if isinstance(t, ast.Name))
     return names
 
 
-def _is_job(node: ast.AST, names: set[str]) -> bool:
+def _is_job(node: ast.AST, names: set[str], *, check_jobs_lookup: bool = True) -> bool:
     if isinstance(node, ast.Name):
         return node.id in names or bool(JOB_NAME.fullmatch(node.id))
     if isinstance(node, ast.Attribute) and JOB_NAME.fullmatch(node.attr):
         return True
+    if not check_jobs_lookup or not _ast_mentions_jobs(node):
+        return False
     return bool(JOBS_LOOKUP.search(_text(node)))
 
 
-def _is_one_job(node: ast.AST, names: set[str]) -> bool:
+def _is_one_job(node: ast.AST, names: set[str], *, check_jobs_lookup: bool = True) -> bool:
     """_is_job without the `job_*` spelling, which names a mapping of jobs (`job_results`) as often as one job."""
     if isinstance(node, ast.Name) and node.id.startswith("job_") and node.id not in names:
         return False
-    return _is_job(node, names)
+    return _is_job(node, names, check_jobs_lookup=check_jobs_lookup)
 
 
 def _key(node: ast.AST) -> str | None:
@@ -177,35 +198,47 @@ def _key(node: ast.AST) -> str | None:
 
 def raw_reads(source: str) -> list[tuple[int, str]]:
     """(line, the read as written) for every raw job-field read and job copy in one file's source."""
-    tree = ast.parse(source)
+    return _raw_reads_tree(ast.parse(source))
+
+
+def _raw_reads_tree(tree: ast.AST, *, has_jobs_word: bool = True) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
+    if not has_jobs_word:
+        # When the source cannot mention `jobs`, _job_names() is empty and JOBS_LOOKUP cannot match,
+        # so scope boundaries do not affect _is_job() (only literal JOB_NAME identifiers/attributes match).
+        found.extend(_scope_reads(list(ast.walk(tree)), set(), check_jobs_lookup=False))
+        return sorted(set(found))
     for scope in [tree, *(node for node in ast.walk(tree) if isinstance(node, _SCOPES))]:
         nodes = list(_scope_nodes(scope))
-        found.extend(_scope_reads(nodes, _job_names(nodes)))
+        found.extend(_scope_reads(nodes, _job_names(nodes), check_jobs_lookup=True))
     return sorted(set(found))
 
 
-def _scope_reads(nodes: list[ast.AST], names: set[str]) -> list[tuple[int, str]]:
+def _scope_reads(nodes: list[ast.AST], names: set[str], *, check_jobs_lookup: bool = True) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for node in nodes:
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _key(node.slice):
-            if _is_job(node.value, names):
+            if _is_job(node.value, names, check_jobs_lookup=check_jobs_lookup):
                 found.append((node.lineno, _text(node)))
         elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get"
-              and node.args and _key(node.args[0]) and _is_job(node.func.value, names)):
+              and node.args and _key(node.args[0]) and _is_job(node.func.value, names, check_jobs_lookup=check_jobs_lookup)):
             found.append((node.lineno, _text(node)))
         elif (isinstance(node, ast.Compare) and _key(node.left)
-              and isinstance(node.ops[0], (ast.In, ast.NotIn)) and _is_job(node.comparators[0], names)):
+              and isinstance(node.ops[0], (ast.In, ast.NotIn))
+              and _is_job(node.comparators[0], names, check_jobs_lookup=check_jobs_lookup)):
             found.append((node.lineno, _text(node)))
         elif isinstance(node, ast.Dict) and any(
-                key is None and _is_job(value, names) for key, value in zip(node.keys, node.values)):
+                key is None and _is_job(value, names, check_jobs_lookup=check_jobs_lookup)
+                for key, value in zip(node.keys, node.values)):
             found.append((node.lineno, _text(node)))
         elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict"
-              and len(node.args) == 1 and _is_job(node.args[0], names)):
+              and len(node.args) == 1 and _is_job(node.args[0], names, check_jobs_lookup=check_jobs_lookup)):
             found.append((node.lineno, _text(node)))
         elif isinstance(node, ast.DictComp) and any(
                 isinstance(gen.iter, ast.Call) and isinstance(gen.iter.func, ast.Attribute)
-                and gen.iter.func.attr == "items" and _is_one_job(gen.iter.func.value, names) for gen in node.generators):
+                and gen.iter.func.attr == "items"
+                and _is_one_job(gen.iter.func.value, names, check_jobs_lookup=check_jobs_lookup)
+                for gen in node.generators):
             found.append((node.lineno, _text(node)))
     return found
 
@@ -242,8 +275,12 @@ _KEY_METHODS = frozenset({"get", "pop", "setdefault"})
 
 def raw_runs_on_reads(source: str) -> list[tuple[int, str]]:
     """(line, the read as written) for every read of the key runs-on, from any object, in one file's source."""
+    return _raw_runs_on_reads_tree(ast.parse(source))
+
+
+def _raw_runs_on_reads_tree(tree: ast.AST) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(tree):
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) \
                 and isinstance(node.slice, ast.Constant) and node.slice.value == RUNS_ON:
             found.append((node.lineno, _text(node)))
@@ -263,11 +300,16 @@ def runs_on_files() -> list[Path]:
 
 
 def runs_on_failures(files: Iterable[Path]) -> list[str]:
+    return _runs_on_findings(
+        (path.relative_to(ROOT).as_posix(), raw_runs_on_reads(path.read_text(encoding="utf-8")))
+        for path in files
+    )
+
+
+def _runs_on_findings(observations: Iterable[tuple[str, list[tuple[int, str]]]]) -> list[str]:
     out = []
     reading = set()
-    for path in files:
-        name = path.relative_to(ROOT).as_posix()
-        reads = raw_runs_on_reads(path.read_text(encoding="utf-8"))
+    for name, reads in observations:
         if reads:
             reading.add(name)
         if name in RUNS_ON_READERS:
@@ -279,6 +321,72 @@ def runs_on_failures(files: Iterable[Path]) -> list[str]:
             for name in sorted(RUNS_ON_READERS - reading)]
     out += [f"RUNS_ON_READERS may only shrink; {name} is new" for name in sorted(RUNS_ON_READERS - RUNS_ON_READERS_CEILING)]
     return out
+
+
+_STRING_ESCAPES = (b"\\x", b"\\u", b"\\U", b"\\N{", b"\\0", b"\\1")
+_JOB_ESCAPES = (b"\\x6a", b"\\x6A", b"\\u006a", b"\\u006A", b"\\U0000006a", b"\\U0000006A", b"\\152", b"\\N{")
+_RUNS_ON_ESCAPES = (
+    b"\\x72", b"\\x75", b"\\x6e", b"\\x6E", b"\\x73", b"\\x2d", b"\\x2D", b"\\x6f", b"\\x6F",
+    b"\\u00", b"\\U0000", b"\\N{", b"\\162", b"\\165", b"\\156", b"\\163", b"\\055", b"\\55", b"\\157",
+)
+
+
+_NFKC_LATIN_PREFIXES = (b"\xef\xbc", b"\xef\xbd", b"\xf0\x9d")
+
+
+def _may_read_runs_on(raw: bytes) -> bool:
+    """Sound byte prefilter for _raw_runs_on_reads_tree (string constant equal to 'runs-on')."""
+    if b"runs-on" in raw:
+        return True
+    if b"-" in raw and (b"-on" in raw or b"runs-" in raw or b"'r'" in raw or b"\"r\"" in raw):
+        return True
+    if b"\\" in raw and any(esc in raw for esc in _RUNS_ON_ESCAPES):
+        return True
+    return False
+
+
+def _may_read_job_fields(raw: bytes) -> bool:
+    """Sound byte prefilter for _raw_reads_tree (job variable or jobs lookup + raw field read or copy)."""
+    has_job = (
+        b"job" in raw
+        or any(prefix in raw for prefix in _NFKC_LATIN_PREFIXES)
+        or (b"\\" in raw and any(esc in raw for esc in _JOB_ESCAPES))
+    )
+    if not has_job:
+        return False
+    if (b"env" in raw or b"secrets" in raw or b"runs-on" in raw
+            or b"**" in raw or b"dict" in raw or b"items" in raw):
+        return True
+    if b"\\" in raw and any(esc in raw for esc in _STRING_ESCAPES):
+        return True
+    return False
+
+
+def repository_findings() -> tuple[list[str], list[str]]:
+    """Read and parse each repository source at most once for the two independent rules,
+    skipping ast.parse when raw bytes cannot satisfy either rule."""
+    raw_hits = []
+    routes = []
+    tests = set(python_files())
+    for path in runs_on_files():
+        check_raw = path in tests and path.name != "workflow_jobs.py"
+        data = path.read_bytes()
+        need_raw = check_raw and _may_read_job_fields(data)
+        need_runs_on = _may_read_runs_on(data)
+        if not need_raw and not need_runs_on:
+            continue
+        tree = ast.parse(data.decode("utf-8"))
+        if need_raw:
+            has_jobs = (
+                b"jobs" in data
+                or any(prefix in data for prefix in _NFKC_LATIN_PREFIXES)
+                or (b"\\" in data and any(esc in data for esc in _JOB_ESCAPES))
+            )
+            raw_hits.extend((path.relative_to(TESTS).as_posix(), line, read)
+                            for line, read in _raw_reads_tree(tree, has_jobs_word=has_jobs))
+        if need_runs_on:
+            routes.append((path.relative_to(ROOT).as_posix(), _raw_runs_on_reads_tree(tree)))
+    return failures(raw_hits), _runs_on_findings(routes)
 
 
 def matrix_audit_failures() -> list[str]:
@@ -298,9 +406,74 @@ def matrix_audit_failures() -> list[str]:
     return out
 
 
+class RepositoryFindingTests(unittest.TestCase):
+    def test_shared_scan_matches_independent_rules_and_reads_each_source_once(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "tests"
+            ci = root / "scripts" / "ci"
+            tests.mkdir()
+            ci.mkdir(parents=True)
+            (tests / "test_fixture.py").write_text(
+                "def route(job):\n    return job['env'], job.get('runs-on')\n", encoding="utf-8")
+            (tests / "workflow_jobs.py").write_text(
+                "def route(job):\n    return job['runs-on']\n", encoding="utf-8")
+            (ci / "route.py").write_text("value = route.get('runs-on')\n", encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", root), \
+                 mock.patch.object(sys.modules[__name__], "TESTS", tests):
+                expected = failures(tree_reads(python_files())), runs_on_failures(runs_on_files())
+                with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
+                    self.assertEqual(repository_findings(), expected)
+                    self.assertEqual(parse.call_count, 3)
+                self.assertTrue(expected[0])
+                self.assertTrue(any("scripts/ci/route.py" in finding for finding in expected[1]))
+                (ci / "route.py").write_text("value = 1\n", encoding="utf-8")
+                self.assertFalse(any("scripts/ci/route.py" in finding for finding in repository_findings()[1]))
+
+    def test_prefilter_skips_unrelated_files_and_matches_unfiltered_scan(self) -> None:
+        """Differential equivalence: byte prefilter skips unrelated files while preserving 100% of findings,
+        including split string concatenation and hex/unicode escapes."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "tests"
+            ci = root / "scripts" / "ci"
+            tests.mkdir()
+            ci.mkdir(parents=True)
+            (tests / "workflow_jobs.py").write_text("def r(job):\n    return job['runs-on']\n", encoding="utf-8")
+            (tests / "test_unrelated.py").write_text("x = 1 + 2\n", encoding="utf-8")
+            (tests / "test_job_copy.py").write_text("def f(job):\n    return dict(job)\n", encoding="utf-8")
+            (tests / "test_escaped_key.py").write_text("def f(job):\n    return job['\\x65nv']\n", encoding="utf-8")
+            (ci / "unrelated_ci.py").write_text("y = {'foo': 'bar'}\n", encoding="utf-8")
+            (ci / "split_runs_on.py").write_text("v = cfg.get('runs' '-on')\n", encoding="utf-8")
+            (ci / "escaped_runs_on.py").write_text("v = cfg['\\x72uns-on']\n", encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "ROOT", root), \
+                 mock.patch.object(sys.modules[__name__], "TESTS", tests):
+                with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
+                    fast = repository_findings()
+                # Skips test_unrelated.py and unrelated_ci.py; parses the 5 candidate files once each.
+                self.assertEqual(parse.call_count, 5)
+                expected = failures(tree_reads(python_files())), runs_on_failures(runs_on_files())
+                self.assertEqual(fast, expected)
+                self.assertTrue(any("scripts/ci/split_runs_on.py" in f for f in fast[1]))
+                self.assertTrue(any("scripts/ci/escaped_runs_on.py" in f for f in fast[1]))
+                self.assertTrue(any("test_escaped_key.py" in f for f in fast[0]))
+
+
 class GuardsReadThroughWorkflowJobs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._repository_snapshot = None
+
+    @classmethod
+    def repository_snapshot(cls):
+        if cls._repository_snapshot is None:
+            cls._repository_snapshot = tuple(tuple(rows) for rows in repository_findings())
+        return cls._repository_snapshot
+
     def test_no_guard_reads_a_job_field_raw(self) -> None:
-        self.assertEqual(failures(tree_reads(python_files())), [])
+        self.assertEqual(list(self.repository_snapshot()[0]), [])
 
     def test_every_audited_matrix_is_still_unresolved(self) -> None:
         self.assertEqual(matrix_audit_failures(), [])
@@ -317,7 +490,7 @@ class GuardsReadThroughWorkflowJobs(unittest.TestCase):
         self.assertEqual([line for line, _ in raw_reads(source)], [2, 4, 6, 7, 8, 9, 10])
 
     def test_no_file_but_workflow_jobs_reads_runs_on_raw(self) -> None:
-        found = runs_on_failures(runs_on_files())
+        found = list(self.repository_snapshot()[1])
         self.assertEqual(found, [], "\n" + "\n".join(found))
 
     def test_a_raw_runs_on_read_from_any_name_is_named(self) -> None:
@@ -371,6 +544,34 @@ class GuardsReadThroughWorkflowJobs(unittest.TestCase):
             "def step_env():\n    build = next(s for s in steps if s['id'] == 'b')\n    return build['env']\n"
         )
         self.assertEqual(raw_reads(source), [])
+
+
+    def test_document_cache_isolates_mutations_preserves_aliases_and_respects_mocks(self) -> None:
+        text = (
+            "env: {PIN: orig}\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: &shared\n"
+            "      - run: echo ok\n"
+            "    mirrors: *shared\n"
+        )
+        workflow_jobs._cached_yaml_document.cache_clear()
+        self.addCleanup(workflow_jobs._cached_yaml_document.cache_clear)
+        first = workflow_jobs.document(text)
+        self.assertIs(first["jobs"]["a"]["steps"], first["jobs"]["a"]["mirrors"])
+        first["jobs"]["a"]["steps"][0]["run"] = "mutated"
+        first["env"]["PIN"] = "mutated"
+        second = workflow_jobs.document(text)
+        self.assertEqual(second["jobs"]["a"]["steps"][0]["run"], "echo ok")
+        self.assertEqual(second["env"]["PIN"], "orig")
+        self.assertIs(second["jobs"]["a"]["steps"], second["jobs"]["a"]["mirrors"])
+        self.assertIsNot(first["jobs"]["a"]["steps"], second["jobs"]["a"]["steps"])
+        self.assertEqual(workflow_jobs._cached_yaml_document.cache_info().hits, 1)
+        # Patching yaml.load bypasses the text cache so mock-based tests observe every load.
+        with mock.patch.object(workflow_jobs.yaml, "load", wraps=workflow_jobs.yaml.load) as load:
+            workflow_jobs.document(text)
+            self.assertEqual(load.call_count, 1)
 
 
 if __name__ == "__main__":

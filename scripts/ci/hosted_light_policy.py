@@ -44,10 +44,15 @@ def nightly_reservation(term: str) -> bool:
     return (len(parts) == 5 and parts[0] == "github.repository == 'manaflow-ai/cmux'"
             and parts[1] in ("needs.decide.outputs.track == 'nightly-next'",
                              "github.ref == 'refs/heads/nightly-next'")
-            and parts[2:] == ["github.run_attempt == 1",
-                             "vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro'",
-                             "vars.CI_NIGHTLY_ONLY_RUNNER"])
+            and parts[2] == "github.run_attempt == 1"
+            and parts[3] in [f"vars.CI_NIGHTLY_ONLY_RUNNER == '{label}'" for label in NIGHTLY_ONLY_LABELS]
+            and parts[4] == "vars.CI_NIGHTLY_ONLY_RUNNER")
 
+
+# The owned nightly-only pool, by its glaeda- name and its RFD 0185 version-free twin (cmux-ci#1663 issues both on
+# every runner), so nightly.yml can move to mac-nightly-only. Leo, 2026-12-13: "we should deprecate the galeda naming
+# things".
+NIGHTLY_ONLY_LABELS = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
 
 # What a picker gives a runs-on: a picker or placement job's output, or a label the caller of a reusable
 # workflow (or a dispatcher) chose. The capability map (`fromJSON(needs.runners.outputs.map).<key>`) is
@@ -323,14 +328,14 @@ def hosted_light_policy(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) 
             # Ubuntu on every attempt (a bare last term), or retries on the owned nightly-only pool.
             nightly = path.name == "nightly.yml"
             always_hosted = "'ubuntu-24.04'"
-            owned_tail = ["vars.CI_NIGHTLY_ONLY_RUNNER", "'glaeda-nightly-only-m4pro'"]
+            owned_tails = [["vars.CI_NIGHTLY_ONLY_RUNNER", f"'{label}'"] for label in NIGHTLY_ONLY_LABELS]
             hosted_forms = (hosted, track_hosted, always_hosted) if nightly else (hosted, track_hosted)
             hosted_terms = [part for part in alternatives if part in hosted_forms]
             pool = "fromJSON(vars.RUNNER_POOLS).linux_2" if bootstrap else "fromJSON(vars.RUNNER_POOLS).linux"
             # Our own pool takes a job whether or not it holds a secret: forks never reach it (FORK_WRAPPED_POOL_READ,
             # tests/test_ci_fork_runner_routing.py), and the rest is our own code (Leo, 2026-11-19).
             pool_tail = alternatives[-1] == pool or alternatives[-2:] == TRUSTED_SELECTOR_TAIL
-            ours = nightly and (alternatives[-1:] == [always_hosted] or alternatives[-2:] == owned_tail)
+            ours = nightly and (alternatives[-1:] == [always_hosted] or alternatives[-2:] in owned_tails)
             if len(hosted_terms) != 1 or (not ours and alternatives[-1] not in paid and not pool_tail):
                 problems.append(f"hosted_light_jobs[{key!r}] must use hosted Ubuntu on attempt 1 then measured paid retries")
                 continue
@@ -358,7 +363,7 @@ def hosted_light_policy(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) 
             # Or, in a reusable workflow (which must not fromJSON a variable), the reviewed CI_TRUSTED_RUNNER
             # selector: its own allowlist, else one ephemeral label.
             trusted = tail == TRUSTED_SELECTOR_TAIL
-            owned = nightly and (tail == [] and hosted_term == always_hosted or tail == owned_tail and hosted_term != always_hosted)
+            owned = nightly and (tail == [] and hosted_term == always_hosted or tail in owned_tails and hosted_term != always_hosted)
             if not (len(tail) == 1 and tail[0] in paid or switched or pooled or trusted or owned
                     or tail == [measured16, "'blacksmith-32vcpu-ubuntu-2404'"]
                     or tail == [measured16_pool, "fromJSON(vars.RUNNER_POOLS).linux_32"]):

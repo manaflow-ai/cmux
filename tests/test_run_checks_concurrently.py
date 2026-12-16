@@ -22,6 +22,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_step_text import inline_steps  # noqa: E402
+import busy_host  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts/ci/run-checks-concurrently.sh"
@@ -32,16 +33,45 @@ def run(commands: str, *args: str, budget: str | None = None) -> subprocess.Comp
     env = {key: value for key, value in os.environ.items() if key != "CMUX_CI_CPU_BUDGET"}
     if budget is not None:
         env["CMUX_CI_CPU_BUDGET"] = budget
-    return subprocess.run(["bash", str(RUNNER), *args], input=commands, capture_output=True,
-                          text=True, timeout=60, cwd=ROOT, env=env)
+    return busy_host.run(["bash", str(RUNNER), *args], input=commands, capture_output=True,
+                         text=True, hang_guard=60, cwd=ROOT, env=env)
 
 
 class RunChecksConcurrently(unittest.TestCase):
     def test_runs_commands_at_the_same_time(self):
-        start = time.monotonic()
-        result = run("sleep 1\nsleep 1\nsleep 1\nsleep 1\n", "--jobs", "4")
+        with busy_host.StallWatch() as watch:
+            result = run("sleep 1\nsleep 1\nsleep 1\nsleep 1\n", "--jobs", "4")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertLess(time.monotonic() - start, 3.5)
+        self.assertLess(watch.running(), 3.5)
+
+    def test_a_long_command_does_not_hold_the_other_slots(self):
+        # The pool waited on its oldest command before starting the next: behind a 250 s check the other three
+        # slots of a 4-wide pool sat idle, and job 150670283691's 2474 s of checks ran past its 1457 s deadline
+        # (four checks "timed out at the pool deadline after 1s"). A slot frees when any command ends.
+        #
+        # Proved by order, not by elapsed seconds: the long command cannot end until all six short commands
+        # queued behind it have ended. In a 2-wide pool they can only run in the second slot while the long one
+        # holds the first. A pool that waits on its oldest command never starts the second short command, so the
+        # long one gives up and fails. A 9 s wall-clock bound here read 9.23 s on a loaded runner with the code
+        # fine (cmux#84923, job 153133210027); a slow host now only makes this test take longer.
+        shorts = 6
+        with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp, "events")
+            done = Path(tmp, "done")
+            done.mkdir()
+            # Its give-up bound is a hang bound for the broken pool only: 600 polls, at least 60 s of waiting.
+            long = (f'n=0; while [ "$(ls {done} | wc -l)" -lt {shorts} ]; do n=$((n+1)); '
+                    f'if [ "$n" -ge 600 ]; then echo "long gave up: the short commands never ran beside it"; '
+                    f'exit 1; fi; sleep 0.1; done; echo long-end >> {events}')
+            short = [f"echo short-end >> {events}; touch {done}/{i}" for i in range(shorts)]
+            env = {key: value for key, value in os.environ.items() if key != "CMUX_CI_CPU_BUDGET"}
+            result = busy_host.run(["bash", str(RUNNER), "--jobs", "2"], input="\n".join([long, *short]) + "\n",
+                                   capture_output=True, text=True, hang_guard=90, cwd=ROOT, env=env)
+            order = events.read_text(encoding="utf-8").split() if events.exists() else []
+        # A pool that holds the other slots fails here: the long command printed "long gave up" and exited 1.
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Every short command ended while the long one still held its slot.
+        self.assertEqual(order, ["short-end"] * shorts + ["long-end"], result.stdout)
 
     def test_command_files_are_read_without_spawning_cat(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -181,8 +211,8 @@ exec "$REAL_CAT" "$@"
             (Path(workspace) / ".git").mkdir()
             env = {key: value for key, value in os.environ.items() if key != "CMUX_CI_CPU_BUDGET"}
             env["GITHUB_WORKSPACE"] = workspace
-            result = subprocess.run(["bash", str(RUNNER), "--jobs", "1"], input='true\nrm -rf "$GITHUB_WORKSPACE/.git"\ntrue\n',
-                                    capture_output=True, text=True, timeout=60, cwd=ROOT, env=env)
+            result = busy_host.run(["bash", str(RUNNER), "--jobs", "1"], input='true\nrm -rf "$GITHUB_WORKSPACE/.git"\ntrue\n',
+                                    capture_output=True, text=True, hang_guard=60, cwd=ROOT, env=env)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('::error title=check failed::rm -rf "$GITHUB_WORKSPACE/.git"', result.stdout)
         self.assertIn(".git was deleted while this command ran", result.stdout)
@@ -223,34 +253,48 @@ class APoolDeadlineEndsInAVerdict(unittest.TestCase):
     stops, fails by name and says why, so the job reaches its verdict step before the cap."""
 
     def test_a_command_past_the_deadline_stops_and_fails_by_name(self):
-        start = time.monotonic()
-        result = run("sleep 40\necho fast\n", "--jobs", "2", "--deadline-at", str(int(time.time()) + 2))
-        self.assertLess(time.monotonic() - start, 20, "the deadline did not stop the slow command")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        # Running time, not wall time (tests/busy_host.py): cmux#83455's run 49337719580 read 59.4 s here on an
+        # overloaded runner with no verdict printed, since this bound came first. The verdict lines come first now,
+        # and the bound (between the 2 s deadline and the 40 s sleep) counts only the time this test could run.
+        with busy_host.StallWatch() as watch:
+            result = run("sleep 40\necho fast\n", "--jobs", "2", "--deadline-at", str(int(time.time()) + 2))
+        said = f"{watch.elapsed():.1f}s wall, {watch.stalled:.1f}s stalled\n{result.stdout}{result.stderr}"
+        self.assertEqual(result.returncode, 1, said)
         self.assertIn("::group::echo fast: ok", result.stdout)
         self.assertIn("::error title=check failed::sleep 40", result.stdout)
         self.assertRegex(result.stdout, r"sleep 40: timed out at the pool deadline after \d+s")
+        self.assertLess(watch.running(), 20, "the deadline did not stop the slow command: " + said)
+
+    def test_a_command_still_queued_at_the_deadline_never_starts_and_fails_by_name(self):
+        # It used to get a 1 s run, killed mid-test ("timed out at the pool deadline after 1s"), which read as the
+        # test's own hang. It does not run at all, fails by name, and says the pool's width and backlog.
+        result = run("sleep 40\necho late-ran\n", "--jobs", "1", "--deadline-at", str(int(time.time()) + 2))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"::group::echo late-ran: not started by the pool deadline, \d+s")
+        self.assertIn("::error title=check failed::echo late-ran", result.stdout)
+        self.assertIn("still queued at 1 at a time", result.stdout)
+        self.assertNotIn("\nlate-ran\n", result.stdout)
 
     def test_a_background_wait_ends_at_the_deadline_and_names_what_ran(self):
         with tempfile.TemporaryDirectory() as tmp:
             pool = Path(tmp, "pool")
-            started = subprocess.run(
+            started = busy_host.run(
                 # 5 s, not 2: on a loaded runner the start step took 1 s of a 2 s deadline, so the wait ended before
                 # its first 1 s heartbeat and the still-running line never printed (job 146015851974). The code's
                 # verdict was there; the window was too short to see the heartbeat.
                 ["bash", str(RUNNER), "--start", str(pool), "--jobs", "2", "--deadline-at", str(int(time.time()) + 5)],
-                input="[slow]\nsleep 40\n[quick]\necho quick\n", capture_output=True, text=True, timeout=30, cwd=ROOT)
+                input="[slow]\nsleep 40\n[quick]\necho quick\n", capture_output=True, text=True, hang_guard=30, cwd=ROOT)
             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-            start = time.monotonic()
-            waited = subprocess.run(["bash", str(RUNNER), "--wait", str(pool), "slow"], capture_output=True, text=True,
-                                    timeout=60, cwd=ROOT, env={**os.environ, "CHECK_POOL_HEARTBEAT": "1"})
-            self.assertLess(time.monotonic() - start, 20, "the wait outlived the pool deadline")
+            with busy_host.StallWatch() as watch:
+                waited = busy_host.run(["bash", str(RUNNER), "--wait", str(pool), "slow"], capture_output=True,
+                                       text=True, hang_guard=60, cwd=ROOT, env={**os.environ, "CHECK_POOL_HEARTBEAT": "1"})
+            self.assertLess(watch.running(), 20, "the wait outlived the pool deadline")
             self.assertEqual(waited.returncode, 1, waited.stdout + waited.stderr)
             # While it waits, it names the command still running (a cap cancel then shows which one).
             self.assertRegex(waited.stdout, r"slow: still running after \d+s: sleep 40")
             self.assertRegex(waited.stdout, r"sleep 40: timed out at the pool deadline after \d+s")
-            quick = subprocess.run(["bash", str(RUNNER), "--wait", str(pool), "quick"], capture_output=True,
-                                   text=True, timeout=30, cwd=ROOT)
+            quick = busy_host.run(["bash", str(RUNNER), "--wait", str(pool), "quick"], capture_output=True,
+                                   text=True, hang_guard=30, cwd=ROOT)
             self.assertEqual(quick.returncode, 0, quick.stdout + quick.stderr)
 
     def test_no_deadline_keeps_a_command_running(self):
@@ -298,8 +342,8 @@ class AffectedSkipsWhatTheChangeCannotReach(unittest.TestCase):
             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
             self.assertIn("1 of 2 commands started", started.stdout)
             for name in ("a", "b"):
-                waited = subprocess.run(["bash", str(RUNNER), "--wait", pool, name], capture_output=True, text=True,
-                                        timeout=60, cwd=ROOT)
+                waited = busy_host.run(["bash", str(RUNNER), "--wait", pool, name], capture_output=True, text=True,
+                                        hang_guard=60, cwd=ROOT)
                 self.assertEqual(waited.returncode, 0, waited.stdout + waited.stderr)
 
 

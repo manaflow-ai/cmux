@@ -48,6 +48,13 @@ sha256_of() {
   else shasum -a 256 < "$1" | cut -d' ' -f1; fi
 }
 
+# Preserve occupied non-regular paths and existing nonempty archives. Only a
+# zero-byte regular archive is newly treated as missing; replacement still
+# goes through the normal verified temporary download and atomic rename.
+archive_present() {
+  [[ -e "$1" && ( ! -f "$1" || -L "$1" || -s "$1" ) ]]
+}
+
 if [[ "${1:-}" == --one ]]; then
   # One package: --one CACHE HASH URL. Written under a name with no archive
   # suffix, checked, then renamed into place, so a cut-short download never
@@ -57,7 +64,7 @@ if [[ "${1:-}" == --one ]]; then
   cache="$2" hash="$3" urls="$4" want="${5:-}"
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   final="$cache/p/$hash.tar.gz"
-  [[ -e "$final" ]] && exit 0
+  archive_present "$final" && exit 0
   part="$cache/p/.seed-$hash-$$"
   trap 'rm -f "$part" "$part.raw"' EXIT
   trap 'exit 143' TERM
@@ -187,8 +194,12 @@ package_manifest() {
   [[ -n "$name" ]] && tar -xzOf - "$name" < "$archive" 2>/dev/null || true
 }
 
-pairs="$(find "$source_dir" -name build.zig.zon -not -path '*/zig-pkg/*' -not -path '*/.zig-cache/*' -print \
-  | while IFS= read -r zon; do zon_pairs < "$zon"; done | sort -u)"
+# Only the upstream fallback consumes these pairs. Mirror-only CI uses the
+# pinned lock below, and Zig still verifies the fetched packages.
+if [[ "$mirror_only" != 1 ]]; then
+  pairs="$(find "$source_dir" -name build.zig.zon -not -path '*/zig-pkg/*' -not -path '*/.zig-cache/*' -print \
+    | while IFS= read -r zon; do zon_pairs < "$zon"; done | sort -u)"
+fi
 
 # Of the "hash url" PAIRS on stdin: the ones not here and fetchable become TODO
 # ("hash urls" lines); total and present count them all.
@@ -198,7 +209,7 @@ plan_round() {
   while read -r hash url; do
     [[ -n "$hash" ]] || continue
     total=$((total + 1))
-    if [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]]; then
+    if { [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash" ]] || archive_present "$cache/p/$hash.tar.gz"; }; then
       present=$((present + 1)); continue
     fi
     urls="$(seed_urls "$url")"
@@ -282,7 +293,7 @@ if [[ -f "$lock" ]]; then
     [[ -n "$hash" && "$hash" != mirror && "$hash" != \#* ]] || continue
     [[ ",$tags," == *",$lock_tag,"* ]] || continue
     mirror_total=$((mirror_total + 1))
-    [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]] && continue
+    { [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash" ]] || archive_present "$cache/p/$hash.tar.gz"; } && continue
     todo="$todo$hash $mirror$hash.tar.gz $sha"$'\n'
     mirror_wanted=$((mirror_wanted + 1))
   done < "$lock"
@@ -303,7 +314,7 @@ fi
 todo="" mirror_fallback=0
 while read -r hash package_url sha; do
   [[ -n "$hash" ]] || continue
-  [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]] && continue
+  { [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash" ]] || archive_present "$cache/p/$hash.tar.gz"; } && continue
   todo="$todo$hash $package_url $sha"$'\n'
   mirror_fallback=$((mirror_fallback + 1))
 done < <(printf '%s\n' "$mirror_todo")
@@ -315,7 +326,7 @@ fi
 (( mirror_fallback > 0 )) && run_round
 while read -r hash _url _sha; do
   [[ -n "$hash" ]] || continue
-  if [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]]; then
+  if { [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash" ]] || archive_present "$cache/p/$hash.tar.gz"; }; then
     mirror_seeded=$((mirror_seeded + 1))
   fi
 done < <(printf '%s\n' "$mirror_todo")
@@ -339,7 +350,7 @@ while :; do
   (( round == 1 )) && wanted=$count || deep_wanted=$((deep_wanted + count))
   (( count > 0 )) && run_round
   while read -r hash _urls; do
-    [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] || continue
+    [[ -n "$hash" ]] && archive_present "$cache/p/$hash.tar.gz" || continue
     (( round == 1 )) && seeded=$((seeded + 1)) || deep_seeded=$((deep_seeded + 1))
   done < <(printf '%s\n' "$todo")
   (( round <= depth && SECONDS < deadline )) || break

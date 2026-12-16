@@ -49,7 +49,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 link="$repo/cmux-tui/target"
 
-if [[ "${RUNNER_NAME:-}" != *-glaeda* ]]; then
+is_owned_mac=0
+case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) is_owned_mac=1 ;; esac
+if [ "$is_owned_mac" = 0 ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] && [ -n "${RUNNER_NAME:-}" ] && [[ "${RUNNER_NAME}" != blacksmith-* ]] && [[ "${RUNNER_NAME}" != "GitHub Actions"* ]] && [[ "${RUNNER_ENVIRONMENT:-self-hosted}" == self-hosted ]]; then
+  is_owned_mac=1
+fi
+if [ "$is_owned_mac" != 1 ]; then
   echo "mac warm target: not an owned Mac (${RUNNER_NAME:-no runner name}); cold build in $link"
   exit 0
 fi

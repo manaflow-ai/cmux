@@ -116,13 +116,14 @@ class ReleaseArtifactCacheTest(unittest.TestCase):
             bash = """
 build_root=$1
 uname() { echo Darwin; }
+nightly_phase() { :; }
 python3() {
     [[ "$2" == --package-path ]] || "$TEST_PYTHON" "$@"
 }
 """
             env = {**os.environ, "TEST_PYTHON": sys.executable, "CMUX_SWIFTPM_ARTIFACT_STORE": str(root / "store")}
             run = subprocess.run(["bash", "-eu", "-c", bash + script[start:end], "fixture", str(root)],
-                                 env=env, capture_output=True, text=True)
+                                 env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertEqual(json.loads(state.read_text())["object"]["artifacts"], [other], run.stdout + run.stderr)
 

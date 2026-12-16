@@ -22,7 +22,9 @@ Prints one word on stdout and exits 0:
          failed. A compile submits to that same process, so the caller gives no verdict at once instead of
          submitting; a caller that does not know the word compiles as before. A service that cannot be
          reached at all (no connection, the tunnel's 502 or 530) is still "none" after DOWN_AFTER: the
-         controller may answer its own address.
+         controller may answer its own address. Phase test-compile is the exception: no caller compiles test
+         targets itself on "none", and only a read that reaches the controller submits the compile, so an
+         unreachable service is retried for all of --wait (cmux#80302).
   awaiting_land  (--tier only) a pull request head with no `ready-to-land` or `full-ci` label: the controller
          runs no check for it now, and the Release compile at land compiles it. The caller ends neutral at once.
   handed_off  (--handoff only) a pull request head's test-target compile is still running and the controller
@@ -42,8 +44,7 @@ it reads cmux-rd-host's macOS fmt, clippy and tests (configuration "rd-host-maco
 
 Reasons go to stderr. Usage:
   fleet_compile_result.py --sha SHA --repo OWNER/NAME [--pr N] [--phase app-debug|rd-host-macos|scheme-debug|test-compile
-                          [--packages A,B]] [--job-out F] [--wait 1500] [--no-record 600] [--down-after S]
-                          [--queued-max S]
+                          [--packages A,B]] [--job-out F] [--wait 1500] [--no-record 600] [--queued-max S]
 """
 import argparse
 import json
@@ -255,7 +256,15 @@ def read(sha, repo, pr="", wait=1500, no_record=600, results=RESULTS, fetch=fetc
             if now() - down_since >= down_after:
                 if down_unanswered:
                     return "down", f"the controller did not answer ({last}) for {now() - down_since:.0f} s"
-                return "none", f"results service down ({last})"
+                # cmux#80302 at c77f6946 (2026-12-13 00:07Z): the push run's test-target read got the tunnel's 530
+                # for 60 s and said none; nothing reached the controller, so nothing submitted the compile or posted
+                # cmux-next/test-compile, and land-judge held the PR on compile_missing. The app compile's callers
+                # compile themselves on "none"; no test-compile caller does, so its read keeps trying until --wait
+                # (the deadline above still answers none: unreachable all along is no verdict, never a pass).
+                if phase != "test-compile":
+                    return "none", f"results service down ({last})"
+                last = f"results service down ({last})"
+                wait_next = min(gap * 2 ** min(int((now() - down_since) // max(gap, 1)), 2), 120)
         sleep(min(wait_next, max(min(deadline, busy_deadline) - now(), 0)))
 
 
@@ -266,8 +275,6 @@ def main(argv=None):
     p.add_argument("--pr", default="")
     p.add_argument("--wait", type=int, default=1500)
     p.add_argument("--no-record", type=int, default=600)
-    p.add_argument("--down-after", type=int, default=DOWN_AFTER,
-                   help="seconds of an unanswered results service before returning a no-verdict answer")
     p.add_argument("--phase", default="", choices=sorted(PHASES))
     p.add_argument("--packages", default="", help="comma or space separated; phase test-compile only")
     p.add_argument("--base", default="", help="40-hex base commit sha; required for fast-static-checks, fast-compile-rust, and fast-clippy-changed")
@@ -297,8 +304,7 @@ def main(argv=None):
     word, why = read(a.sha, a.repo, a.pr if a.pr.isdigit() else "", a.wait, a.no_record, phase=a.phase,
                      packages=packages if a.phase == "test-compile" else "", seen=seen, tier=a.tier,
                      handoff=a.handoff and a.phase == "test-compile" and a.pr.isdigit(),
-                     base_sha=base_sha if a.phase in BASE_REQUIRED_PHASES else "",
-                     down_after=max(a.down_after, 0), queued_max=max(a.queued_max, 0))
+                     base_sha=base_sha if a.phase in BASE_REQUIRED_PHASES else "", queued_max=max(a.queued_max, 0))
     if a.job_out:
         with open(a.job_out, "w") as f:
             f.write(seen.get("job_id", "") + "\n")

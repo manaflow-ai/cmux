@@ -108,6 +108,12 @@ RATE_LIMIT_TEXT = re.compile(
 RATE_LIMIT_RESET = re.compile(r"(?:x[- ]?ratelimit[- ]?reset|reset(?:s)?(?: at)?)\s*[:=]?\s*(\d{10})", re.IGNORECASE)
 # gh's answer for an artifact that no longer exists.
 MARKER_GONE = re.compile(r"\bNot Found\b|\bHTTP 404\b")
+# GitHub refuses (HTTP 403, gh: "cannot be rerun; its workflow file may be broken") a run it will not re-run: one
+# whose cancel is still ending its jobs (2026-12-13: run 49121067623 at 5f24e6452227, a dispatch cancelled while the
+# owner published, made run 49120685843 red), or one that started no jobs. No retry here changes that answer. The
+# marker stays, and cmux_tui_manifest_sweep.py re-runs the run on a later push once it has ended, if its manifest
+# still answers 404; else its commit resolves through the readers' fallback to the newest published tree.
+RERUN_REFUSED = re.compile(r"cannot be rerun", re.IGNORECASE)
 # The job a manifest re-run re-runs (adopt-commit-manifest's name), and the conclusions that say it ran in
 # that attempt: a skipped or cancelled job never read the tree, so its run is re-run whole.
 ADOPT_JOB_NAME = "write the commit manifest from the published tree"
@@ -528,6 +534,10 @@ def rerun_published(repo: str, run_id: int, key: str) -> None:
             print(f"::notice title=re-run skipped::not re-running run {deferred} ({branch}): {same}.")
             continue
         rerun, what = rerun_manifest(repo, deferred)
+        if rerun.returncode != 0 and RERUN_REFUSED.search(rerun.stderr):
+            print(f"::notice title=re-run refused::GitHub will not re-run run {deferred} ({branch}) now: "
+                  f"{rerun.stderr.strip()}. Its marker stays; the manifest sweep re-runs it once it has ended.")
+            continue
         if rerun.returncode != 0:
             failed.append(f"could not re-run run {deferred} ({branch}): {rerun.stderr.strip()}")
             continue

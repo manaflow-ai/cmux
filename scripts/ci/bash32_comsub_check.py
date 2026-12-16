@@ -401,13 +401,14 @@ def main(argv: list[str]) -> int:
                 sys.stderr.write(stderr)
                 if not stderr.endswith("\n"):
                     sys.stderr.write("\n")
-            print(f"::error file={f}::does not parse under {a.bash}", file=sys.stderr)
+            print(f"::error file={f}::does not parse under {a.bash} ({f})", file=sys.stderr)
             failed = 1
     modern = modern_bash() if a.modern is None else a.modern
     found = check(files, a.bash, modern, workers=a.jobs)
     for line in found:
         f, rest = line.split(":", 1)
-        print(f"::error file={f},line={rest.split(':', 1)[0]}::{rest.split(': ', 1)[1]}", file=sys.stderr)
+        number, message = rest.split(": ", 1)
+        print(f"::error file={f},line={number}::{message} ({f}:{number})", file=sys.stderr)
     if found:
         print("Rewrite each for bash 3.2: a case pattern inside $( ) takes a leading paren, `(arm64|aarch64)`; a heredoc"
               " inside $( ) moves to a function or a file.", file=sys.stderr)

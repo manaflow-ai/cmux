@@ -23,13 +23,15 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github/workflows"
 SCRIPT = ROOT / "scripts/ci/macos-tailnet-keep-dns.sh"
 KEEP = "scripts/ci/macos-tailnet-keep-dns.sh"
 
 
 def on_macos(job: dict) -> bool:
-    return "macos" in str(job.get("runs-on", "")).lower()
+    return "macos" in workflow_jobs.runs_on(job).lower()
 
 
 def problems(path: Path) -> list[str]:

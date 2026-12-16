@@ -114,7 +114,8 @@ class BranchInputsScriptTest(unittest.TestCase):
         git(clone, "config", "remote.origin.promisor", "true")
         git(clone, "config", "remote.origin.partialclonefilter", "blob:none")
         git(clone, "fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", sha)
-        for name in SCRIPTS:
+        # The job lays ci-stable's whole scripts/ci over the checkout (RFD 0284), the scripts' ci_process_tree too.
+        for name in (*SCRIPTS, "ci_process_tree.py"):
             write(clone, f"scripts/ci/{name}", (ROOT / "scripts/ci" / name).read_text())
         output = clone / "out"
         result = subprocess.run([sys.executable, str(clone / "scripts/ci/cmux_tui_branch_inputs.py"),

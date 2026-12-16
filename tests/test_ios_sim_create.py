@@ -181,5 +181,13 @@ exit 0
         self.assertEqual(len(re.findall(r'\$\((?:CMUX_CI_SIM_WARM_OK=1 )?sim_create ', outside)), 4)
 
 
+
+    def test_kit_test_udid_opts_into_warm_pool(self):
+        script = SCRIPT.read_text()
+        self.assertIn(
+            'test_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"',
+            script,
+        )
+
 if __name__ == "__main__":
     unittest.main()

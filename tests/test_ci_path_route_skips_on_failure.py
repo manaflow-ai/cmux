@@ -22,7 +22,11 @@ from __future__ import annotations
 import os
 import re
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 
@@ -64,8 +68,12 @@ def intentional_fail_open(workflow, job, router, condition):
     return INTENTIONAL_FAIL_OPEN.get((workflow, job, router)) == condition
 
 
-def non_routers(text: str) -> set[str]:
-    doc = yaml.load(text, Loader=yaml.BaseLoader)
+def parse_workflow(text: str) -> dict:
+    # BaseLoader keeps GitHub's "on" key and all scalar values as strings.
+    return yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
+
+
+def non_routers(doc: dict) -> set[str]:
     return NOT_ROUTERS | {name for name, job in doc.get("jobs", {}).items()
                           if job.get("uses") == ADVISORY_GATE}
 
@@ -112,10 +120,9 @@ def jobs(text: str) -> dict[str, str]:
     return found
 
 
-def runs_for_pull_requests(path: str) -> bool:
+def runs_for_pull_requests(doc: dict) -> bool:
     """A workflow a pull request can start: its own trigger, or a caller's (workflow_call keeps the event name)."""
-    with open(path, encoding="utf-8") as fh:
-        on = yaml.load(fh, Loader=yaml.BaseLoader).get("on") or {}
+    on = doc.get("on") or {}
     names = on if isinstance(on, (list, dict)) else [on]
     return any(name in names for name in ("pull_request", "pull_request_target", "workflow_call"))
 
@@ -137,13 +144,15 @@ def fail_open_readers() -> list[tuple[str, str, str, str]]:
     found = []
     for name in sorted(os.listdir(WORKFLOWS)):
         path = os.path.join(WORKFLOWS, name)
-        if not name.endswith((".yml", ".yaml")) or not runs_for_pull_requests(path):
+        if not name.endswith((".yml", ".yaml")):
             continue
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
-        if "\njobs:\n" not in text:
+        # Trigger admission and reusable-job exemptions use the same snapshot.
+        doc = parse_workflow(text)
+        if not runs_for_pull_requests(doc) or "\njobs:\n" not in text:
             continue
-        excluded = non_routers(text)
+        excluded = non_routers(doc)
         for job, block in jobs(text).items():
             cond = re.search(r"^    if: (.*)$", block, re.M)
             if not cond:
@@ -151,6 +160,46 @@ def fail_open_readers() -> list[tuple[str, str, str, str]]:
             for router in sorted({r for r, _ in FAIL_OPEN_READ.findall(cond.group(1))} - excluded):
                 found.append((name, job, router, cond.group(1)))
     return found
+
+
+class WorkflowInventoryTests(unittest.TestCase):
+    @staticmethod
+    def fixture(directory):
+        (directory / "pr.yml").write_text(
+            "on: [pull_request, push]\njobs:\n"
+            "  gate:\n    uses: " + ADVISORY_GATE + "\n"
+            "  check:\n    if: needs.route.outputs.run != 'false' && needs.gate.outputs.run != 'false'\n",
+            encoding="utf-8")
+        (directory / "push.yml").write_text("on: push\njobs:\n  check:\n"
+            "    if: needs.route.outputs.run != 'false'\n", encoding="utf-8")
+        (directory / "call.yaml").write_text("on: {workflow_call: null}\njobs:\n  check:\n"
+            "    if: needs.route.outputs.run != 'false'\n", encoding="utf-8")
+        return [("call.yaml", "check", "route", "needs.route.outputs.run != 'false'"),
+                ("pr.yml", "check", "route",
+                 "needs.route.outputs.run != 'false' && needs.gate.outputs.run != 'false'")]
+
+    def test_scan_parses_each_file_once_with_base_loader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = self.fixture(Path(tmp))
+            with mock.patch(f"{__name__}.WORKFLOWS", tmp), mock.patch.object(yaml, "load", wraps=yaml.load) as load:
+                self.assertEqual(fail_open_readers(), expected)
+            self.assertEqual(load.call_count, 3)
+            for call in load.call_args_list:
+                self.assertIs(call.kwargs["Loader"], getattr(yaml, "CBaseLoader", yaml.BaseLoader))
+
+    def test_scan_falls_back_to_python_base_loader(self):
+        pure = SimpleNamespace(BaseLoader=yaml.BaseLoader, load=yaml.load)
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = self.fixture(Path(tmp))
+            with mock.patch(f"{__name__}.WORKFLOWS", tmp), mock.patch(f"{__name__}.yaml", pure):
+                self.assertEqual(fail_open_readers(), expected)
+
+    def test_scan_still_rejects_malformed_workflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "invalid.yml").write_text("on: push\njobs: [", encoding="utf-8")
+            with mock.patch(f"{__name__}.WORKFLOWS", tmp):
+                with self.assertRaises(yaml.YAMLError):
+                    fail_open_readers()
 
 
 class RouterFailureSkipsOnPullRequests(unittest.TestCase):
@@ -230,8 +279,9 @@ class RouterFailureSkipsOnPullRequests(unittest.TestCase):
 
     def test_only_the_advisory_sweep_workflow_is_exempt(self):
         text = "jobs:\n  renamed-gate:\n    uses: " + ADVISORY_GATE + "\n  self-edit:\n    runs-on: ubuntu-latest\n"
-        self.assertIn("renamed-gate", non_routers(text))
-        self.assertNotIn("self-edit", non_routers(text))
+        excluded = non_routers(parse_workflow(text))
+        self.assertIn("renamed-gate", excluded)
+        self.assertNotIn("self-edit", excluded)
 
     def test_tui_spec_router_retries_its_checkout_and_prefetches_what_it_widens_to(self):
         """cmux-tui-spec.yml `changes` widened with `git sparse-checkout set`: one lazy blob fetch that stalled whole."""

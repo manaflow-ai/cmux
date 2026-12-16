@@ -23,6 +23,9 @@ import json
 import statistics
 import subprocess
 import sys
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROWS = {
     "paced": (["--flood-mbps", "20"], 15.0),
@@ -32,7 +35,7 @@ COMMON = ["--workload", "echo-flood", "--row", "both", "--lan-rtt", "2", "--rela
 
 
 def run_once(bench: str, extra: list[str]) -> dict:
-    out = subprocess.run([bench, *COMMON, *extra], capture_output=True, text=True, timeout=180, check=True).stdout
+    out = run_bounded([bench, *COMMON, *extra], capture_output=True, text=True, timeout=180, check=True).stdout
     line = [l for l in out.splitlines() if l.startswith("{")][-1]
     return json.loads(line)
 

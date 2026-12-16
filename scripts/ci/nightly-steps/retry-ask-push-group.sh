@@ -44,6 +44,7 @@ ref_sha() {
 }
 attempt=0
 asked_tick=
+tick_tip=
 dead_head=
 while :; do
   if head=$(ref_sha nightly-next) && [ -n "$head" ]; then
@@ -67,6 +68,7 @@ while :; do
       if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
         if bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
             gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+          tick_tip=$tip
           echo "feat-cmux-next moved to $tip: asked main's tick to promote the newest buildable commit; the retry of $SHA leaves to it, or builds $SHA when nothing newer is promotable"
         else
           echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
@@ -78,12 +80,29 @@ while :; do
       echo "run ${same##* } (${same% *}) already has this commit: no retry"
       exit 0
     fi
-    if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID"; then
+    if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" ${tick_tip:+--tip "$tick_tip"}; then
+      exit 0
+    fi
+    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${RUN_ATTEMPT:-}" = 1 ] \
+        && python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_sealed_checkpoint_suppress.py" \
+          --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --sha "$SHA" --event "$GITHUB_EVENT_NAME"; then
       exit 0
     fi
     echo "retry $tries of 2 after run $RUN_ID attempt $RUN_ATTEMPT: build the nightly-next head again"
-    if gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries"; then
+    if dispatch=$(gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries" 2>&1); then
+      printf '%s\n' "$dispatch"
       exit 0
+    fi
+    printf '%s\n' "$dispatch" >&2
+    # Run 49398687440 spent its last attempt 100 s before the local reserve reopened. Extend only the
+    # last sleep for a reachable reset. The next iteration still checks the head and competing builds.
+    reserve='held for NIGHTLY attest and publish until ([1-9][0-9]{9}) \(scripts/ci/api_call_log/gh,'
+    if [ "$((attempt + 1))" -eq "${#backoff[@]}" ] && [[ "$dispatch" =~ $reserve ]]; then
+      delay=$((BASH_REMATCH[1] + 2 - $(date +%s)))
+      extra=$((delay - backoff[attempt]))
+      if [ "$extra" -gt 0 ] && [ "$extra" -le 300 ] && [ "$extra" -le "$GH_BUDGET_WAIT_MAX_SECONDS" ]; then
+        backoff[$attempt]=$delay
+      fi
     fi
     what="the dispatch"
   else

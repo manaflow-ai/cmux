@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 TITLE = "Nightly fix-forward: lint-class checks failing"
 LABEL = "nightly-fix-forward"
@@ -90,7 +91,7 @@ def body(report: dict, run_url: str, sha: str) -> str:
 
 def gh(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
+        return run_bounded(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:  # no gh on the runner, or a hung call: a warning, not a red
         return subprocess.CompletedProcess(["gh", *args], 1, "", str(exc))
 

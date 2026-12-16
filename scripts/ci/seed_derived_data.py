@@ -91,6 +91,7 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apfs_clone  # noqa: E402
 import e2e_warm_derived_data as warm  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 MANIFEST = "cmux-seed-input-mtimes.json"
 # Written by every build and read by none: the build log directory and the
@@ -185,7 +186,7 @@ def lineage(revision: str) -> list[str]:
     git_dir = os.environ.get("CMUX_SEED_GIT_DIR", "")
     if not repository and git_dir:
         try:
-            listed = subprocess.run(
+            listed = run_bounded(
                 ["git", "-C", git_dir, "rev-list", "--first-parent", f"--max-count={ANCESTOR_LIMIT}", revision],
                 check=True, capture_output=True, text=True, timeout=60,
             ).stdout.split()
@@ -196,7 +197,7 @@ def lineage(revision: str) -> list[str]:
     if not repository:
         return [revision]
     try:
-        listed = subprocess.run(
+        listed = run_bounded(
             ["gh", "api", f"repos/{repository}/commits?sha={revision}&per_page={ANCESTOR_LIMIT}", "--jq", ".[].sha"],
             check=True, capture_output=True, text=True, timeout=60,
         ).stdout.split()

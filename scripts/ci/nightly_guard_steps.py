@@ -69,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE") or None)
     parser.add_argument("--list", action="store_true", help="print the picked steps and run nothing")
-    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    parser.add_argument("--jobs", type=int, default=run_ci_guards.usable_cpus())
     args = parser.parse_args(argv)
 
     steps = release_notary_steps()

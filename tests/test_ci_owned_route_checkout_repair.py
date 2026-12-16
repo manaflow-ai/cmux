@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Every checkout of a job that can take the owned GCP build lane repairs a reused workspace.
 
-The GCP build-lane runners (cmux-need-l) are persistent: jobs share one
+The owned build-lane runners (cmux-need-l, and cmux-need-xl, the nightly label the tree jobs
+take since cmux #48261, renamed in #76467) are persistent: jobs share one
 _work/cmux/cmux. After an earlier job's sparse checkout, actions/checkout's full checkout
 there stopped at "not uptodate; will not remove from working tree" with HEAD at the right
 commit and tracked files missing: proof run 44398113924's `publish to R2` failed on
@@ -15,23 +16,29 @@ placed `linux_runner`) has a checkout not followed by the repair step.
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 REPAIR = "Repair a reused self-hosted checkout"
-OWNED = "cmux-need-l"
+OWNED = ("cmux-need-l", "cmux-need-xl")
 FILES = ("cmux-tui-artifacts.yml", "cmux-tui-build-package.yml", "cmux-tui-tree-request.yml", "cloud-vm-image-roll.yml")
 
 
 def owned_jobs(workflow: dict) -> dict[str, dict]:
     jobs = {}
-    for name, job in workflow["jobs"].items():
-        runs_on = str(job.get("runs-on", ""))
-        if OWNED in runs_on or "linux_runner" in runs_on:
+    for name, job in workflow_jobs.jobs(workflow).items():
+        # Each matrix cell's runs-on; a matrix nothing resolves may name the lane, so its checkouts must repair too.
+        cells = workflow_jobs.runs_on_cells(job)
+        if cells is None or any(label in cell for cell in cells for label in OWNED) or any(
+                "linux_runner" in cell for cell in cells):
             jobs[name] = job
     return jobs
 

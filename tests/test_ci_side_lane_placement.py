@@ -108,7 +108,7 @@ def overflow(name: str, placed: bool = True) -> str:
     return CARRIED
 
 sys.path.insert(0, str(ROOT / "tests"))
-from test_seed_derived_data import evaluate, github_context as seed_github_context  # noqa: E402
+from gha_expr_eval import evaluate, github_context as seed_github_context  # noqa: E402
 
 
 def github_context(event_name, ref="refs/heads/main", **variables):
@@ -290,6 +290,17 @@ class Decide(unittest.TestCase):
         # Nothing live, or unread runners: the input is kept as it was.
         self.assertEqual(placement.healthy_role_label("", busy, incident, None), "")
         self.assertEqual(placement.healthy_role_label(GUI, None, incident, None), GUI)
+
+    def test_unified_gui_label_uses_the_same_saturated_queue_gate(self):
+        # mac-gui is the current workflow route. A queue janitor reading for
+        # that unified label must hold it while every carrier is busy.
+        busy = [runner(f"mini-{host}-glaeda-4", busy=True, labels=(GUI_ROUTE,)) for host in "abcdef"]
+        seen = placement.cascade.Seen(waits={}, owned_queued={GUI_ROUTE: 7},
+                                      unserved=frozenset({GUI_ROUTE}))
+        self.assertEqual(placement.healthy_role_label(GUI_ROUTE, busy, seen, {placement.cascade.SMALL: 0}), "")
+        idle = runner("mini-g-glaeda-4", labels=(GUI_ROUTE,))
+        self.assertEqual(placement.healthy_role_label(GUI_ROUTE, [*busy, idle], seen,
+                                                      {placement.cascade.SMALL: 0}), GUI_ROUTE)
 
     def test_a_full_gui_label_stays_while_the_blacksmith_overflow_is_stalled_or_dead(self):
         """Run 41163886431 (#28823, 2026-10-31): the gui label read full (37 queued on 10 busy runners), so
@@ -689,37 +700,45 @@ class OvermacRoute(unittest.TestCase):
 
 
 class AutofixActionExportsRoute(unittest.TestCase):
-    """Review of #27201 at 8a5fe9af: action exports need a logged-in session. Attempt 1 and a person's re-run take
-    the owned gui label only when their own idle read found a gui runner free (mac_runner), else Blacksmith macOS;
-    a rescue bot's re-run takes Blacksmith macOS, never vars.MACOS_RUNNER_26, which may name a generic owned pool
-    with no session. They never name the session label, whatever vars.CI_SESSION_LABEL says (cmux#24295's 90-minute
-    waits)."""
+    """Review of #27201 at 8a5fe9af: action exports need a logged-in session. Since cmux#75263 (CI v2 step 9, RFD 0106)
+    the CI controller places them: attempt 1 and a person's re-run ask for the GUI label mac-gui (cmux#81072),
+    which the controller gives only on a console carrier with a granted CuaDriver, one display job per GUI user. A
+    rescue bot's re-run takes the side lane (or the pool's macOS label), never the grant and never vars.MACOS_RUNNER_26,
+    which may name a generic owned pool with no session. They never name the session label, whatever
+    vars.CI_SESSION_LABEL says (cmux#24295's 90-minute waits)."""
 
     READS = {"cmux-next-pr-autofix.yml": "action-areas", "cmux-next-base-autofix.yml": "pushed-exports"}
+    GRANT = "mac-gui"
+    SIDE_LANE = "glaeda-side-std-xcode-26.6"
 
-    def context(self, name: str, attempt: str, actor: str, owned: str = "1",
-                grant_jobs: str = "", grant_runner: str = "") -> dict:
-        context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED=owned,
-                                 MACOS_RUNNER_26="glaeda-std-xcode-26.6")
+    def context(self, name: str, attempt: str, actor: str) -> dict:
+        context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED="1",
+                                 MACOS_RUNNER_26="glaeda-std-xcode-26.6", CI_SIDE_LANE_RUNNER=self.SIDE_LANE)
         context["github"].update(repository="manaflow-ai/cmux", run_attempt=attempt, triggering_actor=actor,
                                  event={"pull_request": {"head": {"repo": {"full_name": "manaflow-ai/cmux"}}}})
-        context["needs"] = {self.READS[name]: {"outputs": {"grant_jobs": grant_jobs, "grant_runner": grant_runner}}}
+        context["needs"] = {self.READS[name]: {"outputs": {"mac_runner": "", "grant_jobs": "", "grant_runner": ""}},
+                            "action-areas": {"outputs": {"grant_jobs": "", "grant_runner": ""}}}
         return context
 
-    def test_an_idle_gui_runner_on_attempt_1_and_a_persons_rerun_blacksmith_otherwise(self):
+    def test_the_gui_grant_on_attempt_1_and_a_persons_rerun_the_side_lane_otherwise(self):
         for name in self.READS:
             runs_on = runs_on_route(yaml.safe_load((WORKFLOWS / name).read_text())["jobs"]["action-exports"], "action-exports")
             with self.subTest(workflow=name):
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), "mac-gui")
-                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), "mac-gui")
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo", owned="0")), "glaeda-std-xcode-26.6")
+                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), self.GRANT)
+                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), self.GRANT)
                 for bot in RESCUE_BOTS:
                     for attempt in ("2", "3"):
-                        self.assertEqual(evaluate(runs_on, self.context(name, attempt, bot)), FALLBACK, (bot, attempt))
+                        self.assertEqual(evaluate(runs_on, self.context(name, attempt, bot)), self.SIDE_LANE,
+                                         (bot, attempt))
+                owned_off = self.context(name, "1", "teamleaderleo")
+                owned_off["vars"]["CI_PR_POOL_OWNED"] = ""
+                self.assertNotEqual(evaluate(runs_on, owned_off), self.GRANT)
                 session = self.context(name, "2", "teamleaderleo")
                 session["vars"]["CI_SESSION_LABEL"] = "1"
-                self.assertEqual(evaluate(runs_on, session), "mac-gui")
+                self.assertEqual(evaluate(runs_on, session), self.GRANT)
                 self.assertNotIn(SESSION, runs_on)
+                self.assertNotIn("glaeda-std-xcode-26.6", [evaluate(runs_on, self.context(name, a, b))
+                                                           for a in ("1", "2", "3") for b in RESCUE_BOTS])
 
 
 LIGHT_SIDE = "glaeda-side-light-xcode-26.6"
@@ -1014,11 +1033,12 @@ class LightSpillRoute(unittest.TestCase):
         for name in SPILL:
             with self.subTest(name=name):
                 job = jobs[name]
-                self.assertEqual(evaluate(job["runs-on"], context()), LIGHT_SIDE)
-                self.assertEqual(evaluate(job["env"]["CMUX_NEXT_RUNNER"], context()), LIGHT_SIDE)
+                route = runs_on_route(job, name)
+                self.assertEqual(evaluate(route, context()), LIGHT_SIDE)
+                self.assertEqual(evaluate(job_env(job)["CMUX_NEXT_RUNNER"], context()), LIGHT_SIDE)
                 # A fork never takes an owned runner; a re-run never reads attempt 1's idle light runner.
-                self.assertEqual(evaluate(job["runs-on"], context(fork=True)), FORK_MAC)
-                self.assertNotEqual(evaluate(job["runs-on"], context("2")), LIGHT_SIDE)
+                self.assertEqual(evaluate(route, context(fork=True)), FORK_MAC)
+                self.assertNotEqual(evaluate(route, context("2")), LIGHT_SIDE)
 
 
 # The cmux-next.yml Mac jobs .github/runners.json `light_fit` measured to fit a 16 GiB light mini.
@@ -1128,7 +1148,7 @@ class LightRerunRoute(unittest.TestCase):
                                   r"' ([a-z-]+) '\)")
         readers = {name for name, job in jobs.items()
                    if isinstance(job, dict) and any(match == name for match in rerun_clause.findall(
-                       str(job.get("runs-on") or "")))}
+                       workflow_jobs.runs_on(job)))}
         self.assertEqual(readers, measured)
 
 
@@ -1841,7 +1861,8 @@ class CmuxNextWiring(unittest.TestCase):
     PLACEMENT = "macos-placement"
 
     def workflow(self) -> dict:
-        return yaml.safe_load((WORKFLOWS / "cmux-next.yml").read_text(encoding="utf-8"))
+        # Each job a Job, carrying the workflow env its steps start from (job_env).
+        return workflow_jobs.document(WORKFLOWS / "cmux-next.yml")
 
     def context(self, attempt: str = "1", fallback_jobs: str | None = "", runner: str = "",
                 fork: bool = False,
@@ -1969,7 +1990,7 @@ class CmuxNextWiring(unittest.TestCase):
                 for key in ("runs-on", "CMUX_NEXT_RUNNER"):
                     expression = runs_on_route(jobs[name], name) if key == "runs-on" else job_env(jobs[name])[key]
                     with self.subTest(job=name, placement=placed, key=key):
-                        self.assertEqual(evaluate(expression, context), SIDE)
+                        self.assertIn(evaluate(expression, context), (SIDE, SIDE_ROUTE))
             fork = self.context(runner=STD, fork=True)
             fork["needs"][self.PLACEMENT]["outputs"].update(owned_jobs=f" {name} ")
             self.assertEqual(evaluate(runs_on_route(jobs[name], name), fork), FORK_MAC)

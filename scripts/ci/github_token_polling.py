@@ -52,6 +52,7 @@ today; a reviewer catches a new one.
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import re
 import sys
 from pathlib import Path
@@ -106,6 +107,25 @@ def scope_value(name: str, step: dict, job: dict, workflow: dict) -> str | None:
     return None
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_ORIG_YAML_SAFE_LOAD = yaml.safe_load
+
+
+def load_yaml(text: str) -> dict:
+    """Parse workflow YAML via libyaml CSafeLoader when available (falling back to yaml.safe_load if patched)."""
+    if yaml.safe_load is not _ORIG_YAML_SAFE_LOAD:
+        return yaml.safe_load(text) or {}
+    return yaml.load(text, Loader=_YAML_LOADER) or {}
+
+
+def env_can_use_own_token(step: dict, job: dict, workflow: dict) -> bool:
+    """Fast check independent of script text: False implies calls_with_own_token() is False for every script."""
+    gh_token = scope_value("GH_TOKEN", step, job, workflow)
+    github_token = scope_value("GITHUB_TOKEN", step, job, workflow) or ""
+    gh_uses = gh_token if gh_token and gh_token.strip() else github_token
+    return OWN_TOKEN.search(gh_uses) or OWN_TOKEN.search(github_token)
+
+
 def calls_with_own_token(step: dict, job: dict, workflow: dict, script: str = "") -> bool:
     """Whether the step's API calls can use github.token (see the module docstring)."""
     gh_token = scope_value("GH_TOKEN", step, job, workflow)
@@ -122,7 +142,15 @@ def calls_with_own_token(step: dict, job: dict, workflow: dict, script: str = ""
 def shell_words(text: str) -> list[tuple[str, int]]:
     """The shell's words and operators with their offsets: quoted text joins its word but is not a
     keyword, comments and heredoc bodies are dropped, and `$(` opens a nested command."""
-    return _shell_words(text, 0, substitution=False)[0]
+    # Repeated consumers (script paths, API/sleep checks, loop parsing) often
+    # lex the identical text. Keep the cached tokens immutable and preserve
+    # this public function's fresh-list contract.
+    return list(_cached_shell_words(text))
+
+
+@lru_cache(maxsize=256)
+def _cached_shell_words(text: str) -> tuple[tuple[str, int], ...]:
+    return tuple(_shell_words(text, 0, substitution=False)[0])
 
 
 def _shell_words(text: str, i: int, *, substitution: bool) -> tuple[list[tuple[str, int]], int]:
@@ -301,7 +329,14 @@ def _runs(text: str) -> list[list[str]]:
     """Every command the shell TEXT may run, program first (tests/shell_invocations.py may_run_nested): through
     wrappers (`env`, `timeout`, `command`, `nice`, `sudo` ...), a path (`/usr/bin/gh`), a shell's -c text, eval and
     substitutions. [] stands for content the reader cannot read, which may run anything."""
-    return may_run_nested(text)
+    return [list(words) for words in _cached_runs(text)]
+
+
+@lru_cache(maxsize=256)
+def _cached_runs(text: str) -> tuple[tuple[str, ...], ...]:
+    # API, sleep, helper and script-path queries parse the same source. Cache
+    # commands only: callers still decide with their own environment and URL names.
+    return tuple(tuple(words) for words in may_run_nested(text))
 
 
 def _program(word: str) -> str:
@@ -389,6 +424,10 @@ def script_paths(text: str) -> list[str]:
         candidates = [words[0]]
         if _program(words[0]) in INTERPRETERS:
             candidates = [w for w in words[1:4] if not w.startswith("-")][:1]
+        # A script that runs the command its operands name (`bash scripts/create-dmg-kit.sh run bash X.sh`): X.sh too.
+        for i, word in enumerate(words[1:], 1):
+            if _program(word) in INTERPRETERS - {"source", "."}:
+                candidates += [w for w in words[i + 1:i + 4] if not w.startswith("-")][:1]
         for candidate in candidates:
             match = SCRIPT_PATH.match(candidate)
             if match and match.group(1) not in found:
@@ -579,6 +618,7 @@ def python_aliases(tree: ast.AST) -> dict[str, set[str]]:
     return aliases
 
 
+@lru_cache(maxsize=2048)
 def python_polls(text: str) -> str | None:
     """The first line of a loop that sleeps and calls the API, following the file's own functions:
     module functions called by name, methods called as an attribute (`self.jobs()`, `api.jobs()`),
@@ -729,6 +769,7 @@ def js_functions(code: str) -> dict[str, str]:
     return found
 
 
+@lru_cache(maxsize=2048)
 def js_polls(text: str) -> str | None:
     code = js_code(text)
     functions = js_functions(code)
@@ -762,6 +803,8 @@ def step_polls(step: dict, job: dict, workflow: dict, scripts: Scripts | None = 
     script = str(step.get("run", "") or "")
     if not script:
         return None
+    if not env_can_use_own_token(step, job, workflow):
+        return None
     shell = str(step.get("shell") or (job.get("defaults") or {}).get("run", {}).get("shell") or "")
     runs = [] if shell.startswith("python") else scripts.closure(script_paths(script))
     every_text = script + "".join(scripts.read(path)[3] for path in runs)
@@ -786,11 +829,27 @@ def step_polls(step: dict, job: dict, workflow: dict, scripts: Scripts | None = 
     return None
 
 
+def _workflow_may_poll_own_token(text: str) -> bool:
+    """Sound raw-text prefilter before YAML parsing in polling_steps()."""
+    lower = text.lower()
+    if "github.token" in lower or "github_token" in lower or "github-script" in lower:
+        return True
+    # An unterminated ${{ in an env value counts as OWN_TOKEN (fail closed); also catch YAML escapes.
+    if "${{" in text and text.count("${{") != text.count("}}"):
+        return True
+    if "\\x" in text or "\\u" in text or "\\U" in text:
+        return True
+    return False
+
+
 def polling_steps(workflows: Path) -> dict[str, str]:
     found = {}
     scripts = Scripts(workflows.parent.parent)
     for path in sorted(workflows.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        text = path.read_text(encoding="utf-8")
+        if not _workflow_may_poll_own_token(text):
+            continue
+        workflow = load_yaml(text)
         for job in (workflow.get("jobs") or {}).values():
             for index, step in enumerate(job.get("steps") or []):
                 line = step_polls(step, job, workflow, scripts)

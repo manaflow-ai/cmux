@@ -12,9 +12,24 @@ import workflow_jobs  # noqa: E402
 
 
 class CiStableOverlay(unittest.TestCase):
-    # Since cmux#79189 the step reads no secret: the ci-infra-overlay job fetches with the deploy key.
+    # Since cmux#79189 the step reads no secret.
     OVERLAY = {"name": workflow_jobs.CI_STABLE_OVERLAY_NAME + " (vars.CI_INFRA_PIN freezes it)",
                "env": {"CI_INFRA_PIN": "${{ vars.CI_INFRA_PIN }}"}, "run": "true"}
+
+    def test_reader_guards_see_the_same_steps_with_the_lay(self) -> None:
+        work = {"run": "scripts/ci/check.sh"}
+        lay = {"name": workflow_jobs.CI_INFRA_LAY_STEP, "uses": "./.github/actions/ci-infra-lay",
+               "with": {"path": "scripts/ci"}}
+        self.assertEqual(workflow_jobs.without_ci_infra_overlay([lay, work]), [work])
+
+    def test_no_overlay_jobs_since_the_reusable_workflow_retired(self) -> None:
+        # cmux#82568 deleted ci-infra-overlay.yml: neither it nor a job calling it may come back.
+        workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        self.assertFalse((workflows / "ci-infra-overlay.yml").exists(), "ci-infra-overlay.yml is retired")
+        # Read the raw jobs mapping. Filtering out the overlay would hide its reintroduction.
+        offenders = [path.name for path in sorted(workflows.glob("*.y*ml"))
+                     if "ci-infra-overlay" in workflow_jobs.jobs(path)]
+        self.assertEqual(offenders, [], "use ./.github/actions/ci-infra-lay in reader jobs")
 
     def test_the_overlay_drops_out_of_order(self) -> None:
         work = {"name": "Build", "run": "make"}

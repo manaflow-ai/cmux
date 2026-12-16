@@ -48,6 +48,7 @@ hang, so a slow start names its phase instead of passing for a hang.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import random
@@ -63,6 +64,15 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 from ci_process_tree import terminate as terminate_tree  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # The harness: an ACP agent over stdio (JSON-RPC, one object per line) that answers every prompt with
 # its own text. Standard library only, so the soak needs nothing outside scripts/ci.
@@ -398,6 +408,79 @@ class Soak:
             t.join()
 
 
+def leftovers(root: Path, home: Path) -> dict[int, str]:
+    """This user's processes the soak left: ACPMUX_HOME=<home> in the environment (everything the daemon starts
+    inherits it) or a working directory under root, other than this process. pid -> command line."""
+    marker, under = f"ACPMUX_HOME={home}", os.path.realpath(root).rstrip("/") + "/"
+    found: dict[int, str] = {}
+    if sys.platform.startswith("linux"):
+        uid = os.getuid()
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit() or int(entry.name) == os.getpid():
+                continue
+            try:
+                if entry.stat().st_uid != uid:
+                    continue
+                environ = (entry / "environ").read_bytes().split(b"\0")
+                cwd = os.path.realpath(entry / "cwd") + "/"
+                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+            except OSError:
+                continue  # it ended while being read, or it is not readable
+            if marker.encode() in environ or cwd.startswith(under):
+                found[int(entry.name)] = command
+        return found
+    uid = str(os.getuid())
+    try:
+        envs = subprocess.run(["/bin/ps", "-E", "-U", uid, "-ww", "-o", "pid=,command="], capture_output=True,
+                              text=True, timeout=20, errors="replace", stdin=subprocess.DEVNULL).stdout
+        plain = subprocess.run(["/bin/ps", "-U", uid, "-ww", "-o", "pid=,command="], capture_output=True,
+                               text=True, timeout=20, errors="replace", stdin=subprocess.DEVNULL).stdout
+        cwds = subprocess.run(["/usr/sbin/lsof", "-nP", "-w", "-a", "-u", uid, "-d", "cwd", "-Fpn"],
+                              capture_output=True, text=True, timeout=20, errors="replace",
+                              stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return found
+    commands = {int(pid): rest for pid, _, rest in (line.strip().partition(" ") for line in plain.splitlines())
+                if pid.isdigit()}
+    pid = 0
+    for line in cwds.splitlines():
+        if line[:1] == "p" and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line[:1] == "n" and pid and (os.path.realpath(line[1:]) + "/").startswith(under):
+            found[pid] = commands.get(pid, "")
+    for line in envs.splitlines():
+        head, _, rest = line.strip().partition(" ")
+        if head.isdigit() and f" {marker} " in f" {rest} ":
+            found[int(head)] = commands.get(int(head), rest)
+    found.pop(os.getpid(), None)
+    return found
+
+
+def reap_leftovers(root: Path, home: Path, grace: float = 5.0) -> list[dict]:
+    """End what the soak left past `daemon stop --end-agents` (SIGTERM, then SIGKILL after grace), so nothing it
+    started outlives its step: run 49140538771's harness updater (`brew upgrade python@3.13`, in the soak's home)
+    reached "Refuse stray processes before the Sparkle key" and failed the nightly. That fence stays as it is; the
+    soak only ends its own. Each one is named in a warning and in report.json (`leftovers`): it is acpmux's bug."""
+    import signal
+    found = leftovers(root, home)
+    for pid in found:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    left = set(found)
+    while left and time.monotonic() < deadline:
+        time.sleep(0.2)
+        left &= set(leftovers(root, home))
+    for pid in left:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+    if found:
+        safe_print(f"::warning title=acpmux soak::{len(found)} process(es) the soak started outlived `daemon stop "
+                   f"--end-agents`; ended ({len(left)} needed SIGKILL): "
+                   + "; ".join(f"{pid}: {command[:200]}" for pid, command in sorted(found.items())))
+    return [{"pid": pid, "command": command[:400], "killed": pid in left} for pid, command in sorted(found.items())]
+
+
 def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seconds: float) -> int:
     root = Path(tempfile.mkdtemp(prefix="acpmux-soak-"))
     s = Soak(acpmux, root, call_seconds, out)
@@ -489,6 +572,11 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
     finally:
         s.settle()
         s.cli("daemon", "stop", "--end-agents", seconds=60, capture=False)
+        try:
+            report["leftovers"] = reap_leftovers(root, s.home)
+        except Exception as e:  # noqa: BLE001 - the reap never fails the soak; the stray fence still counts what is left
+            report["leftovers_error"] = repr(e)
+            print(f"::warning title=acpmux soak::could not end what the soak left: {e!r}")
         out.mkdir(parents=True, exist_ok=True)
         (out / "report.json").write_text(json.dumps(report, indent=1))
         print(json.dumps({k: report.get(k) for k in ("verdict", "version", "calls", "hangs", "stall_files",

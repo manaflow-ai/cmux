@@ -37,8 +37,13 @@ if [ "${DECIDE_TRACK}" = nightly-next ] || [ "${DECIDE_TRACK}" = rc ]; then
   python3 "$state_script" prepare "$DECIDE_TRACK"
   exit 0
 fi
-case "${RUNNER_NAME:-}" in
-  *-glaeda|*-glaeda-[0-9]*)
+is_owned_mac=0
+case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) is_owned_mac=1 ;; esac
+if [ "$is_owned_mac" = 0 ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] && [ -n "${RUNNER_NAME:-}" ] && [[ "${RUNNER_NAME}" != blacksmith-* ]] && [[ "${RUNNER_NAME}" != "GitHub Actions"* ]] && [[ "${RUNNER_ENVIRONMENT:-self-hosted}" == self-hosted ]]; then
+  is_owned_mac=1
+fi
+case "$is_owned_mac" in
+  1)
     # Earlier jobs linked build-universal to a tree kept per channel
     # and toolchain. Delete this channel's trees, so no later change
     # can link one back and they stop using disk. Another channel's

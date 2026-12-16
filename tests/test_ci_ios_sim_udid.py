@@ -58,31 +58,21 @@ class PickTest(unittest.TestCase):
                    "com.apple.CoreSimulator.SimRuntime.iOS-26-9": [phone("iPhone 17", "OLD")]}
         self.assertEqual(ios_sim_udid.pick(devices, [], set()), "NEW")
 
+    def test_prefers_already_booted_iphone_within_runtime(self) -> None:
+        devices = {
+            R27: [
+                {**phone("iPhone 17 Pro", "BOOTED"), "state": "Booted"},
+                {**phone("iPhone 17 Pro Max", "SHUTDOWN"), "state": "Shutdown"},
+            ]
+        }
+        self.assertEqual(ios_sim_udid.pick(devices, RUNTIMES, set()), "BOOTED")
 
-class MakeTargetTest(unittest.TestCase):
-    """2026-12-04, a fleet Mac's guest user: iOS runtimes present, no iPhone in the user's device set: make one."""
-
-    @staticmethod
-    def runtime(ident: str, build: str, phones: list[str], available: bool = True) -> dict:
-        types = [{"identifier": f"com.apple.CoreSimulator.SimDeviceType.{p}", "productFamily": "iPhone"} for p in phones]
-        types.append({"identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro", "productFamily": "iPad"})
-        return {"identifier": ident, "buildversion": build, "isAvailable": available, "supportedDeviceTypes": types}
-
-    def test_the_pinned_runtime_and_its_newest_iphone(self) -> None:
-        rs = [self.runtime(R26, "23F77", ["iPhone-17", "iPhone-16"]), self.runtime(R27, "24A434", ["iPhone-17"])]
-        self.assertEqual(ios_sim_udid.make_target(rs, {"23F77"}),
-                         ("com.apple.CoreSimulator.SimDeviceType.iPhone-17", R26))
-
-    def test_with_no_pin_the_newest_available_runtime(self) -> None:
-        rs = [self.runtime(R26, "23F77", ["iPhone-17"]), self.runtime(R27, "24A434", ["iPhone-17"], available=False)]
-        self.assertEqual(ios_sim_udid.make_target(rs, set())[1], R26)
-
-    def test_nothing_to_make_without_an_ios_runtime_with_iphones(self) -> None:
-        self.assertIsNone(ios_sim_udid.make_target([self.runtime(R27, "24A434", [])], set()))
-        self.assertIsNone(ios_sim_udid.make_target([], set()))
-
-    def test_the_made_name_is_picked_next_time(self) -> None:
-        self.assertTrue(ios_sim_udid.MADE_NAME.startswith("iPhone"))
+    def test_pinned_runtime_still_beats_booted_on_other_runtime(self) -> None:
+        devices = {
+            R26: [{**phone("iPhone 17", "PINNED_SHUTDOWN"), "state": "Shutdown"}],
+            R27: [{**phone("iPhone 17 Pro", "UNPINNED_BOOTED"), "state": "Booted"}],
+        }
+        self.assertEqual(ios_sim_udid.pick(devices, RUNTIMES, {"23F77"}), "PINNED_SHUTDOWN")
 
 
 class CallersTest(unittest.TestCase):

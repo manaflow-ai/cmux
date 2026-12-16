@@ -55,6 +55,7 @@ switched off. tests/test_ci_guards_read_through_workflow_jobs.py keeps every gua
 from __future__ import annotations
 
 import copy
+import functools
 import importlib
 import json
 import re
@@ -88,6 +89,74 @@ KEYCHAIN = "test_ci_signing_keychain_is_deleted_before_bundle_code"
 _RAW_RUNS_ON = workflow_jobs.runs_on
 
 
+_ORIG_SAFE_LOAD = yaml.safe_load
+_CSafeLoader = getattr(yaml, "CSafeLoader", None)
+
+
+def _clone_yaml_graph(value: Any, memo: dict[int, Any] | None = None) -> Any:
+    """Fast graph-preserving clone for YAML trees and workflow_jobs.Job instances."""
+    t = type(value)
+    if t is str or t is int or t is bool or value is None or t is float:
+        return value
+    if memo is None:
+        memo = {}
+    obj_id = id(value)
+    existing = memo.get(obj_id)
+    if existing is not None:
+        return existing
+    if t is dict:
+        out: dict[Any, Any] = {}
+        memo[obj_id] = out
+        for k, v in value.items():
+            out[k] = _clone_yaml_graph(v, memo)
+        return out
+    if t is list:
+        out_list: list[Any] = []
+        memo[obj_id] = out_list
+        out_list.extend(_clone_yaml_graph(v, memo) for v in value)
+        return out_list
+    if t is workflow_jobs.Job:
+        out_job = workflow_jobs.Job.__new__(workflow_jobs.Job)
+        memo[obj_id] = out_job
+        for k, v in value.items():
+            out_job[k] = _clone_yaml_graph(v, memo)
+        out_job.inherited_env = _clone_yaml_graph(value.inherited_env, memo)
+        out_job.document = _clone_yaml_graph(value.document, memo)
+        return out_job
+    out_other = copy.deepcopy(value, memo)
+    memo[obj_id] = out_other
+    return out_other
+
+
+@functools.lru_cache(maxsize=8192)
+def _prefixed_yaml(text: str) -> Any:
+    # Keep the historical loader semantics; reuse libyaml CSafeLoader when safe_load is unpatched.
+    # Callers always clone the result, so one fixture cannot mutate another.
+    if yaml.safe_load is _ORIG_SAFE_LOAD and _CSafeLoader is not None:
+        return yaml.load(text, Loader=_CSafeLoader)
+    return yaml.safe_load(text)
+
+
+@functools.lru_cache(maxsize=2048)
+def _prefixed_job_map(text: str, header: re.Pattern[str]) -> dict[str, dict[str, Any]]:
+    """Exact-source historical job map; independent per-job aliases, private until copied."""
+    start = text.find("\njobs:\n")
+    body = text[start + len("\njobs:"):] if start >= 0 else text
+    heads = list(header.finditer(body))
+    found: dict[str, dict[str, Any]] = {}
+    for index, head in enumerate(heads):
+        end = heads[index + 1].start() if index + 1 < len(heads) else len(body)
+        # A line indented less than a job's keys (a header the regex missed) is dropped, so that job's keys
+        # land in the job before it, as they did.
+        lines = [line[4:] if line.startswith("    ") else "" for line in body[head.end() - 1:end].splitlines()]
+        try:
+            parsed = _clone_yaml_graph(_prefixed_yaml("\n".join(lines)))
+        except yaml.YAMLError:
+            parsed = {}
+        found[head.group(1)] = parsed if isinstance(parsed, dict) else {}
+    return found
+
+
 class PreFixReader:
     """The readers the guards used before tests/workflow_jobs.py, patched into that module."""
 
@@ -101,28 +170,14 @@ class PreFixReader:
     @staticmethod
     def document(source: str | Path) -> dict[str, Any]:
         text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-        return yaml.safe_load(text)
+        return _clone_yaml_graph(_prefixed_yaml(text))
 
     @classmethod
     def jobs(cls, source: str | Path | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(source, Mapping):
             return dict(source.get("jobs") or {})
         text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-        start = text.find("\njobs:\n")
-        body = text[start + len("\njobs:"):] if start >= 0 else text
-        heads = list(cls.HEADER.finditer(body))
-        found: dict[str, dict[str, Any]] = {}
-        for index, head in enumerate(heads):
-            end = heads[index + 1].start() if index + 1 < len(heads) else len(body)
-            # A line indented less than a job's keys (a header the regex missed) is dropped, so that job's keys
-            # land in the job before it, as they did.
-            lines = [line[4:] if line.startswith("    ") else "" for line in body[head.end() - 1:end].splitlines()]
-            try:
-                parsed = yaml.safe_load("\n".join(lines))
-            except yaml.YAMLError:
-                parsed = {}
-            found[head.group(1)] = parsed if isinstance(parsed, dict) else {}
-        return found
+        return _clone_yaml_graph(_prefixed_job_map(text, cls.HEADER))
 
     @staticmethod
     def runs_on_cells(job: Mapping[str, Any], *_: Any) -> list[str] | None:
@@ -160,8 +215,25 @@ class PreFixReader:
         return stack
 
 
+_CURRENT_DOCUMENT = workflow_jobs.document
+_CURRENT_INHERITING = workflow_jobs.inheriting
+
+
+@functools.lru_cache(maxsize=2048)
+def _current_document(text: str) -> dict:
+    return workflow_jobs.document(text)
+
+
+def _fixture_document(path: Path) -> dict:
+    # A fresh suite runs each fixture. Never answer a patched reader with a current parse.
+    if workflow_jobs.document is not _CURRENT_DOCUMENT or workflow_jobs.inheriting is not _CURRENT_INHERITING:
+        return workflow_jobs.document(path)
+    # Copy the whole graph together so Job.document and inherited_env point into this fixture.
+    return _clone_yaml_graph(_current_document(path.read_text(encoding="utf-8")))
+
+
 def _documents() -> dict[str, dict]:
-    return {path.name: workflow_jobs.document(path) for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))}
+    return {path.name: _fixture_document(path) for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))}
 
 
 class KeychainListFixtures(unittest.TestCase):
@@ -488,7 +560,7 @@ class EmbeddedMatrixReads(unittest.TestCase):
         for runs_on in ("${{ matrix.i == 0 && 'a' || format('x-{0}', matrix.i) }}", "${{ matrix.i }}",
                         "${{ matrix.i.label == 'a' && 'a' || 'b' }}"):
             with self.subTest(runs_on=runs_on):
-                self.assertIsNone(workflow_jobs.expand_matrix({**job, "runs-on": runs_on}, runs_on))
+                self.assertIsNone(workflow_jobs.expand_matrix(workflow_jobs.copy_job(job, {"runs-on": runs_on}), runs_on))
 
 
 HERE = __name__
@@ -637,6 +709,89 @@ class PreFixMutation(unittest.TestCase):
                 print(f"pre-fix reader: {label}: {red}: {found}", file=sys.stderr)
                 self.assertTrue(found.startswith("red"), f"{label}: {red} stays green with the pre-fix reader")
 
+    def test_document_scans_reuse_only_unchanged_current_reads(self) -> None:
+        import tempfile
+
+        _current_document.cache_clear()
+        self.addCleanup(_current_document.cache_clear)
+        text = ("env: {PIN: fixture}\njobs:\n  a:\n    runs-on: linux\n"
+                "    steps: &steps [{run: echo original}]\n    mirrors: *steps\n")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys.modules[__name__], "ROOT", Path(tmp)):
+            path = ROOT / ".github/workflows/example.yml"
+            path.parent.mkdir(parents=True)
+            path.write_text(text, encoding="utf-8")
+            with mock.patch.object(yaml, "load", wraps=yaml.load) as parse:
+                first = _documents()[path.name]
+                first["jobs"]["a"]["steps"][0]["run"] = "edited"
+                first["env"]["PIN"] = "changed"
+                second = _documents()[path.name]
+                self.assertEqual(parse.call_count, 1)
+                job = second["jobs"]["a"]
+                self.assertIs(job.document, second)
+                self.assertIs(job.inherited_env, second["env"])
+                self.assertEqual(job.inherited_env["PIN"], "fixture")
+                self.assertIs(job["steps"], job["mirrors"])
+                self.assertEqual(job["steps"][0]["run"], "echo original")
+                path.write_text(text.replace("original", "updated"), encoding="utf-8")
+                self.assertEqual(_documents()[path.name]["jobs"]["a"]["steps"][0]["run"], "echo updated")
+                self.assertEqual(parse.call_count, 2)
+            with mock.patch.object(workflow_jobs, "inheriting", side_effect=lambda doc: doc):
+                self.assertIs(type(_documents()[path.name]["jobs"]["a"]), dict)
+            with PreFixReader.patched():
+                self.assertIs(type(_documents()[path.name]["jobs"]["a"]), dict)
+            self.assertIsInstance(_documents()[path.name]["jobs"]["a"], workflow_jobs.Job)
+
+    def _cold_pre_fix_reader(self) -> None:
+        # These two tests count misses, including when a worker repeats the suite.
+        for reader in (_prefixed_job_map, _prefixed_yaml):
+            reader.cache_clear()
+            self.addCleanup(reader.cache_clear)
+
+    def test_pre_fix_reader_reuses_exact_text_and_isolates_mutations(self) -> None:
+        self._cold_pre_fix_reader()
+        text = ("jobs:\n  a:\n    runs-on: cache-fixture\n"
+                "    steps:\n      - run: echo cache-fixture\n")
+        expected = yaml.safe_load(text)
+        changed = text.replace("echo cache-fixture", "echo new-fixture")
+        with mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as load:
+            doc = PreFixReader.document(text)
+            jobs = PreFixReader.jobs(text)
+            self.assertEqual(doc, expected)
+            self.assertEqual(jobs, expected["jobs"])
+            doc["jobs"]["a"]["steps"][0]["run"] = "changed by document caller"
+            jobs["a"]["steps"][0]["run"] = "changed by job caller"
+            self.assertEqual(PreFixReader.document(text), expected)
+            self.assertEqual(PreFixReader.jobs(text), expected["jobs"])
+            self.assertEqual(load.call_count, 2)
+            self.assertEqual(PreFixReader.document(changed)["jobs"]["a"]["steps"][0]["run"],
+                             "echo new-fixture")
+            self.assertEqual(PreFixReader.jobs(changed)["a"]["steps"][0]["run"], "echo new-fixture")
+            self.assertEqual(load.call_count, 4)
+
+    def test_pre_fix_reader_reuses_complete_job_maps_and_preserves_aliases(self) -> None:
+        self._cold_pre_fix_reader()
+        body = ("    steps: &shared\n      - run: echo full-map-fixture\n"
+                "    other: *shared\n")
+        text = "name: full-map-fixture\njobs:\n  first:\n" + body + "  second:\n" + body
+        text += "  broken:\n    invalid: [\n"
+        changed = text.replace("echo full-map-fixture", "echo changed-full-map")
+        with mock.patch.object(sys.modules[__name__], "_prefixed_yaml", wraps=_prefixed_yaml) as parse:
+            first = PreFixReader.jobs(text)
+            self.assertEqual(parse.call_count, 3)
+            self.assertEqual(first["broken"], {})
+            self.assertIs(first["first"]["steps"], first["first"]["other"])
+            self.assertIsNot(first["first"]["steps"], first["second"]["steps"])
+            first["first"]["steps"][0]["run"] = "caller mutation"
+            again = PreFixReader.jobs(text)
+            self.assertEqual(parse.call_count, 3)
+            self.assertEqual(again["first"]["steps"][0]["run"], "echo full-map-fixture")
+            self.assertIs(again["first"]["steps"], again["first"]["other"])
+            self.assertIsNot(again["first"]["steps"], first["first"]["steps"])
+            self.assertEqual(PreFixReader.jobs(changed)["second"]["steps"][0]["run"],
+                             "echo changed-full-map")
+            self.assertEqual(parse.call_count, 6)
+            self.assertEqual(PreFixReader.jobs(text), again)
+
     def test_the_pre_fix_reader_is_the_one_described(self) -> None:
         self.assertEqual(PreFixReader.secret_names({"a": "${{ secrets.X }}", "b": "${{ secrets['Y'] }}"}), {"X"})
         self.assertEqual(PreFixReader.secret_names({"uses": "./x.yml", "secrets": "inherit"}), set())
@@ -653,34 +808,28 @@ class PreFixMutation(unittest.TestCase):
         self.assertEqual(PreFixReader.secret_names(inherited["jobs"]["a"]), set())
 
 
-class ExpressionTokenCacheTests(unittest.TestCase):
-    def test_repeated_expression_reuses_tokens_without_sharing_mutable_lists(self):
-        workflow_jobs._cached_token_spans.cache_clear()
-        self.addCleanup(workflow_jobs._cached_token_spans.cache_clear)
-        expression = "  format('it''s }} {0}', vars.NAME) && inputs.runner  "
-        original = workflow_jobs._token_spans(expression)
-        self.assertEqual(workflow_jobs.context_reads(expression, "vars"), ["NAME"])
-        self.assertEqual(workflow_jobs.context_reads(expression, "inputs"), ["runner"])
-        for token in original:
-            self.assertEqual(expression[token.start:token.end], token.text)
-        expected = original[:]
-        original.clear()
-        self.assertEqual(workflow_jobs._token_spans(expression), expected)
-        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 1)
-        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().hits, 3)
-        changed = expression.replace("vars.NAME", "vars.OTHER")
-        self.assertEqual(workflow_jobs.context_reads(changed, "vars"), ["OTHER"])
-        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 2)
-
-    def test_malformed_expressions_keep_raising_without_cached_verdicts(self):
-        workflow_jobs._cached_token_spans.cache_clear()
-        self.addCleanup(workflow_jobs._cached_token_spans.cache_clear)
-        for expression in ("vars.NAME + 1", "'unterminated"):
-            for _ in range(2):
-                with self.assertRaises(workflow_jobs.Unreadable):
-                    workflow_jobs.context_reads(expression, "vars")
-        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().currsize, 0)
-        self.assertEqual(workflow_jobs._cached_token_spans.cache_info().misses, 4)
+    def test_clone_graph_preserves_job_pointers_and_caches_hold_full_workflow_set(self) -> None:
+        self.assertGreaterEqual(_prefixed_job_map.cache_info().maxsize, 2048)
+        self.assertGreaterEqual(_prefixed_yaml.cache_info().maxsize, 8192)
+        self.assertGreaterEqual(_current_document.cache_info().maxsize, 2048)
+        text = (
+            "env: {TOKEN: secret}\n"
+            "jobs:\n"
+            "  a:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: &s\n"
+            "      - run: echo ok\n"
+            "    mirrors: *s\n"
+        )
+        doc = workflow_jobs.document(text)
+        cloned = _clone_yaml_graph(doc)
+        self.assertEqual(cloned, doc)
+        self.assertIsInstance(cloned["jobs"]["a"], workflow_jobs.Job)
+        self.assertIs(cloned["jobs"]["a"].document, cloned)
+        self.assertIs(cloned["jobs"]["a"].inherited_env, cloned["env"])
+        self.assertIs(cloned["jobs"]["a"]["steps"], cloned["jobs"]["a"]["mirrors"])
+        cloned["jobs"]["a"]["steps"][0]["run"] = "mutated"
+        self.assertEqual(doc["jobs"]["a"]["steps"][0]["run"], "echo ok")
 
 
 if __name__ == "__main__":

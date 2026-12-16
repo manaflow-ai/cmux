@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,6 +187,34 @@ class Hosts(unittest.TestCase):
         self.assertIn("vars.CI_SEED_TRUSTED_POOL in a form this check cannot turn into labels", found[0])
 
 
+class WorkflowSnapshot(unittest.TestCase):
+    def test_one_scan_supplies_all_three_checks_and_preserves_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "w.yml")
+            path.write_text(
+                "jobs:\n  bare:\n    runs-on: ${{ vars.CI_IOS_INTERNAL_RUNNER || 'pool' }}\n"
+                "  unknown:\n    runs-on: ${{ vars.NEW_ONE || 'pool' }}\n"
+                f"  picked:\n    runs-on: ${{{{ {PAIR} }}}}\n", encoding="utf-8")
+            trees = [("b", Path(tmp))]
+            config = values(**TRUSTED)
+            with mock.patch.object(check, "jobs", wraps=check.jobs) as scanned:
+                found = check.problems(iter(trees), config, ONE_HOST)
+            self.assertTrue(any("b:w.yml bare: runs-on reads" in p for p in found), found)
+            self.assertTrue(any("vars.NEW_ONE" in p for p in found), found)
+            self.assertTrue(any("which only host cmux75 serves" in p for p in found), found)
+            self.assertEqual(scanned.call_count, 1)
+
+    def test_each_invocation_observes_changed_workflow_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "w.yml")
+            path.write_text("jobs:\n  a:\n    runs-on: pool\n", encoding="utf-8")
+            trees = [("b", Path(tmp))]
+            self.assertEqual(check.problems(trees, values()), [])
+            path.write_text("jobs:\n  a:\n    runs-on: ${{ vars.CI_IOS_INTERNAL_RUNNER || 'pool' }}\n",
+                            encoding="utf-8")
+            self.assertTrue(any("b:w.yml a: runs-on reads" in p for p in check.problems(trees, values())))
+
+
 class LiveMain(unittest.TestCase):
     def run_main(self, env: dict, argv: list[str] | None = None, read=None) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -264,6 +293,14 @@ class LiveMain(unittest.TestCase):
         code, out = self.run_main({}, ["--list-runners"], broken)
         self.assertEqual(code, 1)
         self.assertIn("no ROUTE_TOKEN", out)
+
+
+
+
+class CleanRunnerPinSingleHostTest(unittest.TestCase):
+    def test_cmux_runner_pin_counts_as_single_host(self) -> None:
+        self.assertTrue(check.single_host("cmux-runner-host72-trusted-main"))
+        self.assertTrue(check.single_host("glaeda-runner-host72-glaeda"))
 
 
 if __name__ == "__main__":

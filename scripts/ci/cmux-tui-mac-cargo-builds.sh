@@ -67,10 +67,15 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
     "acpmux-standalone" "$(cb) -p acpmux-standalone --bin acpmux-standalone $acpmux_features"
   # cargo-groups.sh gathers the binaries only; the dSYM upload reads every .dSYM from
   # target/<triple>/release, so bring each group's beside its binary.
+  # Each group's release/<bin>.dSYM is cargo's relative link to deps/<bin>-<hash>.dSYM in that group's dir.
+  # cp -R copies a link as a link, so the gathered one pointed at target/<triple>/release/deps/..., which
+  # does not exist: the Sentry upload skipped it and build_result.py pack failed on it (cmux run
+  # 49114832138, "acpmux-standalone.dSYM does not exist"), so no at-once Mac leg ever stored a result.
+  # -L copies the bundle the link names. tests/test_ci_mac_dsym_gather.py.
   for dsym in target/groups/*/"$t"/release/*.dSYM; do
     [[ -d "$dsym" ]] || continue
     rm -rf "target/$t/release/${dsym##*/}"
-    cp -Rp "$dsym" "target/$t/release/"
+    cp -RLp "$dsym" "target/$t/release/"
   done
 else
   echo "cmux-tui mac builds: $gib GiB of memory (at once needs $((CONCURRENT_MIN_BYTES / 1024 / 1024 / 1024))), $cpus cores ($cpus_from; at once needs $CONCURRENT_MIN_CPUS), the cargo builds run one after another in one target dir"

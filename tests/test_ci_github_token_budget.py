@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import github_token_budget_lint as lint  # noqa: E402
-from github_token_polling import Scripts  # noqa: E402
+from github_token_polling import Scripts, _cached_shell_words, shell_words  # noqa: E402
 
 OWN = "${{ github.token }}"
 
@@ -28,6 +28,55 @@ def spends(step: dict, job: dict | None = None, workflow: dict | None = None, sc
 
 
 class StepDetection(unittest.TestCase):
+    def test_shell_queries_share_commands_but_not_mutable_results(self):
+        from unittest import mock
+        import github_token_polling as poll
+
+        text = 'gh api repos/guard-runtime/example; sleep 3; bash scripts/ci/example.sh'
+        with mock.patch.object(poll, "may_run_nested", wraps=poll.may_run_nested) as parse:
+            first = poll._runs(text)
+            expected = [words[:] for words in first]
+            first[0].clear()
+            first.clear()
+            self.assertTrue(poll.shell_api(text))
+            self.assertTrue(poll.shell_sleeps(text))
+            self.assertEqual(poll.script_paths(text), ["scripts/ci/example.sh"])
+            self.assertEqual(poll._runs(text), expected)
+            self.assertEqual(parse.call_count, 1)
+            changed = text.replace('gh api', 'echo api').replace('sleep 3', 'echo 3')
+            self.assertFalse(poll.shell_api(changed))
+            self.assertFalse(poll.shell_sleeps(changed))
+            self.assertEqual(parse.call_count, 2)
+
+    def test_shared_commands_keep_unknowns_and_callers_url_scope(self):
+        import github_token_polling as poll
+
+        text = 'curl "$GUARD_RUNTIME_ENDPOINT"'
+        self.assertTrue(poll.shell_api(text, poll.api_url_pattern({"GUARD_RUNTIME_ENDPOINT"})))
+        self.assertFalse(poll.shell_api(text, poll.api_url_pattern(set())))
+        self.assertTrue(poll.shell_api(text, poll.api_url_pattern({"GUARD_RUNTIME_ENDPOINT"})))
+        unreadable = "bash -c \"$GUARD_RUNTIME_COMMAND\""
+        self.assertIn([], poll._runs(unreadable))
+        self.assertTrue(poll.shell_api(unreadable))
+        self.assertTrue(poll.shell_sleeps(unreadable))
+
+    def test_shared_shell_lexing_reuses_only_exact_text_and_returns_fresh_lists(self):
+        _cached_shell_words.cache_clear()
+        self.addCleanup(_cached_shell_words.cache_clear)
+        original = 'while true; do gh api x; sleep 1; done'
+        changed = original.replace('gh api x', 'echo x')
+        first = shell_words(original)
+        expected = first[:]
+        first.clear()
+        self.assertEqual(shell_words(original), expected)
+        self.assertEqual(_cached_shell_words.cache_info().hits, 1)
+        self.assertEqual(_cached_shell_words.cache_info().misses, 1)
+        self.assertNotEqual(shell_words(changed), expected)
+        self.assertEqual(_cached_shell_words.cache_info().misses, 2)
+        self.assertEqual(shell_words(original), expected)
+        self.assertTrue(spends({"run": original, "env": {"GH_TOKEN": OWN}}))
+        self.assertFalse(spends({"run": changed, "env": {"GH_TOKEN": OWN}}))
+
     def test_gh_and_curl_with_the_own_token(self):
         self.assertTrue(spends({"run": "gh pr view 1", "env": {"GH_TOKEN": OWN}}))
         self.assertTrue(spends({"run": 'curl -H "Authorization: Bearer $GITHUB_TOKEN" "$GITHUB_API_URL/repos/o/r"',
@@ -161,6 +210,45 @@ class Lint(unittest.TestCase):
         self.assertIn("::warning title=GITHUB_TOKEN budget::the budget lint could not run", out)
         self.assertEqual(len([l for l in out.splitlines() if "could not run" in l]), 1)
 
+
+    def test_fast_token_env_short_circuit_and_prefilter_match_unfiltered_scan(self):
+        """Differential equivalence: env short-circuit + CSafeLoader + prefilter match full scan on
+        no-token steps, own-token polling/spending steps, and unterminated expressions."""
+        from unittest import mock
+        import yaml
+        import github_token_polling as poll
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "noop.yml").write_text(
+                "name: noop\njobs:\n  j:\n    steps:\n      - name: Plain\n        run: |\n"
+                "          for i in 1 2; do gh api repos/o/r; sleep 1; done\n",
+                encoding="utf-8",
+            )
+            (wf / "poll.yml").write_text(
+                "name: poll\njobs:\n  j:\n    steps:\n      - name: Poll\n        env:\n"
+                "          GH_TOKEN: ${{ github.token }}\n        run: |\n"
+                "          for i in 1 2; do gh api repos/o/r; sleep 1; done\n",
+                encoding="utf-8",
+            )
+            (wf / "unterm.yml").write_text(
+                "name: unterm\njobs:\n  j:\n    steps:\n      - name: Unterm\n        env:\n"
+                "          GH_TOKEN: \"${{ broken\"\n        run: |\n"
+                "          for i in 1 2; do gh api repos/o/r; sleep 1; done\n",
+                encoding="utf-8",
+            )
+            fast_poll = poll.polling_steps(wf)
+            fast_spend = lint.spending_steps(wf)
+            with mock.patch.object(poll, "_workflow_may_poll_own_token", return_value=True), \
+                 mock.patch.object(poll, "env_can_use_own_token", return_value=True), \
+                 mock.patch.object(lint, "_env_may_hand_own_token", return_value=True), \
+                 mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load):
+                ref_poll = poll.polling_steps(wf)
+                ref_spend = lint.spending_steps(wf)
+            self.assertEqual(fast_poll, ref_poll)
+            self.assertEqual(fast_spend, ref_spend)
+            self.assertEqual(sorted(fast_poll), ["poll.yml: Poll", "unterm.yml: Unterm"])
+            self.assertEqual(fast_spend, ["poll.yml: Poll", "unterm.yml: Unterm"])
 
 class Repository(unittest.TestCase):
     def test_the_budget_file_parses_and_every_line_has_a_reason(self):

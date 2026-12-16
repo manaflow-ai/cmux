@@ -8,6 +8,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys  # noqa: E402
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPOSITORY = "manaflow-ai/cmux"
 PRODUCER = "macOS compile admission"
@@ -21,7 +25,7 @@ def job_name(job: dict) -> str:
 
 
 def gh_json(path: str) -> dict:
-    raw = subprocess.check_output(["gh", "api", f"repos/{REPOSITORY}/{path}"], text=True, timeout=30)
+    raw = run_bounded(["gh", "api", f"repos/{REPOSITORY}/{path}"], text=True, timeout=30, stdout=subprocess.PIPE, check=True).stdout
     value = json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError("unexpected GitHub API response")
@@ -42,10 +46,10 @@ def jobs_for_run(run_id: int) -> list[dict]:
 
 
 def log_for_job(run_id: int, job_id: int) -> str:
-    return subprocess.check_output(
+    return run_bounded(
         ["gh", "run", "view", str(run_id), "--repo", REPOSITORY, "--job", str(job_id), "--log"],
         text=True, errors="replace", timeout=120,
-    )
+     stdout=subprocess.PIPE, check=True).stdout
 
 
 def marker_records(log: str) -> list[dict]:

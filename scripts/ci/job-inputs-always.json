@@ -69,13 +69,90 @@
         ]
       }
     },
-    ".github/workflows/ci-pr-closed-cancel.yml": {
-      "cancelled": {
-        "why": "runs on the closed event to cancel the pull request's runs; reads no files",
-        "suggested_inputs": []
+    ".github/workflows/changed-tests.yml": {
+      "changed-tests": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/",
+          ".github/actions/",
+          ".github/actions/cache-restore/action.yml",
+          ".github/actions/runner-cargo-home/",
+          ".github/actions/setup-cmux-tui-rust/",
+          ".github/actions/tree-result/",
+          ".github/actions/tree-result/action.yml",
+          ".github/checkout-lean.json",
+          ".github/github-token-budget.json",
+          ".github/post-merge-batch.json",
+          ".github/post-merge-checks.json",
+          ".github/runners.json",
+          ".github/scripts/",
+          ".github/scripts/cmux-tui-spec-changed.py",
+          ".github/warm-sources.json",
+          ".github/workflows/",
+          ".github/workflows/ci-guards.yml",
+          ".github/workflows/ci-macos.yml",
+          ".github/workflows/ci.yml",
+          ".github/workflows/cmux-next.yml",
+          ".github/workflows/cmux-tui-spec.yml",
+          ".github/workflows/pr-pipeline.yml",
+          "Native/",
+          "Packages/",
+          "Packages/Shared/CmuxGhosttyKit/Package.swift",
+          "Packages/macOS/CmuxNext/",
+          "Packages/macOS/CmuxNext/Package.swift",
+          "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
+          "Packages/macOS/CmuxNext/app-ffi-pin.json",
+          "Resources/",
+          "Resources/markdown-viewer/marked.min.js",
+          "Resources/markdown-viewer/viewer-navigation.js",
+          "backend/",
+          "ci/",
+          "ci/run",
+          "ci/steps.toml",
+          "clients/ts/cloud/src/generated.ts",
+          "cmux-next-ios/",
+          "cmux-next-ios/rust/scripts/build-xcframework.sh",
+          "cmux-next-ios/scripts/set-test-notes.sh"
+        ],
+        "suggested_inputs_more": 263
+      },
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      }
+    },
+    ".github/workflows/ci-pr-superseded-cancel.yml": {
+      "cancel": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/backend.yml",
+          ".github/workflows/chat-open-perf-report.yml",
+          ".github/workflows/cloud-vm-image-canary.yml",
+          ".github/workflows/cmux-next-base-autofix.yml",
+          ".github/workflows/cmux-next-base-linux.yml",
+          ".github/workflows/cmux-next-fast-tier-seed.yml",
+          ".github/workflows/cmux-next-head-compile.yml",
+          ".github/workflows/cmux-next-live-code-seed.yml",
+          ".github/workflows/cmux-next-tip-compile.yml",
+          ".github/workflows/cmux-next.yml",
+          ".github/workflows/cmux-tui-artifacts.yml",
+          ".github/workflows/ios-source-scanners-linux.yml",
+          "scripts/ci/",
+          "scripts/ci/cancel_superseded_pr_runs.py",
+          "scripts/ci/deadline_http.py",
+          "scripts/ci/shed_superseded_runs.py"
+        ]
       }
     },
     ".github/workflows/ci.yml": {
+      "browser": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/cmux-browser.yml"
+        ]
+      },
       "changes": {
         "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
         "suggested_inputs": [
@@ -123,6 +200,60 @@
         ],
         "suggested_inputs_more": 1077
       },
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      },
+      "ci-timing": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          "scripts/ci/",
+          "scripts/ci/ci_timing_readout.py",
+          "scripts/ci/github_refusal.py"
+        ]
+      },
+      "dogfood-build": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          "Native/DiffSidecar/rust-toolchain.toml",
+          "Packages/macOS/CmuxNext/Sources/",
+          "cmux-tui/Cargo.toml",
+          "scripts/ci/xcode-pins.txt",
+          "scripts/cmux-next/check-no-bench-hooks.sh",
+          "scripts/cmux-next/cmux-next.dogfood.conf",
+          "scripts/cmux-next/dev-live-web.sh",
+          "scripts/cmux-next/ghosttykit-checksum.sh",
+          "scripts/cmux-next/pin-cmux-tui.sh",
+          "scripts/dev-build.py",
+          "scripts/dev-setup.sh",
+          "scripts/download-prebuilt-ghosttykit.sh",
+          "scripts/live-code/build.sh",
+          "scripts/live-code/lib/carry_commands.py",
+          "scripts/live-code/lib/relink.py",
+          "scripts/live-code/lib/two-pass.sh",
+          "scripts/live-code/lib/xcodebuild-args.sh",
+          "scripts/live-code/live-mode.py",
+          "scripts/live-code/patch.py",
+          "scripts/live-code/seed.sh",
+          "scripts/release/cut-rc.sh",
+          "scripts/reload.sh",
+          "scripts/select-ci-xcode.sh",
+          "scripts/setup-team-dev.sh",
+          "scripts/setup.sh",
+          "webviews/src/"
+        ]
+      },
+      "fast-guards": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          "plans/cmux-next/",
+          "scripts/ci/",
+          "scripts/ci/guards-local.sh",
+          "scripts/ci/next_line.sh"
+        ]
+      },
       "ghosttykit-release-check": {
         "why": "routed by its workflow's own job (needs.changes.outputs.ghosttykit_release in its if:), which no input map declares yet; it counts as runs-always until its inputs are declared",
         "suggested_inputs": [
@@ -132,6 +263,16 @@
           "scripts/reload.sh",
           "scripts/setup.sh"
         ]
+      },
+      "guards": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-guards.yml"
+        ]
+      },
+      "linux-preflight": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": []
       },
       "macos": {
         "why": "calls a reusable workflow; the callee's own jobs route",
@@ -149,6 +290,58 @@
           ".github/workflows/pr-red-checks-comment.yml"
         ]
       },
+      "remote-daemon": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/remote-daemon.yml"
+        ]
+      },
+      "static-preflight": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/docs-deploy-reusable.yml",
+          ".github/workflows/vercel-auth-health.yml",
+          "Packages/macOS/",
+          "agent-chat/adapters/claude-environment-policy.generated.ts",
+          "backend/db/migrations/",
+          "cmux.xcodeproj/project.pbxproj",
+          "cmux.xcworkspace/contents.xcworkspacedata",
+          "docs/",
+          "ios/CmuxiOS/",
+          "ios/cmux-ios.xcodeproj/",
+          "plans/cmux-next/",
+          "scripts/",
+          "scripts/check-backend-migration-flow.py",
+          "scripts/check-pbxproj-group-membership.py",
+          "scripts/check-pbxproj.sh",
+          "scripts/check-workspace-package-groups.py",
+          "scripts/ci/",
+          "scripts/ci/next_line.sh",
+          "scripts/claude-launch-environment-policy.json",
+          "scripts/generate-claude-launch-environment-policy.py",
+          "scripts/lint-feature-flags.py",
+          "scripts/lint-pbxproj-test-wiring.sh",
+          "scripts/lint-xcstrings.py",
+          "scripts/localization-allowed-omissions.json",
+          "scripts/localization-default-mismatches.json",
+          "scripts/localization-plurals.json",
+          "scripts/localization_catalog.py",
+          "scripts/localization_defaults.py",
+          "scripts/localize-changes",
+          "scripts/localize_changes.py",
+          "scripts/normalize-pbxproj.py",
+          "scripts/retired-feature-flags.txt",
+          "scripts/verification_receipt.py",
+          "scripts/verify-local.py",
+          "skills/",
+          "tests/test_ci_pbxproj_test_wiring.sh",
+          "tests/test_docs_deploy_auth_guard.py",
+          "tests/test_normalize_pbxproj.py",
+          "web/",
+          "web/app/lib/feature-flags.ts"
+        ],
+        "suggested_inputs_more": 7
+      },
       "web": {
         "why": "calls a reusable workflow; the callee's own jobs route",
         "suggested_inputs": [
@@ -156,316 +349,48 @@
         ]
       }
     },
-    ".github/workflows/cmux-next-batch.yml": {
-      "debounce": {
-        "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
-        "suggested_inputs": [
-          ".cargo/",
-          ".claude/",
-          ".claude/settings.json",
-          ".github/",
-          ".github/CODEOWNERS",
-          ".github/actions/",
-          ".github/actions/cache-restore/action.yml",
-          ".github/actions/ghostty-zig-packages/",
-          ".github/actions/runner-cargo-home/",
-          ".github/actions/setup-cmux-tui-rust/",
-          ".github/actions/setup-cmux-tui-rust/action.yml",
-          ".github/actions/tree-result/",
-          ".github/actions/tree-result/action.yml",
-          ".github/checkout-lean.json",
-          ".github/design-surfaces.json",
-          ".github/github-token-budget.json",
-          ".github/runners.json",
-          ".github/scripts/",
-          ".github/single-host-fallbacks.json",
-          ".github/warm-sources.json",
-          ".github/workflow-job-bounds.json",
-          ".github/workflows/",
-          ".github/workflows/app-ffi-release.yml",
-          ".github/workflows/backend-migrations.yml",
-          ".github/workflows/ci-guards.yml",
-          ".github/workflows/ci-macos.yml",
-          ".github/workflows/ci-web.yml",
-          ".github/workflows/ci.yml",
-          ".github/workflows/cloud-journey-pr.yml",
-          ".github/workflows/cmux-next-car-guards.yml",
-          ".github/workflows/cmux-next-fast-tier-seed.yml",
-          ".github/workflows/cmux-next-guards.yml",
-          ".github/workflows/cmux-next-ios-kit.yml",
-          ".github/workflows/cmux-next-web.yml",
-          ".github/workflows/cmux-next.yml",
-          ".github/workflows/cmux-tui-spec.yml",
-          ".github/workflows/cmux-tui.yml",
-          ".github/workflows/gallery-health.yml"
-        ],
-        "suggested_inputs_more": 729
-      }
-    },
     ".github/workflows/cmux-next-closes-issues.yml": {
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      },
       "close": {
         "why": "runs on the closed event of a merged pull request to close the issues it names; reads only the event",
         "suggested_inputs": []
+      },
+      "gate": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          "scripts/ci/",
+          "scripts/ci/next_closes_issues.py"
+        ]
       }
     },
-    ".github/workflows/cmux-next-fast-gates.yml": {
-      "fast-check-route": {
-        "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
+    ".github/workflows/cmux-next-merged-before-compile.yml": {
+      "check": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
-          ".claude/",
-          ".github/",
-          ".github/CODEOWNERS",
-          ".github/ISSUE_TEMPLATE/bug_report.yml",
-          ".github/ISSUE_TEMPLATE/config.yml",
-          ".github/ISSUE_TEMPLATE/feature_request.yml",
-          ".github/actionlint.yaml",
-          ".github/actions/",
-          ".github/actions/cache-restore/",
-          ".github/actions/pr-media-publish/action.yml",
-          ".github/actions/pr-media-publish/canary.png",
-          ".github/actions/runner-cargo-home/",
-          ".github/actions/setup-cmux-tui-rust/",
-          ".github/actions/tree-result/",
-          ".github/actions/tree-result/action.yml",
-          ".github/checkout-lean.json",
-          ".github/cloud-backend-paths.json",
-          ".github/cloud-harness-matrix/request",
-          ".github/cloud-machine-count-probe/request",
-          ".github/cloud-staging-test-sweep/request",
-          ".github/cold-tier/cmux-lawrence-cold-recipient.crt",
-          ".github/design-surfaces.json",
-          ".github/gateway-e2e/request",
-          ".github/github-token-budget.json",
-          ".github/ios-review-gate-devices.json",
-          ".github/labels.json",
-          ".github/language-boundaries.toml",
-          ".github/nightly-known-bad.json",
-          ".github/nightly-step-coverage.json",
-          ".github/post-merge-checks.json",
-          ".github/pull_request_template.md",
-          ".github/release-thanks.json",
-          ".github/review-bot-rules/user-facing-errors.md",
-          ".github/review-fabric-policy.json",
-          ".github/review-fabric.md",
-          ".github/runners.json",
-          ".github/rust-workspaces.toml",
-          ".github/scripts/",
-          ".github/scripts/review_fabric.py",
-          ".github/single-host-fallbacks.json",
-          ".github/swift-warning-budget.tsv"
-        ],
-        "suggested_inputs_more": 677
-      },
-      "fast-gates-fail-fast": {
-        "why": "head fail-fast: runs only once the job it needs has failed on a same-repo pull request (scripts/ci/head_fail_fast.py); it reads no paths, so it has no inputs to declare",
-        "suggested_inputs": []
-      },
-      "panic-ratchet": {
-        "why": "routed by its workflow's own job (needs.fast-gates.outputs.ratchet in its if:), which no input map declares yet; it counts as runs-always until its inputs are declared",
-        "suggested_inputs": [
-          ".github/",
-          ".github/actions/",
-          ".github/actions/setup-cmux-tui-rust/",
-          ".github/scripts/cmux-tui-clippy-changed.py",
-          ".github/single-host-fallbacks.json",
-          ".github/workflow-job-bounds.json",
-          ".github/workflows/",
-          "Native/OptChat/",
-          "Packages/",
-          "Packages/Shared/",
-          "Packages/Shared/CmuxTheme/Sources/CmuxTheme/ThemeTokens.swift",
-          "Packages/iOS/",
-          "Packages/macOS/CmuxNext/",
-          "Packages/macOS/CmuxNext/Sources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/",
-          "Packages/macOS/CmuxNext/Tests/",
-          "Packages/macOS/CmuxPhonePush/",
-          "backend/apps/api/",
-          "backend/apps/api/src/build-space.ts",
-          "backend/apps/api/wrangler.jsonc",
-          "cmux-next-ios/",
-          "cmux-next-ios/project.yml",
-          "cmux-tui/",
-          "cmux-tui/bindings/typescript/",
-          "cmux-tui/bindings/zig/build.zig.zon",
-          "cmux-tui/build-support/notices/toolchains/toolchains.json",
-          "cmux-tui/crates/",
-          "cmux-tui/crates/acpmux/spec/",
-          "cmux-tui/crates/acpmux/web/",
-          "cmux-tui/frontends/web/",
-          "cmux.xcodeproj/project.pbxproj",
-          "config/vite-plus/",
-          "design/surface-materials.md",
-          "docs/app-store-platonic-ideal.md",
-          "docs/mdm/",
-          "first-party-apps/"
-        ],
-        "suggested_inputs_more": 100
-      },
-      "post": {
-        "why": "a roll-up: it judges the results of jobs that are routed themselves; its cost is one small runner",
-        "suggested_inputs": [
-          "scripts/ci/fast-check-inputs.json"
+          "scripts/ci/",
+          "scripts/ci/gate_read.py",
+          "scripts/ci/gh_pages.py",
+          "scripts/ci/merged_before_compile.py"
         ]
       },
-      "receipt": {
-        "why": "reads the pull request body's CI-Receipt: line, not the tree",
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
-          ".github/",
-          ".github/actions/",
-          ".github/actions/runner-cargo-home/action.yml",
-          ".github/actions/runner-cargo-home/runner-cargo-home.sh",
-          ".github/actions/setup-cmux-tui-rust/action.yml",
-          ".github/rust-workspaces.toml",
-          ".github/scripts/rust-workspaces.py",
-          ".github/scripts/test_rust_workspaces.py",
-          ".github/single-host-fallbacks.json",
-          ".github/workflow-job-bounds.json",
-          ".github/workflows/",
-          ".github/workflows/fast-checks.yml",
-          ".github/workflows/rust-workspaces.yml",
-          "Native/OptChat/",
-          "Packages/",
-          "Packages/Shared/",
-          "Packages/Shared/CmuxTheme/Sources/CmuxTheme/ThemeTokens.swift",
-          "Packages/iOS/",
-          "Packages/macOS/CmuxNext/",
-          "Packages/macOS/CmuxNext/Sources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/",
-          "Packages/macOS/CmuxNext/Tests/",
-          "Packages/macOS/CmuxPhonePush/",
-          "backend/apps/api/",
-          "backend/apps/api/src/build-space.ts",
-          "backend/apps/api/wrangler.jsonc",
-          "cmux-next-ios/",
-          "cmux-next-ios/project.yml",
-          "cmux-tui/",
-          "cmux-tui/bindings/typescript/",
-          "cmux-tui/crates/",
-          "cmux-tui/crates/acpmux/spec/",
-          "cmux-tui/crates/acpmux/web/",
-          "cmux-tui/frontends/web/",
-          "cmux-tui/rust-toolchain.toml",
-          "cmux.xcodeproj/project.pbxproj"
-        ],
-        "suggested_inputs_more": 103
-      },
-      "resolve": {
-        "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
-        "suggested_inputs": []
-      }
-    },
-    ".github/workflows/cmux-next-guards.yml": {
-      "coalesce": {
-        "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
-        "suggested_inputs": [
-          ".github/workflows/base-coalesce.yml"
+          ".github/workflows/ci-infra-overlay.yml"
         ]
       },
-      "fast-check-route": {
-        "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
+      "gate": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
-          ".claude/",
-          ".github/",
-          ".github/CODEOWNERS",
-          ".github/ISSUE_TEMPLATE/bug_report.yml",
-          ".github/ISSUE_TEMPLATE/config.yml",
-          ".github/ISSUE_TEMPLATE/feature_request.yml",
-          ".github/actionlint.yaml",
-          ".github/actions/",
-          ".github/actions/cache-restore/",
-          ".github/actions/pr-media-publish/action.yml",
-          ".github/actions/pr-media-publish/canary.png",
-          ".github/actions/runner-cargo-home/",
-          ".github/actions/setup-cmux-tui-rust/",
-          ".github/actions/tree-result/",
-          ".github/actions/tree-result/action.yml",
-          ".github/checkout-lean.json",
-          ".github/cloud-backend-paths.json",
-          ".github/cloud-harness-matrix/request",
-          ".github/cloud-machine-count-probe/request",
-          ".github/cloud-staging-test-sweep/request",
-          ".github/cold-tier/cmux-lawrence-cold-recipient.crt",
-          ".github/design-surfaces.json",
-          ".github/gateway-e2e/request",
-          ".github/github-token-budget.json",
-          ".github/ios-review-gate-devices.json",
-          ".github/labels.json",
-          ".github/language-boundaries.toml",
-          ".github/nightly-known-bad.json",
-          ".github/nightly-step-coverage.json",
-          ".github/post-merge-checks.json",
-          ".github/pull_request_template.md",
-          ".github/release-thanks.json",
-          ".github/review-bot-rules/user-facing-errors.md",
-          ".github/review-fabric-policy.json",
-          ".github/review-fabric.md",
-          ".github/runners.json",
-          ".github/rust-workspaces.toml",
-          ".github/scripts/",
-          ".github/scripts/review_fabric.py",
-          ".github/single-host-fallbacks.json",
-          ".github/swift-warning-budget.tsv"
-        ],
-        "suggested_inputs_more": 677
-      },
-      "app-store-shelf-pr": {
-        "why": "runs on every pull request head on purpose: a head that reaches no shelf input ends after a checkout and a diff, so a skipped land tier cannot let a shelf break merge (cmux#46903)",
-        "suggested_inputs": [
-          "first-party-apps/",
-          "scripts/ci/app-store-shelf-check.sh",
-          "cmux-tui/crates/cmux-tui/tests/cli/apps_store.rs"
-        ]
-      },
-      "ios-placeholder-bounds": {
-        "why": "its check run reports on every head for land-judge's required list: it runs when the diff reaches its suggested_inputs (or this workflow), read by workflow-start-lint's route step, and reports skipped (a pass) otherwise; seconds of stdlib Python",
-        "suggested_inputs": [
-          "cmux-next-ios/",
-          "scripts/ci/ios_placeholder_bounds.py",
-          "tests/test_ios_placeholder_bounds.py"
-        ]
-      },
-      "spec-checks": {
-        "why": "runs on every pull request head and push whose diff reaches scripts/ci/spec_checks.py INPUTS (or this workflow), read by workflow-start-lint's route step, and reports skipped (a pass) otherwise; the job audits INPUTS against the files its checks open; about 35 s of stdlib Python",
-        "suggested_inputs": [
-          "cmux-tui/spec/",
-          "cmux-tui/bindings/",
-          "cmux-tui/crates/cmux-tui-core/src/",
-          "cmux-tui/crates/cmux-tui/src/",
-          "scripts/ci/spec_checks.py",
-          "tests/test_ci_spec_checks.py"
-        ]
-      },
-      "pr-red-checks": {
-        "why": "a roll-up: it judges the results of jobs that are routed themselves; its cost is one small runner",
-        "suggested_inputs": [
-          ".github/workflows/pr-red-checks-comment.yml"
-        ]
-      },
-      "security-holes": {
-        "why": "gitleaks reads every path a pull request adds (a secret can land in any file), so it runs on every pull request; zizmor's half finishes in a second when no workflow changed",
-        "suggested_inputs": []
-      },
-      "tooling-tests-fail-fast": {
-        "why": "head fail-fast: runs only once the job it needs has failed on a same-repo pull request (scripts/ci/head_fail_fast.py); it reads no paths, so it has no inputs to declare",
-        "suggested_inputs": []
-      },
-      "workflow-start-lint": {
-        "why": "runs on every pull request on purpose: a feat pull request without full-ci skips fast-check-route, and a broken workflow must be caught there; a change that touches no workflow and not the lint ends at its own first step after a sparse depth-2 checkout; its egress-new-sites step (its own job until 2026-11-30) runs when the diff reaches the egress scan's roots",
-        "suggested_inputs": [
-          ".github/",
-          "scripts/ci/install-actionlint.sh",
-          "scripts/ci/workflow_start_lint.py",
-          "cmux-tui/",
-          "cmux-next-ios/",
-          "scripts/ci/egress_new_sites.py",
-          "tests/test_egress_gate.py"
+          "scripts/ci/",
+          "scripts/ci/gate_read.py",
+          "scripts/ci/gh_pages.py",
+          "scripts/ci/merged_before_compile.py"
         ]
       }
     },
@@ -594,6 +519,12 @@
           "scripts/ci/init-submodule.sh"
         ]
       },
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      },
       "generated-drift": {
         "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
@@ -701,6 +632,12 @@
       }
     },
     ".github/workflows/cmux-next-react-doctor.yml": {
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      },
       "coalesce": {
         "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
         "suggested_inputs": [
@@ -814,30 +751,25 @@
           "scripts/ci/affected-jobs.json",
           "scripts/ci/affected_jobs_replay.py"
         ]
-      },
-      "remote-web-wasm": {
-        "why": "builds the cmux-remote-web crate for wasm32-unknown-unknown on Linux",
-        "suggested_inputs": [
-          ".github/workflows/cmux-tui-spec.yml",
-          ".github/actions/setup-cmux-tui-rust/",
-          "cmux-tui/Cargo.lock",
-          "cmux-tui/Cargo.toml",
-          "cmux-tui/crates/cmux-remote-web/",
-          "scripts/ci/apt-ensure.sh"
-        ]
       }
     },
     ".github/workflows/docs-only-fallback.yml": {
+      "changed-tests": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/changed-tests.yml"
+        ]
+      },
       "ci": {
         "why": "calls a reusable workflow; the callee's own jobs route",
         "suggested_inputs": [
           ".github/workflows/ci.yml"
         ]
       },
-      "cmux-next-guards": {
-        "why": "calls a reusable workflow; the callee's own jobs route",
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
-          ".github/workflows/cmux-next-guards.yml"
+          ".github/workflows/ci-infra-overlay.yml"
         ]
       },
       "cmux-next-pr-autofix": {
@@ -911,6 +843,25 @@
           "workers/iroh-v2/bun.lock",
           "workers/presence/",
           "workers/presence/bun.lock"
+        ]
+      },
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      },
+      "full-carry": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/post-merge-batch.json",
+          ".github/post-merge-checks.json",
+          ".github/workflows/",
+          "scripts/ci/",
+          "scripts/ci/deadline_http.py",
+          "scripts/ci/gh_http.py",
+          "scripts/ci/head_tier.py",
+          "scripts/ci/job_deadline.py"
         ]
       },
       "ios-e2e-status": {
@@ -1027,6 +978,12 @@
           "docs/ci/merge-freeze.md",
           "scripts/ci/merge_freeze.py"
         ]
+      },
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
       }
     },
     ".github/workflows/pr-body-checks.yml": {
@@ -1049,89 +1006,82 @@
           "scripts/cmux-next/media/path_map.py",
           "scripts/cmux-next/media/tours/"
         ]
-      }
-    },
-    ".github/workflows/pr-checks.yml": {
-      "base-only": {
-        "why": "reads the pull request's metadata (title, body, labels, size, base), not a fixed set of paths",
-        "suggested_inputs": []
       },
-      "link": {
-        "why": "reads the pull request's metadata (title, body, labels, size, base), not a fixed set of paths",
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
-          "scripts/ci/pr_status.py"
-        ]
-      },
-      "size": {
-        "why": "reads the pull request's metadata (title, body, labels, size, base), not a fixed set of paths",
-        "suggested_inputs": [
-          "scripts/ci/pr_size.py",
-          "scripts/ci/pr_size_exclusions.json"
-        ]
-      },
-      "split": {
-        "why": "reads the pull request's metadata (title, body, labels, size, base), not a fixed set of paths",
-        "suggested_inputs": [
-          ".github/workflows/",
-          "schemas/settings/",
-          "scripts/ci/",
-          "scripts/cmux-next/",
-          "scripts/cmux-next/check-pr-split.py",
-          "webviews/"
-        ]
-      },
-      "swift-logic": {
-        "why": "routed by its workflow's own job (needs.base-only.outputs.base_only in its if:), which no input map declares yet; it counts as runs-always until its inputs are declared",
-        "suggested_inputs": [
-          "Packages/Shared/CmuxAgentBrands/Sources/CmuxAgentBrands/AgentBrandCatalog+Generated.swift",
-          "Packages/Shared/CmuxSpinner/Sources/CmuxSpinner/CmuxSpinnerPeriod.swift",
-          "Packages/macOS/CmuxNext/",
-          "Packages/macOS/CmuxNext/Sources/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/ProtectedFolderEntry.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/StatusIndicator/StaticStatusGlyph.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/TypeScale.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/ChromeStyle.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/Motion/MotionScale.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Catalog.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Members.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/System/ProtectedFolderEntry.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FolderPicker/ProtectedFolderEntry.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/ChromeStyleSetting+Choices.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/ProtectedFolderEntry.generated.swift",
-          "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/",
-          "agent-chat/public/app.css",
-          "agent-chat/src/agentBrands.generated.ts",
-          "art/full/",
-          "art/manifest.json",
-          "cmux-tui/crates/acpmux/data/protected-folders.json",
-          "cmux-tui/crates/acpmux/src/chats/brand/table.rs",
-          "cmux-tui/crates/cmux-action-catalog/src/catalog/chrome_style.rs",
-          "cmux-tui/crates/cmux-app-host/schema/v2/cmux-app.schema.json",
-          "cmux-tui/spec/sdk-schema.json",
-          "design/agent-icons/",
-          "design/icons/source/",
-          "plans/cmux-next/action-catalog.json",
-          "plans/cmux-next/arch-ratchet.json",
-          "plans/cmux-next/architecture-layers.json",
-          "plans/cmux-next/spec-proposals/visuals/design-tokens.json"
-        ],
-        "suggested_inputs_more": 38
-      },
-      "ui-review": {
-        "why": "reads the pull request's metadata (title, body, labels, size, base), not a fixed set of paths",
-        "suggested_inputs": [
-          "scripts/ci/ui_review_advisory.py"
+          ".github/workflows/ci-infra-overlay.yml"
         ]
       }
     },
     ".github/workflows/pr-router.yml": {
+      "ci-infra-overlay": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/ci-infra-overlay.yml"
+        ]
+      },
+      "cmux-next-guards": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/cmux-next-guards.yml"
+        ]
+      },
       "fast-gates": {
         "why": "a pr-router caller: route starts it (scripts/ci/pr_router.json cmux-next-fast-gates.yml) on every head it starts anything for, as the workflow's own pull_request trigger did: next-autoland and merge_hold read its cmux-next/fast-gates status at every head; its jobs' own `if:`s keep their tier and path rules (fast-check-route)",
         "suggested_inputs": [
           ".github/workflows/cmux-next-fast-gates.yml"
         ]
+      },
+      "ios-fast-status": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".cargo/",
+          ".claude/",
+          ".claude/settings.json",
+          ".github/",
+          ".github/CODEOWNERS",
+          ".github/actionlint.yaml",
+          ".github/actions/",
+          ".github/actions/cache-restore/action.yml",
+          ".github/actions/fleet-client/",
+          ".github/actions/ghostty-zig-packages/",
+          ".github/actions/pr-media-publish/action.yml",
+          ".github/actions/pr-media-publish/canary.png",
+          ".github/actions/runner-cargo-home/",
+          ".github/actions/setup-cmux-tui-rust/",
+          ".github/actions/setup-cmux-tui-rust/action.yml",
+          ".github/actions/tree-result/",
+          ".github/actions/tree-result/action.yml",
+          ".github/artifact-retention.json",
+          ".github/checkout-lean.json",
+          ".github/github-token-budget.json",
+          ".github/language-boundaries.toml",
+          ".github/post-merge-batch.json",
+          ".github/review-fabric-policy.json",
+          ".github/review-fabric.md",
+          ".github/runners.json",
+          ".github/rust-workspaces.toml",
+          ".github/scripts/",
+          ".github/scripts/cmux-tui-spec-changed.py",
+          ".github/scripts/review_fabric.py",
+          ".github/scripts/rust-workspaces.py",
+          ".github/single-host-fallbacks.json",
+          ".github/warm-sources.json",
+          ".github/workflows/",
+          ".github/workflows/app-ffi-release.yml",
+          ".github/workflows/auth-refresh-tests.yml",
+          ".github/workflows/backend-migrations.yml",
+          ".github/workflows/billing-nightly.yml",
+          ".github/workflows/ci-guards.yml",
+          ".github/workflows/ci-health-report.yml",
+          ".github/workflows/ci-infra-overlay.yml"
+        ],
+        "suggested_inputs_more": 903
+      },
+      "land-tier-status": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": []
       },
       "machine-channel-pr-head": {
         "why": "a pr-router caller: route starts it (scripts/ci/pr_router.json cmux-machine-channel.yml), and its plan job decides by the v2 tree key, not by paths",
@@ -1143,6 +1093,12 @@
         "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
         "suggested_inputs": [
           ".github/workflows/pr-pipeline.yml"
+        ]
+      },
+      "pipeline-fail-fast": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/head-fail-fast.yml"
         ]
       },
       "route": {
@@ -1182,11 +1138,65 @@
           "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
         ]
       },
+      "ui-proof-status": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          ".github/workflows/cmux-next-web-bundle-publish.yml",
+          "App/",
+          "AppIcon.icon/",
+          "Assets.xcassets/",
+          "Native/",
+          "Packages/Shared/",
+          "Packages/macOS/",
+          "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/",
+          "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/",
+          "Packages/macOS/CmuxNext/app-ffi-pin.json",
+          "Resources/",
+          "Resources/Info.plist",
+          "Resources/cmux-themes/",
+          "Resources/ghostty/themes/",
+          "Resources/markdown-viewer/",
+          "cmux-tui/Cargo.toml",
+          "cmux-tui/crates/",
+          "cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json",
+          "cmux.xcodeproj/project.pbxproj",
+          "first-party-apps/",
+          "samples/apps/",
+          "scripts/ci/",
+          "scripts/ci/cmux_next_route.py",
+          "scripts/ci/deadline_http.py",
+          "scripts/ci/frame-pacing/console-session.sh",
+          "scripts/ci/gate_read.py",
+          "scripts/ci/gh_http.py",
+          "scripts/ci/job_deadline.py",
+          "scripts/ci/proof_record.py",
+          "scripts/ci/ui_proof_verdict.py",
+          "scripts/ci/ui_shot_check.py",
+          "scripts/ci/web_subareas.py",
+          "scripts/cmux-next/bench_launch.py",
+          "scripts/cmux-next/build-app-ffi.sh",
+          "scripts/cmux-next/control_settings.py",
+          "scripts/cmux-next/hot-apply.py",
+          "scripts/cmux-next/hot-verify.py",
+          "scripts/cmux-next/look_flow.py",
+          "scripts/cmux-next/look_page_log.py",
+          "scripts/cmux-next/state_wait.py"
+        ],
+        "suggested_inputs_more": 12
+      },
       "web-pipeline": {
         "why": "Routed by the pr-pipeline step table web-browser inputs; job_inputs does not yet classify table_jobs callers.",
         "suggested_inputs": [
           "ci/steps.toml",
           ".github/workflows/pr-pipeline.yml"
+        ]
+      }
+    },
+    ".github/workflows/private-names.yml": {
+      "check": {
+        "why": "undeclared: runs on every pull request until its inputs are declared (added by job_inputs.py fix)",
+        "suggested_inputs": [
+          "scripts/ci/private_names_local.py"
         ]
       }
     }

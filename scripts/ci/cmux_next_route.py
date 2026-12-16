@@ -450,7 +450,7 @@ NATIVE_SCRIPT_INPUTS = (
     "THIRD_PARTY_LICENSES.md",
     "scripts/ghosttykit-checksums.txt",
     "scripts/cmux-next/cmux-tui-tree-inputs.txt",
-    "scripts/cmux-next/cef-license/LICENSE.txt",
+    "scripts/cmux-next/cef-license/LICENSE.txt", "scripts/ci/apfs_clone.py",
     "scripts/ci/macho_minos.py", "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin", "scripts/ci/cmux_tui_tree_key.py",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/signing-keychain.sh",
     # scripts/live-code/seed.sh runs seed_derived_data.py, which reads these two: the app build reads them.
@@ -489,10 +489,9 @@ ISOLATED_PRIORITY_SUITES = frozenset((
     "CmuxNextControlTests", "BranchStateResourcesTests", "CLISurfaceParityTests",
 ))
 
-# The priority shard only reorders: the broad pass skips its suites and would run them anyway. Past
-# this many suites its regex stalls swift-testing's filter (cmux#27236's 378 suites, a 9.7 KB
-# `.*(A|B|...)\.`, sat 1500 s in Configuration.TestFilter.apply before any test ran, and the broad
-# pass's matching `--skip` stalled the same way), so a diff that wide gets no priority shard.
+# The priority shard (all a PR into feat-cmux-next runs) holds at most this many suites; past it the regex stalls
+# swift-testing's filter (cmux#27236: 378 suites, a 9.7 KB `.*(A|B|...)\.`, sat 1500 s in TestFilter.apply), and
+# swift_dependent_suites.shard keeps the first this many, the changed suites first, naming the rest.
 MAX_PRIORITY_SUITES = 40
 
 
@@ -886,21 +885,22 @@ def owning_target(graph: dict, path: str) -> str | None:
 
 
 def priority_suites(root: Path, graph: dict, changed: list[str]) -> set[str]:
-    """Find test suites whose Swift source or test file changed in this diff."""
-    test_dirs = [root / target["path"] for target in graph["targets"].values()
-                 if target["kind"] == "test" and target.get("path")]
-    names: set[str] = set()
-    for path in changed:
-        if not path.startswith(PACKAGE) or not path.endswith(".swift"):
+    """Find test suites whose Swift source or test file changed in this diff. Each test target is walked at most once,
+    and not at all once a direct check (which keeps macOS's case behavior) has found every suite."""
+    stems = [Path(path).stem for path in changed if path.startswith(PACKAGE) and path.endswith(".swift")]
+    remaining = {stem if stem.endswith("Tests") else stem + "Tests" for stem in stems} - ISOLATED_PRIORITY_SUITES
+    found: set[str] = set()
+    for target in graph["targets"].values():
+        if not remaining:
+            break
+        if target["kind"] != "test" or not target.get("path"):
             continue
-        stem = Path(path).stem
-        candidate = stem if stem.endswith("Tests") else stem + "Tests"
-        if candidate in ISOLATED_PRIORITY_SUITES:
-            continue
-        if any((directory / f"{candidate}.swift").is_file() or
-               any(directory.rglob(f"{candidate}.swift")) for directory in test_dirs):
-            names.add(candidate)
-    return names
+        directory = root / target["path"]
+        found |= {name for name in remaining if (directory / f"{name}.swift").is_file()}
+        if remaining - found:
+            found |= {path.stem for path in directory.rglob("*.swift")} & remaining
+        remaining -= found
+    return found
 
 
 WORKFLOW = ".github/workflows/cmux-next.yml"
@@ -1378,6 +1378,8 @@ def full_ci_app_compile(root: Path, event: str, changed: list[str], labels: set[
     other full-ci tiers stay. Every feat-cmux-next push still runs the Release compile (path_route: push), so the
     merge is fully covered, as fast_tier_cargo_route.py does for the cargo fast tier under full-ci."""
     reach = path_route(root, event, changed, labels - {"full-ci"}, base_workflow, repin)
+    # Preserve the ordinary route's bounded selection for the PR fleet lane.
+    result.priority_suites = reach.priority_suites.copy()
     if reach.full or reach.native or reach.mac_release or reach.cmuxnext_swift:
         return
     result.native = result.mac_release = False
@@ -1456,10 +1458,6 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     graph = load_graph(root)
     tests = {name for name, target in graph["targets"].items() if target["kind"] == "test"}
     result.priority_suites = priority_suites(root, graph, changed)
-    if len(result.priority_suites) > MAX_PRIORITY_SUITES:
-        result.reasons.append(f"{len(result.priority_suites)} changed Swift suites: no priority shard"
-                              f" (over {MAX_PRIORITY_SUITES}, its filter stalls swift-testing)")
-        result.priority_suites = set()
     read = lambda path: any(matches(path, r) for name in tests for r in graph["targets"][name].get("reads", []))  # noqa: E731
     # The fast tiers: a web nit or a CI change lands in minutes. ci-web's bundle --check stands in for
     # the app compile; actionlint, the CI tests and the routing replay check CI changes. A file a Mac
@@ -1605,6 +1603,11 @@ def path_route(root: Path, event: str, changed: list[str] | None, labels: set[st
     for name in tests:
         if name in changed_targets or closure(graph, {name}) & changed_targets:
             result.tests.add(name)
+    try:  # then the suites that use what changed, capped (its own module: R6; a sparse checkout lacking it: none)
+        shard = importlib.import_module("swift_dependent_suites").shard
+        result.priority_suites = shard(root, graph, changed, result, MAX_PRIORITY_SUITES, ISOLATED_PRIORITY_SUITES)
+    except ImportError:
+        pass
     if changed_targets & daemon_closure or changed_targets & set(DAEMON_DIRECT_TARGETS):
         result.daemon = True
         result.reasons.append(
@@ -1711,16 +1714,13 @@ def main(argv: list[str]) -> int:
                              "cmux-next.yml that skips its Mac part on a hot-only pull request")
     args = parser.parse_args(argv)
 
-    changed = None
-    if args.changed_files:
-        changed = [line for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line]
+    changed = ([line for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line]
+               if args.changed_files else None)
     labels = {label for label in args.labels.split(",") if label}
-    base_workflow = None
-    if args.base_rev and changed and WORKFLOW in changed:
-        base_workflow = base_workflow_text(args.root, args.base_rev)
-    repin = None
-    if args.event == "pull_request" and "full-ci" not in labels:
-        repin = pure_ffi_repin(args.root, changed, args.base_rev)
+    base_workflow = (base_workflow_text(args.root, args.base_rev)
+                     if args.base_rev and changed and WORKFLOW in changed else None)
+    repin = (pure_ffi_repin(args.root, changed, args.base_rev)
+             if args.event == "pull_request" and "full-ci" not in labels else None)
     result = route(args.root, args.event, changed, labels, base_workflow, repin)
     values = outputs(result)
     if args.hot_only:
@@ -1730,22 +1730,21 @@ def main(argv: list[str]) -> int:
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n")
-    if args.summary and args.hot_only:
+    if args.summary:
         with args.summary.open("a", encoding="utf-8") as stream:
-            stream.write(f"### hot-only route\n\nhot_only: {values['hot_only']} "
-                         f"(layers: {values['hot_layers'] or 'none'})\n\n")
+            if args.hot_only:
+                stream.write(f"### hot-only route\n\nhot_only: {values['hot_only']} "
+                             f"(layers: {values['hot_layers'] or 'none'})\n\n")
+            else:
+                stream.write("### cmux-next tiers\n\n| tier | runs |\n| --- | --- |\n")
+                for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
+                    stream.write(f"| {key} | {values[key]} |\n")
+                stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
+                stream.write(f"PR priority Swift suites: {', '.join(sorted(result.priority_suites)) or 'none'}\n\n")
+                stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
             for reason in dict.fromkeys(result.reasons):
-                if HOT_ONLY_REASON in reason:
+                if not args.hot_only or HOT_ONLY_REASON in reason:
                     stream.write(f"- {reason}\n")
-    elif args.summary:
-        with args.summary.open("a", encoding="utf-8") as stream:
-            stream.write("### cmux-next tiers\n\n| tier | runs |\n| --- | --- |\n")
-            for key in ("generated", "native", "swift_canary", "cmuxnext_swift", "mac_release", "scheme", "swift", "daemon", "fast_tier", "full", "hot_only"):
-                stream.write(f"| {key} | {values[key]} |\n")
-            stream.write(f"\nSwift test targets: {values['swift_targets'] or 'none'}\n\n")
-            stream.write(f"Swift canary targets: {values['swift_canary_targets'] or 'none'}\n\n")
-            for reason in dict.fromkeys(result.reasons):
-                stream.write(f"- {reason}\n")
     return 0
 
 

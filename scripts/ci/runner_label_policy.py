@@ -128,7 +128,9 @@ def pool_order_reason(order: str) -> str | None:
         if label.lower().startswith(AWS_SIDE_PREFIX):
             # The glaeda-aws pools have no runners; minis first, Blacksmith overflow.
             return f"`{label}` is a {AWS_SIDE_PREFIX}* pool, which has no runners"
-        if not label or _owned_pattern().fullmatch(label):
+        if not label or _owned_pattern().fullmatch(label) or label in {
+            "cmux-mac", "mac-std", "mac-light", "mac-root-std", "mac-root-light", "mac-root-xl", "mac-ios-sim"
+        }:
             continue
         if _owned_pattern().fullmatch(label.lower()):
             # pr_runner_pool.py matches owned labels exactly, so this entry
@@ -160,6 +162,8 @@ def side_lane_reason(label: str) -> str | None:
     runners a pool keeps beside its root runners. Anything else is held to the
     workflow policy like every other runner variable.
     """
+    if label in {"mac-std", "mac-light", "cmux-mac"}:
+        return None
     if label.startswith(SIDE_LANE_PREFIX):
         candidate = "glaeda-" + label[len(SIDE_LANE_PREFIX):]
         if _owned_pattern().fullmatch(candidate):
@@ -216,6 +220,8 @@ def nightly_next_build_reason(label: str) -> str | None:
     glaeda#1684): one runner per owned mini whose hook admits only nightly jobs.
     Anything else is held to the workflow policy. Empty is fine (off).
     """
+    if label in {"mac-nightly", "mac-nightly-xl", "mac-nightly-light", "mac-dev", "mac-dev-xl", "mac-std", "mac-light"}:
+        return None
     for prefix in (SIDE_LANE_PREFIX, "glaeda-dev-", "glaeda-nightly-"):
         if label.startswith(prefix) and _owned_pattern().fullmatch("glaeda-" + label[len(prefix):]):
             return None
@@ -230,7 +236,7 @@ def nightly_next_build_reason(label: str) -> str | None:
 # is a drift report (ci-health-report.yml, ci-repo-variables.yml), not enforcement: a drifted value is reported, and
 # the routes still read it.
 NIGHTLY_SIGNING_POOL_VARIABLE = "CI_NIGHTLY_SIGNING_POOL"
-NIGHTLY_SIGNING_POOL_LABEL = re.compile(r"glaeda-trusted-next-signing")
+NIGHTLY_SIGNING_POOL_LABEL = re.compile(r"glaeda-trusted-next-signing|mac-trusted-signing")
 
 
 FAST_LANE_VARIABLE = "CI_FAST_LANE_RUNNER"
@@ -244,6 +250,8 @@ def fast_lane_reason(label: str) -> str | None:
     reserved runner on each owned mini, glaeda-fast-<class>-xcode-<version>.
     Anything else is held to the workflow policy. Empty is fine (off).
     """
+    if label in {"mac-fast", "mac-fast-light", "mac-fast-xl"}:
+        return None
     if label.startswith(FAST_LANE_PREFIX):
         candidate = "glaeda-" + label[len(FAST_LANE_PREFIX):]
         if _owned_pattern().fullmatch(candidate):
@@ -262,6 +270,8 @@ def session_lane_reason(label: str) -> str | None:
     owned minis' session runners, glaeda-session-<class>-xcode-<version>.
     Anything else is held to the workflow policy. Empty is fine (off).
     """
+    if label == "mac-gui":
+        return None
     if label.startswith(SESSION_LANE_PREFIX):
         candidate = "glaeda-" + label[len(SESSION_LANE_PREFIX):]
         if _owned_pattern().fullmatch(candidate):
@@ -282,6 +292,8 @@ def dev_compile_reason(label: str) -> str | None:
     trusted pushes and dispatches. Anything else is held to the workflow
     policy. Empty is fine (the default label).
     """
+    if label in {"mac-dev", "mac-dev-xl"}:
+        return None
     if label.startswith(DEV_COMPILE_PREFIX):
         candidate = "glaeda-" + label[len(DEV_COMPILE_PREFIX):]
         if _owned_pattern().fullmatch(candidate):
@@ -323,18 +335,20 @@ def trusted_pool_reason(label: str) -> str | None:
     """
     if not label:
         return None
+    if label in {"mac-trusted-std", "mac-trusted-light", "mac-trusted-xl", "mac-trusted-gui", "mac-trusted-nightly"}:
+        return None
     if label.startswith(TRUSTED_POOL_PREFIX) and _owned_pattern().fullmatch(
         "glaeda-" + label[len(TRUSTED_POOL_PREFIX):]
     ):
         return None
     return (f"`{label}` is not a trusted owned pool label "
-            f"({TRUSTED_POOL_PREFIX}<class>-xcode-<version>)")
+            f"(mac-trusted-<class> or {TRUSTED_POOL_PREFIX}<class>-xcode-<version>)")
 
 
 NIGHTLY_RUNNER_VARIABLE = "CI_NIGHTLY_TRUSTED_RUNNER"
 # glaeda-cmux-runner's runner_label(): the static label only the runner
 # registered under that name carries (lowercase, [a-z0-9._-]).
-RUNNER_NAME_LABEL = re.compile(r"glaeda-runner-[a-z0-9][a-z0-9._-]*")
+RUNNER_NAME_LABEL = re.compile(r"(?:glaeda|cmux)-runner-[a-z0-9][a-z0-9._-]*")
 
 
 def nightly_runner_reason(label: str) -> str | None:
@@ -385,7 +399,7 @@ def forbidden_reason(label: str) -> str | None:
 NO_HOSTED_MAC_VARIABLES = frozenset({
     "CI_CONTROL_RUNNER", "CI_IOS_INTERNAL_RUNNER", "CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER",
     "LINUX_RUNNER", "CI_NIGHTLY_ONLY_RUNNER", "CI_NIGHTLY_ONLY_BUILDER_RUNNER", "CI_NIGHTLY_SIGN_RUNNER",
-    "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER",
+    "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER", "CI_NIGHTLY_LINUX_RUNNER",
     "RUNNER_POOLS",
     "MACOS_RUNNER_15", "MACOS_RUNNER_26", "NIGHTLY_NEXT_TRAIN_RUNNER",
 })
@@ -523,18 +537,18 @@ def drifted_runner_variables(
         if name == POOL_ORDER_VARIABLE:
             reason = pool_order_reason(value.strip())
         elif name == "CI_NIGHTLY_ONLY_RUNNER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro") else
+            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro", "mac-nightly-only") else
                       "must name the enrolled all-nightly reservation or be unset")
         elif name == "CI_NIGHTLY_ONLY_BUILDER_RUNNER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro-builder") else
+            reason = (None if value.strip() in ("", "glaeda-nightly-only-m4pro-builder", "mac-nightly-only-builder") else
                       "must name the all-nightly reservation's warm builder or be unset")
         elif name == "CI_NIGHTLY_MINI":
             # The one-mini nightly (tests/test_nightly_one_mini.py): only the nightly mini's own label.
-            reason = (None if value.strip() in ("", "glaeda-nightly-mini") else
-                      "must name the one nightly mini's label (glaeda-nightly-mini) or be unset")
+            reason = (None if value.strip() in ("", "glaeda-nightly-mini", "mac-nightly-only") else
+                      "must name the one nightly mini's label (mac-nightly-only or glaeda-nightly-mini) or be unset")
         elif name == "CI_NIGHTLY_MINI_BUILDER":
-            reason = (None if value.strip() in ("", "glaeda-nightly-mini-builder") else
-                      "must name the one nightly mini's warm builder label (glaeda-nightly-mini-builder) or be unset")
+            reason = (None if value.strip() in ("", "glaeda-nightly-mini-builder", "mac-nightly-only-builder") else
+                      "must name the one nightly mini's warm builder label (mac-nightly-only-builder or glaeda-nightly-mini-builder) or be unset")
         elif name in SIDE_LANE_VARIABLES:
             reason = side_lane_reason(value.strip())
         elif name == SIDE_LANE_LABELS_VARIABLE:
@@ -543,7 +557,7 @@ def drifted_runner_variables(
             reason = nightly_next_build_reason(value.strip())
         elif name in (NIGHTLY_SIGNING_POOL_VARIABLE, "CI_NIGHTLY_SIGN_RUNNER"):
             reason = (None if not value.strip() or NIGHTLY_SIGNING_POOL_LABEL.fullmatch(value.strip()) else
-                      "must name the signer's label (glaeda-trusted-next-signing) or be unset")
+                      "must name the signer's label (mac-trusted-signing or glaeda-trusted-next-signing) or be unset")
         elif name == FAST_LANE_VARIABLE:
             reason = fast_lane_reason(value.strip())
         elif name == SESSION_LANE_VARIABLE:

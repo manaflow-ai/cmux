@@ -26,31 +26,46 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "scripts/ci/node_product_cache.py"
-spec = importlib.util.spec_from_file_location("node_product_cache", MODULE)
-cache = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = cache
-spec.loader.exec_module(cache)
+sys.path.insert(0, str(MODULE.parent))
+import node_product_cache as cache  # by name: one module object per file (tests/test_script_module_loads.py)
 
 PEER_MODULE = ROOT / "scripts/ci/peer_product_source.py"
-peer_spec = importlib.util.spec_from_file_location("peer_product_source", PEER_MODULE)
-peer = importlib.util.module_from_spec(peer_spec)
-sys.modules[peer_spec.name] = peer
-peer_spec.loader.exec_module(peer)
+import peer_product_source as peer  # by name: one module object per file (tests/test_script_module_loads.py)
 
 
 class ConfiguredRootTests(unittest.TestCase):
     def test_owned_runners_get_the_default_root(self):
-        for name in ("cmux72s-glaeda", "cmux72s-glaeda-3", "cmux74-glaeda-1"):
+        for name in ("cmux72s-glaeda", "cmux72s-glaeda-3", "cmux74-glaeda-1", "studio-cv2-261210063350-4050",
+                     "mini.b-cv2-261209080504-a272"):
             self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
 
     def test_disposable_runners_keep_no_store(self):
-        for name in ("", "blacksmith-6vcpu-macos-26-Runner-abc", "GitHub Actions 12", "glaeda", "x-glaeda-1b"):
+        for name in ("", "blacksmith-6vcpu-macos-26-Runner-abc", "GitHub Actions 12", "glaeda", "x-glaeda-1b",
+                     "cv2-261210063350-4050", "studio-cv2-2612-4050", "studio-cv2-261210063350-4050x"):
             self.assertIsNone(cache.configured_root({"RUNNER_NAME": name}), name)
             self.assertIsNone(cache.configured_store({"RUNNER_NAME": name}), name)
 
     def test_nightly_only_owned_runners_share_the_default_root(self):
-        for name in ("ultra2-glaeda-nightly-only-xl-2", "ultra1-glaeda-nightly-only-m4pro"):
+        for name in (
+            "ultra2-glaeda-nightly-only-xl-2",
+            "ultra1-glaeda-nightly-only-m4pro",
+            "ultra2-nightly-only-xl-2",
+            "ultra1-nightly-only-1",
+        ):
             self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
+
+    def test_clean_self_hosted_owned_runners_get_the_default_root(self):
+        for name in ("host74", "host74-1", "host72s-mac-mini-5-3"):
+            self.assertEqual(
+                cache.configured_root({"RUNNER_NAME": name, "RUNNER_ENVIRONMENT": "self-hosted"}),
+                cache.OWNED_DEFAULT_ROOT,
+                name,
+            )
+        for name in ("blacksmith-6vcpu-macos-26-abc", "GitHub Actions 12"):
+            self.assertIsNone(
+                cache.configured_root({"RUNNER_NAME": name, "RUNNER_ENVIRONMENT": "self-hosted"}),
+                name,
+            )
 
     def test_the_variable_wins_and_off_disables(self):
         self.assertEqual(cache.configured_root({"CMUX_NODE_PRODUCT_CACHE_ROOT": "/tmp/x",
@@ -188,6 +203,34 @@ class NodeProductCacheTests(unittest.TestCase):
         self.assertFalse(self.store.entry(self.identity.key()).exists())
         self.assertFalse(self.store.fill(self.identity.key()).exists())
 
+    def test_nightly_seed_step_annotates_actual_result_even_when_it_exits_zero(self):
+        env = {
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+            "ARTIFACT_ID": "1",
+            "ARTIFACT_PROVIDER_DIGEST": self.archive_digest,
+            "EXPECTED_SHA256": self.archive_digest,
+            "CMUX_PRODUCT_CONTRACT": self.product_key,
+            "CMUX_PRODUCT_SOURCE_REVISION": self.revision,
+            "CMUX_PRODUCT_PRODUCER_RUN_ID": "456",
+            "CMUX_NODE_PRODUCT_CACHE_ROOT": str(self.root),
+        }
+        for change, expected in (
+            ({"CMUX_PRODUCT_CONTRACT": ""}, "identity-unavailable"),
+            ({"CMUX_NODE_PRODUCT_CACHE_ROOT": "off"}, "disabled"),
+            ({"EXPECTED_SHA256": "0" * 64}, "cache-error"),
+            ({}, f"seeded ({self.archive.stat().st_size} bytes, evictions=0)"),
+            # Another contract: a seed keeps its own contract's recent objects as delta bases.
+            ({"CMUX_PRODUCT_PRODUCER_RUN_ID": "457", "CMUX_PRODUCT_CONTRACT": "c" * 64,
+              "CMUX_NODE_PRODUCT_CACHE_MAX_BYTES": "1"},
+             f"seeded ({self.archive.stat().st_size} bytes, evictions=1)"),
+        ):
+            out = io.StringIO()
+            with self.subTest(expected=expected), mock.patch.dict(os.environ, {**env, **change}, clear=True), \
+                    mock.patch.object(sys, "argv", [str(MODULE), "seed-nightly", str(self.archive)]), \
+                    contextlib.redirect_stdout(out):
+                self.assertIsNone(cache.main())
+                self.assertIn(f"::notice title=nightly prebuild::direct LAN cache {expected}", out.getvalue())
+
     def test_nightly_seed_accepts_the_signed_app_handoff_without_app_host_receipts(self):
         archive = Path(self.temp.name) / "nightly-prebuilt.tar.gz"
         archive.write_bytes(b"unsigned nightly app archive")
@@ -200,11 +243,62 @@ class NodeProductCacheTests(unittest.TestCase):
             source_revision="f" * 40,
             producer_run_id=789,
         )
-        result = cache.seed_nightly(self.store, identity, archive)
+        with mock.patch.object(cache, "_sha256", wraps=cache._sha256) as scan, \
+             mock.patch.object(cache, "_copy_verified", wraps=cache._copy_verified) as copy:
+            result = cache.seed_nightly(self.store, identity, archive)
         self.assertEqual(result["status"], "seeded", result)
+        self.assertFalse(any(call.args[0] == archive for call in scan.call_args_list),
+                         "raw seed must hash the source only as it copies")
+        copy.assert_called_once()
         metadata = json.loads((self.store.entry(identity.key()) / cache.METADATA_NAME).read_text())
         self.assertEqual(metadata["source_class"], "producer-local")
         self.assertEqual((self.store.entry(identity.key()) / cache.OBJECT_NAME).read_bytes(), archive.read_bytes())
+
+    def test_nightly_seed_under_pressure_keeps_the_recent_bases_of_its_contract(self):
+        """2026-12-16 05:30Z: a nightly builder's seed of run 49723895131 evicted run 49719056966's full basis under owned-runner
+        pressure, and the next cold signer fetched it from GitHub (276 s) instead of over the LAN."""
+        def nightly(name: str, contract: str, run: int, created: float | None = None, pressure: bool = False):
+            archive = Path(self.temp.name) / f"{name}.tar.gz"
+            archive.write_bytes(name.encode() * 64)
+            identity = cache.Identity(
+                repository="manaflow-ai/cmux", artifact_id=1,
+                provider_digest=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                archive_digest=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                product_contract=contract, source_revision="f" * 40, producer_run_id=run,
+            )
+            budget = (lambda store, budget, env=None: 0) if pressure else (lambda store, budget, env=None: budget)
+            with mock.patch.object(cache.time, "time", return_value=created or time.time()), \
+                    mock.patch.object(cache, "_pressure_budget", budget):
+                self.assertEqual(cache.seed_nightly(self.store, identity, archive)["status"], "seeded")
+            return identity
+
+        basis = nightly("basis", "e" * 64, 1)
+        stale = nightly("stale", "e" * 64, 2, created=time.time() - cache.NIGHTLY_BASIS_MAX_AGE_SECONDS - 60)
+        other = nightly("other", "a" * 64, 3)
+        delta = nightly("delta", "e" * 64, 4, pressure=True)
+        for identity, kept in ((basis, True), (delta, True), (stale, False), (other, False)):
+            with self.subTest(run=identity.producer_run_id):
+                self.assertEqual(self.store.entry(identity.key()).exists(), kept)
+        newest = cache._recent_nightly_bases(self.store, delta, keep=1)
+        self.assertEqual(newest, frozenset({delta.key()}))
+
+    def test_nightly_seed_rejects_bad_digest_or_empty_archive_without_publishing(self):
+        archive = Path(self.temp.name) / "bad-nightly-prebuilt.tar.gz"
+        expected = b"expected nightly archive"
+        for payload, digest in ((b"x" * len(expected), hashlib.sha256(expected).hexdigest()),
+                                (b"", hashlib.sha256(b"").hexdigest())):
+            with self.subTest(payload=payload):
+                archive.write_bytes(payload)
+                identity = cache.Identity(
+                    repository="manaflow-ai/cmux", artifact_id=456,
+                    provider_digest="d" * 64, archive_digest=digest,
+                    product_contract="e" * 64, source_revision="f" * 40,
+                    producer_run_id=789,
+                )
+                result = cache.seed_nightly(self.store, identity, archive)
+                self.assertEqual(result["status"], "cache-error", result)
+                self.assertFalse(self.store.entry(identity.key()).exists())
+                self.assertEqual(list((self.store.root / "staging").iterdir()), [])
 
     def test_corrupt_local_object_is_removed_and_becomes_a_fill(self):
         self.publish()
@@ -437,6 +531,55 @@ class NodeProductCacheTests(unittest.TestCase):
         materialized = destination / cache.ARCHIVE_NAME
         self.assertTrue(materialized.exists())
         self.assertEqual(hashlib.sha256(materialized.read_bytes()).hexdigest(), self.identity.archive_digest)
+
+    def test_verified_cache_seed_clones_and_hashes_the_independent_staged_bytes(self):
+        source = Path(self.temp.name) / "seed-source"
+        target = Path(self.temp.name) / "seed-target"
+        source.write_bytes(b"exact bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+        def clone(src, dst):
+            dst.write_bytes(src.read_bytes())
+            src.write_bytes(b"later producer mutation")
+            return True
+
+        with mock.patch.object(cache, "_clonefile", side_effect=clone) as clonefile:
+            self.assertEqual(cache._copy_verified(source, target, digest), len(b"exact bytes"))
+        clonefile.assert_called_once_with(source, target)
+        self.assertEqual(target.read_bytes(), b"exact bytes")
+        self.assertNotEqual(source.stat().st_ino, target.stat().st_ino)
+        self.assertEqual(target.stat().st_nlink, 1)
+
+    def test_verified_seed_rejects_bad_clone_instead_of_publishing_it(self):
+        source = Path(self.temp.name) / "seed-source"
+        target = Path(self.temp.name) / "seed-target"
+        source.write_bytes(b"exact bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+        def corrupt(_src, dst):
+            dst.write_bytes(b"corrupt")
+            return True
+
+        with mock.patch.object(cache, "_clonefile", side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError, "changed while publishing"):
+                cache._copy_verified(source, target, digest)
+
+    def test_verified_seed_preserves_streamed_fallback_and_refuses_symlink_clone(self):
+        source = Path(self.temp.name) / "seed-source"
+        target = Path(self.temp.name) / "seed-target"
+        link = Path(self.temp.name) / "seed-link"
+        source.write_bytes(b"exact bytes")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        with mock.patch.object(cache, "_clonefile", return_value=False) as clone:
+            self.assertEqual(cache._copy_verified(source, target, digest), len(b"exact bytes"))
+            clone.assert_called_once_with(source, target)
+        target.unlink()
+        link.symlink_to(source)
+        with mock.patch.object(cache, "_clonefile") as clone:
+            self.assertEqual(cache._copy_verified(link, target, digest), len(b"exact bytes"))
+            clone.assert_not_called()
+        self.assertFalse(target.is_symlink())
+        self.assertEqual(target.read_bytes(), b"exact bytes")
 
     def test_materialized_archive_leaves_the_cached_object_single_linked(self):
         self.publish()

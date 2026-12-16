@@ -129,7 +129,6 @@ RELEASE_PUBLICATION_JOBS = {
 # test_every_release_environment_job_is_classified fails on a new one.
 RELEASE_JOBS_FORK_GATED = {
     "nightly-next-deltas": "builds and publishes post-feed deltas on the nightly build route; starts with the owner fork branch",
-    "retry-nightly-next": "re-dispatches nightly-next under release-next (cmux#81571); its runs-on starts with the owner fork branch",
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
@@ -138,6 +137,10 @@ RELEASE_JOBS_FORK_GATED = {
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
+    "upload-live-code-modules": "uploads the live code module outputs to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
+    "publish-live-code-variant": "publishes the notarized live code variant to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
@@ -147,11 +150,14 @@ RELEASE_JOBS_FORK_GATED = {
     "manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
     "release-unadopted-nightly-next-source": "frees that lease when nightly-next-one did not adopt it; runs only when "
     "admit-nightly-next-source ran this attempt (owner-only), on the nightly JIT runner behind the owner fork branch",
+    "retry-nightly-next": "re-dispatches nightly-next under release-next (cmux#81571); its runs-on starts with the owner fork branch",
     "admit-manual-nightly-next-source": "reserves a manual publish's build source lease under release-next (#77825); "
     "runs only when decide's manual_source_admission holds, i.e. a dispatch on manaflow-ai/cmux's nightly-next ref "
     "(owner-only), on the nightly JIT runner behind the owner fork branch",
     "release-manual-nightly-next-source": "frees that manual lease after split publication; runs only when "
     "admit-manual-nightly-next-source reserved one, on the nightly JIT runner behind the owner fork branch",
+    "nightly-next-deltas-publish": "uploads the deltas nightly-next-deltas signed, off the signer (cmux#81951); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
 }
 
 
@@ -250,9 +256,8 @@ OUTSIDER_SPILL_LABEL = r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+"
 OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
     re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ") + body + re.escape(" }}")
     for label in OUTSIDER_JIT_LABELS
-    for rung in (re.escape(f"github.run_attempt == 1 && '{label}' || '") + OUTSIDER_SPILL_LABEL + "'",)
-    # The rung bare or in one pair of parentheses (merge-freeze.yml, #80171): the same two literals either way.
-    for body in (re.escape(f"'{label}'"), rung, r"\(" + rung + r"\)"))
+    for body in (re.escape(f"'{label}'"),
+                 re.escape(f"github.run_attempt == 1 && '{label}' || '") + OUTSIDER_SPILL_LABEL + "'"))
     + r")\s*(?:#.*)?$")
 
 
@@ -1044,8 +1049,33 @@ PULL_REQUEST_ONLY_CONDITIONS = frozenset({"github.event_name == 'pull_request'",
                                           "${{ github.event_name == 'pull_request' }}"})
 
 
+# Or `${{ A && (github.event_name == 'pull_request' || B && contains(fromJSON('[EVENTS]'), github.event_name)) }}`,
+# with A and B conjunctions (no `||`, no parentheses) and no outsider event in EVENTS: it starts only for a pull_request
+# or a listed event (ci-infra-overlay.yml's fetch-public under vars.CI_INFRA_PUBLIC_FETCH; outsider events take the
+# one-job JIT fetch). Anything looser stays checked line by line.
+INSIDER_EVENTS_CONDITION = re.compile(
+    r"^\$\{\{ (?:[^|()]+ && )?\(github\.event_name == 'pull_request' \|\| [^|()]+ && "
+    r"contains\(fromJSON\('(\[[^\]\[]*\])'\), github\.event_name\)\) \}\}$")
+
+
+def never_outsider_condition(condition: str) -> bool:
+    """True when a job `if` can start the job only for pull_request or a listed non-outsider event."""
+    if condition in PULL_REQUEST_ONLY_CONDITIONS:
+        return True
+    match = INSIDER_EVENTS_CONDITION.match(condition)
+    if not match:
+        return False
+    try:
+        events = json.loads(match.group(1))
+    except ValueError:
+        return False
+    return (isinstance(events, list) and bool(events)
+            and all(isinstance(event, str) and re.fullmatch(r"[a-z_]+", event) for event in events)
+            and not any(OUTSIDER_TRIGGER.fullmatch(event) for event in events))
+
+
 def pull_request_only_job_lines(text: str) -> set[int]:
-    """Line numbers inside the body of each job whose `if` is PULL_REQUEST_ONLY_CONDITIONS (header excluded)."""
+    """Line numbers inside the body of each job whose `if` is never_outsider_condition (header excluded)."""
     conditions = job_conditions(text)
     lines = text.splitlines()
     try:
@@ -1053,15 +1083,18 @@ def pull_request_only_job_lines(text: str) -> set[int]:
     except StopIteration:
         return set()
     found: set[int] = set()
-    job = None
+    excluded = False
     for index, line in enumerate(lines[start + 1:], start=start + 2):
         match = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
         if match:
-            job = match.group(1)
+            # A job-level condition is constant throughout its source block.
+            # Prove exclusion once at the header; do not reparse its JSON
+            # event list for every line of an inline script.
+            excluded = never_outsider_condition(conditions.get(match.group(1), ""))
             continue
         if line and not line.startswith(" ") and not line.startswith("#"):
             break
-        if job is not None and conditions.get(job) in PULL_REQUEST_ONLY_CONDITIONS:
+        if excluded:
             found.add(index)
     return found
 
@@ -1108,35 +1141,8 @@ def workflow_run_gate_errors(name: str, text: str) -> list[str]:
     ]
 
 
-def local_calls_by_job(text: str) -> list[tuple[str, str]]:
-    """(job id, called local workflow file) for each job-level `uses: ./.github/workflows/X`."""
-    calls: list[tuple[str, str]] = []
-    job = None
-    in_jobs = False
-    for line in text.splitlines():
-        if re.match(r"^jobs:\s*(?:#.*)?$", line):
-            in_jobs = True
-            continue
-        if not in_jobs:
-            continue
-        if line and not line.startswith(" ") and not line.startswith("#"):
-            break
-        header = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
-        if header:
-            job = header.group(1)
-            continue
-        call = re.match(r"^    uses:\s+\./\.github/workflows/([A-Za-z0-9_.-]+\.ya?ml)", line)
-        if call and job is not None:
-            calls.append((job, call.group(1)))
-    return calls
-
-
-def fork_exercised_workflows(roots: list[Path] | None = None, skip_same_repository_calls: bool = False) -> list[Path]:
-    """PR workflows plus every local reusable workflow reachable from them.
-
-    With `skip_same_repository_calls` (the outsider walk), a call from a job whose `if` holds SAME_REPOSITORY_GATE is
-    not followed: a fork's pull_request_target run never starts that job, so the called workflow never runs for it.
-    """
+def fork_exercised_workflows(roots: list[Path] | None = None) -> list[Path]:
+    """PR workflows plus every local reusable workflow reachable from them."""
     pending = list(pull_request_workflows() if roots is None else roots)
     seen: set[Path] = set()
     while pending:
@@ -1145,12 +1151,7 @@ def fork_exercised_workflows(roots: list[Path] | None = None, skip_same_reposito
             continue
         seen.add(path)
         text = path.read_text(encoding="utf-8")
-        names = LOCAL_WORKFLOW_CALL.findall(text)
-        if skip_same_repository_calls:
-            conditions = job_conditions(text)
-            names = [name for job, name in local_calls_by_job(text)
-                     if SAME_REPOSITORY_GATE not in conditions.get(job, "")]
-        for name in names:
+        for name in LOCAL_WORKFLOW_CALL.findall(text):
             called = WORKFLOWS / name
             if called.is_file() and called not in seen:
                 pending.append(called)
@@ -1733,37 +1734,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         # for a fork head either.
         ungated = [path for path in roots if not every_job_gated(path.read_text(encoding="utf-8"), SAME_REPOSITORY_GATE)]
         errors: list[str] = []
-        for path in fork_exercised_workflows(ungated, skip_same_repository_calls=True):
+        for path in fork_exercised_workflows(ungated):
             errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
-
-    def test_outsider_walk_skips_only_a_call_its_job_gates_to_the_same_repository(self) -> None:
-        """A reusable workflow reached only through a same-repository-gated caller job is not fork-exercised; one
-        more ungated caller job in the same file brings it back, and the parenthesized re-run rung still names only
-        the JIT label and a Namespace literal."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            gate = "${{ " + SAME_REPOSITORY_GATE + " }}"
-            called = WORKFLOWS / "ci-infra-overlay.yml"
-            gated = root / "gated.yml"
-            gated.write_text("on:\n  pull_request_target:\njobs:\n  overlay:\n    if: " + gate + "\n"
-                             "    uses: ./.github/workflows/ci-infra-overlay.yml\n"
-                             "  other:\n    if: github.event_name != 'pull_request_target'\n"
-                             "    runs-on: ubuntu-24.04\n", encoding="utf-8")
-            self.assertNotIn(called, fork_exercised_workflows([gated], skip_same_repository_calls=True))
-            self.assertIn(called, fork_exercised_workflows([gated]))
-            both = root / "both.yml"
-            both.write_text(gated.read_text(encoding="utf-8")
-                            + "  again:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n", encoding="utf-8")
-            self.assertIn(called, fork_exercised_workflows([both], skip_same_repository_calls=True))
-        owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-        self.assertTrue(OUTSIDER_JIT_LINE.match(
-            f"    runs-on: {owner}(github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16') }}}}"))
-        for bad in ("(github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux')",
-                    "(github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16'",
-                    "(github.run_attempt == 1 && 'cmux-need-secret' || vars.X)"):
-            with self.subTest(line=bad):
-                self.assertFalse(OUTSIDER_JIT_LINE.match(f"    runs-on: {owner}{bad} }}}}"))
 
     def test_outsider_runner_check_rejects_variables_and_self_hosted_labels(self) -> None:
         text = (
@@ -1820,11 +1793,45 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     f"  a:\n    if: {condition}\n" + owned
                     + "  b:\n    runs-on: ubuntu-24.04\n")
         self.assertEqual(outsider_runner_errors("x.yml", workflow("${{ github.event_name == 'pull_request' }}")), [])
+        insider = ("${{ inputs.enabled && (github.event_name == 'pull_request' || vars.X == '1' && "
+                   "contains(fromJSON('[\"push\",\"schedule\"]'), github.event_name)) }}")
+        self.assertEqual(outsider_runner_errors("x.yml", workflow(insider)), [])
+        for loose in (insider.replace("schedule", "issue_comment"),
+                      insider.replace("vars.X == '1' && ", "vars.X == '1' || "),
+                      insider.replace("inputs.enabled && ", "always() || ")):
+            with self.subTest(loose=loose):
+                self.assertNotEqual(outsider_runner_errors("x.yml", workflow(loose)), [])
         for condition in ("github.event_name == 'pull_request' || github.event_name == 'pull_request_target'",
                           "github.event_name != 'pull_request'", "always()"):
             with self.subTest(condition=condition):
                 self.assertEqual([e.split(" ", 1)[0] for e in outsider_runner_errors("x.yml", workflow(condition))],
                                  ["x.yml:6"])
+
+    def test_outsider_line_scan_proves_each_job_once_without_exempting_siblings(self) -> None:
+        insider = ("${{ inputs.enabled && (github.event_name == 'pull_request' || vars.X == '1' && "
+                   "contains(fromJSON('[\"push\",\"schedule\"]'), github.event_name)) }}")
+        text = ("on:\n  pull_request_target:\njobs:\n"
+                "  private:\n"
+                f"    if: {insider}\n"
+                "    runs-on: self-hosted\n"
+                "    steps:\n"
+                "      - run: |\n"
+                + "          echo fixture\n" * 1000
+                + "  public:\n"
+                "    runs-on: self-hosted\n"
+                "  uncertain:\n"
+                f"    if: {insider.replace('schedule', 'issue_comment')}\n"
+                "    runs-on: self-hosted\n"
+                "permissions:\n"
+                "  contents: read\n")
+        lines = text.splitlines()
+        first = lines.index("  private:") + 1
+        last = lines.index("  public:") + 1
+        with patch(__name__ + ".never_outsider_condition", wraps=never_outsider_condition) as prove:
+            self.assertEqual(pull_request_only_job_lines(text), set(range(first + 1, last)))
+            self.assertEqual(prove.call_count, 3)
+        self.assertEqual([e.split(" ", 1)[0] for e in outsider_runner_errors("x.yml", text)],
+                         [f"x.yml:{last + 1}", f"x.yml:{lines.index('  uncertain:') + 3}"])
 
     def test_outsider_workflow_may_select_owned_runners_only_when_every_job_is_gated(self) -> None:
         """A job that no fork-started run can start may use owned capacity.
@@ -1874,7 +1881,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
                              set(by_branch["main"]))
         self.assertIn(job_lists_routing.THIS_BRANCH, by_branch)
-        # A retired context a job here reports again is required here again; one whose reporter is gone is not.
+        # A main context a job here still reports stays required here; one whose reporter is gone does not.
         reporter = "on: pull_request\njobs:\n  cla:\n    name: CLA Assistant\n    runs-on: ubuntu-24.04\n    steps: []\n"
         texts = dict(workflow_texts())
         self.assertNotIn("CLA Assistant", required_checks(texts))

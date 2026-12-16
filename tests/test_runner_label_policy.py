@@ -22,7 +22,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import workflow_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -157,6 +158,18 @@ class ForbiddenLabelsAreCaught(unittest.TestCase):
 
 
 class DriftReportingOverVariables(unittest.TestCase):
+    def test_dedicated_nightly_reservations_accept_only_their_own_aliases(self):
+        pool = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
+        builders = tuple(label + "-builder" for label in pool)
+        for name, allowed, wrong_role in (("CI_NIGHTLY_ONLY_RUNNER", pool, builders),
+                                          ("CI_NIGHTLY_ONLY_BUILDER_RUNNER", builders, pool)):
+            for label in ("", *allowed):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual(drifted_runner_variables({name: label}), [])
+            for label in (*wrong_role, "mac-nightly", "mac-trusted-signing", "mac-gateway", "cmux-mac"):
+                with self.subTest(name=name, label=label):
+                    self.assertEqual([v[0] for v in drifted_runner_variables({name: label})], [name])
+
     def test_only_runner_variables_are_inspected(self) -> None:
         drifted = drifted_runner_variables(
             {
@@ -375,7 +388,7 @@ class NightlySigningPoolVariable(unittest.TestCase):
                 self.only_the_signer(name)
 
     def only_the_signer(self, name: str) -> None:
-        for label in ("glaeda-trusted-next-signing", ""):
+        for label in ("glaeda-trusted-next-signing", "mac-trusted-signing", ""):
             with self.subTest(label=label):
                 self.assertEqual(drifted_runner_variables({name: label}), [])
         for label in ("glaeda-nightly-std-xcode-26.6", "glaeda-side-std-xcode-26.6", "glaeda-std-xcode-26.6",
@@ -598,6 +611,45 @@ class TheReportParsesItsInput(unittest.TestCase):
 
     def test_a_malformed_line_is_unreadable_not_clean(self) -> None:
         self.assertIn("unreadable", self.lines("MACOS_RUNNER_15\n")[0])
+
+
+
+
+class CanonicalCleanLabelsAccepted(unittest.TestCase):
+    def test_clean_mac_and_cmux_runner_labels_accepted_by_variable_policies(self) -> None:
+        from runner_label_policy import (
+            dev_compile_reason,
+            fast_lane_reason,
+            nightly_next_build_reason,
+            nightly_runner_reason,
+            pool_order_reason,
+            session_lane_reason,
+            side_lane_reason,
+            trusted_pool_reason,
+        )
+        for label in ("mac-std", "mac-light", "cmux-mac"):
+            self.assertIsNone(side_lane_reason(label), label)
+        for label in ("mac-nightly", "mac-nightly-xl", "mac-dev", "mac-std", "mac-light"):
+            self.assertIsNone(nightly_next_build_reason(label), label)
+        for label in ("mac-fast", "mac-fast-light", "mac-fast-xl"):
+            self.assertIsNone(fast_lane_reason(label), label)
+        self.assertIsNone(session_lane_reason("mac-gui"))
+        for label in ("mac-dev", "mac-dev-xl"):
+            self.assertIsNone(dev_compile_reason(label), label)
+        for label in ("mac-trusted-std", "mac-trusted-light", "mac-trusted-xl", "mac-trusted-gui", "mac-trusted-nightly"):
+            self.assertIsNone(trusted_pool_reason(label), label)
+        self.assertIsNone(nightly_runner_reason("cmux-runner-host72-trusted-main"))
+        self.assertIsNone(pool_order_reason("mac-root-std,mac-std,mac-light,mac-ios-sim"))
+        self.assertEqual(
+            drifted_runner_variables({
+                "CI_NIGHTLY_MINI": "mac-nightly-only",
+                "CI_NIGHTLY_MINI_BUILDER": "mac-nightly-only-builder",
+                "CI_NIGHTLY_TRUSTED_RUNNER": "cmux-runner-host72-trusted-main",
+                "CI_SEED_TRUSTED_POOL": "mac-trusted-std",
+                "CI_SIDE_LANE_RUNNER": "mac-std",
+            }),
+            [],
+        )
 
 
 if __name__ == "__main__":

@@ -68,6 +68,7 @@ from typing import Any, Callable, Iterable, Mapping
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_read  # noqa: E402
 import gh_pages  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 # cmux-next-fast-gates.yml's compile jobs (check-run names carry no workflow prefix).
 COMPILE = re.compile(r"^compile \(")
@@ -409,12 +410,12 @@ class GitHub:
     """The real client: gh for the API, git for the revert."""
 
     def __init__(self, repo: str, bot: str, base_dir: str = ".", read_budget_s: float | None = None,
-                 sleep: Callable[[float], None] | None = None):
+                 sleep: Callable[[float], None] | None = None, now: Callable[[], float] | None = None):
         self.repo, self.bot, self.base_dir = repo, bot, base_dir
-        self.read_budget_s, self.sleep = read_budget_s, sleep
+        self.read_budget_s, self.sleep, self.now = read_budget_s, sleep, now
 
     def _gh_once(self, *args: str) -> Any:
-        done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+        done = run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=60)
         if done.returncode != 0:
             raise RuntimeError(f"gh api {' '.join(args)}: {done.stderr.strip()[:300]}")
         return json.loads(done.stdout or "null")
@@ -425,7 +426,7 @@ class GitHub:
         if "-X" in args:
             return self._gh_once(*args)
         return gate_read.read(lambda: self._gh_once(*args), what=f"gh api {args[0] if args else ''}",
-                              budget=self.read_budget_s, sleep=self.sleep,
+                              budget=self.read_budget_s, sleep=self.sleep, now=self.now,
                               retry=(RuntimeError, ValueError, OSError, subprocess.SubprocessError))
 
     def _items(self, route: str) -> list[Mapping[str, Any]]:
@@ -470,7 +471,7 @@ class GitHub:
         branch = REVERT_BRANCH.format(n=number)
 
         def git(*a: str, ok: bool = True) -> subprocess.CompletedProcess:
-            done = subprocess.run(["git", "-C", self.base_dir, *a], capture_output=True, text=True, timeout=300)
+            done = run_bounded(["git", "-C", self.base_dir, *a], capture_output=True, text=True, timeout=300)
             if ok and done.returncode != 0:
                 raise RuntimeError(f"git {' '.join(a)}: {done.stderr.strip()[:300]}")
             return done

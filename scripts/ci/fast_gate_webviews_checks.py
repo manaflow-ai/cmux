@@ -48,6 +48,7 @@ import json
 import os
 from collections import Counter
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -56,6 +57,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 try:
     from ci_process_tree import usable_cpus  # noqa: E402  (the slot's CPUs, not the host's)
 except ImportError:  # a sparse checkout without it
@@ -260,6 +270,15 @@ FIXIT_COMPILE = Path(__file__).resolve().parent / "oops" / "fixit_compile.py"
 # other checks and gates share the runner's cores, 2026-11-28). It starts first and keeps full priority; the
 # shorter checks run at a lower priority so they take the cores it leaves idle. WEBVIEWS_CHECKS_NICE=0 turns it off.
 CRITICAL_CHECKS = ("check:bundle-matrix", "typecheck")
+WEBVIEWS_CHECK_TIMEOUT_SECONDS = 300
+
+
+def webviews_check_timeout() -> int:
+    """The maximum time one webviews check may run before its process group is terminated."""
+    try:
+        return max(1, int(os.environ.get("WEBVIEWS_CHECK_TIMEOUT_SECONDS", WEBVIEWS_CHECK_TIMEOUT_SECONDS)))
+    except ValueError:
+        return WEBVIEWS_CHECK_TIMEOUT_SECONDS
 
 
 def niced(argv: list[str], check: str) -> list[str]:
@@ -280,6 +299,38 @@ def lint_module():
     import web_lint_prepush  # noqa: PLC0415
 
     return web_lint_prepush
+
+
+def run_bounded(argv: list[str], cwd: Path, check: str) -> tuple[int, str]:
+    """Run a check with a process-group timeout so a child cannot hold the job until its outer deadline."""
+    process = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=(os.name == "posix"))
+    timeout = webviews_check_timeout()
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        else:
+            process.terminate()
+        try:
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            if os.name == "posix":
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.kill()
+            stdout, stderr = process.communicate()
+        output = (stdout or "") + (stderr or "")
+        output += f"\nwebviews {check} timed out after {timeout}s; terminated its process group\n"
+        return 124, output
+    return process.returncode, (stdout or "") + (stderr or "")
 
 
 def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
@@ -311,14 +362,13 @@ def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int,
         argv.append("--no-install")
     argv = niced(argv, check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
-        result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
-        return result.returncode, result.stdout + result.stderr
+        return run_bounded(argv, webviews, check)
     # Its own lines go to a report printed apart, so the findings compared with the base are the check's alone.
     with tempfile.NamedTemporaryFile("r", suffix=".log") as report:
-        result = subprocess.run([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
-                                 report.name, "--", *argv], cwd=webviews, capture_output=True, text=True)
+        code, output = run_bounded([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
+                                    report.name, "--", *argv], webviews, check)
         print(report.read(), end="", flush=True)
-    return result.returncode, result.stdout + result.stderr
+    return code, output
 
 
 def key(line: str, root: str = "") -> str:
@@ -577,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = args.repo.resolve()
     webviews = repo / "webviews"
     if not args.no_install and bun_install(webviews) != 0:
-        print("webviews checks: bun install --frozen-lockfile failed", flush=True)
+        safe_print("webviews checks: bun install --frozen-lockfile failed", flush=True)
         return 1
     base = BaseTree(repo, args.base) if args.base else None
     failed = []
@@ -589,26 +639,55 @@ def main(argv: list[str] | None = None) -> int:
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
         jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(usable_cpus(), 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+        base_pool: concurrent.futures.ThreadPoolExecutor | None = None
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
         # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
         # the others held; killed again, it is an infra red named as one, never compared as findings.
         done = {check: futures[check].result() for check in checks}
         pool.shutdown(wait=True)
+        merge_judged: dict[str, tuple[int, str, bool, str]] = {}
+        need_base: list[str] = []
         for check in checks:
-            code, output = done[check]
-            print(output, end="", flush=True)
-            code, output, killed = crash_retried(webviews, check, code, output, True)
-            if code and output is not done[check][1]:
-                print(output, end="", flush=True)
+            orig_code, orig_output = done[check]
+            code, output, killed = crash_retried(webviews, check, orig_code, orig_output, True)
+            retry_output = output if (code and output is not orig_output) else ""
+            merge_judged[check] = (code, output, killed, retry_output)
+            if not killed and code != 0 and base is not None:
+                need_base.append(check)
+        # Run every failing check's base comparison side by side too (same pool width and submit_order), then report
+        # and judge in CHECKS order so output, annotations and verdicts match serial execution byte-for-byte.
+        base_webviews = base.webviews() if (base is not None and need_base) else None
+        base_done: dict[str, tuple[int, str]] = {}
+        if base_webviews is not None:
+            base_to_run = []
+            for check in need_base:
+                script = NEW_CHECK_SCRIPTS.get(check)
+                if script and not (base_webviews / script).is_file():
+                    continue
+                if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
+                    continue
+                base_to_run.append(check)
+            if len(base_to_run) > 1 and jobs > 1:
+                base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(base_to_run)))
+                base_futures = {c: base_pool.submit(run_check, base_webviews, c) for c in submit_order(base_to_run)}
+                base_done = {c: base_futures[c].result() for c in base_to_run}
+                base_pool.shutdown(wait=True)
+            else:
+                base_done = {c: run_check(base_webviews, c) for c in submit_order(base_to_run)}
+        for check in checks:
+            orig_code, orig_output = done[check]
+            code, output, killed, retry_output = merge_judged[check]
+            safe_print(orig_output, end="", flush=True)
+            if retry_output:
+                safe_print(retry_output, end="", flush=True)
             if killed:
                 note = lint_module().crash_note(f"webviews {check} (on {'the merge' if base else 'this commit'})")
-                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                safe_print(f"::error title=webviews {check} (infra)::{note}", flush=True)
                 infra.append(check)
                 failed.append(check)
                 continue
             if code == 0:
                 continue
-            base_webviews = base.webviews() if base else None
             if base_webviews is None:  # a push, or no base to compare with: the red is charged here
                 failed.append(check)
                 shown[check] = [line for _, line in findings(output, str(repo))]
@@ -619,16 +698,16 @@ def main(argv: list[str] | None = None) -> int:
             # the base and are compared normally.
             script = NEW_CHECK_SCRIPTS.get(check)
             if script and not (base_webviews / script).is_file():
-                print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
+                safe_print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
                 continue
             if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
-                print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
+                safe_print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
                 continue
-            base_code, base_output = run_check(base_webviews, check)
+            base_code, base_output = base_done[check]
             base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
             if base_killed:
                 note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
-                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                safe_print(f"::error title=webviews {check} (infra)::{note}", flush=True)
                 infra.append(check)
                 failed.append(check)
                 continue
@@ -637,48 +716,50 @@ def main(argv: list[str] | None = None) -> int:
             if not new and not old:
                 new = [f"{check} failed (exit {code}) and printed no finding to compare with the base"]
             if old:
-                print(f"::warning title=webviews {check} (base)::{len(old)} error(s) the base {args.base[:12]} "
-                      "has too; not this change's", flush=True)
+                safe_print(f"::warning title=webviews {check} (base)::{len(old)} error(s) the base {args.base[:12]} "
+                           "has too; not this change's", flush=True)
                 for line in old:
-                    print(f"  base: {line}", flush=True)
+                    safe_print(f"  base: {line}", flush=True)
             if not new:
-                print(f"webviews checks: {check} fails on the base {args.base[:12]} too and this adds nothing to it",
-                      flush=True)
+                safe_print(f"webviews checks: {check} fails on the base {args.base[:12]} too and this adds nothing to it",
+                           flush=True)
                 continue
             if check == "typecheck" and (dropped := optional_only(new)):
-                print(f"webviews checks: typecheck adds errors only in optional units ({', '.join(dropped)}); "
-                      "they are left out of this pull request's build and need a follow-up", flush=True)
+                safe_print(f"webviews checks: typecheck adds errors only in optional units ({', '.join(dropped)}); "
+                           "they are left out of this pull request's build and need a follow-up", flush=True)
                 for line in new:
-                    print(f"  optional: {line}", flush=True)
+                    safe_print(f"  optional: {line}", flush=True)
                 continue
             failed.append(check)
             shown[check] = new
             advisory = args.advisory_out is not None and advisory_class(check, new)
-            print(f"webviews checks: {check} adds, over the base {args.base[:12]}:", flush=True)
+            safe_print(f"webviews checks: {check} adds, over the base {args.base[:12]}:", flush=True)
             for line in new:
-                print(f"  {line}", flush=True)
-                print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
+                safe_print(f"  {line}", flush=True)
+                safe_print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+        if base_pool is not None:
+            base_pool.shutdown(wait=True, cancel_futures=True)
         if base:
             base.close()
     where = "the pull request merged with its base" if args.base else "this commit"
     advisory = ([c for c in failed if advisory_class(c, shown.get(c, []))] if args.advisory_out is not None else [])
     for check in failed:
         if check in infra:
-            print(f"::error title=webviews {check} (infra)::{check} was killed twice on {where}; an infra error, "
-                  "not a finding of this change")
+            safe_print(f"::error title=webviews {check} (infra)::{check} was killed twice on {where}; an infra error, "
+                       "not a finding of this change")
         elif check in advisory:
             kind = "lint-class" if CHECK_CLASSES[check][0] == "lint" else "only in files the app never ships"
-            print(f"::warning title=webviews {check} (fix forward)::{check} fails on {where}; {kind}, so it is "
-                  "reported and never fails the nightly")
+            safe_print(f"::warning title=webviews {check} (fix forward)::{check} fails on {where}; {kind}, so it is "
+                       "reported and never fails the nightly")
         else:
-            print(f"::error title=webviews {check}::{check} fails on {where}")
+            safe_print(f"::error title=webviews {check}::{check} fails on {where}")
     if args.advisory_out is not None:
         report = {"failed": [{"check": c, "findings": shown.get(c, [])[:ADVISORY_EXCERPT]} for c in advisory]}
         args.advisory_out.parent.mkdir(parents=True, exist_ok=True)
         args.advisory_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
+    safe_print(f"webviews checks: {', '.join(failed) + ' failed' if failed else 'all passed'}", flush=True)
     return 1 if any(c not in advisory for c in failed) else 0
 
 

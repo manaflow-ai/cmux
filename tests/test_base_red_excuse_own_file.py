@@ -76,5 +76,78 @@ class FindingInAChangedFile(unittest.TestCase):
         self.assertIn("own_file_finding(repo, base, sha, name, view, github, run_reads)", body)
 
 
+def line_of(path):
+    """The fixture's first finding line naming PATH, as own_finding_key keeps it."""
+    return bre.own_finding_key(bre.own_file_findings(LOG)[path])
+
+
+class FindingTheBasePrintsToo(unittest.TestCase):
+    """own_finding_on_base: hq#52782 and hq#53241 (2026-12-11) each edited .github/workflows/skills-tests.yml, whose
+    step main had already broken; 'Skill policy tests' printed the same finding line on main and on both heads, and
+    both were refused as their own red. A changed-file finding is the base's only when the base's newest red verdict
+    prints it word for word."""
+    RUN = {"id": 48862831532}
+
+    def judge(self, own_lines, base_text, conclusion="failure"):
+        own = bre.OwnFinding("'Fleet rule lints': #51480 changes it; a finding in a changed file is never a base red",
+                             frozenset(own_lines))
+        base_view = placed()
+        with unittest.mock.patch.object(bre, "base_evidence", lambda *a: (self.RUN, base_view, None, None)), \
+                unittest.mock.patch.object(bre, "view_text", lambda view: base_text):
+            return bre.own_finding_on_base("manaflow-ai/cmuxterm-hq", "main", JOB, own, self.RUN,
+                                           {"conclusion": conclusion}, None, {})
+
+    def test_the_51480_shape_stays_the_prs_own(self):
+        # main printed its three red files, never the PR's fleet_client.py line.
+        main_text = "\n".join(bre.own_file_findings(LOG)[path] for path in MAIN_RED)
+        with self.assertRaisesRegex(bre.Refused, "never a base red; main run 48862831532 does not print it"):
+            self.judge({line_of(OWN)}, main_text)
+
+    def test_the_same_line_on_the_base_is_the_bases(self):
+        said = self.judge({line_of(MAIN_RED[0])}, "##[error]" + bre.own_file_findings(LOG)[MAIN_RED[0]])
+        self.assertIn("main's own, word for word in main run 48862831532", said)
+
+    def test_one_line_the_base_lacks_keeps_the_refusal(self):
+        with self.assertRaises(bre.Refused):
+            self.judge({line_of(MAIN_RED[0]), line_of(OWN)}, bre.own_file_findings(LOG)[MAIN_RED[0]])
+
+    def test_a_green_or_missing_base_keeps_the_refusal(self):
+        with self.assertRaisesRegex(bre.Refused, "never a base red$"):
+            self.judge({line_of(MAIN_RED[0])}, bre.own_file_findings(LOG)[MAIN_RED[0]], conclusion="success")
+        own = bre.OwnFinding("why", frozenset({"x"}))
+        with self.assertRaisesRegex(bre.Refused, "^why$"):
+            bre.own_finding_on_base("r/r", "main", JOB, own, None, None, None, {})
+
+    def test_an_unplaced_base_keeps_the_refusal(self):
+        def unplaced(*args):
+            raise bre.BaseUnplaced("unplaced")
+        own = bre.OwnFinding("why", frozenset({"x"}))
+        with unittest.mock.patch.object(bre, "base_evidence", unplaced), self.assertRaisesRegex(bre.Refused, "^why; "):
+            bre.own_finding_on_base("r/r", "main", JOB, own, self.RUN, {"conclusion": "failure"}, None, {})
+
+    def test_own_finding_of_keeps_only_changed_files_lines(self):
+        got = bre.own_finding_of("why", placed(), [OWN])
+        self.assertEqual(got.lines, frozenset(bre.own_file_finding_lines(LOG)[OWN]))
+        self.assertIsNone(bre.own_finding_of(None, placed(), [OWN]))
+
+    def test_judge_compares_it_before_any_excuse(self):
+        # No audit line is written for the job between read_head and the base comparison of its finding, and the
+        # two excuses before the base read (quarantined flakes, per-test verdicts) skip a head that has one.
+        source = Path(bre.__file__).read_text()
+        start = source.index("        got = read_head(repo, base, sha, name, job, github, run_reads, evidence)")
+        check = source.index("own_finding_on_base(vrepo, base, name, got.own_finding", start)
+        between = source[start:check]
+        self.assertIn("quarantined_only(view, known) and got.own_finding is None", between)
+        self.assertIn("if got.own_finding is None and (per_test := got.per_test(workflow_info))", between)
+        self.assertIn("if pinned is not None and got.own_finding is None:", between)
+        # Every other audit line there is read_head's own settled verdict (a Head with an audit carries no finding)
+        # or a "base for" note on which base verdict is read, which excuses nothing.
+        excuses = {"audit.append(got.audit)", "audit.append(per_test)", "audit.append(pinned)",
+                   "audit.append(f\"excused '{name}': quarantined base flakes: \""}
+        others = [line.strip() for line in between.splitlines() if "audit.append(" in line
+                  and line.strip() not in excuses and not line.strip().startswith("audit.append(f\"base for '{name}'")]
+        self.assertEqual(others, [])
+
+
 if __name__ == "__main__":
     unittest.main()

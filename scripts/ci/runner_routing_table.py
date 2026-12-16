@@ -72,7 +72,7 @@ import workflow_jobs  # noqa: E402 - tests/workflow_jobs.py, the one reader of a
 # are read from there.
 from hosted_light_policy import (  # noqa: E402,F401
     BOOLEAN_TERM, CALL, COMPARISON, EPHEMERAL_MIRROR_TERM, EXPRESSION, FORK_PR_BLACKSMITH,
-    FORK_WRAPPED_POOL_READ, PICKER_OUTPUT, TRUSTED_SELECTOR_TAIL, _balanced, _picker_value_term,
+    FORK_WRAPPED_POOL_READ, NIGHTLY_ONLY_LABELS, PICKER_OUTPUT, TRUSTED_SELECTOR_TAIL, _balanced, _picker_value_term,
     _routing_environment, _split_top, _unwrap, action_expressions, hosted_light_policy, nightly_reservation,
     referenced_secrets, value_terms)
 
@@ -88,7 +88,8 @@ MACOS_HINT = re.compile(
     r"macos|glaeda-|\bmac-[a-z]|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
     # inputs.nightly_runner is a boolean (cmux-tui-build-package.yml: take the nightly Linux pool), not a label.
     # vars.CMUX_TUI_NIGHTLY_RUNNER (#75617) overrides cmux-tui-artifacts.yml's Linux nightly label, not a Mac.
-    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
+    # vars.CI_NIGHTLY_LINUX_RUNNER (nightly-pr-build.yml) names the nightly Linux pool, not a Mac.
+    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_(?!LINUX_)[A-Z_]*(RUNNER|POOL)"
     r"|pr_[a-z_]*runner|macos_runner|mini_runner|pick-nightly-build-runner\.outputs\.helper"
     r"|early_(?!(?:linux|mini)_runner)[a-z_]+_runner",
     re.IGNORECASE,
@@ -156,7 +157,8 @@ POOL_SIZE_TIER = re.compile(r"cmux-linux-\d+vcpu")
 # nightly-only pool, the nightly build slot, or an ephemeral hosted Ubuntu runner.
 # 'mac-nightly' is RFD 0185's version-free name for the nightly slot (cmux#61222 renamed it in nightly.yml); the
 # old Xcode-versioned slot label is gone with the 26.6 pin (Xcode 27.2 fleet-wide, 2026-11-29).
-NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'mac-nightly'", "'ubuntu-24.04'")
+NIGHTLY_ONLY_TERMS = tuple(f"'{label}'" for label in NIGHTLY_ONLY_LABELS)
+NIGHTLY_OVERFLOW = (*NIGHTLY_ONLY_TERMS, "'mac-nightly'", "'ubuntu-24.04'")
 
 
 def nightly_overflow_term(term: str) -> bool:
@@ -175,7 +177,7 @@ def nightly_only_pool(runs_on: str) -> bool:
     if len(expressions) != 1:
         return False
     terms = [term.strip() for term in value_terms(expressions[0])]
-    return terms[-2:] == ["vars.CI_NIGHTLY_ONLY_RUNNER", "'glaeda-nightly-only-m4pro'"]
+    return len(terms) >= 2 and terms[-2] == "vars.CI_NIGHTLY_ONLY_RUNNER" and terms[-1] in NIGHTLY_ONLY_TERMS
 
 
 def has_nightly_reservation(runs_on: str) -> bool:
@@ -359,6 +361,7 @@ def load_table(path: Path = MAP_PATH) -> tuple[dict[str, dict[str, Any]], dict[s
     return {k: v for k, v in classes.items() if not k.startswith("$")}, normalized
 
 
+SPLIT_KEY = re.compile(r"\[\s*'[^']*'\s*\]")
 MAP_CAPABILITY = re.compile(r"outputs\.map\)\.([a-z0-9_]+)")
 
 
@@ -370,6 +373,8 @@ def routes_to_macos(job: dict[str, Any]) -> bool:
         return any(not key.startswith("linux") for key in capabilities)
     if "matrix" in runs_on:
         runs_on += json.dumps(job.get("strategy", {}))
+    # A per-job split key (fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/macos-admission-gate']) names a job, not a label.
+    runs_on = SPLIT_KEY.sub("[]", runs_on)
     if MACOS_HINT.search(runs_on):
         return True
     return not NON_MAC_HINT.search(runs_on)

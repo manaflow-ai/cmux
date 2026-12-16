@@ -128,7 +128,14 @@ def final_message(results: dict, details: dict, env: dict) -> dict:
     mention = env.get("MENTION", "").strip()
     if mention:
         extra = f"{mention} {extra}"
-    return message(title, env, results, extra)
+    body = message(title, env, results, extra)
+    if results.get("plan") in (None, "success") and results.get("perf-budgets") != "success":
+        detail = details.get("perf-budgets", "").strip() or (
+            "Performance verdict unavailable; no measured result is confirmed. See the run.")
+        perf = lane_message("perf-budgets", results.get("perf-budgets", "pending"), detail, env)
+        body["blocks"].extend(perf["blocks"])
+        body["text"] += "\n" + perf["blocks"][0]["text"]["text"]
+    return body
 
 
 # why a gate failed ----------------------------------------------------------------------------------
@@ -258,6 +265,10 @@ def main(argv: list[str]) -> int:
                 details[key] = value
             if results.get("plan") not in (None, "success") and not details.get("plan"):
                 details["plan"] = job_reasons("plan")
+            elif (results.get("plan") in (None, "success") and results.get("publish") != "success"
+                  and results.get("perf-budgets") in ("failure", "cancelled")
+                  and not details.get("perf-budgets", "").strip()):
+                details["perf-budgets"] = job_reasons("perf-budgets")
             body = final_message(results, details, env)
             ts, where = env.get("TS", ""), env.get("CHANNEL_ID") or channel
             if ts:

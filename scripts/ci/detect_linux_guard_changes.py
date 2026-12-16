@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
 from workflow_guard_groups import (  # noqa: E402
+    product_tree_groups,
     GROUPS, GUARD_WORKFLOW, PATH_OWNERS, ROUTING_POLICY_PATHS,
     GuardWorkflowError, groups_for_path, route_direct_paths,
 )
@@ -142,6 +143,8 @@ def classify_test_groups(paths: list[str], *, event: str, macos: str) -> tuple[s
             continue
         owners = groups_for_path(path)
         if owners is None:
+            owners = product_tree_groups(path)
+        if owners is None:
             return GROUPS
         selected.update(owners)
 
@@ -190,6 +193,8 @@ RELEASE_NOTARY_INPUTS = (
     # The Chief cache and web-bundle order tests require the committed inspector page.
     "Native/OptChat/optchat-chief/inspector/index.html",
     # Inputs other groups own that release-notary tests also read.
+    "scripts/cmux-next/embed-cef.sh",
+    "scripts/prepare-release-app-modes.py",
     "scripts/cmux-next/media/path_map.py",
     "scripts/cmux-next/publish-language-packs.sh",
     "scripts/cmux-next/publish_language_packs.py",

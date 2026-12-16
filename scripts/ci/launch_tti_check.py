@@ -124,6 +124,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import relaunch_restore_check as rr  # noqa: E402  (its probe set, seed and launch, shared with L5)
 import launch_stages  # noqa: E402  (the per-stage startup spans the app's launch-times.jsonl rows carry)
+from ci_process_tree import run_bounded  # noqa: E402
 
 KEY_EVERY_S = 0.04
 KEY_X = 7  # kVK_ANSI_X
@@ -332,7 +333,7 @@ class Load:
         if self.kind != "busy" or self.procs:
             return
         for _ in range(self.cores):
-            self.procs.append(subprocess.Popen(["yes"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            self.procs.append(subprocess.Popen(["yes"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
 
     def stop(self) -> None:
         procs, self.procs = self.procs, []
@@ -394,7 +395,7 @@ def pids_running(ps_out: str, paths: set[str]) -> set[int]:
 def running_pids(executable: Path) -> set[int]:
     """Pids whose executable is EXECUTABLE (ps comm is the full path on macOS), under either of its paths."""
     try:
-        out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout
+        out = run_bounded(["ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
     return pids_running(out, executable_paths(executable))
@@ -421,7 +422,7 @@ def ls_launch(app: Path, env: dict, out_log: Path) -> tuple[Launched, int]:
     os.mkfifo(fifo, 0o600)
     fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)  # a reader first, so the app's nonblocking open finds one
     before = running_pids(executable)
-    done = subprocess.run(open_args(app, env, fifo, out_log), capture_output=True, text=True, timeout=30)
+    done = run_bounded(open_args(app, env, fifo, out_log), capture_output=True, text=True, timeout=30)
     if done.returncode != 0:
         os.close(fd)
         raise RuntimeError(f"open: {(done.stdout + done.stderr).strip()[-300:] or done.returncode}")
@@ -785,7 +786,7 @@ def fresh_copy(app: Path, pristine: Path, n: int | str) -> Path:
     every file, cmuxterm-hq run 44723138688, 2026-11-20), so a re-copy in place failed every cold round."""
     new = app.parent.parent / f"app-cold-{n}" / app.name
     new.parent.mkdir(parents=True, exist_ok=False)
-    subprocess.run(["ditto", str(pristine), str(new)], check=True, timeout=600)
+    run_bounded(["ditto", str(pristine), str(new)], check=True, timeout=600)
     shutil.rmtree(app, ignore_errors=True)
     return new
 
@@ -861,7 +862,7 @@ def staged_update_prewarm(app: Path, env: dict) -> dict:
         started = time.monotonic()
         status: int | str
         try:
-            completed = subprocess.run([str(executable), *arguments], cwd=env.get("HOME"), env=env,
+            completed = run_bounded([str(executable), *arguments], cwd=env.get("HOME"), env=env,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        timeout=20)
             status = completed.returncode
@@ -1284,7 +1285,7 @@ def check(args) -> int:
         # Under the smoke's own root, never the evidence folder: the smoke's cleanup removes it whatever happens.
         pristine = Path(env["HOME"]).parent / "pristine.noindex" / app.name
         pristine.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["ditto", str(app), str(pristine)], check=True, timeout=600)
+        run_bounded(["ditto", str(app), str(pristine)], check=True, timeout=600)
         failures = []
         slowest = 0.0
         waited = 0.0

@@ -32,6 +32,8 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -388,7 +390,7 @@ def resolve(repo: str, ref: str | None) -> str | None:
         return _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip() or None
     except subprocess.CalledProcessError:
         if len(ref) == 40:
-            subprocess.run(["git", "-C", repo, "fetch", "-q", "--no-tags", "--filter=blob:none", "origin", ref],
+            run_bounded(["git", "-C", repo, "fetch", "-q", "--no-tags", "--filter=blob:none", "origin", ref],
                            capture_output=True, timeout=300)
             try:
                 return _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip() or None
@@ -436,7 +438,7 @@ GH_TIMEOUT_S = 60
 
 def _run_gh(argv: list[str], stdin: str | None, check: bool) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(argv, input=stdin, capture_output=True, text=True, check=check, timeout=GH_TIMEOUT_S)
+        return run_bounded(argv, input=stdin, capture_output=True, text=True, check=check, timeout=GH_TIMEOUT_S)
     except subprocess.TimeoutExpired as error:
         raise subprocess.CalledProcessError(124, " ".join(argv[:3]), "", f"timed out after {GH_TIMEOUT_S} s") from error
 

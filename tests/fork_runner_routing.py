@@ -128,7 +128,6 @@ RELEASE_PUBLICATION_JOBS = {
 # test_every_release_environment_job_is_classified fails on a new one.
 RELEASE_JOBS_FORK_GATED = {
     "nightly-next-deltas": "builds and publishes post-feed deltas on the nightly build route; starts with the owner fork branch",
-    "retry-nightly-next": "re-dispatches nightly-next under release-next (cmux#81571); its runs-on starts with the owner fork branch",
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
@@ -137,6 +136,10 @@ RELEASE_JOBS_FORK_GATED = {
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
+    "upload-live-code-modules": "uploads the live code module outputs to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
+    "publish-live-code-variant": "publishes the notarized live code variant to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
@@ -146,11 +149,6 @@ RELEASE_JOBS_FORK_GATED = {
     "on manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner",
     "release-unadopted-nightly-next-source": "releases the R2 source reservation a signer did not adopt; needs "
     "admit-nightly-next-source's attempt, so it runs only where that owner-only job ran, on the nightly JIT runner",
-    "admit-manual-nightly-next-source": "reserves a manual publish's build source in R2 under release-next (#77825); "
-    "runs only when decide's manual_source_admission is true, which needs manaflow-ai/cmux's nightly-next ref (an "
-    "owner-only job), on the nightly JIT runner behind the owner fork branch",
-    "release-manual-nightly-next-source": "releases that manual R2 reservation after split publication; needs "
-    "admit-manual-nightly-next-source's attempt, so it runs only where that job ran, on the nightly JIT runner",
 }
 
 
@@ -387,161 +385,7 @@ FORK_GATE_EXEMPT = {
 }
 
 
-class ExpressionSyntaxError(ValueError):
-    pass
-
-
-_TOKEN = re.compile(
-    r"""
-    \s*(?:
-      (?P<string>'(?:[^']|'')*')
-    | (?P<number>-?\d+(?:\.\d+)?)
-    | (?P<op>&&|\|\||==|!=|<=|>=|[!<>()\[\],.*])
-    | (?P<name>[A-Za-z_][A-Za-z0-9_-]*)
-    )
-    """,
-    re.VERBOSE,
-)
-
-
-def _tokenize(source: str) -> list[tuple[str, str]]:
-    tokens: list[tuple[str, str]] = []
-    position = 0
-    source = source.rstrip()
-    while position < len(source):
-        match = _TOKEN.match(source, position)
-        if not match or match.end() == position:
-            raise ExpressionSyntaxError(f"unexpected {source[position:]!r}")
-        kind = match.lastgroup
-        assert kind is not None
-        tokens.append((kind, match.group(kind)))
-        position = match.end()
-    return tokens
-
-
-class _Parser:
-    """Recursive-descent parser for GitHub Actions `${{ }}` expressions.
-
-    Nodes are tuples:
-      ("or", [node, ...]) and ("and", [node, ...]), flattened;
-      ("not", node); ("cmp", op, left, right);
-      ("literal", source text); ("ref", "a.b['c'].*"); ("call", name, [args]).
-    A parenthesized `||` chain inside a `||` chain flattens into it, because
-    `a || (b || c)` evaluates exactly like `a || b || c`.
-    """
-
-    def __init__(self, source: str) -> None:
-        self.tokens = _tokenize(source)
-        self.index = 0
-
-    def parse(self) -> tuple:
-        node = self._or()
-        if self.index != len(self.tokens):
-            raise ExpressionSyntaxError(f"trailing {self.tokens[self.index][1]!r}")
-        return node
-
-    def _peek(self) -> str | None:
-        return self.tokens[self.index][1] if self.index < len(self.tokens) else None
-
-    def _take(self, expected: str | None = None) -> tuple[str, str]:
-        if self.index >= len(self.tokens):
-            raise ExpressionSyntaxError("unexpected end of expression")
-        token = self.tokens[self.index]
-        if expected is not None and token[1] != expected:
-            raise ExpressionSyntaxError(f"expected {expected!r}, got {token[1]!r}")
-        self.index += 1
-        return token
-
-    def _chain(self, operator: str, operand) -> tuple:
-        items = [operand()]
-        while self._peek() == operator:
-            self._take()
-            items.append(operand())
-        if len(items) == 1:
-            return items[0]
-        kind = "or" if operator == "||" else "and"
-        flat: list[tuple] = []
-        for item in items:
-            flat.extend(item[1] if item[0] == kind else [item])
-        return (kind, flat)
-
-    def _or(self) -> tuple:
-        return self._chain("||", self._and)
-
-    def _and(self) -> tuple:
-        return self._chain("&&", self._comparison)
-
-    def _comparison(self) -> tuple:
-        left = self._unary()
-        while self._peek() in ("==", "!=", "<", "<=", ">", ">="):
-            operator = self._take()[1]
-            left = ("cmp", operator, left, self._unary())
-        return left
-
-    def _unary(self) -> tuple:
-        if self._peek() == "!":
-            self._take()
-            return ("not", self._unary())
-        return self._primary()
-
-    def _primary(self) -> tuple:
-        kind, text = self._take()
-        if text == "(":
-            node = self._or()
-            self._take(")")
-            return node
-        if kind in ("string", "number") or (kind == "name" and text in ("true", "false", "null")):
-            return ("literal", text)
-        if kind != "name":
-            raise ExpressionSyntaxError(f"unexpected {text!r}")
-        if self._peek() == "(":
-            self._take()
-            args: list[tuple] = []
-            if self._peek() != ")":
-                args.append(self._or())
-                while self._peek() == ",":
-                    self._take()
-                    args.append(self._or())
-            self._take(")")
-            call = ("call", text, args)
-            # Keep the declared pool member selected by a RUNNER_POOLS
-            # property so expression test evaluators can resolve it from the
-            # repository's pool declaration. Preserve the historical AST for
-            # other fromJSON() property/index expressions.
-            if (text.lower() == "fromjson" and len(args) == 1 and args[0] == ("ref", "vars.RUNNER_POOLS")
-                    and self._peek() == "."):
-                self._take(".")
-                property_token = self._take()
-                if property_token[0] != "name":
-                    raise ExpressionSyntaxError(f"bad pool property {property_token[1]!r}")
-                return ("pool", property_token[1])
-            if self._peek() not in (".", "["):
-                return call
-            # e.g. fromJSON(x)[0]: an index into a call's result. Its refs are
-            # the call's, so keep the call and drop the index.
-            self._path("")
-            return call
-        return ("ref", self._path(text))
-
-    def _path(self, path: str) -> str:
-        while self._peek() in (".", "["):
-            if self._take()[1] == ".":
-                part = self._take()
-                if part[0] != "name" and part[1] != "*":
-                    raise ExpressionSyntaxError(f"bad property {part[1]!r}")
-                path += "." + part[1]
-            else:
-                inner = self._take()
-                if inner[0] not in ("string", "number") and inner[1] != "*":
-                    raise ExpressionSyntaxError(f"bad index {inner[1]!r}")
-                self._take("]")
-                path += f"[{inner[1]}]"
-        return path
-
-
-def parse_expression(source: str) -> tuple:
-    return _Parser(source).parse()
-
+from gha_expression_parser import ExpressionSyntaxError, _Parser, _TOKEN, _tokenize, parse_expression  # noqa: E402,F401
 
 def evaluate_runner_condition(node: tuple, context: dict[str, str]) -> bool | str:
     """Evaluate a runner-identity condition whose refs are strings.

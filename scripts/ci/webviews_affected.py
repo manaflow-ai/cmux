@@ -36,7 +36,8 @@ it from missing a test:
     gallery zone: any webviews non-code file, any webviews file nothing imports, and the files
     outside webviews/ the gallery server reads (GALLERY_OUTSIDE, the fixture roots) select
     them all. The harness that loads them (GALLERY_HARNESS) and the sweep helpers are pinned
-    by sha256; one edit turns the edges off until it is reviewed again. A test that reads,
+    by sha256; one edit turns the edges off until it is reviewed again (route_status names it, and the
+    pick's step summary prints it). A test that reads,
     spawns, routes, opens another URL or computes an option stays always-run;
   - an input every test loads (EVERY_TEST: webviews/package.json, bun.lock, bunfig, tsconfig,
     the React Compiler config, the preload bunfig loads before every file and what it imports,
@@ -107,9 +108,11 @@ UNTRACKED = re.compile(
     # cannot read (a gap before the paren, comments, or a computed path) taints it.
     r"|\brequire(?=\s|/)" + JS_GAP + r"\("
     r"|\brequire\((?!\s*[\"'])\s*(?=[\w$({\[/`])"
-    r"|import" + JS_GAP + r"\((?!\s*[\"'`])\s*(?=[\w$({\[/])"
-    r"|import" + JS_GAP + r"\(" + JS_GAP + r"`[^`]*\$\{"
-    r"|(from\s+|import\(\s*)[\"']cmux:|Bun\.spawn")
+    # (?<![\w$.]): a name ending in "import" (githubRefsStore.ts's wasm `gr_import(ptr, len)`) or a method
+    # `.import(` is no dynamic import.
+    r"|(?<![\w$.])import" + JS_GAP + r"\((?!\s*[\"'`])\s*(?=[\w$({\[/])"
+    r"|(?<![\w$.])import" + JS_GAP + r"\(" + JS_GAP + r"`[^`]*\$\{"
+    r"|(from\s+|(?<![\w$.])import\(\s*)[\"']cmux:|Bun\.spawn")
 UNTRACKED_OUTSIDE_SRC = re.compile(r"readFile|readdir|createServer\(|requireBrowserLane|spawnSync|execSync|execFile")
 TEMPLATE_IMPORT = re.compile(r"import\(\s*`(\.{1,2}/[^`$?]+)")
 # An asset imported with a query (`./fixture.md?raw`, `./clip.webp?url`): an edge to the asset itself.
@@ -156,7 +159,9 @@ GALLERY_ROOTS = (GALLERY_CONFIG, WEB + "src/gallery/frame/main.ts", WEB + "scrip
 # Files outside webviews/ the gallery server reads (galleryHost.ts, goldenLooks.ts, firstPartyPreviews.ts, plugins'
 # fs.allow): themes, the Swift design tunables and web theme, the pane build script, the fixture index and the
 # schemas it serves, first-party previews, example looks. The fixture index's roots are added at run time.
-GALLERY_OUTSIDE = re.compile(r"^(Resources/|Packages/macOS/CmuxNext/Sources/CmuxNextDesign/|schemas/|examples/looks/"
+# examples/, not examples/looks/ alone: goldenLooks.ts's discoverLooks (CMUX_GOLDEN_EVERY_LOOK=1) walks every setup
+# folder and themes/*.json under examples/ (2026-12-15 review).
+GALLERY_OUTSIDE = re.compile(r"^(Resources/|Packages/macOS/CmuxNext/Sources/CmuxNextDesign/|schemas/|examples/"
                              r"|first-party-apps/[^/]+/preview/|scripts/cmux-next/build-agent-pane-web\.sh$)")
 # The reviewed harness: every module in GALLERY_ROOTS' closures, galleryFrame.ts's and requireBrowserLane.ts's that
 # reads files, spawns or imports what no graph follows. Their reads are the zone above (webviews/ non-graph files,
@@ -170,42 +175,56 @@ GALLERY_HARNESS = {
     "webviews/dev-server/editorHost.ts": "775ebfb6949361f9783d5b9a66c2bc6ca3c3951a448cfb7e087cbe15cf1c1e39",
     "webviews/dev-server/firstPartyPreviews.ts": "a03b66effef3f17a9a6266ceaf7f447fe08c5e3d99366c0ff34d3cd8dd8b60f5",
     "webviews/dev-server/galleryHost.ts": "76c2f1a4d2628a31c29490ba256f20ac457f10e460f59c5d881092f0edad9778",
-    "webviews/dev-server/galleryLive.ts": "416f427f016a38ed2a58a7d05cea0dc4496d9a21d749912dfa7f7bdea45748cd",
-    "webviews/dev-server/goldenLooks.ts": "042104cbaebef90fc8578375b604ff9d18996176be7b64d8525963007f115aa6",
+    "webviews/dev-server/galleryLive.ts": "130f2358b4e065859ee7ee19dbeb972569ea892a3f5b0b84b04a065ce0e58f18",
+    "webviews/dev-server/goldenLooks.ts": "cdd18cba08fc067145e6255ac8cddf3d15cd5de1658a99fd704a4900ac42865b",
     "webviews/dev-server/markdownHost.ts": "0f089dd4131797750e5f12d6e7db4a82361c9c6403eff6afc43a88135c58f9e1",
-    "webviews/dev-server/perfLint.ts": "8fb5e8907322ad2a74bb06a02805df730b295fc8a5f1969823e82a80118a2230",
-    "webviews/dev-server/plugins.ts": "bdb2657673982829b79b8ff73be9f2552fec1fb0e6dd971256c5b903e8ab562c",
+    "webviews/dev-server/perfLint.ts": "62dce7b6e024b42d4d61d9f95c2af97c6a51ee90193dc43f7516117eb55f9334",
+    "webviews/dev-server/plugins.ts": "b0a1c69fb06ecda697afd461c1fd832184e495a6910952243a2603ad539dbf65",
     "webviews/dev-server/viewerEmptyHost.ts": "00d07085fc72ae42a23409117789a397b23e18fd51fa7884dc7c520f07b5a772",
-    "webviews/reactCompiler.mjs": "cf69080f14637c1d71ef8defe0b2373072c85ac554eb0e766f628783a396f38d",
-    "webviews/scripts/agent-pane/artifactRuntimePlugin.mjs": "3d0b42f53ce581e23083ffeacbdfcce6850563096dacf272e029265abc5e6302",
-    "webviews/scripts/agent-pane/frameSites.mjs": "c9bf51c01da0196c88d0044e5ae06f82eece1a17ba911d3e259ca0479ce4e913",
+    "webviews/reactCompiler.mjs": "62280df97fd477cd94bdae1d259d12335d7a9141e6e476a320abeb8b914d112e",
+    "webviews/scripts/agent-pane/artifactRuntimePlugin.mjs": "5dcaa3c9f59db0efd461ac65f010ddec81ce0cf59174a7dae9c1477bf3be490d",
+    "webviews/scripts/agent-pane/frameSites.mjs": "b5def726639c45a07a1fa8216fe2eb276d946c4f09fba4b1d5a638fb90e70b0d",
     "webviews/scripts/agent-pane/jsonParsePlugin.mjs": "42cfa8b6f0fb61a98a49ccbb3644c20e7ca7fc75964578d19a0033ade435086e",
     "webviews/scripts/agent-pane/katexStylePlugin.mjs": "ac55c5b747f9baa4db25e2a23d4407d336c390499f7f93bdff7c2e453540f9c2",
-    "webviews/scripts/agent-pane/reactCompilerPlugin.mjs": "a293c15161984bf6d32a14b865b9859ce46a85fac68c5f20ee93763af21a508d",
+    "webviews/scripts/agent-pane/reactCompilerPlugin.mjs": "7534e372f8829375769913fc84f68121f24cabba1a490a1105f1a61458674a1a",
     "webviews/scripts/agent-pane/tailwindCompile.mjs": "6a78ccc7e85c6c923c353687765af998adafc94dd5482b0d5b32e8f1c9342d08",
-    "webviews/scripts/pages/gen-design-scale.mjs": "de97c6b6ac0deea3933079cb7ef1e6ac601ea24cb11f28f187bab4c47c3bb2ee",
+    "webviews/scripts/pages/gen-design-scale.mjs": "51d0bde7bee22792c8c5f3150ba96a135a865a60700735de2d3c52dc19605f5c",
     "webviews/scripts/bundle-metafile.mjs": "831962bec2e77c7b0fd92c3a058e4513d3c995b0e6d82981ce8c52389cda4840",
-    "webviews/scripts/gallery/entries.ts": "43ae4eb980d25a0745ebc95a70c23a99a51dc464a8c910c8ca350f7ff7be58ea",
-    "webviews/scripts/packed-shiki-data.mjs": "334a89d6ac88c7f2b7704aa80687ff946329d408b029042ba61278932d41e88b",
+    "webviews/scripts/gallery/entries.ts": "a7ea7d019c485de493fc343e7466c694fee866f9f34147a83fe2b93d5cbcc95c",
+    "webviews/scripts/packed-shiki-data.mjs": "064d7ca377084e62d12be842a7933a432477b92ea64cf8dc3423a97161b9c9d0",
     "webviews/src/diff-viewer/importHunks.ts": "734e4b333f6d11f9c6cfbe52b890712ddb5a8527aa763fbe01d13a72066cee44",
     "webviews/src/gallery/entryStore.ts": "c04482199aa91b40359f5b88c25d4c1e7e23cfecc26e8c1530aade0ff8777842",
-    "webviews/src/gallery/frame/liveErrors.ts": "f553033653f2ca9e6a7a1277e9351452001f70bc55a91861d8c1bc16ea50b5bc",
-    "webviews/src/gallery/registry.ts": "26564ec915a72c5f3eb1d00766c1c6d42354ae922bb0ee1b73ccb535e4744ff4",
-    "webviews/src/pages/editor/main.tsx": "fcf6a290b299f6c48b38fcedfbcc551c5c0186362ea671df603ab9b40d8982f3",
-    "webviews/src/pages/editor/view.ts": "6c142785fe0b2f042a1739163e636962cdc6846700f06b56b15f5785ca8556f9",
-    "webviews/test/support/galleryFrame.ts": "1f9eb44639c07f42cd34050c8a02454537c52be5152f778904f8a9ed7d0ab3c0",
-    "webviews/test/support/requireBrowserLane.ts": "150ec45c9b3aeb1e9781442bbfc85f44ec5ff65e06babe0c429da4efe94a3890",
+    "webviews/src/gallery/frame/liveErrors.ts": "77aa8acc2c3d19242d94060cea81932a266a1d0ea1f847e5d9230666a7cdbb47",
+    "webviews/src/gallery/registry.ts": "d271a4d80a5f2ae592db403d4743170303da9969b132e63547743209384c7d6e",
+    "webviews/src/pages/editor/main.tsx": "16d06893a07e72f1126d921a2ff859529beb633411c38958f5fcbd93b66433ca",
+    "webviews/src/pages/editor/view.ts": "6a96f8417dd59e9914cfb7ce2c07db2ad35fe137f06f12541ddf4b8b60113a3b",
+    "webviews/test/support/galleryFrame.ts": "5465b1e75cfe8b888c092a46ee813114519487e3b39b75d5848f0a41d32dae39",
+    "webviews/test/support/requireBrowserLane.ts": "8196048b132d85e4dcb72e8478e21c538c2cb9b0d22b19dba544d4e4fb94fa20",
     "webviews/test/support/systemChrome.ts": "0507f6cb924086aa87d15a541c3bec4387e0ecddf70544e6d2505e3d56b9961b",
-    "webviews/vite.config.acpmux-pane.mjs": "b693a61ac81f7bdd2a2fd23c7852d1fab11cfaf18fcee75f9a7eae21b0f345c3",
-    "webviews/vite.config.settings-page.mjs": "2f522df32899cae1068eef1085ad3309fdeebf08cf9b38d35875c67d74f8b077",
+    "webviews/vite.config.acpmux-pane.mjs": "a45b0ee7dab741321f5c2bdb3ad9a64a416f9bf94b5c7b0791809ed1765f9ef4",
+    "webviews/vite.config.settings-page.mjs": "8769fda05d90d1778c3311e4a6643cfa12739884e630f61179f6f098bdc9915b",
     "webviews/scripts/agent-pane/paneLocales.mjs": "9cc8c34c48d1da374160cf266a19134cd32f67c593e0a803753fa6d356202093",
-    "webviews/scripts/pages/split-strings.mjs": "58c8e95e8abcc440e30a36fdb4ab44da20cc203a4c7f5f2a6dd20b063930de5b",
+    "webviews/scripts/pages/split-strings.mjs": "8fef007f1a374f29237c9aa7d4ddd5ad71767ae3934c37cd6bc3e8412b47de8e",
     # GALLERY_ROOTS' closure modules the graph cannot follow: bundle.mjs reads only its own outputs (outfile and
     # its chunks/); frameOwners.ts's dynamic import is chunks/frame-sites.js beside the document (none in the gallery);
     # customizeLooks.ts's import.meta.glob reads examples/looks/*/cmux-setup.json (GALLERY_OUTSIDE).
-    "webviews/scripts/agent-pane/bundle.mjs": "87c755f96e7e58d80ee81bfe5a047b26f2b3de221f7e7795cc2497fc9e506f6a",
+    "webviews/scripts/agent-pane/bundle.mjs": "4a6831c3817eb8b3a9698d0dc726e3c74a677aa8ee93c16efe363847e38ba088",
     "webviews/src/agent-session/acpmux/frameOwners.ts": "99c31528e5b7e676cb9aee8e069cd77f8cee5feb8af52119801287a48cd6c37e",
     "webviews/src/pages/settings/customizeLooks.ts": "a363b52647f381cb53ced55783fddd32e0e82716bdcdaaae2f0926efaeed2cfa",
+    # Reviewed 2026-12-15 (plugins.ts's dev-server plugins, bundle.mjs's esbuild plugins): each reads only what the
+    # served page already loads or the bundle writes, never a path a test's change picks.
+    #   - deferDirRescan.ts defers chokidar's folder re-reads after a save; reads nothing itself.
+    #   - fastSaveWatch.ts: one recursive fs.watch of the root, stat of the saved file, re-emitted as Vite's event.
+    #   - hotSwapTiming.ts: the saved file's mtime and a timing log it appends under the dev state folder.
+    #   - tailwindOnNewClasses.ts: reads stylesheets (webviews non-code files: the gallery zone) and their @imports.
+    #   - classicScript.mjs: reads the bundle's own outputs and the modules esbuild loads (args.path), writes outputs.
+    #   - packedShikiPlugin.mjs: reads the module esbuild loads (args.path), as packed-shiki-data.mjs's Vite half.
+    "webviews/dev-server/deferDirRescan.ts": "dc546dd67d8b52806ac2d690026b77811219a611b80b401a35d4f917d0029baa",
+    "webviews/dev-server/fastSaveWatch.ts": "c29ad4e192139e94bb77128743bd93b4e31a9baef227c53d3ea605719d43e696",
+    "webviews/dev-server/hotSwapTiming.ts": "081888035356b9609f43484b572001e4dd0ec8f7ac82983fe0f5fdc962c20b2a",
+    "webviews/dev-server/tailwindOnNewClasses.ts": "5904f82bba10fbd55f2678aa4d5a9836801d75f26806eb2f88b94e70560e4bac",
+    "webviews/scripts/agent-pane/classicScript.mjs": "7b9e8d741bbe68d8092c7902bd0ea803d05071a670d5080cc648ef3070666996",
+    "webviews/scripts/agent-pane/packedShikiPlugin.mjs": "d7a2144b0652d1e067415671cb609063bedb7f688832f55d17b790e60a7cb15e",
 }
 # galleryFrame.ts's own test for the file that defines an entry id (galleryEntryPath).
 GALLERY_ID_LINE = re.compile(r'^\s*id:\s*"([^"\n]+)",?\s*$', re.M)
@@ -255,6 +274,106 @@ STRING_LITERAL = re.compile(r"""["']([a-z0-9][a-z0-9.-]*)["']""")
 JS_COMMENTS = re.compile(r"/\*[\s\S]*?\*/|(?<![:\"'`\\])//[^\n]*")
 
 
+# The pins a cmux tree carries itself (renewed in the same pull request that edits a pinned file, so feat-cmux-next
+# never holds a stale one: `webviews_affected.py --pins check` refuses the pull request otherwise). Without the file
+# the pins above count. Its values are loader signatures, "sig:<sha256>" of a file's loader lines (LOADER: what reads,
+# spawns, imports a computed path or names a path); an edit elsewhere in the file keeps the pin.
+PINS_FILE = WEB + "route-pins.json"
+PIN_KINDS = ("harness", "sweep", "runtime")
+LOADER = re.compile(r"""["'`][^"'`\n]*/[^"'`\n]*["'`]|\bpath\.\w+\(|process\.env|homedir|import\.meta|__dirname"""
+                    r"|fileURLToPath")
+
+
+def loader_lines(text: str) -> list[str]:
+    """The lines of a module that decide what it loads beyond its static imports: a match of UNTRACKED,
+    UNTRACKED_OUTSIDE_SRC or LOADER (a quoted path, path.* calls, the environment, the home folder), comments and
+    static import lines left out; and every UNTRACKED match whole (one can span lines)."""
+    body = JS_COMMENTS.sub("", text)
+    out = []
+    for line in body.splitlines():
+        s = line.strip()
+        if s and not STATIC_IMPORT.fullmatch(s) and (UNTRACKED.search(s) or UNTRACKED_OUTSIDE_SRC.search(s)
+                                                       or LOADER.search(s)):
+            out.append(s)
+    return out + sorted(m.group(0) for m in UNTRACKED.finditer(body))
+
+
+def signature(text: str) -> str:
+    return "sig:" + hashlib.sha256("\n".join(loader_lines(text)).encode()).hexdigest()
+
+
+def pin_matches(root: Path, f: str, digest: str) -> bool:
+    try:
+        data = (root / f).read_bytes()
+    except OSError:
+        return False
+    if digest.startswith("sig:"):
+        return signature(data.decode("utf-8", errors="replace")) == digest
+    return hashlib.sha256(data).hexdigest() == digest
+
+
+def tree_pins(root: Path) -> tuple[dict[str, str], dict[str, str], dict[str, str], str]:
+    """(harness, sweep, runtime pins, where from): the tree's PINS_FILE when it reads, else the pins above."""
+    try:
+        doc = json.loads((root / PINS_FILE).read_text(encoding="utf-8"))
+        kinds = [doc[k] for k in PIN_KINDS]
+        if all(isinstance(k, dict) and all(isinstance(v, str) for v in k.values()) for k in kinds):
+            return (*kinds, PINS_FILE)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return dict(GALLERY_HARNESS), dict(SWEEP_HELPERS), dict(RUNTIME_LOADS), "webviews_affected.py"
+
+
+def stale_tree_pins(root: Path) -> list[str]:
+    """The tree's PINS_FILE pins whose file is gone or not as reviewed: no import graph, so a guard runs it on every
+    pull request in about a second."""
+    harness, sweep, runtime, _ = tree_pins(root)
+    return [f"stale pin ({kind}): {f}, now {signature_of(root, f)}" for kind, pins in zip(PIN_KINDS, (harness, sweep, runtime))
+            for f, digest in sorted(pins.items()) if not pin_matches(root, f, digest)]
+
+
+def signature_of(root: Path, f: str) -> str:
+    try:
+        return signature((root / f).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return "gone (drop its pin)"
+
+
+def pins_problems(sel: "Selector") -> list[str]:
+    """What keeps the route edges from being whole at this tree: stale pins, and modules the import graph cannot
+    follow in the gallery roots' imports that no pin covers."""
+    out = [f"stale pin ({kind}): {f}" for kind, pins in zip(PIN_KINDS, (sel.harness_pins, sel.sweep_pins,
+                                                                        sel.runtime_pins)) for f in sel.stale(pins)]
+    out += [f"unpinned module the graph cannot follow in the gallery roots' imports: {f}" for f in sel.unpinned_roots()]
+    return out
+
+
+def renew_pins(root: Path) -> tuple[dict, list[str]]:
+    """The tree's pins at its current loader signatures, plus the unpinned root modules (to review), minus gone files;
+    and the files whose pin changed."""
+    sel = Selector(root)
+    kinds = {"harness": dict(sel.harness_pins), "sweep": dict(sel.sweep_pins), "runtime": dict(sel.runtime_pins)}
+    for f in sel.unpinned_roots():
+        kinds["harness"][f] = ""
+    changed: list[str] = []
+    for pins in kinds.values():
+        for f in sorted(pins):
+            if not (root / f).is_file():
+                del pins[f]
+                changed.append(f)
+                continue
+            new = signature((root / f).read_text(encoding="utf-8", errors="replace"))
+            if pins[f] != new:
+                pins[f] = new
+                changed.append(f)
+    doc = {"about": "webviews_affected.py route pins: loader signatures of the gallery harness, sweep helpers and "
+                    "runtime loads. Renew with `python3 scripts/ci/webviews_affected.py --pins renew` after reading "
+                    "the loader lines it prints: each may read only the gallery zone (webviews/ non-code files, "
+                    "GALLERY_OUTSIDE).",
+           **{k: dict(sorted(v.items())) for k, v in kinds.items()}}
+    return doc, sorted(set(changed))
+
+
 class Selector:
     def __init__(self, root: Path):
         self.root = root
@@ -270,24 +389,58 @@ class Selector:
         for target, importers in self.graph.importers.items():
             for source in importers:
                 self.imports.setdefault(source, set()).add(target)
-        untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text)
+        self._closures: dict[str, set[str]] = {}
+        untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text, f.startswith(WEB + "src/"))
                      or (not f.startswith(WEB + "src/") or f in self.graph.tests) and UNTRACKED_OUTSIDE_SRC.search(text)}
-        reviewed = {f for f, digest in RUNTIME_LOADS.items() if NARROW and f in self.text
-                    and hashlib.sha256((root / f).read_bytes()).hexdigest() == digest}
+        self.harness_pins, self.sweep_pins, self.runtime_pins, self.pins_from = tree_pins(root)
+        reviewed = {f for f, digest in self.runtime_pins.items() if NARROW and f in self.text
+                    and pin_matches(root, f, digest)}
+        self._untracked = untracked
         self.always = {t for t in self.graph.tests if self.closure(t) & (untracked - reviewed)}
         self.preload = self.closure(PRELOAD)
+        # Why a route edge layer is off or partly off (route_status): a stale pin or a module the graph cannot follow
+        # turned it off, and its tests stay always-run (on a pull request: only the post-merge batch runs them).
+        self.route_off: list[str] = [] if GALLERY_EDGES else [
+            "off by CI_WEBVIEWS_GALLERY_EDGES=0 or CI_WEBVIEWS_NARROW_SELECTION=0"]
+        self.route_notes: list[str] = []  # what to tidy that turns nothing off
+        self._route_hits: set[str] = set()  # the files a sweep or page layer turned off for
         self.gallery: dict[str, set[str]] = self.gallery_stages(untracked - reviewed) if GALLERY_EDGES else {}
         self.always -= set(self.gallery)
         for test, entries in self.gallery.items():
             for target in (*GALLERY_ROOTS, *entries):
                 self.imports.setdefault(test, set()).add(target)
                 self.graph.importers.setdefault(target, set()).add(test)
+        if self.gallery:
+            self._closures.clear()
         self.css_texts: dict[str, str] | None = None
         self.gallery_outside = [root.rstrip("/") + "/" for root in self.fixture_roots()]
 
     def pinned(self, pins: dict[str, str]) -> bool:
-        return all(f in self.text and hashlib.sha256((self.root / f).read_bytes()).hexdigest() == digest
-                   for f, digest in pins.items())
+        return not self.stale(pins)
+
+    def stale(self, pins: dict[str, str]) -> list[str]:
+        """The pinned files that are not as reviewed (a content pin: any edit; a sig: pin: a loader line edited), or
+        gone."""
+        return sorted(f for f, digest in pins.items() if f not in self.text or not pin_matches(self.root, f, digest))
+
+    def unpinned_roots(self) -> list[str]:
+        """Modules the graph cannot follow in GALLERY_ROOTS' imports that no harness pin covers."""
+        base = set().union(*(self.closure(r) for r in GALLERY_ROOTS))
+        return sorted((base & self._untracked) - set(self.harness_pins))
+
+    def route_status(self) -> str:
+        """One line on the route edges (gallery stage, sweep and Vite page tests): how many tests they map, and why
+        any layer is off. A stale pin or a module the graph cannot follow turns a layer off without a red; this line
+        is where that shows (the pick's step summary)."""
+        state = f"{len(self.gallery)} browser tests mapped to the pages they load"
+        notes = "".join(f"; note: {n}" for n in self.route_notes)
+        if not self.route_off:
+            return f"on: {state}{notes}"
+        return f"{'off' if not self.gallery else 'partly off'} ({state}): " + "; ".join(self.route_off) + notes
+
+    def _off(self, layer: str, why: str, files: list[str]) -> None:
+        shown = ", ".join(f.removeprefix(WEB) for f in files[:8]) + (f" and {len(files) - 8} more" if len(files) > 8 else "")
+        self.route_off.append(f"{layer} off: {why}: {shown}")
 
     def fixture_roots(self) -> list[str]:
         try:
@@ -298,12 +451,24 @@ class Selector:
 
     def gallery_stages(self, untracked: set[str]) -> dict[str, set[str]]:
         """The always-run tests proven to be gallery stage tests, each with the entry files it opens."""
-        if not self.pinned(GALLERY_HARNESS):
-            return {}
-        harness = set(GALLERY_HARNESS)
+        # A stale pin (edited since review) is no longer reviewed: it counts as a module the graph cannot follow, so
+        # only the tests that reach it stay always-run. Every stage test reaches GALLERY_ROOTS' closure, so a stale
+        # or unfollowed module there still turns every route edge off.
+        stale = set(self.stale(self.harness_pins))
+        harness = set(self.harness_pins) - stale
+        bad = (untracked - harness) | stale
         base = set().union(*(self.closure(r) for r in GALLERY_ROOTS))
-        if (base & untracked) - harness:
+        base_stale = sorted(base & stale)
+        dynamic = sorted((base & untracked) - harness - stale)
+        if base_stale:
+            self._off("every route edge", f"{len(base_stale)} GALLERY_HARNESS pins in the gallery roots' imports are "
+                      "stale (edited since review; re-review and renew the sha256)", base_stale)
+        if dynamic:
+            self._off("every route edge", f"{len(dynamic)} modules the import graph cannot follow (a file read, a "
+                      "spawn, a computed import) are in the gallery roots' imports and not in GALLERY_HARNESS", dynamic)
+        if base_stale or dynamic:
             return {}
+        degraded: dict[str, set[str]] = {}  # stale pin: the always-run tests it keeps out of the route edges
         # Entry id to the gallery files with galleryEntryPath's `id: "<id>"` line (more than one: it throws).
         ids: dict[str, set[str]] = {}
         for f, text in self.text.items():
@@ -314,12 +479,17 @@ class Selector:
         pages: dict[str, set[str] | None] = {}
         sweep: set[str] | None = None
         for test in sorted(self.always):
+            hit = self.closure(test) & stale
+            for f in hit:
+                degraded.setdefault(f, set()).add(test)
+            if hit:
+                continue
             helpers = (self.closure(test) & untracked) - harness - {test}
             if any(f.startswith(WEB + "src/") for f in helpers):
                 continue
-            if helpers and helpers <= set(SWEEP_HELPERS):
+            if helpers and helpers <= set(self.sweep_pins):
                 if sweep is None:
-                    sweep = self.sweep_edges(ids, untracked - harness - set(SWEEP_HELPERS))
+                    sweep = self.sweep_edges(ids, bad - set(self.sweep_pins))
                 body = STATIC_IMPORT.sub("", JS_COMMENTS.sub("", self.text[test]))
                 configs = set(re.findall(r"vite\.config[\w.-]*", body))
                 if sweep and SWEEP_TEXT.fullmatch(body) and configs <= {GALLERY_CONFIG.removeprefix(WEB)}:
@@ -334,7 +504,7 @@ class Selector:
                 if self.stage_text(test, config) is None or any(self.stage_text(f, config) is None for f in helpers):
                     continue
                 if config not in pages:
-                    pages[config] = self.page_edges(config, untracked - harness)
+                    pages[config] = self.page_edges(config, bad)
                 if pages[config] is not None:
                     out[test] = pages[config]
                 continue
@@ -350,18 +520,33 @@ class Selector:
                 continue
             entries = set().union(*found)
             reach = set().union(*(self.closure(e) for e in entries))
-            if not (reach & untracked) - harness:
+            for f in reach & stale:
+                degraded.setdefault(f, set()).add(test)
+            if not reach & bad:
                 out[test] = entries
+        idle = sorted(stale - set(degraded) - self._route_hits)
+        if idle:
+            self.route_notes.append(f"{len(idle)} stale GALLERY_HARNESS pins no mapped test reaches (renew or drop "
+                                    "them): " + ", ".join(f.removeprefix(WEB) for f in idle[:8]))
+        if degraded:
+            files = sorted(degraded, key=lambda f: (-len(degraded[f]), f))
+            self._off(f"{len(set().union(*degraded.values()))} tests (the rest stay mapped)",
+                      f"{len(files)} stale GALLERY_HARNESS pins they reach", [f"{f} ({len(degraded[f])})" for f in files])
         return out
 
     def sweep_edges(self, ids: dict[str, set[str]], untracked: set[str]) -> set[str]:
         """Every gallery entry file and the sweep helpers, or nothing when the helpers' pins or an entry's reach fail."""
-        if not self.pinned(SWEEP_HELPERS):
+        stale = self.stale(self.sweep_pins)
+        if stale:
+            self._off("sweep tests", f"{len(stale)} SWEEP_HELPERS pins are stale", stale)
             return set()
         entries = set().union(*ids.values())
-        if any(self.closure(e) & untracked for e in entries):
+        dynamic = sorted(set().union(*(self.closure(e) & untracked for e in entries)))
+        if dynamic:
+            self._route_hits |= set(dynamic)
+            self._off("sweep tests", "gallery entries reach stale pins or modules the import graph cannot follow", dynamic)
             return set()
-        return entries | set(SWEEP_HELPERS)
+        return entries | set(self.sweep_pins)
 
     def page_edges(self, config: str, untracked: set[str]) -> set[str] | None:
         """The config and every HTML page's module scripts under its root, or None when one cannot be followed."""
@@ -374,6 +559,7 @@ class Selector:
                 src = re.search(r"""\bsrc\s*=\s*["']([^"']+)["']""", attrs)
                 if not src:
                     if "type" in attrs and "module" in attrs and re.search(r"\bimport\b", body):
+                        self._off(f"{config.removeprefix(WEB)} page tests", "an inline module script's imports", [page])
                         return None  # an inline module's imports: not followed
                     continue
                 spec = src.group(1).split("?")[0]
@@ -382,10 +568,16 @@ class Selector:
                 target = (os.path.normpath(root + spec) if spec.startswith("/")
                           else os.path.normpath(os.path.join(os.path.dirname(page), spec)))
                 if target not in self.graph.known:
+                    self._off(f"{config.removeprefix(WEB)} page tests", "a page script that is not a known file", [page])
                     return None
                 out.add(target)
         reach = set().union(*(self.closure(f) for f in out))
-        return None if reach & untracked else out
+        if reach & untracked:
+            self._route_hits |= reach & untracked
+            self._off(f"{config.removeprefix(WEB)} page tests", "its pages reach stale pins or modules the import graph "
+                      "cannot follow", sorted(reach & untracked))
+            return None
+        return out
 
     def stage_text(self, f: str, config: str = GALLERY_CONFIG) -> str | None:
         """A stage test's or its helper's text without comments and static imports, or None when it does what no
@@ -451,10 +643,19 @@ class Selector:
 
     def closure(self, path: str) -> set[str]:
         """`path` and every module it imports, transitively."""
-        seen, frontier = {path}, [path]
+        cached = self._closures.get(path)
+        if cached is not None:
+            return cached
+        seen, frontier = {path}, {path}
         while frontier:
-            frontier = [i for f in frontier for i in self.imports.get(f, ()) if i not in seen]
-            seen.update(frontier)
+            nxt: set[str] = set()
+            for f in frontier:
+                for i in self.imports.get(f, ()):
+                    if i not in seen:
+                        seen.add(i)
+                        nxt.add(i)
+            frontier = nxt
+        self._closures[path] = seen
         return seen
 
     def reaching(self, path: str) -> set[str]:
@@ -564,14 +765,29 @@ DOC_COMMENT = re.compile(r"^[ \t]*/\*\*[\s\S]*?\*/", re.M)
 LINE_COMMENT = re.compile(r"^[ \t]*//[^\n]*", re.M)
 
 
-def outside_doc(pattern: re.Pattern[str], text: str) -> bool:
+def outside_doc(pattern: re.Pattern[str], text: str, app: bool = False) -> bool:
     """Whether pattern matches text somewhere other than inside a line-opening doc or line comment (always, unless
-    narrow)."""
+    narrow). In app code (APP: a file under webviews/src/) a match inside a template literal's text on its line is
+    data too: harnessRows.ts builds a shell command whose `node -e "... require(process.argv[1]) ..."` no module
+    runs."""
     if not NARROW:
         return bool(pattern.search(text))
+    matches = list(pattern.finditer(text))
+    if not matches:
+        return False
     docs = [m.span() for m in DOC_COMMENT.finditer(text)] if "/**" in text else []
     docs += [m.span() for m in LINE_COMMENT.finditer(text)] if "//" in text else []
-    return any(not any(a <= m.start() < b for a, b in docs) for m in pattern.finditer(text))
+    return any(not any(a <= m.start() < b for a, b in docs) and not (app and in_template_text(text, m.start()))
+               for m in matches)
+
+
+def in_template_text(text: str, at: int) -> bool:
+    """Whether AT lies in a template literal's text that opened earlier on the same line: an odd count of backticks
+    before it on the line, and no `${` since the last one (an interpolation is code). A template that spans lines
+    reads as code (more is always-run, never less)."""
+    line = text[text.rfind("\n", 0, at) + 1:at]
+    ticks = len(re.findall(r"(?<!\\)`", line))
+    return ticks % 2 == 1 and "${" not in line[line.rfind("`"):]
 
 
 def call_args(text: str, name: str) -> list[str]:
@@ -594,10 +810,17 @@ def changed(root: Path, base: str, head: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", required=True)
+    ap.add_argument("--base")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    ap.add_argument("--pins", choices=("check", "renew"),
+                    help=f"check: exit 1 when a route pin in {PINS_FILE} is stale or a root module is unpinned; "
+                         "renew: rewrite it at the current loader signatures and print the loader lines to review")
     args = ap.parse_args(argv)
+    if args.pins:
+        return pins_main(args.repo, args.pins)
+    if not args.base:
+        ap.error("--base is required without --pins")
     try:
         files = changed(args.repo, args.base, args.head)
     except subprocess.CalledProcessError as err:
@@ -605,6 +828,7 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 0
     selector = Selector(args.repo)
+    print(f"webviews affected: route edges {selector.route_status()}", file=sys.stderr)
     selected, why = selector.select(files)
     if not selected:
         print(f"webviews affected: every file runs: {why}", file=sys.stderr)
@@ -613,6 +837,35 @@ def main(argv: list[str] | None = None) -> int:
     for f in sorted(selected):
         print(f.removeprefix(WEB))
     return 0
+
+
+def pins_main(root: Path, mode: str) -> int:
+    if mode == "renew":
+        doc, changed = renew_pins(root)
+        (root / PINS_FILE).write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+        print(f"webviews affected: {PINS_FILE}: {len(changed)} pins renewed", file=sys.stderr)
+        for f in changed:
+            if (root / f).is_file():
+                lines = loader_lines((root / f).read_text(encoding="utf-8", errors="replace"))
+                print(f"--- {f}: its loader lines (each may read only the gallery zone):", file=sys.stderr)
+                for line in lines:
+                    print(f"    {line[:160]}", file=sys.stderr)
+        return 0
+    sel = Selector(root)
+    if sel.pins_from != PINS_FILE:
+        print(f"webviews affected: {PINS_FILE} is missing or unreadable: run "
+              "`python3 scripts/ci/webviews_affected.py --pins renew` and commit it", file=sys.stderr)
+        return 1
+    problems = pins_problems(sel)
+    if not problems:
+        print(f"webviews affected: route pins whole ({sel.route_status()})", file=sys.stderr)
+        return 0
+    print("::error title=webviews route pins::This change leaves a route pin stale, so the browser tests mapped to "
+          "the pages they load would run only after merge. Read the loader lines of each file below, then run "
+          f"`python3 scripts/ci/webviews_affected.py --pins renew` and commit {PINS_FILE}.", file=sys.stderr)
+    for p in problems:
+        print(f"webviews affected: {p}", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 2026-11-14T14:46:56.0360710Z Current runner version: '2.338.2'
-2026-11-14T14:46:56.0364660Z Runner name: 'cmuxs-mac-mini-5-glaeda-7'
-2026-11-14T14:46:56.0365200Z Runner group name: 'glaeda-minis'
+2026-11-14T14:46:56.0364660Z Runner name: 'runner-redacted'
+2026-11-14T14:46:56.0365200Z Runner group name: 'runner-redacted'
 2026-11-14T14:46:56.0365890Z Machine name: 'cmuxs-Mac-mini-4'
 2026-11-14T14:46:56.0367880Z ##[group]GITHUB_TOKEN Permissions
 2026-11-14T14:46:56.0370310Z Actions: read
@@ -21,18 +21,18 @@
 2026-11-14T14:46:59.3073440Z Download action repository 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a' (SHA:043fb46d1a93c77aae656e7c1c64a875d1fc6a0a)
 2026-11-14T14:46:59.8983750Z Complete job name: cmux-next generated files
 2026-11-14T14:46:59.9338860Z A job started hook has been configured by the self-hosted runner administrator
-2026-11-14T14:46:59.9400900Z ##[group]Run '/Users/cmux/actions-runner-glaeda-7/glaeda-hooks/job-started.sh'
+2026-11-14T14:46:59.9400900Z ##[group]Run '/Users/cmux/runner-redacted/runner-redacted/job-started.sh'
 2026-11-14T14:46:59.9409480Z shell: /opt/homebrew/bin/bash --noprofile --norc -e -o pipefail {0}
 2026-11-14T14:46:59.9409820Z ##[endgroup]
-2026-11-14T14:47:00.4914230Z /Users/cmux/actions-runner-glaeda-7/glaeda-hooks/glaeda-cmux-runner-hook:5286: DeprecationWarning: This process (pid=19452) is multi-threaded, use of fork() may lead to deadlocks in the child.
+2026-11-14T14:47:00.4914230Z /Users/cmux/runner-redacted/runner-redacted/runner-redacted:5286: DeprecationWarning: This process (pid=19452) is multi-threaded, use of fork() may lead to deadlocks in the child.
 2026-11-14T14:47:00.5012470Z   child = os.fork()
-2026-11-14T14:47:01.4365650Z glaeda-cmux-runner-hook: admitted: workflow_dispatch on manaflow-ai/cmux; holding 6/14 units for generated-files (isolated; holder 19490, watching pid 19225); compiles with 6 cores (CMUX_CI_CPU_BUDGET, 7 variables)
-2026-11-14T14:47:01.8413970Z glaeda-cmux-runner-hook: test keychain cmux-ci.keychain-db unlocked and default
-2026-11-14T14:47:01.8545510Z glaeda-cmux-runner-hook: test keychain: GUI session unlock started
-2026-11-14T14:47:01.8576360Z /Users/cmux/actions-runner-glaeda-7/glaeda-hooks/glaeda-cmux-runner-hook:8799: DeprecationWarning: This process (pid=19452) is multi-threaded, use of fork() may lead to deadlocks in the child.
+2026-11-14T14:47:01.4365650Z runner-redacted: admitted: workflow_dispatch on manaflow-ai/cmux; holding 6/14 units for generated-files (isolated; holder 19490, watching pid 19225); compiles with 6 cores (CMUX_CI_CPU_BUDGET, 7 variables)
+2026-11-14T14:47:01.8413970Z runner-redacted: test keychain cmux-ci.keychain-db unlocked and default
+2026-11-14T14:47:01.8545510Z runner-redacted: test keychain: GUI session unlock started
+2026-11-14T14:47:01.8576360Z /Users/cmux/runner-redacted/runner-redacted/runner-redacted:8799: DeprecationWarning: This process (pid=19452) is multi-threaded, use of fork() may lead to deadlocks in the child.
 2026-11-14T14:47:01.8581960Z   child = os.fork()
-2026-11-14T14:47:01.8601220Z glaeda-cmux-runner-hook: job telemetry sampling
-2026-11-14T14:47:01.8673690Z glaeda-cmux-runner-hook: glaeda-disk pass already running; this trigger is coalesced into its follow-up
+2026-11-14T14:47:01.8601220Z runner-redacted: job telemetry sampling
+2026-11-14T14:47:01.8673690Z runner-redacted: runner-redacted pass already running; this trigger is coalesced into its follow-up
 2026-11-14T14:47:01.8932190Z ##[group]Run home="$RUNNER_TEMP/acpmux-home"
 2026-11-14T14:47:01.8932530Z ^[[36;1mhome="$RUNNER_TEMP/acpmux-home"^[[0m
 2026-11-14T14:47:01.8932780Z ^[[36;1mrm -rf "$home" && mkdir -m 700 "$home"^[[0m
@@ -43,9 +43,9 @@
 2026-11-14T14:47:01.8949200Z env:
 2026-11-14T14:47:01.8949410Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:01.8949680Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:01.8949900Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:01.8949900Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:01.8950220Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:01.8950570Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:01.8950570Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:01.8950830Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:01.8951060Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:01.8951280Z   CMUX_CI_CPU_BUDGET: 6
@@ -63,9 +63,9 @@
 2026-11-14T14:47:01.9664800Z env:
 2026-11-14T14:47:01.9665030Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:01.9665270Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:01.9665500Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:01.9665500Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:01.9665820Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:01.9666110Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:01.9666110Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:01.9666390Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:01.9666630Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:01.9666850Z   CMUX_CI_CPU_BUDGET: 6
@@ -75,7 +75,7 @@
 2026-11-14T14:47:01.9667710Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:01.9667900Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:01.9668130Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:01.9668410Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:01.9668410Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:01.9668730Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:01.9668940Z ##[endgroup]
 2026-11-14T14:47:02.0232700Z ##[group]Run actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -96,9 +96,9 @@
 2026-11-14T14:47:02.0237460Z env:
 2026-11-14T14:47:02.0237680Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:02.0237960Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:02.0238250Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:02.0238250Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:02.0238560Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:02.0238890Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:02.0238890Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:02.0239160Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:02.0239400Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:02.0239620Z   CMUX_CI_CPU_BUDGET: 6
@@ -108,19 +108,19 @@
 2026-11-14T14:47:02.0240620Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:02.0240830Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:02.0241050Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:02.0241320Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:02.0241320Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:02.0241640Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:02.0241840Z ##[endgroup]
 2026-11-14T14:47:02.4151960Z Syncing repository: manaflow-ai/cmux
 2026-11-14T14:47:02.4154220Z ##[group]Getting Git version info
-2026-11-14T14:47:02.4154920Z Working directory is '/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux'
+2026-11-14T14:47:02.4154920Z Working directory is '/Users/cmux/runner-redacted/_work/cmux/cmux'
 2026-11-14T14:47:02.4155920Z [command]/opt/homebrew/bin/git version
 2026-11-14T14:47:02.4156410Z git version 2.56.0
 2026-11-14T14:47:02.4157920Z ##[endgroup]
-2026-11-14T14:47:02.4163190Z Copying '/Users/cmux/.gitconfig' to '/Users/cmux/actions-runner-glaeda-7/_work/_temp/5637ef16-2a56-457f-8ef5-030b58cf1aa8/.gitconfig'
-2026-11-14T14:47:02.4164740Z Temporarily overriding HOME='/Users/cmux/actions-runner-glaeda-7/_work/_temp/5637ef16-2a56-457f-8ef5-030b58cf1aa8' before making global git config changes
+2026-11-14T14:47:02.4163190Z Copying '/Users/cmux/.gitconfig' to '/Users/cmux/runner-redacted/_work/_temp/5637ef16-2a56-457f-8ef5-030b58cf1aa8/.gitconfig'
+2026-11-14T14:47:02.4164740Z Temporarily overriding HOME='/Users/cmux/runner-redacted/_work/_temp/5637ef16-2a56-457f-8ef5-030b58cf1aa8' before making global git config changes
 2026-11-14T14:47:02.4166130Z Adding repository directory to the temporary git global config as a safe directory
-2026-11-14T14:47:02.4167270Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux
+2026-11-14T14:47:02.4167270Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/cmux/runner-redacted/_work/cmux/cmux
 2026-11-14T14:47:02.4168930Z [command]/opt/homebrew/bin/git config --local --get remote.origin.url
 2026-11-14T14:47:02.4169670Z https://github.com/manaflow-ai/cmux
 2026-11-14T14:47:02.4171190Z ##[group]Removing previously created refs, to avoid conflicts
@@ -248,9 +248,9 @@
 2026-11-14T14:47:03.6604190Z Removing includeIf entries pointing to credentials config files
 2026-11-14T14:47:03.6703950Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
 2026-11-14T14:47:03.6823980Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
-2026-11-14T14:47:03.8141240Z [command]/opt/homebrew/bin/git config --file /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
-2026-11-14T14:47:03.8145480Z [command]/opt/homebrew/bin/git config --local includeIf.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git.path /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
-2026-11-14T14:47:03.8146790Z [command]/opt/homebrew/bin/git config --local includeIf.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git/worktrees/*.path /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
+2026-11-14T14:47:03.8141240Z [command]/opt/homebrew/bin/git config --file /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-14T14:47:03.8145480Z [command]/opt/homebrew/bin/git config --local includeIf.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git.path /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
+2026-11-14T14:47:03.8146790Z [command]/opt/homebrew/bin/git config --local includeIf.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git/worktrees/*.path /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:03.8311690Z [command]/opt/homebrew/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:03.8341130Z [command]/opt/homebrew/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:03.8414690Z ##[endgroup]
@@ -294,16 +294,16 @@
 2026-11-14T14:47:08.1084570Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
 2026-11-14T14:47:08.2730660Z Removing includeIf entries pointing to credentials config files
 2026-11-14T14:47:08.2731540Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
-2026-11-14T14:47:08.2746150Z includeif.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git.path
-2026-11-14T14:47:08.2781200Z includeif.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git/worktrees/*.path
+2026-11-14T14:47:08.2746150Z includeif.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git.path
+2026-11-14T14:47:08.2781200Z includeif.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git/worktrees/*.path
 2026-11-14T14:47:08.2805710Z includeif.gitdir:/github/workspace/.git.path
 2026-11-14T14:47:08.2819080Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
-2026-11-14T14:47:08.2820780Z [command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git.path
-2026-11-14T14:47:08.2821620Z /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
-2026-11-14T14:47:08.2915990Z [command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git.path /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
-2026-11-14T14:47:08.2935080Z [command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git/worktrees/*.path
-2026-11-14T14:47:08.2948290Z /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
-2026-11-14T14:47:08.2968260Z [command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/.git/worktrees/*.path /Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
+2026-11-14T14:47:08.2820780Z [command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git.path
+2026-11-14T14:47:08.2821620Z /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
+2026-11-14T14:47:08.2915990Z [command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git.path /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
+2026-11-14T14:47:08.2935080Z [command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git/worktrees/*.path
+2026-11-14T14:47:08.2948290Z /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
+2026-11-14T14:47:08.2968260Z [command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/Users/cmux/runner-redacted/_work/cmux/cmux/.git/worktrees/*.path /Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:08.3010340Z [command]/opt/homebrew/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
 2026-11-14T14:47:08.3071310Z /github/runner_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:08.3109200Z [command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
@@ -311,7 +311,7 @@
 2026-11-14T14:47:08.3220860Z /github/runner_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:08.3245790Z [command]/opt/homebrew/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config
 2026-11-14T14:47:08.3447800Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
-2026-11-14T14:47:08.4578980Z Removing credentials config '/Users/cmux/actions-runner-glaeda-7/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config'
+2026-11-14T14:47:08.4578980Z Removing credentials config '/Users/cmux/runner-redacted/_work/_temp/git-credentials-39df2925-43d9-44a8-a4f8-508b306cc68c.config'
 2026-11-14T14:47:08.4581710Z ##[endgroup]
 2026-11-14T14:47:08.4746010Z ##[group]Run scripts/ci/reset-stale-submodules.sh
 2026-11-14T14:47:08.4746310Z ^[[36;1mscripts/ci/reset-stale-submodules.sh^[[0m
@@ -319,9 +319,9 @@
 2026-11-14T14:47:08.4756230Z env:
 2026-11-14T14:47:08.4756420Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:08.4756650Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:08.4756850Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:08.4756850Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:08.4757140Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:08.4757420Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:08.4757420Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:08.4757680Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:08.4757900Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:08.4758080Z   CMUX_CI_CPU_BUDGET: 6
@@ -331,7 +331,7 @@
 2026-11-14T14:47:08.4759290Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:08.4759470Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:08.4759650Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:08.4759890Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:08.4759890Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:08.4760160Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:08.4760310Z ##[endgroup]
 2026-11-14T14:47:08.6832030Z ##[group]Run echo "CMUX_TEST_REQUIRE_GUI=1" >> "$GITHUB_ENV"
@@ -340,9 +340,9 @@
 2026-11-14T14:47:08.6838060Z env:
 2026-11-14T14:47:08.6838270Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:08.6838510Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:08.6838740Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:08.6838740Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:08.6839040Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:08.6839340Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:08.6839340Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:08.6839590Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:08.6839840Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:08.6840050Z   CMUX_CI_CPU_BUDGET: 6
@@ -352,7 +352,7 @@
 2026-11-14T14:47:08.6840840Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:08.6841030Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:08.6841230Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:08.6841490Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:08.6841490Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:08.6841760Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:08.6841930Z ##[endgroup]
 2026-11-14T14:47:08.7099610Z ##[group]Run ./scripts/select-ci-xcode.sh
@@ -361,9 +361,9 @@
 2026-11-14T14:47:08.7104990Z env:
 2026-11-14T14:47:08.7105220Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:08.7105450Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:08.7105680Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:08.7105680Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:08.7105980Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:08.7106300Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:08.7106300Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:08.7106550Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:08.7106800Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:08.7107280Z   CMUX_CI_CPU_BUDGET: 6
@@ -373,7 +373,7 @@
 2026-11-14T14:47:08.7108070Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:08.7108260Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:08.7108470Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:08.7108730Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:08.7108730Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:08.7109020Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:08.7109220Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:08.7109420Z ##[endgroup]
@@ -397,9 +397,9 @@
 2026-11-14T14:47:09.3284070Z env:
 2026-11-14T14:47:09.3284290Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:09.3284530Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:09.3284750Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:09.3284750Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:09.3285070Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:09.3285380Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:09.3285380Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:09.3285630Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:09.3285890Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:09.3286100Z   CMUX_CI_CPU_BUDGET: 6
@@ -409,7 +409,7 @@
 2026-11-14T14:47:09.3286840Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:09.3287020Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:09.3287230Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:09.3287500Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:09.3287500Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:09.3287800Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:09.3288010Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:09.3288260Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -438,9 +438,9 @@
 2026-11-14T14:47:12.3502290Z env:
 2026-11-14T14:47:12.3502460Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:12.3502680Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:12.3502890Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:12.3502890Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:12.3503170Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:12.3503500Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:12.3503500Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:12.3503730Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:12.3503950Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:12.3504140Z   CMUX_CI_CPU_BUDGET: 6
@@ -450,7 +450,7 @@
 2026-11-14T14:47:12.3504800Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:12.3504970Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:12.3505140Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:12.3505370Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:12.3505370Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:12.3505630Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:12.3505790Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:12.3506000Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -463,9 +463,9 @@
 2026-11-14T14:47:12.8532300Z env:
 2026-11-14T14:47:12.8532510Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:12.8532760Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:12.8533000Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:12.8533000Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:12.8533300Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:12.8533610Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:12.8533610Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:12.8533930Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:12.8534180Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:12.8534390Z   CMUX_CI_CPU_BUDGET: 6
@@ -475,7 +475,7 @@
 2026-11-14T14:47:12.8535160Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:12.8535360Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:12.8535570Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:12.8535830Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:12.8535830Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:12.8536120Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:12.8536290Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:12.8536530Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -489,9 +489,9 @@
 2026-11-14T14:47:13.1821630Z env:
 2026-11-14T14:47:13.1821820Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:13.1822070Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:13.1822290Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:13.1822290Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:13.1822640Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:13.1822990Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:13.1822990Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:13.1823270Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:13.1823500Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:13.1832480Z   CMUX_CI_CPU_BUDGET: 6
@@ -501,7 +501,7 @@
 2026-11-14T14:47:13.1833250Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:13.1833470Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:13.1833640Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:13.1833900Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:13.1833900Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:13.1834160Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:13.1834320Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:13.1834530Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -514,9 +514,9 @@
 2026-11-14T14:47:15.4668360Z env:
 2026-11-14T14:47:15.4668580Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:15.4668840Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:15.4669060Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:15.4669060Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:15.4669390Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:15.4669700Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:15.4669700Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:15.4669960Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:15.4670220Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:15.4670440Z   CMUX_CI_CPU_BUDGET: 6
@@ -526,7 +526,7 @@
 2026-11-14T14:47:15.4671170Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:15.4671370Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:15.4671590Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:15.4671850Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:15.4671850Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:15.4672150Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:15.4672330Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:15.4672580Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -545,9 +545,9 @@
 2026-11-14T14:47:15.4749490Z env:
 2026-11-14T14:47:15.4749670Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:15.4749890Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:15.4750090Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:15.4750090Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:15.4750380Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:15.4750670Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:15.4750670Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:15.4750900Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:15.4751110Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:15.4751300Z   CMUX_CI_CPU_BUDGET: 6
@@ -557,7 +557,7 @@
 2026-11-14T14:47:15.4751950Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:15.4752120Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:15.4752610Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:15.4752850Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:15.4752850Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:15.4753360Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:15.4753800Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:15.4754080Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -637,9 +637,9 @@
 2026-11-14T14:47:15.6722780Z env:
 2026-11-14T14:47:15.6723000Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:15.6723250Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:15.6723480Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:15.6723480Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:15.6723820Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:15.6724100Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:15.6724100Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:15.6724360Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:15.6724590Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:15.6724810Z   CMUX_CI_CPU_BUDGET: 6
@@ -649,11 +649,11 @@
 2026-11-14T14:47:15.6725550Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:15.6725730Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:15.6725940Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:15.6726220Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:15.6726220Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:15.6726500Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:15.6726690Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:15.6726930Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-2026-11-14T14:47:15.6727630Z   TOOLCHAIN_FILE: /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/./.github/actions/setup-cmux-tui-rust/../../../cmux-tui/rust-toolchain.toml
+2026-11-14T14:47:15.6727630Z   TOOLCHAIN_FILE: /Users/cmux/runner-redacted/_work/cmux/cmux/./.github/actions/setup-cmux-tui-rust/../../../cmux-tui/rust-toolchain.toml
 2026-11-14T14:47:15.6728060Z   REQUESTED_PYTHON_COMMAND: 
 2026-11-14T14:47:15.6728240Z ##[endgroup]
 2026-11-14T14:47:15.8493800Z info: syncing channel updates for 1.95.0-aarch64-apple-darwin
@@ -679,9 +679,9 @@
 2026-11-14T14:47:16.2091740Z env:
 2026-11-14T14:47:16.2091940Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:16.2092210Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:16.2092440Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:16.2092440Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:16.2092750Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:16.2093060Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:16.2093060Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:16.2093330Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:16.2093580Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:16.2093790Z   CMUX_CI_CPU_BUDGET: 6
@@ -691,13 +691,13 @@
 2026-11-14T14:47:16.2094540Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:16.2094790Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:16.2094990Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:16.2095260Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:16.2095260Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:16.2095540Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:16.2095720Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:16.2095970Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:16.2096350Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
 2026-11-14T14:47:16.2096670Z ##[endgroup]
-2026-11-14T14:47:16.2669460Z CARGO_HOME=/Users/cmux/actions-runner-glaeda-7/_work/.cargo-home (14 runner instances share /Users/cmux)
+2026-11-14T14:47:16.2669460Z CARGO_HOME=/Users/cmux/runner-redacted/_work/.cargo-home (14 runner instances share /Users/cmux)
 2026-11-14T14:47:16.2686420Z ##[end-action id=__self.__run_3;outcome=success;conclusion=success;duration_ms=61]
 2026-11-14T14:47:16.2757070Z ##[group]Run oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
 2026-11-14T14:47:16.2757360Z with:
@@ -707,9 +707,9 @@
 2026-11-14T14:47:16.2759500Z env:
 2026-11-14T14:47:16.2759710Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:16.2759960Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:16.2760150Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:16.2760150Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:16.2760810Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:16.2761140Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:16.2761140Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:16.2761400Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:16.2761670Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:16.2761890Z   CMUX_CI_CPU_BUDGET: 6
@@ -719,12 +719,12 @@
 2026-11-14T14:47:16.2762680Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:16.2762880Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:16.2763080Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:16.2763330Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:16.2763330Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:16.2763620Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:16.2763790Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:16.2764010Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:16.2764380Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:16.2764770Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:16.2764770Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:16.2765040Z ##[endgroup]
 2026-11-14T14:47:16.5103210Z [command]/Users/cmux/.bun/bin/bun --revision
 2026-11-14T14:47:16.5336240Z 1.4.4+38afee6c8
@@ -735,9 +735,9 @@
 2026-11-14T14:47:16.5418470Z env:
 2026-11-14T14:47:16.5418710Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:16.5418980Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:16.5419210Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:16.5419210Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:16.5419550Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:16.5419920Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:16.5419920Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:16.5420180Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:16.5420450Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:16.5420690Z   CMUX_CI_CPU_BUDGET: 6
@@ -747,14 +747,14 @@
 2026-11-14T14:47:16.5421510Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:16.5421710Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:16.5421910Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:16.5422180Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:16.5422180Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:16.5434960Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:16.5435260Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:16.5435550Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:16.5435940Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:16.5436360Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:16.5436360Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:16.5436630Z ##[endgroup]
-2026-11-14T14:47:17.5997140Z bun 1.4.4 for this job: /Users/cmux/actions-runner-glaeda-7/_work/_temp/private-bun/bun (from /Users/cmux/.bun/bin/bun)
+2026-11-14T14:47:17.5997140Z bun 1.4.4 for this job: /Users/cmux/runner-redacted/_work/_temp/private-bun/bun (from /Users/cmux/.bun/bin/bun)
 2026-11-14T14:47:17.6194630Z ##[group]Run actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
 2026-11-14T14:47:17.6195380Z with:
 2026-11-14T14:47:17.6195780Z   node-version: 24.22.1
@@ -764,9 +764,9 @@
 2026-11-14T14:47:17.6201760Z env:
 2026-11-14T14:47:17.6202210Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:17.6202780Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:17.6203290Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:17.6203290Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:17.6204030Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:17.6205590Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:17.6205590Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:17.6206220Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:17.6206790Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:17.6207300Z   CMUX_CI_CPU_BUDGET: 6
@@ -776,14 +776,14 @@
 2026-11-14T14:47:17.6209480Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:17.6209900Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:17.6210370Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:17.6210990Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:17.6210990Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:17.6211650Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:17.6212110Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:17.6212690Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:17.6213520Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:17.6214430Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:17.6214430Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:17.6215040Z ##[endgroup]
-2026-11-14T14:47:17.7374090Z Found in cache @ /Users/cmux/actions-runner-glaeda-7/_work/_tool/node/24.22.1/arm64
+2026-11-14T14:47:17.7374090Z Found in cache @ /Users/cmux/runner-redacted/_work/_tool/node/24.22.1/arm64
 2026-11-14T14:47:17.7377100Z ##[group]Environment details
 2026-11-14T14:47:17.9767870Z node: v24.22.1
 2026-11-14T14:47:17.9768100Z npm: 11.19.1
@@ -795,9 +795,9 @@
 2026-11-14T14:47:17.9873010Z env:
 2026-11-14T14:47:17.9873260Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:17.9873500Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:17.9873700Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:17.9873700Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:17.9874020Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:17.9874310Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:17.9874310Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:17.9874570Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:17.9874820Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:17.9875020Z   CMUX_CI_CPU_BUDGET: 6
@@ -807,12 +807,12 @@
 2026-11-14T14:47:17.9875800Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:17.9876000Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:17.9876200Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:17.9876450Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:17.9876450Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:17.9876730Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:17.9876890Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:17.9877120Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:17.9877500Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:17.9877860Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:17.9877860Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:17.9878120Z ##[endgroup]
 2026-11-14T14:47:20.4336230Z Prepare all required actions
 2026-11-14T14:47:20.4336620Z Getting action download info
@@ -825,9 +825,9 @@
 2026-11-14T14:47:21.3029750Z env:
 2026-11-14T14:47:21.3029960Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 2026-11-14T14:47:21.3030230Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:21.3031170Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:21.3031170Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:21.3031510Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:21.3031850Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:21.3031850Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:21.3032130Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:21.3032370Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:21.3032590Z   CMUX_CI_CPU_BUDGET: 6
@@ -837,12 +837,12 @@
 2026-11-14T14:47:21.3033350Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:21.3033540Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:21.3033750Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:21.3034000Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:21.3034000Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:21.3034280Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:21.3034460Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:21.3034700Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:21.3035060Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:21.3035440Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:21.3035440Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:21.3035720Z   CI_CACHE_R2_NAMESPACE: any
 2026-11-14T14:47:21.3035910Z ##[endgroup]
 2026-11-14T14:47:21.3040470Z ##[start-action display=Start cache restore measurement;id=web-bundle-r2.receipt-clock]
@@ -852,9 +852,9 @@
 2026-11-14T14:47:21.3074930Z env:
 2026-11-14T14:47:21.3075130Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 2026-11-14T14:47:21.3075380Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:21.3075580Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:21.3075580Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:21.3075880Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:21.3076170Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:21.3076170Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:21.3076420Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:21.3076640Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:21.3076840Z   CMUX_CI_CPU_BUDGET: 6
@@ -864,12 +864,12 @@
 2026-11-14T14:47:21.3077500Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:21.3077680Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:21.3077860Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:21.3078100Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:21.3078100Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:21.3078370Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:21.3078530Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:21.3078750Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:21.3079100Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:21.3080630Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:21.3080630Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:21.3080970Z   CI_CACHE_R2_NAMESPACE: any
 2026-11-14T14:47:21.3081160Z ##[endgroup]
 2026-11-14T14:47:21.3788710Z ##[end-action id=web-bundle-r2.receipt-clock;outcome=success;conclusion=success;duration_ms=74]
@@ -889,9 +889,9 @@
 2026-11-14T14:47:21.3828050Z env:
 2026-11-14T14:47:21.3828260Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 2026-11-14T14:47:21.3828510Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:21.3828750Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:21.3828750Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:21.3829070Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:21.3829380Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:21.3829380Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:21.3829650Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:21.3829880Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:21.3830110Z   CMUX_CI_CPU_BUDGET: 6
@@ -901,12 +901,12 @@
 2026-11-14T14:47:21.3830840Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:21.3831020Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:21.3831230Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:21.3831500Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:21.3831500Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:21.3831780Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:21.3831950Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:21.3832200Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:21.3832550Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:21.3832930Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:21.3832930Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:21.3833210Z   CI_CACHE_R2_NAMESPACE: any
 2026-11-14T14:47:21.3833420Z   CACHE_PATH: web-bundles-out
 2026-11-14T14:47:21.3833760Z   CACHE_KEY: cmux-next-web-bundles-v1-5b78912789040305f72137d3f4af10e9523c423f4effe89a054c0310eaa9e609
@@ -922,9 +922,9 @@
 2026-11-14T14:47:31.3197090Z env:
 2026-11-14T14:47:31.3197310Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 2026-11-14T14:47:31.3197570Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:31.3197800Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:31.3197800Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:31.3198110Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:31.3198420Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:31.3198420Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:31.3198680Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:31.3198900Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:31.3199100Z   CMUX_CI_CPU_BUDGET: 6
@@ -934,12 +934,12 @@
 2026-11-14T14:47:31.3199930Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:31.3200120Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:31.3200340Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:31.3200610Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:31.3200610Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:31.3200880Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:31.3201040Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:31.3201290Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:31.3201670Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:31.3202040Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:31.3202040Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:31.3202330Z   CI_CACHE_R2_NAMESPACE: any
 2026-11-14T14:47:31.3202530Z   CACHE_STARTED_NS: 324744480079500
 2026-11-14T14:47:31.3202740Z   CACHE_REQUESTED_BACKEND: r2
@@ -954,7 +954,7 @@
 2026-11-14T14:47:31.3204780Z   CACHE_R2_HIT: true
 2026-11-14T14:47:31.3205110Z   CACHE_R2_MATCHED: cmux-next-web-bundles-v1-5b78912789040305f72137d3f4af10e9523c423f4effe89a054c0310eaa9e609
 2026-11-14T14:47:31.3205490Z ##[endgroup]
-2026-11-14T14:47:31.3843330Z CMUX_CACHE_RESTORE {"action_route": "r2", "cache_hit_output": "true", "elapsed_seconds": 10.007, "job": "generated-files", "key": "cmux-next-web-bundles-v1-5b78912789040305f72137d3f4af10e9523c423f4effe89a054c0310eaa9e609", "matched_key": "cmux-next-web-bundles-v1-5b78912789040305f72137d3f4af10e9523c423f4effe89a054c0310eaa9e609", "requested_backend": "r2", "result": "exact", "run_attempt": "1", "run_id": "43606519098", "runner_arch": "ARM64", "runner_name": "cmuxs-mac-mini-5-glaeda-7", "runner_os": "macOS", "schema_version": 1, "step_outcome": "success"}
+2026-11-14T14:47:31.3843330Z CMUX_CACHE_RESTORE {"action_route": "r2", "cache_hit_output": "true", "elapsed_seconds": 10.007, "job": "generated-files", "key": "cmux-next-web-bundles-v1-5b78912789040305f72137d3f4af10e9523c423f4effe89a054c0310eaa9e609", "matched_key": "cmux-next-web-bundles-v1-5b78912789040305f72137d3f4af10e9523c423f4effe89a054c0310eaa9e609", "requested_backend": "r2", "result": "exact", "run_attempt": "1", "run_id": "43606519098", "runner_arch": "ARM64", "runner_name": "runner-redacted", "runner_os": "macOS", "schema_version": 1, "step_outcome": "success"}
 2026-11-14T14:47:31.3898300Z ##[end-action id=web-bundle-r2.receipt;outcome=success;conclusion=success;duration_ms=72]
 2026-11-14T14:47:31.3960700Z ##[group]Run scripts/cmux-next/build-web-bundles.sh --from web-bundles-out
 2026-11-14T14:47:31.3961100Z ^[[36;1mscripts/cmux-next/build-web-bundles.sh --from web-bundles-out^[[0m
@@ -962,9 +962,9 @@
 2026-11-14T14:47:31.3970470Z env:
 2026-11-14T14:47:31.3970690Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:31.3970940Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:31.3971150Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:31.3971150Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:31.3971470Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:31.3971800Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:31.3971800Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:31.3972070Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:31.3972310Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:31.3972530Z   CMUX_CI_CPU_BUDGET: 6
@@ -974,12 +974,12 @@
 2026-11-14T14:47:31.3973290Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:31.3973480Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:31.3973660Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:31.3973910Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:31.3973910Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:31.3974190Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:31.3974360Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:31.3974590Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:31.3974950Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:31.3975460Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:31.3975460Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:31.3975720Z ##[endgroup]
 2026-11-14T14:47:34.4365380Z web bundles restored (5b7891278904)
 2026-11-14T14:47:34.4417470Z ##[group]Run python3 ../../../scripts/ci/swiftpm_build_metrics.py --role generated-files --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
@@ -988,9 +988,9 @@
 2026-11-14T14:47:34.4428020Z env:
 2026-11-14T14:47:34.4428240Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:47:34.4428510Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:47:34.4428720Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:47:34.4428720Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:47:34.4429070Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:47:34.4429410Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:47:34.4429410Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:47:34.4429690Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:47:34.4429960Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:47:34.4430180Z   CMUX_CI_CPU_BUDGET: 6
@@ -1000,12 +1000,12 @@
 2026-11-14T14:47:34.4430920Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:47:34.4431110Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:47:34.4431320Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:47:34.4431590Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:47:34.4431590Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:47:34.4431870Z   ACPMUX_SOCKET: 
 2026-11-14T14:47:34.4432070Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:47:34.4432330Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:47:34.4432690Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:47:34.4433060Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:47:34.4433060Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:47:34.4433330Z   CMUX_METRICS_WEB_CACHE_OUTCOME: skipped
 2026-11-14T14:47:34.4433560Z   CMUX_METRICS_WEB_CACHE_HIT: true
 2026-11-14T14:57:39.9539300Z warning: (arm64) /Users/runner/_work/_temp/app-ffi/cargo/aarch64-apple-darwin/release/libcmux_app_ffi.a(f3c5cc7ab326d4d0-mulsc3.o) unable to open object file: No such file or directory
@@ -1041,7 +1041,7 @@
 2026-11-14T14:57:39.9758980Z ##[group]Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
 2026-11-14T14:57:39.9759260Z with:
 2026-11-14T14:57:39.9759440Z   name: cmux-next-build-metrics-generated-files-1
-2026-11-14T14:57:39.9759740Z   path: /Users/cmux/actions-runner-glaeda-7/_work/_temp/cmux-next-build-metrics
+2026-11-14T14:57:39.9759740Z   path: /Users/cmux/runner-redacted/_work/_temp/cmux-next-build-metrics
 2026-11-14T14:57:39.9760020Z   if-no-files-found: ignore
 2026-11-14T14:57:39.9760190Z   retention-days: 3
 2026-11-14T14:57:39.9760340Z   compression-level: 6
@@ -1051,9 +1051,9 @@
 2026-11-14T14:57:39.9760970Z env:
 2026-11-14T14:57:39.9761140Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:57:39.9761360Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:57:39.9761550Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:57:39.9761550Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:57:39.9761820Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:57:39.9762120Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:57:39.9762120Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:57:39.9762410Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:57:39.9762630Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:57:39.9762820Z   CMUX_CI_CPU_BUDGET: 6
@@ -1063,12 +1063,12 @@
 2026-11-14T14:57:39.9763460Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:57:39.9763620Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:57:39.9763790Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:57:39.9764020Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:57:39.9764020Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:57:39.9764270Z   ACPMUX_SOCKET: 
 2026-11-14T14:57:39.9764420Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:57:39.9764630Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:57:39.9764970Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:57:39.9765310Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:57:39.9765310Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:57:39.9765560Z ##[endgroup]
 2026-11-14T14:57:40.1890070Z With the provided path, there will be 2 files uploaded
 2026-11-14T14:57:40.1891470Z Artifact name is valid!
@@ -1088,9 +1088,9 @@
 2026-11-14T14:57:41.8985090Z env:
 2026-11-14T14:57:41.8985600Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:57:41.8986220Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:57:41.8986730Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:57:41.8986730Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:57:41.8987450Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:57:41.8988170Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:57:41.8988170Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:57:41.8988770Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:57:41.8989380Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:57:41.8989870Z   CMUX_CI_CPU_BUDGET: 6
@@ -1100,12 +1100,12 @@
 2026-11-14T14:57:41.8991690Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:57:41.8992180Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:57:41.8992640Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:57:41.8993240Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:57:41.8993240Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:57:41.8993880Z   ACPMUX_SOCKET: 
 2026-11-14T14:57:41.8994340Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:57:41.8994890Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:57:41.8995740Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:57:41.8996580Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:57:41.8996580Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:57:41.8997220Z   CMUX_ACTION_SURFACES_SKIP_BUILD: 1
 2026-11-14T14:57:41.8997710Z   CMUX_NEXT_JOB_BUILT: plain
 2026-11-14T14:57:41.8998380Z ##[endgroup]
@@ -1428,9 +1428,9 @@
 2026-11-14T14:58:17.8235700Z env:
 2026-11-14T14:58:17.8235890Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:58:17.8236110Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:58:17.8236320Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:58:17.8236320Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:58:17.8236610Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:58:17.8236900Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:58:17.8236900Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:58:17.8237140Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:58:17.8237360Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:58:17.8237560Z   CMUX_CI_CPU_BUDGET: 6
@@ -1440,12 +1440,12 @@
 2026-11-14T14:58:17.8238230Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:58:17.8238390Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:58:17.8238570Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:58:17.8238810Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:58:17.8238810Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:58:17.8239070Z   ACPMUX_SOCKET: 
 2026-11-14T14:58:17.8239280Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:58:17.8239540Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:58:17.8239890Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:58:17.8240230Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:58:17.8240230Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:58:17.8240480Z   CMUX_NEXT_JOB_BUILT: plain
 2026-11-14T14:58:17.8240650Z ##[endgroup]
 2026-11-14T14:58:18.1402800Z The settings sources and exports did not change; any stale export is the base's (the base autofix regenerates it).
@@ -1462,9 +1462,9 @@
 2026-11-14T14:58:18.1450480Z env:
 2026-11-14T14:58:18.1450680Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T14:58:18.1450940Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T14:58:18.1451170Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T14:58:18.1451170Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T14:58:18.1451490Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T14:58:18.1451790Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T14:58:18.1451790Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T14:58:18.1452060Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T14:58:18.1452310Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T14:58:18.1452540Z   CMUX_CI_CPU_BUDGET: 6
@@ -1474,20 +1474,20 @@
 2026-11-14T14:58:18.1463160Z   GIT_CONFIG_COUNT: 1
 2026-11-14T14:58:18.1463340Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T14:58:18.1463540Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T14:58:18.1463800Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T14:58:18.1463800Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T14:58:18.1464080Z   ACPMUX_SOCKET: 
 2026-11-14T14:58:18.1464270Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T14:58:18.1464500Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T14:58:18.1464860Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T14:58:18.1465190Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T14:58:18.1465190Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T14:58:18.1465460Z   CMUX_STRINGS_BEST_EFFORT: 1
 2026-11-14T14:58:18.1465650Z   CMUX_NEXT_JOB_BUILT: plain
 2026-11-14T14:58:18.1465840Z ##[endgroup]
 2026-11-14T14:58:19.5671910Z ci-phase .build has no earlier build (cold or first use)
 2026-11-14T14:58:28.9881680Z warning: 'cmuxnext': found 3 file(s) which are unhandled; explicitly declare them as resources or exclude from the target
-2026-11-14T14:58:28.9883660Z     /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/FilesPaneActions.xcstrings
-2026-11-14T14:58:28.9884380Z     /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/HomeActions.xcstrings
-2026-11-14T14:58:28.9885020Z     /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/TasksActions.xcstrings
+2026-11-14T14:58:28.9883660Z     /Users/cmux/runner-redacted/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/FilesPaneActions.xcstrings
+2026-11-14T14:58:28.9884380Z     /Users/cmux/runner-redacted/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/HomeActions.xcstrings
+2026-11-14T14:58:28.9885020Z     /Users/cmux/runner-redacted/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/TasksActions.xcstrings
 2026-11-14T14:58:30.8966890Z [0/1] Planning build
 2026-11-14T14:58:31.0973240Z Building for debugging...
 2026-11-14T14:58:31.4993510Z [0/5] Write swift-version-7974D3F7F03D5E95.txt
@@ -1950,9 +1950,9 @@
 2026-11-14T14:59:32.2057560Z patch: /var/folders/vv/ldm45cxs369bbccrbcghjkkr0000gn/T/tmp.ONXvxDQq0a/actions.patch (214 lines)
 2026-11-14T14:59:32.2402420Z ci-phase .build last built at 5e31c1f3268c
 2026-11-14T14:59:39.6021990Z warning: 'cmuxnext': found 3 file(s) which are unhandled; explicitly declare them as resources or exclude from the target
-2026-11-14T14:59:39.6022670Z     /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/FilesPaneActions.xcstrings
-2026-11-14T14:59:39.6023340Z     /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/HomeActions.xcstrings
-2026-11-14T14:59:39.6023920Z     /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/TasksActions.xcstrings
+2026-11-14T14:59:39.6022670Z     /Users/cmux/runner-redacted/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/FilesPaneActions.xcstrings
+2026-11-14T14:59:39.6023340Z     /Users/cmux/runner-redacted/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/HomeActions.xcstrings
+2026-11-14T14:59:39.6023920Z     /Users/cmux/runner-redacted/_work/cmux/cmux/Packages/macOS/CmuxNext/Sources/CmuxNextActions/TasksActions.xcstrings
 2026-11-14T14:59:41.5266790Z [0/1] Planning build
 2026-11-14T14:59:41.7327900Z Building for debugging...
 2026-11-14T14:59:42.0873340Z [0/5] Write swift-version-7974D3F7F03D5E95.txt
@@ -2418,7 +2418,7 @@
 2026-11-14T15:00:57.7964500Z ##[group]Run actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
 2026-11-14T15:00:57.7964850Z with:
 2026-11-14T15:00:57.7965110Z   name: cmux-next-base-exports-v2-752879ece96dede100a3b8af422a26310c36a1fc
-2026-11-14T15:00:57.7965470Z   path: /Users/cmux/actions-runner-glaeda-7/_work/_temp/base-exports
+2026-11-14T15:00:57.7965470Z   path: /Users/cmux/runner-redacted/_work/_temp/base-exports
 2026-11-14T15:00:57.7965740Z   if-no-files-found: error
 2026-11-14T15:00:57.7965920Z   retention-days: 1
 2026-11-14T15:00:57.7966090Z   compression-level: 6
@@ -2428,9 +2428,9 @@
 2026-11-14T15:00:57.7966740Z env:
 2026-11-14T15:00:57.7966930Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T15:00:57.7967170Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T15:00:57.7967380Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T15:00:57.7967380Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T15:00:57.7967670Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T15:00:57.7967980Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T15:00:57.7967980Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T15:00:57.7968220Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T15:00:57.7968450Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T15:00:57.7968650Z   CMUX_CI_CPU_BUDGET: 6
@@ -2440,12 +2440,12 @@
 2026-11-14T15:00:57.7969320Z   GIT_CONFIG_COUNT: 1
 2026-11-14T15:00:57.7969490Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T15:00:57.7969670Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T15:00:57.7969920Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T15:00:57.7969920Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T15:00:57.7970180Z   ACPMUX_SOCKET: 
 2026-11-14T15:00:57.7970340Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T15:00:57.7970550Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T15:00:57.7970900Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T15:00:57.7971440Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T15:00:57.7971440Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T15:00:57.7971860Z ##[endgroup]
 2026-11-14T15:00:58.0278450Z With the provided path, there will be 11 files uploaded
 2026-11-14T15:00:58.0280210Z Artifact name is valid!
@@ -2491,9 +2491,9 @@
 2026-11-14T15:00:59.7972030Z env:
 2026-11-14T15:00:59.7972590Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T15:00:59.7973250Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T15:00:59.7973850Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T15:00:59.7973850Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T15:00:59.7974660Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T15:00:59.7975440Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T15:00:59.7975440Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T15:00:59.7976080Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T15:00:59.7977170Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T15:00:59.7977890Z   CMUX_CI_CPU_BUDGET: 6
@@ -2503,12 +2503,12 @@
 2026-11-14T15:00:59.7979790Z   GIT_CONFIG_COUNT: 1
 2026-11-14T15:00:59.7980150Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T15:00:59.7980350Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T15:00:59.7980610Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T15:00:59.7980610Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T15:00:59.7980940Z   ACPMUX_SOCKET: 
 2026-11-14T15:00:59.7981140Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T15:00:59.7981390Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T15:00:59.7981800Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T15:00:59.7982220Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T15:00:59.7982220Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T15:00:59.7982480Z ##[endgroup]
 2026-11-14T15:01:07.9139800Z [0/1] Planning build
 2026-11-14T15:01:18.4079600Z Test Suite 'Selected tests' started at 2026-11-14 07:01:15.264.
@@ -2593,9 +2593,9 @@
 2026-11-14T15:01:18.4235220Z env:
 2026-11-14T15:01:18.4235440Z   CI_CACHE_R2_PUBLIC_URL: https://ci-cache.cmux.com
 2026-11-14T15:01:18.4235700Z   CMUX_NEXT_STYLE_GUARDS: warn
-2026-11-14T15:01:18.4235910Z   CMUX_NEXT_SIDE_ROUTE: glaeda-side-std-xcode-26.6
+2026-11-14T15:01:18.4235910Z   CMUX_NEXT_SIDE_ROUTE: runner-redacted
 2026-11-14T15:01:18.4236200Z   BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
-2026-11-14T15:01:18.4236510Z   CMUX_NEXT_RUNNER: glaeda-session-std-xcode-26.6
+2026-11-14T15:01:18.4236510Z   CMUX_NEXT_RUNNER: runner-redacted
 2026-11-14T15:01:18.4236750Z   CMUX_CI_XCODE_APP: /Applications/Xcode_26.6.app
 2026-11-14T15:01:18.4236970Z   CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 26
 2026-11-14T15:01:18.4237170Z   CMUX_CI_CPU_BUDGET: 6
@@ -2605,24 +2605,24 @@
 2026-11-14T15:01:18.4237830Z   GIT_CONFIG_COUNT: 1
 2026-11-14T15:01:18.4240090Z   GIT_CONFIG_KEY_0: pack.threads
 2026-11-14T15:01:18.4241750Z   GIT_CONFIG_VALUE_0: 6
-2026-11-14T15:01:18.4242050Z   ACPMUX_HOME: /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home
+2026-11-14T15:01:18.4242050Z   ACPMUX_HOME: /Users/cmux/runner-redacted/_work/_temp/acpmux-home
 2026-11-14T15:01:18.4242330Z   ACPMUX_SOCKET: 
 2026-11-14T15:01:18.4243700Z   CMUX_TEST_REQUIRE_GUI: 1
 2026-11-14T15:01:18.4243960Z   DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 2026-11-14T15:01:18.4244330Z   CMUX_TUI_RUSTDOC: /Users/cmux/.rustup/toolchains/1.95.0-aarch64-apple-darwin/bin/rustdoc
-2026-11-14T15:01:18.4246400Z   CARGO_HOME: /Users/cmux/actions-runner-glaeda-7/_work/.cargo-home
+2026-11-14T15:01:18.4246400Z   CARGO_HOME: /Users/cmux/runner-redacted/_work/.cargo-home
 2026-11-14T15:01:18.4246680Z ##[endgroup]
-2026-11-14T15:01:18.4678190Z acpmux: runtime: no acpmux daemon at /Users/cmux/actions-runner-glaeda-7/_work/_temp/acpmux-home/acpmux.sock (run `acpmux daemon`)
+2026-11-14T15:01:18.4678190Z acpmux: runtime: no acpmux daemon at /Users/cmux/runner-redacted/_work/_temp/acpmux-home/acpmux.sock (run `acpmux daemon`)
 2026-11-14T15:01:18.4833500Z ##[warning]Input 'app-id' has been deprecated with message: Use 'client-id' instead.
 2026-11-14T15:01:18.4865510Z Post job cleanup.
 2026-11-14T15:01:19.2068530Z Token revoked
 2026-11-14T15:01:19.2465150Z Post job cleanup.
 2026-11-14T15:01:19.3094430Z [command]/opt/homebrew/bin/git version
 2026-11-14T15:01:19.3152710Z git version 2.56.0
-2026-11-14T15:01:19.3170120Z Copying '/Users/cmux/.gitconfig' to '/Users/cmux/actions-runner-glaeda-7/_work/_temp/6b46f214-07ba-4615-ae7e-fb63e3cc9939/.gitconfig'
-2026-11-14T15:01:19.3175360Z Temporarily overriding HOME='/Users/cmux/actions-runner-glaeda-7/_work/_temp/6b46f214-07ba-4615-ae7e-fb63e3cc9939' before making global git config changes
+2026-11-14T15:01:19.3170120Z Copying '/Users/cmux/.gitconfig' to '/Users/cmux/runner-redacted/_work/_temp/6b46f214-07ba-4615-ae7e-fb63e3cc9939/.gitconfig'
+2026-11-14T15:01:19.3175360Z Temporarily overriding HOME='/Users/cmux/runner-redacted/_work/_temp/6b46f214-07ba-4615-ae7e-fb63e3cc9939' before making global git config changes
 2026-11-14T15:01:19.3176050Z Adding repository directory to the temporary git global config as a safe directory
-2026-11-14T15:01:19.3177250Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/cmux/actions-runner-glaeda-7/_work/cmux/cmux
+2026-11-14T15:01:19.3177250Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/cmux/runner-redacted/_work/cmux/cmux
 2026-11-14T15:01:19.3234840Z Removing SSH command configuration
 2026-11-14T15:01:19.3238430Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
 2026-11-14T15:01:19.3292020Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
@@ -2633,12 +2633,12 @@
 2026-11-14T15:01:19.5050380Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
 2026-11-14T15:01:19.5106650Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
 2026-11-14T15:01:19.5908980Z A job completed hook has been configured by the self-hosted runner administrator
-2026-11-14T15:01:19.5925390Z ##[group]Run '/Users/cmux/actions-runner-glaeda-7/glaeda-hooks/job-completed.sh'
+2026-11-14T15:01:19.5925390Z ##[group]Run '/Users/cmux/runner-redacted/runner-redacted/job-completed.sh'
 2026-11-14T15:01:19.5929910Z shell: /opt/homebrew/bin/bash --noprofile --norc -e -o pipefail {0}
 2026-11-14T15:01:19.5930200Z ##[endgroup]
-2026-11-14T15:01:20.4497220Z glaeda-cmux-runner-hook: job telemetry recorded
-2026-11-14T15:01:21.4196950Z glaeda-cmux-runner-hook: released the fleet host lock
-2026-11-14T15:01:21.9823780Z glaeda-cmux-runner-hook: ended 1 leftover process(es) from ~/actions-runner-glaeda-7/_work: Python
-2026-11-14T15:01:21.9978290Z glaeda-cmux-runner-hook: glaeda-disk pass already running; this trigger is coalesced into its follow-up
+2026-11-14T15:01:20.4497220Z runner-redacted: job telemetry recorded
+2026-11-14T15:01:21.4196950Z runner-redacted: released the fleet host lock
+2026-11-14T15:01:21.9823780Z runner-redacted: ended 1 leftover process(es) from ~/runner-redacted/_work: Python
+2026-11-14T15:01:21.9978290Z runner-redacted: runner-redacted pass already running; this trigger is coalesced into its follow-up
 2026-11-14T15:01:22.0109390Z Evaluate and set job outputs
 2026-11-14T15:01:22.0113420Z Cleaning up orphan processes

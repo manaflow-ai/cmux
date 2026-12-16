@@ -34,7 +34,7 @@ class PairE2EGuardTests(unittest.TestCase):
             sent.write_bytes(picked.read_bytes())
             count = picked.stat().st_size
             dimensions = subprocess.CompletedProcess([], 0, "pixelWidth: 2048\npixelHeight: 1536\n")
-            with patch.object(PAIR.subprocess, "run", return_value=dimensions):
+            with patch.object(PAIR, "run_bounded", return_value=dimensions):
                 ready = PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
                 self.assertEqual(ready["bytes"], count)
                 self.assertEqual(ready["width"], 2048)
@@ -54,9 +54,79 @@ class PairE2EGuardTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "read-back"):
                     PAIR.attachment_image_sent(root, event, None)
             dimensions.stdout = "pixelWidth: 4096\npixelHeight: 3072\n"
-            with patch.object(PAIR.subprocess, "run", return_value=dimensions):
+            with patch.object(PAIR, "run_bounded", return_value=dimensions):
                 with self.assertRaisesRegex(ValueError, "dimensions"):
                     PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
+
+    def test_open_live_uses_the_linked_chats_layout_key_or_does_not_send(self):
+        new_tab = "tab_" + "a" * 32
+        old_tab = "tab_" + "b" * 32
+        public_pane = "pane_" + "c" * 32
+        layout_key = "local-layout-key"
+        connected = {"pane": layout_key, "connection": "connected"}
+        wrapped = {"pane": layout_key, "result": json.dumps({"connection": "connected"})}
+        cases = (
+            ("flat reply", new_tab, new_tab, connected, True),
+            ("wrapped reply", new_tab, new_tab, wrapped, True),
+            ("selected but not shown", new_tab, old_tab, connected, False),
+            ("wrong tab", old_tab, old_tab, connected, False),
+            ("wrong pane", new_tab, new_tab, dict(connected, pane="other-layout-key"), False),
+            ("RPC error", new_tab, new_tab, dict(wrapped, error="view unavailable"), False),
+            ("page error", new_tab, new_tab, dict(connected, error="page unavailable"), False),
+            ("no connection", new_tab, new_tab, {"pane": layout_key}, False),
+        )
+        for case, selected, shown, chat_reply, should_send in cases:
+            with self.subTest(case=case):
+                calls = []
+                workspaces = [{"id": "ws_existing", "panes": [{"tabs": []}]}]
+
+                def rpc(method, params=None, **kwargs):
+                    calls.append((method, params))
+                    if method == "snapshot.get":
+                        return {"topology": {"workspaces": workspaces}}
+                    if method == "action.run":
+                        action = params["action"]
+                        if action == "workspace.newAtBottom":
+                            workspaces.append({"id": "ws_new", "panes": [{"id": public_pane, "tabs": []}]})
+                        elif action == "goToWorkspace":
+                            self.assertEqual(params["args"], {"workspace": "ws_new"})
+                            self.assertTrue(params["focus"])
+                        elif action == "palette.newAgentChat":
+                            self.assertEqual(params["target"], "workspace:ws_new")
+                            self.assertTrue(params["focus"])
+                            self.assertEqual(params["args"], {"harness": "claude"})
+                            workspaces[0]["panes"][0]["tabs"].append({"id": old_tab, "kind": "conversation"})
+                            workspaces[1]["panes"][0]["tabs"].append({"id": new_tab, "kind": "conversation"})
+                        elif action == "tab.focus":
+                            self.assertEqual(params["target"], f"tab:{new_tab}")
+                        return {}
+                    if method == "debug.surfaces":
+                        return {"windows": [{"panes": [
+                            {"pane": "other-layout-key", "selected_tab": old_tab, "shown_tab": old_tab},
+                            {"pane": layout_key, "selected_tab": selected, "shown_tab": shown},
+                        ]}]}
+                    self.assertEqual(method, "debug.agent_pane")
+                    self.assertEqual(params["pane"], layout_key)
+                    if params["action"] == "chat_state":
+                        return chat_reply
+                    self.assertEqual(params["action"], "send_prompt")
+                    return {"pane": layout_key, "result": {}}
+
+                with patch.object(PAIR, "wait_for", side_effect=lambda fn, *args, **kwargs: fn()):
+                    notes = []
+                    self.assertFalse(PAIR.open_live_leg([], "sim", "app", {}, None, rpc, ".", 1, notes.append))
+                actions = [params["action"] for method, params in calls
+                           if method in {"action.run", "debug.agent_pane"}]
+                self.assertEqual(actions[:4], ["workspace.newAtBottom", "goToWorkspace",
+                                              "palette.newAgentChat", "tab.focus"])
+                sends = [params["text"] for method, params in calls
+                         if method == "debug.agent_pane" and params["action"] == "send_prompt"]
+                if should_send:
+                    self.assertEqual(sends, ["Reply with the single word ready."])
+                    self.assertIn("NOT at rest", notes[-1])
+                else:
+                    self.assertEqual(sends, [])
+                    self.assertIn("did not become ready", notes[-1])
 
     def test_connect_timeline_skips_attachment_and_normal_run_records_failure(self):
         calls = []
@@ -155,6 +225,7 @@ class TerminalLegTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out, \
                 patch.object(PAIR.shutil, "which", return_value="/usr/bin/axe"), \
                 patch.object(PAIR.subprocess, "run", side_effect=phone.run), \
+                patch.object(PAIR, "run_bounded", side_effect=phone.run), \
                 patch.object(PAIR, "_ui_tap", side_effect=tap), \
                 patch.object(PAIR.time, "sleep", side_effect=sleep), \
                 patch.object(PAIR.time, "monotonic", side_effect=lambda: clock[0]):
@@ -220,6 +291,43 @@ class OptionsOnce(unittest.TestCase):
             if "SETUP_DONE" not in statement:
                 missing.append(f"line {i + 1}: {line.strip()}")
         self.assertEqual(missing, [], "launches into the shell without SETUP_DONE")
+
+
+class PairE2EConcurrentRuns(unittest.TestCase):
+    """cmux-next-pair-e2e-vm.yml had one fleet-wide concurrency group: GitHub keeps one pending run per group, so a
+    third run silently cancelled the second (#78245's move proof, run 48532955384, 2026-12-10). Runs now overlap,
+    so what the shared account sees of each run's Mac must be the run's own."""
+
+    def test_the_vm_workflow_group_is_not_one_fleet_wide_constant(self):
+        import re
+        text = (ROOT / ".github" / "workflows" / "cmux-next-pair-e2e-vm.yml").read_text()
+        block = re.search(r"(?m)^concurrency:\n((?:[ \t]+.*\n)+)", text)
+        self.assertIsNotNone(block, "the workflow names its concurrency group")
+        group = re.search(r"(?m)^\s+group:\s*(.+)$", block.group(1)).group(1).strip()
+        self.assertIn("${{", group, f"group {group!r} is one constant for every run fleet-wide")
+        self.assertRegex(group, r"github\.(ref|run_id|sha)|inputs\.ref", f"group {group!r} is not per ref or run")
+
+    def test_two_runs_name_and_id_their_macs_apart(self):
+        a = PAIR.rig_run_mark({"GITHUB_RUN_ID": "48532955384", "GITHUB_RUN_ATTEMPT": "2"})
+        b = PAIR.rig_run_mark({"GITHUB_RUN_ID": "48547571697", "GITHUB_RUN_ATTEMPT": "1"})
+        self.assertEqual(a, "48532955384-2")
+        self.assertNotEqual(PAIR.rig_mac_name(a), PAIR.rig_mac_name(b))
+        self.assertTrue(PAIR.rig_mac_name(a).startswith("0 e2e rig Mac "))  # still sorts first
+        self.assertEqual(PAIR.rig_mac_name(""), "0 e2e rig Mac")  # a host's rig, off a workflow run
+        self.assertEqual(PAIR.rig_run_mark({"CMUX_PAIR_E2E_RUN": "x y;1", "GITHUB_RUN_ID": "9"}), "xy1")
+        self.assertEqual(PAIR.rig_run_mark({}), "")
+        ioreg = subprocess.CompletedProcess([], 0, '"IOPlatformUUID" = "0000-AAAA"\n')
+        with patch.object(PAIR.subprocess, "run", return_value=ioreg):
+            self.assertNotEqual(PAIR.machine_id("dev.cmux.t", a), PAIR.machine_id("dev.cmux.t", b))
+            self.assertEqual(PAIR.machine_id("dev.cmux.t", ""),  # unchanged for a host's rig
+                             __import__("hashlib").sha256("cmux-rig-machine-id v1\0" "0000-AAAA\0dev.cmux.t".encode())
+                             .hexdigest()[:32])
+
+    def test_the_move_legs_second_mac_carries_the_runs_name(self):
+        move = (ROOT / "scripts" / "ci" / "cmux_next_pair_move.py").read_text()
+        self.assertNotIn('CMUX_NEXT_MOBILE_DEVICE_NAME="0 e2e rig Mac B"', move)
+        self.assertIn('exe_env.get("CMUX_NEXT_MOBILE_DEVICE_NAME")', move)
+        self.assertIn("CMUX_NEXT_MOBILE_DEVICE_NAME=RIG_MAC_NAME", PAIR_E2E.read_text())
 
 
 class SharedSessionKept(unittest.TestCase):

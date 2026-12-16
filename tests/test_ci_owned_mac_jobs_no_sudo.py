@@ -18,7 +18,6 @@ counted once per file. Each fails on an entry missing, a count above its entry (
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
@@ -31,7 +30,7 @@ import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Owned Mac labels and every variable or pool that can name one: the cmux-mac label, glaeda's labels, the overflow
 # and per-image Mac variables, and the macOS RUNNER_POOLS pools, which a picker may point at an owned label.
-OWNED_MAC_ROUTE = re.compile(r"'cmux-mac'|'glaeda-|vars\.CI_OVERFLOW_MAC\b|vars\.MACOS_RUNNER\w*|RUNNER_POOLS\)\.macos\w*")
+OWNED_MAC_ROUTE = re.compile(r"'cmux-mac'|'glaeda-|'mac-trusted-signing'|vars\.CI_OVERFLOW_MAC\b|vars\.MACOS_RUNNER\w*|RUNNER_POOLS\)\.macos\w*")
 SUDO = re.compile(r"(?<![\w./-])sudo(?![\w-])")
 # A repository file a step runs by path: `python3 tests/x.py`, `bash scripts/y.sh`, `./scripts/z.sh`.
 RUN_PATH = re.compile(r"(?<![\w./$-])(?:\./)?((?:scripts|tests|tools|Native|cmux-tui|webviews)/[\w./-]+\.(?:py|sh|ts|js|mjs|rb))\b")
@@ -54,6 +53,9 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/install-zig-ci.sh": (
         16, "safe: every call is `sudo -n` (never prompts); install_zig_with_sudo runs only after `sudo -n true` and the "
         "install's own first write, `sudo -n mkdir`, both pass; otherwise installs job-locally"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one call, pf()'s `sudo -n /sbin/pfctl` for #64112's flaps rig (the other three are its docstrings "
+        "and NOT RUN text); it never prompts, and a failed `pfctl -s info` records the flaps leg NOT RUN and returns"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
     "scripts/cmux-next/bench_memory.py": (
@@ -61,6 +63,9 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         "the idle window records `traced: False` with its reason (one docstring names it)"),
     "scripts/ci/frame-pacing/console-session.sh": (
         6, "safe: hops to the console user only when `sudo -n -l launchctl` passes, else warns"),
+    "scripts/ci/cmux_next_pair_e2e.py": (
+        4, "safe: one `sudo -n /sbin/pfctl` call (pf()), never prompts; its failure records the flap leg as NOT RUN, "
+        "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
     "scripts/ci/macos-tailnet-keep-dns.sh": (
         4, "safe: reached only when tailscale/github-action already set the tailnet resolver with its own sudo "
         "networksetup on this job, so the job has root there; with no 100.100.100.100 service it runs no sudo (#73868)"),
@@ -92,8 +97,12 @@ def sudo_count(text: str) -> int:
 
 
 def reaches_owned_mac(job: dict) -> bool:
-    runs_on = job.get("runs-on")
-    return bool(OWNED_MAC_ROUTE.search(runs_on if isinstance(runs_on, str) else json.dumps(runs_on)))
+    """Any matrix cell of the job's runs-on (workflow_jobs.runs_on_cells) reads a Mac pool. A matrix nothing resolves
+    counts as reaching one, so its sudo is counted rather than skipped."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None:
+        return True
+    return any(OWNED_MAC_ROUTE.search(cell) for cell in cells)
 
 
 def job_sudo_count(job: dict) -> int:
@@ -157,7 +166,7 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
     def test_relay_tls_system_keychain_is_counted_when_it_reads_a_mac_pool(self) -> None:
         # The job that went red: its runs-on back on the pool must fail this test (the script it runs calls sudo too).
         document = workflow_jobs.document(WORKFLOWS / "relay-tls.yml")
-        job = dict(workflow_jobs.jobs(document)["system-keychain"])
+        job = workflow_jobs.copy_job(workflow_jobs.jobs(document)["system-keychain"])
         self.assertFalse(reaches_owned_mac(job), "system-keychain must name a one-job Mac label")
         job["runs-on"] = "${{ fromJSON(vars.RUNNER_POOLS).macos_15 }}"
         self.assertTrue(reaches_owned_mac(job))
@@ -169,7 +178,8 @@ class OwnedMacJobsNoSudo(unittest.TestCase):
 
     def test_route_patterns(self) -> None:
         for runs_on in ("${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}", "${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-                        "${{ vars.MACOS_RUNNER_15 }}", "glaeda-std-xcode-26.6".join("''")):
+                        "${{ vars.MACOS_RUNNER_15 }}", "glaeda-std-xcode-26.6".join("''"),
+                        "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-trusted-signing' }}"):
             self.assertTrue(reaches_owned_mac({"runs-on": runs_on}), runs_on)
         for runs_on in ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-15' }}",
                         "${{ fromJSON(vars.RUNNER_POOLS).linux_4 }}"):

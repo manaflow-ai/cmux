@@ -7,4 +7,8 @@ if [ ! -d "$products/cmux.app" ]; then
   echo "Built app not found at $products/cmux.app" >&2
   exit 1
 fi
-tar -C "$products" -czf "$RUNNER_TEMP/cmux-nightly-unsigned.tar.gz" cmux.app
+if command -v pigz >/dev/null 2>&1; then
+  tar -C "$products" -cf - cmux.app | pigz -1 > "$RUNNER_TEMP/cmux-nightly-unsigned.tar.gz"
+else
+  tar -C "$products" -cf - cmux.app | gzip -1 > "$RUNNER_TEMP/cmux-nightly-unsigned.tar.gz"
+fi

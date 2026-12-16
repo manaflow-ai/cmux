@@ -15,6 +15,9 @@ import socket
 import subprocess
 import tempfile
 import time
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 class HostFailure(RuntimeError):
@@ -35,7 +38,7 @@ def require_admission(env):
 
 def command(argv, *, timeout=60, env=None):
     try:
-        result = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=timeout)
+        result = run_bounded(argv, env=env, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         raise HostFailure("host_command_unavailable") from None
     if result.returncode:
@@ -156,7 +159,7 @@ def stop(proc):
     proc.wait(timeout=10)
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        state = subprocess.run(["ps", "-axo", "pgid=,stat="],
+        state = run_bounded(["ps", "-axo", "pgid=,stat="],
                                capture_output=True, text=True, timeout=5)
         if state.returncode:
             raise subprocess.SubprocessError("owned_group_state_unavailable")
@@ -285,7 +288,7 @@ class Host:
         self.namespace = service.removesuffix(".device-hub")
         # Any existing item makes this service pre-owned, even when a previous
         # launch wrote a signing blob but never committed its device-id.
-        found = subprocess.run(["security", "find-generic-password", "-s", service],
+        found = run_bounded(["security", "find-generic-password", "-s", service],
                                capture_output=True, timeout=20)
         if found.returncode != 44:
             raise HostFailure("host_namespace_not_fresh")

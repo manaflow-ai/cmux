@@ -108,6 +108,37 @@ run CMUX_CI_STEP_KEY=k >/dev/null || fail "test with a filter refused"
 grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run --workspace --locked --profile ci --no-tests=fail parked$' "$TMP/calls" || fail "test without a crate scope: $(cat "$TMP/calls")"
 grep -q '^0022 .*/.build/cmux-tui-rust-target test --workspace --locked --no-run --message-format=json$' "$TMP/calls" || fail "the workspace run did not prune: $(cat "$TMP/calls")"
 rm -f "$TMP/calls"
+# A full workspace inventory is still only this build's inventory. Never use it to trim a
+# caller-owned target or a managed cache shared with other jobs. Avoid the extra cargo command.
+shared="$TMP/shared-target"
+mkdir -p "$shared/debug/deps"
+printf 'sibling object' > "$shared/debug/deps/sibling.rcgu.o"
+out=$(run CMUX_CI_STEP_KEY=k CMUX_RUST_CHECK_KEEP_TARGET_DIR=1 CARGO_TARGET_DIR="$shared") || fail "caller-owned target refused: $out"
+grep -Fq "$shared nextest run --workspace" "$TMP/calls" || fail "caller-owned target not used: $(cat "$TMP/calls")"
+! grep -q -- '--no-run' "$TMP/calls" || fail "caller-owned target pruned: $(cat "$TMP/calls")"
+grep -Fq 'prune: skipped (target owned by the caller or managed cache)' < <(printf '%s\n' "$out") || fail "caller-owned prune reason missing: $out"
+[[ "$(cat "$shared/debug/deps/sibling.rcgu.o")" == 'sibling object' ]] || fail "caller-owned object lost"
+rm -f "$TMP/calls"
+mkdir -p "$TMP/work/scripts/ci"
+cat > "$TMP/work/scripts/ci/fleet-rust-cache.sh" <<'SH'
+fleet_rust_target_dir() { printf '%s\n' "$TEST_FLEET_TARGET"; }
+SH
+out=$(run CMUX_CI_STEP_KEY=k CMUX_FLEET_WORKER_TRUSTED=1 TEST_FLEET_TARGET="$shared") || fail "managed target refused: $out"
+grep -Fq "$shared nextest run --workspace" "$TMP/calls" || fail "managed target not used: $(cat "$TMP/calls")"
+! grep -q -- '--no-run' "$TMP/calls" || fail "managed target pruned: $(cat "$TMP/calls")"
+grep -Fq 'prune: skipped (target owned by the caller or managed cache)' < <(printf '%s\n' "$out") || fail "managed prune reason missing: $out"
+[[ "$(cat "$shared/debug/deps/sibling.rcgu.o")" == 'sibling object' ]] || fail "managed object lost"
+rm -f "$TMP/work/scripts/ci/fleet-rust-cache.sh" "$TMP/calls"
+# The default target's deps may be linked into another cache. Its physical path must agree.
+deps="$TMP/work/.build/cmux-tui-rust-target/debug/deps"
+rm -rf "$deps"
+ln -s "$shared/debug/deps" "$deps"
+out=$(run CMUX_CI_STEP_KEY=k) || fail "linked target refused: $out"
+! grep -q -- '--no-run' "$TMP/calls" || fail "linked deps pruned: $(cat "$TMP/calls")"
+grep -Fq 'prune: skipped (target resolves outside its checkout path)' < <(printf '%s\n' "$out") || fail "linked prune reason missing: $out"
+[[ "$(cat "$shared/debug/deps/sibling.rcgu.o")" == 'sibling object' ]] || fail "linked object lost"
+rm -f "$deps" "$TMP/calls"
+mkdir -p "$deps"
 ARGS=(test 'parked' cmux-tui-core)
 out=$(run CMUX_CI_STEP_KEY=k) || fail "test with one crate refused: $out"
 grep -q '^0022 .*/.build/cmux-tui-rust-target nextest run -p cmux-tui-core --locked --profile ci --no-tests=fail parked$' "$TMP/calls" || fail "test with one crate: $(cat "$TMP/calls")"

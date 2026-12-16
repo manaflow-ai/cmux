@@ -31,7 +31,8 @@ class CheckAgentInstructions(unittest.TestCase):
         return tmp
 
     def run_check(self, tmp: Path, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp), *args], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp), *args], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=300)
 
     def check(self, files: dict[str, str], baseline: dict[str, int] | None = None) -> subprocess.CompletedProcess:
         return self.run_check(self.repo(files, baseline))
@@ -98,6 +99,39 @@ class CheckAgentInstructions(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr.count("points at no file"), 1, r.stderr)
         self.assertIn("docs/gone.md points at no file", r.stderr)
+
+    def test_selected_link_pages_pass_without_running_instruction_rules(self):
+        tmp = self.repo({
+            "CLAUDE.md": "x" * (ROOT_BUDGET + 1),
+            "docs/guide.md": "# Guide\nSee [a](a%20b.md#section) and [web](https://example.com).\n"
+                             "Example: `[x](missing.md)`\n",
+            "docs/a b.md": "# A\n",
+            "skills/README.md": "Read [the guide](../docs/guide.md).\n",
+        })
+        r = self.run_check(tmp, "--check-links", "docs/guide.md", "skills/README.md")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("2 page(s)", r.stdout)
+
+    def test_selected_link_pages_report_missing_links_and_missing_inputs(self):
+        tmp = self.repo({"docs/guide.md": "[gone](gone.md)\n"})
+        r = self.run_check(tmp, "--check-links", "docs/guide.md", "docs/missing.md")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("docs/guide.md: link to gone.md points at no file", r.stderr)
+        self.assertIn("docs/missing.md: cannot read", r.stderr)
+
+    def test_selected_link_pages_require_repository_relative_files(self):
+        tmp = self.repo({"docs/guide.md": "# Guide\n"})
+        r = self.run_check(tmp, "--check-links", "../outside.md", str(tmp / "docs/guide.md"), "docs")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("../outside.md: expected a repository-relative path", r.stderr)
+        self.assertIn(f"{tmp / 'docs/guide.md'}: expected a repository-relative path", r.stderr)
+        self.assertIn("docs: cannot read", r.stderr)
+
+    def test_selected_link_pages_cannot_be_combined_with_budget_update(self):
+        tmp = self.repo({"docs/guide.md": "# Guide\n"})
+        r = self.run_check(tmp, "--check-links", "docs/guide.md", "--update-baseline")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertFalse((tmp / BASELINE).exists())
 
     def test_long_skill_description_fails_and_block_scalars_count_their_text(self):
         self.fails_with({"CLAUDE.md": "# Repo\n", "skills/a/SKILL.md": "---\nname: a\ndescription: " + "w " * 600 + "\n---\n# A\n"},

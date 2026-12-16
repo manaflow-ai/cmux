@@ -69,7 +69,7 @@ class FleetClientNoRouteTests(unittest.TestCase):
 
     def test_a_controller_that_answers_an_error_is_not_called_no_route(self) -> None:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NotFound)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         out = self.run_step(f"http://127.0.0.1:{server.server_address[1]}")

@@ -229,7 +229,7 @@ class HostTests(unittest.TestCase):
         proc = Mock(pid=123)
         proc.poll.return_value = 0
         with patch.object(self.host.os, "killpg") as kill, \
-                patch.object(self.host.subprocess, "run", return_value=Mock(returncode=0, stdout="123 Z\n456 S\n")):
+                patch.object(self.host, "run_bounded", return_value=Mock(returncode=0, stdout="123 Z\n456 S\n")):
             self.host.stop(proc)
         self.assertEqual([call.args[0] for call in kill.call_args_list], [123, 123])
         self.assertEqual(proc.wait.call_count, 2)
@@ -238,7 +238,7 @@ class HostTests(unittest.TestCase):
         proc = Mock(pid=123)
         proc.poll.return_value = 0
         with patch.object(self.host.os, "killpg"), \
-                patch.object(self.host.subprocess, "run", return_value=Mock(returncode=1, stdout="")):
+                patch.object(self.host, "run_bounded", return_value=Mock(returncode=1, stdout="")):
             with self.assertRaises(subprocess.SubprocessError):
                 self.host.stop(proc)
 
@@ -247,7 +247,7 @@ class HostTests(unittest.TestCase):
             with self.subTest(state=state):
                 proc = Mock(pid=123)
                 with patch.object(self.host.os, "killpg", side_effect=PermissionError), \
-                        patch.object(self.host.subprocess, "run", return_value=Mock(returncode=0, stdout=state)), \
+                        patch.object(self.host, "run_bounded", return_value=Mock(returncode=0, stdout=state)), \
                         patch.object(self.host.time, "monotonic", side_effect=[0, 0, 11, 11, 11]), \
                         patch.object(self.host.time, "sleep"):
                     if "123 S" in state:
@@ -309,7 +309,7 @@ class HostTests(unittest.TestCase):
             host = self.host.Host(self.app,
                                   {"CFBundleIdentifier": bundle, "CFBundleExecutable": "cmux"},
                                   work, ("account", "password"))
-            with patch.object(self.host, "command", side_effect=command), patch.object(self.host.subprocess, "run", side_effect=run), \
+            with patch.object(self.host, "command", side_effect=command), patch.object(self.host, "run_bounded", side_effect=run), \
                     patch.object(self.host.subprocess, "Popen", side_effect=AssertionError("launched into an existing namespace")) as launch:
                 with self.assertRaisesRegex(self.host.HostFailure, "host_namespace_not_fresh"):
                     host.__enter__()
@@ -327,21 +327,22 @@ class HostTests(unittest.TestCase):
                                   {"CFBundleIdentifier": bundle, "CFBundleExecutable": "cmux"},
                                   work, ("account", "password"))
             with patch.object(self.host, "command", return_value=json.dumps(selected)), \
-                    patch.object(self.host.subprocess, "run", side_effect=run), \
+                    patch.object(self.host, "run_bounded", side_effect=run), \
                     patch.object(self.host.subprocess, "Popen", side_effect=AssertionError("launched into partial namespace")):
                 with self.assertRaisesRegex(self.host.HostFailure, "host_namespace_not_fresh"):
                     host.__enter__()
 
     def test_artifact_requires_completed_verified_exact_source(self):
         source, digest = "a" * 40, "b" * 64
-        job = dict(kind="cmux", state="done", source_digest=source,
-                   source_tree_verified=True, artifact="sha256:" + digest, tag="capabc123")
-        self.host.validate_job(job, source, digest)
+        # a host build record (kind, state, artifact), not a workflow job
+        record = dict(kind="cmux", state="done", source_digest=source,
+                      source_tree_verified=True, artifact="sha256:" + digest, tag="capabc123")
+        self.host.validate_job(record, source, digest)
         for field, value in (("state", "running"), ("source_digest", "c" * 40),
                              ("source_tree_verified", False), ("artifact", "sha256:" + "d" * 64),
                              ("tag", "next")):
             with self.subTest(field=field), self.assertRaises(self.host.HostFailure):
-                self.host.validate_job({**job, field: value}, source, digest)
+                self.host.validate_job({**record, field: value}, source, digest)
 
     def test_secure_enclave_failure_prevents_further_host_setup(self):
         with patch.object(self.host, "command", return_value="unavailable") as command:
@@ -443,7 +444,7 @@ class HostTests(unittest.TestCase):
                             else {"signed_in": False}]
                 with patch.object(self.host, "command", return_value=""), \
                         patch.object(self.host, "identity_service", return_value="owned.cloud.development.device-hub"), \
-                        patch.object(self.host.subprocess, "run", return_value=Mock(returncode=44)), \
+                        patch.object(self.host, "run_bounded", return_value=Mock(returncode=44)), \
                         patch.object(instance, "_launch", side_effect=launch), \
                         patch.object(instance, "_account", side_effect=accounts), \
                         patch.object(instance, "_capture", side_effect=claim), \

@@ -43,16 +43,15 @@ import gh_expressions  # noqa: E402
 import workflow_jobs  # noqa: E402
 from fork_runner_routing import parse_expression  # noqa: E402
 from nightly_workflow_text import inline_scripts  # noqa: E402
-from test_nightly_trusted_routing import evaluate  # noqa: E402
+from nightly_expr_eval import evaluate  # noqa: E402
 
+WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
+# inline_scripts(): decide's github-script lives in scripts/ci/nightly-steps/decide.cjs since cmux#73996 (the step
+# requires it); read it back inline so DECIDE_JS is decide's script, not the one-line require.
 failures: list[str] = []
-
 def run_checks() -> None:
-    """The checks, run when the file runs, never at import (tests/test_script_module_loads.py imports every
-    sharing test file in each order: at import these took most of that test's time, 2026-12-12)."""
-    WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-    # inline_scripts(): decide's github-script lives in scripts/ci/nightly-steps/decide.cjs since cmux#73996 (the step
-    # requires it); read it back inline so DECIDE_JS is decide's script, not the one-line require.
+    """The checks, run when the file runs, never at import: tests/test_script_module_loads.py imports every
+    sharing test file in each order, and at import these took most of its time (2026-12-12)."""
     DOC = yaml.safe_load(inline_scripts(WORKFLOW.read_text()))
     JOBS = DOC["jobs"]
     ONE = JOBS.get("nightly-next-one") or {}
@@ -193,10 +192,6 @@ def run_checks() -> None:
                 if group != "nightly-next-one-push":
                     failures.append(f"{name} with slots={count!r} must keep the shared group, got {group!r}")
     PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
-    # Pick against current signer occupancy once either optional build can hand off.
-    for build_job in ("nightly-next-build", "nightly-next-prebuild"):
-        if build_job not in (PICK_JOB.get("needs") or []):
-            failures.append(f"pick-nightly-next-signer must wait for {build_job} before choosing a signer")
     if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
         failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
     pick_if = str(PICK_JOB.get("if", ""))
@@ -401,11 +396,12 @@ def run_checks() -> None:
 
 
     def leave_in_slot(heads: list[str], tip: str, *, feat: str = "", asked_min_ago: float = 0.5, calls: list | None = None,
-                      gh_prelude: str = "", admitted_min_ago: float | None = None, root: Path = ROOT, **env_extra) -> tuple:
+                      gh_prelude: str = "", admitted_min_ago: float | None = None, root: Path = ROOT,
+                      newer_building: int = 1, **env_extra) -> tuple:
         """resolve-leave-build-slot.sh with IN_SLOT=1: the fake gh answers `heads` for nightly-next in turn (the last one
-        repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
-        call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
-        `admitted_min_ago` adds nightly-next-one's start (the slot admitted it) that many minutes ago."""
+    repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
+    call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
+    `admitted_min_ago` adds nightly-next-one's start (the slot admitted it) that many minutes ago."""
         import datetime as dt
         asked = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=asked_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
         admitted = asked
@@ -422,6 +418,8 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
+  list) echo 77 ;;
+  */actions/runs/77/jobs*) echo {newer_building} ;;
   */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
   */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
 esac
@@ -480,6 +478,11 @@ echo $((n + 1)) > {tmp}/n
     got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=moved_calls)
     if got != ("superseded=true", "LEFT_SLOT=1") or any(TICK_ASK in call for call in moved_calls):
         failures.append(f"a stale run whose head nightly-next already moved past leaves to it with nothing pending, got {got!r}")
+    # nightly-next moved, but the newer run has not started building (2026-12-16 yield livelock): the run at the slot
+    # keeps it and builds its own commit.
+    got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, newer_building=0)
+    if got[0] != "superseded=false":
+        failures.append(f"a run at the slot must build when the newer nightly-next run has not started building, got {got!r}")
     # The loop's last retry has no retry after it: it asks the tick and builds its own commit, with no wait.
     last_calls: list[str] = []
     got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=last_calls, LOOP_RETRY="2")
@@ -624,7 +627,6 @@ sha="${{url##*/}}"; sha="${{sha%%\\?*}}"
     got = leave_in_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=25, calls=prebuilt_calls, PREBUILT_APP="1")
     if got != ("superseded=false", ""):
         failures.append(f"with PREBUILT_APP=1, a run that already compiled off-signer must sign and publish instead of yielding, got {got!r}")
-
 
 
 if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)

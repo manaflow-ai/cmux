@@ -41,6 +41,7 @@ ROUTER = ROOT / ".github/workflows/pr-router.yml"
 CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
 PLAN = "scripts/ci/cmux-machine-channel-pr-plan.sh"
 READS = (PLAN, "scripts/ci/cmux_machine_channel_head_built.py", "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/timeout.sh",
+         "scripts/ci/ci_process_tree.py",
          "scripts/cmux-next/cmux-tui-build-profiles.json", "scripts/cmux-next/cmux-tui-tree-inputs.txt")
 INPUTS = ("build", "x86_64_target_set", "aarch64_target_set", "lto", "artifact_prefix")
 
@@ -219,7 +220,7 @@ class PlanOnAFixtureRepo(unittest.TestCase):
     def test_the_plan_passes_its_merge_key_and_branch(self) -> None:
         self.merge_ref("webviews/app.ts", "")
         mine = subprocess.run(["python3", str(self.repo / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", "HEAD"],
-                              cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+                              cwd=self.repo, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
         stub = self.repo / "scripts/ci/cmux_machine_channel_head_built.py"
         stub.write_text("import sys\n"
                         f"a = sys.argv[1:]\nassert a[a.index('--key') + 1] == '{mine}', a\n"

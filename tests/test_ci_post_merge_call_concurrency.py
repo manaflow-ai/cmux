@@ -52,7 +52,8 @@ class PostMergeCallConcurrencyTest(unittest.TestCase):
         # The key is on only when inputs.sha is set, so every call must pass it.
         doc = yaml.safe_load(CALLER.read_text())
         for job_name, job in doc["jobs"].items():
-            if str(job.get("uses", "")).startswith("./.github/workflows/"):
+            # The ci-infra-overlay call (RFD 0284) lays scripts/ci; it is no suite and takes no sha.
+            if str(job.get("uses", "")).startswith("./.github/workflows/") and job["uses"] != "./.github/workflows/ci-infra-overlay.yml":
                 with self.subTest(job=job_name):
                     self.assertIn("sha", job.get("with") or {})
 

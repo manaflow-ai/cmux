@@ -1251,7 +1251,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     # runtime token that can write cache entries, so a cache that published binaries read is a
     # supply-chain risk. No job of the package workflow may use actions/cache. A later cache needs
     # a separate, write-protected scope that only release builds can write.
-    jobs = _package_workflow_document()["jobs"]
+    document = _package_workflow_document()
+    jobs = document["jobs"]
     assert isinstance(jobs, dict)
     for name, job in jobs.items():
         if not isinstance(job, dict):
@@ -1267,11 +1268,11 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     # The reviewed MinGW sysroot is shared only through the secret-backed R2
     # store. PRs may read it anonymously; only successful branch pushes may save.
     windows = jobs["cross-build-windows"]
-    assert windows["env"]["CI_CACHE_R2_BUCKET"] == "cmux-ci-cache-next"
-    assert windows["environment"] == (
+    assert workflow_jobs.effective_env(document, windows)["CI_CACHE_R2_BUCKET"] == "cmux-ci-cache-next"
+    assert workflow_jobs.environment_spec(windows) == {"name": (
         "${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' "
         "&& 'next-cache-writer' || '' }}"
-    )
+    )}
     sysroot_steps = [
         step for step in jobs["cross-build-windows"]["steps"]
         if step.get("with", {}).get("path") == "${{ runner.temp }}/cmux-windows-gnu-sysroot"

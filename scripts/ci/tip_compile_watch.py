@@ -33,6 +33,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # The paths whose change can break the cmux-tui workspace's compile. A merge that touches none is never a suspect.
 RUST_INPUTS = ("cmux-tui", "Native", "ghostty-next", ":(glob)**/*.rs", ":(glob)**/Cargo.toml", ":(glob)**/Cargo.lock")
@@ -122,7 +124,7 @@ def compile_here(repo: Path, log: Path) -> tuple[int, str]:
         "cd cmux-tui && cargo check --locked --keep-going --workspace --all-targets"
     with log.open("w", encoding="utf-8", errors="replace") as sink:
         child = subprocess.Popen(["bash", "-c", command], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, errors="replace")
+                                 text=True, errors="replace", start_new_session=True)
         assert child.stdout is not None
         for line in child.stdout:
             sink.write(line)
@@ -246,7 +248,7 @@ def comment_body(result: dict, run_url: str) -> str:
 
 
 def gh(*args: str, stdin: Optional[str] = None) -> subprocess.CompletedProcess:
-    return subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
+    return run_bounded(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
 
 
 def gh_json(url: str) -> Any:

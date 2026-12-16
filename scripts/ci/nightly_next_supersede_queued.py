@@ -13,10 +13,29 @@ nightly-next" loop retry; finish, republish, resume and restore runs are never t
     pick, checks), so C holds no signer and no build tree and has signed nothing, and GitHub's compare says R's
     commit equals or is ahead of C's (behind_by 0); or
   - stale prebuild: C's nightly-next-one already succeeded (its build is out) and its only unfinished jobs are
-    nightly-next-prebuild jobs that never started.
-A started nightly-next-one, prebuild, build, hedge, signing or publishing job always keeps the run. Jobs are read
-twice (before the decision and again just before the cancel); any read failure keeps the run. Every cancel and
-every kept candidate is logged with its reason.
+    nightly-next-prebuild jobs that never started; or
+  - waiting for the build tree: C's only job past PRE is nightly-next-build, which has not yet started its
+    BUILD_TREE_STEP (where nightly_build_state.py takes the one-job lease), so C holds no build tree yet, and R
+    contains C. An in-progress BUILD_TREE_STEP keeps the run: it may hold the lease already; or
+  - stale signer wait: C's nightly-next-build succeeded but its nightly-next-one has not started, and another open
+    run newer than C has a successful nightly-next-build, a nightly-next-one that has not failed, and contains C.
+    Signing C would spend a signer Mac on a build a newer one already replaces. The replacement's jobs are read
+    again for the final decision, so a replacement that failed in between keeps C.
+A started nightly-next-one, prebuild, hedge, signing or publishing job always keeps the run, and so does a build job
+that holds the build tree. Jobs are read twice (before the decision and again just before the cancel); any read
+failure keeps the run. Every cancel and every kept candidate is logged with its reason.
+
+A job is matched by its caller's name: a job a reusable workflow runs is listed as "caller / callee". Dec 13
+2026 the first job of every run became nightly-handoff-gate, a reusable workflow listed as "nightly-handoff-gate /
+nightly-handoff-gate", and pick-nightly-build-runner, "nightly-next checks before the signer" and fixit-handoff
+were never in PRE. From then on every pass kept every run ("job nightly-handoff-gate / nightly-handoff-gate already
+started") and cancelled none, so stale runs held the builder lease up to 10 min and queued a signer 10 to 49 min
+behind builds newer runs had already made (runs 49151035906, 49145974147, 49197255703, 49201368648).
+Detector: test_nightly_next_supersede_queued.RealDec14Jobs.
+Dec 16 2026 the same happened again with pack-nightly-dmg-kit, a job that packs the DMG kit on a control Mac and holds
+no signer and no build tree: four runs in a row (49699117993, 49700951202, 49702289267, 49703518477) were kept on
+"job pack-nightly-dmg-kit already started" and each waited 18 to 27 min for the one builder. Detector:
+test_nightly_next_supersede_queued.RealDec14Jobs.test_a_packed_dmg_kit_holds_nothing.
 NIGHTLY_NEXT_SUPERSEDE_QUEUED=off does nothing; =dry logs the decisions and cancels nothing.
 """
 from __future__ import annotations
@@ -34,8 +53,13 @@ PRE = (
     "runner-preflight", "decide", "resolve-nightly-cmux-tui-client", "nightly webview checks before the signer",
     "nightly App Store shelf", "macos-matrix-due", "macos-matrix-nightly dmg wait", "admit-nightly-next-source",
     "pick-nightly-next-signer", "supersede-queued-nightly-next", "early-nightly-webviews", "check-nightly-webviews",
-    "check-nightly-app-store-shelf", "report-nightly-shelf-red",
+    "check-nightly-app-store-shelf", "report-nightly-shelf-red", "nightly-handoff-gate", "pick-nightly-build-runner",
+    "nightly-next checks before the signer", "nightly-next-one-presign", "fixit-handoff", "pack-nightly-dmg-kit",
 )
+BUILD = "nightly-next-build"
+# The step of BUILD that takes the one-job lease (nightly_build_state.py take_lease); before its end the job holds no tree.
+BUILD_TREE_STEP = "Start Release DerivedData empty"
+NOT_STARTED = ("pending", "queued", "waiting", "requested")
 RETRY_TITLE = re.compile(r"^Retry nightly-next \(\d of \d\)$")
 
 
@@ -52,16 +76,20 @@ class GhError(RuntimeError):
     pass
 
 
-def gh(args, *, run=subprocess.run, sleep=time.sleep):
+def gh(args, *, token=None, run=subprocess.run, sleep=time.sleep):
+    env = {**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"}
+    if token:
+        env["GH_TOKEN"] = token
     for attempt in range(TRIES):
         try:
-            result = run(
-                ["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30,
-                env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
-            )
+            result = run(["gh", "api", *args], check=True, capture_output=True, text=True, timeout=30, env=env)
             return json.loads(result.stdout) if result.stdout.strip() else None
         except subprocess.CalledProcessError as error:
-            said = " ".join(str(error.stderr or error.stdout or "").split())[:200]
+            # GitHub's own message line ("... (HTTP 403)"), through scripts/ci/github_refusal.py as every run reader
+            # names it (tests/test_ci_no_github_token_own_run_reads.py RefusalNamed): the first 200 characters of
+            # stderr could end before it.
+            from github_refusal import gh_reason  # noqa: PLC0415 - only a failure needs it
+            said = gh_reason(str(error.stderr or error.stdout or ""))
             failure = GhError(f"gh api exited {error.returncode}: {said}")
         except subprocess.TimeoutExpired:
             failure = GhError("gh api timed out after 30 s")
@@ -70,9 +98,22 @@ def gh(args, *, run=subprocess.run, sleep=time.sleep):
     raise failure
 
 
+# Nightly-next run 48981756705 (2026-12-12): every read here 403'd because the job's github.token draws on the
+# repository's one 5000/h installation budget, which the other workflows had spent (0 left 13:50-14:04Z). The reads
+# (runs, jobs, compare) now go on SUPERSEDE_READ_TOKEN, a CI pool token the workflow picks with headroom, and fall back to
+# the job token when it is unset or refused. The cancel stays on the job token, the one with actions: write.
+# Detector: test_nightly_next_supersede_queued.ReadToken.
 class Api:
-    def __init__(self, repo, call=gh):
-        self.repo, self.call = repo, call
+    def __init__(self, repo, call=gh, read_token=None):
+        self.repo, self._call, self.read_token = repo, call, read_token
+
+    def call(self, args):
+        if self.read_token:
+            try:
+                return self._call(args, token=self.read_token)
+            except GhError:
+                pass
+        return self._call(args)
 
     def open_runs(self):
         runs = {}
@@ -98,7 +139,7 @@ class Api:
         return isinstance(data, dict) and data.get("status") in ("ahead", "identical") and data.get("behind_by") == 0
 
     def cancel(self, run_id):
-        self.call(["-X", "POST", f"repos/{self.repo}/actions/runs/{run_id}/cancel"])
+        self._call(["-X", "POST", f"repos/{self.repo}/actions/runs/{run_id}/cancel"])
 
 
 def started(job):
@@ -110,15 +151,58 @@ def name(job):
     return str(job.get("name") or "")
 
 
-def why_kept(jobs, contained):
-    """"" when the run is proven useless, else why it is kept."""
+def caller(job):
+    """The job's name in nightly.yml: a reusable workflow's job is listed as "caller / callee"."""
+    return name(job).split(" / ", 1)[0]
+
+
+def is_pre(job):
+    return caller(job).startswith(PRE)
+
+
+def waiting_for_tree(job):
+    """True when a started nightly-next-build has not yet started BUILD_TREE_STEP, so it holds no build tree. Once that
+    step is in progress it may already hold the lease before GitHub shows the step's status change, and there is no
+    lease receipt to read, so an in-progress BUILD_TREE_STEP keeps the run. A step list without that step proves
+    nothing."""
+    if caller(job) != BUILD or job.get("status") != "in_progress":
+        return False
+    steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+    at = next((i for i, s in enumerate(steps) if s.get("name") == BUILD_TREE_STEP), None)
+    if at is None:
+        return False
+    return all(s.get("status") in NOT_STARTED for s in steps[at:])
+
+
+def built(jobs):
+    """True when this run's nightly-next-build succeeded and no nightly-next-one of it failed or was cancelled."""
+    build = [j for j in jobs if caller(j) == BUILD]
+    if not build or not all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in build):
+        return False
+    return not any(caller(j).startswith("nightly-next-one") and j.get("status") == "completed"
+                   and j.get("conclusion") not in ("success", "skipped") for j in jobs)
+
+
+def signer_wait(jobs):
+    """True when the run's build is out and its nightly-next-one waits, unstarted, and nothing else holds anything."""
+    one = [j for j in jobs if caller(j) == "nightly-next-one"]
+    if not one or any(started(j) for j in one) or not built(jobs):
+        return False
+    return all(is_pre(j) or caller(j) == BUILD for j in jobs if started(j))
+
+
+def why_kept(jobs, contained, newer_built=lambda: False):
+    """"" when the run is proven useless, else why it is kept. newer_built: a newer open run's build is out and
+    contains this run."""
     one = [j for j in jobs if name(j).startswith("nightly-next-one")]
     if one and all(j.get("status") == "completed" and j.get("conclusion") == "success" for j in one):
         rest = [j for j in jobs if j.get("status") != "completed"]
         if rest and all(name(j).startswith("nightly-next-prebuild") and j.get("status") != "in_progress" for j in rest):
             return ""  # a stale prebuild of a build that is already out
         return "its nightly-next-one succeeded and other work is still open"
-    past = [name(j) for j in jobs if started(j) and not name(j).startswith(PRE)]
+    if signer_wait(jobs):
+        return "" if newer_built() else "its build is out and no newer build that contains it is"
+    past = [name(j) for j in jobs if started(j) and not is_pre(j) and not waiting_for_tree(j)]
     if past:
         return f"job {past[0]} already started"
     if not contained():
@@ -142,22 +226,60 @@ def eligible(run, me):
     return ""
 
 
+def newer_built_run(api, run, open_runs, read_jobs):
+    """True when an open nightly-next push or loop-retry run newer than run has its build out (built()) and its
+    commit contains run's. Runs are read newest first; a read that fails proves nothing for that run."""
+    for other in sorted(open_runs, key=lambda r: r.get("created_at") or "", reverse=True):
+        if not (other.get("created_at") or "") > (run.get("created_at") or ""):
+            continue
+        if other.get("head_branch") != "nightly-next" or (
+                other.get("event") != "push" and not RETRY_TITLE.match(other.get("display_title") or "")):
+            continue
+        try:
+            if built(read_jobs(other["id"])) and api.contains(run.get("head_sha") or "", other.get("head_sha") or ""):
+                return True
+        except Exception:  # noqa: BLE001, S112 - no proof from this run
+            continue
+    return False
+
+
 def supersede(api, me, *, mode="on", log=print):
     cancelled = []
-    for run in sorted(api.open_runs(), key=lambda r: r.get("created_at") or ""):
+    open_runs = api.open_runs()
+    seen = {}
+
+    def read_jobs(rid):  # one read per run in the newer-build search
+        if rid not in seen:
+            seen[rid] = api.jobs(rid)
+        return seen[rid]
+
+    for run in sorted(open_runs, key=lambda r: r.get("created_at") or ""):
         rid, sha = run.get("id"), run.get("head_sha") or ""
         why = eligible(run, me)
         if why == "this run":
             continue
+        newer = {}
+
+        def newer_built(run=run, newer=newer):
+            if "v" not in newer:
+                newer["v"] = newer_built_run(api, run, [r for r in open_runs if r.get("id") not in cancelled],
+                                             read_jobs)
+            return newer["v"]
+
+        def newer_built_now(run=run):
+            # The final decision reads the replacement's jobs again: one that failed or was cancelled since the
+            # first read proves nothing, and the only viable build is never cancelled on stale evidence.
+            return newer_built_run(api, run, [r for r in open_runs if r.get("id") not in cancelled], api.jobs)
+
         try:
             if not why:
-                why = why_kept(api.jobs(rid), lambda: api.contains(sha, me["head_sha"]))
+                why = why_kept(api.jobs(rid), lambda: api.contains(sha, me["head_sha"]), newer_built)
             if not why:
                 again = api.run(rid)
                 if (again or {}).get("status") not in OPEN:
                     why = f"it finished while this run read it ({(again or {}).get('status')})"
                 else:
-                    why = why_kept(api.jobs(rid), lambda: True)
+                    why = why_kept(api.jobs(rid), lambda: True, newer_built_now)
                     why = why and f"it moved on while this run read it: {why}"
         except Exception as error:  # noqa: BLE001 - no proof keeps the run
             why = f"no proof ({type(error).__name__})"
@@ -166,7 +288,7 @@ def supersede(api, me, *, mode="on", log=print):
             continue
         proof = (f"run {rid} at {sha[:12]}: proven useless (no signer, build-tree or signing job started and run "
                  f"{me['id']} at {me['head_sha'][:12]} contains it, or its build is out and only a never-started "
-                 f"prebuild is open)")
+                 f"prebuild is open, or its signer job waits behind a newer build that contains it)")
         if mode == "dry":
             log(f"dry: would cancel {proof}")
             continue
@@ -189,7 +311,7 @@ def main() -> int:
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and run_id.isdigit()):
         print("::warning::supersede: no repository or run id; nothing cancelled")
         return 0
-    api = Api(repo)
+    api = Api(repo, read_token=os.environ.get("SUPERSEDE_READ_TOKEN") or None)
     try:
         me = api.run(int(run_id))
     except Exception as error:  # noqa: BLE001

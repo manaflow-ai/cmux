@@ -9,7 +9,7 @@ gates' "static checks (changed inputs)" job, started for every pull request whos
 it, routed by the script's own PATH_PREFIXES, and fails only on finding lines the base does not print.
 
 fast_gate_static_checks.py reaches cmux's jobs from cmux-infra's ci-stable (RFD 0284). cmux-infra#3285 had deleted
-check_short_timeouts.py here while cmux's tests/test_short_timeout_guard.py still loads it by path;
+scripts/ci/check_short_timeouts.py here while cmux's tests/test_short_timeout_guard.py still loads it by path;
 test_the_script_is_here guards that, and cmux/check_deleted_still_referenced.py refuses the class.
 
 Run: python3 -I cmux/tests/test_short_timeout_guard_runs_on_every_pr.py -v
@@ -29,7 +29,7 @@ if str(ROOT / "scripts/ci") not in sys.path:
 import fast_gate_static_checks as gate  # noqa: E402
 
 NAME = "Validate short timeout ratchet"
-SCRIPT = ROOT / "scripts" / "ci" / "check_short_timeouts.py"  # cmux-infra overlay (RFD 0284)
+SCRIPT = ROOT / "scripts/ci/check_short_timeouts.py"
 
 
 def guard_names(changed: list[str]) -> list[str]:
@@ -38,7 +38,7 @@ def guard_names(changed: list[str]) -> list[str]:
 
 class ShortTimeoutGuardRoutes(unittest.TestCase):
     def test_the_script_is_here(self):
-        # cmux's tests/test_short_timeout_guard.py loads check_short_timeouts.py by path.
+        # cmux's tests/test_short_timeout_guard.py loads scripts/ci/check_short_timeouts.py by path.
         self.assertTrue(SCRIPT.is_file(), f"{SCRIPT} is gone; cmux still loads it")
 
     def test_a_webview_only_pull_request_runs_it(self):
@@ -54,7 +54,7 @@ class ShortTimeoutGuardRoutes(unittest.TestCase):
         import check_short_timeouts as sto
         for prefix in sto.PATH_PREFIXES:
             self.assertIn(NAME, guard_names([prefix + "x.ts"]), prefix)
-        for path in ("scripts/ci/" + SCRIPT.name, "tests/short-timeout-allowlist.json",
+        for path in ("scripts/ci/check_short_timeouts.py", "tests/short-timeout-allowlist.json",
                      "tests/test_short_timeout_guard.py"):
             self.assertIn(NAME, guard_names([path]), path)
         for path in ("docs/x.md", "webviews/src/settings/x.ts", "cmux-tui/crates/other/src/x.rs"):
@@ -62,7 +62,7 @@ class ShortTimeoutGuardRoutes(unittest.TestCase):
 
     def test_it_runs_the_trees_script_and_allowlist(self):
         argv = next(g[1] for g in gate.GUARDS if g[0] == NAME)
-        self.assertIn("scripts/ci/" + SCRIPT.name, argv)
+        self.assertIn("scripts/ci/check_short_timeouts.py", argv)
         self.assertIn("{root}/tests/short-timeout-allowlist.json", argv)
 
 
@@ -73,7 +73,7 @@ class ShortTimeoutGuardJudges(unittest.TestCase):
         (root / "tests/short-timeout-allowlist.json").write_text('{"about": "x", "allow": {}}\n')
         # Each guard runs the tree's own script, as the gate's exports of the base and merge trees hold it.
         (root / "scripts/ci").mkdir(parents=True)
-        (root / "scripts" / "ci" / SCRIPT.name).write_text(SCRIPT.read_text())
+        (root / "scripts/ci/check_short_timeouts.py").write_text(SCRIPT.read_text())
         f = root / "webviews/src/agent-session/send.ts"
         f.parent.mkdir(parents=True)
         f.write_text(source)

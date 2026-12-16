@@ -8,10 +8,14 @@ from pathlib import Path
 import platform
 import re
 import shlex
+import sys
 import shutil
 import subprocess
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 LEGS = {
     "build-linux": ("x86_64-unknown-linux-musl", "Build cmux-tui (Linux cross)", "cmux-tui"),
@@ -35,7 +39,7 @@ def workflow_step(workflow, name, target):
         "matrix.compatibility_target": target.replace("-linux-musl", "-linux-gnu"),
         "runner.os": "Linux",
     }
-    return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", lambda match: values[match[1]], body[1])
+    return gh_expressions.STRIPPED.sub(lambda match: values[match[1]], body[1])
 
 
 def git(repo, *args):

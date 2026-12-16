@@ -17,8 +17,7 @@
 # Any MODE that boots a simulator also takes, as further `--arg`s (see "The simulator's options"
 # below): device=NAME (an iPhone type other than the default, e.g. --arg device=iPhone,16e or
 # --arg device=iPhone,17,Pro,Max; commas stand for spaces; an unknown type exits 3 with the list;
-# device=ipad-13 is App Review's 13-inch iPad and device=ipad-air-11 its iPad Air 11-inch (M3), built
-# iPhone-only as ios-review-gate.yml's iPad leg is)
+# device=ipad-13 is App Review's 13-inch iPad and device=ipad-air-11 its iPad Air 11-inch (M3), both native)
 # and reducemotion=1 (Reduce Motion on, read back in the simulator and in SUMMARY.md).
 # Through the fleet controller (hq build-fleet/cmd/controller/ios_next_sim_step.go), until its
 # change for these lands, they pass only after `shots` with at least one real scene, e.g.
@@ -108,9 +107,13 @@
 #               whole 500+ MB zip over a lane VM's proxy route took past 19 minutes (2026-11-29).
 #               Rerun without slim for the app or the full video.
 #             profile record a CPU stack-sampling profile of the UI test run:
-#               `xctrace record --instrument 'Time Profiler' --all-processes`
-#               on the host (a simulator app is a host process, so every launch
-#               the tests make is in it); needs ui=. Not the 'Time Profiler'
+#               `xctrace record --instrument 'Time Profiler' --attach PID` on
+#               the app the tests launch (a simulator app is a host process),
+#               attached when it appears, so the profile starts a few seconds
+#               after launch and holds the first launch only; needs ui=. Not
+#               --all-processes: 100 s of every host process wrote 1.4 GB of
+#               samples that xctrace could not save within 800 s (job
+#               b9de5b4d, 2026-12-15). Not the 'Time Profiler'
 #               template: its os_log data source scans the host's whole log
 #               store when the recording stops and never finishes on the
 #               fleet's long-running hosts, and `--device <simulator>` never
@@ -362,10 +365,10 @@ mode="${1:-build}"
 #                    runtime's iPhone types, before anything is built; never another device.
 #                    device=ipad-13 (or a 13-inch iPad's name) is the 13-inch iPad App Review judges
 #                    the app on, device=ipad-air-11 the iPad Air 11-inch (M3) of the 2026-12-03
-#                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). Every
-#                    app the step builds uses the project's declared native device family (1,2), so
-#                    App Review iPads exercise the native regular-width layout that ships. Debug
-#                    also targets iPad for the iPad mini foldable stand-in.
+#                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). The
+#                    app uses the device family declared by project.yml, so native iPad runs exercise
+#                    the same wide layout the shipping app provides. iPad mini remains the foldable
+#                    stand-in when the Duo leg runs.
 #   reducemotion=1   Reduce Motion on in every simulator of the step, before the app first launches
 #                    (`defaults write com.apple.Accessibility ReduceMotionEnabled` inside the booted
 #                    simulator), read back there and written to SUMMARY.md; the DEBUG app logs
@@ -374,7 +377,6 @@ mode="${1:-build}"
 # reducemotion.
 sim_device=""
 reduce_motion=0
-family_settings=()
 if [[ $# -gt 1 ]]; then
   sim_rest=()
   for arg in "${@:2}"; do
@@ -916,7 +918,7 @@ cleanup() {
     git -C "$root" worktree prune >/dev/null 2>&1 || true
   fi
   # pair-e2e's Mac app build (its DerivedData, app included), reload.sh's
-  # /tmp/cmux-<tag> link to it, and the host's last-debug-log pointer as it was.
+  # per-tag /tmp link to it ("/tmp/cmux-<tag>"), and the host's last-debug-log pointer as it was.
   if [[ -n "${mac_dd:-}" ]]; then
     # The tag is this run's own (a PID is in it; a reused one is its slot's, and a slot runs one step at a time), so
     # its link and state are too. The rig removes them in its own finally; this runs the same list (forget_tag) for a
@@ -1099,7 +1101,7 @@ sim_set_dir() {
 # shellcheck source-path=SCRIPTDIR source=lib/ios-sim-reduce-motion.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-reduce-motion.sh"
 # sim_boot_and_wait [--set SET] UDID: boot a simulator and wait for bootstatus -b under a host-wide
-# flock (/tmp/cmux-ios-sim-boot.d, default 1 concurrent boot) shared with scripts/ios-live/host.sh.
+# flock (CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d", 1 concurrent boot) shared with scripts/ios-live/host.sh.
 # Prevents 4-5 simultaneous 245-process simulator boots from driving 14-core Macs past load 900.
 sim_boot_and_wait() {
   local set_dir="" udid
@@ -1224,7 +1226,6 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
   read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
-  # App Review's iPads (device= above) use the app project's native device family.
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
   sims="$(sim_set_dir "$work" "$(df -P "$work" | awk 'NR==2 {print $6}')")"
@@ -1291,9 +1292,6 @@ if [[ -z "$ui_products_job" ]]; then
 else
   note "- xcodegen: skipped (prebuilt UI products)"
 fi
-[[ ${#family_settings[@]} -eq 0 ]] ||
-  note "- simulator: $device_name, an iPad App Review uses: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
-
 # --- UI products from a ui-build step (test ui=... products=JOB) ------------
 # The worker checks the artifact digest. The consumer checks the build identity and exact
 # xctestrun before extracting the products. It still runs the ordinary isolated launch check.
@@ -1301,7 +1299,6 @@ ui_xctestrun=""
 if [[ -n "$ui_products_job" ]]; then
   t0=$SECONDS
   dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
-  [[ ${#family_settings[@]} -eq 0 ]] || { echo "error: prebuilt UI products do not carry a device-family override" >&2; exit 3; }
   mkdir -p "$work/ui-products"
   unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-build.json -d "$work/ui-products" ||
     { echo "error: the ui-products input has no ui-build.json" >&2; exit 3; }
@@ -1417,11 +1414,81 @@ dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
 dd="$dd_root/dd"
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$(dirname "${BASH_SOURCE[0]}")/swiftpm-binary-module-guard.sh"
+# ios_sim_seed_source_packages TARGET_DD: on APFS (macOS), copy-on-write clone a populated sibling
+# DerivedData's SourcePackages into a cold TARGET_DD before package resolution. On fleet Macs a single
+# warm slot keeps dd, dd-ui, dd-test, dd-device and dd-base (~3.9 GiB of SourcePackages each): cloning
+# shares blocks (0 extra disk space), keeps each DerivedData's workspace-state.json isolated for parallel
+# builds, and lets xcode_binary_module_guard resolve offline (-skipPackageUpdates) on the first build.
+ios_sim_seed_source_packages() {
+  local target_dd="$1" donor stage=""
+  [[ "${CMUX_IOS_SIM_COW_SEED_SPM:-1}" != 0 ]] || return 0
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  [[ ! -d "$target_dd/SourcePackages/repositories" ]] || return 0
+  for donor in "$dd_root/dd" "$dd_root/dd-ui" "$dd_root/dd-test" "$dd_root/dd-device" "$dd_root/dd-base"; do
+    [[ "$donor" != "$target_dd" ]] || continue
+    if [[ -d "$donor/SourcePackages/repositories" ]] && [[ -n "$(ls -A "$donor/SourcePackages/repositories" 2>/dev/null)" ]]; then
+      mkdir -p "$target_dd"
+      stage="$target_dd/.SourcePackages.seed.$$"
+      rm -rf "$stage"
+      if cp -cR "$donor/SourcePackages" "$stage" 2>/dev/null; then
+        rm -rf "$target_dd/SourcePackages"
+        if mv "$stage" "$target_dd/SourcePackages" 2>/dev/null; then
+          note "- SourcePackages: APFS CoW-seeded ${target_dd##*/} from ${donor##*/}"
+          return 0
+        fi
+      fi
+      rm -rf "$stage" 2>/dev/null || true
+      return 0
+    fi
+  done
+  return 0
+}
+# ios_sim_compilation_cache_settings TARGET_DD [REPO_ROOT]: populate sim_cache_settings with headless
+# Xcode index-store disable + compilation cache settings (managed fleet CAS with prefix mapping via
+# scripts/ci/fleet-compilation-cache.sh, falling back to $root/.build/compilation-cache). Matches
+# device_app_xcodebuild so simulator app, UI-test, kit-test and base-app builds share cached Swift/Clang
+# units across DerivedData directories, warm slots and hosts. CMUX_IOS_SIM_COMPILATION_CACHE=0 disables.
+ios_sim_compilation_cache_settings() {
+  local target_dd="$1" repo_root="${2:-$root}" setting
+  sim_cache_settings=()
+  if [[ "${CMUX_IOS_SIM_INDEX_STORE:-0}" != 1 ]]; then
+    sim_cache_settings+=(COMPILER_INDEX_STORE_ENABLE=NO)
+  fi
+  if [[ "${CMUX_IOS_SIM_COMPILATION_CACHE:-1}" != 0 && -f "$root/scripts/ci/fleet-compilation-cache.sh" ]]; then
+    sim_cache_settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
+    while IFS= read -r setting; do
+      [[ -z "$setting" ]] || sim_cache_settings+=("$setting")
+    done < <(CMUX_FLEET_CAS_REPO_ROOT="$repo_root" CMUX_FLEET_CAS_DERIVED_DATA="$target_dd" \
+      bash "$root/scripts/ci/fleet-compilation-cache.sh")
+    [[ " ${sim_cache_settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] ||
+      sim_cache_settings+=(COMPILATION_CACHE_CAS_PATH="$root/.build/compilation-cache")
+  fi
+}
+# ios_sim_keep_source_paths: drop the prefix maps from sim_cache_settings and turn project mapping off, for
+# the CmuxMobileKit test build. With SWIFT_ENABLE_PROJECT_PREFIX_MAPPING the package's own directory compiles as
+# /^src (and the checkout root as /^repo through *_OTHER_PREFIX_MAPPINGS), so #filePath in a test is
+# "/^src/Tests/..." and every test that reads the package's sources from beside its own file failed with "no such
+# file" (step d78055fe, 2026-12-15: 16 of 19 failures, e.g. NSFilePath=/^src/Sources/CmuxMobileWorkspaces/
+# WorkspaceScreen.swift). The cache stays on: the kit build still hits at the same checkout and DerivedData path
+# (a warm slot), only not across paths. Guard: tests/test_ios_sim_compilation_cache.py.
+ios_sim_keep_source_paths() {
+  local kept=() setting
+  for setting in ${sim_cache_settings[@]+"${sim_cache_settings[@]}"}; do
+    case "$setting" in
+      SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=*|CLANG_ENABLE_PROJECT_PREFIX_MAPPING=*) ;;
+      SWIFT_OTHER_PREFIX_MAPPINGS=*|CLANG_OTHER_PREFIX_MAPPINGS=*) ;;
+      *) kept+=("$setting") ;;
+    esac
+  done
+  kept+=(SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=NO CLANG_ENABLE_PROJECT_PREFIX_MAPPING=NO)
+  sim_cache_settings=("${kept[@]}")
+}
 # ios_sim_dd_guard DIR: a kept DerivedData builds cold when a binary target's headers changed since its
 # last build (xcode_binary_module_guard, as check-release-compile.sh does). A fetch that failed on every
 # try is infrastructure: exit 75, no verdict.
 ios_sim_dd_guard() {
   local rc=0
+  ios_sim_seed_source_packages "$1"
   xcode_binary_module_guard "$root" "$1" -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp || rc=$?
   [[ $rc -ne 75 ]] || { note "- SwiftPM packages did not resolve on any try: no build ran (exit 75, rerun the step)"; exit 75; }
   [[ -d "$1/Build" ]] && note "- DerivedData: kept in $1 (incremental)" || note "- DerivedData: empty in $1 (cold)"
@@ -1438,6 +1505,8 @@ if [[ "$mode" == ui-build ]]; then
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_build_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
+  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
+  ui_build_args+=(${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   ffi_s=$((SECONDS - t0))
   ios_sim_dd_guard "$dd_root/dd-ui"
   # Keep incremental compilation products, but make the test descriptor generation-specific.
@@ -1485,7 +1554,6 @@ if [[ "$mode" == release-build ]]; then
   # sign=adhoc: the command's CODE_SIGN_IDENTITY=- signs it, with the simulator entitlements linked in.
   [[ "$release_sign" == adhoc ]] && build_settings=()
 fi
-build_settings+=(${family_settings[@]+"${family_settings[@]}"})
 if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
   # The NIGHTLY attach: the untagged cmux Dev app, no dev tag, so no build space.
   build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
@@ -1537,8 +1605,11 @@ fi
 # CMUX_IOS_DEVICE_COMPILATION_CACHE=0 builds it cold, as before.
 device_app_xcodebuild() {
   local settings=() setting
+  if [[ "${CMUX_IOS_SIM_INDEX_STORE:-0}" != 1 ]]; then
+    settings+=(COMPILER_INDEX_STORE_ENABLE=NO)
+  fi
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" != 0 ]]; then
-    settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
+    settings+=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
     # DerivedData's own root maps too, so a hit holds across checkouts and DerivedData slots.
     while IFS= read -r setting; do settings+=("$setting"); done < <(
       CMUX_FLEET_CAS_DERIVED_DATA="$dd_root/dd-device" bash scripts/ci/fleet-compilation-cache.sh)
@@ -1553,6 +1624,7 @@ device_app_xcodebuild() {
 device_app_build() {
   local log="$work/build-device.log" status last tally started=$SECONDS
   rm -f "$log" "$log.retry"
+  ios_sim_seed_source_packages "$dd_root/dd-device"
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" == 0 || ! -f scripts/ci/lib/fleet-cache-fallback.sh ||
         ! -f scripts/ci/fleet-compilation-cache.sh ]]; then
     CMUX_IOS_DEVICE_COMPILATION_CACHE=0 device_app_xcodebuild >"$log" 2>&1 && status=0 || status=$?
@@ -1570,10 +1642,11 @@ device_app_build() {
   note "- device app compilation cache: $where, ${tally:-no hits line}; xcodebuild $((SECONDS - started)) s"
   return "$status"
 }
+ios_sim_compilation_cache_settings "$dd"
 build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$configuration"
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd"
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
-  ${build_settings[@]+"${build_settings[@]}"} build)
+  ${build_settings[@]+"${build_settings[@]}"} ${sim_cache_settings[@]+"${sim_cache_settings[@]}"} build)
 if [[ "$mode" == release-build ]]; then
   printf '%q ' "${build_command[@]}" >"$out/build-command.txt"
   printf '\n' >>"$out/build-command.txt"
@@ -1595,7 +1668,8 @@ if [[ "$mode" == test && ${#ui_suites[@]} -gt 0 && ${#ui_cold[@]} -eq 0 && ${#du
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES -quiet)
   [[ "$ui_config" != Demo ]] || ui_prebuild_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
-  ui_prebuild_args+=(${family_settings[@]+"${family_settings[@]}"})
+  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
+  ui_prebuild_args+=(${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   [[ $run_kit -eq 1 ]] || ui_one_build=1
   if [[ $ui_one_build -eq 0 ]]; then
     # Resolve the Swift packages once first: both builds share SwiftPM's artifact cache
@@ -1631,14 +1705,34 @@ ios_sim_dd_guard "$dd"
 set +e
 "${build_command[@]}" >"$work/build.log" 2>&1
 status=$?
-if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/build.log"; then
-  # A kept DerivedData's precompiled modules went stale (headers moved under them): clear and build once more.
-  note "- stale precompiled modules in $dd: cleared, built again"
-  bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd"
-  "${build_command[@]}" >"$work/build.log" 2>&1
-  status=$?
-fi
-set -e
+  if [[ $status -ne 0 ]] && "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/build.log"; then
+    # A kept DerivedData's precompiled modules went stale (headers moved under them): clear and build once more.
+    note "- stale precompiled modules in $dd: cleared, built again"
+    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd"
+    "${build_command[@]}" >"$work/build.log" 2>&1
+    status=$?
+  fi
+  if [[ $status -ne 0 && "${CMUX_IOS_SIM_COMPILATION_CACHE:-1}" != 0 && -f "$root/scripts/ci/lib/fleet-cache-fallback.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "$root/scripts/ci/lib/fleet-cache-fallback.sh"
+    if cmux_fleet_cache_in_use "$root/scripts/ci"; then
+      note "- simulator build failed on managed fleet compilation cache (exit $status); retrying once on local cache"
+      CMUX_CI_FLEET_CACHE_OFF=1 ios_sim_compilation_cache_settings "$dd"
+      build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$configuration"
+        -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd"
+        CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
+        ${build_settings[@]+"${build_settings[@]}"} ${sim_cache_settings[@]+"${sim_cache_settings[@]}"} build)
+      if [[ "$mode" == release-build ]]; then
+        printf '%q ' "${build_command[@]}" >"$out/build-command.txt"
+        printf '\n' >>"$out/build-command.txt"
+      fi
+      "${build_command[@]}" >"$work/build.log" 2>&1
+      status=$?
+    fi
+  fi
+  set -e
+  sim_cache_tally="$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$work/build.log" | tail -n 1 || true)"
+  [[ -z "$sim_cache_tally" ]] || note "- simulator compilation cache: $sim_cache_tally"
 grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build.log" | sort -u | head -40 || true
 [[ $status -eq 0 ]] || {
   # The UI build runs in a subshell (ui_build_for_testing &): stop its xcodebuild, then the subshell.
@@ -1717,11 +1811,13 @@ build_base_app() {
   fi
   (cd "$base_src/cmux-next-ios" && "$xcodegen" generate -q) >"$work/xcodegen-base.log" 2>&1 || {
     cat "$work/xcodegen-base.log"; echo "error: base xcodegen failed" >&2; exit 1; }
+  ios_sim_seed_source_packages "$dd_root/dd-base"
+  ios_sim_compilation_cache_settings "$dd_root/dd-base" "$base_src"
   set +e
   xcodebuild -project "$base_src/cmux-next-ios/CmuxMobileApp.xcodeproj" -scheme CmuxMobileApp -configuration Demo \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd_root/dd-base" \
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
-    "${build_settings[@]}" build >"$work/build-base.log" 2>&1
+    "${build_settings[@]}" ${sim_cache_settings[@]+"${sim_cache_settings[@]}"} build >"$work/build-base.log" 2>&1
   status=$?
   set -e
   cp "$work/build-base.log" "$out/build-base.log" 2>/dev/null || true
@@ -1864,7 +1960,10 @@ if [[ "$mode" == handoff ]]; then
     # xcrun itself in the background, never the simctl() wrapper: `wrapper &` is a subshell, which
     # ignores SIGINT (an async command in a non-interactive shell) and waits on its xcrun, so the
     # SIGINT below never reached the recorder and the step hung until its 6 h timeout (2026-11-18).
-    simctl io "$udid" recordVideo --codec h264 --force "$out/recording.mp4" >"$work/recording.log" 2>&1 &
+    # The primary display's flag (sim_display, a two-display phone) is read first, in the foreground.
+    local rec_display
+    rec_display="$(sim_display "$udid" "$sims")"
+    xcrun simctl --set "$sims" io "$udid" recordVideo ${rec_display:+"$rec_display"} --codec h264 --force "$out/recording.mp4" >"$work/recording.log" 2>&1 &
     rec_pid=$!
     # Until the recorder says "Recording started" (simctl prints it once its first frame is in), at most 10 s.
     for _ in $(seq 100); do
@@ -1964,7 +2063,9 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   t0=$SECONDS
   # xcodebuild sees only the default device set: the tests get their own new
   # iPhone there, deleted by its UDID afterwards (never another step's device).
-  test_udid="$(sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
+  # CMUX_CI_SIM_WARM_OK=1: xcodebuild test-without-building runs directly on an already-booted
+  # simulator, so leasing a pre-booted warm simulator skips cold creation and boot latency.
+  test_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$test_udid" "kit test"
   # Swift Testing starts every test at once in one runner; on a shared Mac the wall-clock tests (time limits,
   # deadlines) then starve and fail a different set each run. The width is the cores, as package-test-lane.sh caps
@@ -1981,8 +2082,12 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
+  ios_sim_seed_source_packages "$dd_root/dd-test"
+  ios_sim_compilation_cache_settings "$dd_root/dd-test"
+  ios_sim_keep_source_paths
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet)
+    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet
+    ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   # The products and iPhone without the filter: the measured pass below adds its own -only-testing ids.
   kit_xcb_products=("${kit_xcb[@]}")
   kit_xcb+=(${kit_only[@]+"${kit_only[@]}"})
@@ -2076,19 +2181,20 @@ for root in json.load(sys.stdin).get("testNodes", []):
 fi
 
 # --- UI test profile (test ui=... profile) ----------------------------------
-# Time Profiler on the host, every process, for the UI test run. The
-# recording counts as started when xctrace says so (its started notice, or the
-# "Ctrl-C to stop the recording" line it prints at the same moment), within
-# 120 s; otherwise it is stopped and the profile fails.
+# Time Profiler attached to the app the UI tests launch. A watcher waits for the
+# app's process in this iPhone's container (never the test runner's) and then
+# becomes `xctrace record --attach PID`. Only that process is sampled, so the
+# trace stays small and saves in seconds: recording every host process for a
+# 100 s test wrote 1.4 GB of samples, and xctrace had not saved them 800 s after
+# SIGINT (job b9de5b4d, 2026-12-15), so the trace could not be exported.
 profiler="" profile_waiter="" profile_trace="" profile_status=0 profile_t0=0
 
-# stop_profiler PID SECONDS: SIGINT makes xctrace save the trace (it
-# symbolicates; a 10 s recording of every process took 45 s to save on a busy
-# a cloud Mac); after SECONDS, TERM, then KILL. A step is never held by a stuck
-# xctrace, also not in cleanup.
+# stop_profiler PID SECONDS: SIGINT makes xctrace save the trace; after
+# SECONDS, TERM, then KILL. A step is never held by a stuck xctrace, also not
+# in cleanup. An xctrace that already ended (its app exited) is only reaped.
 stop_profiler() {
   local pid=$1 limit=${2:-900} i
-  kill -INT "$pid" 2>/dev/null || return 0
+  kill -INT "$pid" 2>/dev/null || { wait "$pid" 2>/dev/null || true; return 0; }
   for ((i = 0; i < limit; i++)); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 1
@@ -2111,51 +2217,35 @@ profile_fail() {
   profile_status=1
 }
 
+# ui_profile_start: the watcher, in the background ($profiler). It polls for
+# the app every 0.1 s, then execs xctrace on it, so $profiler is xctrace's pid
+# from then on; ui_profile_finish stops whichever it is.
 ui_profile_start() {
   profile_trace="$work/ui-profile.trace"
   rm -rf "$profile_trace"
-  local notice="dev.cmux.ci.ios-sim.profile.$$" log="$work/ui-profile.log" i started=0 why t0=$SECONDS
-  notifyutil -1 "$notice" >/dev/null 2>&1 &
-  profile_waiter=$!
-  xcrun xctrace record --instrument 'Time Profiler' --all-processes --no-prompt \
-    --notify-tracing-started "$notice" --output "$profile_trace" >"$log" 2>&1 &
-  profiler=$!
-  # A bounded wait on xctrace's own started signal (notifyutil exits 0 on the
-  # notice; any other exit is no notice), its started line, or its exit.
-  why="did not start recording within 120 s"
-  for ((i = 0; i < 120; i++)); do
-    if grep -q 'Ctrl-C to stop the recording' "$log" 2>/dev/null; then
-      started=1
-      break
-    fi
-    if [[ -n "$profile_waiter" ]] && ! kill -0 "$profile_waiter" 2>/dev/null; then
-      if wait "$profile_waiter" 2>/dev/null; then started=1; profile_waiter=""; break; fi
-      profile_waiter=""
-    fi
-    if ! kill -0 "$profiler" 2>/dev/null; then
-      why="exited before it started recording"
-      break
-    fi
-    sleep 1
-  done
-  if [[ -n "$profile_waiter" ]]; then
-    kill "$profile_waiter" 2>/dev/null || true
-    wait "$profile_waiter" 2>/dev/null || true
-    profile_waiter=""
-  fi
-  if [[ $started -eq 1 ]] && kill -0 "$profiler" 2>/dev/null; then
-    profile_t0=$SECONDS
-    note "- UI test profile: recording (Time Profiler, all host processes), started in $((SECONDS - t0)) s"
+  local gate
+  if ! gate=$(bash scripts/ci/xctrace-kernel-ok.sh 2>&1); then
+    profile_fail "not recorded on this host: $gate"
     return 0
   fi
-  if kill -0 "$profiler" 2>/dev/null; then
-    stop_profiler "$profiler" 30
-  else
-    wait "$profiler" 2>/dev/null || true
-  fi
-  profiler=""
-  cp "$log" "$out/ui-profile.log" 2>/dev/null || true
-  profile_fail "xctrace $why (ui-profile.log)"
+  local log="$work/ui-profile.log"
+  # The app's executable under this iPhone's data folder, with or without launch arguments.
+  local pattern="/${ui_udid}/.*/CmuxMobileApp[.]app/CmuxMobileApp( |\$)"
+  : >"$log"
+  profile_t0=$SECONDS
+  (
+    t0=$SECONDS
+    while :; do
+      app_pid="$(pgrep -n -f "$pattern" 2>/dev/null || true)"
+      [[ -z "${app_pid}" ]] || break
+      sleep 0.1
+    done
+    echo "cmux-next-ios-sim.sh: app pid ${app_pid} appeared $((SECONDS - t0)) s after the profile started; attaching" >>"$log"
+    exec xcrun xctrace record --instrument 'Time Profiler' --attach "${app_pid}" --no-prompt \
+      --output "$profile_trace" >>"$log" 2>&1
+  ) &
+  profiler=$!
+  note "- UI test profile: waiting for the app's launch (Time Profiler, attached to the app)"
 }
 
 # ui_profile_finish: stop the recording (SIGINT saves the trace), check it has
@@ -2167,7 +2257,21 @@ ui_profile_finish() {
   limit=$(( (SECONDS - profile_t0) * 8 ))
   (( limit >= 300 )) || limit=300
   (( limit <= 3600 )) || limit=3600
-  stop_profiler "$profiler" "$limit"
+  if grep -q 'Ctrl-C to stop the recording' "$work/ui-profile.log" 2>/dev/null; then
+    stop_profiler "$profiler" "$limit"
+  else
+    # Still the watcher (the app never launched) or an xctrace that never started recording.
+    kill -TERM "$profiler" 2>/dev/null || true
+    wait "$profiler" 2>/dev/null || true
+    profiler=""
+    cp "$work/ui-profile.log" "$out/ui-profile.log" 2>/dev/null || true
+    if grep -q 'attaching' "$work/ui-profile.log" 2>/dev/null; then
+      profile_fail "xctrace did not start recording the app (ui-profile.log)"
+    else
+      profile_fail "the app never launched, nothing was recorded (ui-profile.log)"
+    fi
+    return 0
+  fi
   profiler=""
   # Without the dylib-overlap warnings xctrace prints for every simulator runtime library.
   grep -v -e 'dylibs overlap' -e '^ *0x[0-9a-f]*-0x' "$work/ui-profile.log" > "$out/ui-profile.log" 2>/dev/null || true
@@ -2385,10 +2489,11 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
       --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
     xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
   fi
+  ios_sim_compilation_cache_settings "$dd_root/dd-ui"
   ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
     -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
-    ${family_settings[@]+"${family_settings[@]}"})
+    ${sim_cache_settings[@]+"${sim_cache_settings[@]}"})
   if [[ "$ui_config" == Demo ]]; then
     # Demo builds the Swift packages as Release (no DEBUG): the app's DEBUG code would reference package
     # symbols that are not built (LaunchMarksProbe). The same conditions as the Demo app build above.
@@ -2421,7 +2526,7 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
     fi
   fi
   if [[ $ui_profile -eq 1 ]]; then
-    # Built first, so the recording (every host process) holds the tests and not the compiler.
+    # Built first, so the tests launch the app soon after the profile starts.
     ui_t0=$SECONDS
     set +e
     compile_open "UI suites, build-for-testing"
@@ -2722,7 +2827,7 @@ VIM
   if command -v htop >/dev/null; then top_cmd="htop -d 10"; top_name="htop"; else top_cmd="top -s 1"; top_name="top (htop not installed)"; fi
   # In the foreground (a background job is stopped by SIGTTOU when it sets the
   # tty mode); the alarm survives exec and ends it after 12 s.
-  record top "perl -e 'alarm 12; exec @ARGV' $top_cmd"
+  record top "perl -e '\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)' 12 $top_cmd"
   note ""
   note "## Flood benchmark (Demo build, in-app TerminalFloodBench, fake Mac daemon, real DaemonClient + Ghostty renderer)"
   note ""
@@ -2954,7 +3059,7 @@ if [[ "$mode" == listperf ]]; then
         fi
         started=$SECONDS
         # The rig exits the app after its last pass; bounded at 300 s (rig.sh's WAIT).
-        env "${envs[@]}" perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl --set "$sims" launch --console-pty \
+        env "${envs[@]}" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 300 xcrun simctl --set "$sims" launch --console-pty \
           --terminate-running-process "$udid" "$bundle_id" -cmuxMobile.setupComplete YES -cmux-mobile-no-restore \
           >"$lp/$run.console.txt" 2>&1 || { echo "$run: launch exited $? (142: the 300 s bound)"; listperf_status=1; }
         simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
@@ -3010,13 +3115,17 @@ if [[ "$mode" == energy ]]; then
   # never finishes saving on the fleet's hosts, as for `test profile`); attached to the app, else
   # every process (the summary groups by process). energy/profile-RUN/ keeps the summary and the trace.
   energy_time_profile() {
-    local run=$1 pid=$2 d="$en/profile-$1" table bytes=0
+    local run=$1 pid=$2 d="$en/profile-$1" table bytes=0 gate
+    if ! gate=$(bash scripts/ci/xctrace-kernel-ok.sh 2>&1); then
+      echo "$run: no Time Profiler recording on this host ($gate); the energy counters above stand"
+      return 0
+    fi
     mkdir -p "$d"
-    perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" \
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun xctrace record --instrument 'Time Profiler' --attach "$pid" \
       --time-limit 15s --output "$d/time.trace" --no-prompt >"$d/record.txt" 2>&1 ||
       echo "$run: xctrace Time Profiler --attach exited $?" >>"$d/record.txt"
     if [[ ! -d "$d/time.trace" ]]; then
-      perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace record --instrument 'Time Profiler' --all-processes \
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun xctrace record --instrument 'Time Profiler' --all-processes \
         --time-limit 15s --output "$d/time.trace" --no-prompt >>"$d/record.txt" 2>&1 ||
         echo "$run: xctrace Time Profiler --all-processes exited $?" >>"$d/record.txt"
     fi
@@ -3025,7 +3134,7 @@ if [[ "$mode" == energy ]]; then
       return 0
     fi
     table="$d/time-profile.xml"
-    if perl -e 'alarm shift; exec @ARGV' 600 xcrun xctrace export --input "$d/time.trace" \
+    if perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 xcrun xctrace export --input "$d/time.trace" \
          --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' --output "$table" >>"$d/record.txt" 2>&1 &&
        python3 -I scripts/ci/ios_sim_time_profile.py "$table" --markdown "$d/summary.md" --json "$d/summary.json" >"$d/brief.txt" 2>&1; then
       echo "== $run: Time Profiler, 15 s, main thread (energy/profile-$run/summary.md)"

@@ -14,6 +14,23 @@ set -euo pipefail
 dir="$1" tag="$2" log="$3" output="$4"
 stamp="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/media_module_cache_stamp.py"
 derived="$HOME/Library/Developer/Xcode/DerivedData/cmux-$tag"
+# The warm slot media_tag_lock.py holds for this job: the tag without -base/-head.
+# The tour's caches are keyed by it, never by RUNNER_NAME: a scheduler runner's
+# name is new every job (<node>-cv2-<stamp>-<hex>), so a per-runner cache is one
+# more copy per job that nothing reuses (SourcePackages about 4 GiB, the
+# optchat-chief Cargo target about 0.9 GiB; three tours on one mini in 90 min
+# took it to 2 GiB free).
+slot="${tag%-base}"
+slot="${slot%-head}"
+media_cache="$HOME/Library/Caches/cmux-ci-media"
+# cmux-next-media.yml still hands in a per-runner optchat-chief target: re-key
+# that one to the slot. Any other explicit dir stands.
+chief="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-}"
+if [ -n "$chief" ] && [ -n "${RUNNER_NAME:-}" ] && [ "${chief%/"$RUNNER_NAME"}" != "$chief" ]; then
+  export CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR="$media_cache/optchat-chief-target/$slot"
+fi
+# The pinned Zig media_pinned_zig.sh installs, one per slot too.
+export MEDIA_ZIG_CACHE="${MEDIA_ZIG_CACHE:-$media_cache/zig/$slot}"
 python3 "$stamp" clear --source "$dir" --derived-data "$derived"
 # A tree no cmux-tui-artifacts run published (the tour's base, the previous
 # nightly-next tip: nothing publishes a superseded commit's tree, runs
@@ -41,10 +58,12 @@ fi
 # Swift packages clone from github.com with no token. One 403 from GitHub
 # failed the whole tour (job 139577219503: "Could not resolve package
 # dependencies", sentry-cocoa, Sparkle, swift-crypto 403 at once), so no clip
-# recorded. The base and head builds share one per-runner clone dir, so the
-# head reuses the base's bare repos, and a failed resolution is retried after
-# a pause. Any other build failure fails at once.
-export CMUX_SOURCE_PACKAGES_DIR="${CMUX_SOURCE_PACKAGES_DIR:-$HOME/Library/Caches/cmux-ci-media/source-packages/${RUNNER_NAME:-local}}"
+# recorded. The base and head builds share one clone dir per tour tag (the tag
+# without -base/-head: the warm slot media_tag_lock.py holds for this job), so
+# the head reuses the base's bare repos, and a failed resolution is retried
+# after a pause. Any other build failure fails at once.
+# Keyed by the slot (above), not RUNNER_NAME.
+export CMUX_SOURCE_PACKAGES_DIR="${CMUX_SOURCE_PACKAGES_DIR:-$media_cache/source-packages/$slot}"
 tries="${MEDIA_SPM_TRIES:-3}" pause="${MEDIA_SPM_RETRY_SECONDS:-60}"
 for try in $(seq 1 "$tries"); do
   if (cd "$dir" && ./scripts/reload.sh --tag "$tag" --no-global-cli-links) 2>&1 | tee "$log"; then

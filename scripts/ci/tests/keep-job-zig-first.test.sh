@@ -26,6 +26,8 @@ stub_zig "$HOME/.cargo/bin" 0.16.0
 stub_zig "$TMP/tool/zig/0.17.0" 0.17.0
 cat > "$TMP/bin/rustup" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$RUSTUP_UPDATE_ROOT" > "$RUSTUP_TEST_RECORD.update"
+printf '%s\n' "$RUSTUP_DIST_SERVER" > "$RUSTUP_TEST_RECORD.dist"
 case "$1 $2" in
   "target list") echo aarch64-apple-darwin; echo x86_64-apple-darwin ;;
 esac
@@ -38,9 +40,16 @@ JOB_PATH="$TMP/tool/zig/0.17.0:$TMP/bin:/usr/bin:/bin"
 
 # 1. install-rust-ci.sh keeps the job's zig first, in GITHUB_PATH and BASH_ENV.
 export RUNNER_TEMP="$TMP/runner-temp" GITHUB_PATH="$TMP/github_path" BASH_ENV="$TMP/bash_env"
+export RUSTUP_TEST_RECORD="$TMP/rustup-env"
+export RUSTUP_UPDATE_ROOT="http://10.254.77.1:7076/rustup"
+export RUSTUP_DIST_SERVER="http://10.254.77.1:7076"
 mkdir -p "$RUNNER_TEMP"; : > "$GITHUB_PATH"; : > "$BASH_ENV"
 (cd "$TMP" && PATH="$JOB_PATH" bash "$ROOT/scripts/install-rust-ci.sh" >/dev/null 2>&1) \
   || fail "install-rust-ci.sh exited non-zero"
+[[ "$(cat "$RUSTUP_TEST_RECORD.update")" == https://static.rust-lang.org/rustup ]] \
+  || fail "HTTP RUSTUP_UPDATE_ROOT was not normalized"
+[[ "$(cat "$RUSTUP_TEST_RECORD.dist")" == https://static.rust-lang.org ]] \
+  || fail "HTTP RUSTUP_DIST_SERVER was not normalized"
 got=$(next_step_zig "$JOB_PATH")
 [[ "$got" == 0.17.0 ]] || fail "after install-rust-ci.sh the next step runs zig $got, want the job's 0.17.0"
 

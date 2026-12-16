@@ -22,6 +22,8 @@ import sys
 import tarfile
 import tempfile
 import unittest
+
+import yaml
 import unittest.mock
 from pathlib import Path
 
@@ -40,6 +42,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 from test_dev_release_product_key import git  # noqa: E402
 import nightly_release_product_reuse as nightly  # noqa: E402
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 
 def make_app(products: Path, engine: bool = True) -> None:
@@ -69,6 +72,34 @@ class Products(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_member_walk_prunes_already_selected_trees(self):
+        products = self.dir / "built"
+        make_app(products)
+        (products / "cmux.app/Contents/ignored.dSYM").mkdir()
+        (products / "cmux.app.dSYM/nested.dSYM").mkdir()
+        (products / "PackageFrameworks/Foo.framework.dSYM/nested.dSYM").mkdir()
+        (products / "PackageFrameworks/linked.dSYM").symlink_to("Foo.framework.dSYM", target_is_directory=True)
+        (products / "standalone.dSYM").touch()
+        (products / "alias").symlink_to("PackageFrameworks", target_is_directory=True)
+        expected = [nightly.APP]
+        for path in sorted(products.rglob("*.dSYM")):
+            rel = path.relative_to(products)
+            if rel.parts[0] != nightly.APP and not any(part.endswith(".dSYM") for part in rel.parts[:-1]):
+                expected.append(str(rel))
+        scanned = []
+        real_scandir = os.scandir
+
+        def trace_scandir(path):
+            scanned.append(Path(path).relative_to(products))
+            return real_scandir(path)
+
+        with unittest.mock.patch.object(nightly.os, "scandir", side_effect=trace_scandir):
+            self.assertEqual(nightly.product_members(products), expected)
+        self.assertIn(Path("PackageFrameworks"), scanned)
+        self.assertFalse(any(p.parts and (p.parts[0] == nightly.APP
+                         or any(part.endswith(".dSYM") for part in p.parts)
+                         or p.parts[0] == "alias") for p in scanned), scanned)
 
     def test_the_app_and_its_dsyms_round_trip(self):
         make_app(self.dir / "built")
@@ -331,23 +362,9 @@ class Recording(unittest.TestCase):
         self.assertEqual((owned["kind"], owned["fresh_vm"]), ("owned", False))
 
 
-SCALAR_ANCHOR = re.compile(r"^( *[^ #\n][^\n]*?: )&([A-Za-z0-9_-]+) ([^\n]+)$", re.MULTILINE)
-
-
-def write_out_scalar_aliases(text: str) -> str:
-    """`key: &name value` and its `key: *name` reuses written out as `key: value`: the workflow shares
-    repeated values as YAML anchors, and these checks read each step's own text."""
-    values = {}
-    for match in SCALAR_ANCHOR.finditer(text):
-        values.setdefault(match.group(2), match.group(3))
-    text = SCALAR_ANCHOR.sub(lambda m: m.group(1) + m.group(3), text)
-    return re.sub(r"(: )\*([A-Za-z0-9_-]+)$", lambda m: m.group(1) + values.get(m.group(2), "*" + m.group(2)),
-                  text, flags=re.MULTILINE)
-
-
 class Workflow(unittest.TestCase):
     def setUp(self):
-        text = write_out_scalar_aliases(write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text()))
+        text = write_out_step_aliases(nightly_source())
         self.job = text[text.index("\n  build-nightly-app:\n"):text.index("\n  resolve-nightly-cmux-tui-client:\n")]
         self.lookup = self.job[self.job.index("id: nightly-product\n"):self.job.index("      - name: Compute Xcode compilation cache key")]
 
@@ -357,10 +374,14 @@ class Workflow(unittest.TestCase):
     def test_every_decide_flag_reaches_the_key(self):
         for name in fingerprint.NIGHTLY_PRODUCT_FLAGS:
             with self.subTest(flag=name):
-                self.assertRegex(
-                    self.lookup,
-                    rf"NIGHTLY_PRODUCT_{re.escape(name.upper())}: (?:&[A-Za-z0-9_-]+ )?\$\{{\{{ needs\.decide\.outputs\.{re.escape(name)} \}}\}}",
-                )
+                # Read through YAML: nightly.yml shares a repeated value as an anchor (`&same-...`, `*same-...`).
+                self.assertEqual(self.lookup_env().get(f"NIGHTLY_PRODUCT_{name.upper()}"),
+                                 f"${{{{ needs.decide.outputs.{name} }}}}")
+
+    def lookup_env(self) -> dict:
+        doc = yaml.safe_load(nightly_source())
+        step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("id") == "nightly-product")
+        return {k: str(v).strip() for k, v in (step.get("env") or {}).items()}
 
     def test_skipped_steps_read_no_unkeyed_decide_output(self):
         condition = self.lookup.splitlines()[1]
@@ -386,19 +407,9 @@ class Workflow(unittest.TestCase):
             # shadow's token steps (#79219) read CMUX_BOT_APP_ID only to choose whether to mint a read token for the
             # shadow comparison; the shadow never changes the built app.
             shadow_token = "golden-shadow-token" in step or "Mint the golden shadow's read token" in step
-            # Cache-transport variables (SwiftPM cache backend and compile-output-cache helper/manifests, like
-            # cold_cache above) only choose cache transport and never change the compiled app.
-            cache_transport_vars = {
-                "vars.CI_CACHE_BACKEND",
-                "vars.CI_CACHE_R2_BUCKET",
-                "vars.CMUX_COMPILE_CACHE_HELPER",
-                "vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST",
-                "vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST",
-            }
             with self.subTest(step=step.splitlines()[0].strip()):
                 self.assertEqual([v for v in re.findall(r"vars\.[A-Z0-9_]+", step)
-                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")
-                                  and v not in cache_transport_vars], [])
+                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")], [])
 
     def test_only_a_recordable_build_packs_and_uploads(self):
         steps = {step.splitlines()[0].strip(): step for step in self.steps()}
@@ -407,15 +418,21 @@ class Workflow(unittest.TestCase):
         self.assertIn("steps.nightly-product-upload.outcome == 'success'", steps["- name: Upload the nightly app record"])
 
     def test_the_xcodebuild_step_is_skipped_on_a_hit(self):
-        build = next(step for step in self.steps() if step.startswith("      - name: Build nightly app (Release)"))
-        self.assertIn("steps.nightly-product.outputs.hit != 'true'", build.splitlines()[1])
+        # Read through YAML: the step's if may be a shared anchor (`if: *same-if-1`).
+        doc = yaml.safe_load(nightly_source())
+        build = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == "Build nightly app (Release)")
+        self.assertIn("steps.nightly-product.outputs.hit != 'true'", str(build.get("if")))
 
     def test_only_nightly_yml_uses_the_nightly_lane(self):
+        # The nightly's build-nightly-app job may live in nightly-build-app.yml, the reusable workflow nightly.yml calls.
+        nightly = {"nightly.yml", "nightly-build-app.yml"}
+        users = set()
         for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):
             text = workflow.read_text()
-            uses = "nightly-release-product.sh" in text or "cmux-nightly-next-release-product-" in text
-            with self.subTest(workflow=workflow.name):
-                self.assertEqual(uses, workflow.name == "nightly.yml")
+            if "nightly-release-product.sh" in text or "cmux-nightly-next-release-product-" in text:
+                users.add(workflow.name)
+        self.assertTrue(users, "no workflow uses the nightly lane")
+        self.assertLessEqual(users, nightly)
 
 
 if __name__ == "__main__":

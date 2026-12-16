@@ -125,6 +125,9 @@ SWIFT_TEST = (
     "scripts/ci/job_deadline.sh",
     # The Swift test wrapper and shards use these to bound processes and verify execution.
     "scripts/ci/run_with_timeout.py", "scripts/ci/require_swift_test_execution.py", "scripts/ci/ci_process_tree.py",
+    # The fleet step and the package, control and main-thread-heavy suite steps source it for their
+    # debug-info and --jobs flags (#8775): a change to it changes what the job builds.
+    "scripts/ci/swift-test-debug-info.sh",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.

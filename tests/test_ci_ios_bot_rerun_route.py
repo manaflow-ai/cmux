@@ -14,12 +14,11 @@ import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from test_seed_derived_data import evaluate  # noqa: E402
+import workflow_jobs  # noqa: E402
+from gha_expr_eval import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/test-ios.yml"
 OWNED = json.dumps(["glaeda-std-xcode-26.6", "glaeda-ios-sim"])
@@ -28,7 +27,7 @@ BOTS = ("github-actions[bot]", "cmux-bot[bot]")
 
 
 def jobs() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    return workflow_jobs.jobs(WORKFLOW)
 
 
 def route(expression: str, attempt: int, actor: str, **extra: str) -> object:
@@ -48,7 +47,7 @@ def route(expression: str, attempt: int, actor: str, **extra: str) -> object:
 class IOSBotRerunRoute(unittest.TestCase):
     def test_the_bot_s_re_run_takes_blacksmith_and_a_person_s_stays_owned(self):
         for name in ("ios-simulator-build",):
-            runs_on = jobs()[name]["runs-on"]
+            runs_on = workflow_jobs.runs_on(jobs()[name])
             with self.subTest(job=name):
                 for bot in BOTS:
                     self.assertEqual(route(runs_on, 2, bot), SMALL)
@@ -59,7 +58,7 @@ class IOSBotRerunRoute(unittest.TestCase):
         # 2026-11-17: cmux#44053's ios-simulator-build (job 133824519208) queued from 04:44Z behind
         # glaeda-side-std's 101 queued jobs; the picker's build_runs_on names glaeda's sim-first runner.
         first = json.dumps("glaeda-sim-xcode-26.6")
-        runs_on = jobs()["ios-simulator-build"]["runs-on"]
+        runs_on = workflow_jobs.runs_on(jobs()["ios-simulator-build"])
         self.assertEqual(route(runs_on, 1, BOTS[0], build_runs_on=first), "glaeda-sim-xcode-26.6")
         # Re-runs keep their fallback.
         for bot in BOTS:

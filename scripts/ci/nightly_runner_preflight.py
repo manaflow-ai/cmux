@@ -135,7 +135,7 @@ def fix(variable: str, label: str) -> str:
     if variable.startswith("CI_NIGHTLY_MINI"):
         return (f"if {label} is not coming back, `gh variable delete {variable} -R {REPOSITORY}`: the nightly then "
                 f"takes its default route (the dedicated nightly Macs, {DEDICATED} on {DEDICATED_HOSTS})")
-    if variable == "CI_NIGHTLY_ONLY_RUNNER" and label != DEDICATED:
+    if variable == "CI_NIGHTLY_ONLY_RUNNER" and label not in (DEDICATED, "mac-nightly-only"):  # RFD 0185 twin
         return (f"`gh variable set {variable} -R {REPOSITORY} --body {DEDICATED}` (the dedicated nightly Macs on "
                 f"{DEDICATED_HOSTS}), or bring {label}'s runners back")
     return f"bring the runners of {label} back online ({DEDICATED_HOSTS} for {DEDICATED})"

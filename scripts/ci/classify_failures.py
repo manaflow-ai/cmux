@@ -139,7 +139,7 @@ DOWNLOAD_ARTIFACT_STEP = r"^actions/download-artifact@"
 SIGNATURES = (
     sig("admission-declined", DERIVED, r"macOS admission gate declined: ",
         "compile admission stopped because a Linux job failed"),
-    sig("runner-hook-refused", MACHINE, r"glaeda-cmux-runner-hook: refused: ",
+    sig("runner-hook-refused", MACHINE, r"(?:cmux-runner-hook|glaeda-cmux-runner-hook): refused: ",
         "the owned runner refused the job (host busy or out of capacity)"),
     sig("product-restore-failed", MACHINE, r'^CMUX_TEST_PRODUCT_RESTORE \{.*"outcome": "failure"',
         "the compiled app-host products did not restore on this runner"),

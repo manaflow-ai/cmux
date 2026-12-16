@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_input_fingerprint as inputs
 import job_reuse
 import fast_tier_cargo_route as cargo_route
+from ci_process_tree import run_bounded  # noqa: E402
 
 TABLE = ".github/warm-sources.json"
 SCRIPT = "scripts/ci/rebuild_mirror.py"
@@ -74,7 +75,7 @@ def candidate(root: str, rev: str, job: str, full: dict) -> tuple[str, dict]:
     if not valid_paths(declared):
         raise inputs.Unresolved("job has no declared input paths")
     keep = closure(root, rev, policy, job) + declared + [TABLE, SCRIPT]
-    result = subprocess.run(["git", "-C", root, "ls-tree", "-rz", "--full-tree", rev],
+    result = run_bounded(["git", "-C", root, "ls-tree", "-rz", "--full-tree", rev],
                             check=True, capture_output=True, timeout=120)
     selected, omitted = {}, []
     for entry in result.stdout.split(b"\0"):

@@ -31,6 +31,9 @@ import signal
 import socket
 import subprocess
 import time
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PROTOCOL = "cmux.protocol/2"
 SEED_LOOSE = ("mo-loose-a", "mo-loose-b")
@@ -217,7 +220,7 @@ def axe_on_path():
     if shutil.which("axe"):
         return
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install-axe-ci.sh")
-    done = subprocess.run(["bash", script], capture_output=True, text=True, timeout=300)
+    done = run_bounded(["bash", script], capture_output=True, text=True, timeout=300)
     home = done.stdout.strip().splitlines()[-1] if done.returncode == 0 and done.stdout.strip() else ""
     if not home or not os.path.exists(os.path.join(home, "axe")):
         raise LegError(f"AXe could not be installed (install-axe-ci.sh exit {done.returncode}: "
@@ -249,7 +252,7 @@ class Phone:
 
     def nodes(self):
         try:
-            done = subprocess.run(["axe", "describe-ui", "--udid", self.udid], capture_output=True, text=True, timeout=60)
+            done = run_bounded(["axe", "describe-ui", "--udid", self.udid], capture_output=True, text=True, timeout=60)
             raw = done.stdout or "[]"
             # AXe's own words when it printed no tree (exit status and stderr), for the failure's evidence.
             self.last_raw = done.stdout or json.dumps({"axe_exit": done.returncode, "stderr": done.stderr[-2000:]})
@@ -300,7 +303,7 @@ class Phone:
 
     def tap(self, node):
         x, y, w, h = self.frame(node)
-        subprocess.run(["axe", "tap", "--udid", self.udid, "-x", f"{x + w / 2:.1f}", "-y", f"{y + h / 2:.1f}",
+        run_bounded(["axe", "tap", "--udid", self.udid, "-x", f"{x + w / 2:.1f}", "-y", f"{y + h / 2:.1f}",
                         "--tap-style", "simulator"], capture_output=True, timeout=25)
 
     def wait(self, pred, seconds):
@@ -327,7 +330,7 @@ class Phone:
 
     def record(self, path):
         return subprocess.Popen(self.simctl + ["io", self.udid, "recordVideo", "--codec=h264", "--force", path],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def mac_window_shot(mac_app, sock, home, path):
@@ -341,7 +344,7 @@ def mac_window_shot(mac_app, sock, home, path):
         os.remove(path)
     except OSError:
         pass
-    done = subprocess.run([cli, "window", "screenshot", "--out", path], env=env, cwd=home, capture_output=True,
+    done = run_bounded([cli, "window", "screenshot", "--out", path], env=env, cwd=home, capture_output=True,
                           text=True, stdin=subprocess.DEVNULL, timeout=60)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and not (os.path.exists(path) and os.path.getsize(path) > 0):
@@ -357,7 +360,7 @@ def side_by_side_tool(work):
         return exe
     with open(src, "w") as f:
         f.write(SBS_SWIFT)
-    done = subprocess.run(["xcrun", "swiftc", "-O", "-o", exe, src], capture_output=True, text=True, timeout=300)
+    done = run_bounded(["xcrun", "swiftc", "-O", "-o", exe, src], capture_output=True, text=True, timeout=300)
     return exe if done.returncode == 0 and os.path.exists(exe) else None
 
 
@@ -382,7 +385,7 @@ def mac_order_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, tag, ma
         pair = None
         if sbs and mac_png:
             pair = os.path.join(screens, f"mac-order-{step}.png")
-            if subprocess.run([sbs, mac_png, phone_png, pair, str(MAC_CROP)], capture_output=True, timeout=60).returncode:
+            if run_bounded([sbs, mac_png, phone_png, pair, str(MAC_CROP)], capture_output=True, timeout=60).returncode:
                 pair = None
         mac_rows, _, _ = mac_order(daemon, ids, groups, local)
         phone_rows = phone.order(ids, groups, nodes)

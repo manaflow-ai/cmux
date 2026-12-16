@@ -19,9 +19,8 @@ set -euo pipefail
 [ "$NIGHTLY_NEXT_R2_PREFIX" = nightly-next/stable/ ] || { echo "refusing prefix $NIGHTLY_NEXT_R2_PREFIX" >&2; exit 1; }
 [ -s "stable-signed/$STABLE_APPCAST" ] || { echo "no signed Sparkle item" >&2; exit 1; }
 
-python3 -I scripts/ci/publish-nightly-next-r2.py signature \
-  --feed "stable-signed/$STABLE_APPCAST" --name "$DMG_NAME" \
-  --archive "stable-signed/$DMG_NAME" --out "stable-signed/$DMG_NAME.signature.json"
+python3 -I scripts/ci/stable_next.py stable-signature \
+  --feed "stable-signed/$STABLE_APPCAST" --archive "stable-signed/$DMG_NAME"
 python3 -I scripts/ci/publish-nightly-next-r2.py upload \
   --file "stable-signed/$DMG_NAME" --file "stable-signed/$DMG_NAME.signature.json"
 
@@ -40,7 +39,7 @@ PY
 python3 -I scripts/ci/stable_next.py merge-feed --new "stable-signed/$STABLE_APPCAST" --live "$work/live.xml" \
   --out "$work/$STABLE_APPCAST" --source-sha "$SOURCE_COMMIT"
 python3 -I scripts/ci/nightly-next-guard.py appcast "$work/$STABLE_APPCAST"
-python3 -I scripts/ci/stable_next.py write-feed --feed "$work/$STABLE_APPCAST" --expect-sha256 "$(cat "$work/live.sha256")"
+python3 -I scripts/ci/stable_next.py write-feed --publish-build "$BUILD" --feed "$work/$STABLE_APPCAST" --expect-sha256 "$(cat "$work/live.sha256")"
 
 served="$(curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -H 'Cache-Control: no-cache' \
   "$NIGHTLY_NEXT_FEED_BASE/$STABLE_APPCAST?build=$BUILD" | grep -o -E '<sparkle:version>[0-9]+' | head -1 | sed 's/.*>//')"

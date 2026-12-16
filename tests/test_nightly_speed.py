@@ -552,7 +552,9 @@ class OneJob(unittest.TestCase):
                                        "g1_notarize": 9.0, "step:Sign the app": 0.5,
                                        f"step:{ns.FEED_STEP}": 1.0, "job:decide": 0.33, "job:nightly": 19.0,
                                        # created-to-start waits (cmux-infra#8243): decide 10 s, nightly 1 min.
-                                       "queue:decide": 0.17, "queue:nightly": 1.0})
+                                       "queue:decide": 0.17, "queue:nightly": 1.0,
+                                       # the job-started hook (Set up runner) is its own stage since cmux-infra#8483.
+                                       "hook:nightly": 0.1})
         self.assertEqual(r["runners"], {"build": "cmux15", "publish": "cmux15"})
         self.assertEqual(r["hosts"]["cmux15"][:3], [2, 1.17, 0.1])
         # Judged like any record: the budget, and its stages against their own trailing medians.

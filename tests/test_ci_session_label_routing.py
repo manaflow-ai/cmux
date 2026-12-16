@@ -32,7 +32,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_seed_derived_data import evaluate, github_context  # noqa: E402
+from gha_expr_eval import evaluate, github_context  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 PR_XCODE = "/Applications/Xcode_26.6.app"
@@ -143,6 +143,7 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         # An unreadable census falls back to the variable; the 27.2 pin builds with the slots' Xcode 26.6 (#66530),
         # and the controller grants a GUI session on a Mac that has it.
         self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-26.6"]\n', done.stdout)
+        self.assertIn("the CI controller grants a GUI session", done.stdout)
 
 
     def test_a_census_ten_minutes_old_still_decides(self):
@@ -315,6 +316,7 @@ class MediaTourPicksTheXcodeWithGuiRunners(unittest.TestCase):
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=env)
         self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-26.6"]\n', done.stdout)
+        self.assertIn("the CI controller grants a GUI session", done.stdout)
         self.assertIn("xcode_app=/Applications/Xcode_26.6.app\n", done.stdout)
         # No Xcode with gui runners: the error names the operator command, and the tour still asks the
         # controller for a GUI session on a Mac with the pin.
@@ -345,6 +347,47 @@ class MediaTourPicksTheXcodeWithGuiRunners(unittest.TestCase):
         self.assertIn("CMUX_CI_XCODE_APP: ${{ needs.route.outputs.xcode_app ||", text)
         self.assertIn("PR_XCODE_APP: ${{ steps.xcode.outputs.xcode_app ||", text)
 
+
+
+class UnifiedMacGuiCollapse(unittest.TestCase):
+    """RFD 0185 / Borg label collapse: when an online office runner carries mac-gui, pr_runner_pool.gui_runner()
+    and cmux_next_media_runner pick mac-gui instead of the narrow glaeda-gui-*-xcode-* subset."""
+
+    PIN = "/Applications/Xcode_27.2.app"
+
+    def test_pr_runner_pool_gui_runner_prefers_mac_gui_over_versioned_subset(self):
+        import pr_runner_pool as pool
+        office_mac_gui = runner("mini-1", "glaeda-std-xcode-27.2", "glaeda-root-std-xcode-27.2", "mac-gui")
+        aws_mac_gui = runner("aws-1", "glaeda-aws-std-xcode-27.2", "mac-gui")
+        slots = pool.routing_slots(None, self.PIN, [office_mac_gui, aws_mac_gui])
+        self.assertEqual(slots.get("mac-gui"), 1)
+        choice = pool.Choice(runner="glaeda-std-xcode-27.2", root_runner="glaeda-root-std-xcode-27.2",
+                             xcode_app=self.PIN, reason="test")
+        self.assertEqual(pool.gui_runner(choice, slots), "mac-gui")
+        aws_choice = pool.Choice(runner="glaeda-aws-std-xcode-27.2", root_runner="glaeda-aws-root-std-xcode-27.2",
+                                 xcode_app=self.PIN, reason="test")
+        self.assertEqual(pool.gui_runner(aws_choice, slots), "")
+
+    def test_media_runner_pick_and_pick_idle_prefer_office_mac_gui(self):
+        office_busy = runner("mini-1", "mac-gui", "glaeda-gui-std-xcode-27.2", busy=True)
+        office_idle = runner("mini-2", "mac-gui")
+        aws_idle = runner("aws-1", "glaeda-aws-std-xcode-27.2", "mac-gui")
+        label, reason = media.pick(same_repo=True, owned="1", owned_slots="{}", pr_xcode_app=self.PIN,
+                                   runners=[office_busy])
+        self.assertEqual(label, "mac-gui")
+        self.assertIn("mac-gui", reason)
+        # AWS runners carrying mac-gui add no office GUI capacity.
+        label_aws, _ = media.pick(same_repo=True, owned="1", owned_slots="{}", pr_xcode_app=self.PIN,
+                                  runners=[aws_idle])
+        self.assertEqual(label_aws, "")
+        # pick_idle prefers idle office mac-gui for both visual gate and --gui-only exports.
+        for gui_only in (False, True):
+            idle_label, _ = media.pick_idle(same_repo=True, owned="1", pr_xcode_app=self.PIN,
+                                            runners=[office_busy, aws_idle, office_idle], gui_only=gui_only)
+            self.assertEqual(idle_label, "mac-gui")
+        idle_none, _ = media.pick_idle(same_repo=True, owned="1", pr_xcode_app=self.PIN,
+                                       runners=[office_busy, aws_idle], gui_only=True)
+        self.assertEqual(idle_none, "")
 
 if __name__ == "__main__":
     unittest.main()

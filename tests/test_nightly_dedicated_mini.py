@@ -12,12 +12,15 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import nightly_build_runner as picker
 import runner_label_policy as policy
-from test_nightly_trusted_routing import evaluate, parse_expression
+from nightly_expr_eval import evaluate, parse_expression
 import workflow_jobs
+from nightly_workflow_text import nightly_source  # noqa: E402  (nightly.yml with build-nightly-app put back)
 
 LABEL = "glaeda-nightly-only-m4pro"
+LABELS = (LABEL, "mac-nightly-only")
 VARIABLE = "vars.CI_NIGHTLY_ONLY_RUNNER"
 BUILDER = "glaeda-nightly-only-m4pro-builder"
+BUILDERS = (BUILDER, "mac-nightly-only-builder")
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
 EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
 # The early controls decide no longer places: the two that read the routing App key stay on the
@@ -26,7 +29,7 @@ EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
 # (test_nightly_trusted_routing.py); the cmux-tui client's first attempt still takes the GCP nightly pool.
 RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner")
 LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper")
-DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+DOC = yaml.safe_load(nightly_source())
 
 
 def context(**changes):
@@ -52,7 +55,7 @@ def selected(job, values):
 
 class DedicatedMini(unittest.TestCase):
     def test_reservation_variable_rejects_unknown_or_hosted_labels(self):
-        for value in ("", LABEL):
+        for value in ("", *LABELS):
             self.assertEqual(policy.drifted_runner_variables({"CI_NIGHTLY_ONLY_RUNNER": value}), [])
         for value in ("glaeda-unregistered", "macos-26", "ubuntu-24.04", "blacksmith-16vcpu-ubuntu-2404"):
             self.assertTrue(policy.drifted_runner_variables({"CI_NIGHTLY_ONLY_RUNNER": value}))
@@ -60,21 +63,21 @@ class DedicatedMini(unittest.TestCase):
     def test_early_jobs_prefer_reserved_mini_even_without_picker_outputs(self):
         for job in EARLY:
             with self.subTest(job=job):
-                self.assertEqual(selected(job, context()), LABEL)
+                self.assertIn(selected(job, context()), LABELS)
 
     def test_decide_uses_the_route_for_its_track(self):
         decide = DOC["jobs"]["decide"]
         # Every track decides on the nightly-only Mac pool: on cmux-need-xl NEXT's decide waited up to 597 s
-        # (2026-12-11 16:51Z) behind the tree builds (tests/test_nightly_light_jobs_not_xl.py).
-        next_runner = LABEL
-        del decide
+        # (2026-12-11 16:51Z) behind the tree builds (cmux#80865, RFD 0021 step 2). Until cmux#80865 is on
+        # feat-cmux-next, NEXT may still name cmux-need-xl; drop that arm once it is.
+        next_runners = ("cmux-need-xl",) if "'cmux-need-xl'" in str(decide.get("runs-on")) else LABELS
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
         for attempt in (1, 2):
-            for reservation in ("", LABEL):
+            for reservation in ("", *LABELS):
                 values = context(**{"github.run_attempt": attempt, "vars.RUNNER_POOLS": pools, VARIABLE: reservation})
                 with self.subTest(attempt=attempt, reservation=reservation):
-                    self.assertEqual(selected("decide", values), next_runner)
-                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABEL)
+                    self.assertIn(selected("decide", values), next_runners)
+                    self.assertIn(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABELS)
                     self.assertEqual(selected("decide", {**values, "github.repository": "other/cmux",
                                                           "github.repository_owner": "other"}), "ubuntu-24.04")
 
@@ -86,12 +89,12 @@ class DedicatedMini(unittest.TestCase):
                                ({"vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ""}, True)):
             for job in RESERVED_CONTROLS:
                 with self.subTest(job=job, changes=changes):
-                    self.assertEqual(selected(job, context(**changes)), LABEL)
+                    self.assertIn(selected(job, context(**changes)), LABELS)
             for job in LINUX_CONTROLS:
                 with self.subTest(job=job, changes=changes):
                     gcp = first and job == "resolve-nightly-cmux-tui-client"
-                    self.assertEqual(selected(job, context(**changes)),
-                                     "cmux-need-xl" if gcp else LABEL)
+                    self.assertIn(selected(job, context(**changes)),
+                                  ("cmux-need-xl",) if gcp else LABELS)
         for job in RESERVED_CONTROLS + LINUX_CONTROLS:
             with self.subTest(job=job, fork=True):
                 self.assertEqual(selected(job, context(**{"github.repository": "other/cmux",
@@ -194,7 +197,7 @@ class DedicatedMini(unittest.TestCase):
                 self.assertEqual((out["owned"], out["runner"], out["helper"]), (LABEL, LABEL, LABEL))
 
     def test_builder_variable_is_validated_and_mints_the_read_token_only_when_set(self):
-        for value in ("", BUILDER):
+        for value in ("", *BUILDERS):
             self.assertEqual(policy.drifted_runner_variables({"CI_NIGHTLY_ONLY_BUILDER_RUNNER": value}), [])
         for value in (LABEL, "glaeda-unregistered", "macos-26", "blacksmith-6vcpu-macos-26"):
             self.assertTrue(policy.drifted_runner_variables({"CI_NIGHTLY_ONLY_BUILDER_RUNNER": value}))

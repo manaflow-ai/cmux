@@ -16,6 +16,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
+import sys  # noqa: E402
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -44,7 +48,7 @@ def verify_authority(url: str) -> None:
         executable = str(app) if app.is_file() else None
     if executable is None:
         raise ValueError("cannot authenticate the controller's Tailscale peer")
-    result = subprocess.run([executable, "status", "--json"], check=True,
+    result = run_bounded([executable, "status", "--json"], check=True,
                             capture_output=True, text=True, timeout=5)
     status = json.loads(result.stdout)
     peers = status.get("Peer") or {}

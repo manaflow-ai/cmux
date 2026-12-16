@@ -10,6 +10,9 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
+# Every `- *x` step and every scalar `if: *x` written out (cmux#80417 writes repeated steps and conditions once):
+# the checks below read the daemon-test install step's own condition, not the alias name.
+from nightly_workflow_text import write_out_step_aliases  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 SIZE_WORKFLOW = ROOT / ".github/workflows/cmux-next-size-budget.yml"
 WEB_CACHE_KEY = "cmux-next-web-bundles-v1-${{ steps.web-bundle-key.outputs.key }}"
@@ -76,7 +79,7 @@ def check_delivery_builder_counts() -> None:
 
 
 def main() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = write_out_step_aliases(WORKFLOW.read_text(encoding="utf-8"))
 
     producer = job_block(workflow, "web-bundles")
     for name in ("Look up the cached web bundles", "Cache the web bundles under this source key"):

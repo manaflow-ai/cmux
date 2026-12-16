@@ -39,15 +39,19 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SCRIPT = ROOT / "scripts/ci/compile_preflight.py"
 CALLEE = ROOT / ".github/workflows/cmux-next-compile-preflight.yml"
 ROUTER = ROOT / ".github/workflows/pr-router.yml"
 MANIFEST = ROOT / "scripts/ci/pr_router.json"
 
-sys.path.insert(0, os.path.dirname(str(SCRIPT)))
-import compile_preflight as cp  # by name: one module object per file (tests/test_script_module_loads.py)
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/pr_router.py")))
-import pr_router as router  # by name: one module object per file (tests/test_script_module_loads.py)
+# Imported by name, never loaded by path: other tests import both, and a second module object of one file is what
+# tests/test_script_module_loads.py refuses (a patch of one is not seen through the other).
+if str(ROOT / "scripts/ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+import compile_preflight as cp  # noqa: E402
+import pr_router as router  # noqa: E402
 
 # NIGHTLY run 45907763450 (feat-cmux-next 0b7f5de6, after cmux#57269), the web bundle build's own lines.
 NIGHTLY_57269 = """\
@@ -169,7 +173,7 @@ class WebTouchedCommand(unittest.TestCase):
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
         out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-touched", str(ROOT), "HEAD", "HEAD"],
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "web=false\n")
 
 
@@ -194,7 +198,7 @@ class BuildErrors(unittest.TestCase):
             (root / "scripts/cmux-next/build-web-bundles.sh").write_text(
                 "#!/bin/bash\ncat <<'EOF'\n" + NIGHTLY_57269 + "EOF\nexit 1\n")
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-build", str(root), str(root / "out")],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 1, out.stdout)
         self.assertIn("::error title=web bundle build::✘ [ERROR]", out.stdout)
         self.assertIn("NIGHTLY red", out.stdout)
@@ -218,7 +222,7 @@ class BuildErrors(unittest.TestCase):
                                                  env=git_env, text=True).strip()
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-build", str(root), str(root / "out")],
                                  capture_output=True, text=True, check=True,
-                                 env={**git_env, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"})
+                                 env={**git_env, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"}, stdin=subprocess.DEVNULL)
         receipt = json.loads(next(line.removeprefix("CMUX_WEB_BUILD ") for line in out.stdout.splitlines()
                                   if line.startswith("CMUX_WEB_BUILD ")))
         self.assertEqual(receipt["source_sha"], source_sha)
@@ -238,7 +242,7 @@ class FetchDeadline(unittest.TestCase):
             raise subprocess.TimeoutExpired(cmd, timeout)
 
         stderr = io.StringIO()
-        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr):
+        with mock.patch.object(cp, "run_bounded", fake_run), contextlib.redirect_stderr(stderr):
             with self.assertRaises(SystemExit) as raised:
                 cp.git_run(Path("."), "fetch", "origin", "main")
         self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
@@ -295,13 +299,13 @@ class LiveBase(unittest.TestCase):
             git_fixture_env.clone_repo(f"file://{origin}", work, "--no-local", "--depth=2", "--branch", "stale")
             self.assertEqual(self.git(work, "rev-parse", "HEAD"), stale)
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-live-base", str(work), "main", "7"],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertEqual(self.git(work, "rev-parse", "HEAD^1"), tip)
             self.assertEqual(self.git(work, "rev-parse", "HEAD^2"), head)
             self.assertTrue((work / "b.txt").exists())
             again = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-live-base", str(work), "main", "7"],
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(again.returncode, 0)
             self.assertIn("live tip", again.stderr)
 
@@ -412,13 +416,18 @@ class NeverSkipped(unittest.TestCase):
         block = job_block(text, "web")
         conditions = re.findall(r"^    if: (.*)$", block, re.M)
         self.assertEqual(conditions, ["${{ inputs.web != 'false' || inputs.force_web }}"], "web=false skips unless a bundle consumer forces it")
-        if "\n  ci-infra-overlay:\n" in text:
+        import yaml
+        jobs = yaml.safe_load(text)["jobs"]
+        if "ci-infra-overlay" in jobs:
             overlay = job_block(text, "ci-infra-overlay")
             self.assertEqual(re.findall(r"^    if: (.*)$", overlay, re.M), conditions,
                              "the overlay takes a runner only when its web consumer does")
             self.assertIn("needs: ci-infra-overlay", block)
-        else:  # the job lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284): no overlay job beside it
-            self.assertIn("uses: ./.github/actions/ci-infra-lay", block)
+        else:
+            self.assertTrue(any(step.get("uses") == "./.github/actions/ci-infra-lay"
+                                and step["with"].get("what", "scripts") == "scripts"
+                                and step["with"].get("path") == "scripts/ci"
+                                for step in jobs["web"]["steps"]))
         self.assertIn('compile_preflight.py never-web-check "$WEB_SOURCE_ROOT"', block)
         router = job_block(ROUTER.read_text(), "compile-preflight")
         self.assertIn("web: ${{ needs.route.outputs.preflight_web || 'true' }}", router)
@@ -453,7 +462,7 @@ class NeverWebCheck(unittest.TestCase):
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
         run = subprocess.run([sys.executable, "-I", str(SCRIPT), "never-web-check", str(ROOT)],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
     def test_an_ignored_web_input_is_named(self) -> None:
@@ -485,6 +494,14 @@ class PreflightWeb(unittest.TestCase):
         self.assertFalse(self.web(["cmuxd/src/main.rs", "Cargo.lock", "cmuxd/Cargo.toml"]))
         self.assertFalse(self.web(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift", "scripts/foo.py"]))
         self.assertFalse(self.web(["docs/handbook/x.md", ".github/workflows/rust-tests.yml"]))
+
+    def test_measure_scripts_skip_only_when_the_other_paths_are_non_web(self) -> None:
+        files = ["scripts/measure/launch-matrix.sh", ".github/workflows/changed-tests.yml"]
+        self.assertFalse(self.web(files))
+        self.assertTrue(self.web(files, ("full-ci",)))
+        for path in ("scripts/measure/input.json", "scripts/cmux-next/build-web-bundles.sh",
+                     "webviews/src/App.tsx", ".github/workflows/pr-router.yml"):
+            self.assertTrue(self.web([*files, path]), path)
 
     def test_a_possible_bundle_input_builds_when_exact_inputs_are_unreadable(self) -> None:
         for path in ("webviews/src/App.tsx", "webviews/README.md", "webviews/scripts/x.py",
@@ -544,7 +561,7 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertIn("inputs.source_ref == github.sha", worktree["if"])
         # With publish false nothing reads the consumer tree: no worktree, the root (live base) is the one source.
         self.assertIn("inputs.publish", worktree["if"])
-        source_root = document["jobs"]["web"]["env"]["WEB_SOURCE_ROOT"]
+        source_root = workflow_jobs.effective_env(document, document["jobs"]["web"])["WEB_SOURCE_ROOT"]
         self.assertIn("(inputs.publish || inputs.source_ref != github.sha)", source_root)
         self.assertIn('git worktree add --force --detach web-source "$SOURCE_REF"', worktree["run"])
         names = [step.get("name") for step in steps]
@@ -585,16 +602,16 @@ class SharedWebArtifact(unittest.TestCase):
                 (scripts / "build-web-bundles.sh").write_text("#!/bin/bash\necho build >> builds\n")
                 env = dict(os.environ, CONSUMER_KEY="consumer-key", GITHUB_OUTPUT=str(root / "key-out"),
                            GITHUB_STEP_SUMMARY=str(root / "summary"), RUNNER_TEMP=tmp, CMUX_WEB_SOURCE_KEY=key)
-                subprocess.run(["bash", "-e", "-c", compare["run"]], cwd=root, env=env, check=True)
+                subprocess.run(["bash", "-e", "-c", compare["run"]], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
                 outputs = dict(line.split("=", 1) for line in (root / "key-out").read_text().splitlines())
                 self.assertEqual(outputs["key"], key)
                 if outputs.get("differs") == "true":
                     env.update(KEY=outputs["key"], HIT=hit, GITHUB_OUTPUT=str(root / "out"))
-                    subprocess.run(["bash", "-e", "-c", need["run"]], cwd=root, env=env, check=True)
+                    subprocess.run(["bash", "-e", "-c", need["run"]], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
                 if (root / "out").exists() and "build=true" in (root / "out").read_text().splitlines():
                     command = build["run"].replace("scripts/ci/compile_preflight.py", str(SCRIPT))
                     subprocess.run(["bash", "-e", "-c", command], cwd=root, env=env, check=True,
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 builds = (root / "builds").read_text().splitlines() if (root / "builds").exists() else []
                 self.assertEqual(len(builds), expected)
         for name in ("Setup Bun", "Setup Node"):
@@ -637,9 +654,9 @@ class SharedWebArtifact(unittest.TestCase):
             (root / "live-web-bundles-out").mkdir()
             (root / "live-web-bundles-out" / "live.js").write_text("live")
             env = dict(os.environ, RUNNER_TEMP=tmp)
-            subprocess.run(["bash", "-e", "-c", steps[swap_in]["run"]], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", steps[swap_in]["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
-            subprocess.run(["bash", "-e", "-c", steps[swap_out]["run"]], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", steps[swap_out]["run"]], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["consumer.js"])
             self.assertEqual([p.name for p in (root / "live-web-bundles-out").iterdir()], ["live.js"])
             self.assertFalse((root / "consumer-web-bundles-out").exists())
@@ -683,10 +700,10 @@ class SharedWebArtifact(unittest.TestCase):
             builder.write_text("#!/bin/bash\nif [ \"$1\" = --from ]; then echo install >> events; else echo build >> events; fi\n")
             builder.chmod(0o755)
             env = dict(os.environ, CMUX_WEB_BUNDLES_FROM="", PATH=str(root / "scripts") + os.pathsep + os.environ["PATH"])
-            subprocess.run(["bash", "-c", body + "\nbuild\nbuild"], cwd=root, env=env, check=True)
+            subprocess.run(["bash", "-c", body + "\nbuild\nbuild"], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual((root / "events").read_text().splitlines().count("build"), 2)
             (root / "events").write_text("")
-            subprocess.run(["bash", "-c", body + "\nbuild\nCMUX_WEB_BUNDLES_FROM=artifact build"], cwd=root, env=env, check=True)
+            subprocess.run(["bash", "-c", body + "\nbuild\nCMUX_WEB_BUNDLES_FROM=artifact build"], cwd=root, env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual((root / "events").read_text().splitlines(), ["build", "install"])
             self.assertEqual(len((root / "source-checks").read_text().splitlines()), 4)
 
@@ -820,9 +837,9 @@ class SharedWebArtifact(unittest.TestCase):
             (root / "live-web-bundles-out").mkdir()
             (root / "live-web-bundles-out" / "live.js").write_text("live")
             env = dict(os.environ, RUNNER_TEMP=tmp)
-            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", swap_in], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertEqual([p.name for p in (root / "web-bundles-out").iterdir()], ["live.js"])
-            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True)
+            subprocess.run(["bash", "-e", "-c", swap_out], env=env, check=True, stdin=subprocess.DEVNULL)
             self.assertFalse((root / "web-bundles-out").exists())
 
 

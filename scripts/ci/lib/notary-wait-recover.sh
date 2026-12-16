@@ -8,11 +8,12 @@
 # submission. The error still names it (.../notary/v2/submissions/<id>), so this
 # waits on that id with `notarytool wait`, up to NOTARY_RECOVER_ATTEMPTS times,
 # and appends each wait's JSON to the output file, where extract_notary_value
-# reads the newest id and status. It returns the last wait's exit, or 1 when the
+# reads the newest id and status. A final transport failure can be recovered
+# by a bounded, read-only info lookup. Otherwise return the last wait's exit, or 1 when the
 # output names no submission or already holds one (a real failure or timeout,
 # which the caller handles as before). Needs XCRUN_TOOL and NOTARY_AUTH_ARGS.
 notary_wait_recover() {
-  local output="$1" timeout="$2" id attempt rc=1
+  local output="$1" timeout="$2" id attempt rc=1 wait_offset
   if grep -Eq '"id"[[:space:]]*:' "$output"; then
     return 1
   fi
@@ -22,6 +23,7 @@ notary_wait_recover() {
   fi
   for attempt in $(seq 1 "${NOTARY_RECOVER_ATTEMPTS:-3}"); do
     echo "notarytool lost its connection to Apple after submitting $id; waiting on that submission (try $attempt)" >&2
+    wait_offset="$(wc -c < "$output")" || return 1
     set +e
     "$XCRUN_TOOL" notarytool wait "$id" ${NOTARY_AUTH_ARGS[@]+"${NOTARY_AUTH_ARGS[@]}"} \
       --output-format json --timeout "$timeout" >>"$output" 2>&1
@@ -30,9 +32,65 @@ notary_wait_recover() {
     if [ "$rc" -eq 0 ] || grep -Eiq 'timeout|timed out' "$output"; then
       break
     fi
+    if [ "$attempt" -eq "${NOTARY_RECOVER_ATTEMPTS:-3}" ]; then
+      # There is no next wait. Use at most 10 s of the former final 20 s sleep to
+      # read the verdict once. A timeout or a verdict above stays with the caller.
+      if [ "$rc" -lt 128 ] && notary_confirm_lost_wait "$output" "$id" "$wait_offset"; then
+        echo "notarytool info confirmed acceptance of $id after the last lost wait" >&2
+        return 0
+      fi
+      break
+    fi
     sleep "${NOTARY_RECOVER_SLEEP_SECONDS:-20}"
   done
   return "$rc"
+}
+
+# Only recover a single unambiguous Apple submission from transport diagnostics.
+# Never append a partial or conflicting reply: the caller reads the last JSON
+# id and status from this file before running its normal staple and trust checks.
+notary_confirm_lost_wait() {
+  local output="$1" id="$2" offset="$3"
+  python3 -I - "$output" "$id" "$offset" "$XCRUN_TOOL" notarytool info "$id" \
+    ${NOTARY_AUTH_ARGS[@]+"${NOTARY_AUTH_ARGS[@]}"} --output-format json <<'PYINFO'
+import json
+import re
+import subprocess
+import sys
+
+path, expected, offset = sys.argv[1:4]
+with open(path, "rb") as stream:
+    raw = stream.read()
+history = raw.decode(errors="replace")
+last_wait = raw[int(offset):].decode(errors="replace")
+if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", expected):
+    sys.exit(1)
+if re.search(r'"(?:id|status)"\s*:', history):
+    sys.exit(1)
+endpoint = f"https://appstoreconnect.apple.com/notary/v2/submissions/{expected}"
+if history.count("notary/v2/submissions/") != history.count(endpoint):
+    sys.exit(1)
+if set(re.findall(r"notary/v2/submissions/([A-Za-z0-9._-]+)", history)) != {expected}:
+    sys.exit(1)
+if endpoint not in last_wait or not re.search(r"NSURLErrorDomain Code=-(?:1200|1005)\b", last_wait):
+    sys.exit(1)
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous notary reply")
+    return result
+
+try:
+    reply = subprocess.run(sys.argv[4:], capture_output=True, timeout=10, check=True)
+    data = json.loads(reply.stdout, object_pairs_hook=unique)
+except (OSError, subprocess.SubprocessError, ValueError):
+    sys.exit(1)
+if not isinstance(data, dict) or data.get("id") != expected or data.get("status") != "Accepted":
+    sys.exit(1)
+with open(path, "a", encoding="utf-8") as stream:
+    print("\n" + json.dumps({"id": expected, "status": data["status"]}, separators=(",", ":")), file=stream)
+PYINFO
 }
 
 # notary_submit_retry <output file> <submit command...>: after a submit exited

@@ -62,7 +62,8 @@ run "$tmp/bin" CMUX_NEXT_TUI_BIN=/x/cmux-tui
 [ ! -e "$tmp/bin/client-built" ] || fail "built cmux-tui despite CMUX_NEXT_TUI_BIN"
 
 # A Swift package resolution failure (GitHub 403, job 139577219503) is retried;
-# the build shares a per-runner SourcePackages dir.
+# base and head share one SourcePackages dir per tour slot, never one per
+# runner (a scheduler runner's name is new every job).
 make_source "$tmp/spm" ready
 cat > "$tmp/spm/scripts/reload.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -74,7 +75,42 @@ STUB
 chmod +x "$tmp/spm/scripts/reload.sh"
 run "$tmp/spm" MEDIA_SPM_RETRY_SECONDS=0
 [ "$(cat "$tmp/spm/tries")" = 2 ] || fail "resolution failure not retried once: $(cat "$tmp/spm/tries")"
-grep -qx "spm=$tmp/home/Library/Caches/cmux-ci-media/source-packages/r1" "$tmp/spm/reload-env" || fail "no per-runner SourcePackages: $(cat "$tmp/spm/reload-env")"
+grep -qx "spm=$tmp/home/Library/Caches/cmux-ci-media/source-packages/t" "$tmp/spm/reload-env" || fail "no per-slot SourcePackages: $(cat "$tmp/spm/reload-env")"
+for side in base head; do
+  rm -f "$tmp/spm/tries"
+  env HOME="$tmp/home" GITHUB_OUTPUT="$tmp/out" RUNNER_NAME="n1-cv2-$side" MEDIA_SPM_RETRY_SECONDS=0 \
+    bash "$script" "$tmp/spm" "ci-media-slot0-$side" "$tmp/spm/log" app >/dev/null 2>&1 || fail "slot build failed ($side)"
+  grep -qx "spm=$tmp/home/Library/Caches/cmux-ci-media/source-packages/ci-media-slot0" "$tmp/spm/reload-env" ||
+    fail "$side did not share the slot's SourcePackages: $(cat "$tmp/spm/reload-env")"
+done
+
+# The optchat-chief Cargo target and the pinned Zig are per slot too: the
+# workflow's per-runner target is re-keyed, an explicit other dir stands.
+make_source "$tmp/keys" none
+cat > "$tmp/keys/scripts/install-zig-ci.sh" <<'STUB'
+#!/usr/bin/env bash
+mkdir -p "$ZIG_INSTALL_ROOT"; printf '#!/bin/sh\n' > "$ZIG_INSTALL_ROOT/zig"; chmod +x "$ZIG_INSTALL_ROOT/zig"
+echo "CMUX_ZIG=$ZIG_INSTALL_ROOT/zig" >> "$GITHUB_ENV"
+STUB
+cat > "$tmp/keys/scripts/reload.sh" <<'STUB'
+#!/usr/bin/env bash
+{ echo "zig=${CMUX_ZIG:-}"; echo "chief=${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-}"; } > "$PWD/reload-env"
+mkdir -p "$PWD/Out.app"; echo "App path:"; echo "  $PWD/Out.app"
+STUB
+chmod +x "$tmp/keys/scripts/install-zig-ci.sh" "$tmp/keys/scripts/reload.sh"
+media="$tmp/home/Library/Caches/cmux-ci-media"
+for side in base head; do
+  env HOME="$tmp/home" GITHUB_OUTPUT="$tmp/out" RUNNER_NAME="n1-cv2-$side" \
+    CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR="$media/optchat-chief-target/n1-cv2-$side" \
+    bash "$script" "$tmp/keys" "ci-media-slot0-$side" "$tmp/keys/log" app >/dev/null 2>&1 || fail "keys build failed ($side)"
+  grep -qx "chief=$media/optchat-chief-target/ci-media-slot0" "$tmp/keys/reload-env" ||
+    fail "$side kept a per-runner optchat-chief target: $(cat "$tmp/keys/reload-env")"
+  grep -qx "zig=$media/zig/ci-media-slot0/zig" "$tmp/keys/reload-env" ||
+    fail "$side did not use the slot's Zig: $(cat "$tmp/keys/reload-env")"
+done
+env HOME="$tmp/home" GITHUB_OUTPUT="$tmp/out" RUNNER_NAME=r1 CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR=/x/chief \
+  bash "$script" "$tmp/keys" t "$tmp/keys/log" app >/dev/null 2>&1 || fail "explicit chief build failed"
+grep -qx "chief=/x/chief" "$tmp/keys/reload-env" || fail "an explicit optchat-chief target was re-keyed"
 
 # Any other build failure is not retried.
 make_source "$tmp/bad" ready

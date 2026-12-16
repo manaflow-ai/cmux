@@ -8,7 +8,8 @@ tho?"). Product code and tests that need such a name use a placeholder tailnet, 
     names      a tailnet label that is example, example-tailnet, tail, tailnet, test, other, another, evil, a
                single letter, or `tail` and one to four digits (tail1234.ts.net, vm.tail.ts.net, host.example.ts.net)
     addresses  100.64.0.0 to 100.64.0.255, the 100.64.0.0/10 range itself, and 100.100.100.100 (Tailscale's own
-               resolver, the same on every tailnet)
+               resolver, the same on every tailnet); reserved addresses no node ever has (is_reserved: Tailscale's
+               service and ChromeOS ranges, the top edge of the range, leading-zero forms) are not counted either
 
 Every other name and address is counted per tracked file and compared with the baseline,
 scripts/ci/tailnet-names-baseline.json (infra-only; deleted-ref-ok: cmux's copy runs with an empty baseline):
@@ -45,11 +46,24 @@ PLACEHOLDER_TAILNET = re.compile(r"^(example(-tailnet)?|tail(net)?|tail\d{1,4}|t
 PLACEHOLDER_ADDRESS = re.compile(r"^(100\.64\.0\.\d{1,3}|100\.100\.100\.100)$")
 
 
+def is_reserved(address: str) -> bool:
+    """An address no tailnet node ever has: Tailscale's service ranges 100.100.0.0/24 and 100.100.100.0/24 (the
+    resolver, the cloud metadata address), the ChromeOS range 100.115.92.0/23 Tailscale leaves out, the top edge of
+    100.64.0.0/10 (100.127.255.254 and .255), and a non-canonical form with a leading-zero octet, which is no address.
+    Tests of range checks need these verbatim; a real node address is never one of them."""
+    parts = address.split(".")
+    if any(len(p) > 1 and p.startswith("0") for p in parts):
+        return True
+    a, b, c, d = (int(p) for p in parts)
+    return ((b == 100 and c in (0, 100)) or (b == 115 and c in (92, 93))
+            or (b == 127 and c == 255 and d >= 254))
+
+
 def is_private(match: str) -> bool:
     m = NAME.search(match)
     if m:
         return not PLACEHOLDER_TAILNET.match(m.group(1))
-    return not PLACEHOLDER_ADDRESS.match(match)
+    return not (PLACEHOLDER_ADDRESS.match(match) or is_reserved(match))
 
 
 def changed(root: Path = ROOT) -> list[str] | None:

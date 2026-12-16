@@ -21,6 +21,8 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 TICK, SUPERSEDE = "nightly-next-tick.yml", "nightly-next-supersede.yml"
 SOURCE_BRANCH, NIGHTLY_BRANCH = "feat-cmux-next", "nightly-next"
@@ -43,7 +45,7 @@ def run_gh(args: Sequence[str]) -> str:
 def ls_remote_sha(repo: str, branch: str) -> str:
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     try:
-        out = subprocess.run(["git", "ls-remote", "--exit-code", f"{server}/{repo}", f"refs/heads/{branch}"],
+        out = run_bounded(["git", "ls-remote", "--exit-code", f"{server}/{repo}", f"refs/heads/{branch}"],
                              capture_output=True, text=True, timeout=60, check=True, stdin=subprocess.DEVNULL,
                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
     except (OSError, subprocess.SubprocessError) as error:

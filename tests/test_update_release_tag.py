@@ -8,6 +8,8 @@ import sys
 import unittest
 from unittest import mock
 from urllib.error import HTTPError
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,7 +133,7 @@ class UpdateReleaseTagTests(unittest.TestCase):
     def test_permission_failure_is_not_retried(self):
         error = HTTPError("https://api.github.com", 403, "forbidden", {}, None)
         with mock.patch.object(MODULE.urllib.request, "urlopen", side_effect=error) as urlopen, \
-                mock.patch.object(MODULE.time, "sleep") as sleep, \
+                own_sleep(MODULE) as sleep, \
                 mock.patch.dict(MODULE.os.environ, {"GH_TOKEN": "test-token"}, clear=False):
             with self.assertRaises(MODULE.TagUpdateError):
                 MODULE.update_tag("owner/repo", "nightly", self.SHA)

@@ -256,18 +256,21 @@ def folded(workflows: dict[str, dict]) -> set[str]:
 
 
 class PostMergeChecksListTest(unittest.TestCase):
-    def setUp(self) -> None:
+    @classmethod
+    def setUpClass(cls) -> None:
+        # These tests all inspect the same unchanged checkout. Retain derived
+        # sets rather than the mutable workflow documents or a cross-run cache.
         workflows = load_workflows()
-        self.found = post_merge_only(workflows) - folded(workflows)
-        self.listed = load_list()
-        self.entries = self.listed["workflows"]
+        cls.push_only = frozenset(post_merge_only(workflows))
+        cls.folded = frozenset(folded(workflows))
+        cls.found = cls.push_only - cls.folded
+        cls.entries = load_list()["workflows"]
 
     def test_each_folded_workflow_still_runs_on_the_push(self) -> None:
-        workflows = load_workflows()
-        self.assertEqual(folded(workflows), set(FOLDED), "a folded step is gone or left the pipeline's jobs")
+        self.assertEqual(self.folded, set(FOLDED), "a folded step is gone or left the pipeline's jobs")
         for name in FOLDED:
             with self.subTest(workflow=name):
-                self.assertIn(name, post_merge_only(workflows), "it runs on a pull request again: drop it from FOLDED")
+                self.assertIn(name, self.push_only, "it runs on a pull request again: drop it from FOLDED")
 
     def test_every_post_merge_only_workflow_is_listed(self) -> None:
         for name in sorted(self.found - set(self.entries)):
@@ -292,6 +295,31 @@ class PostMergeChecksListTest(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertIn(entry.get("kind"), KINDS)
                 self.assertGreaterEqual(len(entry.get("why", "").split()), 4, "say why in a few words")
+
+
+class InventoryReuseTest(unittest.TestCase):
+    def test_class_loads_and_classifies_the_workflow_tree_once(self):
+        from unittest.mock import patch
+
+        class Probe(PostMergeChecksListTest):
+            pass
+
+        workflows = {"folded.yml": {}, "publish.yml": {}}
+        entries = {"workflows": {"publish.yml": {"kind": "publish", "why": "publishes the completed nightly"}}}
+        with patch(__name__ + ".load_workflows", return_value=workflows) as load, \
+                patch(__name__ + ".post_merge_only", return_value={"folded.yml", "publish.yml"}) as push, \
+                patch(__name__ + ".folded", return_value={"folded.yml"}) as fold, \
+                patch(__name__ + ".load_list", return_value=entries) as listed, \
+                patch.dict(FOLDED, {"folded.yml": ("fixture",)}, clear=True):
+            suite = unittest.defaultTestLoader.loadTestsFromTestCase(Probe)
+            result = unittest.TestResult()
+            suite.run(result)
+        self.assertEqual(result.testsRun, 4)
+        self.assertTrue(result.wasSuccessful(), (result.errors, result.failures))
+        load.assert_called_once_with()
+        push.assert_called_once_with(workflows)
+        fold.assert_called_once_with(workflows)
+        listed.assert_called_once_with()
 
 
 class CloudProbeRequestRoutingTest(unittest.TestCase):

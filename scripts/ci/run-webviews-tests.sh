@@ -110,6 +110,59 @@
 # bounds each file through scripts/ci/timeout.sh (gtimeout, else a perl watchdog, same exit codes).
 set -euo pipefail
 
+# Interface, address and route changes for the length of the run, timestamped. net::ERR_NETWORK_CHANGED fails every
+# in-flight request of a browser test when one lands (fleet pool jobs 264a5e4b and 8c354dfe, warmGalleryFrame); this
+# log lines the failure's time up against the change that caused it, so the pool setup can stop it. Printed at exit.
+netmon_pid="" netmon_log=""
+start_netmon() {
+  [ "${CMUX_WEB_TEST_NETMON:-1}" = 0 ] && return 0
+  command -v ip > /dev/null 2>&1 || return 0
+  netmon_log="$results/netmon.log"
+  # Redirect all standard fds so the background monitor never holds a caller's capture pipe open,
+  # and let Python own the `ip monitor` child so SIGTERM cleanly stops `ip` without a reparenting race.
+  python3 -c '
+import datetime, signal, subprocess, sys
+log_path = sys.argv[1]
+proc = subprocess.Popen(
+    ["ip", "monitor", "address", "route", "link"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+)
+def stop(*_):
+    if proc.poll() is None:
+        proc.terminate()
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
+try:
+    with open(log_path, "w", encoding="utf-8", buffering=1) as out:
+        for line in proc.stdout:
+            ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            out.write(f"{ts} {line}")
+finally:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+' "$netmon_log" < /dev/null > /dev/null 2>&1 &
+  netmon_pid=$!
+}
+netmon_done() {
+  [ -n "$netmon_pid" ] || return 0
+  local pid="$netmon_pid"
+  netmon_pid=""
+  kill "$pid" 2> /dev/null || true
+  wait "$pid" 2> /dev/null || true
+  if [ -s "$netmon_log" ]; then
+    echo "::group::network interface, address and route changes during this run (ip monitor)"
+    cat "$netmon_log"
+    echo "::endgroup::"
+  else
+    echo "no network interface, address or route change during this run (ip monitor)"
+  fi
+  rm -f "$netmon_log"
+}
+
 # run_with_timeout SECONDS COMMAND...: exit 124 when SECONDS pass, as `timeout -k 10` does. scripts/ci/timeout.sh
 # runs the command in its own process group, so the TERM (and the KILL 10 s later) reach everything bun started.
 # This script's own folder, absolute: it later cds into webviews/, where a relative BASH_SOURCE no longer resolves.
@@ -310,13 +363,21 @@ elif [ "${CMUX_BROWSER_TESTS:-}" = 1 ] && [ "${GITHUB_ACTIONS:-}" != true ]; the
 fi
 
 timeout_seconds="${CMUX_WEB_TEST_FILE_TIMEOUT:-120}"
-default_jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+# The slot's CPUs (affinity under its cgroup cpu.max), not the host's: getconf counts every thread of the VM.
+default_jobs="$(python3 -I "$ci_dir/ci_process_tree.py" 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
   default_jobs="$CMUX_CI_CPU_BUDGET"
 fi
 jobs="${CMUX_WEB_TEST_JOBS:-$default_jobs}"
 results="$(mktemp -d)"
-trap 'rm -rf "$results"' EXIT
+shared_servers_pid=""
+stop_shared_servers() {
+  if [ -n "$shared_servers_pid" ]; then
+    kill "$shared_servers_pid" 2> /dev/null || true
+    wait "$shared_servers_pid" 2> /dev/null || true
+  fi
+}
+trap 'stop_shared_servers; netmon_done; rm -rf "$results"' EXIT
 # One React Compiler output cache for every file of this run (webviews/reactCompiler.mjs): without it
 # each dev server file compiled the agent pane again in its own Vite (App.tsx alone took 33 s), and
 # that start put dev server files past their limits on a busy shard.
@@ -346,7 +407,8 @@ text = os.environ.get("CMUX_WEB_TEST_FILES", "")
 if os.environ.get("CMUX_WEB_TEST_FILES_FROM"):
     text += "\n" + pathlib.Path(os.environ["CMUX_WEB_TEST_FILES_FROM"]).read_text()
 wanted = [line.strip() for line in text.splitlines() if line.strip()]
-missing = [name for name in wanted if name not in listed]
+listed_set = set(listed)
+missing = [name for name in wanted if name not in listed_set]
 if missing:
     sys.exit("error: CMUX_WEB_TEST_FILES names files that are not webviews test files: " + ", ".join(missing))
 selected = set(wanted)
@@ -404,7 +466,9 @@ if [[ "${CMUX_WEB_TEST_JOBS:-}" =~ ^[1-9][0-9]*$ && "$browser_jobs$dev_jobs" =~ 
 # every shard of run 44249075431 into its 40 min timeout.
 sized_for="${CMUX_WEB_TEST_SIZED_FOR_VCPU:-}"
 if [[ "$sized_for" =~ ^[1-9][0-9]*$ && "$default_jobs" =~ ^[1-9][0-9]*$ ]] && [ "$default_jobs" -lt "$sized_for" ]; then
-  fit_width() { local width=$(( $1 * default_jobs / sized_for )); echo $(( width > 0 ? width : 1 )); }
+  # Round to nearest integer so PR shards (dev_jobs=6, sized_for=16) on 4-vCPU runners run 2 dev-server
+  # files at once (1.5 -> 2) instead of truncating to 1 and serializing 25+ browser files per shard.
+  fit_width() { local width=$(( ($1 * default_jobs + sized_for / 2) / sized_for )); echo $(( width > 0 ? width : 1 )); }
   jobs="$(fit_width "$jobs")" dev_jobs="$(fit_width "$dev_jobs")" browser_jobs="$(fit_width "$browser_jobs")"
   if [ "$browser_jobs" -gt "$jobs" ]; then browser_jobs="$jobs"; fi
   plain_jobs=$((jobs - browser_jobs))
@@ -427,16 +491,68 @@ durations="${CMUX_WEB_TEST_DURATIONS:-/dev/null}"
 # same node_modules/.vite, and each loses files the other wrote. `"dev",` is the argument a file
 # passes when it spawns `vp dev` itself, `configFile: …` one that calls createServer. `--null`, not `-Z`: BSD grep reads -Z as decompress.
 dev_servers='vite\.config\.(acpmux-pane\.mjs|gallery-dev\.ts)|"dev",|configFile: path\.join\(webviews, "vite\.config'
+# CMUX_WEB_TEST_HELD_REDS: a file of test files (one a line) red on every base push for a day or more
+# (webviews_test_history.py held-red-files). Every shard of a run reads the exact same held-reds artifact from
+# web-subarea-scope, so dropping them BEFORE sharding keeps every shard deterministic while preventing 300-600 s
+# skipped held-reds from starving their shard and overloading sibling shards.
+: > "$results/held"
+if [ -n "${CMUX_WEB_TEST_HELD_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_HELD_REDS" ]; then
+  python3 - "$results/files" "$CMUX_WEB_TEST_HELD_REDS" "$results/held" <<'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+listed = [item.decode() for item in path.read_bytes().split(b"\0") if item]
+held = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.strip()}
+path.write_bytes(b"".join(name.encode() + b"\0" for name in listed if name not in held))
+pathlib.Path(sys.argv[3]).write_text("".join(name + "\n" for name in listed if name in held))
+PY
+  if [ -s "$results/held" ] && [ "${CMUX_WEB_TEST_LIST_ALL_SHARDS:-}" != 1 ] && [ "${CMUX_WEB_TEST_LIST_ONLY:-}" != 1 ]; then
+    echo "red on the base for a day or more, so left to the batch runs: $(grep -c . "$results/held")"
+    sed 's/^/  HELD RED /' "$results/held"
+  fi
+fi
+if [ "${CMUX_WEB_TEST_LIST_ALL_SHARDS:-}" = 1 ]; then
+  if [[ ! "$shard_count" =~ ^[1-9][0-9]*$ ]]; then
+    echo "error: CMUX_WEB_TEST_SHARD_COUNT must be a positive integer" >&2
+    exit 2
+  fi
+  if [ ! -s "$results/files" ]; then
+    if [ -s "$results/held" ]; then
+      exit 0
+    fi
+    echo "error: no webviews test files found under $PWD" >&2
+    exit 1
+  fi
+  xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
+  python3 "$shards_py" assign-all "$results/files" "$results/all-serial" "$durations" "$shard_count" \
+    ${split_widths:+"$split_widths"} > "$results/all-shards"
+  if [ -n "${CMUX_WEB_TEST_REUSED:-}" ] && [ -s "$CMUX_WEB_TEST_REUSED" ]; then
+    python3 - "$results/all-shards" "$CMUX_WEB_TEST_REUSED" <<'PY'
+import pathlib
+import sys
+
+drop = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.strip()}
+kept = [line for line in pathlib.Path(sys.argv[1]).read_text().splitlines(True)
+        if line.rstrip("\n").split("\t", 1)[1] not in drop]
+pathlib.Path(sys.argv[1]).write_text("".join(kept))
+PY
+  fi
+  cat "$results/all-shards"
+  exit 0
+fi
 if [ -n "$shard" ] || [ -n "$shard_count" ]; then
   if [[ ! "$shard" =~ ^[1-9][0-9]*$ || ! "$shard_count" =~ ^[1-9][0-9]*$ || "$shard" -gt "$shard_count" ]]; then
     echo "error: CMUX_WEB_TEST_SHARD and CMUX_WEB_TEST_SHARD_COUNT must be a valid one-based shard" >&2
     exit 2
   fi
-  # The split weighs dev-server files by how few run at once, so it needs them before it splits.
-  xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
-  python3 "$shards_py" assign "$results/files" "$results/all-serial" "$durations" "$shard" "$shard_count" \
-    ${split_widths:+"$split_widths"} > "$results/shard-files"
-  mv "$results/shard-files" "$results/files"
+  if [ -s "$results/files" ]; then
+    # The split weighs dev-server files by how few run at once, so it needs them before it splits.
+    xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
+    python3 "$shards_py" assign "$results/files" "$results/all-serial" "$durations" "$shard" "$shard_count" \
+      ${split_widths:+"$split_widths"} > "$results/shard-files"
+    mv "$results/shard-files" "$results/files"
+  fi
 fi
 # CMUX_WEB_TEST_REUSED: a file of test files (one a line) that passed at the pull request's previous head and that no
 # change since can reach (ci-web.yml reads them with webviews_affected.py). This run drops them as passed, after the
@@ -457,26 +573,6 @@ PY
     echo "passed at the previous head, and no change since reaches them, so not run again: $(grep -c . "$results/reused")"
     sed 's/^/  REUSED /' "$results/reused"
     if [ -n "${CMUX_WEB_TEST_PASSED_OUT:-}" ]; then cat "$results/reused" >> "$CMUX_WEB_TEST_PASSED_OUT"; fi
-  fi
-fi
-# CMUX_WEB_TEST_HELD_REDS: a file of test files (one a line) red on every base push for a day or more
-# (webviews_test_history.py held-red-files). A pull request drops them after the split, as the reused files above, and
-# reports no verdict for them; the batch runs keep running them, so the history says when one goes green.
-: > "$results/held"
-if [ -n "${CMUX_WEB_TEST_HELD_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_HELD_REDS" ]; then
-  python3 - "$results/files" "$CMUX_WEB_TEST_HELD_REDS" "$results/held" <<'PY'
-import pathlib
-import sys
-
-path = pathlib.Path(sys.argv[1])
-listed = [item.decode() for item in path.read_bytes().split(b"\0") if item]
-held = {line.strip() for line in pathlib.Path(sys.argv[2]).read_text().splitlines() if line.strip()}
-path.write_bytes(b"".join(name.encode() + b"\0" for name in listed if name not in held))
-pathlib.Path(sys.argv[3]).write_text("".join(name + "\n" for name in listed if name in held))
-PY
-  if [ -s "$results/held" ]; then
-    echo "red on the base for a day or more, so left to the batch runs: $(grep -c . "$results/held")"
-    sed 's/^/  HELD RED /' "$results/held"
   fi
 fi
 count="$(tr -cd '\0' < "$results/files" | wc -c | tr -d ' ')"
@@ -508,6 +604,8 @@ if ! command -v bun > /dev/null 2>&1; then
   echo "::error::run-webviews-tests.sh: no bun on PATH (did Setup Bun fail on this runner?); ran none of the $count files and recorded no verdicts"
   exit 3
 fi
+# Only monitor network changes for the parent test-execution run (never inside --one workers or LIST_* queries).
+start_netmon
 xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/serial" || true
 serial="$(tr -cd '\0' < "$results/serial" | wc -c | tr -d ' ')"
 xargs -0 grep -LE --null -- "$dev_servers" < "$results/files" > "$results/parallel" || true
@@ -538,6 +636,41 @@ echo "running $count webviews test files${shard_note}, $pool_note ($serial dev s
 : > "$results/summary"
 : > "$results/not-run"
 : > "$results/ran-none"
+# CMUX_WEB_TEST_SHARED_SERVERS: warm Chromiums and Vite dev servers for the whole run, lent to the browser files one
+# file at a time in place of each file starting its own (webviews/test/support/sharedServers.ts says which launches
+# and servers it lends, and why). About 950 files launched a Chromium of their own and 750 started and warmed a dev
+# server of their own. The broker starts a server when none is idle and stops them all with the run; 0 turns it
+# off, and a URL names a broker already running. Each file still runs in its own process.
+# The browser lane is on where requireBrowserLane.ts runs browser files: in CI (CI=true; GitHub Actions sets no
+# CMUX_BROWSER_TESTS) or with CMUX_BROWSER_TESTS=1, and not in a fleet step without it, nor on a Mac outside GitHub
+# Actions (no Playwright on Macs, above). CMUX_BROWSER_TESTS alone missed every PR CI shard.
+browser_lane_on=""
+if [ "${CMUX_BROWSER_TESTS:-}" = 1 ] || { [ "${CI:-}" = true ] && [ -z "${CMUX_CI_STEP_KEY:-}" ]; }; then
+  browser_lane_on=1
+fi
+if [ "${GITHUB_ACTIONS:-}" != true ] && [ "$(uname -s)" = Darwin ]; then
+  browser_lane_on=""
+fi
+if [ -n "$browser_lane_on" ] && [ -z "${CMUX_WEB_TEST_SHARED_SERVERS:-}" ] &&
+  [ -f test/support/sharedServers.serve.ts ] && { [ -s "$results/browser" ] || [ -s "$results/serial" ]; }; then
+  bun test/support/sharedServers.serve.ts > "$results/shared-servers.out" 2> "$results/shared-servers.log" < /dev/null &
+  shared_servers_pid=$!
+  for _ in $(seq 1 300); do
+    grep -q '^CMUX_WEB_TEST_SHARED_SERVERS=' "$results/shared-servers.out" 2> /dev/null && break
+    kill -0 "$shared_servers_pid" 2> /dev/null || break
+    sleep 0.1
+  done
+  shared_line="$(grep -m1 '^CMUX_WEB_TEST_SHARED_SERVERS=' "$results/shared-servers.out" 2> /dev/null || true)"
+  if [ -n "$shared_line" ]; then
+    export CMUX_WEB_TEST_SHARED_SERVERS="${shared_line#CMUX_WEB_TEST_SHARED_SERVERS=}"
+    echo "shared servers: warm Chromiums and Vite dev servers lent one file at a time ($CMUX_WEB_TEST_SHARED_SERVERS)"
+  else
+    echo "::warning::shared servers did not start; each browser file launches its own"
+    tail -n 20 "$results/shared-servers.log" 2> /dev/null || true
+    stop_shared_servers
+    shared_servers_pid=""
+  fi
+fi
 # prep_limit DEFAULT: the seconds a once-per-run preparation (the warm below, the gallery build) may take. Under
 # CMUX_WEB_TEST_STOP_AT it takes at most half of what is left, so the files it prepares for always get the other half:
 # react-apps-base-check's first replay is guaranteed one file's time (webviews_test_results.py
@@ -580,7 +713,7 @@ warm_transforms() {
 # no CSS minify): the shipped CSS lowers light-dark() and reorders rules, and the scans' baselines were
 # read from the dev server's. A build that fails or runs out of time leaves the dev servers, as before.
 # A later call (the serial phase, the retries) reuses the folder.
-gallery_stage_files='accentGlassInvariants|controlContrast|galleryControlSurfaces'
+gallery_stage_files='accentGlassInvariants|controlContrast|galleryControlSurfaces|galleryStageServer'
 gallery_stages() {
   local build="$results/gallery-build"
   if [ ! -e "$results/gallery-tried" ]; then

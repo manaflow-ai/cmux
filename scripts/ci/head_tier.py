@@ -169,6 +169,16 @@ gets it: a later push (`synchronize`) falls back to the usual rule (cheap until 
 landing tier at open, the same minutes as asking to land at open (lane-9's CI-minutes goal: a push after open must not
 pay the tier again). About 12 ask PRs a day. A draft stays cheap. CI_ASK_LANDING=0 turns it off.
 
+Small-fix rule (Leo, 2026-12-14, on cmux#82704, a 145-line composer fix that took 12 min from open to merge:
+"shouldn't take this fucking long to merge a strict fix"): a ready pull request whose payload counts at most
+CI_SMALL_FIX_LINES changed lines (300 by default) is handed off to land from its first head, exactly as the ask rule
+hands off an ask PR: the affected landing tier runs at open and `cmux/land-tier` is `success` at once, so the land
+tier is done by the time it is reviewed. Over the 55 small feat-cmux-next PRs merged 12-13 20Z..12-14 00:45Z,
+`cmux/land-tier` went success a median 29 min after open, waiting on `ready-to-land`. Only the head at open or ready
+(ASK_ACTIONS) gets it; a later push falls back to the usual rule. The same checks run, earlier: no red is skipped.
+A draft stays cheap. CI_SMALL_FIX_LINES=0 turns it off. Detector: tests/test_head_tier.py
+test_a_small_fix_is_handed_off_to_land_from_its_first_head.
+
 Land pulse rule (goal ci-runner-min-per-day-50k): land-judge on a lane VM cannot take `ready-to-land` off (the
 lane-gh broker refuses it), so it asks for the land tier with a `full-ci` pulse instead (tools/land_judge/engine.py
 label_lane_pulse: added, then taken off a second later). Into feat-cmux-next that `labeled` event is the land's own
@@ -216,6 +226,8 @@ import urllib.parse
 import urllib.request
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 FULL_CI = "full-ci"
 # The start of the red-head base merge rule's reason (head_tier docstring, cut b).
@@ -229,6 +241,12 @@ LAND_BASE = "feat-cmux-next"
 ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
 # The pull_request actions whose head the ask rule hands off: the head at open or at ready, never a later push.
 ASK_ACTIONS = frozenset({"opened", "reopened", "ready_for_review"})
+# The small-fix rule: a pull request of at most this many changed lines is handed off to land from its first head,
+# and at every later push (SMALL_FIX_ACTIONS). Leo, 2026-12-14, on cmux#82704: "shouldn't take THIS FUCKING LONG".
+# A fix pushed after open (a review fix, a rebase) fell back to the cheap tier and waited on the ready-to-land label.
+SMALL_FIX_ACTIONS = ASK_ACTIONS | {"synchronize"}
+SMALL_FIX_LINES = 300
+SMALL_FIX_VAR = "CI_SMALL_FIX_LINES"  # 0: the small-fix rule is off
 LAND_STATUS = "cmux/land-tier"  # the commit status the land rule's heads carry (pr-router.yml posts it)
 ONE_SHOT_VAR = "CI_FULL_CI_ONE_SHOT"  # 0: full-ci is sticky again (the one-shot full-ci rule above)
 LAND_PULSE_VAR = "CI_FULL_CI_LAND_PULSE"  # 0: land's full-ci pulse gets the full tier again (the land pulse rule above)
@@ -426,14 +444,14 @@ def local_compare(base: str, sha: str) -> dict | None:
     shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
     def have(rev: str) -> bool:
-        return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+        return run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode == 0
 
     def fetch(rev: str, depth: int) -> None:
         if (rev, depth) in FETCHED:
             return
         FETCHED.add((rev, depth))
-        _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
+        _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
              "origin", rev)
 
     if not have(sha):
@@ -452,8 +470,8 @@ def local_compare(base: str, sha: str) -> dict | None:
         if deepen and not shallow:
             break
         if deepen:
-            _git("fetch", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
-        found = subprocess.run(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
+            _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
+        found = run_bounded(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
         if found.returncode == 0 and found.stdout.strip():
             merge_base = found.stdout.strip()
             break
@@ -575,6 +593,24 @@ def labels_of(event: dict) -> set[str]:
     return labels
 
 
+def small_fix(event: dict, switch: str | None = None) -> bool:
+    """Small-fix rule: whether EVENT is a head at open, ready or a push (SMALL_FIX_ACTIONS) of a pull request whose payload counts
+    at most $CI_SMALL_FIX_LINES changed lines (additions plus deletions, SMALL_FIX_LINES by default; 0 turns it off),
+    with at least one. Such a head is handed off to land from its first head, as the ask rule's is."""
+    raw = (os.environ.get(SMALL_FIX_VAR, str(SMALL_FIX_LINES)) if switch is None else switch) or ""
+    try:
+        limit = int(raw.strip())
+    except ValueError:
+        limit = SMALL_FIX_LINES
+    if limit <= 0 or event.get("action") not in SMALL_FIX_ACTIONS:
+        return False
+    pr = event.get("pull_request") or {}
+    adds, dels = pr.get("additions"), pr.get("deletions")
+    if type(adds) is not int or type(dels) is not int:
+        return False
+    return 0 < adds + dels <= limit
+
+
 def for_ask(event: dict, switch: str | None = None) -> bool:
     """Whether EVENT is the head at open or ready (ASK_ACTIONS) of a pull request whose body names a Leo ask (ASK_ID),
     with the ask rule on (CI_ASK_LANDING, default 1). A later push (synchronize) is never handed off by the ask rule."""
@@ -656,19 +692,24 @@ def _epoch(stamp: object) -> float | None:
         return None
 
 
-def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
-    """Whether a head passed everything that ran on it before CUTOFF (epoch seconds): STATUSES (the combined status's
-    `statuses`, each context's newest) hold `cmux/land-tier` success and nothing but success, and of CHECKS (check
-    runs) started before CUTOFF, each name's newest run that was not skipped completed `success` or `neutral`. A check
-    run with no start time, any unread input, or no check run at all is not green."""
-    if cutoff is None or not isinstance(checks, list) or not isinstance(statuses, list):
+def _land_statuses_green(statuses: list | None) -> bool:
+    """The combined status must prove the land tier and every other context green."""
+    if not isinstance(statuses, list):
         return False
     states: dict[str, str] = {}
     for item in statuses:
         if not isinstance(item, dict):
             return False
         states.setdefault(str(item.get("context") or ""), str(item.get("state") or ""))
-    if states.get(LAND_STATUS) != "success" or any(state != "success" for state in states.values()):
+    return states.get(LAND_STATUS) == "success" and all(state == "success" for state in states.values())
+
+
+def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
+    """Whether a head passed everything that ran on it before CUTOFF (epoch seconds): STATUSES (the combined status's
+    `statuses`, each context's newest) hold `cmux/land-tier` success and nothing but success, and of CHECKS (check
+    runs) started before CUTOFF, each name's newest run that was not skipped completed `success` or `neutral`. A check
+    run with no start time, any unread input, or no check run at all is not green."""
+    if cutoff is None or not isinstance(checks, list) or not _land_statuses_green(statuses):
         return False
     newest: dict[str, tuple[float, int, dict]] = {}
     for run in checks:
@@ -802,8 +843,14 @@ def same_head_facts(event: dict) -> dict:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     cutoff = _epoch(pr.get("updated_at"))
-    statuses = statuses_at(repo, sha, token) if cutoff is not None else None
-    checks = checks_at(repo, sha, token) if statuses is not None else None
+    if cutoff is None:
+        return {"same_head_landed": False}
+    statuses = statuses_at(repo, sha, token)
+    # A red, pending or unread status already rules out reuse. Avoid up to
+    # CHECK_PAGES additional REST reads whose result cannot change that verdict.
+    if not _land_statuses_green(statuses):
+        return {"same_head_landed": False}
+    checks = checks_at(repo, sha, token)
     return {"same_head_landed": head_green_before(checks, statuses, cutoff)}
 
 
@@ -951,7 +998,8 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
         return "full", "full-ci label"
     land_on = (land_switch or "0").strip() not in ("0", "") and land_rule_applies(event)
     # A merge-train PR is landing (TRAIN_LABEL): its base merge is the land's merge run, never idle or a plain sync.
-    landing = ((LAND_LABEL in labels or TRAIN_LABEL in labels or for_ask(event) or eager_pulse(event))
+    landing = ((LAND_LABEL in labels or TRAIN_LABEL in labels or for_ask(event) or small_fix(event)
+                or eager_pulse(event))
                and pr.get("draft") is not True)
     if (idle_switch or "1").strip() != "0" and not landing and event.get("action") == "synchronize" and idle(
             facts, time.time() if now is None else now):
@@ -1011,12 +1059,14 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
                          f"CI_LAND_FULL_PER_PR=1 restores it for every landing head; {LAND_STATUS} is success, so "
                          f"land waits on this tier's checks")
     if landing:
-        return "full", (f"{LAND_LABEL} label" if LAND_LABEL in labels else "names a Leo ask: handed off to land")
+        return "full", (f"{LAND_LABEL} label" if LAND_LABEL in labels else
+                        "names a Leo ask: handed off to land" if for_ask(event) else
+                        "a small fix: handed off to land" if small_fix(event) else "handed off to land")
     return "full", "ready for review"
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=60).stdout
+    return run_bounded(["git", *args], check=True, capture_output=True, text=True, timeout=60).stdout
 
 
 def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchronize",)) -> dict | None:
@@ -1042,7 +1092,7 @@ def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchr
             return parents, int(stamp.split()[-2]), message.strip()
 
         def have(rev: str) -> bool:
-            return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+            return run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                                   timeout=30).returncode == 0
 
         # A depth only bounds the download in a checkout that is already shallow (CI's); in a full clone it would
@@ -1050,7 +1100,7 @@ def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchr
         shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
         def fetch(rev: str, depth_wanted: int) -> None:
-            _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth_wanted}"] if shallow else []),
+            _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth_wanted}"] if shallow else []),
                  "--filter=tree:0", "origin", rev)
 
         if not have(sha):
@@ -1132,9 +1182,9 @@ def pushed_on_top(before: str, sha: str, depth: int = 30) -> bool:
         shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
         def commit(rev: str) -> tuple[str, list[str]]:
-            if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+            if run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode != 0:
-                _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
+                _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
                      "--filter=tree:0", "origin", sha)
             header = _git("cat-file", "commit", rev).partition("\n\n")[0].splitlines()
             tree = next(line.split()[1] for line in header if line.startswith("tree "))
@@ -1202,7 +1252,7 @@ def _load_at_head(root: str, rel: str) -> dict:
     if data:
         return data
     try:
-        out = subprocess.run(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True,
+        out = run_bounded(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True,
                              timeout=20, check=False)
         parsed = json.loads(out.stdout) if out.returncode == 0 else {}
     except (OSError, ValueError, subprocess.SubprocessError):

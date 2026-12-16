@@ -32,7 +32,7 @@ mkdir -p "$TMP/bucket/v1/any/objects"
 tar -czf "$TMP/bucket/v1/any/objects/$key.tar.gz" -C "$TMP/copy" .
 
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$TMP/bucket" >/dev/null 2>&1 &
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$TMP/bucket" >"$TMP/http.log" 2>&1 &
 server_pid=$!
 for _ in $(seq 50); do curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 && break; sleep 0.1; done
 export CMUX_ZIG_LOCK="$TMP/lock" PATH="/usr/bin:/bin:$PATH" CMUX_LAN_CACHE_SOCKET="$TMP/none.sock"
@@ -47,6 +47,17 @@ cmp -s "$TMP/cache/p/pkgA-1.tar.gz" "$TMP/copy/pkgA-1.tar.gz" || fail "restore d
 grep -q "put 1 of 2 missing" <<<"$out" || fail "restore did not count: $out"
 grep -q "not the locked sha256" <<<"$out" || fail "restore did not name the bad copy: $out"
 
+# An empty regular archive is a cache miss, not a reason to skip a locked copy.
+mkdir -p "$TMP/empty/p"
+: > "$TMP/empty/p/pkgA-1.tar.gz"
+: > "$TMP/empty/p/pkgC-1.tar.gz"
+echo mine > "$TMP/empty/p/pkgB-1.tar.gz"
+out="$(bash "$SCRIPT" restore "$TMP/empty" 2>&1)"
+cmp -s "$TMP/empty/p/pkgA-1.tar.gz" "$TMP/copy/pkgA-1.tar.gz" || fail "empty archive blocked R2 recovery: $out"
+[[ "$(cat "$TMP/empty/p/pkgB-1.tar.gz")" == mine ]] || fail "R2 replaced a nonempty existing archive"
+[[ ! -s "$TMP/empty/p/pkgC-1.tar.gz" ]] || fail "R2 repaired an empty file using an invalid digest"
+grep -q "put 1 of 2 missing" <<<"$out" || fail "empty archive restore miscounted: $out"
+
 # A consumer can select its missing members without changing the whole-lock
 # cache key or materializing another source's packages.
 out="$(ZIG_PACKAGES_R2_RESTORE_HASHES=pkgA-1 bash "$SCRIPT" restore "$TMP/scoped" 2>&1)"
@@ -55,6 +66,48 @@ cmp -s "$TMP/scoped/p/pkgA-1.tar.gz" "$TMP/copy/pkgA-1.tar.gz" || fail "scoped r
 grep -q "put 1 of 1 missing" <<<"$out" || fail "scoped restore miscounted: $out"
 out="$(ZIG_PACKAGES_R2_RESTORE_HASHES=unknown bash "$SCRIPT" restore "$TMP/unselected" 2>&1)"
 [[ -z "$(ls -A "$TMP/unselected/p")" ]] || fail "an unknown hash selected an archive member"
+
+# The archive step calls two scoped restores against the same whole-lock object.
+# Keep unrequested members out of p/ and check the second scope's digest too.
+pair="$TMP/archive job"
+mkdir -p "$pair/scripts/cmux-next" "$pair/temp"
+cat > "$pair/scripts/cmux-next/build-ghostty-source-archive.sh" <<'SH'
+#!/bin/bash
+set -euo pipefail
+cache="$ZIG_GLOBAL_CACHE_DIR"
+ZIG_PACKAGES_R2_RESTORE_HASHES=pkgA-1 bash "$RESTORE" restore "$cache"
+[[ -f "$cache/p/pkgA-1.tar.gz" ]]
+second=pkgB-1
+if [[ "$RUN" != warm ]]; then
+  [[ ! -e "$cache/p/pkgB-1.tar.gz" && ! -e "$cache/p/pkgC-1.tar.gz" ]]
+  # Zig may consume an archive that the second tree also requests.
+  rm "$cache/p/pkgA-1.tar.gz"
+  second+=$'\npkgA-1\npkgC-1'
+fi
+ZIG_PACKAGES_R2_RESTORE_HASHES="$second" bash "$RESTORE" restore "$cache"
+[[ -f "$cache/p/pkgA-1.tar.gz" && -f "$cache/p/pkgB-1.tar.gz" && ! -e "$cache/p/pkgC-1.tar.gz" ]]
+if [[ "$RUN" == failure ]]; then exit 23; fi
+SH
+chmod +x "$pair/scripts/cmux-next/build-ghostty-source-archive.sh"
+gets() { grep -Fc "GET /v1/any/objects/$key.tar.gz " "$TMP/http.log" || true; }
+for run in cold warm failure; do
+  if [[ "$run" == failure ]]; then rm "$pair/home/.cache/zig/p/"pkg{A,B}-1.tar.gz; fi
+  before="$(gets)"
+  status=0
+  (cd "$pair" && HOME="$pair/home" ZIG_GLOBAL_CACHE_DIR="$pair/home/.cache/zig" RUNNER_TEMP="$pair/temp" \
+    RUN="$run" RESTORE="$SCRIPT" bash "$ROOT/scripts/ci/nightly-steps/helper-source-archive.sh") >"$pair/log" 2>&1 || status=$?
+  if [[ "$run" == failure ]]; then
+    [[ "$status" == 1 ]] && grep -q "::error" "$pair/log" || fail "archive failure lost"
+  else
+    [[ "$status" == 0 ]] || fail "$run: archive failed: $(cat "$pair/log")"
+  fi
+  count=$(($(gets) - before))
+  expected=1
+  if [[ "$run" == warm ]]; then expected=0; fi
+  [[ "$count" == "$expected" ]] || fail "$run: expected $expected whole-lock downloads, got $count"
+  [[ -z "$(ls -A "$pair/temp")" ]] || fail "$run: archive scratch leaked"
+  cmp "$pair/home/.cache/zig/p/pkgB-1.tar.gz" "$TMP/copy/pkgB-1.tar.gz" || fail "$run: bad second package"
+done
 
 # A full cache does nothing; a missing key, an unreachable bucket and an empty URL are misses, exit 0.
 mkdir -p "$TMP/full/p"; for h in pkgA-1 pkgB-1 pkgC-1; do echo x > "$TMP/full/p/$h.tar.gz"; done
@@ -111,7 +164,7 @@ PY
 } > "$TMP/route-lock"
 export CASE_ARCHIVES="$TMP/copy"
 export CASE_CALLS="$TMP/route-calls"
-for scenario in warm full partial miss partly-warm; do
+for scenario in warm full partial miss partly-warm empty-r2 empty-release; do
   cache="$TMP/route-$scenario"
   mkdir -p "$cache/p"
   : > "$CASE_CALLS"
@@ -121,6 +174,8 @@ for scenario in warm full partial miss partly-warm; do
     partial) CASE_R2_HITS='pkgA-1' ;;
     miss) CASE_R2_HITS='' ;;
     partly-warm) cp "$TMP/copy/pkgA-1.tar.gz" "$cache/p/"; CASE_R2_HITS='pkgB-1' ;;
+    empty-r2) : > "$cache/p/pkgA-1.tar.gz"; cp "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; CASE_R2_HITS='pkgA-1' ;;
+    empty-release) : > "$cache/p/pkgA-1.tar.gz"; cp "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; CASE_R2_HITS='' ;;
   esac
   export CASE_R2_HITS
   out="$(CI=true CMUX_ZIG_LOCK="$TMP/route-lock" CMUX_ZIG_LOCK_TAG=ghostty CMUX_ZIG_SEED_TIMEOUT=30 \
@@ -133,13 +188,14 @@ for scenario in warm full partial miss partly-warm; do
     [[ "$(grep -c '^r2:' "$CASE_CALLS")" == 1 ]] || fail "$scenario: repeated cache download"
   fi
   case "$scenario" in
-    warm|full|partly-warm) ! grep -Eq '^(api|mirror:)' "$CASE_CALLS" || fail "$scenario: unnecessary release access" ;;
+    warm|full|partly-warm|empty-r2) ! grep -Eq '^(api|mirror:)' "$CASE_CALLS" || fail "$scenario: unnecessary release access" ;;
+    empty-release) [[ "$(tail -n +2 "$CASE_CALLS")" == $'api\nmirror:pkgA-1' ]] || fail "empty archive did not use only the missing package's release fallback" ;;
     partial) [[ "$(tail -n +2 "$CASE_CALLS")" == $'api\nmirror:pkgB-1' ]] || fail "partial hit fetched more than the missing package" ;;
     miss) [[ "$(sed -n '2p' "$CASE_CALLS")" == api ]] || fail "miss omitted mirror lookup"
           [[ "$(grep '^mirror:' "$CASE_CALLS" | sort)" == $'mirror:pkgA-1\nmirror:pkgB-1' ]] || fail "miss did not recover both packages" ;;
   esac
 done
-echo "PASS: Zig package cache-first routes (5 scenarios)"
+echo "PASS: Zig package cache-first routes (7 scenarios)"
 
 grep -q 'zig-packages-r2.sh seed' "$ROOT/.github/workflows/cmux-next-fast-tier-seed.yml" || fail "nothing seeds the Zig packages"
 echo "PASS zig-packages-r2"

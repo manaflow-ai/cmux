@@ -25,6 +25,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 CHECK_TIMEOUT_S = 600
 
@@ -55,7 +58,7 @@ def select(changed: list[str], checks, inputs) -> dict[str, list[str]]:
 
 def run_check(argv: list[str], cwd: Path) -> tuple[int, str]:
     try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors="replace",
+        done = run_bounded(argv, cwd=cwd, capture_output=True, text=True, errors="replace",
                               timeout=CHECK_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return 124, f"(timed out after {CHECK_TIMEOUT_S} s)\n"
@@ -70,6 +73,15 @@ def base_worktree(repo: Path, base: str, patterns: list[str], into: Path) -> boo
     for step in steps:
         if subprocess.run(step, capture_output=True, text=True).returncode != 0:
             return False
+    # The merge ran with ci-stable laid over scripts/ci and tests/; BASE runs with the same bytes, or a red they cause
+    # is charged to the pull request (staged_tests.lay_base, cmux#82289).
+    import staged_tests
+    try:
+        staged_tests.lay_base(into)
+    except (SystemExit, OSError) as exc:
+        print(f"::warning::static checks: could not lay ci-stable over BASE ({exc}); no red is excused")
+        subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(into)], capture_output=True)
+        return False
     return True
 
 

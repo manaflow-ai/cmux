@@ -24,6 +24,7 @@ must leave it too, so the list stays the true set. Adding to it needs a reason i
 
 from __future__ import annotations
 
+import ast
 import re
 import sys
 import unittest
@@ -54,6 +55,11 @@ SCRIPT_TOKEN = re.compile(r"GH_TOKEN|GITHUB_TOKEN")
 
 BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download exact outer recovery artifact",
+    # qcow2-grant and qcow2 run side by side (#80524): qcow2 publishes a one-time public key, qcow2-grant waits for it
+    # and answers with encrypted presigned URLs, while both jobs still run, so neither needs nor an artifact download
+    # (which sees only finished jobs) can carry it; both waits are bounded (120 tries).
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant",
     "auto-resume-nightly-notarization.yml: Download exact stapled-app recovery artifact",
     "auto-resume-nightly-notarization.yml: Download outer polling metadata",
     "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
@@ -63,7 +69,6 @@ BASELINE: set[str] = {
     "screen-stream-eval.yml: the eval job's artifact",
     "scripts/ci/app_ffi_rescue.py",
     "scripts/ci/base_red_skip.py",
-    "scripts/ci/ci_receipt.py",
     "scripts/ci/ci_timing_readout.py",
     "scripts/ci/cmux_next_tree_notify.py",
     "scripts/ci/docs_only_paths.py",
@@ -73,7 +78,6 @@ BASELINE: set[str] = {
     # artifact can carry it yet; it fails open (an unread verdict runs the simulator leg).
     "scripts/ci/ios_macos_leg.py",
     "scripts/ci/manual_dispatch_guard.py",
-    "scripts/ci/next_batch.py",
     "scripts/ci/nightly_next_hedge_verdict.py",
     # nightly-next-one asks whether the prebuild job (a sibling, still running) has started or uploaded yet, so
     # neither needs nor an artifact download can carry it; every wait fails over to compiling here (cmux#66768).
@@ -87,17 +91,9 @@ BASELINE: set[str] = {
     # pipeline was skipped, after fast-gates ended (a needs), failing open to "unnamed". Its name is the failed job of
     # a reusable workflow, which no output carries yet; a candidate for an output of cmux-next-fast-gates.yml.
     "pr-router.yml: Post the verdict",
-    # Added 2026-12-12 (cmux#80524 landed while this check was red elsewhere): qcow2-grant and qcow2 run at once and
-    # swap a one-time public key and the encrypted URLs as artifacts, so the waiter reads the other job's upload while
-    # it runs; no needs output can carry it. The read goes out on a CI pool token first (pool-token-pick.sh).
-    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key",
-    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant",
     # The same post, kept identical to pr-router.yml's (tests/test_ci_ios_fast_dispatch.py); FAST_GATES is '' here,
     # so the read never runs.
     "ios-fast-verdict-dispatch.yml: Post the verdict",
-    # Not its own run: archive_never_ran (#63638) reads the INTERNAL builder's earlier runs' jobs; GITHUB_RUN_ID only
-    # labels admit's log record. The text match takes the two together.
-    "scripts/ci/ios_internal_builder.py",
     # Added 2026-12-03: the macOS VM matrix job and nightly-next-one each wait for the other while both run (the DMG
     # artifact, the matrix job's verdict), so neither needs nor a download can carry it. One read a minute; a spent
     # bucket is waited out to the wait's deadline (read_failure), and the publish wait fails closed.
@@ -128,8 +124,204 @@ def step_reads_own_run(step: dict, job: dict, workflow: dict, scripts: Scripts) 
     return bool(STEP_READ.search(text)) and lint.step_spends(step, job, workflow, scripts)
 
 
-def script_reads_own_run(text: str) -> bool:
-    return bool(SCRIPT_RUN_ID.search(text) and SCRIPT_READ.search(text) and SCRIPT_TOKEN.search(text))
+def script_reads_own_run(text: str, python: bool = True) -> bool:
+    """The text match, and for a Python script the id the jobs path is built from can be this run's own.
+
+    The text match alone flagged a script that names GITHUB_RUN_ID only to skip or link its own run while it reads
+    other runs' jobs (nightly_next_supersede_queued.py, ios_internal_builder.py, ci_receipt.py). A script that does
+    not parse is judged on the text match alone."""
+    if not (SCRIPT_RUN_ID.search(text) and SCRIPT_READ.search(text) and SCRIPT_TOKEN.search(text)):
+        return False
+    if not python:
+        return True
+    try:
+        return bool(own_run_jobs_lines(text))
+    except SyntaxError:
+        return True
+
+
+_FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+
+def own_run_jobs_lines(text: str) -> list[int]:
+    """Lines of the jobs paths (repos/.../actions/runs/{X}/jobs, or /attempts/{N}/jobs) whose run id X can carry this
+    run's GITHUB_RUN_ID. A value is this run's when it names GITHUB_RUN_ID or comes from one that does, through an
+    assignment, a loop, a with, a call taking it (the call's result, and the parameter it lands in when the callee is
+    defined here, also under another name it is kept as: reader = reader or run_jobs), a function returning it, or an
+    argparse option defaulting to it. Names are merged per function and seen by nested ones, so a name that is this
+    run's on any path is this run's everywhere in its scope: it may over-flag, never under-flag what it follows. A
+    run id from a listing (run['id'] of a runs page that is not built from this run's id) is another run's."""
+    tree = ast.parse(text)
+    body: dict[ast.AST, list[ast.AST]] = {}
+    parent: dict[ast.AST, ast.AST] = {}
+
+    def walk(owner: ast.AST, node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, _FUNCS):
+                parent[child] = owner
+                walk(child, child)
+            else:
+                body.setdefault(owner, []).append(child)
+                walk(owner, child)
+
+    walk(tree, tree)
+    scopes = [tree, *parent]
+    defs: dict[str, list[ast.AST]] = {}
+    for scope in parent:
+        if not isinstance(scope, ast.Lambda):
+            defs.setdefault(scope.name, []).append(scope)
+    names: dict[ast.AST, set[str]] = {scope: set() for scope in scopes}
+    attrs: set[str] = set()
+    returns_own: set[str] = set()
+    alias: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        pairs: list = []
+        if isinstance(node, ast.Assign):
+            pairs = [(t, node.value) for t in node.targets]
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            pairs = [(node.target, node.value)]
+        elif isinstance(node, _FUNCS):
+            positional = node.args.posonlyargs + node.args.args
+            pairs = list(zip(positional[len(positional) - len(node.args.defaults):], node.args.defaults))
+            pairs += [(a, d) for a, d in zip(node.args.kwonlyargs, node.args.kw_defaults) if d is not None]
+        elif isinstance(node, ast.keyword) and node.arg:
+            pairs = [(ast.Name(id=node.arg), node.value)]
+        for target, value in pairs:
+            key = (target.arg if isinstance(target, ast.arg) else target.id if isinstance(target, ast.Name)
+                   else target.attr if isinstance(target, ast.Attribute) else None)
+            for n in ast.walk(value):
+                ref = n.id if isinstance(n, ast.Name) else n.attr if isinstance(n, ast.Attribute) else None
+                if key and ref in defs and ref != key:
+                    alias.setdefault(key, set()).add(ref)
+
+    def visible(scope: ast.AST | None) -> set[str]:
+        seen: set[str] = set()
+        while scope is not None:
+            seen |= names[scope]
+            scope = parent.get(scope)
+        return seen
+
+    def callee(call: ast.Call) -> tuple[str | None, bool]:
+        f = call.func
+        if isinstance(f, ast.Name):
+            return f.id, True
+        if isinstance(f, ast.Attribute):
+            return f.attr, isinstance(f.value, ast.Name) and f.value.id in ("self", "cls")
+        return None, False
+
+    def own(expr: ast.AST, scope: ast.AST) -> bool:
+        local = visible(scope)
+        for n in ast.walk(expr):
+            if isinstance(n, ast.Constant) and n.value == "GITHUB_RUN_ID":
+                return True
+            if isinstance(n, ast.Name) and n.id in local:
+                return True
+            if isinstance(n, ast.Attribute) and n.attr in attrs:
+                return True
+            if isinstance(n, ast.Call):
+                name, direct = callee(n)
+                if (direct and name in returns_own) or alias.get(name, set()) & returns_own:
+                    return True
+        return False
+
+    def bind(target: ast.AST, scope: ast.AST) -> bool:
+        changed = False
+        for n in ast.walk(target):
+            if isinstance(n, ast.Name) and n.id not in names[scope]:
+                names[scope].add(n.id)
+                changed = True
+            elif isinstance(n, ast.Attribute) and n.attr not in attrs:
+                attrs.add(n.attr)
+                changed = True
+        return changed
+
+    def into_callee(node: ast.Call, scope: ast.AST) -> bool:
+        changed = False
+        name, _ = callee(node)
+        for d in [d for target in {name} | alias.get(name, set()) for d in defs.get(target, [])]:
+            positional = [a.arg for a in d.args.posonlyargs + d.args.args]
+            if positional[:1] in (["self"], ["cls"]) and isinstance(node.func, ast.Attribute):
+                positional = positional[1:]
+            rest = [d.args.vararg.arg] if d.args.vararg else []
+            for i, a in enumerate(node.args):
+                if isinstance(a, ast.Starred):
+                    if own(a, scope):
+                        for p in positional[i:] + rest:
+                            changed |= bind(ast.Name(id=p), d)
+                    break
+                if own(a, scope):
+                    for p in (positional[i:i + 1] or rest):
+                        changed |= bind(ast.Name(id=p), d)
+            for k in node.keywords:
+                if own(k.value, scope):
+                    for p in ([k.arg] if k.arg else positional + [a.arg for a in d.args.kwonlyargs]):
+                        changed |= bind(ast.Name(id=p), d)
+        return changed
+
+    def argparse_default(node: ast.Call, scope: ast.AST) -> bool:
+        default = next((k.value for k in node.keywords if k.arg == "default"), None)
+        if default is None or not own(default, scope):
+            return False
+        dest = next((k.value.value for k in node.keywords if k.arg == "dest" and isinstance(k.value, ast.Constant)),
+                    None)
+        flags = [a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+        dest = dest or next((f.lstrip("-").replace("-", "_") for f in flags if f.startswith("--")),
+                            flags[0].lstrip("-").replace("-", "_") if flags else None)
+        if not dest or dest in attrs:
+            return False
+        attrs.add(dest)
+        return True
+
+    changed = True
+    while changed:
+        changed = False
+        for scope in scopes:
+            for node in body.get(scope, []):
+                if isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if (isinstance(t, (ast.Tuple, ast.List)) and isinstance(node.value, (ast.Tuple, ast.List))
+                                and len(t.elts) == len(node.value.elts)):
+                            for te, ve in zip(t.elts, node.value.elts):
+                                if own(ve, scope):
+                                    changed |= bind(te, scope)
+                        elif own(node.value, scope):
+                            changed |= bind(t, scope)
+                elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+                    if node.value is not None and own(node.value, scope):
+                        changed |= bind(node.target, scope)
+                elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                    if own(node.iter, scope):
+                        changed |= bind(node.target, scope)
+                elif isinstance(node, (ast.With, ast.AsyncWith)):
+                    for item in node.items:
+                        if item.optional_vars is not None and own(item.context_expr, scope):
+                            changed |= bind(item.optional_vars, scope)
+                elif isinstance(node, ast.Return):
+                    if (node.value is not None and scope in parent and not isinstance(scope, ast.Lambda)
+                            and scope.name not in returns_own and own(node.value, scope)):
+                        returns_own.add(scope.name)
+                        changed = True
+                elif isinstance(node, ast.Call):
+                    if callee(node)[0] == "add_argument":
+                        changed |= argparse_default(node, scope)
+                    changed |= into_callee(node, scope)
+    lines: set[int] = set()
+    for scope in scopes:
+        for node in body.get(scope, []):
+            if not isinstance(node, ast.JoinedStr):
+                continue
+            parts = node.values
+            for i, part in enumerate(parts):
+                if i == 0 or not isinstance(part, ast.FormattedValue):
+                    continue
+                before = parts[i - 1]
+                if not (isinstance(before, ast.Constant) and str(before.value).endswith("/actions/runs/")):
+                    continue
+                prefix = "".join(str(p.value) for p in parts[:i] if isinstance(p, ast.Constant))
+                rest = "".join(str(p.value) if isinstance(p, ast.Constant) else "{}" for p in parts[i + 1:])
+                if "repos/" in prefix and rest.startswith(("/jobs", "/attempts/{}/jobs")) and own(part.value, scope):
+                    lines.add(node.lineno)
+    return sorted(lines)
 
 
 def readers(root: Path = ROOT) -> set[str]:
@@ -147,7 +339,7 @@ def readers(root: Path = ROOT) -> set[str]:
                     found.add(f"{path.name}: {step.get('name') or f'step {index + 1}'}")
     for path in sorted((root / "scripts").rglob("*")):
         if path.suffix in (".py", ".sh") and path.is_file():
-            if script_reads_own_run(path.read_text(encoding="utf-8", errors="replace")):
+            if script_reads_own_run(path.read_text(encoding="utf-8", errors="replace"), path.suffix == ".py"):
                 found.add(str(path.relative_to(root)))
     return found
 
@@ -181,6 +373,28 @@ class Detection(unittest.TestCase):
             'run = env.get("GITHUB_RUN_ID")\ntoken = env.get("GH_TOKEN")\n'
             'read(f"/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs")\n'))
         self.assertFalse(script_reads_own_run('run = env.get("GITHUB_RUN_ID")\nprint(f"{server}/actions/runs/{run}")\n'))
+
+    TOKEN = 'token = env.get("GH_TOKEN")\n'
+
+    def test_a_script_naming_its_own_id_only_to_skip_it_reads_other_runs(self):
+        self.assertFalse(script_reads_own_run(
+            self.TOKEN + 'me = os.environ["GITHUB_RUN_ID"]\n'
+            'for run in listing():\n'
+            '    if str(run["id"]) == me:\n        continue\n'
+            '    read(f"repos/{repo}/actions/runs/{run[\'id\']}/jobs")\n'))
+
+    def test_its_own_id_through_a_parameter_an_option_or_another_name(self):
+        self.assertTrue(script_reads_own_run(
+            self.TOKEN + 'def jobs(run_id):\n    return read(f"repos/{repo}/actions/runs/{run_id}/jobs")\n'
+            'jobs(os.environ["GITHUB_RUN_ID"])\n'))
+        self.assertTrue(script_reads_own_run(
+            self.TOKEN + 'p.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID"))\n'
+            'args = p.parse_args()\nread(f"repos/{repo}/actions/runs/{args.run_id}/jobs")\n'))
+        self.assertTrue(script_reads_own_run(
+            self.TOKEN + 'def own():\n    return os.environ["GITHUB_RUN_ID"]\n'
+            'def jobs(run_id, reader=None):\n    reader = reader or fetch\n    return reader(run_id)\n'
+            'def fetch(run):\n    return read(f"repos/{repo}/actions/runs/{run}/attempts/{n}/jobs")\n'
+            'jobs(own())\n'))
 
 
 class Ratchet(unittest.TestCase):

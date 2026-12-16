@@ -70,6 +70,16 @@ MAC_JOB = """
 
 
 class RoutingTableTests(unittest.TestCase):
+    def test_dedicated_pool_fallback_keeps_its_role_across_aliases(self):
+        for label in ("glaeda-nightly-only-m4pro", "mac-nightly-only"):
+            route = "${{ vars.CI_NIGHTLY_ONLY_RUNNER || '" + label + "' }}"
+            with self.subTest(label=label):
+                self.assertTrue(table.nightly_only_pool(route))
+                self.assertEqual(table.portable_order(route, nightly=True), "")
+                self.assertFalse(table.nightly_only_pool(route.replace("CI_NIGHTLY_ONLY_RUNNER", "CI_NIGHTLY_MINI")))
+                for other in (label + "-builder", "mac-gateway", "mac-trusted-signing", "cmux-mac", "mac-nightly"):
+                    self.assertFalse(table.nightly_only_pool(route.replace(label, other)))
+
     def test_nightly_reservation_requires_exact_scope_and_label(self):
         term = ("github.repository == 'manaflow-ai/cmux' && "
                 "needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && "
@@ -600,6 +610,16 @@ class RoutingTableTests(unittest.TestCase):
             for key in ("linux", "linux_16", "linux_32"):
                 # An Ubuntu image, or the one owned Linux label (Ubuntu VMs) the `owned` fleet names.
                 self.assertTrue("ubuntu" in fleet[key] or fleet[key] == "cmux-linux", fleet[key])
+
+    def test_split_key_and_nightly_linux_pool_are_not_mac_hints(self) -> None:
+        # cmux#80591: a CI_LINUX_SPLIT key names a job ('ci/macos-admission-gate'), and CI_NIGHTLY_LINUX_RUNNER
+        # names the nightly Linux pool; neither makes a Linux route a Mac one. A Mac label still does.
+        split = "${{ fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/macos-admission-gate'] || 'cmux-linux' }}"
+        nightly_linux = "${{ (vars.CI_NIGHTLY_LINUX_RUNNER || 'cmux-linux-nightly') }}"
+        self.assertFalse(table.routes_to_macos({"runs-on": split}))
+        self.assertFalse(table.routes_to_macos({"runs-on": nightly_linux}))
+        self.assertTrue(table.routes_to_macos({"runs-on": split.replace("'cmux-linux'", "'mac-std'")}))
+        self.assertTrue(table.routes_to_macos({"runs-on": "${{ vars.CI_NIGHTLY_ONLY_RUNNER || 'cmux-linux' }}"}))
 
 
 if __name__ == "__main__":

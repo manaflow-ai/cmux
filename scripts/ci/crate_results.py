@@ -52,6 +52,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_steps  # noqa: E402
+import result_key  # noqa: E402  (the one result key, cmuxterm-hq RFD 0217 part 2)
 
 ROOT = ci_steps.ROOT
 STEP = "cmux-next-daemon-tests"
@@ -62,6 +63,7 @@ SHARED = (
     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
     ".cargo/config.toml", "ghostty-next", "scripts/ci/zig-tarballs.sha256",
     "scripts/ci/cmux-next-daemon-test-packages.sh", "scripts/cmux-next/cargo-locks.py", "scripts/ci/crate_results.py",
+    "scripts/ci/result_key.py",
 )
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 LITERAL = re.compile(rb'"([^"\\\n]{1,240})"')
@@ -289,7 +291,7 @@ def parse_args(args: list[str]) -> tuple[list[str], list[str], list[str]] | None
 def step_doc(env: dict[str, str]) -> dict:
     step = ci_steps.load().steps.get(STEP)
     fields = {} if step is None else {f: getattr(step, f) for f in ci_steps.Step.__dataclass_fields__
-                                      if f not in ("title", "about", "inputs_from")}
+                                      if f not in result_key.UNKEYED_FIELDS}
     return {"step": fields, "machine": {v: env.get(v, "") for v in ci_steps.MACHINE_VARS}}
 
 
@@ -301,8 +303,8 @@ def crate_key(ws: Workspace, folder: str, name: str, flags: list[str], tests: li
         "context": context,
         "files": [[p, *ws.files[p]] for p in ws.inputs(folder)],
     }
-    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
-    return hashlib.sha256(raw.encode("utf-8", "surrogateescape")).hexdigest()
+    # The one result key's encoding (result_key.digest is this function's old body), so every stored crate key stays.
+    return result_key.digest(doc)
 
 
 def crates(ws: Workspace, args: list[str]) -> list[tuple[str, str, list[str], list[str]]] | None:
@@ -441,7 +443,7 @@ class GitTree:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.cat = subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE)
+                                    stdout=subprocess.PIPE, start_new_session=True)
         self.blobs: dict[str, bytes | None] = {}
 
     def files(self, commit: str) -> Files:

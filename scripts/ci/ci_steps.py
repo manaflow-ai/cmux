@@ -143,7 +143,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -292,6 +292,24 @@ def glob_pattern(glob: str) -> re.Pattern[str]:
             out.append(re.escape(glob[i]))
             i += 1
     return re.compile("".join(out) + r"\Z")
+
+
+def input_matcher(globs: Iterable[str]) -> Callable[[str], bool]:
+    """Match exact paths by membership; compile only patterns containing * or ?.
+
+    The derived Python and shell input maps contain many literal paths.
+    These have the same semantics as glob_pattern(g).match(path), including
+    regex punctuation and the exact end-of-string boundary.
+    """
+    literals = set()
+    wildcards = []
+    for glob in globs:
+        if "*" in glob or "?" in glob:
+            wildcards.append(glob_pattern(glob).pattern)
+        else:
+            literals.add(glob)
+    pattern = re.compile("|".join(f"(?:{p})" for p in wildcards)) if wildcards else None
+    return lambda path: path in literals or (pattern is not None and pattern.match(path) is not None)
 
 
 # An `inputs_from` built where it is used, not committed (Leo, 2026-10-21: "don't commit generatable files";
@@ -580,9 +598,9 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
     if any(step_file(p) == step.name for p in paths):
         return True
-    patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
+    matches = input_matcher(g for g in step.inputs if not narrow or named_input(g))
     kept = ignore_filter(step)
-    return any(p.match(path) and kept(path) for path in paths for p in patterns)
+    return any(matches(path) and kept(path) for path in paths)
 
 
 def ignore_filter(step: Step):
@@ -757,17 +775,132 @@ def pipeline_files(files: list[tuple[str, str, str]], job: str, blocks: Mapping[
     return pipeline
 
 
+COVERED_PYTHON_TESTS_ENV = "CI_COVERED_PYTHON_TESTS"
+_PYTHON_TEST_PATH_RE = re.compile(r"(?<![A-Za-z0-9_./-])tests/test_[A-Za-z0-9_]+\.py\b")
+_FOR_LIST_RE = re.compile(r"^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;]+?);\s*do\b")
+_CHECKS_GROUP_RE = re.compile(r"\bg=([A-Za-z0-9_-]+)\b.*scripts/ci/cmux-next-slow-checks\.txt")
+
+
+def _unconditional_python_tests_in_step(step: Step, root: Path = ROOT) -> set[str]:
+    """tests/test_*.py files that STEP unconditionally executes when routed in this job.
+
+    Conservative by design (fail-closed toward keeping a test in python-tests-reading-changes):
+    - Advisory (`not step.blocks`), `alone`, `remote`, and `python-tests-reading-changes*` steps cover nothing.
+    - Steps with dynamic PR-scope selectors (`tooling_steps.py` or `want ` helpers) cover nothing.
+    - Lines starting with `if`/`elif` or inside conditional branches are skipped.
+    """
+    if (
+        not step.blocks
+        or step.alone
+        or step.remote
+        or step.name.startswith("python-tests-reading-changes")
+    ):
+        return set()
+    run = step.run or ""
+    if "tooling_steps.py" in run or "want " in run:
+        return set()
+
+    # Join shell line continuations (`\` + newline) and drop comments.
+    logical_lines: list[str] = []
+    buf = ""
+    for raw_line in run.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            if buf:
+                logical_lines.append(buf)
+                buf = ""
+            continue
+        if stripped.endswith("\\"):
+            buf += stripped[:-1] + " "
+        else:
+            logical_lines.append(buf + stripped)
+            buf = ""
+    if buf:
+        logical_lines.append(buf)
+
+    found: set[str] = set()
+    loop_vars: dict[str, list[str]] = {}
+    in_if_depth = 0
+    for line in logical_lines:
+        # Track simple top-level if/fi depth so tests inside conditional `if ...; then` blocks are not assumed covered.
+        if re.match(r"^(?:if|elif)\b", line):
+            if not re.search(r"\bfi\b\s*$", line):
+                in_if_depth += 1
+            continue
+        if re.match(r"^fi\b", line):
+            in_if_depth = max(0, in_if_depth - 1)
+            continue
+        if in_if_depth > 0:
+            continue
+
+        m_for = _FOR_LIST_RE.match(line)
+        if m_for:
+            var, items = m_for.group(1), m_for.group(2).split()
+            loop_vars[var] = [item.strip("\"'") for item in items if item.strip("\"'")]
+            for item in loop_vars[var]:
+                if _PYTHON_TEST_PATH_RE.fullmatch(item):
+                    found.add(item)
+            continue
+
+        # Expand `python3 "tests/test_ci_$t.py"` from an unconditional `for t in ...; do` loop.
+        for var, items in loop_vars.items():
+            for pat_m in re.finditer(
+                r"tests/(test_[A-Za-z0-9_]*)(?:\$" + re.escape(var) + r"|\$\{" + re.escape(var) + r"\})([A-Za-z0-9_]*\.py)",
+                line,
+            ):
+                prefix, suffix = pat_m.group(1), pat_m.group(2)
+                for item in items:
+                    cand = f"tests/{prefix}{item}{suffix}"
+                    if _PYTHON_TEST_PATH_RE.fullmatch(cand):
+                        found.add(cand)
+
+        # Direct `python3 ... tests/test_*.py` or `new_red_only.sh ... -- python3 tests/test_*.py` invocations.
+        if "python3" in line:
+            for match in _PYTHON_TEST_PATH_RE.findall(line):
+                found.add(match)
+
+        # Named group from scripts/ci/cmux-next-slow-checks.txt (e.g. `checks-structure`).
+        m_grp = _CHECKS_GROUP_RE.search(line)
+        if m_grp:
+            group_name = m_grp.group(1)
+            slow_path = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
+            try:
+                slow_text = slow_path.read_text(encoding="utf-8")
+            except OSError:
+                slow_text = ""
+            on = False
+            for sline in slow_text.splitlines():
+                s = sline.strip()
+                if s.startswith("["):
+                    on = (s == f"[{group_name}]")
+                    continue
+                if on and s and not s.startswith("#") and "python3" in s:
+                    for match in _PYTHON_TEST_PATH_RE.findall(s):
+                        found.add(match)
+
+    return found
+
+
+def covered_python_tests(steps: list[Step], root: Path = ROOT) -> set[str]:
+    """Every tests/test_*.py unconditionally executed by blocking sibling steps in STEPS."""
+    covered: set[str] = set()
+    for step in steps:
+        covered.update(_unconditional_python_tests_in_step(step, root))
+    return covered
+
+
 def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
-             env: dict[str, str], blocks: Mapping[str, str] | None = None) -> str:
+             env: dict[str, str], blocks: Mapping[str, str] | None = None,
+             covered: list[str] | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
     result_key = _result_key()
     pipeline = pipeline_files(files, step.job, blocks)
     if step.inputs:
-        pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs))
+        matches = input_matcher(step.inputs)
         kept = ignore_filter(step)
-        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path) and kept(path)]
-        changed = None if paths is None else sorted(p for p in paths if pattern.match(p) and kept(p))
+        matched: list | str = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
+        changed = None if paths is None else sorted(p for p in paths if matches(p) and kept(p))
     else:
         matched = tree
         changed = None if paths is None else sorted(paths)
@@ -781,6 +914,8 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         "files": matched,
         "changed": changed,
     }
+    if covered and step.name.startswith("python-tests-reading-changes"):
+        doc["covered"] = covered
     return result_key.digest(doc)
 
 
@@ -818,21 +953,21 @@ def shadow_keys(step: Step, table: Table, files: list[tuple[str, str, str]], tre
         # The real key's document with no changed list: steps keyed on an unknown diff (None) already have none.
         out["nodiff"] = hash_doc({"shadow": "nodiff", "of": step_key(step, table, files, tree, None, real, blocks)})
     if step.key == "diff" and paths is not None and base_states is not None:
-        pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs)) if step.inputs else None
+        matches = input_matcher(step.inputs) if step.inputs else None
         head = {path: f"{mode} {oid}" for path, mode, oid in files}
-        changed = sorted(p for p in paths if pattern is None or pattern.match(p))
+        changed = sorted(p for p in paths if matches is None or matches(p))
         diff = [[p, base_states.get(p, ""), head.get(p, "")] for p in changed]
         # A path the diff names that is the same at both ends: the base is not the diff's, so the key would lie.
         if all(b != h for _p, b, h in diff):
             own = step.key_inputs or tuple(g for g in step.inputs if "**" not in g)
-            keep = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in own)) if own else None
+            keep = input_matcher(own) if own else None
             doc = {"shadow": "diff", "v": STEP_KEY_VERSION,
                    "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about")},
                    "setup": table.setup.get(step.job, ""),
                    "tools": {t: table.tools[t] for t in sorted(step.needs)},
                    "pipeline": pipeline_files(files, step.job, blocks),
                    "machine": {v: env.get(v, "") for v in MACHINE_VARS},
-                   "own": [] if keep is None else [[p, m, o] for p, m, o in files if keep.match(p)],
+                   "own": [] if keep is None else [[p, m, o] for p, m, o in files if keep(p)],
                    "diff": diff}
             out["diff"] = hash_doc(doc)
     return out
@@ -1296,7 +1431,17 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
     if files is None or tree is None:
         return [], {}, set()
     blocks = job_blocks(root, env, (s.job for s in candidates))
-    keys = {s.name: step_key(s, table, files, tree, paths, env, blocks) for s in candidates}
+    covered = (
+        sorted(covered_python_tests(steps, root))
+        if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
+        and any(s.name.startswith("python-tests-reading-changes") for s in candidates)
+        else []
+    )
+    keys = {
+        s.name: step_key(s, table, files, tree, paths, env, blocks,
+                         covered=covered if s.name.startswith("python-tests-reading-changes") else None)
+        for s in candidates
+    }
     with ThreadPoolExecutor(max_workers=min(16, len(candidates))) as pool:
         found = dict(zip(keys, pool.map(lambda s: store.lookup(keys[s.name], s.name, audited(keys[s.name], env)),
                                         candidates)))
@@ -1364,6 +1509,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     if not steps:
         print(f"No step of job {job} is routed for this change.", file=out)
         return 0
+    all_routed_steps = list(steps)
     results: list[Result] = []
     keys: dict[str, str] = {}
     audit: set[str] = set()
@@ -1394,6 +1540,16 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             listed = Path(tools) / "changed-paths.txt"
             listed.write_text("".join(f"{p}\n" for p in paths), encoding="utf-8")
             env["CI_PATHS_FILE"] = str(listed)
+        env.pop(COVERED_PYTHON_TESTS_ENV, None)
+        if (
+            env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0"
+            and any(s.name.startswith("python-tests-reading-changes") for s in steps)
+        ):
+            covered_list = sorted(covered_python_tests(all_routed_steps, root))
+            if covered_list:
+                covered_file = Path(tools) / "covered-python-tests.txt"
+                covered_file.write_text("".join(f"{p}\n" for p in covered_list), encoding="utf-8")
+                env[COVERED_PYTHON_TESTS_ENV] = str(covered_file)
         ready = True
         if job in table.setup:
             setup = run_step(Step(name=f"setup ({job})", job=job, run=table.setup[job], timeout=SETUP_TIMEOUT,

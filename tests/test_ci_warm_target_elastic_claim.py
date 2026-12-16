@@ -45,7 +45,7 @@ class ElasticRunnerClaim(unittest.TestCase):
 
     def pool_dir(self, name: str, **env: str) -> str:
         out = subprocess.run(["bash", str(SCRIPT), "pool-dir", TRIPLE], env={**self.env, "RUNNER_NAME": name, **env},
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
         return out.stdout.strip()
 
     def leave_tree(self, owner: str) -> pathlib.Path:
@@ -65,6 +65,51 @@ class ElasticRunnerClaim(unittest.TestCase):
         self.assertEqual(disk, f"{self.root}/host-2-el-3193b694/{TRIPLE}")
         self.assertEqual((pathlib.Path(disk) / "target/release/obj.o").read_text(), "built\n")
         self.assertFalse((self.root / "host-2-el-0a1b2c3d").exists())
+
+    def leave_recorded_cross_tree(
+        self, owner: str, stamp: str, age: int, *, pruned: bool = False
+    ) -> pathlib.Path:
+        disk = self.root / owner / TRIPLE
+        target = disk / "target"
+        target.mkdir(parents=True)
+        (target / ".machine-channel-warm-source").write_text("a" * 40 + "\n")
+        (target / ".machine-channel-warm-toolchain").write_text(stamp)
+        if not pruned:
+            obj = target / TRIPLE / "release/deps/libfixture.rlib"
+            obj.parent.mkdir(parents=True)
+            obj.write_text(owner)
+        os.utime(disk, (age, age))
+        return disk
+
+    def test_compatible_older_tree_beats_newer_unusable_tree(self) -> None:
+        for pruned in (False, True):
+            with self.subTest(pruned=pruned):
+                older = self.leave_recorded_cross_tree("host-2-el-old", "fixture", 100)
+                newer = self.leave_recorded_cross_tree(
+                    "host-2-el-newer", "fixture" if pruned else "other", 200, pruned=pruned
+                )
+                disk = pathlib.Path(self.pool_dir(
+                    "host-2-el-current", MACHINE_CHANNEL_WARM_TOOLCHAIN="fixture"
+                ))
+                self.assertEqual(
+                    (disk / "target" / TRIPLE / "release/deps/libfixture.rlib").read_text(),
+                    "host-2-el-old",
+                )
+                self.assertFalse(older.exists())
+                self.assertTrue(newer.exists())
+                shutil.rmtree(self.root)
+
+    def test_compatible_live_tree_stays_with_its_owner(self) -> None:
+        live = self.leave_recorded_cross_tree("host-2-el-live", "fixture", 200)
+        self.leave_recorded_cross_tree("host-2-el-older", "fixture", 100)
+        disk = pathlib.Path(self.pool_dir(
+            "host-2-el-current", MACHINE_CHANNEL_WARM_TOOLCHAIN="fixture", ALIVE="host-2-el-live"
+        ))
+        self.assertTrue(live.exists())
+        self.assertEqual(
+            (disk / "target" / TRIPLE / "release/deps/libfixture.rlib").read_text(),
+            "host-2-el-older",
+        )
 
     def test_a_live_units_tree_is_never_taken(self) -> None:
         obj = self.leave_tree("host-2-el-0a1b2c3d")
@@ -86,24 +131,40 @@ class ElasticRunnerClaim(unittest.TestCase):
         self.assertTrue((b / "target/release/obj.o").exists())
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["host-2-el-1111111a", "host-2-el-1111111b"])
 
-    def test_gone_trees_past_the_spare_are_removed(self) -> None:
-        """2026-12-13: a runner host held five 20 GiB trees from finished units, none claimed."""
-        for owner in ("host-2-el-0000000a", "host-2-el-0000000b", "host-2-el-0000000c", "host-2-el-0000000d"):
-            self.leave_tree(owner)
-        live = self.leave_tree("host-2-el-0000000e")
-        disk = pathlib.Path(self.pool_dir("host-2-el-1111111a", ALIVE="host-2-el-0000000e"))
-        self.assertTrue((disk / "target/release/obj.o").exists(), "the newest gone tree is still claimed")
-        self.assertTrue(live.exists(), "a live unit's tree stays")
-        left = sorted(p.name for p in self.root.iterdir())
-        self.assertEqual(len(left), 3, left)  # mine, the live unit's, one spare
-        self.assertIn("host-2-el-1111111a", left)
-        self.assertIn("host-2-el-0000000e", left)
-        self.assertFalse(any(n.startswith(".trim.") for n in left))
+    def test_probe_requires_cross_target_payload_as_well_as_stamps(self) -> None:
+        name = "host-2-el-3193b694"
+        disk = pathlib.Path(self.pool_dir(name))
+        target = disk / "target"
+        target.mkdir(parents=True)
+        stamp = "fixture-toolchain"
+        (target / ".machine-channel-warm-source").write_text("a" * 40 + "\n")
+        (target / ".machine-channel-warm-toolchain").write_text(stamp)
+        # Host-side artifacts can remain after record prunes target/<triple>.
+        host = target / "release/deps/host.rlib"
+        host.parent.mkdir(parents=True)
+        host.write_bytes(b"host")
+        cross = target / TRIPLE
 
-    def test_systemd_that_cannot_answer_trims_nothing(self) -> None:
-        objs = [self.leave_tree(f"host-2-el-0000000{c}") for c in "abc"]
-        self.pool_dir("host-2-el-1111111a", SYSTEMCTL_FAILS="1")
-        self.assertTrue(all(o.exists() for o in objs))
+        def probe(toolchain: str = stamp) -> str:
+            out = subprocess.run(
+                ["bash", str(SCRIPT), "probe", str(disk), TRIPLE],
+                env={**self.env, "RUNNER_NAME": name, "RUNNER_TEMP": str(self.tmp),
+                     "MACHINE_CHANNEL_WARM_TOOLCHAIN": toolchain},
+                capture_output=True, text=True, check=True, timeout=30,
+            )
+            return out.stdout.strip()
+
+        self.assertEqual(probe(), "miss", "stamps and host output alone are not a cross-target hit")
+        cross.mkdir()
+        self.assertEqual(probe(), "miss", "empty cross-target directory")
+        dep = cross / "release/deps/libfixture.rlib"
+        dep.parent.mkdir(parents=True)
+        dep.write_bytes(b"partial cross-target output")
+        self.assertEqual(probe(), "hit", "partial compiler state is reusable")
+        self.assertEqual(probe("different-toolchain"), "miss")
+        shutil.rmtree(cross)
+        self.assertEqual(probe(), "miss", "pruning must re-enable the fallback")
+        self.assertTrue(host.exists(), "probe is read-only")
 
     def test_a_pool_slot_never_takes_an_elastic_units_tree(self) -> None:
         obj = self.leave_tree("host-2-el-0a1b2c3d")

@@ -16,10 +16,12 @@ import http.server
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import zipfile
@@ -37,6 +39,7 @@ import macos_matrix_gate as gate  # noqa: E402
 import nightly_runner_preflight as preflight  # noqa: E402
 from cmux_next_expr import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 TOOL = ROOT / "scripts/ci/macos_matrix_gate.py"
 GATE = ROOT / "scripts/ci/nightly-steps/macos-matrix-gate.sh"
@@ -485,7 +488,7 @@ class SequentialGateTest(unittest.TestCase):
         self.tart.write_text(f"""#!/bin/bash
 echo "tart $* home=$(basename "$TART_HOME")" >> {self.log}
 case "$1" in
-  pull) mkdir -p "$TART_HOME"; echo "${{@: -1}}" >> "$TART_HOME/cached" ;;
+  pull) [ -f {self.dir}/pull-sleep ] && sleep "$(cat {self.dir}/pull-sleep)"; mkdir -p "$TART_HOME"; echo "${{@: -1}}" >> "$TART_HOME/cached" ;;
   list) [ "$2 $3" = "--source oci" ] && cat "$TART_HOME/cached" 2>/dev/null ;;
 esac
 exit 0
@@ -662,6 +665,44 @@ exit 0
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("verdict=noroom", self.output)
 
+    def test_a_pull_its_bound_cuts_is_noroom_and_goes_on_to_warm_the_host_for_the_next_run(self) -> None:
+        """2026-12-16 (runs 49652413124, 49685353712): macOS 26's fallback host pulled at 1 to 4 MB/s, each leg cut its
+        26.9 GB pull at 1200 s and deleted it, so every night began at 0% and the leg failed 9 nights of 13. A cut pull
+        is the host's problem (noroom, exit 0) and goes on outside the job, so the next leg there finds it cached."""
+        (self.dir / "pull-sleep").write_text("3")
+        run = self.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=noroom", self.output)
+        leg = self.leg()
+        self.assertEqual((leg["major"], leg["leg"], leg["verdict"]), ("26", "fallback", "noroom"))
+        self.assertIn("in the background", leg["reason"])
+        root = self.dir / "root"
+        self.assertTrue((root / "warming/26").exists(), "the warm runs on after the leg ended")
+        self.assertTrue(list((root / "inuse").glob("26@*")), "and marks its major in use, so no gate sweeps it")
+        for _ in range(200):
+            if not (root / "warming/26").exists():
+                break
+            time.sleep(0.1)
+        self.assertFalse((root / "warming/26").exists(), (root / "warm-26.log").read_text())
+        self.assertIn("done", (root / "warm-26.log").read_text())
+        pinned = next(i for i in json.loads(IMAGES.read_text())["images"] if i["major"] == "26")
+        self.assertEqual((root / "cache/26/cached").read_text().split(), [f"{pinned['ref']}@{pinned['digest']}"])
+        # The next leg routed here checks on the warmed image and fetches nothing.
+        (self.dir / "pull-sleep").unlink()
+        self.log.unlink()
+        run = self.run_gate("--majors", "26")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("verdict=pass", self.output)
+        self.assertFalse(any(c.startswith("tart pull") for c in self.calls()), self.calls())
+        # Off (NIGHTLY_MATRIX_WARM_SECONDS=0): a cut pull is deleted and cannot-run, as before.
+        (self.dir / "pull-sleep").write_text("3")
+        shutil.rmtree(root / "cache/26")
+        run = self.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback",
+                            NIGHTLY_MATRIX_WARM_SECONDS="0")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("verdict=cannot-run", self.output)
+        self.assertFalse((root / "cache/26").exists())
+
     def test_no_free_vm_slot_is_noroom_and_a_dead_holders_slot_is_taken_over(self) -> None:
         slots = self.dir / "root/slots"
         live = subprocess.Popen(["sleep", "60"])
@@ -831,7 +872,7 @@ class MatrixJobWiringTest(unittest.TestCase):
                 leg = self.jobs[name]
                 # The leg's label as a placement job's output by its index (the single-host-fallbacks check settles
                 # that; it cannot settle matrix.host), one branch per leg nightly_runner_preflight can place.
-                self.assertEqual(leg["runs-on"], "${{ " + " || ".join(
+                self.assertEqual(workflow_jobs.runs_on(leg), "${{ " + " || ".join(
                     f"matrix.i == {i} && {outputs}{i}" for i in range(preflight.VM_LEGS_MAX)) + " }}")
                 producer = "runner-preflight" if name == LEG_JOB else "macos-matrix-retry-route"
                 for i in range(preflight.VM_LEGS_MAX):
@@ -881,11 +922,14 @@ class MatrixJobWiringTest(unittest.TestCase):
         # never the saturated xl pool (cmux#79668, tests/test_nightly_light_jobs_not_xl.py). The anchor is compared
         # where it is defined, whichever job carries it (runner-preflight until cmux#80773 moved it to
         # nightly-handoff-gate's runner_label), so a move of the anchor is no red and a different expression is.
-        defined = re.findall(r"&nightly-control-runner (\$\{\{.*\}\})\s*$", NIGHTLY.read_text(), re.M)
+        anchors = [line.split("&nightly-control-runner ", 1)[1].strip() for line in NIGHTLY.read_text().splitlines()
+                   if "&nightly-control-runner " in line]
+        defined = [value for value in anchors if gh_expressions.EXPRESSION.fullmatch(value)]
         self.assertEqual(len(defined), 1, "one *nightly-control-runner anchor")
-        self.assertEqual(matrix["runs-on"], defined[0], "a cheap runner")
-        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", matrix["runs-on"])
-        self.assertNotIn("cmux-need-xl", matrix["runs-on"])
+        runs_on = workflow_jobs.runs_on(matrix)
+        self.assertEqual(runs_on, defined[0], "a cheap runner")
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", runs_on)
+        self.assertNotIn("cmux-need-xl", runs_on)
         steps, names = self.steps(MATRIX_JOB)
         agg = next(s for s in steps if "aggregate" in str(s.get("run", "")))
         self.assertEqual(agg["id"], "matrix")
@@ -1049,11 +1093,12 @@ class DailyMatrix(unittest.TestCase):
 
     def test_not_due_after_a_pass_or_fail_or_running(self):
         gate = self._gate()
-        for job in ({"status": "completed", "conclusion": "success"}, {"status": "completed", "conclusion": "failure"},
-                    {"status": "in_progress", "conclusion": None}):
+        # Each is a run's job as the REST API lists it (name, status, conclusion), not a workflow job.
+        for status, conclusion in (("completed", "success"), ("completed", "failure"), ("in_progress", None)):
+            api_record = {"name": "macos-matrix-nightly", "status": status, "conclusion": conclusion}
             runs = [{"id": 7}]
-            jobs = {7: [dict(job, name="macos-matrix-nightly")]}
-            self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], job)
+            jobs = {7: [api_record]}
+            self.assertFalse(gate.due(runs, lambda r: jobs[r], "macos-matrix-nightly", "8")[0], api_record)
 
     def test_own_run_and_cancelled_do_not_count(self):
         gate = self._gate()

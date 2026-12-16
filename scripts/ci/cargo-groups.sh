@@ -47,7 +47,7 @@ target_dir="$(cd "$target_dir" && pwd)"
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 
-bins=() commands=() dirs=() pids=() starts=() failed=() missing=() pending_reruns=() heavy_serial=""
+bins=() commands=() dirs=() pids=() starts=() failed=() missing=() pending_reruns=() heavy_serial="" disk_serial=""
 while (($#)); do
   bins+=("$1") commands+=("$2")
   shift 2
@@ -82,6 +82,18 @@ meminfo_gib() {
 # CARGO_GROUPS_VMSTAT moves /proc/vmstat for tests.
 oom_kills() {
   awk '$1 == "oom_kill" { print $2; exit }' "${CARGO_GROUPS_VMSTAT:-/proc/vmstat}" 2>/dev/null || true
+}
+
+# disk_free_gib DIR: available GiB on DIR's filesystem, or nothing when unreadable.
+# CARGO_GROUPS_DISK_FREE_GIB overrides the reading for tests.
+disk_free_gib() {
+  if [[ -n "${CARGO_GROUPS_DISK_FREE_GIB:-}" ]]; then
+    [[ "$CARGO_GROUPS_DISK_FREE_GIB" =~ ^[0-9]+$ ]] && echo "$CARGO_GROUPS_DISK_FREE_GIB"
+    return 0
+  fi
+  local kb
+  kb=$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $4; exit }') || true
+  [[ "$kb" =~ ^[0-9]+$ ]] && echo $((kb / 1048576)) || true
 }
 
 if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
@@ -246,6 +258,20 @@ else
   echo "cargo groups: ${#commands[@]}, CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS each"
 fi
 
+# LOW_DISK_SINGLE_TARGET_DIR: parallel cargo groups create target/groups/2..N, multiplying compiled
+# dependencies across each group. On a tight elastic runner volume (e.g. 7-20 GiB loopback slot),
+# 10 concurrent target dirs exhaust disk space (ENOSPC, rc/v2.0.0 job 149895349505). Below
+# CARGO_GROUPS_MIN_PARALLEL_DISK_GIB (default 28 GiB; 0 disables), run groups sequentially in one
+# shared target directory at full lead_jobs so shared crates compile once.
+min_parallel_disk_gib=${CARGO_GROUPS_MIN_PARALLEL_DISK_GIB:-28}
+if ((${#commands[@]} > 1)) && [[ "$min_parallel_disk_gib" =~ ^[1-9][0-9]*$ ]]; then
+  free_disk_gib=$(disk_free_gib "$target_dir")
+  if [[ -n "$free_disk_gib" ]] && ((free_disk_gib < min_parallel_disk_gib)); then
+    disk_serial=1
+    echo "cargo groups: disk free ${free_disk_gib} GiB on $target_dir is under ${min_parallel_disk_gib} GiB: running groups one at a time in one target directory (CARGO_BUILD_JOBS=$lead_jobs)"
+  fi
+fi
+
 # timings_summary REPORT START: the slowest units of a cargo --timings report
 # written since START (epoch seconds), and the units that ended last. Prints
 # nothing without a fresh report; a report it cannot read is one line, never a
@@ -280,7 +306,7 @@ PY
 run_group() {
   local i=$1 n=$(($1 + 1)) status=0
   export CARGO_TARGET_DIR="$2"
-  if ((n == 1)); then export CARGO_BUILD_JOBS="$lead_jobs"; fi
+  if ((n == 1)) || [[ -n "$disk_serial" ]]; then export CARGO_BUILD_JOBS="$lead_jobs"; fi
   bash -c "set -euo pipefail; ${commands[i]}" > "$logs/$n.log" 2>&1 || status=$?
   echo "$status $(date +%s)" > "$logs/$n.done"
   return "$status"
@@ -315,13 +341,19 @@ oom_before=$(oom_kills)
 for i in "${order[@]}"; do
   n=$((i + 1))
   dir="$target_dir"
-  ((n == 1)) || dir="$target_dir/groups/$n"
+  if [[ -z "$disk_serial" ]] && ((n > 1)); then dir="$target_dir/groups/$n"; fi
   dirs[i]=$dir
   # An optional binary must not survive from an earlier build: the copy would
   # stand in for one this run failed to make.
   for b in ${bins[i]}; do
     [[ "$b" == \?* ]] && rm -f "$dir/$triple/release/${b#\?}" "$target_dir/$triple/release/${b#\?}"
   done
+  if [[ -n "$disk_serial" ]]; then
+    starts[i]=$(date +%s)
+    (run_group "$i" "$dir") || true
+    pids[i]=""
+    continue
+  fi
   # Capped by memory: hold this group back until fewer than max_par are running.
   while ((${max_par:-0} > 0)); do
     running=0
@@ -345,7 +377,7 @@ done
 
 for i in "${!pids[@]}"; do
   n=$((i + 1))
-  wait "${pids[i]}" || true
+  if [[ -n "${pids[i]}" ]]; then wait "${pids[i]}" || true; fi
   # A group killed before it wrote its .done file still counts as failed, and
   # the other groups' logs still print.
   status=255 end=$(date +%s)
@@ -420,7 +452,7 @@ for i in "${!bins[@]}"; do
       [[ "$b" == \?* ]] || missing+=("$name (group $n)")
       continue
     fi
-    if ((n > 1)); then
+    if [[ "${dirs[i]}" != "$target_dir" ]]; then
       mkdir -p "$target_dir/$triple/release"
       cp -p "$src" "$target_dir/$triple/release/$name"
     fi

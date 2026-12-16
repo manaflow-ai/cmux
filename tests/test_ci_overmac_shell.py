@@ -3,6 +3,7 @@ import importlib.util
 import io
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +12,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 SPEC = importlib.util.spec_from_file_location("overmac_shell", ROOT / "scripts/ci/overmac-shell.py")
 assert SPEC and SPEC.loader
 overmac_shell = importlib.util.module_from_spec(SPEC)
@@ -48,8 +51,149 @@ class OvermacShell(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "ok\n")
         self.assertEqual([method for method, _, _ in calls], ["POST", "POST", "GET", "DELETE"])
         self.assertEqual(calls[0][2]["holder_pid"], 42)
+        self.assertEqual(calls[0][2]["home_quota_gb"], 0)
         self.assertEqual(calls[1][1], "/leases/om1/exec")
         self.assertEqual(calls[-1][1], "/leases/om1")
+
+    def test_overmac_falls_back_on_missing_or_refused_socket(self):
+        for exc in (FileNotFoundError("missing"), ConnectionRefusedError("refused"), PermissionError("denied")):
+            with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "CMUX_GUI_BACKEND": "", "CMUX_GUI_BACKEND_FALLBACK": ""}), \
+                    mock.patch.object(overmac_shell, "call", side_effect=exc), \
+                    mock.patch.object(overmac_shell.subprocess, "run", return_value=mock.Mock(returncode=3)) as run, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.assertEqual(overmac_shell.main(["step.sh"]), 3)
+            run.assert_called_once_with(["/bin/bash", os.path.abspath("step.sh")], check=False)
+
+    def test_overmac_socket_unavailable_can_fallback_to_host_world(self):
+        with mock.patch.dict(os.environ, {"CMUX_OVERMAC_EXEC": "1", "CMUX_GUI_BACKEND_FALLBACK": "host-world"}), \
+                mock.patch.object(overmac_shell, "call", side_effect=ConnectionRefusedError("refused")), \
+                mock.patch.object(overmac_shell, "host_world", return_value=5) as hw, \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(overmac_shell.main(["step.sh"]), 5)
+        hw.assert_called_once_with(os.path.abspath("step.sh"))
+
+    def test_host_world_cancellation_reaps_child_and_removes_world(self):
+        import signal
+        import subprocess
+        import sys
+        import tempfile
+        import time
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=sig.name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                receipt = root / "receipt"
+                ready = root / "ready"
+                script = root / "step.sh"
+                script.write_text(
+                    'trap "" TERM INT\n'
+                    'printf "%s\\n%s\\n" "$' '$" "$CMUX_GUI_WORLD_DIR" > "$WORLD_RECEIPT"\n'
+                    ': > "$WORLD_READY"\n'
+                    'exec /bin/sleep 60\n'
+                )
+                proc = subprocess.Popen(
+                    [sys.executable, str(ROOT / "scripts/ci/overmac-shell.py"),
+                     "--backend", "host-world", str(script)],
+                    env={**os.environ, "TMPDIR": str(root),
+                         "WORLD_RECEIPT": str(receipt), "WORLD_READY": str(ready)},
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                child_pid = None
+                world = None
+                try:
+                    deadline = time.monotonic() + 10
+                    while not ready.exists():
+                        self.assertIsNone(proc.poll(), "launcher exited before readiness")
+                        self.assertLess(time.monotonic(), deadline, "child failed to start")
+                        time.sleep(0.01)
+                    child, world = receipt.read_text().splitlines()
+                    child_pid = int(child)
+                    proc.send_signal(sig)
+                    self.assertEqual(proc.wait(timeout=10), 128 + sig)
+                    self.assertFalse(Path(world).exists(), "world survived cancellation")
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child_pid, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    # A regression must not strand our fixture's own process.
+                    if child_pid is None and ready.exists():
+                        child, world = receipt.read_text().splitlines()
+                        child_pid = int(child)
+                    if child_pid is not None and world is not None and Path(world).exists():
+                        try:
+                            os.killpg(child_pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
+    def test_explicit_fallback_policy_never_silently_runs_direct(self):
+        cases = ((None, 3, 1, 0), ("", 3, 1, 0), ("  ", 3, 1, 0),
+                 ("direct", 3, 1, 0), (" HOST-WORLD ", 5, 0, 1),
+                 ("fail", 1, 0, 0), ("host_world", 2, 0, 0), ("auto", 2, 0, 0))
+        for raw, status, direct_calls, host_calls in cases:
+            with self.subTest(fallback=raw), mock.patch.dict(os.environ, {
+                "CMUX_GUI_BACKEND": "overmac",
+                "CMUX_OVERMAC_EXEC": "1",
+            }, clear=True):
+                if raw is not None:
+                    os.environ["CMUX_GUI_BACKEND_FALLBACK"] = raw
+                with mock.patch.object(overmac_shell, "call", side_effect=FileNotFoundError("missing")), \
+                        mock.patch.object(overmac_shell, "direct", return_value=3) as direct, \
+                        mock.patch.object(overmac_shell, "host_world", return_value=5) as host, \
+                        mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(overmac_shell.main(["step.sh"]), status)
+                    self.assertEqual(direct.call_count, direct_calls)
+                    self.assertEqual(host.call_count, host_calls)
+                    if status == 2:
+                        self.assertIn("unsupported CMUX_GUI_BACKEND_FALLBACK", stderr.getvalue())
+                    elif status == 1:
+                        self.assertIn("fallback disabled", stderr.getvalue())
+
+    def test_host_world_backend_isolates_home_and_cleans_up(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "env.txt"
+            script = Path(tmp) / "step.sh"
+            script.write_text(f'printf "%s\\n%s\\n%s\\n" "$HOME" "$TMPDIR" "$CMUX_GUI_WORLD_DIR" > "{out_file}"\n')
+            rc = overmac_shell.main(["--backend", "host-world", str(script)])
+            self.assertEqual(rc, 0)
+            home, tmpdir, world = out_file.read_text().splitlines()
+            self.assertNotEqual(home, os.environ.get("HOME"))
+            self.assertTrue(home.startswith(world + os.sep))
+            self.assertTrue(tmpdir.startswith(home + os.sep))
+            self.assertFalse(Path(world).exists(), "host-world dir must be removed after step exits")
+
+    def test_host_world_overrides_inherited_writable_xdg_dirs(self):
+        import tempfile
+        keys = ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+                "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inherited = {key: str(root / "parent" / key) for key in keys}
+            for path in inherited.values():
+                Path(path).mkdir(parents=True)
+            output = root / "xdg.txt"
+            script = root / "step.sh"
+            script.write_text(
+                'for key in ' + ' '.join(keys) + '; do\n'
+                '  dir="${!key}"\n'
+                '  test -d "$dir" || exit 11\n'
+                '  printf "%s\\n" "$dir"\n'
+                '  printf probe > "$dir/probe" || exit 12\n'
+                'done > "$HOST_WORLD_TEST_OUTPUT"\n'
+                'printf "%s\\n" "$CMUX_GUI_WORLD_DIR" >> "$HOST_WORLD_TEST_OUTPUT"\n'
+            )
+            with mock.patch.dict(os.environ, {**inherited, "HOST_WORLD_TEST_OUTPUT": str(output)}):
+                self.assertEqual(overmac_shell.main(["--backend", "host-world", str(script)]), 0)
+            *dirs, world = output.read_text().splitlines()
+            self.assertEqual(len(dirs), len(keys))
+            self.assertEqual(len(set(dirs)), len(keys))
+            for key, path in zip(keys, dirs):
+                self.assertNotEqual(path, inherited[key])
+                self.assertTrue(Path(world) in Path(path).parents, f"{key}: {path}")
+                self.assertEqual(list(Path(inherited[key]).iterdir()), [], key)
+            self.assertFalse(Path(world).exists())
 
     def test_workflow_routes_each_gui_job_before_side_fallback(self):
         workflow = (ROOT / ".github/workflows/cmux-next.yml").read_text()
@@ -65,7 +209,7 @@ class OvermacShell(unittest.TestCase):
                 runs_on.index("overmac_jobs"),
                 runs_on.index("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"),
             )
-            self.assertIn("shell: python3 ${{ github.workspace }}/scripts/ci/overmac-shell.py {0}", block)
+            self.assertIn('shell: python3 "${{ github.workspace }}/scripts/ci/overmac-shell.py" {0}', block)
             self.assertIn(f"contains(needs.macos-placement.outputs.overmac_jobs, ' {job} ')", block)
 
     def test_default_shell_scripts_are_anchored_when_steps_change_directory(self):
@@ -78,7 +222,7 @@ class OvermacShell(unittest.TestCase):
                 run_defaults = ((job or {}).get("defaults") or {}).get("run") or {}
                 shell = str(run_defaults.get("shell") or "")
                 # An expression such as ${{ github.workspace }} anchors what follows it.
-                anchored = re.sub(r"\$\{\{.*?\}\}", "/", shell)
+                anchored = gh_expressions.EXPRESSION.sub("/", shell)
                 relative = [
                     token for token in anchored.split()
                     if re.search(r"\.(py|sh|rb|js)$", token)

@@ -46,6 +46,8 @@ export PATH="$work/bin:$PATH" FAKE_LOG="$work/log"
 export CARGO_GROUPS_PROC_CGROUP="$work/no-cgroup"
 # Not this host's RAM either: GIANT_RESERVE would size the groups by whatever MemAvailable the test host has.
 export CARGO_GROUPS_MEMINFO="$work/no-meminfo"
+# Insulate parallel-overlap tests from the test host's free disk; case 6 tests the low-disk fallback.
+export CARGO_GROUPS_MIN_PARALLEL_DISK_GIB=0
 t=x86_64-unknown-linux-musl
 td="$work/target"
 
@@ -121,5 +123,18 @@ out="$(CARGO_BUILD_JOBS=3 CARGO_GROUPS_PROC_CGROUP=/nonexistent "$script" "$td" 
   "cmux-tui" "cargo build --bin cmux-tui --target $t" \
   "acpmux" "cargo build --bin acpmux --target $t" 2>&1)" || fail "caller jobs run failed: $out"
 [[ "$(grep -c ' jobs=3$' "$FAKE_LOG")" == 2 ]] || fail "a caller's CARGO_BUILD_JOBS did not reach every group: $(cat "$FAKE_LOG")"
+
+# 6. Low free disk falls back to one shared target dir, sequentially at full lead_jobs.
+rm -rf "$td"; : > "$FAKE_LOG"
+out="$(env -u CARGO_BUILD_JOBS CARGO_GROUPS_NPROC=false CARGO_GROUPS_PROC_CGROUP=/nonexistent CARGO_GROUPS_MEMINFO=/nonexistent CARGO_GROUPS_MIN_PARALLEL_DISK_GIB=28 CARGO_GROUPS_DISK_FREE_GIB=10 "$script" "$td" "$t" \
+  "cmux-tui" "cargo build --bin cmux-tui --target $t" \
+  "acpmux" "cargo build --bin acpmux --target $t" \
+  "cmux-relay" "cargo build --bin cmux-relay --target $t" 2>&1)" || fail "low-disk serial run failed: $out"
+grep -q "disk free 10 GiB on $td is under 28 GiB: running groups one at a time in one target directory" <<<"$out" || fail "missing low-disk log: $out"
+[[ ! -d "$td/groups" ]] || fail "low-disk mode still created $td/groups"
+for b in cmux-tui acpmux cmux-relay; do
+  grep -q "^$b from $td\$" "$td/$t/release/$b" || fail "$b did not build in shared target dir $td"
+done
+[[ "$(grep -c " jobs=$lead\$" "$FAKE_LOG")" == 3 ]] || fail "low-disk serial groups did not each get lead_jobs=$lead: $(cat "$FAKE_LOG")"
 
 echo "PASS: cargo-groups.sh"

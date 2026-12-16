@@ -76,15 +76,16 @@ from nightly_build_runner import NIGHTLY_SLOT_LABEL, owned_label  # noqa: E402
 # trustedRef host no nightly slot or shared pool label. A shared PR mini's nightly slot cannot sign safely: its other
 # runners run pull request jobs as the same user, whose persistent state outlives a whole-Mac claim.
 SIGNER_LABEL = "glaeda-trusted-next-signing"
-# RFD 0185 canonical version-free signing label (carried alongside SIGNER_LABEL on every trusted signing Mac).
-# Leo, 2026-12-15: "let's just deprecate glaeda etc it's too awkward to have them on labels at least".
+# Compatibility export for the infra-side hedge and guard readers. The
+# version-free label remains accepted on trusted signing minis while callers
+# migrate to SIGNER_LABEL.
 CANONICAL_SIGNER_LABEL = "mac-trusted-signing"
 SIGNER_LABELS = (SIGNER_LABEL, CANONICAL_SIGNER_LABEL)
 
 
 def signing_route_label(label: str) -> bool:
-    """A label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's (canonical or legacy). A
-    drifted OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
+    """The one label nightly.yml's signing pick (`signing_runner.py owned`) may name: the signer's. A drifted
+    OWNED_LABELS naming a shared pool or nightly slot then yields no pick, and the job queues on the signer's label."""
     return label in SIGNER_LABELS
 
 
@@ -117,8 +118,12 @@ SIGNING_JOBS = {
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
 }
-# At most this many minis are held for signing at once (the coordinator's cap, 2026-10-29): a drained mini is taken
-# whole, so each one held is a mini's worth of PR and nightly work sent elsewhere.
+# Floor for how many owned minis are held for signing at once (the coordinator's cap, 2026-10-29): a drained shared
+# mini is taken whole, so at most 1 shared PR mini is displaced at once. When dedicated trusted signing minis
+# (runners carrying SIGNER_LABELS) are online, owned_signing_cap() scales the cap to the distinct online signing minis
+# so multiple signers run in parallel instead of idling behind cap 1. Leo, 2026-12-16: "honestly shouldn't we be able
+# to have more signers? like we have m4s and stuff. plus, signing shouldnt take so long. and i thought we already had
+# multiple signerse!"
 MAX_OWNED_SIGNING = 1
 # DRAIN_BY_REMAINING_TIME: the mini a nightly signing job drains is chosen by when its busy runners finish, not by how
 # many there are. On 2026-10-30 cmux12s's nightly slot took 18 legacy signing jobs; 11 waited glaeda's whole drain
@@ -160,6 +165,22 @@ def member(name: str) -> str:
     """The mini a glaeda runner runs on: its name before `-glaeda` (pool, gui, fast and dedicated runners alike)."""
     head, found, _ = (name or "").partition(RUNNER_NAME_MARK)
     return head if found and head else ""
+
+
+def owned_signing_cap(runners: Sequence[Mapping[str, Any]]) -> int:
+    """How many owned Macs signing jobs may hold at once: at least MAX_OWNED_SIGNING, and up to the number of
+    distinct online trusted signing minis (runners carrying a SIGNER_LABELS label), which run no PR builds to displace."""
+    signers: set[str] = set()
+    for runner in runners:
+        if runner.get("status") != "online":
+            continue
+        labels = {str(label.get("name") or "") for label in runner.get("labels") or ()}
+        if not any(signing_route_label(label) for label in labels):
+            continue
+        host = member(str(runner.get("name") or ""))
+        if host:
+            signers.add(host)
+    return max(MAX_OWNED_SIGNING, len(signers))
 
 
 def drain_seconds(names: Sequence[str], running: Mapping[str, Any] | None, model: Mapping[str, Any],
@@ -371,8 +392,9 @@ def owned_pick(env: Mapping[str, str],
     except Exception as error:  # noqa: BLE001 - never fail the job; Blacksmith takes it
         print(f"::warning title=signing runner::could not count the signing jobs on owned Macs ({str(error)[:200]})")
         return "", "the signing jobs on owned Macs could not be counted, so none is offered"
-    if held >= MAX_OWNED_SIGNING:
-        return "", f"{held} signing job(s) already hold an owned Mac (at most {MAX_OWNED_SIGNING} at once)"
+    cap = owned_signing_cap(runners)
+    if held >= cap:
+        return "", f"{held} signing job(s) already hold an owned Mac (at most {cap} at once)"
     # DRAIN_BY_REMAINING_TIME: what each busy owned runner runs and since when, from the queue janitor's pool snapshot
     # (two requests, the read main() makes for the Blacksmith pick); none, or a stale one, leaves every busy runner's
     # remaining time unknown, so no busy mini is drained.

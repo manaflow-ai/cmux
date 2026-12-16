@@ -101,6 +101,8 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(place.host_of("cmux74-glaeda-2"), "cmux74")
         self.assertEqual(place.host_of("cmux55s-glaeda-3"), "cmux55s")
         self.assertEqual(place.host_of("cmux75-glaeda"), "cmux75")
+        self.assertEqual(place.host_of("cmux74-2"), "cmux74")
+        self.assertEqual(place.host_of("cmux75"), "cmux75")
         self.assertEqual(place.static_label("CMUX74-glaeda-1"), "glaeda-runner-cmux74-glaeda-1")
 
     def test_the_nearest_free_host_is_pinned(self):

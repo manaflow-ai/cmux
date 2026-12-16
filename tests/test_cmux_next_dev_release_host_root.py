@@ -53,8 +53,8 @@ REAL = {
     "scripts/ci/apfs_clone.py": ROOT / "scripts/ci/apfs_clone.py",
     "scripts/cmux-next/dev_cas_seed.py": ROOT / "scripts/cmux-next/dev_cas_seed.py",
     "scripts/ci/dev_release_product_reuse.py": ROOT / "scripts/ci/dev_release_product_reuse.py",
-    "scripts/ci/ci_process_tree.py": ROOT / "scripts/ci/ci_process_tree.py",
     "scripts/ci/deadline_http.py": ROOT / "scripts/ci/deadline_http.py",
+    "scripts/ci/ci_process_tree.py": ROOT / "scripts/ci/ci_process_tree.py",
 }
 # A real one on macOS, where /usr/bin/git and /usr/bin/python3 resolve through it; only hashed here.
 DEVELOPER_DIR = os.environ.get("DEVELOPER_DIR") or (
@@ -102,7 +102,7 @@ def wait_for(path: Path, seconds: float = 60):
 
 
 def probe(lock: Path) -> int:
-    return subprocess.run([sys.executable, str(LOCK_TOOL), "probe", str(lock)]).returncode
+    return subprocess.run([sys.executable, str(LOCK_TOOL), "probe", str(lock)], stdin=subprocess.DEVNULL).returncode
 
 
 def wait_free(lock: Path, seconds: float = 30) -> int:
@@ -163,13 +163,13 @@ class HostRootTests(unittest.TestCase):
             "RUNNER_NAME": runner, "GITHUB_WORKSPACE": str(ws), "TEST_LOG": str(job / "seen.json"),
             "CMUX_NEXT_RUNNER": "glaeda-side-std-xcode-26.6", "CMUX_NEXT_COMPILATION_CACHE": "1",
             "DEVELOPER_DIR": DEVELOPER_DIR,
-            # The bare compile: the product parts (dev-product-components.sh) fetch and build for real.
-            "CMUX_NEXT_DEV_PRODUCT": "0",
         })
+        # Exercise host locking with the stub compiler, without fetching the engine.
+        env["CMUX_NEXT_DEV_PRODUCT"] = "0"
         env.update(overrides)
         proc = subprocess.Popen(["/bin/bash", str(ws / "scripts/cmux-next/compile-dev-release.sh"),
                                  str(job / "app.zip")], cwd=ws, env=env, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         self.pids.append(proc.pid)
         return proc, job
 
@@ -382,7 +382,7 @@ class LockTests(unittest.TestCase):
     def hold(self, extra: str = "exec sleep 120"):
         """A shell that takes the lock the way compile-dev-release.sh does, then runs EXTRA."""
         proc = subprocess.Popen(["/bin/bash", "-c", f'exec 9>>"$0"; "$1" "$2" acquire "$0" --fd 9; echo $?; {extra}',
-                                 str(self.lock), sys.executable, str(LOCK_TOOL)], stdout=subprocess.PIPE, text=True)
+                                 str(self.lock), sys.executable, str(LOCK_TOOL)], stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdout.close()))
         return proc, int(proc.stdout.readline())
 
@@ -414,7 +414,7 @@ class LockTests(unittest.TestCase):
         self.lock.touch()
         other = Path(self.temp.name) / "other"
         result = subprocess.run(["/bin/bash", "-c", 'exec 9>>"$0"; "$1" "$2" acquire "$3" --fd 9',
-                                 str(other), sys.executable, str(LOCK_TOOL), str(self.lock)])
+                                 str(other), sys.executable, str(LOCK_TOOL), str(self.lock)], stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 2)
 
 

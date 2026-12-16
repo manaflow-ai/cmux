@@ -172,7 +172,7 @@ def run(argv: list[str]) -> int:
     # stdout stays stdout (`--message-format=json` readers) and stderr stays stderr (callers read cargo's from
     # it); both are scanned for warnings (cargo writes them to stderr, swift build to stdout).
     process = subprocess.Popen(command, env=soft_env(dict(os.environ)), stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, text=True, errors="replace")
+                               stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
     seen: list[str] = []
 
     def pump(source, sink) -> None:
