@@ -4,7 +4,7 @@
 After a nightly-next build is published, writes
 <NIGHTLY_NEXT_R2_PREFIX>builds/app/<digest>/manifest.json to the bucket the publish
 already writes, with the publish's own scoped credentials, only if the key is absent.
-Nothing reads it yet. It cannot fail or change a publish: every error is logged and the
+The shadow publisher reads this record. It cannot fail or change a publish: every error is logged and the
 exit code is 0, and each external call has a short timeout.
 
 Environment: APP_INPUT_DIGEST, HEAD_SHA (the commit the digest was computed for),
@@ -45,6 +45,39 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def submission_for(environ, built: str, dmg: Path) -> str | None:
+    """Record a lookup hint only. The ID alone cannot prove notarization of these bytes."""
+    explicit = environ.get("NOTARY_SUBMISSION_ID", "").strip()
+    if explicit:
+        return explicit
+    # nightly_state_machine.py records the accepted DMG submission in RUNNER_TEMP.
+    # Use the same receipt as signed-checkpoint.cjs on the original one-job push.
+    # Retries and republish jobs can be serving an artifact from a different run.
+    run = environ.get("RUN_ID", "")
+    build = run + "01"
+    temp = environ.get("RUNNER_TEMP", "")
+    if (environ.get("GITHUB_REPOSITORY") != "manaflow-ai/cmux"
+            or environ.get("GITHUB_REF") != "refs/heads/nightly-next"
+            or environ.get("GITHUB_EVENT_NAME") != "push"
+            or environ.get("GITHUB_JOB") != "nightly-next-one"
+            or environ.get("GITHUB_RUN_ATTEMPT") != "1"
+            or not re.fullmatch(r"[1-9][0-9]{0,19}", run) or environ.get("GITHUB_RUN_ID") != run
+            or environ.get("GITHUB_SHA") != built or environ.get("NIGHTLY_BUILD") != build
+            or dmg.name != f"cmux-nightly-next-macos-arm64-{build}.dmg" or not os.path.isabs(temp)):
+        return None
+    receipt = Path(temp) / f"accepted-dmg-{build}"
+    try:
+        if receipt.is_symlink() or not receipt.is_file():
+            return None
+        with receipt.open("rb") as stream:
+            value = stream.read(38)
+    except OSError:
+        return None
+    if re.fullmatch(rb"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\n?", value, re.I):
+        return value.decode("ascii").strip()
+    return None
+
+
 def build_manifest(environ) -> tuple[str, dict]:
     digest = environ.get("APP_INPUT_DIGEST", "").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -61,7 +94,7 @@ def build_manifest(environ) -> tuple[str, dict]:
         "commit": built,
         "bundle_sha256": sha256_file(dmg),
         "bundle_name": dmg.name,
-        "notarization_submission_id": environ.get("NOTARY_SUBMISSION_ID", "").strip() or None,
+        "notarization_submission_id": submission_for(environ, built, dmg),
         "built_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_id": environ.get("RUN_ID", "").strip() or None,
     }

@@ -42,6 +42,41 @@ class ManifestTest(unittest.TestCase):
     def stored(self):
         return self.store / f"nightly-next__builds__app__{DIGEST}__manifest.json"
 
+    def one_job(self):
+        self.dmg = self.dmg.with_name("cmux-nightly-next-macos-arm64-9901.dmg")
+        self.dmg.write_bytes(b"published fixture")
+        self.env.update(DMG=str(self.dmg), NOTARY_SUBMISSION_ID="", GITHUB_RUN_ID="99", GITHUB_RUN_ATTEMPT="1",
+                        GITHUB_JOB="nightly-next-one", GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/nightly-next",
+                        GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_SHA=self.env["BUILD_SHA"],
+                        NIGHTLY_BUILD="9901", RUNNER_TEMP=self.tmp.name)
+        return Path(self.tmp.name) / "accepted-dmg-9901"
+
+    def test_one_job_reports_its_accepted_dmg_receipt(self):
+        receipt = self.one_job()
+        submission = "05b42118-ef2d-420f-a033-47839bb7d710"
+        receipt.write_text(submission + "\n")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(json.loads(self.stored().read_text())["notarization_submission_id"], submission)
+
+    def test_receipt_is_optional_and_bound_to_one_fresh_push(self):
+        receipt = self.one_job()
+        receipt.write_text("05b42118-ef2d-420f-a033-47839bb7d710\n")
+        for override in ({"GITHUB_RUN_ATTEMPT": "2"}, {"GITHUB_RUN_ID": "98"}, {"NIGHTLY_BUILD": "9801"},
+                         {"GITHUB_JOB": "publish-nightly"}, {"GITHUB_SHA": "d" * 40},
+                         {"GITHUB_EVENT_NAME": "workflow_dispatch"}, {"GITHUB_REF": "refs/heads/main"},
+                         {"DMG": str(receipt.parent / "cmux-arm64-7.dmg")}, {"RUNNER_TEMP": ""}):
+            with self.subTest(override=override):
+                self.assertEqual(self.run_script(**override).returncode, 0)
+                self.assertIsNone(json.loads(self.stored().read_text())["notarization_submission_id"])
+                self.stored().unlink()
+        receipt.write_text("invalid receipt")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertIsNone(json.loads(self.stored().read_text())["notarization_submission_id"])
+        self.stored().unlink()
+        receipt.unlink()
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertIsNone(json.loads(self.stored().read_text())["notarization_submission_id"])
+
     def test_fields(self):
         result = self.run_script(NOTARY_SUBMISSION_ID="sub-1")
         self.assertEqual(result.returncode, 0, result.stderr)
