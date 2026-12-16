@@ -80,9 +80,15 @@ test("a queue row the pane never read the record of is an agent's message when t
       { promptId: "p2", prompt: "Also update the comment", fromAgent: null },
     ],
   );
+  // Rows built from the list alone are its preview until their record is read (#82219).
   expect(listed).toEqual([
-    { id: "p1", prompt: "Rebase first", message: { name: "lane-a", text: "Rebase first", raw: "Rebase first" } },
-    { id: "p2", prompt: "Also update the comment" },
+    {
+      id: "p1",
+      prompt: "Rebase first",
+      message: { name: "lane-a", text: "Rebase first", raw: "Rebase first" },
+      previewOnly: true,
+    },
+    { id: "p2", prompt: "Also update the comment", previewOnly: true },
   ]);
 });
 
