@@ -148,6 +148,33 @@ fn a_listed_machine_the_pick_passes_over_says_why() {
     assert_eq!(list["unplaceable"], 2);
 }
 
+/// 2026-12-16: a start asked for `gpt-6.2-sol` as a harness; the host refused it, and that took
+/// the only lane host under its cap out of the pick for ten minutes. A name this machine does not
+/// know either is the caller's mistake; one only the host lacks is still the host's.
+#[test]
+fn an_unknown_harness_no_one_has_is_the_callers_not_the_hosts() {
+    use crate::rpc::RpcError;
+    let refusal = |name: &str| {
+        RpcError::invalid_params(format!(
+            "unknown harness {name:?}; families: claude, codex; profiles: claude, codex"
+        ))
+        .with_data(json!({"reason": "session_new.invalid_params"}))
+    };
+    assert_eq!(unknown_harness(&refusal("gpt-6.2-sol").message).as_deref(), Some("gpt-6.2-sol"));
+    let known = |name: &str| matches!(name, "claude" | "codex" | "gemini");
+    assert_eq!(refused_start_known(&refusal("gpt-6.2-sol"), known), None);
+    let why = refused_start_known(&refusal("gemini"), known).unwrap();
+    assert!(why.starts_with("session_new.invalid_params: unknown harness"), "{why}");
+    // Any other refusal counts as before.
+    let folder = RpcError::invalid_params("/home/cmux/chats is not a directory")
+        .with_data(json!({"reason": "session_new.invalid_params"}));
+    assert!(refused_start_known(&folder, |_| false).is_some());
+    assert_eq!(unknown_harness("no harness here"), None);
+    // A name with a quote in it reads back whole.
+    let odd = RpcError::invalid_params(format!("unknown harness {:?}; families: a", "a\"b"));
+    assert_eq!(unknown_harness(&odd.message).as_deref(), Some("a\"b"));
+}
+
 /// A start the mesh hub failed before it passed it on (`teamWide`) or one still pending is
 /// not the host's refusal: the host stays in the pick (2026-11-29, cmux23 for a 503).
 #[test]

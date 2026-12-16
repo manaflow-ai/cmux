@@ -400,6 +400,13 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(calls[0][0], "rollback")
 
+    def test_a_refusal_for_a_lease_gone_since_the_check_says_so(self):
+        # The check saw y's live lease; it lapsed before the message: no "leased to None until 00:00:00Z".
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
+        self.assertEqual(loop.lease_refusal(self.p, "a", None, "push"), "slot-a was leased when checked and is not now; push again")
+        loop.write_lease(self.p, None)
+        self.assertNotIn("None", loop.lease_refusal(self.p, "a", None, "roll back"))
+
     def test_a_refusal_names_the_holder_from_the_record_it_classified(self):
         # The id lapsed and someone else took the slot after the caller's check: the refusal says so.
         loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
