@@ -1926,6 +1926,7 @@ jobs:
           python3 tests/test_ci_runs_on_values.py
           python3 tests/test_ci_runs_on_live_set.py
           python3 tests/test_ci_glaeda_label_ratchet.py
+          python3 tests/test_ci_no_glaeda_names.py
           python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory
 
       - name: Validate the INTERNAL iOS builder What to Test notes
@@ -2566,6 +2567,7 @@ jobs:
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
+          python3 tests/test_release_ghostty_r2.py
           python3 tests/test_release_ghostty_stage.py
           python3 tests/test_release_one_command_helper.py
           python3 tests/test_release_publish_preflight.py
@@ -2580,11 +2582,15 @@ jobs:
           python3 tests/test_swift_linux_packages_checkout.py
           python3 tests/test_sync_reviewed_release_producers.py
           python3 tests/test_test_reds_counts_in_units.py
+          python3 tests/test_rc_darwin_cargo_cache.py
+          python3 tests/test_tui_binary_cas.py
+          python3 tests/test_tui_intel_prewarm.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_launched_tag_derived_data.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
+          python3 tests/test_ci_workflow_cache_reachability.py
 
       # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
       # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
@@ -3686,6 +3692,7 @@ jobs:
           python3 tests/test_nightly_trusted_routing.py
           python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
+          python3 tests/test_nightly_state_machine.py
           python3 tests/test_ensure_setup_node.py
 
       - name: Validate no nightly job can be routed to Blacksmith
