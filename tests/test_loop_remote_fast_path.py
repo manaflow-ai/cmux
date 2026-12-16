@@ -57,6 +57,26 @@ class LoopRemoteFastPathTests(unittest.TestCase):
         self.assertIn("mkdir -p ~/.cache/cmux-loop", calls[1][0][-1])
         self.assertNotIn(f"exit {loop.MISSING_REMOTE_SCRIPT}", calls[2][0][-1])
 
+    def test_remote_uploads_on_marker_when_ssh_drops_the_exit_code(self):
+        # An SSH server that answers exit 0 for every command: the marker alone must trigger the upload.
+        calls = []
+
+        def fake_run(argv, **kw):
+            calls.append((argv, kw))
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(argv, 0, loop.MISSING_REMOTE_SCRIPT_MARKER + "\n", "")
+            if len(calls) == 2:
+                self.assertIsNotNone(kw.get("stdin"))
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+            return subprocess.CompletedProcess(argv, 0, '{"slots": []}\n', "")
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            res = loop.remote("aws-host", ["status", "--json"], check=False, timeout=30)
+
+        self.assertEqual(res.stdout, '{"slots": []}\n')
+        self.assertEqual(len(calls), 3)
+        self.assertIn("mkdir -p ~/.cache/cmux-loop", calls[1][0][-1])
+
     def test_remote_returns_unreachable_on_timeout_when_check_false(self):
         def fake_run(argv, **kw):
             raise subprocess.TimeoutExpired(argv, 10)

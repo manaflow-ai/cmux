@@ -423,6 +423,10 @@ def streamed(argv: list[str], stdin: str | None, timeout, check: bool) -> subpro
 
 
 MISSING_REMOTE_SCRIPT = 86
+# Printed on stdout next to the exit code: some SSH servers (Tailscale SSH via `login -f`) answer exit 0 for every
+# remote command, so exit 86 alone never arrives, the script is never uploaded, `status` gets empty stdout, and the
+# host's slots read "unreachable: exit 0".
+MISSING_REMOTE_SCRIPT_MARKER = "cmux-loop: remote script missing"
 _SCRIPT_DIGEST_CACHE: tuple[Path, int, int, str] | None = None
 
 
@@ -469,7 +473,8 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
                      if k in ("LOOP_CARGO_PROFILE", "LOOP_PRIORITY", "LOOP_CAS", "LOOP_BACKGROUND", "LOOP_CAS_ROOT"))
     run_cmd = (f"PATH=$HOME/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:$PATH {knobs} exec python3 {target} remote "
                + " ".join(map(shlex.quote, op)))
-    fast_cmd = f"if [ ! -f {target} ]; then exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}"
+    fast_cmd = (f"if [ ! -f {target} ]; then echo {shlex.quote(MISSING_REMOTE_SCRIPT_MARKER)}; "
+                f"exit {MISSING_REMOTE_SCRIPT}; fi; {run_cmd}")
 
     def invoke(cmd: str, raise_on_err: bool):
         argv = ["ssh", *SSH_OPTS, host, cmd]
@@ -484,7 +489,7 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
             return subprocess.CompletedProcess(["ssh", host], UNREACHABLE, "", f"ssh {host}: no answer in {timeout} s")
 
     res = invoke(fast_cmd, False)
-    if res.returncode == MISSING_REMOTE_SCRIPT:
+    if res.returncode == MISSING_REMOTE_SCRIPT or (res.stdout or "").strip() == MISSING_REMOTE_SCRIPT_MARKER:
         err = _install_remote_script(host, target, check)
         if err is not None:
             return err
