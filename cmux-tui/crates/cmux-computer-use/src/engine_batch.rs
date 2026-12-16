@@ -111,7 +111,7 @@ impl Require {
 /// An element named by what it is: its role, its label (the name, whole,
 /// any case) and a text its name or value contains (any case).
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Match {
+pub(super) struct Match {
     role: Option<String>,
     label: Option<String>,
     text: Option<String>,
@@ -145,7 +145,7 @@ fn contains_lower(haystack: &str, needle: &str) -> bool {
 }
 
 impl Match {
-    fn parse(v: &Value) -> Result<Self, String> {
+    pub(super) fn parse(v: &Value) -> Result<Self, String> {
         let obj = v.as_object().ok_or_else(|| {
             "target must be an object such as {\"role\": \"button\", \"label\": \"Save\"}"
                 .to_string()
@@ -176,7 +176,7 @@ impl Match {
         Ok(m)
     }
 
-    fn hits(&self, e: &Element) -> bool {
+    pub(super) fn hits(&self, e: &Element) -> bool {
         self.role.as_deref().is_none_or(|r| e.role.eq_ignore_ascii_case(r))
             && self.label_lower.as_deref().is_none_or(|l| {
                 let name = e.name.trim();
@@ -186,9 +186,10 @@ impl Match {
                     name.to_lowercase() == l
                 }
             })
-            && self.text_lower.as_deref().is_none_or(|t| {
-                contains_lower(&e.name, t) || contains_lower(&e.value, t)
-            })
+            && self
+                .text_lower
+                .as_deref()
+                .is_none_or(|t| contains_lower(&e.name, t) || contains_lower(&e.value, t))
     }
 
     /// A target with a menu role (menu_item, menu_bar_item, menu) is looked
@@ -201,7 +202,7 @@ impl Match {
     }
 
     /// `role "button", label "Save"`.
-    fn describe(&self) -> String {
+    pub(super) fn describe(&self) -> String {
         let mut parts = Vec::new();
         if let Some(r) = &self.role {
             parts.push(format!("role {}", outline::quote(r)));

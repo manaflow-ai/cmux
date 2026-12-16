@@ -5,9 +5,11 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::batch_glue::Match;
 use super::*;
 use crate::desktop::Signals;
 use crate::desktop::fake::{Event, FakeDesktop};
+use crate::observe::outline;
 use crate::stop::{STOPPED_CODE, Stops};
 
 fn ctx() -> CallContext {
@@ -1265,11 +1267,24 @@ fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
 #[test]
 fn prepared_target_matches_preserve_original_unicode_semantics() {
     let strings = [
-        "Save", " save ", "SAVE…", "save",
-        "İstanbul", "istanbul", "i\u{307}stanbul",
-        "ΟΣ", "ος", "οσ",
-        "Straße", "STRASSE",
-        "保存", "  保存  ", "", " café ", "CAFE", "CAFÉ",
+        "Save",
+        " save ",
+        "SAVE…",
+        "save",
+        "İstanbul",
+        "istanbul",
+        "i\u{307}stanbul",
+        "ΟΣ",
+        "ος",
+        "οσ",
+        "Straße",
+        "STRASSE",
+        "保存",
+        "  保存  ",
+        "",
+        " café ",
+        "CAFE",
+        "CAFÉ",
     ];
     for name in strings {
         for value in strings {
@@ -1297,8 +1312,8 @@ fn prepared_target_matches_preserve_original_unicode_semantics() {
             }
         }
     }
-    let matcher = Match::parse(&json!({"role": "BUTTON", "label": "Save", "text": "notes"}))
-        .unwrap();
+    let matcher =
+        Match::parse(&json!({"role": "BUTTON", "label": "Save", "text": "notes"})).unwrap();
     let mut element = el("1", "button", " SAVE ");
     element.value = "My Notes".into();
     assert!(matcher.hits(&element));
