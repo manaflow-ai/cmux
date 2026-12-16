@@ -1,8 +1,9 @@
 {
   "steps": [
-    {"action": "newTab"},
-    {"wait": 2},
-    {"click": {"element": {"role": "AXButton", "label": "Model"}}},
+    {"action": "newTab", "args": {"name": "Model picker capture", "focus": true, "cwd": "/tmp"}},
+    {"cmux": ["agent", "new-chat", "--cwd", "/tmp"]},
+    {"wait": 3},
+    {"click": {"element": {"role": "AXButton", "labelContains": "Model"}, "count": 1}},
     {"wait": 2},
     {"look": {"element": {"role": "AXTextField", "labelContains": "Type to search models"}, "timeout": 10}},
     {"type": {"element": {"role": "AXTextField", "labelContains": "Type to search models"}, "text": "codex"}},
