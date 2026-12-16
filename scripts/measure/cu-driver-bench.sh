@@ -252,8 +252,33 @@ if [[ -z "$base_status" ]]; then
   # Lume pulls by tag only, and the tag can move after the check above. With --verbose it logs the
   # Docker-Content-Digest of the manifest it fetched (manifest_id=sha256_HEX, Lume 0.6.1) and checks
   # each layer against that manifest, so the logged digest is what the base holds.
-  lume pull --verbose "${image_name#*/}:$image_tag" "$base" --organization "${image_name%%/*}" >"$out/pull.log" 2>&1 ||
-    { tail -20 "$out/pull.log"; finish "lume pull failed (pull.log)"; exit 4; }
+  # A cold pull is long (4692 s on 2026-12-16) and logged only to pull.log, so the run log said nothing past
+  # STAGE image for an hour and a watcher could not tell a pull from a hang. Lume's own counter ("290/300 done |
+  # 19.4 GB/21.5 GB | 1h 34m") goes to the run log every 5 min, and a pull whose bytes stop moving for
+  # pull_stall_s (900 by default) is stopped with a verdict instead of waiting on silence.
+  # Lume's own command, not the lume() function: $! is then Lume's pid (env execs it), so the kill below stops it.
+  "${lume_env[@]}" pull --verbose "${image_name#*/}:$image_tag" "$base" --organization "${image_name%%/*}" >"$out/pull.log" 2>&1 &
+  pull_pid=$!
+  pull_stall_s="${CU_DRIVER_BENCH_PULL_STALL_S:-900}"
+  pull_done="" pull_moved=$started pull_said=$started pull_stalled=""
+  while kill -0 "$pull_pid" 2>/dev/null; do
+    sleep 15
+    progress=$(tr '\r' '\n' <"$out/pull.log" | sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' | grep -E '^[0-9]+/[0-9]+ done \|' | tail -1)
+    now=$(date +%s)
+    # The bytes part only ("290/300 done | 19.4 GB/21.5 GB"): the elapsed time at the end always changes.
+    if [[ -n "$progress" && "${progress% |*}" != "$pull_done" ]]; then pull_done="${progress% |*}" pull_moved=$now; fi
+    if (( now - pull_said >= 300 )); then note "pull: ${progress:-no progress line yet} ($(( now - started )) s)"; pull_said=$now; fi
+    if (( now - pull_moved >= pull_stall_s )); then pull_stalled=1; kill "$pull_pid" 2>/dev/null; break; fi
+  done
+  wait "$pull_pid"
+  pull_status=$?
+  if [[ -n "$pull_stalled" ]]; then
+    tail -20 "$out/pull.log"
+    lume delete "$base" --force >/dev/null 2>&1 || true
+    finish "lume pull moved no bytes for $pull_stall_s s (last: ${pull_done:-none}; pull.log); stopped and the base deleted"
+    exit 4
+  fi
+  (( pull_status == 0 )) || { tail -20 "$out/pull.log"; finish "lume pull failed (pull.log)"; exit 4; }
   pulled=$(sed -n 's/.*DEBUG: Pulling image .*manifest_id=\(sha256_[0-9a-f]*\).*/\1/p' "$out/pull.log" | head -1)
   if [[ "${pulled/sha256_/sha256:}" != "$image_digest" ]]; then
     lume delete "$base" --force >/dev/null 2>&1 || true
