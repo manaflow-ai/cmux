@@ -922,6 +922,9 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     #if DEBUG
     /// The copy glyph's image, for tests.
     var copyGlyphImage: UIImage? { copyGlyph.image }
+    /// The running morph back to the copy glyph, for tests: they await it, not a clock. Polling the glyph
+    /// against a 10 s clock failed in every full kit run of 2026-12-14 (cmux#83676, #83679, #83674).
+    var copyMorphBack: Task<Void, Never>? { copiedReset }
     #endif
 
     @objc private func showAllTapped() { showAllAction() }

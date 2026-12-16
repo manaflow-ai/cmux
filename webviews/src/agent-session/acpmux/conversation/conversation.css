@@ -242,17 +242,60 @@
 
 /* ---------- User bubble ---------- */
 
-/* The date over the first prompt of a day (DateLine.tsx). */
+/* The date over a turn (DateLine.tsx). Standalone (gallery/tests) it is a centered block;
+   in the transcript (article.acpmux-row.acpmux-date) its row takes no height (model.ts, 0 px)
+   and the label lies centered in the gap above its turn (like .acpmux-sinceDivider in unread.css),
+   so appearing (e.g. crossing 1h), disappearing, or paging never layout-shifts the transcript. */
 .cv-date-line {
   display: block;
   padding-top: 0;
   text-align: center;
   font-family: var(--cv-font);
   font-size: var(--cv-font-size);
-  line-height: 20px;
+  line-height: calc(var(--cv-font-size) * 20 / 14);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+article.acpmux-row.acpmux-date {
+  height: 0;
+  contain: layout;
+  pointer-events: none;
+}
+.acpmux-row.acpmux-date > .cv-date-line {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--cv-date-gap, 0px) / 2);
+  translate: 0 -50%;
+  line-height: min(calc(var(--cv-font-size) * 20 / 14), max(14px, calc(var(--cv-date-gap, 20px) - 2px)));
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* At the thread's top (above the first turn, gap 0): center inside the THREAD_TOP (32 px) band
+   above row 0 so the label never clips against the top edge (y < 0) or collides with the first bubble. */
+.acpmux-row.acpmux-date[data-date-edge="top"] > .cv-date-line {
+  top: calc(var(--cv-thread-top, 32px) * -0.5);
+  line-height: min(calc(var(--cv-font-size) * 20 / 14), calc(var(--cv-thread-top, 32px) - 2px));
+}
+/* When a shown unread divider (not folded into a Worked-for line) shares the same gap with a
+   date line, seat the date cleanly in the upper half and the unread line in the lower half
+   (unread.css) so neither clips above the gap, overlaps the other, or adds height. */
+.acpmux-row.acpmux-sinceDivider:has(.cv-since[data-shown]:not([data-recap])):not(
+    :has(.cv-since[data-look="worked"]):has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
+  )
+  + .acpmux-row.acpmux-date:not([data-date-edge="top"])
+  > .cv-date-line,
+.acpmux-row.acpmux-date:not([data-date-edge="top"]):has(
+    + .acpmux-row.acpmux-sinceDivider .cv-since[data-shown]:not([data-recap])
+  ):not(
+    :has(
+        + .acpmux-row.acpmux-sinceDivider .cv-since[data-look="worked"]
+      ):has(+ .acpmux-row.acpmux-sinceDivider + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
+  )
+  > .cv-date-line {
+  top: calc(var(--cv-date-gap, 0px) / 4);
+  font-size: var(--text-caption);
+  line-height: min(var(--text-caption--line-height, 14px), max(12px, calc(var(--cv-date-gap, 32px) / 2 - 2px)));
 }
 /* Machine / Cloud handoff divider (MovedDivider.tsx). */
 .cv-moved {
@@ -1190,6 +1233,8 @@ img.cv-user__image {
   margin-top: var(--cv-meta-gap);
   padding-right: 2px;
   opacity: 0;
+  /* Appears at once; goes after the hover grace (--cv-reveal-delay below). */
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* One footer rail for sent, received and answer rows. The timestamp and every control share the
    same center line and equally sized control slots. */
@@ -1235,13 +1280,21 @@ img.cv-user__image {
 }
 /* User actions appear instantly. Other footer hover ramps need a fine pointer;
    keyboard focus shows them at full at once. */
+/* Without the fade (Reduce Motion, a coarse pointer): they still wait out the hover grace. */
+.cv-received-actions,
+.cv-received__hover,
+.cv-reply-actions,
+.acpmux-turnSummary .cv-turn-actions,
+.cv-turn-actions .cv-turn-time {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
+}
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
   .cv-received-actions,
   .cv-received__hover,
   .cv-reply-actions,
   .acpmux-turnSummary .cv-turn-actions,
   .cv-turn-actions .cv-turn-time {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   .cv-received:hover .cv-received-actions,
   .cv-received > .cv-disclosure__line:hover .cv-received__hover,
@@ -1279,6 +1332,34 @@ img.cv-user__image {
 :root:not([data-page-inactive]) .cv-user__actions:has(:focus-visible),
 .cv-user__actions:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;
+}
+/* HOVER GRACE (desktop.css --cmux-hover-grace): each element whose hover reveals a row of controls
+   holds the wait its row takes to go once the pointer leaves it, and none while the pointer, a key or
+   an open menu is on it, so a row still appears at once. The pointer reaching another transcript row
+   ends the wait there: the row it left goes as it did, and two rows are never up together (Lawrence,
+   2026-12-04, user-prompt-hover-row-reach.test.ts). test/hover-reveal-reach-grace.browser.test.ts
+   walks every one of them. */
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+  --cv-reveal-delay: var(--cmux-hover-grace, 200ms);
+}
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):is(:hover, :focus-within, [data-popup-within], [data-turn-revealed]),
+.acpmux-row:focus-visible :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover) :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+  --cv-reveal-delay: 0s;
+}
+/* A revealed row's buttons keep Claude's 24 squares side by side, and take the pointer
+   --cv-reveal-target tall: the hit box reaches above and below the square, never into its neighbour. */
+:is(.cv-user__actions, .cv-turn-actions, .cv-received-actions, .cv-codeblock__actions, .cv-shell__actions, .cv-table-tools)
+  .cv-iconbtn {
+  position: relative;
+}
+:is(.cv-user__actions, .cv-turn-actions, .cv-received-actions, .cv-codeblock__actions, .cv-shell__actions, .cv-table-tools)
+  .cv-iconbtn::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - var(--cv-reveal-target, var(--ds-control-row))) / 2));
 }
 /* A rewind on its way or done (MessageActions.tsx RewindButton) keeps its prompt's row shown with the
    pointer elsewhere, as Read aloud keeps a reply's: the spinner and then its time stay in view, in
@@ -1799,9 +1880,12 @@ img.cv-user__image {
   width: var(--cmux-control-height, 24px);
   height: var(--cmux-control-height, 24px);
 }
+.cv-table-tools {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
+}
 @media (prefers-reduced-motion: no-preference) {
   .cv-table-tools {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   .cv-table-block:hover .cv-table-tools {
     transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
@@ -2162,6 +2246,7 @@ img.cv-user__image {
     .cv-shell__actions
   ) {
   opacity: 0;
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 :root[data-code-actions="block-hover"] .cv-codeblock:hover .cv-codeblock__actions,
 :root[data-code-actions="block-hover"] .cv-codeblock[data-popup-within] .cv-codeblock__actions,
@@ -2182,7 +2267,7 @@ img.cv-user__image {
       .cv-edit-diff__header > .cv-iconbtn,
       .cv-shell__actions
     ) {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   :root[data-code-actions="block-hover"] .cv-codeblock:hover .cv-codeblock__actions,
   :root[data-code-actions="block-hover"] .cv-codeblock[data-popup-within] .cv-codeblock__actions,
@@ -9154,9 +9239,22 @@ button.cv-user__file-open:focus-visible {
 .cv-user__bubble::after {
   content: "";
   position: absolute;
-  inset-inline: 0;
+  inset-inline: 0 calc(-1 * var(--cv-action-inset));
   top: 100%;
   height: var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2));
+}
+/* Bridge the gap above the action row across its full width (including where a short bubble is
+   narrower than `just now` + buttons and across the trailing --cv-action-inset overhang), so
+   moving slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
+.cv-user:not([data-steer-pending]) > .cv-user__actions::before,
+.cv-user > .cv-user__bubble ~ .cv-user__actions::before,
+.cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
+.cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: max(var(--grid-half-step), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* Over the live line the row sits in the block gap: the band stops where the gap does. */
 article.acpmux-row--before-indicator .cv-user__bubble {
@@ -9170,6 +9268,12 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__act
 article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
 article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   top: calc(100% + (var(--grid-gap-block) - var(--cv-meta-row)) / 2);
+}
+article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
+article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
+article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
+article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
+  height: max(var(--grid-half-step), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
@@ -9193,6 +9297,16 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
     right: anchor(left);
     margin: 0 var(--grid-gap-footer) calc((var(--cv-line-height) + 2 * var(--grid-gap-footer) - var(--cv-meta-row)) / 2) 0;
     position-try-fallbacks: flip-inline;
+  }
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
+    inset-inline: auto calc(-1 * var(--grid-gap-footer) - var(--grid-half-step));
+    top: 0;
+    bottom: 0;
+    width: calc(var(--grid-gap-footer) + var(--grid-half-step));
+    height: auto;
   }
 }
 
@@ -9710,6 +9824,9 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 :root[data-transcript-timestamps="always"] :is(.cv-user__actions, .cv-reply-actions),
 :root[data-transcript-timestamps="always"] :is(.cv-user__time, .cv-turn-time) {
   opacity: 1;
+}
+:root[data-transcript-timestamps="always"] .cv-user__actions .cv-message-footer-row > :not(.cv-user__time) {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* At rest the row carries --cv-footer-at-rest and its children's rule asks for it: a `:has()` before
    a subject that names nothing (`> :not(.cv-user__time)`) put "every element" in the restyle list

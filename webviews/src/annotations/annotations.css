@@ -1,7 +1,7 @@
 /* Response annotations (annotationModel.ts): the selection toolbar, the numbered markers, the comment
    editor, the composer's chip and its list, and a reply's "Annotation N". Sizes follow Text Size
    (--ui-px). Each floating part is a <Surface> (ui/surface): the toolbar a popover, the comment preview a
-   tooltip, the list a hover card, the editor a card. Their fill, ring, corner and elevation are the
+   tooltip, the list a hover card, the editor a popover in the composer's material. Their fill, ring, corner and elevation are the
    role's; this sheet sets only their geometry. */
 /* A static scroller made its marker layer's containing block (AnnotationOverlay.tsx anchorable): the
    layer rides its scroll with no listener. No offsets: the scroller itself does not move. */
@@ -257,8 +257,12 @@
   bottom: 0;
 }
 .cv-annotation-editor__field[data-multiline] {
-  overflow-y: auto;
   white-space: pre-wrap;
+}
+/* Scrollable only past the 4-line cap (AnnotationOverlay.tsx overflowing): lines 1..4 stay
+   overflow: hidden so the height transition never flashes a transient scrollbar. */
+.cv-annotation-editor__field[data-overflowing] {
+  overflow-y: auto;
 }
 .cv-annotation-editor__field::placeholder {
   color: var(--acpmux-composer-placeholder, var(--agent-muted));

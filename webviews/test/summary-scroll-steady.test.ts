@@ -5,11 +5,12 @@
 // its box neither moves nor resizes. The header's Summary toggle keeps its node and state too.
 //
 // The page is the pane's dev entry with its browser host, talking JSON-RPC to a stand-in acpmux
-// (support/papercutChat.ts). Real Chromium and WebKit (the app's engines); CI fails the file when it
-// cannot launch them (requireBrowserLane). Locally:
+// (support/papercutChat.ts). Real WebKit (the app's engine) alone: the checks are the card's DOM and
+// box, which a Chromium run only repeated. CI fails the file when it cannot launch WebKit
+// (requireBrowserLane). Locally:
 // CMUX_BROWSER_TESTS=1 bun test test/summary-scroll-steady.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { papercutPane } from "./support/papercutChat";
 import { SESSION_INFO, SESSION_INFO_TOGGLE } from "../src/agent-session/acpmux/session-info/sessionInfoSelectors";
@@ -81,10 +82,7 @@ await requireBrowserLane("summary-scroll-steady.test.ts", async () => {
   ] as [string, string, Record<string, unknown>][];
   setDefaultTimeout(150_000);
   const browsers = new Map<string, Browser>();
-  for (const [name, engine] of [
-    ["chromium", chromium],
-    ["webkit", webkit],
-  ] as [string, BrowserType][]) {
+  for (const [name, engine] of [["webkit", webkit]] as [string, BrowserType][]) {
     try {
       browsers.set(name, await engine.launch({ headless: true }));
     } catch {

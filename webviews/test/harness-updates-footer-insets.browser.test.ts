@@ -5,10 +5,10 @@
 //
 // Measured in both lane engines on the columns menu (agent-pane.model-picker, quick-harness-update)
 // and on a list menu's panel (agent-pane.harness-updates, one row and three):
-// - each footer row is a menu row's height (--ui-row-height);
-// - the buttons sit one inset from the divider, the menu's bottom and the menu's end: a 20 px control
-//   centered in a primary row (--ds-control-primary - --ds-control-icon, halved), so the button is
-//   centered with an even end inset and nothing pads the bottom past it;
+// - each footer row is a menu row's height (--ui-row-height, 28 px) inside --ui-popup-padding (4 px);
+// - the primary 24 px button (--ds-control-compact) sits at a uniform 6 px inset from the divider,
+//   the bottom and the menu's end (--ui-popup-padding + (--ui-row-height - --ds-control-compact) / 2);
+//   when a row ends with a dismiss X, X sits flush to --ui-popup-padding;
 // - the divider runs the menu's whole width, as the columns' other rules do;
 // - the mark (or the heading's words) starts where a model row's content does: the menu's padding
 //   plus a row's (--ui-popup-padding + --ui-row-padding-inline).
@@ -63,9 +63,10 @@ await requireBrowserLane("harness-updates-footer-insets.browser.test.ts", async 
   type Measured = {
     popup: Box;
     section: Box;
-    rows: { box: Box; lead: number; button: Box | null; reveal: Box | null }[];
+    rows: { box: Box; lead: number; button: Box | null; dismiss: Box | null }[];
     hairline: number;
     rowHeight: number;
+    popupPad: number;
     inset: number;
     lead: number;
   };
@@ -103,15 +104,15 @@ await requireBrowserLane("harness-updates-footer-insets.browser.test.ts", async 
         const rows = [...section.querySelectorAll(".acpmux-harness-updates-head, .acpmux-harness-update")].map(
           (row) => {
             const first = row.matches(".acpmux-harness-updates-head")
-              ? row.querySelector(".acpmux-harness-updates-title")!
+              ? row.querySelector(".acpmux-harness-updates-marks")!
               : row.firstElementChild!;
             const button = row.querySelector("[data-default]");
-            const reveal = row.querySelector("[data-reveal]");
+            const dismiss = row.querySelector(".acpmux-harness-update-dismiss");
             return {
               box: box(row),
               lead: first.getBoundingClientRect().left,
               button: button ? box(button) : null,
-              reveal: reveal ? box(reveal) : null,
+              dismiss: dismiss ? box(dismiss) : null,
             };
           },
         );
@@ -121,7 +122,8 @@ await requireBrowserLane("harness-updates-footer-insets.browser.test.ts", async 
           hairline: parseFloat(getComputedStyle(section).borderTopWidth) || 0,
           rows,
           rowHeight: probe("width:var(--ui-row-height)"),
-          inset: probe("width:calc((var(--ds-control-primary) - var(--ds-control-icon)) / 2)"),
+          popupPad: probe("width:var(--ui-popup-padding)"),
+          inset: probe("width:calc(var(--ui-popup-padding) + (var(--ui-row-height) - var(--ds-control-compact)) / 2)"),
           lead: probe("width:calc(var(--ui-popup-padding) + var(--ui-row-padding-inline))"),
         };
       });
@@ -150,12 +152,17 @@ await requireBrowserLane("harness-updates-footer-insets.browser.test.ts", async 
           if (!near(height, m.rowHeight)) wrong.push(`row ${index} is ${height}px, a menu row ${m.rowHeight}px`);
           if (!near(row.lead - m.popup.left, m.lead))
             wrong.push(`row ${index} starts ${row.lead - m.popup.left}px in, a model row's content ${m.lead}px`);
-          for (const button of [row.button, row.reveal])
-            if (button && !near(m.popup.right - button.right, m.inset))
-              wrong.push(`row ${index}'s button is ${m.popup.right - button.right}px from the end; inset ${m.inset}`);
+          if (row.dismiss) {
+            if (!near(m.popup.right - row.dismiss.right, m.popupPad))
+              wrong.push(
+                `row ${index}'s dismiss is ${m.popup.right - row.dismiss.right}px from the end; pad ${m.popupPad}`,
+              );
+          } else if (row.button && !near(m.popup.right - row.button.right, m.inset)) {
+            wrong.push(`row ${index}'s button is ${m.popup.right - row.button.right}px from the end; inset ${m.inset}`);
+          }
         });
-        const first = m.rows[0]!.button ?? m.rows[0]!.reveal;
-        const last = m.rows.at(-1)!.button ?? m.rows.at(-1)!.reveal;
+        const first = m.rows[0]!.button;
+        const last = m.rows.at(-1)!.button;
         if (!first || !last) wrong.push("a footer row without its button");
         else {
           const above = first.top - (m.section.top + m.hairline);

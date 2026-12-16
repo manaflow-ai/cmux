@@ -1839,7 +1839,10 @@ impl AgentPort for Acpmux {
 
     fn default_model(&self, harness: &str) -> Option<String> {
         let entry = self.models_entry(harness).ok()?;
-        entry["catalog"]["defaultModel"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+        entry["catalog"]["defaultModel"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {

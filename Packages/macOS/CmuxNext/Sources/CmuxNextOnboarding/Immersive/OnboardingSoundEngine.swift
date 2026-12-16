@@ -408,9 +408,9 @@ public final class OnboardingSoundEngine {
         }
     }
 
-    /// The intro cues ``scheduleSplashCues(_:epochMs:)`` owns (the silent cursor blink included, so the
-    /// page sends no message for it); the page plays every other cue with `play`.
-    public static let splashScheduledCues: [Cue] = [.angelicWake, .cursorBlink, .splashKeystroke, .splashReturn, .textBreak, .logoSwoosh]
+    /// The intro cues ``scheduleSplashCues(_:epochMs:)`` owns (native CoreAnimation lead-in only;
+    /// WebKit-rendered `textBreak`, `logoSwoosh`, and `splashReveal` fire on their exact visual frame via `play`).
+    public static let splashScheduledCues: [Cue] = [.angelicWake, .cursorBlink, .splashKeystroke, .splashReturn]
 
     /// Plays the intro's cues at their own times from one submission: each voice carries the delay to
     /// its cue, counted in samples by the render thread. No cue waits for the main thread, so a busy
@@ -739,17 +739,12 @@ public final class OnboardingSoundEngine {
                 )
             }
 
-        case .terminalPrint:
-            // Intentionally silent: `"cmux welcome"` renders with no sound effect.
+        case .terminalPrint, .bezelDrop:
             break
 
         case .textBreak:
             // Pure recorded stereo domino cascade (`text-break.wav`, 952 ms), lowered -8 dB to sit softly under typing.
             _ = tactile.triggerTextBreakSample(gain: 0.22)
-
-        case .bezelDrop:
-            // Handled naturally by `text-break.wav`.
-            break
 
         case .logoSwoosh:
             // Cinema Whip swoosh on the logo icon slice: reverse air pull accelerating into a

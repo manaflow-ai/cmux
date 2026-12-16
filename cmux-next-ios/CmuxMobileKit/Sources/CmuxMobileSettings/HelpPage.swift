@@ -61,7 +61,7 @@ struct HelpPage: View {
                         codeCopied = true
                         theme.haptics.copy()
                     } label: {
-                        SettingsLabel("Diagnostic code", symbol: "number", value: codeCopied ? String(localized: "Copied") : code)
+                        SettingsLabel("Diagnostic code", action: "number", value: codeCopied ? String(localized: "Copied") : code)
                     }
                     .accessibilityIdentifier("settings.diagnostics.code")
                 }
@@ -72,7 +72,7 @@ struct HelpPage: View {
                 VStack(alignment: .leading, spacing: 6) {
                     DiagnosticsSharingNotice()
                     if !code.isEmpty {
-                        Text("Give the diagnostic code to cmux support so they can find this iPhone's connection report.")
+                        Text("Give the diagnostic code to cmux support so they can find this \(CmuxMobileDevice.name)'s connection report.")
                     }
                     Text("Copy Logs puts this app's recent log on the clipboard for a bug report.")
                 }
@@ -92,11 +92,11 @@ struct DiagnosticsSharingRow: View {
         switch HelpPage.currentSharing {
         case .choice:
             Toggle(isOn: Binding(get: { shares }, set: { TelemetryPreference.setUserChoice($0) })) {
-                SettingsLabel(verbatim: title, symbol: "waveform.path.ecg")
+                SettingsLabel(verbatim: title)
             }
             .accessibilityIdentifier("settings.diagnostics.share")
         case .always:
-            SettingsLabel(verbatim: title, symbol: "waveform.path.ecg", value: String(localized: "On"))
+            SettingsLabel(verbatim: title, value: String(localized: "On"))
                 .accessibilityIdentifier("settings.diagnostics.share")
         case .none:
             EmptyView()

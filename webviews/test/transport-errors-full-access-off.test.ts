@@ -77,6 +77,16 @@ test("the picker's warning color follows the shared full-access rule", async () 
     "allowAll",
   ])
     expect(unrestricted(id), id).toBe(true);
-  for (const id of ["default", "agent", "read-only", "plan", "full-auto", "fullscreen", "full-context", "onRequest", "promptUnmatched"])
+  for (const id of [
+    "default",
+    "agent",
+    "read-only",
+    "plan",
+    "full-auto",
+    "fullscreen",
+    "full-context",
+    "onRequest",
+    "promptUnmatched",
+  ])
     expect(unrestricted(id), id).toBe(false);
 });

@@ -370,7 +370,8 @@ export interface CloseTerminalRequest extends CmuxRequestBase {
   "expected_revision"?: (bigint) | null;
   "mutation_id"?: (string) | null;
   "origin"?: (string) | null;
-  "terminal_id": string;
+  "tab"?: (string) | null;
+  "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
 }
 
@@ -1552,6 +1553,7 @@ export type ListNotificationsResult = T.JsonValue;
 /** Protocol v12; authority: control. */
 export interface ListPersonalRequest extends CmuxRequestBase {
   cmd: "list-personal";
+  "known"?: (T.ListPersonalKnown) | null;
 }
 export type ListPersonalResult = T.JsonValue;
 
@@ -1602,6 +1604,7 @@ export type ListWorkspaceGroupsResult = T.JsonValue;
 export interface ListWorkspacesRequest extends CmuxRequestBase {
   cmd: "list-workspaces";
   "after"?: (bigint) | null;
+  "have"?: (T.ListWorkspacesHave) | null;
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;
@@ -2440,7 +2443,8 @@ export interface ResizeSurfaceRequest extends CmuxRequestBase {
 /** Protocol v9; authority: control. */
 export interface ResolveTerminalRequest extends CmuxRequestBase {
   cmd: "resolve-terminal";
-  "terminal_id": string;
+  "tab"?: (string) | null;
+  "terminal_id"?: (string) | null;
 }
 
 /** Protocol v12; authority: control. */
