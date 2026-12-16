@@ -317,4 +317,11 @@
   .acpmux-pricing-card__tagline {
     min-height: 0;
   }
+
+  /* Make room for the minutes row so focusing Get Pro doesn't scroll past Plus. */
+  .acpmux-pricing-card__specs:has(> li:nth-child(4)) {
+    margin: 8px 0 12px;
+    padding-block-start: 8px;
+    gap: 4px;
+  }
 }

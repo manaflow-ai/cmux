@@ -155,7 +155,31 @@ test("renders MobileQR with cmux.com/ios caption, App Store QR target, and Prici
   );
   expect(pricing.root.querySelector(".imm-card-title")?.textContent).toBe("Choose Your Plan");
   const tiers = pricing.root.querySelectorAll<HTMLElement>(".imm-plan-tier");
-  expect(tiers.length).toBe(3);
+  expect(Array.from(tiers, (tier) => tier.querySelector(".imm-plan-tier-price")?.textContent)).toEqual([
+    "$20/mo",
+    "$50/mo",
+    "$200/mo",
+  ]);
+  expect(
+    Array.from(tiers, (tier) => Array.from(tier.querySelectorAll(".imm-plan-tier-specs li"), (li) => li.textContent)),
+  ).toEqual([
+    ["4 vCPU, 16 GB RAM", "64 GB disk per VM", "Up to 8 machines", "30,000 machine minutes", "Included models & sync"],
+    [
+      "8 vCPU, 32 GB RAM",
+      "128 GB disk per VM",
+      "Up to 32 machines",
+      "75,000 machine minutes",
+      "Included models & sync",
+    ],
+    [
+      "32 vCPU, 64 GB RAM",
+      "256 GB disk per VM",
+      "Up to 64 machines",
+      "300,000 machine minutes",
+      "Included models & sync",
+    ],
+  ]);
+  expect(tiers[2].querySelector(".imm-plan-tier-tagline")?.textContent).toContain("up to 64 machines");
   expect(pricing.root.querySelector('.imm-plan-tier[data-plan="next_pro"]')?.getAttribute("data-featured")).toBe(
     "true",
   );

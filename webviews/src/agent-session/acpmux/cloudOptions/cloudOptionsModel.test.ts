@@ -33,7 +33,7 @@ test("sizes past the plan's largest are locked and name the smallest plan that i
   expect(upgradePlanFor("2xl")).toBe("next_max");
 });
 
-test("no Cloud plan locks every size, each naming the smallest plan that includes it", () => {
+test("no Cloud plan locks every size and offers upgrades where available", () => {
   expect(cloudSizeRows({ state: "none", id: null, maxSize: null })).toEqual([
     { size: "sm", locked: true, upgradePlan: "next_plus" },
     { size: "md", locked: true, upgradePlan: "next_plus" },
@@ -41,6 +41,12 @@ test("no Cloud plan locks every size, each naming the smallest plan that include
     { size: "xl", locked: true, upgradePlan: "next_max" },
     { size: "2xl", locked: true, upgradePlan: "next_max" },
   ]);
+});
+
+test("a server-provided 2XL limit still allows selecting and sending a 2XL machine", () => {
+  const plan: CloudPlanView = { state: "active", id: "next_max", maxSize: "2xl" };
+  expect(cloudSizeRows(plan).at(-1)).toEqual({ size: "2xl", locked: false });
+  expect(allowedSize("2xl", plan)).toBe("2xl");
 });
 
 test("a plan that names no largest size locks nothing (the server decides)", () => {
