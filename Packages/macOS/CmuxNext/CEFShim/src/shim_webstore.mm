@@ -45,7 +45,7 @@ class WebStoreHeaders : public CefResourceRequestHandler {
 
 }  // namespace
 
-bool IsWebStoreURL(const std::string& url) { return WebStoreURLTarget(url) == WebStoreTarget::kStore; }
+bool IsWebStoreURL(const std::string& url) { return HttpsHost(url) == kWebStoreHost; }
 
 bool IsWebStoreCrxURL(const std::string& url) {
   CefURLParts parts;

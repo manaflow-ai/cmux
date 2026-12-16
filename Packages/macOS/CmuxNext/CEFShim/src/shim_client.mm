@@ -13,7 +13,6 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "command_line_apply.h"
 #include "artifact_page.h"
-#include "webstore_headers.h"
 #include "external_url.h"
 #include "local_file_handoff.h"
 #include "local_file_scope.h"
@@ -165,23 +164,15 @@ std::string RequestDocumentURL(CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> 
   return std::string();
 }
 
-// Inspect the whole ancestry in a single pass so each frame URL is converted
-// from CefString once instead of twice per hop. Blank/srcdoc children cannot
-// shed the offline document's restrictions by inheriting an ancestor's URL.
-bool RestrictedArtifactFrame(CefRefPtr<CefFrame> frame, std::string frame_url) {
+// Inspect the whole ancestry: blank/srcdoc children cannot shed the offline
+// document's restrictions by inheriting an ancestor's ordinary page URL.
+bool RestrictedArtifactFrame(CefRefPtr<CefFrame> frame) {
   while (frame) {
     CefRefPtr<CefFrame> parent = frame->GetParent();
-    std::string parent_url = parent ? parent->GetURL().ToString() : std::string();
-    if (ArtifactContextRestricted(frame_url, parent_url)) return true;
-    frame = std::move(parent);
-    frame_url = std::move(parent_url);
+    if (ArtifactContextRestricted(frame->GetURL().ToString(), parent ? parent->GetURL().ToString() : "")) return true;
+    frame = parent;
   }
   return false;
-}
-
-bool RestrictedArtifactFrame(CefRefPtr<CefFrame> frame) {
-  if (!frame) return false;
-  return RestrictedArtifactFrame(frame, frame->GetURL().ToString());
 }
 
 class Client : public CefClient,
@@ -350,18 +341,17 @@ class Client : public CefClient,
   // tab in the other store with the same URL.
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
                       bool user_gesture, bool is_redirect) override {
-    const std::string url = request->GetURL().ToString();
-    const std::string frame_url = frame->GetURL().ToString();
     CefRefPtr<CefFrame> parent = frame->GetParent();
-    const std::string parent_url = parent ? parent->GetURL().ToString() : std::string();
-    if (ArtifactNavigationRefused(frame->IsMain(), frame_url, parent_url, url) ||
-        (parent && RestrictedArtifactFrame(parent, parent_url))) return true;
+    if (RestrictedArtifactFrame(frame) ||
+        ArtifactNavigationRefused(frame->IsMain(), frame->GetURL().ToString(),
+                                  parent ? parent->GetURL().ToString() : "", request->GetURL().ToString())) return true;
     if (!frame->IsMain()) {
       CefRefPtr<CefFrame> main = browser->GetMainFrame();
-      if (main && AgentSubframeNavigationRefused(main->GetURL().ToString(), url)) return true;
+      if (main && AgentSubframeNavigationRefused(main->GetURL().ToString(), request->GetURL().ToString())) return true;
       return false;
     }
     int id = browser->GetIdentifier();
+    std::string url = request->GetURL().ToString();
     // A sign-in tab's callback never loads: the session ends with its URL.
     if (NavigationIsAuthCallback(id, url)) {
       EmitAfterNavigationCallback(CMUX_SHIM_AUTH_CALLBACK, id, is_redirect ? 1 : 0, url);
@@ -402,20 +392,10 @@ class Client : public CefClient,
       static CefRefPtr<CefResourceRequestHandler> refusal = new LocalFileRefusal();
       return refusal;
     }
-    // Fast-path before looking up the main frame or converting its URL: >99.9% of
-    // subresource requests target neither the Chrome Web Store nor its promo API.
-    switch (WebStoreURLTarget(url)) {
-      case WebStoreTarget::kNone:
-        return nullptr;
-      case WebStoreTarget::kStore:
-        return WebStoreRequestHandler(url, std::string());
-      case WebStoreTarget::kPromo: {
-        CefRefPtr<CefFrame> top = browser ? browser->GetMainFrame() : nullptr;
-        return WebStoreRequestHandler(
-            url, top ? top->GetURL().ToString() : (frame ? frame->GetURL().ToString() : std::string()));
-      }
-    }
-    return nullptr;
+    // The page that asks: its top document (the Google bar's promo API gets the store's
+    // headers only from a store page, webstore_headers.h).
+    CefRefPtr<CefFrame> top = browser ? browser->GetMainFrame() : nullptr;
+    return WebStoreRequestHandler(url, top ? top->GetURL().ToString() : (frame ? frame->GetURL().ToString() : std::string()));
   }
 
   // MARK: Certificate errors

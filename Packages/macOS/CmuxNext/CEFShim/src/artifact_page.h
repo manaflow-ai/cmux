@@ -4,7 +4,6 @@
 #define CMUX_SHIM_ARTIFACT_PAGE_H_
 
 #include <string>
-#include <string_view>
 
 namespace cmux_shim {
 inline constexpr char kArtifactFrameURL[] = "cmux-page://cmux.agent/__artifact";
@@ -16,33 +15,31 @@ inline constexpr char kArtifactCSP[] =
 inline constexpr char kArtifactPermissionsPolicy[] =
     "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()";
 
-inline bool IsArtifactFrameURL(std::string_view url) {
-  constexpr std::string_view kTarget(kArtifactFrameURL);
-  return url.size() >= kTarget.size() && url.compare(0, kTarget.size(), kTarget) == 0 &&
-         (url.size() == kTarget.size() || url[kTarget.size()] == '?' || url[kTarget.size()] == '#');
+inline bool IsArtifactFrameURL(const std::string& url) {
+  return url.substr(0, url.find_first_of("?#")) == kArtifactFrameURL;
 }
 
-inline bool IsPageOriginURL(std::string_view url, std::string_view origin) {
-  return url.size() >= origin.size() && url.compare(0, origin.size(), origin) == 0 &&
+inline bool IsPageOriginURL(const std::string& url, const std::string& origin) {
+  return url.compare(0, origin.size(), origin) == 0 &&
          (url.size() == origin.size() || url[origin.size()] == '/' || url[origin.size()] == '?' ||
           url[origin.size()] == '#');
 }
 
-inline bool IsAgentPageURL(std::string_view url) { return IsPageOriginURL(url, "cmux-page://cmux.agent"); }
+inline bool IsAgentPageURL(const std::string& url) { return IsPageOriginURL(url, "cmux-page://cmux.agent"); }
 
 // Pages whose srcdoc frames hold saved documents (PageDescriptor.passiveFrames): the agent page
 // and the Artifacts page. Such a frame can neither navigate nor load anything but inline media.
-inline bool IsPassiveFramePageURL(std::string_view url) {
+inline bool IsPassiveFramePageURL(const std::string& url) {
   return IsAgentPageURL(url) || IsPageOriginURL(url, "cmux-page://cmux.artifacts");
 }
 
 // The canonical artifact route is shared by exactly these parent origins. A prefix
 // match alone would also trust lookalike hosts, credentials or ports.
-inline bool IsArtifactParentPageURL(std::string_view url) {
+inline bool IsArtifactParentPageURL(const std::string& url) {
   return !IsArtifactFrameURL(url) && IsPassiveFramePageURL(url);
 }
 
-inline bool ArtifactContextRestricted(std::string_view frame, std::string_view parent) {
+inline bool ArtifactContextRestricted(const std::string& frame, const std::string& parent) {
   return IsArtifactFrameURL(frame) || IsArtifactFrameURL(parent) ||
          (frame == "about:srcdoc" && IsPassiveFramePageURL(parent));
 }
@@ -50,8 +47,8 @@ inline bool ArtifactContextRestricted(std::string_view frame, std::string_view p
 // Only an empty, direct child of an allowed page may load the bootstrap once.
 // After commit, self navigation (including refresh), children and srcdoc
 // replacement are denied, regardless of the destination's scheme.
-inline bool ArtifactNavigationRefused(bool main, std::string_view frame, std::string_view parent,
-                                      std::string_view target) {
+inline bool ArtifactNavigationRefused(bool main, const std::string& frame, const std::string& parent,
+                                      const std::string& target) {
   if (ArtifactContextRestricted(frame, parent)) return true;
   if (IsArtifactFrameURL(target)) {
     return main || target != kArtifactFrameURL || !IsArtifactParentPageURL(parent) ||
@@ -60,8 +57,8 @@ inline bool ArtifactNavigationRefused(bool main, std::string_view frame, std::st
   return false;
 }
 
-inline bool ArtifactResourceAllowed(std::string_view url, bool image_media_or_font) {
-  return image_media_or_font && (url.compare(0, 5, "data:") == 0 || url.compare(0, 5, "blob:") == 0);
+inline bool ArtifactResourceAllowed(const std::string& url, bool image_media_or_font) {
+  return image_media_or_font && (url.rfind("data:", 0) == 0 || url.rfind("blob:", 0) == 0);
 }
 
 // Parity with WebKit `AgentPaneNavigation.decision` + `URL.isAgentPanePreview`: inside an agent

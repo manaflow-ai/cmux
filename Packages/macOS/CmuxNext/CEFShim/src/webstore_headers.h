@@ -27,7 +27,6 @@
 
 #include <cctype>
 #include <string>
-#include <string_view>
 
 namespace cmux_shim {
 
@@ -35,64 +34,31 @@ inline constexpr const char* kWebStoreBrand = "Google Chrome";
 inline constexpr const char* kWebStoreHost = "chromewebstore.google.com";
 inline constexpr const char* kWebStorePromoHost = "ogads-pa.clients6.google.com";
 
-inline bool AsciiEqualsIgnoreCase(std::string_view a, std::string_view b) {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
-    if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// Zero-allocation host slice of an https URL (original case); empty for any other scheme.
-inline std::string_view HttpsHostView(std::string_view url) {
-  constexpr std::string_view kScheme = "https://";
-  if (url.size() < kScheme.size() || !AsciiEqualsIgnoreCase(url.substr(0, kScheme.size()), kScheme)) return {};
-  const size_t start = kScheme.size();
-  size_t end = url.find_first_of("/?#", start);
-  if (end == std::string_view::npos) end = url.size();
-  std::string_view host = url.substr(start, end - start);
-  if (size_t at = host.rfind('@'); at != std::string_view::npos) host = host.substr(at + 1);
-  if (size_t colon = host.find(':'); colon != std::string_view::npos) host = host.substr(0, colon);
-  return host;
-}
-
 // The lowercased host of an https URL; empty for any other scheme.
-inline std::string HttpsHost(std::string_view url) {
-  std::string_view view = HttpsHostView(url);
-  if (view.empty()) return {};
-  std::string host;
-  host.reserve(view.size());
-  for (char c : view) host.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+inline std::string HttpsHost(const std::string& url) {
+  const std::string scheme = "https://";
+  if (url.size() < scheme.size()) return {};
+  for (size_t i = 0; i < scheme.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(url[i])) != scheme[i]) return {};
+  }
+  const size_t start = scheme.size();
+  size_t end = url.find_first_of("/?#", start);
+  if (end == std::string::npos) end = url.size();
+  std::string host = url.substr(start, end - start);
+  if (size_t at = host.rfind('@'); at != std::string::npos) host = host.substr(at + 1);
+  if (size_t colon = host.find(':'); colon != std::string::npos) host = host.substr(0, colon);
+  for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return host;
-}
-
-enum class WebStoreTarget { kNone, kStore, kPromo };
-
-// Fast-path classification of a request URL without reading the browser's main frame or allocating.
-inline WebStoreTarget WebStoreURLTarget(std::string_view url) {
-  const std::string_view host = HttpsHostView(url);
-  if (host.empty()) return WebStoreTarget::kNone;
-  if (AsciiEqualsIgnoreCase(host, kWebStoreHost)) return WebStoreTarget::kStore;
-  if (AsciiEqualsIgnoreCase(host, kWebStorePromoHost)) return WebStoreTarget::kPromo;
-  return WebStoreTarget::kNone;
 }
 
 // Whether a request to `url`, made by a page whose top document is `page_url`,
 // gets the headers and brand: every store request, and the Google bar's promo
 // API when a store page asks. Nothing else, so other Google pages see cmux's
 // own Chromium.
-inline bool WebStoreSendsChromeHeaders(std::string_view url, std::string_view page_url) {
-  switch (WebStoreURLTarget(url)) {
-    case WebStoreTarget::kNone:
-      return false;
-    case WebStoreTarget::kStore:
-      return true;
-    case WebStoreTarget::kPromo:
-      return AsciiEqualsIgnoreCase(HttpsHostView(page_url), kWebStoreHost);
-  }
-  return false;
+inline bool WebStoreSendsChromeHeaders(const std::string& url, const std::string& page_url) {
+  const std::string host = HttpsHost(url);
+  if (host == kWebStoreHost) return true;
+  return host == kWebStorePromoHost && HttpsHost(page_url) == kWebStoreHost;
 }
 
 inline std::string WebStoreCopyright(int year) {

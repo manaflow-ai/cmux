@@ -66,16 +66,6 @@ int main() {
   ExpectBool(WebStoreSendsChromeHeaders("https://evil.test@chromewebstore.google.com/", ""), true, "userinfo is not the host");
   ExpectBool(WebStoreSendsChromeHeaders("https://chromewebstore.google.com@evil.test/", ""), false, "userinfo naming the store");
 
-  // Fast-path target classification avoids main-frame lookups on ordinary requests.
-  ExpectBool(cmux_shim::WebStoreURLTarget(store) == cmux_shim::WebStoreTarget::kStore, true, "target: store");
-  ExpectBool(cmux_shim::WebStoreURLTarget("HTTPS://ChromeWebStore.Google.com:443/x") == cmux_shim::WebStoreTarget::kStore,
-             true, "target: store mixed case and port");
-  ExpectBool(cmux_shim::WebStoreURLTarget(promo) == cmux_shim::WebStoreTarget::kPromo, true, "target: promo");
-  ExpectBool(cmux_shim::WebStoreURLTarget("https://github.com/manaflow-ai/cmux") == cmux_shim::WebStoreTarget::kNone,
-             true, "target: ordinary web request");
-  ExpectBool(cmux_shim::WebStoreURLTarget("http://chromewebstore.google.com/") == cmux_shim::WebStoreTarget::kNone,
-             true, "target: plain http store is none");
-
   // The two headers stay present (the store checks only that both are there).
   Expect(WebStoreCopyright(2026), "Copyright 2026 Manaflow. All rights reserved.", "copyright header");
 
