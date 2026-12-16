@@ -444,7 +444,10 @@ final class ComposerPullDownFramesUITests: XCTestCase {
                     // On the keyboard under the finger (checked per frame above), a step is the finger's own.
                     if frames[index].pull != nil, errors[index] <= Double(geometry.tolerance) { continue }
                     let step = rate(index)
-                    let before = index > 1 ? rate(index - 1) : 0
+                    // A step across skipped frames hides how the bar got there: it counts whole as the step before
+                    // (an ease-out starting during a skip draws its first, fastest frames there).
+                    let skippedBefore = index > 1 && frames[index - 1].t - frames[index - 2].t > period * 1.5
+                    let before = index > 1 ? (skippedBefore ? abs(edges[index - 1] - edges[index - 2]) : rate(index - 1)) : 0
                     let after = index + 1 < edges.count ? rate(index + 1) : 0
                     if step > 10, step > 2 * max(before, after) {
                         jumps += 1
