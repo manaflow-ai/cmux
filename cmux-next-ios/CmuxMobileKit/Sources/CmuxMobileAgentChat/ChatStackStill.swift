@@ -23,9 +23,9 @@ enum ChatStackStill {
 
     static var isOn: Bool {
         #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STACKSTILL"] { return asked == "on" }
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STACKSTILL"] { return asked != "off" }
         #endif
-        return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "on"
+        return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) != "off"
     }
 
     /// Whether the composer of a chat that opens is placed collapsed at once: its first turns came
