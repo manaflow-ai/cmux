@@ -142,6 +142,8 @@ def run_device(udid: str, bundle: str, env: dict[str, str], out: Path, video: bo
         assert recorder.stderr is not None
         for line in recorder.stderr:
             if line.startswith("recording"):
+                # The clip's first frame, on the console's clock: per-launch clips cut from it.
+                (out / f"{udid}.video-start").write_text(f"{time.time():.3f}\n")
                 break
             print(f"[{udid[:8]}] recorder: {line.rstrip()}", flush=True)
         rec_log = (out / f"{udid}.recorder.log").open("w")
