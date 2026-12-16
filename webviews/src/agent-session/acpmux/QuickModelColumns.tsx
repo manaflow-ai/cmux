@@ -2326,27 +2326,6 @@ function Columns({
             {model.tag}
           </span>
         )}
-        {(model.prepaidZdr || model.creditsRequired) && (
-          <button
-            type="button"
-            className="acpmux-cols-credits"
-            disabled={model.disabled}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              // A one-shot action, even on the running model. Never keep payment intent in pending
-              // row state, where a later arrow, effort change or search could replay it.
-              const next = shownFor(model);
-              const picked = { ...model, effort: next.effort, fast: fastNamed(model, next.fast) };
-              const setup = query && menu.search ? menu.search.pick(picked, true) : families.onPick(picked, true);
-              if (!setup) close();
-            }}
-          >
-            {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")}
-          </button>
-        )}
         {stars && (
           <button
             type="button"
@@ -2676,6 +2655,24 @@ function Columns({
                     }}
                   />
                 </div>
+                {/* Tab from search reaches only the highlighted model's action. Keep it outside the
+                    listbox and remount it if a catalog update changes the target under focus. */}
+                {!locked && hl >= 0 && focus && setting && (focus.prepaidZdr || focus.creditsRequired) && (
+                  <button
+                    key={focusKey}
+                    type="button"
+                    className="acpmux-cols-credits"
+                    disabled={focusOff}
+                    onClick={() => {
+                      // Payment is a single explicit pick, never part of the pending row or effort.
+                      const model = { ...focus, effort: setting.effort, fast: fastNamed(focus, setting.fast) };
+                      const setup = query && menu.search ? menu.search.pick(model, true) : families.onPick(model, true);
+                      if (!setup) close();
+                    }}
+                  >
+                    {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")} · {focus.name}
+                  </button>
+                )}
                 <div className="acpmux-cols-strips">
                   <hr className="acpmux-cols-sep" />
                 </div>

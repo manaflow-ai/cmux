@@ -800,12 +800,28 @@ const openIncluded =
       if (note?.textContent !== label || !note.clientWidth || note.scrollWidth > note.clientWidth + 1)
         throw new Error("Missing or clipped privacy note on " + names[index] + ": " + note?.textContent);
     }
-    const actions = [...ctx.document.querySelectorAll<HTMLButtonElement>(".acpmux-cols-row .acpmux-cols-credits")];
+    const action = () => ctx.document.querySelector<HTMLButtonElement>(".acpmux-cols-credits");
     if (prepaid) {
-      if (actions.length !== rows.length || actions.some((button, index) =>
-        !rows[index]?.contains(button) || button.textContent !== "Use credits · ZDR" || button.disabled))
-        throw new Error("each dual offer needs its own prepaid ZDR action");
-    } else if (actions.length) throw new Error("an account with no prepaid offer must not be asked for credits");
+      for (const [index, name] of expected.entries()) {
+        if (index) await ctx.press("ArrowDown");
+        const button = action();
+        if (
+          !button ||
+          button.closest('[role="listbox"]') ||
+          button.disabled ||
+          button.textContent !== `Use credits · ZDR · ${name}` ||
+          !button.clientWidth ||
+          button.scrollWidth > button.clientWidth + 1 ||
+          button.scrollHeight > button.clientHeight + 1
+        )
+          throw new Error("Missing, stale or clipped prepaid ZDR action for " + name);
+      }
+      await ctx.press("ArrowUp");
+      await ctx.press("ArrowUp");
+      await ctx.press("Tab");
+      if (ctx.document.activeElement !== action() || action()?.textContent !== "Use credits · ZDR · DeepSeek V4.1 Flash")
+        throw new Error("Tab must reach the highlighted model's credit action");
+    } else if (action()) throw new Error("an account with no prepaid offer must not be asked for credits");
   };
 
 const openMode: Play = async (ctx) => {
@@ -983,7 +999,7 @@ export default componentEntry<Props>({
     },
     "cloud-prepaid": {
       height: 520,
-      note: "A prepaid balance unlocks an explicit ZDR action on each model. Its main row stays free.",
+      note: "The prepaid ZDR action names the highlighted model. Its main row stays free.",
       props: { included: "prepaid" },
       play: openIncluded("Free · Non-ZDR", true),
     },

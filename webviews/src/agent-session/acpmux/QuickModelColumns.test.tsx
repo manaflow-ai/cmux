@@ -35,6 +35,9 @@ function installDom(): HTMLElement {
     "navigator",
     "Node",
     "HTMLElement",
+    "HTMLButtonElement",
+    "HTMLInputElement",
+    "ShadowRoot",
     "Element",
     "KeyboardEvent",
     "MutationObserver",
@@ -50,6 +53,9 @@ function installDom(): HTMLElement {
     navigator: dom.window.navigator,
     Node: dom.window.Node,
     HTMLElement: dom.window.HTMLElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
+    ShadowRoot: dom.window.ShadowRoot,
     Element: dom.window.Element,
     KeyboardEvent: dom.window.KeyboardEvent,
     MutationObserver: dom.window.MutationObserver,
@@ -2105,6 +2111,8 @@ test("a row with a note is marked for the one-line layout and its note names its
   expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
 });
 
+const creditsAction = () => popup().querySelector<HTMLButtonElement>(".acpmux-cols-credits");
+
 test("only the credits button can select prepaid ZDR, including on the current model", async () => {
   const shared = model("particle", "Particle-1", { inferenceMode: "free", prepaidZdr: true, tag: "Free · Non-ZDR" });
   const paid = model("particle", "Paid", { inferenceMode: "zdr", creditsRequired: true });
@@ -2114,15 +2122,60 @@ test("only the credits button can select prepaid ZDR, including on the current m
   });
   await click(row("Paid"));
   expect(calls.picks).toHaveLength(0);
+  expect(creditsAction()?.textContent).toBe("Use credits · ZDR · Paid");
   await click(row("Particle-1"));
   expect(calls.picks).toMatchObject([{ id: shared.id, inferenceMode: "free" }]);
   expect(calls.paidPicks).toEqual([]);
-  const button = row("Particle-1").querySelector<HTMLButtonElement>(".acpmux-cols-credits")!;
-  expect(button.textContent).toContain("Use credits · ZDR");
+  const button = creditsAction()!;
+  expect(button.closest("[role=listbox]")).toBeNull();
+  expect(button.textContent).toBe("Use credits · ZDR · Particle-1");
   await click(button);
   expect(calls.paidPicks).toEqual([shared.id]);
   expect(calls.picks).toHaveLength(2);
   expect(calls.open).toBe(false);
+});
+
+for (const key of ["Enter", "Space"]) {
+  test(`prepaid ZDR follows the highlighted model on Tab and picks it once with ${key}`, async () => {
+    const first = model("particle", "Particle-1", { inferenceMode: "free", prepaidZdr: true });
+    const second = model("particle", "DeepSeek", { inferenceMode: "free", prepaidZdr: true });
+    const calls = await openMenu([{ ...particle, models: [first, second] }, claude], "medium", undefined, {
+      family: "particle",
+      current: first.id,
+    });
+    const { syntheticKey } = await import("../../gallery/frame/playRunner");
+    const initial = creditsAction()!;
+    popup().querySelector<HTMLInputElement>("input[type=search]")!.focus();
+    await act(async () => syntheticKey("ArrowDown"));
+    expect(initial.isConnected).toBe(false);
+    await act(async () => syntheticKey("Tab"));
+    expect(document.activeElement).toBe(creditsAction()!);
+    expect(creditsAction()?.textContent).toBe("Use credits · ZDR · DeepSeek");
+    expect(calls.picks).toEqual([]);
+    await act(async () => syntheticKey(key));
+    expect(calls.paidPicks).toEqual([second.id]);
+    expect(calls.picks).toMatchObject([{ id: second.id }]);
+    expect(calls.open).toBe(false);
+  });
+}
+
+test("prepaid ZDR search drops stale actions and keeps the named reasoning level", async () => {
+  const first = model("particle", "Particle-1", { prepaidZdr: true });
+  const second = model("particle", "DeepSeek", { prepaidZdr: true, efforts: ["low", "high"] });
+  const off = model("particle", "Disabled", { disabled: true, creditsRequired: true });
+  const calls = await openMenu([{ ...particle, models: [first, second, off] }, claude], "medium", undefined, {
+    family: "particle",
+    current: first.id,
+  });
+  await search("no matches");
+  expect(creditsAction()).toBeNull();
+  await search("disabled");
+  expect(creditsAction()?.disabled).toBe(true);
+  await search("deepseek high");
+  expect(creditsAction()?.textContent).toBe("Use credits · ZDR · DeepSeek");
+  await click(creditsAction()!);
+  expect(calls.paidPicks).toEqual([second.id]);
+  expect(calls.picks).toMatchObject([{ id: second.id, effort: "high" }]);
 });
 
 test("an entry the plan includes names that in its profile footer, never CLI login", async () => {

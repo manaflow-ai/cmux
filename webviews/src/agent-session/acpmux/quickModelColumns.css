@@ -830,7 +830,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 .acpmux-cols-detail { color: var(--agent-muted); font-size: var(--text-detail); }
 .acpmux-cols-tag { color: var(--agent-muted); font-size: var(--text-caption); }
 /* A short, fixed width menu still has room for the entire price and privacy note below the name.
-   Leave the end column free for the check and the hover star, including next to a wrapped action. */
+   Leave the end column free for the check and the hover star. */
 .acpmux-cols-row[data-inference] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -838,11 +838,10 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 }
 .acpmux-cols-row[data-inference] > .acpmux-cols-check { grid-area: 1 / 2; }
 .acpmux-cols-credits {
-  grid-column: 1;
-  justify-self: start;
-  max-width: 100%;
-  margin-block-start: 0.125em;
-  padding: 0.125em 0.5em;
+  grid-area: 4 / 1 / 5 / -1;
+  min-width: 0;
+  margin: var(--acpmux-cols-pad);
+  padding: var(--ds-space-1) var(--acpmux-cols-inline);
   border: 0;
   border-radius: var(--ui-row-radius, 4px);
   background: var(--ds-surface-inset);
@@ -851,7 +850,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   font-size: var(--text-caption);
   white-space: normal;
   overflow-wrap: anywhere;
-  text-align: start;
+  text-align: center;
 }
 .acpmux-cols-credits:is(:hover, :focus-visible) { text-decoration: underline; }
 .acpmux-cols-check {
