@@ -270,7 +270,6 @@ class Selector:
         for target, importers in self.graph.importers.items():
             for source in importers:
                 self.imports.setdefault(source, set()).add(target)
-        self._closures: dict[str, set[str]] = {}
         untracked = {f for f, text in self.text.items() if outside_doc(UNTRACKED, text)
                      or (not f.startswith(WEB + "src/") or f in self.graph.tests) and UNTRACKED_OUTSIDE_SRC.search(text)}
         reviewed = {f for f, digest in RUNTIME_LOADS.items() if NARROW and f in self.text
@@ -283,8 +282,6 @@ class Selector:
             for target in (*GALLERY_ROOTS, *entries):
                 self.imports.setdefault(test, set()).add(target)
                 self.graph.importers.setdefault(target, set()).add(test)
-        if self.gallery:
-            self._closures.clear()
         self.css_texts: dict[str, str] | None = None
         self.gallery_outside = [root.rstrip("/") + "/" for root in self.fixture_roots()]
 
@@ -454,19 +451,10 @@ class Selector:
 
     def closure(self, path: str) -> set[str]:
         """`path` and every module it imports, transitively."""
-        cached = self._closures.get(path)
-        if cached is not None:
-            return cached
-        seen, frontier = {path}, {path}
+        seen, frontier = {path}, [path]
         while frontier:
-            nxt: set[str] = set()
-            for f in frontier:
-                for i in self.imports.get(f, ()):
-                    if i not in seen:
-                        seen.add(i)
-                        nxt.add(i)
-            frontier = nxt
-        self._closures[path] = seen
+            frontier = [i for f in frontier for i in self.imports.get(f, ()) if i not in seen]
+            seen.update(frontier)
         return seen
 
     def reaching(self, path: str) -> set[str]:
@@ -581,12 +569,9 @@ def outside_doc(pattern: re.Pattern[str], text: str) -> bool:
     narrow)."""
     if not NARROW:
         return bool(pattern.search(text))
-    matches = list(pattern.finditer(text))
-    if not matches:
-        return False
     docs = [m.span() for m in DOC_COMMENT.finditer(text)] if "/**" in text else []
     docs += [m.span() for m in LINE_COMMENT.finditer(text)] if "//" in text else []
-    return any(not any(a <= m.start() < b for a, b in docs) for m in matches)
+    return any(not any(a <= m.start() < b for a, b in docs) for m in pattern.finditer(text))
 
 
 def call_args(text: str, name: str) -> list[str]:

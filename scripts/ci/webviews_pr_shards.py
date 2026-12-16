@@ -234,47 +234,8 @@ def shard_files(repo: Path, shard: int, count: int, selected: set[str] | None) -
     return {wa.WEB + line for line in out.splitlines() if line}
 
 
-_DEFAULT_SHARD_FILES = shard_files
-
-
-def all_shard_files(repo: Path, count: int, selected: set[str] | None,
-                    shards: list[int] | None = None) -> dict[int, set[str]]:
-    """Every requested shard's test files (repo paths) in one run-webviews-tests.sh pass (instead of COUNT spawns).
-
-    When a test monkeypatches shard_files, delegates to shard_files for each requested shard so test doubles keep
-    working identically.
-    """
-    wanted = list(range(1, count + 1)) if shards is None else list(shards)
-    if shard_files is not _DEFAULT_SHARD_FILES:
-        return {shard: shard_files(repo, shard, count, selected) for shard in wanted}
-    env = dict(os.environ, CMUX_WEB_TEST_LIST_ALL_SHARDS="1", CMUX_WEB_TEST_SHARD_COUNT=str(count))
-    env.pop("CMUX_WEB_TEST_SHARD", None)
-    env.pop("CMUX_WEB_TEST_LIST_ONLY", None)
-    env.pop("CMUX_WEB_TEST_FILES", None)
-    env.pop("CMUX_WEB_TEST_FILES_FROM", None)
-    with tempfile.NamedTemporaryFile("w", suffix=".files", delete=False) as listing:
-        if selected:
-            listing.write("\n".join(sorted(f.removeprefix(wa.WEB) for f in selected)) + "\n")
-            env["CMUX_WEB_TEST_FILES_FROM"] = listing.name
-    try:
-        out = subprocess.run(["bash", str(RUNNER)], cwd=repo / "webviews", env=env, capture_output=True, text=True,
-                             check=True).stdout
-    except subprocess.CalledProcessError as err:
-        tail = (err.stderr or "").strip().splitlines()[-3:]
-        raise RuntimeError(f"run-webviews-tests.sh exit {err.returncode}: {' | '.join(tail)[-400:]}") from err
-    finally:
-        os.unlink(listing.name)
-    by_shard: dict[int, set[str]] = {s: set() for s in range(1, count + 1)}
-    for line in out.splitlines():
-        if not line:
-            continue
-        shard_str, _, rel = line.partition("\t")
-        by_shard[int(shard_str)].add(wa.WEB + rel)
-    return by_shard
-
-
 def with_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[str],
-                hits: dict[int, set[str]], split: dict[int, set[str]] | None = None) -> dict[int, list[str]]:
+                hits: dict[int, set[str]]) -> dict[int, list[str]]:
     """Shard 1's touched tests (webviews-relative, maybe none): its own, as it splits SELECTED (None: every file), and
     every touched test in the shards past 1 that HITS holds (each shard's touched tests, repo paths).
 
@@ -283,7 +244,7 @@ def with_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[s
     (the lowest shard holding one): that job paid its own checkout, install, bundle build and engines, about 5 min
     on the owned runner, for a median of 1 test file (11-22 20Z to 11-23 02Z), and shard 1 pays them already.
     """
-    mine = ((split[1] if split is not None and 1 in split else shard_files(repo, 1, count, selected)) & direct) if direct else set()
+    mine = shard_files(repo, 1, count, selected) & direct if direct else set()
     for hit in hits.values():
         mine |= hit
     return {1: sorted(f.removeprefix(wa.WEB) for f in mine)}
@@ -297,9 +258,9 @@ FOLD_MAX = 40
 
 
 def fold_into_shard1(repo: Path, count: int, selected: set[str] | None, direct: set[str],
-                     own: dict[int, list[str]], split: dict[int, set[str]] | None = None) -> dict[int, list[str]]:
+                     own: dict[int, list[str]]) -> dict[int, list[str]]:
     """Shard 1's touched tests plus every test OWN names, as one list for shard 1 alone."""
-    mine = with_shard1(repo, count, selected, direct, {}, split=split)[1]
+    mine = with_shard1(repo, count, selected, direct, {})[1]
     extra = [f for files in own.values() for f in files]
     return {1: sorted({*mine, *extra})}
 
@@ -329,34 +290,32 @@ def pick(repo: Path, base: str, head: str, count: int) -> tuple[list[int], str, 
         sample = sampled_shards(head_sha, count)
         # The sampled shards run their whole split (the selection is every file for these inputs); touched tests
         # in the other shards past 1 run in shard 1, as below.
-        needed = [shard for shard in everything[1:] if shard not in sample]
-        split = all_shard_files(repo, count, None, needed) if direct else {}
-        hits = {shard: split[shard] & direct for shard in needed if direct}
+        hits = {shard: shard_files(repo, shard, count, None) & direct for shard in everything[1:]
+                if direct and shard not in sample}
         hits = {shard: hit for shard, hit in hits.items() if hit}
         outside = sum(len(hit) for hit in hits.values())
         why = (f"{', '.join(sampled_inputs)} changed: shard 1 and {SAMPLE_WHY} {','.join(map(str, sample))} of "
                f"{count} (from head {head_sha[:12]})" + (f", and {outside} touched tests in shard 1" if hits else ""))
-        return sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits, split=split)
+        return sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits)
     direct, why = touched(selector, files)
     if direct is None:
         return everything, why, {}
     if not direct:
         return [1], "the change touches no webviews test", {1: []}
     selected, _ = selector.select(files)  # what each shard runs (None: every file), as the shards pick it
-    split = all_shard_files(repo, count, selected, everything[1:])
-    hits = {shard: split[shard] & direct for shard in everything[1:]}
+    hits = {shard: shard_files(repo, shard, count, selected) & direct for shard in everything[1:]}
     hits = {shard: hit for shard, hit in hits.items() if hit}
     if not hits:
-        return [1], f"{len(direct)} touched tests, all in shard 1", with_shard1(repo, count, selected, direct, {}, split=split)
+        return [1], f"{len(direct)} touched tests, all in shard 1", with_shard1(repo, count, selected, direct, {})
     # One job carries every touched test outside shard 1: a dozen files do not need a runner each, and each shard
     # job pays its own checkout, install and engines before its first test. It takes the lowest picked number.
     first = min(hits)
     own = {first: sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)}
     if len(own[first]) <= FOLD_MAX:
         return ([1], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 folded into shard 1's job",
-                fold_into_shard1(repo, count, selected, direct, own, split=split))
+                fold_into_shard1(repo, count, selected, direct, own))
     return ([1, first], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 in one job",
-            {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
+            {**own, **with_shard1(repo, count, selected, direct, {})})
 
 
 def classes_on() -> bool:
@@ -523,31 +482,29 @@ def classify(repo: Path, base: str, head: str, count: int) -> tuple[str, list[in
         head_sha = subprocess.run(["git", "-C", str(repo), "rev-parse", head], capture_output=True, text=True,
                                   check=True).stdout.strip()
         sample = sampled_shards(head_sha, count)
-        needed = [shard for shard in everything[1:] if shard not in sample]
-        split = all_shard_files(repo, count, None, needed) if direct else {}
-        hits = {shard: split[shard] & direct for shard in needed if direct}
+        hits = {shard: shard_files(repo, shard, count, None) & direct for shard in everything[1:]
+                if direct and shard not in sample}
         hits = {shard: hit for shard, hit in hits.items() if hit}
         outside = sum(len(hit) for hit in hits.values())
         more = f" (and {len(wide) - 1} more)" if len(wide) > 1 else ""
         why = (f"{wide[0]}{more}: shard 1 and {SAMPLE_WHY} {','.join(map(str, sample))} of {count} (from head "
                f"{head_sha[:12]})" + (f", and {outside} touched tests in shard 1" if hits else ""))
-        return "sampled", sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits, split=split)
+        return "sampled", sorted({1, *sample}), why, with_shard1(repo, count, None, direct, hits)
     if not direct:
         return "sampled", [1], "the change touches no webviews test: shard 1's checks, no test file", {1: []}
     selected, _ = selector.select(rest)
-    split = all_shard_files(repo, count, selected, everything[1:])
-    hits = {shard: split[shard] & direct for shard in everything[1:]}
+    hits = {shard: shard_files(repo, shard, count, selected) & direct for shard in everything[1:]}
     hits = {shard: hit for shard, hit in hits.items() if hit}
     if not hits:
         return ("sampled", [1], f"{len(direct)} touched tests, all in shard 1",
-                with_shard1(repo, count, selected, direct, {}, split=split))
+                with_shard1(repo, count, selected, direct, {}))
     first = min(hits)
     own = {first: sorted(f.removeprefix(wa.WEB) for hit in hits.values() for f in hit)}
     if len(own[first]) <= FOLD_MAX:
         return ("sampled", [1], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 folded into shard 1's job",
-                fold_into_shard1(repo, count, selected, direct, own, split=split))
+                fold_into_shard1(repo, count, selected, direct, own))
     return ("sampled", [1, first], f"{len(direct)} touched tests, {len(own[first])} outside shard 1 in one job",
-            {**own, **with_shard1(repo, count, selected, direct, {}, split=split)})
+            {**own, **with_shard1(repo, count, selected, direct, {})})
 
 
 HOW_FULL = ("To run every shard, add the `full-ci` label and re-run (into feat-cmux-next the post-merge batch runs "
@@ -567,10 +524,9 @@ def files_of(repo: Path, base: str, head: str, count: int, shards: list[int],
     """The test files SHARDS run for BASE..HEAD (webviews-relative), as each splits them, and every touched test list
     DIRECT (--direct-out's map) hands a shard: shard 1 runs touched tests from the other shards' shares."""
     selected, _ = wa.Selector(repo).select(wa.changed(repo, base, head))
-    split = all_shard_files(repo, count, selected, shards)
     out: set[str] = set()
     for shard in shards:
-        out |= split[shard]
+        out |= shard_files(repo, shard, count, selected)
     names = {f.removeprefix(wa.WEB) for f in out}
     for listed in (direct or {}).values():
         names |= set(listed)

@@ -346,8 +346,7 @@ text = os.environ.get("CMUX_WEB_TEST_FILES", "")
 if os.environ.get("CMUX_WEB_TEST_FILES_FROM"):
     text += "\n" + pathlib.Path(os.environ["CMUX_WEB_TEST_FILES_FROM"]).read_text()
 wanted = [line.strip() for line in text.splitlines() if line.strip()]
-listed_set = set(listed)
-missing = [name for name in wanted if name not in listed_set]
+missing = [name for name in wanted if name not in listed]
 if missing:
     sys.exit("error: CMUX_WEB_TEST_FILES names files that are not webviews test files: " + ", ".join(missing))
 selected = set(wanted)
@@ -428,36 +427,6 @@ durations="${CMUX_WEB_TEST_DURATIONS:-/dev/null}"
 # same node_modules/.vite, and each loses files the other wrote. `"dev",` is the argument a file
 # passes when it spawns `vp dev` itself, `configFile: …` one that calls createServer. `--null`, not `-Z`: BSD grep reads -Z as decompress.
 dev_servers='vite\.config\.(acpmux-pane\.mjs|gallery-dev\.ts)|"dev",|configFile: path\.join\(webviews, "vite\.config'
-if [ "${CMUX_WEB_TEST_LIST_ALL_SHARDS:-}" = 1 ]; then
-  if [[ ! "$shard_count" =~ ^[1-9][0-9]*$ ]]; then
-    echo "error: CMUX_WEB_TEST_SHARD_COUNT must be a positive integer" >&2
-    exit 2
-  fi
-  if [ ! -s "$results/files" ]; then
-    echo "error: no webviews test files found under $PWD" >&2
-    exit 1
-  fi
-  xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/all-serial" || true
-  python3 "$shards_py" assign-all "$results/files" "$results/all-serial" "$durations" "$shard_count" \
-    ${split_widths:+"$split_widths"} > "$results/all-shards"
-  if { [ -n "${CMUX_WEB_TEST_REUSED:-}" ] && [ -s "$CMUX_WEB_TEST_REUSED" ]; } || \
-     { [ -n "${CMUX_WEB_TEST_HELD_REDS:-}" ] && [ -s "$CMUX_WEB_TEST_HELD_REDS" ]; }; then
-    python3 - "$results/all-shards" "${CMUX_WEB_TEST_REUSED:-}" "${CMUX_WEB_TEST_HELD_REDS:-}" <<'PY'
-import pathlib
-import sys
-
-drop = set()
-for arg in sys.argv[2:]:
-    if arg and pathlib.Path(arg).is_file():
-        drop.update(line.strip() for line in pathlib.Path(arg).read_text().splitlines() if line.strip())
-kept = [line for line in pathlib.Path(sys.argv[1]).read_text().splitlines(True)
-        if line.rstrip("\n").split("\t", 1)[1] not in drop]
-pathlib.Path(sys.argv[1]).write_text("".join(kept))
-PY
-  fi
-  cat "$results/all-shards"
-  exit 0
-fi
 if [ -n "$shard" ] || [ -n "$shard_count" ]; then
   if [[ ! "$shard" =~ ^[1-9][0-9]*$ || ! "$shard_count" =~ ^[1-9][0-9]*$ || "$shard" -gt "$shard_count" ]]; then
     echo "error: CMUX_WEB_TEST_SHARD and CMUX_WEB_TEST_SHARD_COUNT must be a valid one-based shard" >&2
