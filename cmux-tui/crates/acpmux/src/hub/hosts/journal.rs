@@ -1013,9 +1013,12 @@ impl WorkFold {
                 }
             }
             ("out", "response") if current => {
-                if let Some(id) = e.msg.get("id").map(Value::to_string) {
+                if let Some(id_value) = e.msg.get("id") {
+                    // The request's own id, as JSON: `Value == String` compares a string id's
+                    // text with the quoted key `to_string` gives, so it never matched.
+                    let id = id_value.to_string();
                     self.open_request_ids.remove(&id);
-                    self.requests.retain(|(r, ..)| *r != id);
+                    self.requests.retain(|(r, ..)| r != id_value);
                     self.answered.insert(id);
                 }
             }

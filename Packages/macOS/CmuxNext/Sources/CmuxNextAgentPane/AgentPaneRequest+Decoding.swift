@@ -88,6 +88,10 @@ extension AgentPaneRequest {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return
         }
+        if AgentPaneCloudHybridKeepCountRequest.methods.contains(method) {
+            self = AgentPaneCloudHybridKeepCountRequest(method: method, params: params).map(Self.cloudHybridKeepCount) ?? .unsupported(method)
+            return
+        }
         if AgentPaneGitHubRequest.methods.contains(method) {
             self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method)
             return
