@@ -3132,44 +3132,12 @@ html.cmux-immersive cmux-live-note {
   display: block;
 }
 
-.imm-mobile-copy-btn {
-  position: relative;
-  border: none;
-  background: transparent;
-  padding: 4px 0;
+.imm-mobile-url {
   color: var(--imm-ink-56);
   font-size: 12px;
   font-weight: var(--weight-medium, 500);
-  font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--imm-gap-5);
-  min-width: 112px;
+  line-height: 1.4;
   white-space: nowrap;
-  transition: color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
-}
-
-.imm-mobile-copy-btn::before {
-  content: "";
-  position: absolute;
-  inset: var(--imm-inset-hit);
-}
-
-.imm-mobile-copy-btn .imm-row-detail {
-  margin-top: 0;
-  font-size: inherit;
-  color: inherit;
-}
-
-.imm-mobile-copy-btn[data-copied="true"] {
-  color: var(--imm-ink-94);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .imm-mobile-copy-btn:hover {
-    color: var(--imm-ink-94);
-  }
 }
 
 .imm-mobile-right {
