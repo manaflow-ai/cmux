@@ -58,6 +58,10 @@ ZERO_REST_PREPARE_PRODUCERS = (
     "8f2d3e1b37d8f68507a9c2755fff860254f43115",  # + #85230/#85287/#85294/#85314/#85303 (d8c8d3de1c6a)
     "7b791678e6c1f2b6b826aa3081252931d9077f23",  # + #85331 (prepare public app permissions before signing, 64c06ac766cf)
 )
+PREPARE_ONLY_TAG_SELECTOR = "b46ef6dfb19b8a02e7b416dbdacfa903e1483036"  # + #85342 (Prepare ONLY run-name)
+PREPARE_ONLY_PRODUCERS = (
+    "c4062f711162cfee4e66c1071066a08e8903dc08",  # + #85331/#85348/#85342 (feat-cmux-next b571c7317f09)
+)
 REVIEWED_PRODUCERS = {
     BLOBS[PRODUCER]: BLOBS,
     TAG_ROUTE[PRODUCER]: TAG_ROUTE,
@@ -77,6 +81,15 @@ REVIEWED_PRODUCERS = {
             ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
         }
         for workflow_sha in ZERO_REST_PREPARE_PRODUCERS
+    },
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_prepare.py": PREPARE_ZERO_REST,
+            ".github/scripts/public_release_tag.py": PREPARE_ONLY_TAG_SELECTOR,
+        }
+        for workflow_sha in PREPARE_ONLY_PRODUCERS
     },
 }
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
