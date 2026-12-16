@@ -106,6 +106,8 @@ struct FrameState {
     packets: usize,
     arrived: usize,
     keyframe: bool,
+    /// Its last packet left the Mac.
+    closed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -156,6 +158,8 @@ struct Scenario {
     /// From when every frame is as large as a keyframe (never: `u64::MAX`):
     /// the page changes all over and the encoder cannot make it smaller.
     full_frames_from_us: u64,
+    /// How large the page's keyframes are.
+    keyframe_bytes: usize,
     /// When the link turns slow (never: `u64::MAX`).
     slow_at_us: u64,
     loss_permille: u64,
@@ -190,6 +194,8 @@ fn run(scenario: &Scenario) -> Measured {
     let mut frame_no = 0u64;
     let mut next_frame_us = 0u64;
     let mut held_frames = 0usize;
+    // Frames whose packets have not all left the lane yet, oldest first.
+    let mut leaving: VecDeque<u64> = VecDeque::new();
 
     let mut measured = Measured {
         offered_bytes: 0,
@@ -242,7 +248,7 @@ fn run(scenario: &Scenario) -> Measured {
                         sent[index].arrived = true;
                         let frame = frames.entry(packet.frame).or_default();
                         frame.arrived += 1;
-                        if frame.arrived == frame.packets {
+                        if frame.closed && frame.arrived == frame.packets {
                             if frame.keyframe && packet.frame >= broke_at_frame {
                                 waits_for_keyframe = false;
                             }
@@ -338,6 +344,7 @@ fn run(scenario: &Scenario) -> Measured {
             }
         }
         // The source's next frame.
+        let mut departing = Vec::new();
         if now >= next_frame_us {
             next_frame_us += FRAME_US;
             core.expire(now);
@@ -356,7 +363,7 @@ fn run(scenario: &Scenario) -> Measured {
                 };
                 let one = (rate / 8 / 60) as usize;
                 let bytes = if keyframe {
-                    KEYFRAME_BYTES
+                    scenario.keyframe_bytes
                 } else if now >= scenario.full_frames_from_us {
                     KEYFRAME_BYTES
                 } else if scenario.coalesces {
@@ -364,11 +371,12 @@ fn run(scenario: &Scenario) -> Measured {
                 } else {
                     one
                 };
+                let refused = core.state().frames_refused;
                 let packets = core.frame(
                     &OutgoingFrame { access_unit: access_unit(keyframe, bytes, 5), capture_us: now },
                     now,
                 );
-                if packets.is_empty() {
+                if core.state().frames_refused > refused {
                     held_frames += 1;
                     if measuring {
                         measured.refused_frames += 1;
@@ -382,22 +390,34 @@ fn run(scenario: &Scenario) -> Measured {
                             measured.keyframes += 1;
                         }
                     }
-                    frames.insert(frame_no, FrameState { packets: packets.len(), arrived: 0, keyframe });
-                    for packet in &packets {
-                        let ext = packet.header.get_extension(crate::media::DEFAULT_TWCC_EXT_ID).unwrap();
-                        let twcc_seq = u16::from_be_bytes([ext[0], ext[1]]);
-                        let rtp_seq = packet.header.sequence_number;
-                        first_seq.get_or_insert(rtp_seq);
-                        let bytes = packet.payload.len() + 40;
-                        let index = sent.len();
-                        sent.push(Sent { rtp_seq, twcc_seq, bytes, frame: frame_no, arrived: false });
-                        assert!(guard.allow(rtp_seq, bytes, at(now)), "an original always goes");
-                        if let Some(arrives) = link.offer(bytes, now) {
-                            order += 1;
-                            events.push(Reverse((arrives, order, Event::Arrive(index))));
-                        }
-                    }
+                    frames.insert(frame_no, FrameState { keyframe, ..FrameState::default() });
+                    leaving.push_back(frame_no);
                 }
+                departing = packets;
+            }
+        }
+        // What leaves the lane now: the frame's first packets at once, the
+        // rest as the lane paces them.
+        departing.extend(core.take_due(now));
+        for packet in &departing {
+            let ext = packet.header.get_extension(crate::media::DEFAULT_TWCC_EXT_ID).unwrap();
+            let twcc_seq = u16::from_be_bytes([ext[0], ext[1]]);
+            let rtp_seq = packet.header.sequence_number;
+            first_seq.get_or_insert(rtp_seq);
+            let bytes = packet.payload.len() + 40;
+            let index = sent.len();
+            let frame = *leaving.front().expect("a packet belongs to a frame");
+            let state = frames.get_mut(&frame).expect("the frame is known");
+            state.packets += 1;
+            if packet.header.marker {
+                state.closed = true;
+                leaving.pop_front();
+            }
+            sent.push(Sent { rtp_seq, twcc_seq, bytes, frame, arrived: false });
+            assert!(guard.allow(rtp_seq, bytes, at(now)), "an original always goes");
+            if let Some(arrives) = link.offer(bytes, now) {
+                order += 1;
+                events.push(Reverse((arrives, order, Event::Arrive(index))));
             }
         }
         if now.is_multiple_of(1_000_000) {
@@ -440,6 +460,7 @@ fn a_heavy_page_fits_a_link_that_turned_slow() {
         encoder_follows: true,
         coalesces: false,
         full_frames_from_us: u64::MAX,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
         from_us: slow_at + 3_000_000,
@@ -477,6 +498,7 @@ fn a_heavy_page_fits_a_slow_link_that_also_loses_packets() {
         encoder_follows: true,
         coalesces: false,
         full_frames_from_us: u64::MAX,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 20,
         from_us: slow_at + 3_000_000,
@@ -507,6 +529,7 @@ fn a_heavy_page_on_a_fast_link_keeps_every_frame() {
         encoder_follows: true,
         coalesces: false,
         full_frames_from_us: u64::MAX,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: u64::MAX,
         loss_permille: 0,
         from_us: 3_000_000,
@@ -526,6 +549,7 @@ fn a_light_page_on_a_slow_lossy_link_is_not_held_back() {
         encoder_follows: true,
         coalesces: false,
         full_frames_from_us: u64::MAX,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 20,
         from_us: slow_at + 3_000_000,
@@ -547,6 +571,7 @@ fn a_heavy_page_whose_encoder_keeps_its_rate_still_fits_the_slow_link() {
         encoder_follows: false,
         coalesces: false,
         full_frames_from_us: u64::MAX,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
         from_us: slow_at + 3_000_000,
@@ -594,6 +619,7 @@ fn a_capped_lane_whose_frames_turn_as_large_as_keyframes_is_still_raised() {
         encoder_follows: false,
         coalesces: false,
         full_frames_from_us: slow_at + 6_000_000,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
         from_us: slow_at + 6_000_000,
@@ -628,6 +654,7 @@ fn sparse_large_frames_on_a_slow_link_do_not_freeze_the_controller() {
         encoder_follows: false,
         coalesces: true,
         full_frames_from_us: u64::MAX,
+        keyframe_bytes: KEYFRAME_BYTES,
         slow_at_us: slow_at,
         loss_permille: 0,
         from_us: slow_at + 19_000_000,
@@ -642,4 +669,43 @@ fn sparse_large_frames_on_a_slow_link_do_not_freeze_the_controller() {
         m.dropped_packets,
         m.offered_packets
     );
+}
+
+/// Pair check M4 on B7 (cmuxterm-hq reports/latency-20261211/verify/B7): the
+/// page's keyframes were about 190 KB, 160 packets, and the link's queue
+/// holds 100. Each keyframe lost its tail, the phone asked for another, and
+/// for two minutes the lane sat at its 250 kbit/s floor with a fifth of its
+/// packets dropped on a link it used a third of, the phone at 1 fps or
+/// frozen. From 5 s after the change, for 20 s: next to nothing is dropped
+/// at the bottleneck, the target leaves the floor and the picture moves.
+#[test]
+fn a_keyframe_larger_than_the_links_queue_arrives_whole() {
+    let slow_at = 6_000_000;
+    let m = run(&Scenario {
+        page_bps: 6_500_000,
+        encoder_follows: true,
+        coalesces: false,
+        full_frames_from_us: u64::MAX,
+        keyframe_bytes: 190_000,
+        slow_at_us: slow_at,
+        loss_permille: 0,
+        from_us: slow_at + 5_000_000,
+        to_us: slow_at + 25_000_000,
+    });
+    assert!(
+        m.dropped_packets * 20 <= m.offered_packets,
+        "{} of {} packets were dropped at the bottleneck ({} keyframes, target {} to {} kbit/s)",
+        m.dropped_packets,
+        m.offered_packets,
+        m.keyframes,
+        m.min_target_bps / 1000,
+        m.max_target_bps / 1000
+    );
+    assert!(
+        m.max_target_bps >= 1_000_000,
+        "the target stayed between {} and {} kbit/s",
+        m.min_target_bps / 1000,
+        m.max_target_bps / 1000
+    );
+    assert!(m.shown_frames >= 200, "the phone showed {} frames in 20 s", m.shown_frames);
 }

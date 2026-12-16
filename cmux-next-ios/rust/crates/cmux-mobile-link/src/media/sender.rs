@@ -89,6 +89,19 @@ const KEYFRAME_INTERVAL_MAX_US: u64 = 2_000_000;
 /// than four round trips is a path that went away): see
 /// [`CongestionController::on_path_rtt`].
 const CAP_WINDOW_US: u64 = 500_000;
+/// A frame's packets leave at this many times the target, after a first
+/// [`PACE_BURST_PACKETS`] at once. Handed to the carrier in one go, a frame
+/// of 190 KB (what the page's encoder makes of a full-page change, pair
+/// check M4 on B7) is 160 packets in the same millisecond: a link whose
+/// queue holds 100 drops the rest, the resend budget cannot repair a third
+/// of a frame, the phone asks for a keyframe, and that one is cut short the
+/// same way. The lane sat at its floor for two minutes with a fifth of its
+/// packets dropped on a link it used a third of. The byte budget already
+/// holds the lane to its target over a second; this holds it within one
+/// frame. Small frames (all there is on a path that keeps up) fit the burst
+/// and go at once.
+const PACE_FACTOR: f64 = 1.5;
+const PACE_BURST_PACKETS: usize = 32;
 const CAP_WINDOW_PACKETS: u64 = 8;
 const CAP_WINDOW_SAMPLES: u32 = 4;
 const CAP_PROBE_DELAY_US: u64 = 150_000;
@@ -212,6 +225,14 @@ pub struct SenderCore {
     cap_delay_before_us: Option<u64>,
     /// The mean size of a sent packet (the feedback names packets, not bytes).
     packet_bytes: f64,
+    /// Packets of accepted frames that have not left yet (see
+    /// [`PACE_FACTOR`]), their bytes, and the bytes that may leave now
+    /// (negative: the last packet took more than there was), as of
+    /// `pace_at_us`.
+    paced: VecDeque<Packet>,
+    paced_bytes: u64,
+    pace_tokens: f64,
+    pace_at_us: u64,
 }
 
 impl SenderCore {
@@ -259,6 +280,10 @@ impl SenderCore {
             cap_delay_us: None,
             cap_delay_before_us: None,
             packet_bytes: 0.0,
+            paced: VecDeque::new(),
+            paced_bytes: 0,
+            pace_tokens: (PACE_BURST_PACKETS * RTP_PAYLOAD_MTU) as f64,
+            pace_at_us: 0,
         }
     }
 
@@ -472,9 +497,8 @@ impl SenderCore {
         let timestamp = super::rtp_timestamp(frame.capture_us);
         let payloads = self.packetizer.payloads(&frame.access_unit, self.payload_mtu);
         let last = payloads.len().saturating_sub(1);
-        let mut packets = Vec::with_capacity(payloads.len());
         for (i, payload) in payloads.into_iter().enumerate() {
-            let mut packet = Packet {
+            let packet = Packet {
                 header: Header {
                     version: 2,
                     marker: i == last,
@@ -486,21 +510,66 @@ impl SenderCore {
                 },
                 payload,
             };
-            self.seq_offset = self.seq.wrapping_sub(self.twcc_seq);
             self.seq = self.seq.wrapping_add(1);
-            self.stamp(&mut packet, now_us);
-            self.packets_sent += 1;
-            packets.push(packet);
+            // The budget is charged for the whole frame now: the next frame
+            // is judged against it while this one's packets still leave.
+            let bytes = wire_bytes(&packet);
+            self.credit -= bytes as f64;
+            self.paced_bytes += bytes;
+            self.paced.push_back(packet);
         }
-        packets
+        self.take_due(now_us)
     }
 
-    /// Gives `packet` the next transport-wide sequence number and records it.
+    /// How fast a frame's packets leave, and how many bytes may go at once.
+    fn pace(&self) -> (f64, f64) {
+        (PACE_FACTOR * self.target_bps() as f64, (PACE_BURST_PACKETS * self.payload_mtu) as f64)
+    }
+
+    /// The packets that may leave now, stamped and recorded as sent at
+    /// `now_us`. Call it at [`Self::next_send_us`].
+    pub fn take_due(&mut self, now_us: u64) -> Vec<Packet> {
+        let (pace_bps, burst) = self.pace();
+        let elapsed = now_us.saturating_sub(self.pace_at_us);
+        self.pace_at_us = self.pace_at_us.max(now_us);
+        self.pace_tokens = (self.pace_tokens + pace_bps * elapsed as f64 / 8e6).min(burst);
+        let mut due = Vec::new();
+        // Not paced yet: every waiting packet leaves at once.
+        while let Some(mut packet) = self.paced.pop_front() {
+            let bytes = wire_bytes(&packet);
+            self.pace_tokens -= bytes as f64;
+            self.paced_bytes = self.paced_bytes.saturating_sub(bytes);
+            self.seq_offset = packet.header.sequence_number.wrapping_sub(self.twcc_seq);
+            self.record(&mut packet, now_us);
+            self.packets_sent += 1;
+            due.push(packet);
+        }
+        due
+    }
+
+    /// When the next waiting packet may leave (`None`: none waits).
+    pub fn next_send_us(&self) -> Option<u64> {
+        self.paced.front()?;
+        let (pace_bps, _) = self.pace();
+        let wait_us = (-self.pace_tokens).max(0.0) * 8e6 / pace_bps.max(1.0);
+        Some(self.pace_at_us + wait_us.ceil() as u64)
+    }
+
+    /// Gives `packet` the next transport-wide sequence number, records it as
+    /// sent and charges the budget for it.
+    #[cfg(test)]
     fn stamp(&mut self, packet: &mut Packet, now_us: u64) {
+        self.credit -= wire_bytes(packet) as f64;
+        self.record(packet, now_us);
+    }
+
+    /// Gives `packet` the next transport-wide sequence number and records it
+    /// as sent at `now_us`.
+    fn record(&mut self, packet: &mut Packet, now_us: u64) {
         let seq = self.twcc_seq;
         self.twcc_seq = self.twcc_seq.wrapping_add(1);
         let _ = packet.header.set_extension(self.ext_id, Bytes::copy_from_slice(&seq.to_be_bytes()));
-        let bytes = (packet.payload.len() + 32) as u64;
+        let bytes = wire_bytes(packet);
         self.cc.on_sent_bytes(seq, now_us, bytes as usize);
         self.loss_meter.on_sent(seq);
         if let Some(old) = self.sent.insert(seq, Sent { bytes, at_us: now_us }) {
@@ -508,7 +577,6 @@ impl SenderCore {
         }
         self.sent_order.push_back(seq);
         self.in_flight += bytes;
-        self.credit -= bytes as f64;
         self.packet_bytes = if self.packet_bytes == 0.0 {
             bytes as f64
         } else {
@@ -623,9 +691,10 @@ impl SenderCore {
     pub fn state(&self) -> SenderState {
         SenderState {
             target_bps: self.target_bps(),
-            in_flight_bytes: self.in_flight,
+            // What waits to leave is on its way as far as the source goes.
+            in_flight_bytes: self.in_flight + self.paced_bytes,
             // In debt: the source skips frames until the budget is paid.
-            congested: self.in_flight > self.window_bytes() || self.credit < 0.0,
+            congested: self.in_flight + self.paced_bytes > self.window_bytes() || self.credit < 0.0,
             loss: self.loss,
             feedback_delay_us: self.feedback_delay_us,
             keyframe_requests: self.keyframe_requests,
@@ -635,6 +704,11 @@ impl SenderCore {
             feedback_wait_us: self.unanswered_since_us.map_or(0, |since| self.now_us.saturating_sub(since)),
         }
     }
+}
+
+/// What a packet counts as on the path: its payload and the headers around it.
+fn wire_bytes(packet: &Packet) -> u64 {
+    (packet.payload.len() + 32) as u64
 }
 
 fn rand_u16() -> u16 {
@@ -665,8 +739,23 @@ pub(crate) async fn run(
                 None => std::future::pending().await,
             }
         };
+        // The packets of a large frame leave over time (`PACE_FACTOR`).
+        let next_send = core.next_send_us().map(|at| epoch + std::time::Duration::from_micros(at));
+        let paced = async {
+            match next_send {
+                Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             () = super::link_closed(&mut closed) => return,
+            () = paced => {
+                for packet in &core.take_due(super::micros_since(epoch)) {
+                    if carrier.send_rtp(packet).await.is_err() {
+                        return;
+                    }
+                }
+            }
             changed = path_changed => {
                 if !changed {
                     path = None;
@@ -686,7 +775,7 @@ pub(crate) async fn run(
                     }
                 }
                 // A refused frame: the stream starts again at a keyframe.
-                if packets.is_empty() && core.take_keyframe(super::micros_since(epoch)) {
+                if core.take_keyframe(super::micros_since(epoch)) {
                     let _ = keyframes.send(());
                 }
             }
