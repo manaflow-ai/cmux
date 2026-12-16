@@ -343,10 +343,16 @@ final class WorkspacesVolatilityRig: NSObject {
         record { $0.writes += tick.changed.count + tick.removed.count }
         let rigEnd = CACurrentMediaTime()
         record { $0.rigMs += (rigEnd - rigStart) * 1000 }
+        let writeStart = CACurrentMediaTime()
         if let whole = tick.whole {
             store.replaceWorkspaces(macID: WorkspacesVolatility.macID, with: whole)
         } else if !tick.rows.isEmpty {
             store.updateWorkspaces(macID: WorkspacesVolatility.macID, rows: tick.rows)
+        }
+        let writeMs = (CACurrentMediaTime() - writeStart) * 1000
+        record { ledger in
+            ledger.stepMs["store.write", default: 0] += writeMs
+            ledger.stepMaxMs["store.write"] = max(ledger.stepMaxMs["store.write"] ?? 0, writeMs)
         }
         for (kind, n) in tick.counts { events[kind.rawValue, default: 0] += n }
     }
@@ -409,6 +415,10 @@ final class WorkspacesVolatilityRig: NSObject {
         var motionMax: [String: Double] = [:]
         var motionFrames = 0
         var motionExamples: [String] = []
+        /// Main-thread ms by named step of a list update (`ListApplyProbe.phase`: `ws.inbox`,
+        /// `ws.model`, `ws.cell`, `ws.plan`, `ws.ls.*`) and the store's own writes (`store.write`).
+        var stepMs: [String: Double] = [:]
+        var stepMaxMs: [String: Double] = [:]
         var applies = 0
         var applyMs: [Double] = []
         var writes = 0
@@ -501,6 +511,12 @@ final class WorkspacesVolatilityRig: NSObject {
             guard list == "workspaces" else { return }
             self?.record { $0.held += 1 }
         }
+        probe.onPhase = { [weak self] name, ms in
+            self?.record { ledger in
+                ledger.stepMs[name, default: 0] += ms
+                ledger.stepMaxMs[name] = max(ledger.stepMaxMs[name] ?? 0, ms)
+            }
+        }
         probe.onLeaving = { [weak self] list, id in
             guard list == "workspaces" else { return }
             self?.leavingSinceFrame.insert(id)
@@ -578,7 +594,35 @@ final class WorkspacesVolatilityRig: NSObject {
         }
     }
 
+    /// The main thread's busy time: each run-loop pass from waking to sleeping again (all work,
+    /// SwiftUI's passes and Core Animation's commits included, which no named step times).
+    private var busyObserver: CFRunLoopObserver?
+    private var wokeAt: CFTimeInterval?
+
+    private func startBusyWatch() {
+        let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, activity in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = CACurrentMediaTime()
+                if activity == .afterWaiting {
+                    self.wokeAt = now
+                } else if let woke = self.wokeAt {
+                    self.wokeAt = nil
+                    let ms = (now - woke) * 1000
+                    self.record { ledger in
+                        ledger.stepMs["main.busy", default: 0] += ms
+                        ledger.stepMaxMs["main.busy"] = max(ledger.stepMaxMs["main.busy"] ?? 0, ms)
+                    }
+                }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        busyObserver = observer
+    }
+
     private func startFrames() {
+        startBusyWatch()
         let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -995,6 +1039,7 @@ final class WorkspacesVolatilityRig: NSObject {
 
     private func finish(error: String?) {
         link?.invalidate()
+        if let busyObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), busyObserver, .commonModes) }
         stopFeed()
         ListApplyProbe.shared.codeDrivenScroll = false
         let probe = ListApplyProbe.shared
@@ -1004,6 +1049,7 @@ final class WorkspacesVolatilityRig: NSObject {
         probe.onHeld = nil
         probe.onValues = nil
         probe.onLeaving = nil
+        probe.onPhase = nil
         let result = json(error: error)
         let data = (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data()
         let text = String(data: data, encoding: .utf8) ?? "{}"
@@ -1076,6 +1122,8 @@ final class WorkspacesVolatilityRig: NSObject {
             total.motion.merge(l.motion, uniquingKeysWith: +)
             total.motionMax.merge(l.motionMax, uniquingKeysWith: max)
             total.motionFrames += l.motionFrames
+            total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
+            total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
             total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
             total.applies += l.applies
             total.applyMs += l.applyMs
@@ -1164,6 +1212,7 @@ final class WorkspacesVolatilityRig: NSObject {
                        "pop": l.motion["pop", default: 0], "vanish": l.motion["vanish", default: 0],
                        "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
             "droppedFrames": stats?.droppedFrames ?? 0,
+            "stepMsPerS": l.stepMs.mapValues { round2($0 / wall) }, "stepMaxMs": l.stepMaxMs.mapValues(round2),
             "writes": l.writes, "rigMsPerS": round2(l.rigMs / wall), "applies": l.applies, "appliesPerS": round1(Double(l.applies) / wall),
             "applyMs": ["n": apply.n, "p50": round2(apply.p50), "p99": round2(apply.p99), "max": round2(apply.max)],
             "memoryMB": ["start": round1(l.memoryStart), "max": round1(l.memoryMax), "end": round1(l.memoryEnd)],
