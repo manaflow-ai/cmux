@@ -3,15 +3,13 @@
 //! matrix's existing daemon and panes, in their original order.
 
 use super::{
-    HeadlessServer, assert_success, first_layout_split_id, json_cli, json_output, layout_leaf_count,
-    layout_split_ratio, raw_json,
+    HeadlessServer, assert_success, first_layout_split_id, json_cli, json_output,
+    layout_leaf_count, layout_split_ratio, raw_json,
 };
 
 pub(super) fn check(server: &HeadlessServer, screen_id: &str, pane0: &str, pane1: &str) {
-    let new_pane = json_cli(
-        server,
-        &["screen", screen_id, "pane", "create", "--cols", "80", "--rows", "24"],
-    );
+    let new_pane =
+        json_cli(server, &["screen", screen_id, "pane", "create", "--cols", "80", "--rows", "24"]);
     assert_success(&new_pane);
 
     let exported = json_cli(server, &["screen", screen_id, "layout", "export"]);

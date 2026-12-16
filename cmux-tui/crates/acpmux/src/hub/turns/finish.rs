@@ -485,6 +485,7 @@ impl Hub {
                     // What the turn spent, where its harness says, for a goal's token budget:
                     // its input as reported (the cache's reads in it, for an ACP harness that
                     // counts them there) and its output (`turn_usage::as_reported`).
+                    self.emit_antigravity_turn_signals(session, v);
                     let (usage, spent) = super::turn_usage::turn_usage(session, v);
                     if let Some(o) = msg.as_object_mut() {
                         o.extend(self.turn_error_fields(session, None));

@@ -35,6 +35,7 @@ import {
   selectionParts,
   sliceHoldsInline,
   wholeSelected,
+  INLINE_NODE,
   INLINE_REMOVE,
   onlyInline,
 } from "./composer/inlineNode";
@@ -656,13 +657,15 @@ function typedText(remark: RemarkParser, markdown: string): string {
   return clean(String(remark.stringify(asWritten(tree) as unknown as Parameters<RemarkParser["stringify"]>[0])));
 }
 
-/** Whether the document holds any text; stops at the first text node, where `textContent` would
- * join a long prompt's every character per key. */
-function hasText(doc: ProseNode): boolean {
+/** Whether the document holds any draft content (text, inline attachment chip, or quote block);
+ * stops at the first match, where `textContent` would join a long prompt's every character per key. */
+function hasDraftContent(doc: ProseNode): boolean {
   let found = false;
   doc.descendants((node) => {
     if (found) return false;
-    if (node.isText && node.text) found = true;
+    if ((node.isText && node.text) || node.type.name === INLINE_NODE || node.type.name === "blockquote") {
+      found = true;
+    }
     return !found;
   });
   return found;
@@ -1200,7 +1203,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   /// Asks the surface about typed or pasted text first; true when it consumed it.
   const beforeInput = (editorView: EditorView, text: string, paste = false) =>
     latest.current.onBeforeInput?.(text, {
-      empty: !hasText(editorView.state.doc),
+      empty: !hasDraftContent(editorView.state.doc),
       composing: composing.current || editorView.composing,
       paste,
     }) === true;
