@@ -342,7 +342,8 @@ jobs:
           SNAPSHOT_TOKEN: ${{ github.token }}
           OWNED_LABELS: ${{ format('{0} {1}', vars.NIGHTLY_NEXT_TRAIN_RUNNER, vars.CI_SIDE_LANE_RUNNER) }}
           CANDIDATE: ${{ vars.MACOS_RUNNER_26 }}
-        run: python3 .publish-tooling/scripts/ci/nightly_build_runner.py
+        working-directory: .publish-tooling
+        run: python3 scripts/ci/nightly_build_runner.py
 
   build:
     name: nightly-next train Release compile
