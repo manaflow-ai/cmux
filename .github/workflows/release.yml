@@ -1448,12 +1448,10 @@ jobs:
           phase="verify final DMG"
           ./scripts/ci/verify-dmg-artifact.sh "$DMG_RELEASE" stable --require-stapled-app
 
-      - name: Gate distribution with syspolicy_check
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
-        run: |
-          set -euo pipefail
-          syspolicy_check distribution "build-universal/Build/Products/Release/cmux.app"
-
+      # Start dSYM upload in the background right after notarization so it overlaps
+      # with syspolicy_check, Sparkle delta/appcast generation, libintl verification,
+      # and signed variant artifact upload. scripts/upload-sentry-dsyms.sh retries
+      # transient failures and never fails a release build.
       - name: Upload dSYMs to Sentry
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
@@ -1461,12 +1459,14 @@ jobs:
           SENTRY_ORG: manaflow
           SENTRY_PROJECT: cmuxterm-macos
         run: |
-          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
-            echo "SENTRY_AUTH_TOKEN not set, skipping dSYM upload"
-            exit 0
-          fi
-          SENTRY_CLI="$(./scripts/ensure-sentry-cli.sh)"
-          "$SENTRY_CLI" debug-files upload --include-sources build-universal/Build/Products/Release/
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms -- \
+            ./scripts/upload-sentry-dsyms.sh build-universal/Build/Products/Release/
+
+      - name: Gate distribution with syspolicy_check
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: |
+          set -euo pipefail
+          syspolicy_check distribution "build-universal/Build/Products/Release/cmux.app"
 
       - name: Generate Sparkle appcast
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1605,9 +1605,15 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
 
+      - name: Finish uploading dSYMs to Sentry
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        continue-on-error: true
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms
+
       - name: Cleanup keychain
         if: always()
         run: |
+          python3 scripts/ci/background_build.py stop --state "$RUNNER_TEMP/nightly-helper-builds" sentry-dsyms || true
           ./scripts/ci/signing-keychain.sh delete \
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
