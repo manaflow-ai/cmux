@@ -330,10 +330,7 @@ async fn a_chat_starts_codex_with_its_agent_limits_lifted_unless_the_profile_set
     ]);
     assert!(starts.iter().map(without_rules).any(|s| s == lifted), "{starts:?}");
     // The chat's own start carries cmux's rules as Codex's developer instructions.
-    assert!(
-        starts.iter().any(|s| s.to_string().contains(acpmux::agent_tools::CONCURRENT_WORK_RULE)),
-        "{starts:?}"
-    );
+    assert!(starts.iter().any(|s| s.to_string().contains("<where-you-are>")), "{starts:?}");
     // Every override, the rules included, before the subcommand: none after it, or a codex that
     // drops the root ones then would lose the limits and a launcher's own (cmux#48354).
     assert!(!starts.iter().any(config_after_subcommand), "{starts:?}");
