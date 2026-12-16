@@ -38,7 +38,7 @@ import { useT } from "./i18n";
 import { useChatDisplay } from "./chatDisplay";
 import { resolveHarnessPlacement } from "../../ui/harnessPlacement";
 import { CHAT_COLUMN } from "./modelPickerLayout";
-import { HarnessUpdatesSection } from "./HarnessUpdates";
+import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpdates";
 import { useOpenSide } from "../../ui/openSide";
 import { OnNewTab } from "./newTabComposer";
 import { useScrollEdges } from "../../ui/scrollEdges";
@@ -1212,6 +1212,7 @@ export function QuickModelMenu({
               menu.update && (
                 <div className="acpmux-quick-update">
                   <span>{menu.update.text}</span>
+                  {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
                   <MenuItem
                     className="acpmux-quick-update-action"
                     onSelect={() => {

@@ -38,8 +38,196 @@ export type SealedPageAsk = {
   cursor?: string;
 };
 
-type Kept = { chat: string; result: unknown; bytes: number; shape: string; lo: number; hi: number };
+type Kept = {
+  chat: string;
+  result: unknown;
+  bytes: number;
+  shape: string;
+  lo: number;
+  hi: number;
+  /// Every event carries a finite numeric `seq` in non-decreasing order: `slice` binary-searches it.
+  sorted: boolean;
+};
 type ChatJournal = { lastSeq: number; createdAt?: number };
+
+type MeasureState = {
+  bytes: number;
+  maxBytes: number;
+  exceeded: boolean;
+  invalid: boolean;
+};
+
+/// Recursion depth past which cycle tracking activates: normal daemon JSON replies are <= 10 deep,
+/// so skipping Set mutations on shallow acyclic trees avoids tens of thousands of hash ops per page
+/// while still guaranteeing termination and cycle detection for any cyclic graph.
+const CYCLE_CHECK_DEPTH = 16;
+
+function numberBytes(value: number): number {
+  if (!Number.isFinite(value)) return 4;
+  if (Number.isInteger(value)) {
+    const abs = value < 0 ? -value : value;
+    const sign = value < 0 ? 1 : 0;
+    if (abs < 10) return 1 + sign;
+    if (abs < 100) return 2 + sign;
+    if (abs < 1_000) return 3 + sign;
+    if (abs < 10_000) return 4 + sign;
+    if (abs < 100_000) return 5 + sign;
+    if (abs < 1_000_000) return 6 + sign;
+    if (abs < 10_000_000) return 7 + sign;
+    if (abs < 100_000_000) return 8 + sign;
+    return 13 + sign;
+  }
+  return 10;
+}
+
+/// Zero-allocation JSON byte-length estimator that aborts early as soon as `maxBytes` is exceeded
+/// or a cyclic / unserializable (BigInt) value is encountered.
+function measureJsonBytes(value: unknown, state: MeasureState, depth: number, ancestors?: Set<object>): void {
+  if (state.exceeded || state.invalid) return;
+  if (value === null) {
+    state.bytes += 4;
+    if (state.bytes > state.maxBytes) state.exceeded = true;
+    return;
+  }
+  switch (typeof value) {
+    case "string":
+      state.bytes += value.length + 2;
+      if (state.bytes > state.maxBytes) state.exceeded = true;
+      return;
+    case "number":
+      state.bytes += numberBytes(value);
+      if (state.bytes > state.maxBytes) state.exceeded = true;
+      return;
+    case "boolean":
+      state.bytes += value ? 4 : 5;
+      if (state.bytes > state.maxBytes) state.exceeded = true;
+      return;
+    case "undefined":
+    case "symbol":
+    case "function":
+      return;
+    case "bigint":
+      state.invalid = true;
+      return;
+    case "object": {
+      let seen = ancestors;
+      if (depth >= CYCLE_CHECK_DEPTH) {
+        if (!seen) seen = new Set();
+        if (seen.has(value)) {
+          state.invalid = true;
+          return;
+        }
+        seen.add(value);
+      }
+      if (Array.isArray(value)) {
+        const len = value.length;
+        state.bytes += 2 + (len > 1 ? len - 1 : 0);
+        if (state.bytes > state.maxBytes) {
+          state.exceeded = true;
+        } else {
+          const nextDepth = depth + 1;
+          for (let i = 0; i < len; i += 1) {
+            const elem = value[i];
+            if (elem === undefined || typeof elem === "function" || typeof elem === "symbol") {
+              state.bytes += 4;
+              if (state.bytes > state.maxBytes) {
+                state.exceeded = true;
+                break;
+              }
+            } else {
+              measureJsonBytes(elem, state, nextDepth, seen);
+              if (state.exceeded || state.invalid) break;
+            }
+          }
+        }
+      } else {
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) {
+          try {
+            state.bytes += JSON.stringify(value)?.length ?? 4;
+            if (state.bytes > state.maxBytes) state.exceeded = true;
+          } catch {
+            state.invalid = true;
+          }
+        } else {
+          state.bytes += 2;
+          if (state.bytes > state.maxBytes) {
+            state.exceeded = true;
+          } else {
+            const src = value as Record<string, unknown>;
+            const nextDepth = depth + 1;
+            let first = true;
+            for (const key in src) {
+              if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+              const prop = src[key];
+              if (prop === undefined || typeof prop === "function" || typeof prop === "symbol") continue;
+              state.bytes += (first ? 0 : 1) + key.length + 3;
+              first = false;
+              if (state.bytes > state.maxBytes) {
+                state.exceeded = true;
+                break;
+              }
+              measureJsonBytes(prop, state, nextDepth, seen);
+              if (state.exceeded || state.invalid) break;
+            }
+          }
+        }
+      }
+      if (seen) seen.delete(value);
+    }
+  }
+}
+
+/// Deep-clones a JSON-like value without crossing C++ `structuredClone`, falling back to
+/// `structuredClone` for non-plain objects (Date, RegExp, TypedArray, Map, Set).
+function clonePlain(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const out = value.slice();
+    for (let i = 0; i < out.length; i += 1) out[i] = clonePlain(out[i]);
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(value);
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = proto === null ? Object.create(null) : {};
+  for (const key in src) {
+    if (Object.prototype.hasOwnProperty.call(src, key)) out[key] = clonePlain(src[key]);
+  }
+  return out;
+}
+
+/// First index in seq-sorted `events` whose `seq >= before` (`events.length` if all are `< before`).
+function firstAtOrAbove(events: readonly { seq: number }[], before: number): number {
+  let low = 0;
+  let high = events.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (events[middle]!.seq < before) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/// Clones `reply` with `events` replaced by deep clones of `slicedEvents` and `hasMore` updated,
+/// avoiding cloning unreturned events.
+function cloneSlicedReply(
+  reply: Record<string, unknown>,
+  slicedEvents: readonly unknown[],
+  hasMore: boolean,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key in reply) {
+    if (!Object.prototype.hasOwnProperty.call(reply, key)) continue;
+    if (key === "events" || key === "hasMore") continue;
+    out[key] = clonePlain(reply[key]);
+  }
+  const clonedEvents = slicedEvents.slice();
+  for (let i = 0; i < clonedEvents.length; i += 1) clonedEvents[i] = clonePlain(clonedEvents[i]);
+  out.events = clonedEvents;
+  out.hasMore = hasMore;
+  return out;
+}
 
 /// What an ask reads besides its cursors: a kept page answers a slice only to an ask of the same kinds.
 function askShape(ask: SealedPageAsk): string {
@@ -48,7 +236,7 @@ function askShape(ask: SealedPageAsk): string {
     ask.afterSeq === undefined ? "" : "after",
     (ask.kinds ?? []).join(","),
     ask.turns === undefined ? "" : "window",
-  ].join("\u0000");
+  ].join(" ");
 }
 
 export function sealedPageKey(ask: SealedPageAsk): string {
@@ -61,7 +249,7 @@ export function sealedPageKey(ask: SealedPageAsk): string {
     (ask.kinds ?? []).join(","),
     ask.turns ?? "",
     ask.cursor ?? "",
-  ].join("\u0000");
+  ].join(" ");
 }
 
 /// Whether `result` answered `ask` from records that cannot change: a bounded `beforeSeq` at or
@@ -76,6 +264,10 @@ export function pageIsSealed(ask: SealedPageAsk, result: unknown): boolean {
 
 export class SealedPages {
   private kept = new Map<string, Kept>();
+  /// Secondary index of `kept` by `shape`, maintained in lockstep with `kept` (bounded by `maxBytes`).
+  private byShape = new Map<string, Map<string, Kept>>();
+  /// Secondary index of `kept` keys by `sessionId`, maintained in lockstep with `kept`.
+  private byChat = new Map<string, Set<string>>();
   private journals = new Map<string, ChatJournal>();
   private total = 0;
 
@@ -97,7 +289,7 @@ export class SealedPages {
     const hit = this.kept.get(key);
     if (hit) {
       this.touch(key, hit);
-      return structuredClone(hit.result);
+      return clonePlain(hit.result);
     }
     return this.slice(ask);
   }
@@ -108,19 +300,33 @@ export class SealedPages {
     // A window keeps whole turns and chains its cursor: a slice of another page would break both.
     if (ask.afterSeq !== undefined || ask.turns !== undefined || typeof before !== "number" || !Number.isFinite(before))
       return undefined;
-    const shape = askShape(ask);
-    for (const [key, kept] of this.kept) {
-      if (kept.shape !== shape || before <= kept.lo || before > kept.hi) continue;
-      const reply = kept.result as { events: { seq: number }[]; hasMore?: unknown };
-      let events = reply.events.filter((event) => event.seq < before);
-      if (events.length === 0) continue;
+    const candidates = this.byShape.get(askShape(ask));
+    if (!candidates) return undefined;
+    for (const [key, kept] of candidates) {
+      if (before <= kept.lo || before > kept.hi) continue;
+      const reply = kept.result as Record<string, unknown> & { events: { seq: number }[]; hasMore?: unknown };
+      let sliced: { seq: number }[];
       let hasMore = reply.hasMore === true;
-      if (typeof ask.limit === "number" && events.length > ask.limit) {
-        events = events.slice(events.length - ask.limit);
-        hasMore = true;
+      if (kept.sorted) {
+        const end = firstAtOrAbove(reply.events, before);
+        if (end === 0) continue;
+        let start = 0;
+        if (typeof ask.limit === "number" && end > ask.limit) {
+          start = end - ask.limit;
+          hasMore = true;
+        }
+        sliced = reply.events.slice(start, end);
+      } else {
+        let events = reply.events.filter((event) => event.seq < before);
+        if (events.length === 0) continue;
+        if (typeof ask.limit === "number" && events.length > ask.limit) {
+          events = events.slice(events.length - ask.limit);
+          hasMore = true;
+        }
+        sliced = events;
       }
       this.touch(key, kept);
-      return structuredClone({ ...(reply as object), events, hasMore });
+      return cloneSlicedReply(reply, sliced, hasMore);
     }
     return undefined;
   }
@@ -138,26 +344,52 @@ export class SealedPages {
     if (!pageIsSealed(ask, result)) return;
     const key = sealedPageKey(ask);
     if (this.kept.has(key)) return;
-    let bytes: number;
-    try {
-      bytes = JSON.stringify(result).length;
-    } catch {
-      return;
+    const rawEvents = (result as { events: { seq?: unknown }[] }).events;
+    let lo = Infinity;
+    let hi = -Infinity;
+    let validCount = 0;
+    let sorted = true;
+    let prevSeq = -Infinity;
+    for (let i = 0; i < rawEvents.length; i += 1) {
+      const seq = rawEvents[i]?.seq;
+      if (typeof seq === "number" && Number.isFinite(seq)) {
+        if (seq < lo) lo = seq;
+        if (seq > hi) hi = seq;
+        if (seq < prevSeq) sorted = false;
+        prevSeq = seq;
+        validCount += 1;
+      } else {
+        sorted = false;
+      }
     }
-    if (bytes > this.maxPageBytes) return;
-    const seqs = (result as { events: { seq?: unknown }[] }).events
-      .map((event) => event?.seq)
-      .filter((seq): seq is number => typeof seq === "number" && Number.isFinite(seq));
-    if (seqs.length === 0) return;
-    this.kept.set(key, {
+    if (validCount === 0) return;
+    const state: MeasureState = { bytes: 0, maxBytes: this.maxPageBytes, exceeded: false, invalid: false };
+    measureJsonBytes(result, state, 0);
+    if (state.exceeded || state.invalid) return;
+    const shape = askShape(ask);
+    const entry: Kept = {
       chat: ask.sessionId,
-      result: structuredClone(result),
-      bytes,
-      shape: askShape(ask),
-      lo: Math.min(...seqs),
-      hi: Math.max(...seqs),
-    });
-    this.total += bytes;
+      result: clonePlain(result),
+      bytes: state.bytes,
+      shape,
+      lo,
+      hi,
+      sorted,
+    };
+    this.kept.set(key, entry);
+    let shapeBucket = this.byShape.get(shape);
+    if (!shapeBucket) {
+      shapeBucket = new Map();
+      this.byShape.set(shape, shapeBucket);
+    }
+    shapeBucket.set(key, entry);
+    let chatBucket = this.byChat.get(ask.sessionId);
+    if (!chatBucket) {
+      chatBucket = new Set();
+      this.byChat.set(ask.sessionId, chatBucket);
+    }
+    chatBucket.add(key);
+    this.total += state.bytes;
     // ends: each pass deletes the least recently used entry
     while (this.total > this.maxBytes) {
       const oldest = this.kept.keys().next().value;
@@ -168,12 +400,17 @@ export class SealedPages {
 
   /// Drops every kept page of `sessionId` (its journal went back or was replaced).
   dropChat(sessionId: string): void {
-    for (const [key, kept] of this.kept) if (kept.chat === sessionId) this.drop(key);
+    const keys = this.byChat.get(sessionId);
+    if (keys) {
+      for (const key of keys) this.drop(key);
+    }
     this.journals.delete(sessionId);
   }
 
   clear(): void {
     this.kept.clear();
+    this.byShape.clear();
+    this.byChat.clear();
     this.journals.clear();
     this.total = 0;
   }
@@ -200,6 +437,16 @@ export class SealedPages {
     const kept = this.kept.get(key);
     if (!kept) return;
     this.kept.delete(key);
+    const shapeBucket = this.byShape.get(kept.shape);
+    if (shapeBucket) {
+      shapeBucket.delete(key);
+      if (shapeBucket.size === 0) this.byShape.delete(kept.shape);
+    }
+    const chatBucket = this.byChat.get(kept.chat);
+    if (chatBucket) {
+      chatBucket.delete(key);
+      if (chatBucket.size === 0) this.byChat.delete(kept.chat);
+    }
     this.total -= kept.bytes;
   }
 }

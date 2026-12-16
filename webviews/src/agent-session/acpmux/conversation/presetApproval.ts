@@ -93,6 +93,18 @@ export function presetApprovalDecision(
 
 const keyOf = (ask: { preset: string; digest: string }) => JSON.stringify([ask.preset, ask.digest]);
 
+/// Smallest index in ascending-`seq` `list` whose `seq >= target` (or `list.length`).
+function lowerBound(list: readonly { seq: number }[], target: number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (list[mid]!.seq < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /// A card as the fold draws it now: its row, the newest request's ask, its first request's seq
 /// (where its row sorts) and time, and its outcome.
 export type PresetApprovalCardState = {
@@ -130,27 +142,30 @@ export class PresetApprovalFold {
   /// folds again from `seq` (direct.ts `rebuild` past a cut) reads those records again, and a
   /// decision among them settles a request older than `seq`, whose card stays drawn above.
   forgetFrom(seq: number): void {
-    for (const [key, held] of this.requests)
-      this.requests.set(
-        key,
-        held.filter((each) => each.seq < seq),
-      );
-    for (const [key, held] of this.decisions)
-      this.decisions.set(
-        key,
-        held.filter((each) => each.seq < seq),
-      );
+    for (const held of this.requests.values()) {
+      const cut = lowerBound(held, seq);
+      if (cut < held.length) held.length = cut;
+    }
+    for (const held of this.decisions.values()) {
+      const cut = lowerBound(held, seq);
+      if (cut < held.length) held.length = cut;
+    }
   }
 
   /// A request record at `seq` (its time `at`).
   request(seq: number, at: number, ask: PresetApprovalAsk): PresetApprovalChange {
     const key = keyOf(ask);
-    const held = this.requests.get(key) ?? [];
-    const kept = held.filter((each) => each.seq !== seq);
-    this.requests.set(
-      key,
-      [...kept, { seq, at, ask }].sort((a, b) => a.seq - b.seq),
-    );
+    let held = this.requests.get(key);
+    if (!held) {
+      held = [{ seq, at, ask }];
+      this.requests.set(key, held);
+    } else if (held.length === 0 || held[held.length - 1]!.seq < seq) {
+      held.push({ seq, at, ask });
+    } else {
+      const index = lowerBound(held, seq);
+      if (index < held.length && held[index]!.seq === seq) held[index] = { seq, at, ask };
+      else held.splice(index, 0, { seq, at, ask });
+    }
     return this.reconcile(key);
   }
 
@@ -160,12 +175,17 @@ export class PresetApprovalFold {
     decision: { preset: string; digest: string; outcome: PresetApprovalOutcome },
   ): PresetApprovalChange {
     const key = keyOf(decision);
-    const held = this.decisions.get(key) ?? [];
-    if (held.some((each) => each.seq === seq)) return { removed: [], cards: this.cardsOf(key) };
-    this.decisions.set(
-      key,
-      [...held, { seq, outcome: decision.outcome }].sort((a, b) => a.seq - b.seq),
-    );
+    let held = this.decisions.get(key);
+    if (!held) {
+      held = [{ seq, outcome: decision.outcome }];
+      this.decisions.set(key, held);
+    } else if (held.length === 0 || held[held.length - 1]!.seq < seq) {
+      held.push({ seq, outcome: decision.outcome });
+    } else {
+      const index = lowerBound(held, seq);
+      if (index < held.length && held[index]!.seq === seq) return { removed: [], cards: this.cardsOf(key) };
+      held.splice(index, 0, { seq, outcome: decision.outcome });
+    }
     return this.reconcile(key);
   }
 
@@ -181,30 +201,56 @@ export class PresetApprovalFold {
   private reconcile(key: string): PresetApprovalChange {
     const requests = this.requests.get(key) ?? [];
     const decided = this.decisions.get(key) ?? [];
-    const groups: (typeof requests)[] = [];
-    for (const request of requests) {
-      const group = groups.at(-1);
-      const last = group?.at(-1);
-      if (group && last && !decided.some((decision) => decision.seq > last.seq && decision.seq < request.seq))
-        group.push(request);
-      else groups.push([request]);
+    const cards: PresetApprovalCardState[] = [];
+    // Both `requests` and `decided` are strictly ascending by `seq`, so a single two-pointer sweep
+    // groups requests and assigns each closed card its earliest decision with `seq > last.seq`.
+    let d = 0;
+    if (requests.length > 0) {
+      let first = requests[0]!;
+      let last = first;
+      for (let i = 1; i < requests.length; i += 1) {
+        const request = requests[i]!;
+        while (d < decided.length && decided[d]!.seq <= last.seq) d += 1;
+        if (d < decided.length && decided[d]!.seq < request.seq) {
+          cards.push({
+            rowId: `preset-approval-${first.seq}`,
+            ask: last.ask,
+            seq: first.seq,
+            at: first.at,
+            outcome: decided[d]!.outcome,
+          });
+          first = request;
+          last = request;
+        } else {
+          last = request;
+        }
+      }
+      while (d < decided.length && decided[d]!.seq <= last.seq) d += 1;
+      const outcome = d < decided.length ? decided[d]!.outcome : undefined;
+      cards.push(
+        outcome
+          ? { rowId: `preset-approval-${first.seq}`, ask: last.ask, seq: first.seq, at: first.at, outcome }
+          : { rowId: `preset-approval-${first.seq}`, ask: last.ask, seq: first.seq, at: first.at },
+      );
     }
-    const cards = groups.map((group): PresetApprovalCardState => {
-      const last = group.at(-1)!;
-      const outcome = decided.find((decision) => decision.seq > last.seq)?.outcome;
-      return {
-        rowId: `preset-approval-${group[0].seq}`,
-        ask: last.ask,
-        seq: group[0].seq,
-        at: group[0].at,
-        ...(outcome ? { outcome } : {}),
-      };
-    });
-    const ids = new Set(cards.map((card) => card.rowId));
-    const removed = (this.shown.get(key) ?? []).filter((id) => !ids.has(id));
-    for (const id of removed) this.cards.delete(id);
+    const ids = new Set<string>();
+    const shownIds: string[] = [];
+    for (const card of cards) {
+      ids.add(card.rowId);
+      shownIds.push(card.rowId);
+    }
+    const previous = this.shown.get(key);
+    const removed: string[] = [];
+    if (previous) {
+      for (const id of previous) {
+        if (!ids.has(id)) {
+          removed.push(id);
+          this.cards.delete(id);
+        }
+      }
+    }
     for (const card of cards) this.cards.set(card.rowId, card);
-    this.shown.set(key, [...ids]);
+    this.shown.set(key, shownIds);
     return { removed, cards };
   }
 }

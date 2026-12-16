@@ -258,30 +258,41 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
 });
 
 test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+  const { localAccountSignIn } = await import("./localAccountSignIn");
   const added: NewChatAccount[] = [];
-  const runs: AccountRunParams[] = [];
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
   const terminal: string[] = [];
-  const signIn = {
-    run: async (params: AccountRunParams) => {
-      runs.push(params);
-      if (params.action === ACCOUNT_ACTIONS.start)
+  const googleUrl = "https://accounts.google.com/o/oauth2/auth";
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(["start", ...args]);
         return {
-          ok: true as const,
-          value: {
-            signIn: {
-              account: "antigravity",
-              loginId: "login-g",
-              url: "https://accounts.google.com/o/oauth2/auth",
-              needsCode: true,
-              expiresAtMs: Date.now() + 60_000,
-              added: false,
-            },
-          },
+          account: "antigravity-2",
+          loginId: "login-g",
+          url: googleUrl,
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: true,
         };
-      return { ok: true as const, value: {} };
+      },
+      accountSignInFinish: async (...args) => {
+        calls.push(["finish", ...args]);
+        return { signedIn: true, account: "antigravity-2" };
+      },
+      accountSignInCancel: async (...args) => {
+        calls.push(["cancel", ...args]);
+        return {};
+      },
+    }),
+    openURL: (url) => opened.push(url),
+  });
+  const ids: (string | undefined)[] = [];
+  const dialog = await render("antigravity", added, ["antigravity-login"], undefined, {
+    onAdded: (id) => {
+      ids.push(id);
     },
-  };
-  const dialog = await render("antigravity", added, [], undefined, {
     harnessName: "Antigravity",
     signIn,
     logIn: async () => (terminal.push("login"), "opened"),
@@ -289,10 +300,18 @@ test("Antigravity's Add account signs in in place with Google, no terminal tab",
   expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
   await submit(dialog);
   await settleReact();
-  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(opened).toEqual([googleUrl]);
   expect(terminal).toEqual([]);
   expect(added).toEqual([]);
-  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+  const input = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  await typeInto(input, "auth-code");
+  await act(async () => {
+    input.closest("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  expect(ids).toEqual(["antigravity-2"]);
+  expect(terminal).toEqual([]);
 });
 
 test("Copilot uses its product name and opens the terminal without adding an empty route", async () => {
@@ -551,7 +570,10 @@ for (const [family, text] of [
       onClose: () => events.push("close"),
     });
     await submit(sheet);
-    expect(events).toEqual([["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }], "close"]);
+    expect(events).toEqual([
+      ["tab.open", { kind: "terminal", text, cwd: "/work", run: true, keep: true, beside: true }],
+      "close",
+    ]);
     expect(added).toEqual([]);
   });
 }

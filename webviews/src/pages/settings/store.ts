@@ -383,17 +383,26 @@ export class SettingsStore {
     this.queryClient.setQueryDefaults(settingsKeys.scope("user"), {
       queryFn: this.scopeQuery().queryFn,
     });
+    // The native states below arrive whole on every push (`cmux.settings.host.changed` carries
+    // every host list when one changed) and JSON-parsed, so no part of a push is the object the
+    // page already holds. Structural sharing keeps each unchanged part (a section, a row) the same
+    // object as before, so a selector or memo that reads an unchanged part sees no change and its
+    // card does not draw again; a push equal to the cache leaves the page state as it was.
     this.queryClient.setQueryDefaults(settingsKeys.host, {
       queryFn: () => this.native("cmux.settings.host.lists"),
+      structuralSharing: true,
     });
     this.queryClient.setQueryDefaults(settingsKeys.accounts, {
       queryFn: () => this.native("cmux.settings.accounts.state"),
+      structuralSharing: true,
     });
     this.queryClient.setQueryDefaults(settingsKeys.harnesses, {
       queryFn: () => this.native("cmux.settings.harnesses.state"),
+      structuralSharing: true,
     });
     this.queryClient.setQueryDefaults(settingsKeys.devices, {
       queryFn: () => this.native("cmux.settings.devices.state"),
+      structuralSharing: true,
     });
     // No observer watches this query (reads are fetchQuery/ensureQueryData), so a `refetchInterval`
     // never fires: the store schedules its own re-read while the connections are unavailable.
@@ -404,6 +413,7 @@ export class SettingsStore {
         return models;
       },
       retry: false,
+      structuralSharing: true,
     });
     this.queryClient.setQueryDefaults(settingsKeys.themeColors, {
       queryFn: async (): Promise<ThemeColorsData> =>

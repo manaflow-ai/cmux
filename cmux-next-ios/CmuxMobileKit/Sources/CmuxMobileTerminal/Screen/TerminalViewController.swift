@@ -364,6 +364,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         : nil
     /// `-CmuxMobileTerminalFlickerTrace` (TerminalKeyboardToggleFlickerUITests).
     private var flickerTrace: TerminalFlickerTrace?
+    /// `-cmux-mobile-terminal-text-probe`: the rows on screen as `debug.terminal.screenText`; nil without the flag.
+    private var textProbe: TerminalTextProbe?
     /// Held stills taken, and the rows of the grid the latest one shows.
     private var freezeCount = 0
     private var freezeRows = 0
@@ -808,6 +810,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         surface.onPresent = { [weak self] in
             guard let self else { return }
             self.measured("present") { self.surfacePresented() }
+            #if DEBUG
+            self.textProbe?.drawn()
+            #endif
         }
         surface.onFocusChange = { [weak self] focused in
             guard let self else { return }
@@ -833,6 +838,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if TerminalFlickerTrace.isRequested {
             flickerTrace = TerminalFlickerTrace(host: view) { [weak self] in self?.flickerSample() }
         }
+        textProbe = TerminalTextProbe.make(host: view) { [weak self] in self?.surface.activeAreaText() }
+        textProbe?.drawn()
         #endif
     }
 
@@ -3936,10 +3943,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willShow t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
         let notified = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
-        // In this app's points (an iPhone app on an iPad gets the iPad's keyboard in iPad points).
         let frame = keyboardDock.keyboardFrame(notified: notified, showing: true)
-        let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
-        dock.keyboardWillShow(visibleHeight: max(0, screen.intersection(frame).height))
+        dock.keyboardWillShow(visibleHeight: visibleKeyboardHeight(frame))
         setKeyBar(visible: dock.softKeyboard == .shown, note: note)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
@@ -4002,9 +4007,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func endsOnScreen(_ note: Notification, onScreen: Bool) -> Bool {
         guard let notified = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return false }
         let frame = keyboardDock.keyboardFrame(notified: notified)
-        let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
-        let visible = screen.intersection(frame).height > 0.5
-        return visible == onScreen
+        return (visibleKeyboardHeight(frame) > 0.5) == onScreen
+    }
+
+    /// A floating keyboard counts as visible where it overlaps the terminal. The dock
+    /// independently reserves space only for a keyboard covering the bottom edge.
+    private func visibleKeyboardHeight(_ frame: CGRect) -> CGFloat {
+        if traitCollection.userInterfaceIdiom == .pad, let window = view.window {
+            return TerminalDockVisibility.overlap(keyboard: window.convert(frame, from: nil),
+                                                  viewport: view.convert(view.bounds, to: window))
+        }
+        return TerminalDockVisibility.overlap(keyboard: frame, viewport: view.window?.screen.bounds ?? UIScreen.main.bounds)
     }
 
     /// The keyboard starts to move (will-show, will-hide). Its movement is

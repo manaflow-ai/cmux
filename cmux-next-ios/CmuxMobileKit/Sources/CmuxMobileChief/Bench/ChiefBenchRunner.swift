@@ -226,7 +226,7 @@ public final class ChiefBenchRunner {
             state["headerBottom"] = Double(controller.view.convert(CGPoint(x: 0, y: controller.headerMaxY), to: nil).y)
             state["headerRoom"] = Double(controller.headerAccessoryRoom)
             // The scroll indicator: each way's bar on its track, the bar the app draws and the
-            // one UIKit draws on screen, and the stretch of the conversation the phone knows.
+            // one UIKit draws on screen, and the stretch of the conversation reached.
             var knob: [String: [Double]] = [:]
             for reading in controller.benchKnobReadings() { knob[reading.kind] = [Double(reading.top), Double(reading.length)] }
             state["knob"] = knob

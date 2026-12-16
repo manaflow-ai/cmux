@@ -309,6 +309,7 @@ impl Hub {
             resume_cut_ask: AtomicBool::new(false),
             resumed_cut: AtomicBool::new(false),
             rehydrate_note: StdMutex::new(rehydrate_note),
+            claude_store: StdMutex::new(None),
             forum_retell: AtomicBool::new(false),
             forum_retold: std::sync::Mutex::default(),
             forum_telling: std::sync::Mutex::default(),
@@ -532,8 +533,12 @@ impl Hub {
         self.events.tee_lists_hub_rows()
     }
 
-    /// Every chat this daemon has, in memory or evicted (`evict.rs`).
+    /// Every chat this daemon has, in memory or evicted (`evict.rs`). The map's lock is let go
+    /// before the tier's is taken: held across it, every reader of the map (a send's resolve, a
+    /// delivery's `session_get`) queued behind each resolve's scan of the tier, and a starved
+    /// daemon answered no `send` for 20 s (a delivery probe, 2026-12-15).
     pub(crate) fn session_count(&self) -> usize {
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len() + self.evicted.len()
+        let resident = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len();
+        resident + self.evicted.len()
     }
 }
