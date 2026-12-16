@@ -38,7 +38,6 @@ public final class OnboardingSoundEngine {
         case tourBeat2
         case tourBeat3
         case tourBeat4
-        case spotlightFocus
         case notification
         case interact
         case granted
@@ -69,7 +68,6 @@ public final class OnboardingSoundEngine {
             case .tourBeat2: "Tour 2"
             case .tourBeat3: "Tour 3"
             case .tourBeat4: "Tour 4"
-            case .spotlightFocus: "Spotlight Focus"
             case .notification: "Done Chime"
             case .interact: "Interact"
             case .granted: "Granted"
@@ -410,9 +408,9 @@ public final class OnboardingSoundEngine {
         }
     }
 
-    /// The intro cues ``scheduleSplashCues(_:epochMs:)`` owns (the silent cursor blink included, so the
-    /// page sends no message for it); the page plays every other cue with `play`.
-    public static let splashScheduledCues: [Cue] = [.angelicWake, .cursorBlink, .splashKeystroke, .splashReturn, .textBreak, .logoSwoosh]
+    /// The intro cues ``scheduleSplashCues(_:epochMs:)`` owns (native CoreAnimation lead-in only;
+    /// WebKit-rendered `textBreak`, `logoSwoosh`, and `splashReveal` fire on their exact visual frame via `play`).
+    public static let splashScheduledCues: [Cue] = [.angelicWake, .cursorBlink, .splashKeystroke, .splashReturn]
 
     /// Plays the intro's cues at their own times from one submission: each voice carries the delay to
     /// its cue, counted in samples by the render thread. No cue waits for the main thread, so a busy
@@ -808,9 +806,6 @@ public final class OnboardingSoundEngine {
                 VoiceSpec(freq: 987.77, amp: 0.075, attack: 0.012, decay: 1.15, delay: 0.07, overtone: 0.24, pan: 0.10),  // B5
                 VoiceSpec(freq: 1174.66, amp: 0.065, attack: 0.015, decay: 1.35, delay: 0.14, overtone: 0.20, pan: 0.28), // D6
             ])
-
-        case .spotlightFocus:
-            triggerWet(Self.spotlightFocusVoices)
 
         case .notification:
             // Signature cmux angelic completion bell (exact base).

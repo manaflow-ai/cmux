@@ -26,7 +26,7 @@ _spec = spec_from_file_location("windowserver_harness", BENCH_DIR.parent / "cmux
 assert _spec and _spec.loader
 _harness = module_from_spec(_spec)
 _spec.loader.exec_module(_harness)
-from bench_launch import tag_of  # noqa: E402
+from bench_launch import account_home, tag_of  # noqa: E402
 import windowserver_gpu as gpu_module  # noqa: E402
 
 
@@ -66,6 +66,23 @@ class WindowServerTest(unittest.TestCase):
             duplicate[key].append(rows[0])
             with self.assertRaisesRegex(RuntimeError, "coverage"):
                 _harness.validate_report(scenario, duplicate, 40)
+
+    def test_report_locates_each_blur_launch_csv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "report.json"
+            child = self.scenario_fixture("glass-blur")
+            paths = ["typing.csv", "launch-b/typing.csv", "launch-c/typing.csv", "launch-d/typing.csv"]
+            for row, csv in zip(child["runs"], paths):
+                row["probe_csv"] = csv
+            argv = ["bench", "--app", "/fake.app", "--out", str(root / "runs"), "--json", str(report),
+                    "--scenarios", "glass-blur"]
+            with patch.object(sys, "argv", argv), patch.object(
+                    _harness, "run_scenario", return_value=_harness.validate_report("glass-blur", child, 40)):
+                self.assertEqual(_harness.main(), 0)
+            rows = json.loads(report.read_text())["runs"]
+            self.assertEqual([row.get("probe_csv") for row in rows],
+                             ["runs/round-1/glass-blur/" + csv for csv in paths])
 
     def test_rejects_invalid_rows_and_child_failures(self):
         for field in ("launch_failures", "surface_failures", "failures", "error", "skipped"):
@@ -107,19 +124,49 @@ class WindowServerTest(unittest.TestCase):
         exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), namespace)
         return namespace
 
+    def test_browser_log_uses_app_home_when_shell_home_is_redirected(self):
+        # Evaluate only the log path. Running the whole script would launch a tagged app.
+        path = BENCH_DIR.parent / "cmux-next/browser-idle-cost-live.py"
+        assignment = next(node for node in ast.parse(path.read_text()).body
+                          if isinstance(node, ast.Assign) and any(
+                              isinstance(target, ast.Name) and target.id == "CEF_LOG" for target in node.targets))
+        namespace = {"os": os, "account_home": account_home, "INFO": {"CFBundleIdentifier": "app.dev.bench"}}
+        with patch.dict(os.environ, HOME="/isolated"), patch("bench_launch.pwd.getpwuid",
+                                                            return_value=SimpleNamespace(pw_dir="/account")):
+            exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(path), "exec"), namespace)
+        self.assertEqual(namespace["CEF_LOG"], "/account/Library/Application Support/app.dev.bench/Chromium/cef.log")
+
     def test_retained_workspace_cycle_and_invalid_evidence(self) -> None:
         focused = ["source"]
         invalid = [None]
 
         def rpc(method):
             shown = focused[0] == "source"
+            if method == "snapshot.get":
+                entries = [{"id": "source", "key": "key-a"}, {"id": "other", "key": "key-b"}]
+                if invalid[0] == "missing-key":
+                    del entries[1]["key"]
+                if invalid[0] == "empty-key":
+                    entries[0]["key"] = ""
+                if invalid[0] == "duplicate-key":
+                    entries[1]["key"] = "key-a"
+                if invalid[0] == "duplicate-id":
+                    entries.append({"id": "other", "key": "key-c"})
+                if invalid[0] == "missing-id":
+                    entries.pop()
+                focus = "wrong" if invalid[0] == "focus" else focused[0]
+                return {"topology": {"focus": {"workspace": focus}, "workspaces": entries}}
             if method == "debug.themes":
-                workspaces = [{"workspace": "source", "shown": shown}, {"workspace": "other", "shown": not shown}]
+                workspaces = [{"workspace": "key-a", "shown": shown}, {"workspace": "key-b", "shown": not shown}]
                 if invalid[0] == "evicted":
                     workspaces = workspaces[1:]
+                if invalid[0] == "split":
+                    return {"windows": [{"window_number": n, "workspaces": [entry]}
+                                        for n, entry in enumerate(workspaces, 7)]}
                 if invalid[0] == "shown":
                     workspaces[0]["shown"] = not shown
                 return {"windows": [{"window_number": 7, "workspaces": workspaces}]}
+            self.assertEqual(method, "debug.surfaces")
             status = {"parked_workspaces": 1, "hibernated_workspaces": 0, "workspaces_hibernated_total": 0,
                       "hibernation": {"pressure": "normal", "page_phases": {
                           "front": "mountedVisible" if shown else "mountedHidden", "loading": "mountedHidden"}}}
@@ -129,6 +176,10 @@ class WindowServerTest(unittest.TestCase):
                 del status["parked_workspaces"]
             if invalid[0] == "page":
                 status["hibernation"]["page_phases"]["front"] = "hibernated"
+            if invalid[0] == "pressure":
+                status["hibernation"]["pressure"] = "critical"
+            if invalid[0] == "loading":
+                status["hibernation"]["page_phases"]["loading"] = "mountedVisible"
             return status
 
         switches = []
@@ -139,7 +190,7 @@ class WindowServerTest(unittest.TestCase):
 
         namespace = self.production_functions("browser-idle-cost-live.py", {
             "cycle_evidence", "measure_workspace_cycle"}, dict(
-                rpc=rpc, focused_workspace=lambda: "wrong" if invalid[0] == "focus" else focused[0],
+                rpc=rpc,
                 never_lock=threading.Lock(), never_connections=set(),
                 _readable=lambda fds, timeout: fds if invalid[0] == "request" else [],
                 switch_workspace=switch, opts=SimpleNamespace(settle_s=0), time=Mock(),
@@ -152,11 +203,15 @@ class WindowServerTest(unittest.TestCase):
                                                             "loading" if phase == "loading" else None))
         self.assertEqual(switches, ["source", "other", "source"] * 2)
         self.assertEqual([row["workspace_state"] for row in rows], ["shown", "parked", "restored"] * 2)
-        self.assertEqual(rows[4]["evidence"]["before"]["mounted_workspaces"], {"source": False, "other": True})
+        evidence = rows[4]["evidence"]["before"]
+        self.assertEqual(evidence["focused_workspace"], "other")
+        self.assertEqual(evidence["workspace_keys"], {"source": "key-a", "other": "key-b"})
+        self.assertEqual(evidence["mounted_workspaces"], {"key-a": False, "key-b": True})
         normalized = _harness.extract_runs("spinner", {"phases": rows})
         self.assertEqual(normalized[4]["visibility"], "parked")
         self.assertEqual(normalized[4]["evidence"], rows[4]["evidence"])
-        for problem in ("evicted", "shown", "hibernated", "missing", "page", "request", "focus"):
+        for problem in ("evicted", "split", "shown", "hibernated", "missing", "page", "request", "focus",
+                        "pressure", "loading", "missing-key", "empty-key", "duplicate-key", "duplicate-id", "missing-id"):
             with self.subTest(problem=problem):
                 invalid[0] = problem
                 with self.assertRaises(RuntimeError):
@@ -165,6 +220,9 @@ class WindowServerTest(unittest.TestCase):
     def test_scenario_commands_and_material_readback(self) -> None:
         spinner, _ = _harness.scenario_command("spinner", "test.app", Path("out"), 20, 5, 40)
         self.assertIn("--workspace-cycle", spinner)
+        idle, _ = _harness.scenario_command("idle", "test.app", Path("out"), 20, 5, 40)
+        for command in (idle, spinner):
+            self.assertIn("CMUX_NEXT_TEST_WINDOW_SCREEN=0", command)
         glass, _ = _harness.scenario_command("glass-blur", "test.app", Path("out"), 20, 5, 40)
         self.assertEqual(glass[glass.index("--backdrops") + 1], "blur-none,blur-frosted,blur-glass,blur-glassClear")
         path = BENCH_DIR.parent / "cmux-next/typing-frame-bench.py"
@@ -208,12 +266,30 @@ class WindowServerTest(unittest.TestCase):
             app, output = root / "existing app.app", root / "output"
             app.mkdir()
             (root / "scripts").mkdir()
+            # The retry helper imports sibling modules in CI. Keep its import path intact.
+            (root / "scripts/ci").symlink_to(BENCH_DIR.parent / "ci", target_is_directory=True)
             for name, source in {
                 "git": '''#!/bin/sh
+while [ "$1" = -c ]; do shift 2; done
 case "$*" in
     "rev-parse --show-toplevel") echo "$FAKE_ROOT" ;;
     "rev-parse HEAD") echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
-    "submodule update --init --depth 1 ghostty ghostty-next") mkdir ghostty ghostty-next ;;
+    "submodule update --init --depth 1 "*)
+        shift 5
+        if [ "$1" = -- ]; then shift; fi
+        for sub in "$@"; do
+            echo "$sub" >> attempts
+            case "$sub:$FAILURE" in
+                ghostty-next:refused) echo "fatal: not our ref" >&2; exit 128 ;;
+                ghostty-next:dropped) echo "fatal: early EOF" >&2; exit 128 ;;
+            esac
+            if [ -z "$FAILURE" ] && [ ! -e "$sub.interrupted" ]; then
+                touch "$sub.interrupted"
+                echo "fatal: early EOF" >&2
+                exit 128
+            fi
+            mkdir -p "$sub"
+        done ;;
     *) exit 1 ;;
 esac
 ''',
@@ -224,25 +300,47 @@ mkdir "$app"
 echo "App path:"
 echo "  $app"
 ''',
-                "python3": '#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_ROOT/args"\nprintf "{}" > "$FAKE_ROOT/output/report.json"\n',
+                "python3": '''#!/bin/sh
+case "$1" in
+    *git_fetch_retry.py) retry="$1"; shift; exec "$REAL_PYTHON" -B "$retry" --backoff 0 "$@" ;;
+esac
+printf "%s\\n" "$@" > "$FAKE_ROOT/args"
+printf "{}" > "$FAKE_ROOT/output/report.json"
+''',
             }.items():
                 path = root / name
                 path.write_text(source)
                 path.chmod(0o755)
             command = ["bash", str(wrapper), f"--app={app}", f"--out={output}"]
-            env = {**os.environ, "FAKE_ROOT": tmp, "PATH": tmp + os.pathsep + os.environ["PATH"]}
+            env = {**os.environ, "FAKE_ROOT": tmp, "REAL_PYTHON": sys.executable, "FAILURE": "",
+                   "PATH": tmp + os.pathsep + os.environ["PATH"]}
             rejected = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(rejected.returncode, 2)
-            accepted = subprocess.run(command + ["--app-source-sha=" + "a" * 40], env=env, capture_output=True, text=True)
+            accepted = subprocess.run(command + ["--app-source-sha=" + "a" * 40, "--vdisplay=120"],
+                                      env=env, capture_output=True, text=True)
             self.assertEqual(accepted.returncode, 0, accepted.stderr)
             args = (root / "args").read_text().splitlines()
             self.assertEqual(args[args.index("--app") + 1], str(app))
             self.assertEqual(args[args.index("--app-source-sha") + 1], "a" * 40)
+            self.assertEqual(args[args.index("--vdisplay") + 1], "120")
             self.assertFalse((root / "ghostty-next").exists())
-            built = subprocess.run(["bash", str(wrapper), f"--out={output}"], env=env, capture_output=True, text=True)
+            attempts = root / "attempts"
+            self.assertFalse(attempts.exists())
+            build = ["bash", str(wrapper), f"--out={output}"]
+            for failure, tries in (("refused", 1), ("dropped", 3)):
+                with self.subTest(failure=failure):
+                    failed = subprocess.run(build, env={**env, "FAILURE": failure}, capture_output=True, text=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertTrue(attempts.is_file(), failed.stderr)
+                    self.assertEqual(attempts.read_text().splitlines(), ["ghostty"] + ["ghostty-next"] * tries)
+                    self.assertFalse((root / "cmux DEV windowserver887.app").exists())
+                    attempts.write_text("")
+            built = subprocess.run(build, env=env, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
+            self.assertEqual(attempts.read_text().splitlines(), ["ghostty", "ghostty", "ghostty-next", "ghostty-next"])
             args = (root / "args").read_text().splitlines()
             self.assertEqual(tag_of(args[args.index("--app") + 1]), "windowserver887")
+            self.assertEqual(args[args.index("--vdisplay") + 1], "0")
 
     def test_pair_wrapper_validates_arms_and_preserves_receipts(self) -> None:
         wrapper = BENCH_DIR.parent / "measure/windowserver-cost-pair.sh"
@@ -267,6 +365,7 @@ printf '%s\\n' "$2"
                 "scripts/measure/windowserver-cost.sh": '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = dict(item[2:].split("=", 1) for item in sys.argv[1:])
+assert args["vdisplay"] == "120"
 failed = os.environ.get("FAIL_FIXED") and args["out"].endswith("fixed")
 report = {"app": args["app"], "verdict": "failed" if failed else "passed",
           "failures": [], "harness_exit_code": int(bool(failed)),
@@ -280,7 +379,7 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
                 path.write_text(source)
                 path.chmod(0o755)
             env = {**os.environ, "FAKE_ROOT": tmp, "PATH": tmp + os.pathsep + os.environ["PATH"]}
-            command = ["bash", str(wrapper), "--baseline-ref=" + "a" * 40, "--fixed-ref=" + "b" * 40]
+            command = ["bash", str(wrapper), "--baseline-ref=" + "a" * 40, "--fixed-ref=" + "b" * 40, "--vdisplay=120"]
             for extra in (["--unknown=yes"], ["--fixed-ref=short"]):
                 bad = subprocess.run(command + extra, env=env, capture_output=True, text=True)
                 self.assertEqual(bad.returncode, 2, bad.stderr)
@@ -301,6 +400,16 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
 
     def test_registered(self) -> None:
         self.assertIs(load_all()["windowserver"], BENCH)
+
+    def test_fleet_display_for_stress_and_explicit_overrides(self) -> None:
+        for args, rate in (({}, "120"), ({"vdisplay": "0"}, "0"),
+                           ({"scenarios": "idle"}, "0"), ({"scenarios": "idle", "vdisplay": "60"}, "60")):
+            ctx = context()
+            ctx.args.update(args)
+            with self.subTest(args=args), patch.object(ctx, "fleet_step") as step, patch.object(BENCH, "ingest"):
+                BENCH.run(ctx)
+                self.assertIn(f"--vdisplay={rate}", step.call_args.kwargs["args"])
+                self.assertEqual(step.call_args.kwargs["step_class"], "exclusive")
 
     def test_extract_gpu_is_aggregate_only(self) -> None:
         report = {"phases": [{"phase": "static", "window_server_cpu_percent": 1.0,
@@ -443,6 +552,74 @@ report = {"app": args["app"], "verdict": "failed" if failed else "passed",
         self.assertTrue(finished.is_set())
         self.assertFalse(sampler.is_alive())
         self.assertEqual(sampler.samples, [])
+
+    def test_virtual_display_is_shared_and_required_through_the_last_scenario(self) -> None:
+        for problem in (None, "startup", "early exit", "probe", "probe io"):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "report.json"
+                argv = ["bench", "--app", "/fake.app", "--out", tmp, "--json", str(path),
+                        "--scenarios", "idle,many-panes", "--vdisplay", "120", "--transport-envelope"]
+                stress = Mock(VDISPLAY_SIZE="1920x1200")
+                display = stress.start_vdisplay.return_value
+                display.poll.return_value = 0 if problem == "early exit" else None
+                if problem == "startup":
+                    stress.start_vdisplay.side_effect = RuntimeError("display unavailable")
+
+                def run(scenario, *args):
+                    display.terminate.assert_not_called()
+                    if problem == "probe":
+                        raise RuntimeError("probe failed")
+                    if problem == "probe io":
+                        raise OSError("output directory unavailable")
+                    return [{"scenario": scenario, "window_server_cpu_percent": 1.0}]
+
+                with patch.dict(sys.modules, {"perf-stress-session": stress}), patch.object(sys, "argv", argv), \
+                        patch.object(_harness, "run_scenario", side_effect=run) as probe:
+                    self.assertEqual(_harness.main(), 0)
+                report = json.loads(path.read_text())
+                self.assertEqual(report["verdict"], "passed" if not problem else "failed")
+                stress.start_vdisplay.assert_called_once()
+                self.assertEqual(stress.start_vdisplay.call_args.args[0], 120)
+                if problem == "startup":
+                    probe.assert_not_called()
+                else:
+                    display.wait.assert_called_once()
+                    if problem != "early exit":
+                        display.terminate.assert_called_once()
+                if not problem:
+                    self.assertEqual(probe.call_count, 2)
+                    self.assertEqual(report["display"], {"size": "1920x1200", "requested_hz": 120})
+                    self.assertIn("perf-stress-session.py", report["provenance"]["harness_sha256"])
+                    self.assertIn("bench_launch.py", report["provenance"]["harness_sha256"])
+                    self.assertIn("vdisplay.m", report["provenance"]["harness_sha256"])
+                elif problem in ("probe", "probe io"):
+                    self.assertEqual([failure["scenario"] for failure in report["failures"]], ["idle", "many-panes"])
+                else:
+                    self.assertEqual(report["failures"][0]["scenario"], "display")
+
+    def test_missing_display_source_keeps_failed_report(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.json"
+            argv = ["bench", "--app", "/fake.app", "--out", tmp, "--json", str(path),
+                    "--vdisplay", "120", "--transport-envelope"]
+            stress = Mock()
+            stress.start_vdisplay.side_effect = RuntimeError("display helper did not compile")
+            read = Path.open
+
+            def without_display_source(source, *args, **kwargs):
+                if source.name == "vdisplay.m":
+                    raise FileNotFoundError(str(source))
+                return read(source, *args, **kwargs)
+
+            with patch.dict(sys.modules, {"perf-stress-session": stress}), patch.object(sys, "argv", argv), \
+                    patch.object(Path, "open", without_display_source):
+                self.assertEqual(_harness.main(), 0)
+            report = json.loads(path.read_text())
+            self.assertEqual(report["verdict"], "failed")
+            self.assertEqual(report["harness_exit_code"], 1)
+            self.assertEqual(report["failures"][0]["scenario"], "display")
+            self.assertIn("vdisplay.m", report["provenance"]["harness_provenance_error"])
+            self.assertIn("windowserver-bench.py", report["provenance"]["harness_sha256"])
 
     def test_partial_failure_transports_report_but_fails_ingestion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,31 @@
+# cargo-fuzz targets for cmux-git's parsers: each asserts the fast parser returns what the
+# parser it replaced returns (`src/parse_reference.rs`). Its own workspace, outside cmux-tui's.
+# Run: cd cmux-tui/crates/cmux-git/fuzz && cargo +nightly fuzz run diff_sections -- -max_total_time=300
+[package]
+name = "cmux-git-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+cmux-git = { path = "..", features = ["reference"] }
+
+[workspace]
+
+[[bin]]
+name = "nul_records"
+path = "fuzz_targets/nul_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diff_sections"
+path = "fuzz_targets/diff_sections.rs"
+test = false
+doc = false
+bench = false

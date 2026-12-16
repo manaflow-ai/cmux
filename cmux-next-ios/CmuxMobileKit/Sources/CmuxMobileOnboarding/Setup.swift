@@ -15,8 +15,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// a `NavigationStack`; progress is implicit.
 public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
-    /// `intro` (the screenshot strip) opens setup whenever setup has
-    /// anything else to ask; the last planned page ends it on Home.
+    /// `intro` (the screenshot strip) opens setup whenever setup has anything else to
+    /// ask; the last planned page ends it with the finale, then Home.
     /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
     public enum Step: String, Hashable, Sendable, CaseIterable {
         case intro, team, pairMac, notifications, plan, createTeam, permissions
@@ -69,6 +69,8 @@ public struct SetupFlow: View {
     /// The page whose Sign out asked to confirm: its footer's button anchors the
     /// confirmation (a dialog on the whole stack floated mid-page, Aziz 2026-11-18).
     @State private var signOutFrom: String?
+    /// The last page moved on: the finale plays over setup, then `finish` runs.
+    @State private var finishing = false
 
     public init(
         steps: [Step], auth: CmuxMobileAuthModel, store: AppStore,
@@ -119,7 +121,7 @@ public struct SetupFlow: View {
     public var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if let first = steps.first { page(first) } else { theme.colors.bg.color.ignoresSafeArea() }
+                if let first = steps.first { framed(first) } else { theme.colors.bg.color.ignoresSafeArea() }
             }
             // On every setup page, loading and failure included: who is signed
             // in, and a way back to Welcome to start over. Inset per page: on
@@ -132,10 +134,16 @@ public struct SetupFlow: View {
             // Here, in the stack's root page: the stack's own pages each avoid the keyboard.
             .ignoresSafeArea(steps.first == .intro ? .keyboard : [], edges: .bottom)
             .navigationDestination(for: Step.self) { step in
-                page(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
+                framed(step).safeAreaInset(edge: .bottom, spacing: 0) { accountFooter(on: step.rawValue) }
             }
         }
         .tint(theme.colors.label.color)
+        .overlay {
+            if finishing {
+                SetupFinale(done: finish)
+                    .transition(.opacity.animation(.easeOut(duration: 0.22)))
+            }
+        }
         .onChange(of: steps, initial: true) { _, steps in plan = steps }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
@@ -208,6 +216,29 @@ public struct SetupFlow: View {
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
 
+    /// A page with setup's progress in the navigation bar's middle.
+    /// One view tree whatever the plan says: the plan can change under a page that is up.
+    private func framed(_ step: Step) -> some View {
+        page(step)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    if let progress = Self.progress(of: step, in: plan ?? steps) {
+                        SetupProgressBar(count: progress.count, index: progress.index)
+                    }
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+    }
+
+    /// Where `step` stands among the planned pages the progress bar counts (Create your team
+    /// counts as the space choice it was pushed from). Nil for a page the plan does not count.
+    nonisolated static func progress(of step: Step, in steps: [Step]) -> (index: Int, count: Int)? {
+        let counted = steps.filter { $0 != .createTeam }
+        let shown = step == .createTeam ? .team : step
+        guard let index = counted.firstIndex(of: shown) else { return nil }
+        return (index, counted.count)
+    }
+
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
         case .intro: IntroStep(next: { advance(from: .intro) })
@@ -246,7 +277,9 @@ public struct SetupFlow: View {
         let said = "setup: after \(step), \(next.map { "\($0)" } ?? "done") (plan \(steps))"
         log.info("\(said, privacy: .public)")
         guard let next else {
-            finish()
+            // Setup's last page: the finale, then Home.
+            guard !finishing else { return }
+            withAnimation(.easeOut(duration: 0.22)) { finishing = true }
             return
         }
         path.append(next)
@@ -305,10 +338,19 @@ public struct SetupFlow: View {
     }
 }
 
+/// Keep short pages centered. Allow more room for the same instructions at
+/// accessibility sizes without imposing a minimum width in a narrow window.
+@MainActor private func setupColumnWidth(_ size: DynamicTypeSize) -> CGFloat? {
+    guard CmuxMobileDevice.isPad else { return nil }
+    return size.isAccessibilitySize ? 620 : 480
+}
+
 /// A setup page (design spec, section 8): a 40 pt symbol or the welcome's art,
-/// a `title2` semibold title, the content, then the actions 24 pt above the
-/// account footer.
+/// a `title` semibold title, the content, then the actions 24 pt above the
+/// account footer. The art, the title and the content rise in, in that order
+/// (`onboardingRise`); the actions are there from the first frame.
 struct SetupPage<Header: View, Content: View, Actions: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: LocalizedStringKey
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
@@ -319,15 +361,22 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header().frame(maxWidth: .infinity)
+                        .onboardingRise(0)
                     Text(title)
-                        .font(theme.type.sidebarTitle)
+                        .font(theme.type.welcomeTitle)
                         .foregroundStyle(theme.colors.label)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 20)
-                    content()
+                        .fixedSize(horizontal: false, vertical: true)
+                        // A measure that breaks a two-line title evenly, not one word on its own line.
+                        .frame(maxWidth: 320)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
+                        .accessibilityAddTraits(.isHeader)
+                        .onboardingRise(1)
+                    content()
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 14)
+                        .onboardingRise(2)
                 }
                 .padding(.top, 24)
             }
@@ -338,6 +387,8 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 .padding(.bottom, 24)
         }
         .padding(.horizontal, theme.metrics.sideMargin)
+        // Keep the footer buttons with the setup text, even in a full-screen iPad window.
+        .frame(maxWidth: setupColumnWidth(typeSize))
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
 }
@@ -365,6 +416,7 @@ struct SetupSymbol: View {
 /// An empty list before the answer is "not loaded", never "no teams", so
 /// "Create a team" never shows as a placeholder.
 private struct TeamStep: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let auth: CmuxMobileAuthModel
     let store: AppStore
     let picked: (String) -> Void
@@ -394,13 +446,15 @@ private struct TeamStep: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Choose a space")
-                        .font(theme.type.sidebarTitle)
+                        .font(theme.type.welcomeTitle)
                         .foregroundStyle(theme.colors.label)
                         .accessibilityAddTraits(.isHeader)
+                        .onboardingRise(0)
                     Text("Your Macs appear in their signed-in space.")
                         .font(theme.type.rowSubtitle)
                         .foregroundStyle(theme.colors.label2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .onboardingRise(1)
                 }
                 .padding(.horizontal, theme.metrics.sideMargin)
                 .padding(.top, 12)
@@ -408,6 +462,7 @@ private struct TeamStep: View {
                 VStack(spacing: 0) {
                     row(action: pickPersonal) { personalRow }
                         .accessibilityIdentifier("setup.teams.personal")
+                        .onboardingRise(2)
                     ZStack(alignment: .top) {
                         switch phase {
                         case .loading:
@@ -439,10 +494,13 @@ private struct TeamStep: View {
                             .transition(.opacity)
                         }
                     }
+                    .onboardingRise(3)
                 }
                 .animation(theme.motion.smooth.animation.unlessReduceMotion, value: phase)
             }
+            .frame(maxWidth: setupColumnWidth(typeSize))
         }
+        .defaultScrollAnchor(CmuxMobileDevice.isPad ? .center : nil, for: .alignment)
         .onChange(of: phase, initial: true) { _, phase in
             guard phase == .loaded else {
                 showsCreate = false
@@ -625,9 +683,9 @@ private struct CreateTeamPage: View {
 /// personal space it uses: live discovery moves the phone to that team. The
 /// page then asks every online Mac in the space to allow this iPhone, lists
 /// each one's answer, and offers Continue once one has allowed it, so the app
-/// is ready to use when setup ends. The welcome's art waits with it: a 1.5 s
-/// faint thread and dot every 2.4 s, then the ride and the chevron's bloom
-/// when a Mac allows the phone.
+/// is ready to use when setup ends. Its picture, a field of terminal cells,
+/// scans once every 2.4 s while it waits, and lights the cmux prompt when a
+/// Mac allows the phone.
 private struct PairMacStep: View {
     let email: String?
     let store: AppStore
@@ -697,7 +755,7 @@ private struct PairMacStep: View {
             // Stops the art's clock once the bloom has settled: a bounded
             // animation length, not synchronization.
             guard foundAt != nil else { return }
-            try? await Task.sleep(for: .seconds(WelcomeArt.introDuration - WelcomeArt.rideStart + 0.1))
+            try? await Task.sleep(for: .seconds(ConnectMacArt.readyDuration + 0.1))
             if !Task.isCancelled { riding = false }
         }
         #if DEBUG
@@ -715,29 +773,25 @@ private struct PairMacStep: View {
         }
     }
 
-    /// The settled devices while waiting (Reduce Motion: no pulses), then
-    /// the ride and the bloom from the welcome's intro.
+    /// The field of cells (`ConnectMacArt`): a scan every 2.4 s while waiting (Reduce Motion:
+    /// still), then the prompt lighting when a Mac allows the phone; settled when one already had.
     private func art(ready: Bool) -> some View {
         let settled = foundAtStart || (reduceMotion && ready)
         let waiting = !settled && foundAt == nil && !reduceMotion
-        // Frames only while something moves: every display frame during the
-        // ride, the 1.5 s pulse of each 2.4 s wait cycle (none in the 0.9 s
-        // gap), one frame when settled (S6, `ConnectMacArtSchedule`).
+        // Frames only while something moves: every display frame during the ready moment, the
+        // 1.5 s scan of each 2.4 s wait cycle (none in the 0.9 s gap), one frame when settled
+        // (S6, `ConnectMacArtSchedule`).
         let schedule = ConnectMacArtSchedule(mode: riding ? .riding
-            : waiting ? .pulses(since: waitingSince, period: 2.4, active: WelcomeArt.IdleStyle.waiting.duration)
+            : waiting ? .pulses(since: waitingSince, period: ConnectMacArt.waitPeriod, active: ConnectMacArt.pulseDuration)
             : .still)
         return TimelineView(schedule) { context in
-            let t: Double = {
-                if settled { return .infinity }
-                if let foundAt { return WelcomeArt.rideStart + context.date.timeIntervalSince(foundAt) }
-                return WelcomeArt.rideStart
-            }()
-            let idle: Double? = {
+            let moment: Double? = settled ? .infinity : foundAt.map { context.date.timeIntervalSince($0) }
+            let pulse: Double? = {
                 guard waiting else { return nil }
-                let u = context.date.timeIntervalSince(waitingSince).truncatingRemainder(dividingBy: 2.4)
-                return u < WelcomeArt.IdleStyle.waiting.duration ? u : nil
+                let u = context.date.timeIntervalSince(waitingSince).truncatingRemainder(dividingBy: ConnectMacArt.waitPeriod)
+                return u < ConnectMacArt.pulseDuration ? u : nil
             }()
-            WelcomeArt(t: t, idle: idle, idleStyle: .waiting, width: 200)
+            ConnectMacArt(pulse: pulse, ready: moment, still: reduceMotion)
         }
     }
 }
@@ -773,6 +827,9 @@ private struct PairMacCTAStyle: ButtonStyle {
 /// that can receive pushes (and DEBUG builds), while the system has not asked yet.
 private struct NotificationsStep: View {
     let next: () -> Void
+    /// The person allowed notifications: the button says so for a moment, then setup moves on.
+    @State private var granted = false
+    @State private var asking = false
 
     var body: some View {
         SetupPage(title: "See what needs you, as it happens") {
@@ -791,17 +848,45 @@ private struct NotificationsStep: View {
     }
 
     @ViewBuilder private var actions: some View {
-        PrimaryCapsule("Turn on notifications") {
-            Task {
-                let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
-                // The token goes to the service once this phone is registered with its team.
-                if granted, BuildCapabilities.current.push { UIApplication.shared.registerForRemoteNotifications() }
-                next()
+        ZStack {
+            PrimaryCapsule("Turn on notifications", action: ask)
+                .opacity(granted ? 0 : 1)
+                .allowsHitTesting(!granted && !asking)
+                .accessibilityIdentifier("setup.notifications.allow")
+            if granted {
+                Label("Notifications on", systemImage: "checkmark")
+                    .font(theme.type.cta)
+                    .foregroundStyle(theme.colors.success)
+                    .frame(maxWidth: .infinity, minHeight: CmuxMobileCapsuleSize.large.height)
+                    .background(theme.colors.success.color.opacity(0.14), in: Capsule())
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .accessibilityIdentifier("setup.notifications.on")
             }
         }
-        .accessibilityIdentifier("setup.notifications.allow")
+        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: granted)
         TextCTA("Not now", action: next)
+            .opacity(granted ? 0 : 1)
+            .allowsHitTesting(!granted)
             .accessibilityIdentifier("setup.notifications.not-now")
+    }
+
+    /// The system's prompt; allowed, a beat of "Notifications on" before the next page
+    /// (a bounded hold for the person to see their answer took, not synchronization).
+    private func ask() {
+        guard !asking else { return }
+        asking = true
+        Task {
+            let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            // The token goes to the service once this phone is registered with its team.
+            if allowed, BuildCapabilities.current.push { UIApplication.shared.registerForRemoteNotifications() }
+            if allowed {
+                granted = true
+                theme.haptics.success()
+                try? await Task.sleep(for: .seconds(0.8))
+            }
+            asking = false
+            next()
+        }
     }
 }
 #endif

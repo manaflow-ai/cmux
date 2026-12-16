@@ -9,6 +9,7 @@ import { chatPlace } from "./chatMachine";
 import { cloudV2On } from "./cloudV2";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -45,6 +46,7 @@ import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
 import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
+import { ChatViewParked } from "./pickerOpeners";
 import { awaitsOriginals } from "./promptBudget";
 import type { UploadProgressReport, UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
@@ -544,10 +546,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
-  onMoveTo?(id: string): void;
-  /// Says a refused machine chip action in the pane's toast (its plain error).
-  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
@@ -930,7 +928,10 @@ function ComposerFrame({
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
   // A chat New Tab just started: the box glides down from New Tab's place (composer/composerHandover.ts).
-  useLayoutEffect(() => glideComposerFromHeld(form.current), []);
+  const chatViewParked = useContext(ChatViewParked);
+  useLayoutEffect(() => {
+    if (!chatViewParked) glideComposerFromHeld(form.current);
+  }, [chatViewParked]);
   // Focus-visible in the card (ComposerBox `onFocusVisible`): the form's `data-focused` and the dock's
   // edge read it, avoiding a `:has(> .acpmux-composer-box :focus-visible)` rechecked per inserted node
   // (transcript-motion-model step 7). Written to the DOM, not React state: focus renders nothing.
@@ -3338,7 +3339,20 @@ function ComposerFrame({
       // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
       // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
-      if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
+      // Never enter shell mode when the draft already carries attachments, pending uploads, or annotations/quotes.
+      if (
+        !onShell ||
+        cloudStarting ||
+        state.composing ||
+        !state.empty ||
+        attachments.length > 0 ||
+        attachmentsRef.current.length > 0 ||
+        pending.length > 0 ||
+        pendingRef.current.length > 0 ||
+        annotationDraft.annotations.length > 0 ||
+        !data.startsWith("!")
+      )
+        return false;
       enterShell(data.slice(1));
       return true;
     };

@@ -54,6 +54,13 @@ pub const HEALTH_EVERY: Duration = Duration::from_secs(15);
 pub const HEALTH_BOUND: Duration = Duration::from_secs(5);
 /// How long opening one owner's pipe may take for a connection before the next owner is tried.
 pub const OPEN_BOUND: Duration = Duration::from_secs(5);
+/// An open slower than this is a slow circuit to that owner (a relay whose route stalls): its
+/// time counts as the owner's round trip until the next check, so the next connection goes to a
+/// faster healthy owner at once instead of up to [`HEALTH_EVERY`] later. A good open over the
+/// relay takes 0.1-0.5 s; lane-gh gives a ping 3 s before it asks a standby. Seen: the route to
+/// the relay took 7-10 s while other routes took 0.03 s; the home owner's circuits rode the
+/// relay and the standby's ran direct, and pings through the forward went unanswered in 3 s.
+pub const SLOW_OPEN: Duration = Duration::from_secs(1);
 /// How long a call's "no store for this repo" answer keeps that owner last for the repo, without
 /// a ping that lists it: a broker from before `repos_unready` says so only in its answers.
 pub const UNSERVED_HOLD: Duration = Duration::from_secs(600);
@@ -195,6 +202,21 @@ impl Owners {
                 r.healthy = Some(false);
                 r.error = Some(why);
             }
+        }
+    }
+
+    /// A connection's open to `owner` took `took`: one past [`SLOW_OPEN`] raises the owner's round
+    /// trip to it (never lowers it), so [`Self::order`] puts it behind a faster healthy owner until
+    /// the next check measures it again. Its health is left to the checks.
+    pub fn note_open(&self, owner: &str, took: Duration) {
+        if took < SLOW_OPEN {
+            return;
+        }
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        let mut records = self.lock();
+        let Some(r) = records.iter_mut().find(|r| r.owner == owner) else { return };
+        if !matches!(r.rtt_ms, Some(rtt) if rtt >= ms) {
+            r.rtt_ms = Some(ms);
         }
     }
 
@@ -712,9 +734,13 @@ pub(crate) async fn carry_any(
     let mut all_unsent = true;
     let repo = request_repo(&early);
     for owner in owners.order_for(repo.as_deref()) {
+        let started = Instant::now();
         let opened = tokio::time::timeout(OPEN_BOUND, open_pipe(&owner, daemon, &early)).await;
         let mut pipe = match opened {
-            Ok(Ok(pipe)) => pipe,
+            Ok(Ok(pipe)) => {
+                owners.note_open(&owner, started.elapsed());
+                pipe
+            }
             Ok(Err(e)) => {
                 all_unsent &= e.downcast_ref::<Unsent>().is_some();
                 let why = format!("{e:#}");

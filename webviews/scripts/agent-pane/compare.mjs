@@ -33,7 +33,9 @@ import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { agentPaneTheme, ghosttyDefault, ghosttyThemeFile } from "./theme.mjs";
-import { launchBrowser, settle, startDevServer, stubMockBridge, webviews } from "./mockLaunch.mjs";
+import { launchBrowser, runInPrivateNetwork, settle, startDevServer, stubMockBridge, webviews } from "./mockLaunch.mjs";
+
+runInPrivateNetwork();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
