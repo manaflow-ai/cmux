@@ -44,6 +44,16 @@ struct DevSwitchesPage: View {
                 }
             }
             Section {
+                // The onboarding.ondeviceLinux experiment is offered only before a Mac is paired; a paired
+                // phone (every review.sh build) opens it here.
+                Button {
+                    OnDeviceLinuxLauncher.shared.open()
+                } label: {
+                    SettingsLabel(verbatim: "Open Linux on This iPhone", symbol: "terminal")
+                }
+                .accessibilityIdentifier("settings.devswitch.openOndeviceLinux")
+            }
+            Section {
                 // Every spinner style side by side and in the app's places; the Spinner switch picks the app's.
                 NavigationLink {
                     SpinnerLab().navigationTitle(Text(verbatim: "Spinner Lab"))

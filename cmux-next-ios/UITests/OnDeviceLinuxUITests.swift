@@ -97,9 +97,9 @@ final class OnDeviceLinuxUITests: XCTestCase {
     }
 
     /// A boot that fails (here: WebAssembly off, as Lockdown Mode does) says why in the terminal tab's own
-    /// failed page, with its Retry.
+    /// failed state.
     @MainActor
-    func testAFailedBootSaysWhyAndOffersRetry() throws {
+    func testAFailedBootSaysWhy() throws {
         for look in ["dark", "light"] {
             let app = launch(look, extra: ["-cmux-mobile-ondevice-linux-fail", "webassembly_unavailable"])
             defer { app.terminate() }
@@ -110,6 +110,29 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): the failed boot names the reason\n\(app.debugDescription)")
             capture("failed", look)
         }
+    }
+
+    /// A paired phone (every review.sh build) has no Connect your Mac page: Settings > Developer > Switches
+    /// opens it.
+    @MainActor
+    func testDeveloperSwitchesOpensIt() throws {
+        XCUIDevice.shared.appearance = .dark
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+                                "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
+                                "-cmux-mobile-settings-page", "devSwitches", "-cmux-mobile-terminal-text-probe"]
+        app.launch()
+        app.passFirstRunSetup()
+        defer { app.terminate() }
+        let open = app.buttons["settings.devswitch.openOndeviceLinux"]
+        for _ in 0..<6 where !(open.exists && open.isHittable) { app.swipeUp() }
+        XCTAssertTrue(open.waitForExistence(timeout: 20), "the Switches page's entry\n\(app.debugDescription)")
+        capture("settings-entry", "dark")
+        open.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["ondevice-linux.screen"].waitForExistence(timeout: 30),
+                      "Linux opens over Settings\n\(app.debugDescription)")
+        XCTAssertTrue(waitForScreen(app, containing: "Linux on this iPhone", timeout: 180), "it boots (screen: \(screen(app)))")
     }
 
     /// Taps a tab's chip where it shows (a narrow strip clips chips, and its New Tab button overlaps one).
