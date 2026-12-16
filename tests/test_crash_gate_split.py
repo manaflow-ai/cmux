@@ -83,10 +83,17 @@ def job_text(name, end=None):
     return text[start:text.index(f"\n  {end}:\n") if end else None]
 
 
+FORK_PR = ("github.event_name == 'pull_request' && "
+           "github.event.pull_request.head.repo.full_name != github.repository")
+
+
 class GateRunnerTests(unittest.TestCase):
     def test_the_gate_takes_only_gui_routes_when_an_app_is_handed_on(self):
         runs_on = re.search(r"\n    runs-on: (.*)\n", job_text("crash-ends-app")).group(1)
-        head = "${{ needs.cmux-scheme-compile.outputs.crash_app && ("
+        # The fork pull-request branch comes first, ahead of any picker read
+        # (tests/test_ci_fork_runner_routing.py); a fork pull request packs no app, so Linux is right for it.
+        head = (f"${{{{ {FORK_PR} && 'ubuntu-24.04' || "
+                "needs.cmux-scheme-compile.outputs.crash_app && (")
         self.assertTrue(runs_on.startswith(head), runs_on)
         gui, _, no_app = runs_on[len(head):].partition(") || ")
         self.assertTrue(gui.endswith("|| 'mac-gui'"), gui)
@@ -104,10 +111,11 @@ class GateRunnerTests(unittest.TestCase):
         step = compile_job[compile_job.index("- name: Pack the app for the crash gate"):]
         cond = re.search(r"\n        if: (.*)\n", step).group(1)
         self.assertIn(f"&& ({OFF_PUSH})", cond)
+        self.assertIn(f"&& !({FORK_PR})", cond)
 
     def test_a_push_the_gate_is_kept_off_is_no_red(self):
         job = job_text("crash-ends-app")
-        self.assertIn(f"OFF_PUSH: ${{{{ {OFF_PUSH} }}}}", job)
+        self.assertIn(f"OFF_PUSH: ${{{{ ({OFF_PUSH}) && !({FORK_PR}) }}}}", job)
         step = job[job.index("- name: Read the crash gate result"):]
         script = step[step.index("run: |\n") + len("run: |\n"):]
         lines = []

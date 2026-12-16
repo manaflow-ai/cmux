@@ -3002,8 +3002,10 @@ The crash gate runs here, on a console runner, on the app cmux-scheme-compile
 built and handed on (note-77). This job is its check: red when a crash froze
 the app instead of ending it, or when the runner had no GUI session
 (infra/display). With no app handed on (a pull request push with neither
-full-ci nor ready-to-land), it takes the Linux route and reports the gate as
-not run, no red. A push's compile that a newer push replaced while it waited
+full-ci nor ready-to-land, or any fork pull request), it takes the Linux route
+and reports the gate as not run, no red. The fork pull-request branch comes
+first in runs-on, ahead of the compile's output, and the compile packs no app
+for a fork pull request, so that branch is right for every fork run. A push's compile that a newer push replaced while it waited
 for its concurrency group is no red here: the newer push's run carries the
 verdict (scripts/ci/needs_verdict.py SUPERSEDED_RULE).
 
