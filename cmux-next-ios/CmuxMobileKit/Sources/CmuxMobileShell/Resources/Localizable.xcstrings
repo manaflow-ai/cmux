@@ -481,7 +481,7 @@
         }
       }
     },
-    "%@ failed: %@": {
+    "mobile.shell.voice.failedWithReason": {
       "comment": "Voice: spoken. Args: agent, reason.",
       "extractionState": "manual",
       "localizations": {
