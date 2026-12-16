@@ -6781,18 +6781,6 @@ jobs:
         timeout-minutes: 3
         env: *signed-checkpoint-env
         run: node "$PUBLISH_TOOLING/nightly/signed-checkpoint.cjs" save
-      - name: Retain the encrypted Nightly checkpoint
-        if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 3
-        env: *artifact-upload-concurrency
-        uses: *a-upload
-        with:
-          name: *signed-checkpoint-name
-          path: *signed-checkpoint-dir
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3  # retention-class: report
       - name: Start the nearest deltas and the notes fetch (no key, no token)
         if: *same-if-36
         env: *bases-start-env
@@ -6841,7 +6829,6 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-mdmg
-      # Record the app's manifest while the DMG verifies (signer-shadow-compare).
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
         if: *same-if-40
@@ -6969,6 +6956,18 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
+      - name: Retain the encrypted Nightly checkpoint
+        if: "!cancelled() && steps.checkpoint-seal.outputs.sealed == 'true' && steps.upload_next_appcasts.outputs.feed_written != 'true' && !env.LEFT_SLOT"
+        continue-on-error: true
+        timeout-minutes: 3
+        env: *artifact-upload-concurrency
+        uses: *a-upload
+        with:
+          name: *signed-checkpoint-name
+          path: *signed-checkpoint-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant
@@ -8665,19 +8664,17 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
         with: *sparse-scripts-ci
-      - name: Mint the release App token for retry dispatches
+      - name: Mint the cmux bot App token for retry dispatches
         id: retry-gh-app-token
         continue-on-error: true
         timeout-minutes: 2
         uses: *a-app-token
         with:
-          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
-          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: read
           permission-actions: write
-      - name: Send retry gh calls as the release App, github.token as the fallback
+      - name: Send retry gh calls as the cmux bot App, github.token as the fallback
         env:
           GH_APP_TOKEN: ${{ steps.retry-gh-app-token.outputs.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}

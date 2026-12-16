@@ -400,13 +400,31 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(calls[0][0], "rollback")
 
+    def test_a_refusal_returns_the_lease_it_named(self):
+        # A push checked against x's lease; y took the slot before the refusal: words and lease field both say y.
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
+        words, lease = loop.lease_refusal(self.p, "a", "h:a:1", "push")
+        self.assertIn("leased to y", words)
+        self.assertEqual(lease["holder"], "y")
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
+        self.assertIsNone(loop.lease_refusal(self.p, "a", "h:a:1", "push")[1])
+        code, out = self.push_under("h:a:1")
+        self.assertEqual((code, out["lease"]), (loop.EXIT_LEASED, None))
+
+    def test_a_refusal_for_a_lease_gone_since_the_check_says_so(self):
+        # The check saw y's live lease; it lapsed before the message: no "leased to None until 00:00:00Z".
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
+        self.assertEqual(loop.lease_refusal(self.p, "a", None, "push")[0], "slot-a was leased when checked and is not now; push again")
+        loop.write_lease(self.p, None)
+        self.assertNotIn("None", loop.lease_refusal(self.p, "a", None, "roll back")[0])
+
     def test_a_refusal_names_the_holder_from_the_record_it_classified(self):
         # The id lapsed and someone else took the slot after the caller's check: the refusal says so.
         loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
-        self.assertIn("is unknown on this slot; slot-a is leased to y", loop.lease_refusal(self.p, "a", "h:a:1", "push"))
+        self.assertIn("is unknown on this slot; slot-a is leased to y", loop.lease_refusal(self.p, "a", "h:a:1", "push")[0])
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
-        self.assertIn("is lapsed at", loop.lease_refusal(self.p, "a", "h:a:1", "push"))
-        self.assertIn("slot-a is not leased", loop.lease_refusal(self.p, "a", "h:a:1", "push"))
+        self.assertIn("is lapsed at", loop.lease_refusal(self.p, "a", "h:a:1", "push")[0])
+        self.assertIn("slot-a is not leased", loop.lease_refusal(self.p, "a", "h:a:1", "push")[0])
 
     def busy_wait_for(self, owner, holder, busy_owner):
         """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""

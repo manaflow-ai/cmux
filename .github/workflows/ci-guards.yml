@@ -1667,6 +1667,11 @@ jobs:
           python3 tests/test_ci_no_bare_urlopen.py
           python3 tests/test_ci_gh_http.py
 
+      - name: Validate that no tool states a load figure or decides on a load average
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        # Leo, 2026-12-16: "load " is meaningless we cant keep doing load (verbatim). CPU % idle, RAM GB unused, swap GB used, disk GB free.
+        run: python3 tests/test_ci_no_load_wording.py
+
       - name: Validate that every workflow git fetch aborts a stalled transfer and retries
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         # A fetch at 1000 B/s for 60 s, or an unbounded pool-mirror fetch, was the second-largest false-red

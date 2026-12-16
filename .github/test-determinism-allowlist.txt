@@ -403,3 +403,13 @@ webviews/test/feed-diff-visible-only.test.tsx	sleep-then-assert	a zero-delay mac
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/NoBounceSpringsTests.swift	assert-on-duration	a.duration is the CAKeyframeAnimation's configured length, not a measured time; nothing here reads a clock
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerSendPrepTests.swift	sleep-then-assert	debt (847a5968a00): the 400 ms wait proves a dropped render never happens (a negative check); a slow runner only lengthens the window; move to a drain signal
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefBrainWatchFilesHostTests.swift	sleep-then-assert	debt (03335b86d87): the 500 ms wait proves an unrelated host is never watched (a negative check); a slow runner only lengthens the window; move to a watch-tick signal
+Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeStreamingPerfTests.swift	unbounded-wait-poll	index-driven token loop that ends when the tokens run out; the pause is the pacing, not a wait on a condition
+ios/CmuxiOS/Sources/CmuxiOSApp/Debug/NetLab.swift	unbounded-wait-poll	debug tool run loop ended by its own stop flag, not a test wait
+scripts/cmux-next/media/encode-clip.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
+scripts/fuzz/macos-matrix/onboarding/vmeye.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
+scripts/measure/composer-drop-latency.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure and a live-count drain in a measurement script, not a test wait
+scripts/measure/itp-recorder.swift	unbounded-wait-poll	recorder loop ended by a stop request, not a test wait
+scripts/measure/launch-premain.swift	unbounded-wait-poll	loop bounded by a 5000 ms clock read through now()
+scripts/measure/launch-ready.swift	unbounded-wait-poll	measurement poll of a live process, ended by the process; not a test wait
+scripts/measure/make-gif-mem-clip.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
+scripts/mobile-bench/mac/mbcap.swift	unbounded-wait-poll	AVAssetWriterInput back-pressure in a media script, not a test wait
