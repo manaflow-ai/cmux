@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49745802747",
+  "recorded_at": "2026-12-16T07:55:15Z",
+  "reason": "cmux-tui bb270b548616 changes the image's cmux-tui (pinned bfefe6eed85c)",
+  "dry_run": false,
+  "cmux_tui": "bb270b5486164593afbb4eb548f6f193a82adfc7",
+  "fixes": [
+    {
+      "sha": "8b229b39648009ebc43f041b5172a805119007bb",
+      "mergedAt": "2026-12-16T07:07:33Z",
+      "subject": "docs(cmux-tui): document signed Linux package installs (#85311)"
+    },
+    {
+      "sha": "e7d2879d17e68ebb68f12ec1c602640577a5c3ce",
+      "mergedAt": "2026-12-16T06:57:16Z",
+      "subject": "acpmux: tests use a keyring per test, not the user keyring (#85157)"
+    },
+    {
+      "sha": "ef26134a6214c09c358bae5bf208d529e7dd7276",
+      "mergedAt": "2026-12-15T22:26:12-08:00",
+      "subject": "acpmux: save several Antigravity (agy) Google logins and switch between them (#85316)"
+    },
+    {
+      "sha": "00150317399810089ea6c64b6074f80a9d7e84c1",
+      "mergedAt": "2026-12-15T22:17:35-08:00",
+      "subject": "Keep Antigravity health checks and terminal login in the selected account (#85318)"
+    },
+    {
+      "sha": "6c9a83158092c4cccef9e4f4e6539062a725088c",
+      "mergedAt": "2026-12-15T22:12:16-08:00",
+      "subject": "Keep Antigravity accounts separate in the model picker and support Disconnect (#85307)"
+    },
+    {
+      "sha": "f12b9595af31c56423205b54a3fe42ddc14d5249",
+      "mergedAt": "2026-12-16T06:12:05Z",
+      "subject": "acpmux tests: a kept credential is held before adoption, as #65948 made it (#85147)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T07:55:15Z",
+    "snapshot_id": "sh-4a589162a9b74d66a1d4f1b29348e147",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49745802747): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5c7fb94b289f095957994b41f4fe369007570eda",
+    "image": "cloud-native-auto-bb270b54-49745802747-1",
+    "revision": "ci-49745802747-1",
+    "at": "2026-12-16T07:55:15Z"
+  },
+  "rolled_back": false
+}
