@@ -21,6 +21,7 @@ parts of [`../PROTOCOL.md`](../PROTOCOL.md), which is the contract.
 - `src/ice.ts`: Cloudflare Realtime TURN credentials (1 h TTL; `turn:false` in the answer when none could be included).
 - `src/telemetry.ts`, `src/telemetry-dedupe.ts`: `POST /v1/diagnostics/telemetry`, validated from `contract/telemetry/*.json`, exported to Axiom (PROTOCOL.md "Telemetry"; secret `AXIOM_TOKEN`).
 - `src/push.ts`: APNs sender for `POST /v1/devices/:deviceId/notify` (fixed text per event kind; never agent output).
+- `src/chief-phone/`: Chief phone numbers (PROTOCOL.md "Chief phone"): app routes, signed carrier webhooks, `ChiefPhoneLine` (number to user) and `ChiefCallRoom` (one per call) Durable Objects. Off (`configured:false`) unless `CHIEF_PHONE_PROVIDER` is set; the local config runs the carrier simulator (`scripts/chief-phone-sim/main.ts`, its header has the local run).
 - Rate limits: Workers rate limiting bindings per env (`ratelimits` in `wrangler.jsonc`), keyed by the caller's owner key (the Mac for notify). Tests run without them.
 
 ## Environments
@@ -77,6 +78,7 @@ Pipe values from 1Password; never paste or echo them.
 | `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID` | the team's APNs auth key (`.p8`, PKCS#8 PEM), its key id and team `7WLXT3NR37`. Not set yet: no APNs key was found in 1Password (searched 2026-10-13). Until set, `notify` answers `configured:false`. One key signs pushes to every bundle in `APNS_TOPICS` (each push's topic is the bundle its phone registered), so it must be a team-scoped key: a key limited to one bundle gets `TopicDisallowed` for the others, which `notify` reports in `failures` | for push |
 | `APNS_SANDBOX_KEY_P8`, `APNS_SANDBOX_KEY_ID` | a second APNs auth key of team `7WLXT3NR37` that is enabled for Sandbox, and its key id. Use these only when the main key was made for Production alone (APNs then answers every sandbox send `403 BadEnvironmentKeyInToken`, as on dev, cmuxterm-hq goals/ios-push-e2e.md experiment 2). They sign only the sandbox sends (Simulators, Xcode installs), and production sends keep the main key. Set both or neither | for sandbox push when the main key is Production-only |
 | `STACK_SECRET_SERVER_KEY` | Stack server key of the env's primary project | optional; without it membership and invites use the caller's own token (always the case for the other projects) |
+| `CHIEF_PHONE_PROVIDER` (var), `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `CHIEF_PHONE_ROOM_KEY` | Chief phone's carrier and call room key (PROTOCOL.md "Chief phone"). Not set anywhere yet: a live carrier needs the maintainers' approval first | for Chief phone (else `configured:false`) |
 | `SLACK_BOT_TOKEN` | 1Password `cmux NEXT iOS Alerts Slack bot token` (vault Shared), field `credential`: the Bot User OAuth Token of the Slack app **cmux NEXT iOS Alerts** (app `A0CHSEK85BN`, Manaflow workspace): the app made only for connectivity alerts (`chat:write` only; a member of #cmux-next-ios-alerts). Never another app's token | for connectivity alerts (else they are kept, not sent) |
 
 `CONNECTIVITY_ALERT_CHANNEL` (real team phones) and `CONNECTIVITY_ALERT_TEST_CHANNEL` (simulators, Debug builds,
