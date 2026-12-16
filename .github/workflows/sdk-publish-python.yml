@@ -38,6 +38,7 @@ concurrency:
 jobs:
   version:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
@@ -165,6 +166,7 @@ jobs:
   build:
     needs: bindings-e2e-python
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read

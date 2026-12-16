@@ -24,6 +24,7 @@ env:
 jobs:
   version:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read
@@ -130,6 +131,7 @@ jobs:
   maven-central-todo:
     needs: bindings-e2e-java
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
     container: ${{ vars.CI_JOB_CONTAINER }}
     permissions:
       contents: read

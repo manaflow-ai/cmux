@@ -568,6 +568,30 @@ jobs:
         continue-on-error: true
         run: python3 scripts/ci/owned_spm_scratch.py link "$GITHUB_WORKSPACE"
 
+      # Dependency resolution is not a test: a cold clone of swift-nio (87k
+      # objects) over a slow github.com route went quiet for 180 s inside the
+      # test hang watchdog and failed CmuxMobileShell with "no test was in
+      # flight" (cmux#84777, run 49606010912, 2026-12-15). Resolve here, with
+      # retries and its own step timeout, so the watchdog only times tests.
+      # A failure here is not fatal: the test step then resolves as before.
+      - name: Resolve Swift package dependencies
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          packages=(Packages/Shared/CMUXMobileCore Packages/Shared/CmuxSyncStore Packages/iOS/CmuxMobilePairedMac Packages/iOS/CmuxMobileChanges Packages/iOS/CmuxMobileBilling Packages/iOS/CmuxMobileShell Packages/iOS/CmuxMobileShellModel)
+          if [ -n "${FOCUSED_SWIFT_PACKAGE:-}" ]; then
+            packages=("$(printf '%s\n' "${packages[@]}" | awk -v n="/$FOCUSED_SWIFT_PACKAGE" 'substr($0, length($0) - length(n) + 1) == n')")
+          fi
+          for dir in "${packages[@]}"; do
+            [ -n "$dir" ] || continue
+            for attempt in 1 2 3; do
+              if swift package --package-path "$dir" resolve; then break; fi
+              [ "$attempt" -lt 3 ] || { echo "::warning::swift package resolve failed for $dir after 3 attempts"; break; }
+              sleep $((attempt * 5))
+            done
+          done
+
       - name: Run CMUXMobileCore package tests
         if: ${{ inputs.swift_package == '' || inputs.swift_package == 'CMUXMobileCore' }}
         run: |
@@ -802,8 +826,22 @@ jobs:
         run: |
           set -euo pipefail
           echo "IOS_SPM_CACHE=$PWD/.ci-ios-source-packages" >> "$GITHUB_ENV"
-          # Not restored or saved: ensure-ghosttykit.sh unpacks and locks
-          # here, so a reused runner keeps nothing in ~/.cache.
+          # ensure-ghosttykit.sh unpacks and locks here. Entries are keyed by the
+          # ghostty SHA and build flavor, so an owned Mac keeps them across jobs:
+          # a job there downloads the xcframework from github.com only once per
+          # ghostty SHA. Fleet connects to github.com took 4-13 s on 2026-12-15
+          # and a re-download took 7 minutes (cmux#84777, run 49606010912).
+          # Elsewhere the runner is fresh, so the cache stays under RUNNER_TEMP.
+          case "${RUNNER_NAME:-}" in
+            *-glaeda|*-glaeda-[0-9]*)
+              kept=/Users/Shared/cmux-build-fleet/ci-ios-ghosttykit
+              if mkdir -p "$kept" 2>/dev/null && [ -w "$kept" ]; then
+                # Drop keys created over 14 days ago; a live one is downloaded again once.
+                find "$kept" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
+                echo "CMUX_GHOSTTYKIT_CACHE_DIR=$kept" >> "$GITHUB_ENV"
+                exit 0
+              fi ;;
+          esac
           echo "CMUX_GHOSTTYKIT_CACHE_DIR=$RUNNER_TEMP/cmux-ghosttykit-cache" >> "$GITHUB_ENV"
 
       - name: Reuse this owned Mac's iOS build state

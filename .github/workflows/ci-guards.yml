@@ -94,6 +94,26 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_ci_guard_check_isolation.py
 
+      # Leo, 2026-12-15: "accelerate our checks to fail fast and loud". A pipe without pipefail or an
+      # unannotated `|| true` on real work hides a failure (cmux#84498: the UI proof stale sweep crashed for a week
+      # behind `| tee`). Only what the change adds fails; the backlog never does
+      # (cmuxterm-hq docs/handbook/pipeline-hides-failure.md).
+      - name: Validate no new pipeline that hides a failure (pipeline-masks-failure)
+        if: ${{ matrix.group == 'preflight' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I tests/test_ci_pipeline_masks_failure.py
+          if [ -n "${BASE_SHA:-}" ]; then
+            if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+              git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            python3 -I scripts/lint-pipeline-masks-failure.py --base "$BASE_SHA"
+          else
+            echo "No base revision for this event; pipeline-masks-failure diff skipped."
+          fi
+
       - name: Validate macOS runner guards
         if: ${{ matrix.group == 'preflight' }}
         run: ./tests/test_ci_self_hosted_guard.sh
@@ -1304,6 +1324,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_runner_label_policy.py
 
+      - name: Validate glaeda-* -> mac-* runner-label deprecation ratchet
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_glaeda_label_ratchet.py
+
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_capability_labels.py
@@ -1531,6 +1555,14 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_media_lint.py
 
+      - name: Validate read-only Nightly and RC candidate planning
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_prepare_candidate_plan.py
+
+      - name: Validate read-only Release and RC pre-flight manifest verifier
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 -IB tests/test_release_preflight_manifest.py
+
       - name: Validate nightly prune Python compatibility
         if: ${{ matrix.group == 'release-tooling' }}
         run: |
@@ -1558,6 +1590,9 @@ jobs:
         run: |
           python3 tests/test_ci_release_per_arch_stable.py
           python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_stable_candidate_preview.py
+          python3 -IB tests/test_public_release_publish.py
+          python3 -IB tests/test_public_release_feeds.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ matrix.group == 'release-notary' }}

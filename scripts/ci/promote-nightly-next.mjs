@@ -1037,7 +1037,7 @@ export async function decide({
 // REQUEST_TITLE and that expression in step. QUEUE_EVICTED is the annotation
 // GitHub leaves on an evicted job; a request a person cancelled gets a
 // different one and stays cancelled.
-const REQUEST_TITLE = /^Promote nightly-next to (tick:)?([0-9a-f]{40})$/;
+const REQUEST_TITLE = /^Promote nightly-next to (tick:)?(?:workflow-only:)?([0-9a-f]{40})$/;
 const QUEUE_EVICTED = 'Canceling since a higher priority waiting request for nightly-next-promote exists';
 const PROMOTE_JOB = 'promote-nightly-next';
 const EVICTED_MAX_AGE_MS = 24 * 3_600_000;
@@ -1139,47 +1139,160 @@ async function evictedCandidates({ github, core, owner, repo, sha, runId, now })
 // nightly.yml applies the same rule first, so a landing's request never joins
 // the promote queue, where it would evict the tick's waiting request.
 export const TICK_PREFIX = 'tick:';
+export const WORKFLOW_ONLY_PREFIX = 'workflow-only:';
 export const LANDING_ACTOR = 'github-actions[bot]';
 
 export function onCadence({ tick, actor }) {
   return tick || actor !== LANDING_ACTOR;
 }
 
-// promote_nightly_next_sha: [dry-run:][tick:]<sha>, the prefixes in either order.
+// promote_nightly_next_sha: [dry-run:][tick:][workflow-only:]<sha>, the prefixes in any order.
 export function parseRequest(requested) {
   let rest = (requested || '').trim();
   let dryRun = false;
   let tick = false;
+  let workflowOnly = false;
   for (;;) {
     if (rest.startsWith('dry-run:')) { dryRun = true; rest = rest.slice('dry-run:'.length).trim(); }
     else if (rest.startsWith(TICK_PREFIX)) { tick = true; rest = rest.slice(TICK_PREFIX.length).trim(); }
+    else if (rest.startsWith(WORKFLOW_ONLY_PREFIX)) { workflowOnly = true; rest = rest.slice(WORKFLOW_ONLY_PREFIX.length).trim(); }
     else break;
   }
-  return { sha: rest, dryRun, tick };
+  return { sha: rest, dryRun, tick, workflowOnly };
+}
+
+// Workflow and release-tooling-only deploy classifier (matches nightly_next_rolling.py).
+// Fail closed: any file outside workflow/release tooling + accompanying CI tests/docs,
+// any truncated file list (>=300), empty diff, or unread compare returns workflowOnly=false.
+export const WORKFLOW_ONLY_PRIMARY_PREFIXES = [
+  '.github/',
+  'scripts/release/',
+  'scripts/ci/',
+  'scripts/cmux-next/tests/',
+];
+export const WORKFLOW_ONLY_PRIMARY_FILES = new Set([
+  'scripts/prepare_candidate_plan.py',
+  'scripts/stable_candidate_publish.py',
+  'scripts/release_preflight_manifest.py',
+  'scripts/cmux-next/request-nightly-next.sh',
+  'scripts/cmux-next/continue-nightly-next.sh',
+  'scripts/cmux-next/release-notes.py',
+  'scripts/cmux-next/fetch-release-notes-span.sh',
+]);
+export const WORKFLOW_ONLY_SUPPORTING_PREFIXES = [
+  'tests/',
+  'docs/ci/',
+  'docs/release/',
+];
+
+export function isWorkflowOnlyPrimary(path) {
+  return WORKFLOW_ONLY_PRIMARY_FILES.has(path) ||
+    WORKFLOW_ONLY_PRIMARY_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function isWorkflowOnlySupporting(path) {
+  return WORKFLOW_ONLY_SUPPORTING_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+export function classifyWorkflowOnlyFiles(files) {
+  if (!Array.isArray(files) || files.length === 0) {
+    return { workflowOnly: false, reason: 'no changed files in range' };
+  }
+  if (files.length >= 300) {
+    return { workflowOnly: false, reason: 'compare file list may be truncated (>=300 files)' };
+  }
+  let primary = 0;
+  for (const file of files) {
+    const paths = [file?.filename, file?.previous_filename].filter(Boolean);
+    if (paths.length === 0) return { workflowOnly: false, reason: 'entry missing filename' };
+    for (const path of paths) {
+      if (isWorkflowOnlyPrimary(path)) primary += 1;
+      else if (!isWorkflowOnlySupporting(path)) {
+        return { workflowOnly: false, reason: `${path} is outside workflow/release tooling` };
+      }
+    }
+  }
+  if (primary === 0) {
+    return { workflowOnly: false, reason: 'no workflow or release-tooling file changed' };
+  }
+  return {
+    workflowOnly: true,
+    reason: `${files.length} file(s), all workflow/release tooling (0 app source changes)`,
+  };
+}
+
+export async function isWorkflowOnlyRange({ github, core, owner, repo, current, sha }) {
+  if (!current || !sha || !/^[0-9a-f]{40}$/.test(sha)) {
+    return { workflowOnly: false, reason: 'missing or invalid range boundary' };
+  }
+  try {
+    const { data } = await github.rest.repos.compareCommitsWithBasehead({
+      owner, repo, basehead: `${current}...${sha}`, per_page: 1, page: 1,
+    });
+    if (data?.status !== 'ahead') {
+      return { workflowOnly: false, reason: `compare status is ${data?.status || 'unknown'}` };
+    }
+    return classifyWorkflowOnlyFiles(data.files);
+  } catch (error) {
+    core?.warning?.(`Could not classify ${current.slice(0, 12)}...${sha.slice(0, 12)} for workflow-only bypass (${error.status || error.message}); keeping cadence wait.`);
+    return { workflowOnly: false, reason: 'compare failed' };
+  }
 }
 
 // The promote job's decision for one dispatch: the cadence gate, then
-// decideNewest().
+// decideNewest(). Workflow/release-tooling-only commits bypass tickGapWait and
+// queuedResolverWait so workflow deploys advance nightly-next immediately
+// without waiting behind Nightly app-build slots or cadence spacing.
 export async function decideRequest({ requested, actor, minGapMinutes = 0, ...rest }) {
-  const { sha, dryRun, tick } = parseRequest(requested);
+  const { sha, dryRun, tick, workflowOnly } = parseRequest(requested);
   if (!onCadence({ tick, actor })) {
     return {
       decision: { action: 'skip', reason: `per-landing request for ${sha}; the 30-minute nightly-next tick (nightly-next-tick.yml) promotes`, sha },
-      requested: sha, scanFailed: false, dryRun, tick,
+      requested: sha, scanFailed: false, dryRun, tick, workflowOnly,
     };
   }
   if (tick) {
     const wait = await tickGapWait({ ...rest, minGapMinutes });
-    if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
+    if (wait) {
+      let bypass = false;
+      if (workflowOnly) {
+        let current = null;
+        try {
+          current = (await rest.github.rest.git.getRef({ owner: rest.owner, repo: rest.repo, ref: `heads/${TARGET}` })).data.object.sha;
+        } catch {
+          current = null;
+        }
+        const wf = await isWorkflowOnlyRange({ ...rest, current, sha });
+        if (wf.workflowOnly) {
+          bypass = true;
+          rest.core?.notice?.(`Workflow-only deploy (${wf.reason}); bypassing tick gap (${wait}).`);
+        }
+      }
+      if (!bypass) {
+        return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick, workflowOnly };
+      }
+    }
   }
   const result = await decideNewest({ ...rest, sha });
   const { decision } = result;
   if (tick && actor?.endsWith('[bot]') && Number.isFinite(minGapMinutes) && minGapMinutes > 0 &&
       decision.action === 'promote' && decision.current) {
     const reason = await queuedResolverWait({ ...rest, current: decision.current });
-    if (reason) return { ...result, decision: { action: 'skip', reason, sha: decision.sha, current: decision.current }, dryRun, tick };
+    if (reason) {
+      let bypass = false;
+      if (workflowOnly) {
+        const wf = await isWorkflowOnlyRange({ ...rest, current: decision.current, sha: decision.sha });
+        if (wf.workflowOnly) {
+          bypass = true;
+          rest.core?.notice?.(`Workflow-only deploy (${wf.reason}); bypassing queued-resolver wait (${reason}).`);
+        }
+      }
+      if (!bypass) {
+        return { ...result, decision: { action: 'skip', reason, sha: decision.sha, current: decision.current }, dryRun, tick, workflowOnly };
+      }
+    }
   }
-  return { ...result, dryRun, tick };
+  return { ...result, dryRun, tick, workflowOnly };
 }
 
 // The tick can spend longer in the writer queue than the cadence. Moving
