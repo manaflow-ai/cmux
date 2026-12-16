@@ -1,17 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useCallback } from "react";
 import { picksOwnModel } from "../../../agent-session/acpmux/agents";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { mergeModelCatalog } from "../../../agent-session/acpmux/modelCatalog";
 import { buildPickerCatalog, type PickerHarness } from "../../../agent-session/acpmux/modelCatalogData";
-import { familyTabs, initialOf } from "../../../agent-session/acpmux/quickModelMenuModel";
+import { familyTabs } from "../../../agent-session/acpmux/quickModelMenuModel";
 import { isPickerHarness } from "../../../agent-session/acpmux/routerKinds";
-import { Button } from "../../../ui/Button";
-import { useStore } from "../context";
+import { useSettingsRouter, useStore } from "../context";
 import type { HarnessesState } from "../ops";
 import { settingsKeys } from "../queries";
-import { t } from "../strings";
+import { sectionHref } from "../router";
+import { providerById } from "../providerCatalog";
 import { stackById } from "./modelStacks";
 
 export type HarnessSettings = {
@@ -91,100 +89,62 @@ export function useModelHarnesses(enabled: boolean) {
   );
 }
 
-export function ModelHarnessRow({
-  harness,
-  state,
-  busy,
-  connect,
-}: {
-  harness: HarnessSettings;
-  state: HarnessesState | null;
-  busy: boolean;
-  connect: (id: string, trigger: HTMLElement) => void;
-}) {
-  const store = useStore();
-  const [failed, setFailed] = useState(false);
-  const [running, setRunning] = useState(false);
-  const title = useId();
-  const provider = stackById(harness.id)?.catalogId ?? (harness.id === "endpoint:vercel" ? "vercel" : undefined);
-  const installed = harness.routes.flatMap((route) => {
-    const id = route.acpmuxHarness ?? route.id;
-    return state?.harnesses.filter((row) => row.id === id && isPickerHarness(row)) ?? [];
-  });
-  // A CLI that reports its own sign-in needs no action here; Agents keeps its health checks.
-  const signedIn = installed.some((row) => row.auth === "signedIn");
-  const docs = harness.routes.find((route) => route.docsUrl?.startsWith("https://"))?.docsUrl;
-  const signIn = async (id: string) => {
-    setRunning(true);
-    try {
-      const reply = await store.runHarnesses({ action: "signIn", id });
-      setFailed(!reply.ok);
-    } catch {
-      setFailed(true);
-    } finally {
-      setRunning(false);
-    }
-  };
+// A picker harness that a catalog provider already offers: the catalog's row stands for it, so
+// "Connect providers" lists each product once (Grok Build is SuperGrok, Copilot CLI is Copilot).
+const coveredBy: Record<string, string> = { opencode: "opencode-go" };
+
+export function harnessProvider(harness: HarnessSettings): string | undefined {
   return (
-    <div className="row models-connection" data-model-harness={harness.id}>
-      <div className="row-main">
-        <span className="models-provider-mark" aria-hidden="true">
-          <AgentMark agent={harness.mark} size={16} fallback={<strong>{initialOf(harness.name)}</strong>} />
-        </span>
-        <div className="row-label">
-          <div className="row-title" id={title}>
-            {harness.name}
-          </div>
-        </div>
-        <div className="row-control">
-          {provider ? (
-            <Button
-              size="sm"
-              disabled={busy}
-              data-harness-connect={provider}
-              aria-describedby={title}
-              onClick={(event) => connect(provider, event.currentTarget)}
-            >
-              {t("settingsWindow.models.connect")}
-            </Button>
-          ) : signedIn ? (
-            <span className="row-help" data-harness-signed-in="">
-              {t("settingsWindow.harnesses.authenticated")}
-            </span>
-          ) : installed[0] ? (
-            <Button
-              size="sm"
-              disabled={running || busy}
-              data-model-route={installed[0].id}
-              data-harness-action="signIn"
-              aria-describedby={title}
-              onClick={() => void signIn(installed[0]!.id)}
-            >
-              {t("settingsWindow.harnesses.signIn")}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              nativeButton={false}
-              aria-describedby={title}
-              render={
-                docs ? (
-                  <a href={docs} target="_blank" rel="noreferrer" />
-                ) : (
-                  <Link to="/settings/$section" params={{ section: "agents" }} search={{ focus: "agents.registry" }} />
-                )
-              }
-            >
-              {t("settingsWindow.cloud.setUp")}
-            </Button>
-          )}
-        </div>
-      </div>
-      {failed && (
-        <div className="row-error" role="alert">
-          {t("settingsWindow.harnesses.problem.unreachable")}
-        </div>
-      )}
-    </div>
+    stackById(harness.id)?.catalogId ??
+    (harness.id === "endpoint:vercel" ? "vercel" : undefined) ??
+    coveredBy[harness.id] ??
+    providerById(harness.id)?.id
+  );
+}
+
+/** The coding agents "Connect providers" adds beside the catalog: no catalog provider covers
+ * them, and none has an account here yet (that one has its own stack). */
+export function pickerAgents(harnesses: HarnessSettings[] | undefined, stacks: { id: string }[]): HarnessSettings[] {
+  return (harnesses ?? []).filter(
+    (harness) => !harnessProvider(harness) && !stacks.some((stack) => matchesHarness(stack.id, harness)),
+  );
+}
+
+/** The one installed route of an agent, if acpmux has it. */
+export function installedRoute(harness: HarnessSettings, state: HarnessesState | null): string | undefined {
+  return harness.routes
+    .map((route) => route.acpmuxHarness ?? route.id)
+    .find((id) => state?.harnesses.some((row) => row.id === id && isPickerHarness(row)));
+}
+
+/** Sets up an agent from the picker: its own sign-in when installed, else its install docs, else
+ * the ACP registry on Agents. Resolves false when the sign-in did not start. */
+export function useAgentSetup(state: HarnessesState | null) {
+  const store = useStore();
+  const router = useSettingsRouter();
+  return useCallback(
+    async (harness: HarnessSettings): Promise<boolean> => {
+      const installed = installedRoute(harness, state);
+      if (installed) {
+        try {
+          return (await store.runHarnesses({ action: "signIn", id: installed })).ok;
+        } catch {
+          return false;
+        }
+      }
+      const docs = harness.routes.find((route) => route.docsUrl?.startsWith("https://"))?.docsUrl;
+      if (docs) {
+        // A link's own click: the host opens it in the browser, as every Settings link does.
+        const link = document.createElement("a");
+        link.href = docs;
+        link.target = "_blank";
+        link.rel = "noreferrer";
+        link.click();
+        return true;
+      }
+      router.history.push(sectionHref("agents", "agents.registry"));
+      return true;
+    },
+    [router, state, store],
   );
 }

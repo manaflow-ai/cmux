@@ -50,6 +50,9 @@ const pick = async (id: string) => {
   await click(add());
   await click(choice(id));
 };
+/** A connected provider adds another account from its stack header's +, not from Connect providers. */
+const addTo = (rendered: Rendered, stack: string) =>
+  click(rendered.container.querySelector<HTMLButtonElement>(`[data-stack-add="${stack}"]`)!);
 const inputFor = (scope: ParentNode, label: string) =>
   [...scope.querySelectorAll("label")].find((field) => field.textContent === label)!.querySelector("input")!;
 const changeRegion = (select: HTMLSelectElement, value: string) =>
@@ -345,7 +348,7 @@ test("the picker groups subscriptions and all key providers, and filters by name
   await click(add());
   expect(
     [...catalog().querySelectorAll("[data-models-group]")].map((group) => group.getAttribute("aria-label")),
-  ).toEqual(["Plans", "API keys"]);
+  ).toEqual(["Plans", "Coding agents", "API keys"]);
   expect(choice("openrouter").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   expect(choice("opencode-go").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
   expect(choice("chatgpt").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
@@ -768,7 +771,7 @@ test("ChatGPT signs in with the browser first, a code as the fallback, in cloud"
 
 test("a ChatGPT browser sign-in already running still shows its wait, and Cancel stops it", async () => {
   const rendered = await render(mockModels.chatgptPending);
-  await pick("chatgpt");
+  await addTo(rendered, "codex");
   expect(panel()?.querySelector('[data-chatgpt="pending"]')?.textContent).toContain(
     "Waiting for you to sign in to ChatGPT",
   );
@@ -1073,7 +1076,7 @@ test.each(["claude-login", "codex-login", "gemini-login"])(
 
 test("ChatGPT in Models opens the device code without starting the Codex CLI", async () => {
   const rendered = await render(mockModels.macOnly);
-  await pick("chatgpt");
+  await addTo(rendered, "codex");
   const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="codex"]')!;
   expect(drawer).not.toBeNull();
   const deviceTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
@@ -1137,7 +1140,7 @@ test("Connect Claude is one click: its progress line follows the host, then the 
 
 test("Connect Claude's error shows the host's words and Try Again; Cancel withdraws a running one", async () => {
   const rendered = await render(mockModels.claudeError);
-  await pick("claude");
+  await addTo(rendered, "claude");
   const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="claude"]')!;
   const tokenTab = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
     btn.textContent?.includes("Setup token"),
@@ -2128,86 +2131,54 @@ test.each(separateConnections.map((provider) => provider.id))(
   },
 );
 
-test("Models offers settings for picker harnesses without an account or a model probe", async () => {
+const agentChoices = () =>
+  [...catalog().querySelectorAll<HTMLElement>('[data-models-group="agents"] [data-models-agent]')].map(
+    (row) => row.dataset.modelsAgent,
+  );
+const choiceNames = () =>
+  [...catalog().querySelectorAll<HTMLElement>("[data-models-choice]")].map((row) => row.textContent?.trim());
+
+test("Connect providers lists every picker harness once, beside the catalog, and none inline", async () => {
   const rendered = await render(mockModels.empty);
   await settle();
   const root = card(rendered);
-  for (const id of [
-    "claude",
-    "codex",
-    "antigravity",
-    "grok",
-    "cursor",
-    "opencode",
-    "muse",
-    "copilot",
-    "pi",
-    "kiro",
-    "factory-droid",
-  ]) {
-    const entry = root.querySelector(`[data-model-harness="${id}"]`);
-    expect(entry?.querySelector("button, a")).toBeTruthy();
+  expect(root.querySelector("[data-model-harness]")).toBeNull();
+  await click(add());
+  // Harnesses a catalog provider covers stay that provider's one row.
+  for (const id of ["cursor", "muse", "pi", "kiro", "factory-droid", "openclaw"]) expect(agentChoices()).toContain(id);
+  for (const id of ["claude", "codex", "antigravity", "grok", "github-copilot-cli", "opencode", "deepseek"]) {
+    expect(agentChoices()).not.toContain(id);
   }
-  expect(root.querySelector('[data-model-harness="aider"]')).toBeNull();
-  expect(connectionIds(rendered)).toEqual([]);
-  expect(root.querySelector('[data-model-harness="openclaw"] .models-provider-mark')?.textContent).toBe("O");
-  expect(root.querySelector("[data-model-harness] .row-help")).toBeNull();
-  expect(root.querySelector("[data-model-harness] [data-harness-action=check]")).toBeNull();
-  await click(root.querySelector('[data-harness-connect="grok"]')!);
-  expect(panel()?.dataset.modelsDialog).toBe("grok");
+  expect(choice("grok")).toBeTruthy();
+  const names = choiceNames();
+  expect(names.length).toBe(new Set(names).size);
+  expect(catalog().querySelector('[data-models-agent="openclaw"] .models-provider-mark')?.textContent).toBe("O");
 });
 
-test("A connected harness keeps only its accounts and an add action in the header", async () => {
+test("A provider with an account leaves Connect providers; its stack adds more", async () => {
   const rendered = await render(mockModels.macLogins);
   await settle();
   const root = card(rendered);
-  expect(root.querySelector('[data-model-harness="codex"]')).toBeNull();
   expect(root.querySelector('[data-models-stack="codex"] .models-stack-parent [data-stack-add]')).toBeTruthy();
-  expect(root.querySelector("[data-model-choices]")).toBeNull();
-  expect(root.textContent).not.toContain("GPT-6 Astra Mini");
+  await click(add());
+  expect(catalog().querySelector('[data-models-choice="chatgpt"]')).toBeNull();
+  expect(catalog().querySelector('[data-models-choice="claude"]')).toBeNull();
+  expect(catalog().querySelector('[data-models-choice="openai"]')).toBeTruthy();
 });
 
-test("A CLI without an account uses one sign-in action and hides raw probe output", async () => {
+test("An installed coding agent signs in from Connect providers", async () => {
   page = await renderPage({
     path: "/settings/models",
     setup: (provider) => {
       provider.models = structuredClone(mockModels.empty);
-      provider.harnesses.harnesses.push({
-        id: "kiro",
-        name: "Kiro",
-        kind: "acp",
-        source: "path",
-        problem: "Raw probe output",
-      });
+      provider.harnesses.harnesses.push({ id: "kiro", name: "Kiro", kind: "acp", source: "path", problem: null });
     },
   });
   await settle();
-  const entry = card(page).querySelector('[data-model-harness="kiro"]')!;
-  expect(entry.querySelectorAll("button, a")).toHaveLength(1);
-  expect(entry.textContent).not.toContain("Raw probe output");
-  await click(entry.querySelector('[data-harness-action="signIn"]')!);
+  await click(add());
+  await click(catalog().querySelector('[data-models-agent="kiro"]')!);
+  await settle();
   expect(ops(page.provider, "cmux.settings.harnesses.run")).toContainEqual({ action: "signIn", id: "kiro" });
-});
-
-test("A CLI that reports its own sign-in shows no Sign In", async () => {
-  page = await renderPage({
-    path: "/settings/models",
-    setup: (provider) => {
-      provider.models = structuredClone(mockModels.empty);
-      provider.harnesses.harnesses.push({
-        id: "kiro",
-        name: "Kiro",
-        kind: "acp",
-        source: "path",
-        problem: null,
-        auth: "signedIn",
-      });
-    },
-  });
-  await settle();
-  const entry = card(page).querySelector('[data-model-harness="kiro"]')!;
-  expect(entry.querySelector("button, a")).toBeNull();
-  expect(entry.querySelector("[data-harness-signed-in]")?.textContent).toBe("Authenticated");
 });
 
 test("Cloud connections do not request local picker harnesses", async () => {

@@ -4125,15 +4125,6 @@
   color: var(--polish-ink);
 }
 
-:root[data-settings-look="refined"] .settings .models-rows > .row[data-model-harness] {
-  min-block-size: 0;
-  padding-block: var(--ds-space-1);
-}
-
-:root[data-settings-look="refined"] .settings [data-model-harness] a.ui-btn {
-  text-decoration: none;
-}
-
 :root[data-settings-look="refined"] .settings .models-stack-add-link {
   display: inline-flex;
   align-items: center;
