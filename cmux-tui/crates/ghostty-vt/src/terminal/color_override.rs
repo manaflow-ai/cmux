@@ -35,6 +35,15 @@ impl ColorOverrideTracker {
         matches!(self.state, ColorTrackState::Ground) && self.utf8_remaining == 0
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) leaves this tracker
+    /// as it is: at ground or inside a non-OSC string, with no code point in
+    /// progress.
+    #[inline]
+    pub(super) fn absorbs_printable_run(&self) -> bool {
+        self.utf8_remaining == 0
+            && matches!(self.state, ColorTrackState::Ground | ColorTrackState::String)
+    }
+
     /// Original byte-at-a-time write, kept as the exactness reference.
     pub(super) fn write_reference(&mut self, data: &[u8]) {
         for &byte in data {

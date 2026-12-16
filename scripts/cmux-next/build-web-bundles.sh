@@ -267,6 +267,14 @@ fi
 # (a write of the same tables another builder is reading) and the webviews app its own `bun install`.
 # A builder run alone still prepares its inputs. Each builder's output is held in a file and printed whole
 # when it ends, with its wall time; any failure fails the build, after every builder has ended.
+# Share one persistent content-addressed React Compiler transform cache across all parallel builders
+# (agent-pane, pages, webviews-app) and warm rebuilds on the same host. Both webviews/reactCompiler.mjs
+# and webviews/scripts/agent-pane/reactCompilerPlugin.mjs key entries by lockfile + relative path + source
+# hash and write atomically via temp-file + rename. An explicit caller setting (including empty string to
+# opt out) is preserved.
+if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
+  export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
+fi
 export CMUX_WEB_BUNDLES_PREPARED=1
 LOGS="$(mktemp -d)"
 trap 'rm -rf "$LOGS"' EXIT

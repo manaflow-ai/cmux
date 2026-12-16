@@ -27,6 +27,8 @@ enum Behavior {
     Refuse,
     /// Answer as the engine does once the person stopped the session.
     Stopped,
+    /// Refuse the first presence attachment after an unrelated reply, then accept it.
+    RefuseFirstAttach,
 }
 
 /// A worker: one socket, one secret, answering per [`Behavior`], and
@@ -89,9 +91,28 @@ impl FakeWorker {
                 }
                 let request: Value = serde_json::from_str(&line).unwrap();
                 if request["method"] == "session/attach" {
-                    attaches2.lock().unwrap().push(request.clone());
-                    let _ =
-                        writeln!(out, "{}", json!({"id": request["id"], "ok": true, "result": {}}));
+                    let first = {
+                        let mut attaches = attaches2.lock().unwrap();
+                        attaches.push(request.clone());
+                        attaches.len() == 1
+                    };
+                    if behavior == Behavior::RefuseFirstAttach && first {
+                        // An unrelated success cannot acknowledge this attachment.
+                        let _ = writeln!(out, "{}", json!({"id": 0, "ok": true, "result": {}}));
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            json!({"id": request["id"], "ok": false, "error": "fixture refusal"})
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            json!({"id": request["id"], "ok": true, "result": {}})
+                        );
+                    }
+                    // Keep even the refused socket open: success must depend
+                    // on its acknowledgment, not a racing EOF in the watcher.
                     held.push(out);
                     continue;
                 }
@@ -587,6 +608,25 @@ fn a_session_attaches_once_and_a_relayed_one_never() {
     assert!(relayed_worker.attaches.lock().unwrap().is_empty());
 }
 
+#[test]
+fn a_refused_presence_attachment_is_retried_on_the_next_call() {
+    let dir = tmp();
+    let worker = FakeWorker::start(dir.path(), "w", Behavior::RefuseFirstAttach, Arc::default());
+    let local = caller(FakeDaemon::new(vec![Ok(worker.ready())]));
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c1"), Outcome::Output(_)));
+    assert!(local.attached.lock().unwrap().is_none());
+    assert_eq!(worker.attaches.lock().unwrap().len(), 1);
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c2"), Outcome::Output(_)));
+    assert!(local.attached.lock().unwrap().is_some());
+    assert_eq!(worker.attaches.lock().unwrap().len(), 2);
+
+    assert!(matches!(local.call("list_windows", &json!({}), "c3"), Outcome::Output(_)));
+    assert_eq!(worker.attaches.lock().unwrap().len(), 2);
+    assert_eq!(worker.ran.load(Ordering::SeqCst), 3);
+}
+
 /// The `cmux computer-use call` CLI is one process per call: a presence connection would close
 /// at its exit and end its session on the worker, so the element ids one call showed were stale
 /// in the next. A detached caller never attaches and hides its cursor with `session/idle`, which
@@ -727,8 +767,9 @@ fn a_daemon_answer_resets_the_missing_socket_grace() {
 
 #[test]
 fn continuous_socket_absence_expires_at_the_grace_boundary() {
-    let daemon = FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
-        .missing(usize::MAX);
+    let daemon =
+        FakeDaemon::new(vec![Err(DaemonError::Unreachable("fixture socket absent".into()))])
+            .missing(usize::MAX);
     let asks = daemon.asks.clone();
     let mut caller = caller(daemon).detached();
     caller.sleep = |_| {};

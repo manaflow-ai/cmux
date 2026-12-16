@@ -44,6 +44,7 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     public let density: SidebarDensity
     public let textSize: SidebarTextSize
     public let base: Base
+    /// Pure `DesignCore` reply cache (`Metrics.memo.core` for ``current``); nil falls back to direct calls.
     let cache: DesignCore.Cache?
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -222,9 +223,15 @@ public nonisolated struct SidebarCardMetrics: Equatable, Sendable, Decodable {
     /// The sizes in CSS px of a page zoomed by `pageZoom` (the interface scale: a CSS px is
     /// `pageZoom` points), so the page draws the rows' point sizes at any zoom.
     public func cssVariables(pageZoom: CGFloat) -> [String: String] {
+        cssVariables(pageZoom: pageZoom, cache: pxCache)
+    }
+
+    /// ``cssVariables(pageZoom:)`` through `cache` (nil: this card's own ``pxCache``).
+    func cssVariables(pageZoom: CGFloat, cache: DesignCore.Cache?) -> [String: String] {
         let zoom = max(pageZoom, 0.01)
         let values = [paddingX, paddingY, gap, cornerRadius, titleSize, noteSize, buttonHeight, buttonPaddingX, buttonRadius, closeSide]
-        return Dictionary(uniqueKeysWithValues: zip(Self.cssKeys, values.map { Self.px($0 / zoom, cache: pxCache) }))
+        let cache = cache ?? pxCache
+        return Dictionary(uniqueKeysWithValues: zip(Self.cssKeys, values.map { Self.px($0 / zoom, cache: cache) }))
     }
 
     private struct PxAsk: Encodable, Hashable, Sendable { let value: CGFloat }

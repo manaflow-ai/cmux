@@ -27,7 +27,8 @@ Each attempt is one fresh session (new keys, new link). Per attempt it records:
   benchmark_profile  workload, display size, effective sample budget, topology, trigger and timeout
                      (use distinct build labels when custom host arguments differ)
   connect_ms      answer handed to the viewer -> host prints {"connected":true}
-  first_frame_ms  the viewer's own clock: answer read -> first decoded marker
+  first_frame_ms  the viewer's own clock: first-frame wait start -> first decoded marker
+  first_frame_stages_ms  available viewer-clock intervals within that wait, without raw timestamps
   g2g_ms          key press -> decoded marker, p50/p95 (input to photon)
   g2g_samples_ms  individual shown key-to-marker durations when the viewer reports complete samples
   input_sent      total sampled inputs (shown and lost)
@@ -47,6 +48,7 @@ attempt did not recover or took longer than MS to. CI runs the 10 s and 60 s row
 An attempt that does not connect, or ends before its samples, counts as a failed connect.
 """
 import argparse, json, os, select, shutil, subprocess, sys, time
+from bisect import bisect_left
 
 HOST_NS, VIEW_NS = "rdshare-h", "rdshare-v"
 HOST_IP, VIEW_IP = "10.77.0.1", "10.77.0.2"
@@ -134,8 +136,8 @@ def setup(args):
     # The display is up when its socket is; a fixed sleep lost that race on a loaded runner
     # (testapp: "Connection refused").
     sock = f"/tmp/.X11-unix/X{disp.lstrip(':').split('.')[0]}"
-    deadline = time.time() + 10
-    while not os.path.exists(sock) and xvfb.poll() is None and time.time() < deadline:
+    deadline = time.monotonic() + 10
+    while not os.path.exists(sock) and xvfb.poll() is None and time.monotonic() < deadline:
         time.sleep(0.05)
     started(xvfb, "Xvfb " + disp)
     app = subprocess.Popen(["ip", "netns", "exec", HOST_NS, args.bin, "testapp", "--display", disp,
@@ -209,12 +211,12 @@ class Lines:
 
 
 def readline(lines, deadline):
-    """The next line from LINES (a Lines) by DEADLINE, "" at the end of the pipe, None on timeout."""
+    """Read by the monotonic deadline; return "" at EOF or None on timeout."""
     while True:
         line = lines.take()
         if line is not None:
             return line
-        left = deadline - time.time()
+        left = deadline - time.monotonic()
         if left <= 0:
             return None
         r, _, _ = (_readable([lines], left), [], [])
@@ -273,6 +275,36 @@ def input_latencies_ms(report):
     return durations
 
 
+def retain_first_frame_evidence(rec, report):
+    """Preserve viewer-clock phase durations, without copying raw timestamps."""
+    rec["first_frame_ms"] = report.get("first_frame_ms")
+    times = report.get("first_frame_times")
+    if not isinstance(times, dict):
+        return
+    start, decoded = times.get("start_ns"), times.get("decoded_ns")
+    if type(start) is not int or type(decoded) is not int or not 0 < start <= decoded:
+        return
+
+    def in_window(name):
+        value = times.get(name)
+        return value if type(value) is int and start <= value <= decoded else None
+
+    first_rx = in_window("first_rx_ns")
+    complete = in_window("complete_ns")
+    if first_rx is not None and complete is not None and first_rx > complete:
+        return  # Contradictory phase ordering cannot describe one frame.
+    spans = {}
+    for name, before, after in (
+        ("wait_to_first_receive", start, first_rx),
+        ("first_receive_to_complete", first_rx, complete),
+        ("complete_to_decode", complete, decoded),
+    ):
+        if before is not None and after is not None:
+            spans[name] = (after - before) / 1e6
+    if spans:
+        rec["first_frame_stages_ms"] = spans
+
+
 def retain_input_evidence(rec, report):
     """Preserve delivered durations and the viewer's loss accounting."""
     rec["g2g_ms"] = report.get("g2g_ms")
@@ -299,9 +331,15 @@ def recovery_ms(drop_s, stalls_ms):
     return round(max(0.0, max(stalls_ms) - drop_s * 1000), 1)
 
 
+def valid_duration_ms(value):
+    return type(value) in (int, float) and 0 <= value < float("inf")
+
+
 def drop_gate(records, bound_ms):
     """Each drop attempt that failed the gate, as one line: it never connected, it did not
-    recover after the network came back, or it took longer than bound_ms to."""
+    recover with a valid timing measurement, or it took longer than bound_ms to."""
+    if not valid_duration_ms(bound_ms):
+        raise ValueError("recovery bound must be finite and nonnegative")
     failures = []
     for rec in records:
         drop_s = rec.get("drop_s")
@@ -310,10 +348,14 @@ def drop_gate(records, bound_ms):
         name = f"attempt {rec.get('attempt')} ({rec.get('row')})"
         if "connect_ms" not in rec:
             failures.append(f"{name}: never connected: {rec.get('error') or 'no report'}")
+        elif not valid_duration_ms(rec["connect_ms"]):
+            failures.append(f"{name}: missing or invalid connection timing")
         elif not rec.get("recovered_after_drop"):
             why = rec.get("host_ended") or rec.get("error") or "no marker after the network came back"
             failures.append(f"{name}: did not recover: {why}")
-        elif rec.get("recovery_ms") is not None and rec["recovery_ms"] > bound_ms:
+        elif not valid_duration_ms(rec.get("recovery_ms")):
+            failures.append(f"{name}: missing or invalid recovery timing")
+        elif rec["recovery_ms"] > bound_ms:
             failures.append(f"{name}: recovered in {rec['recovery_ms']:.0f} ms, over {bound_ms:.0f} ms")
     return failures
 
@@ -347,11 +389,13 @@ def stage_samples(samples, log_lines):
     frames = {capture_end(d): d for d in log_lines if capture_end(d) is not None}
     injects = sorted((d for d in log_lines if "inject_us" in d and d.get("recv_us")),
                      key=lambda d: d["recv_us"])
+    recv_times = [d["recv_us"] for d in injects]
     out = []
     for s in samples:
         sent_us = s["sent_ns"] / 1000
         f = frames.get(s.get("capture_us"))
-        inj = next((d for d in injects if d["recv_us"] >= sent_us), None)
+        i = bisect_left(recv_times, sent_us)
+        inj = injects[i] if i < len(injects) else None
         row = {"total": (s["decoded_ns"] - s["sent_ns"]) / 1e6}
         if inj and (f is None or inj["inject_us"] <= capture_end(f)):
             row["up"] = (inj["recv_us"] - sent_us) / 1000
@@ -418,7 +462,7 @@ def attempt(args, n, drop_s=None):
     host = None
     try:
         viewer_out = Lines(viewer.stdout)
-        line = readline(viewer_out, time.time() + 10)
+        line = readline(viewer_out, time.monotonic() + 10)
         try:
             viewer_key = json.loads(line)["key"]
         except (ValueError, KeyError, TypeError):
@@ -436,11 +480,11 @@ def attempt(args, n, drop_s=None):
                                      "viewer": {"user": "viewer", "install": "bench"}}) + "\n")
         host.stdin.flush()
         host_key, cands = None, []
-        dl = time.time() + 10
+        dl = time.monotonic() + 10
         while True:
             # Once the key and a candidate are in, wait only briefly for more: serve with
             # no STUN prints no candidates_done, and the handshake clock is already running.
-            line = readline(host_out, min(dl, time.time() + 0.2) if host_key and cands else dl)
+            line = readline(host_out, min(dl, time.monotonic() + 0.2) if host_key and cands else dl)
             if not line:
                 break
             msg = json.loads(line)
@@ -453,7 +497,7 @@ def attempt(args, n, drop_s=None):
         # Only the veth's own candidate: what a LAN pair or a punched path gives.
         rec["host_candidates"] = cands
         cands = [c for c in cands if HOST_IP in c or args.one_ns] or cands
-        t0 = time.time()
+        t0 = time.monotonic()
         viewer.stdin.write(json.dumps({"session": session, "peer_key": host_key, "stun": [],
                                        "candidates": cands}) + "\n")
         viewer.stdin.flush()
@@ -463,17 +507,17 @@ def attempt(args, n, drop_s=None):
         drop_restored = drop_s is None
         streams = {host_out: "host", viewer_out: "viewer"}
         deadline = t0 + args.timeout
-        while streams and time.time() < deadline:
-            if not blip_done and "connect_ms" in rec and time.time() - t0 >= args.blip_at:
+        while streams and time.monotonic() < deadline:
+            if not blip_done and "connect_ms" in rec and time.monotonic() - t0 >= args.blip_at:
                 netem(args.rtt, 100)
-                blip_until = time.time() + drop_s
+                blip_until = time.monotonic() + drop_s
                 blip_done = True
                 rec["blip_s"] = drop_s
-            if switch and switch_ns is None and "connect_ms" in rec and time.time() - t0 >= (args.blip_at or 0):
+            if switch and switch_ns is None and "connect_ms" in rec and time.monotonic() - t0 >= (args.blip_at or 0):
                 move_viewer(SWITCH_IP, VIEW_IP)
                 switch_ns = time.monotonic_ns()
-                rec["switch_at_ms"] = round((time.time() - t0) * 1000, 1)
-            if blip_until and time.time() >= blip_until:
+                rec["switch_at_ms"] = round((time.monotonic() - t0) * 1000, 1)
+            if blip_until and time.monotonic() >= blip_until:
                 netem(args.rtt, args.loss)
                 blip_until = None
                 drop_restored = True
@@ -499,7 +543,7 @@ def attempt(args, n, drop_s=None):
                     host.stdin.write(json.dumps(msg) + "\n")
                     host.stdin.flush()
                 elif who == "host" and msg.get("connected"):
-                    rec["connect_ms"] = round((time.time() - t0) * 1000, 1)
+                    rec["connect_ms"] = round((time.monotonic() - t0) * 1000, 1)
                 elif who == "host" and "path" in msg:
                     rec.setdefault("paths", []).append(msg["path"])
                 elif who == "host" and "ended" in msg:
@@ -513,7 +557,7 @@ def attempt(args, n, drop_s=None):
             netem(args.rtt, args.loss)
         rep = rec.get("report")
         if rep:
-            rec["first_frame_ms"] = rep.get("first_frame_ms")
+            retain_first_frame_evidence(rec, rep)
             retain_input_evidence(rec, rep)
             rec["stalls_ms"] = rep.get("stalls_ms")
             if switch:
@@ -639,6 +683,8 @@ def main():
                     "one CLOCK_MONOTONIC: the join needs no clock probe)")
     args = ap.parse_args()
     drop_seconds = plan(args, ap.error)
+    if args.gate_recovery_ms is not None and not valid_duration_ms(args.gate_recovery_ms):
+        ap.error("--gate-recovery-ms must be finite and nonnegative")
     if args.gate_recovery_ms is not None and args.blip_at is None:
         ap.error("--gate-recovery-ms requires --blip-at (it gates the drop rows)")
     procs = setup(args)

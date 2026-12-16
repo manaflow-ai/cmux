@@ -55,12 +55,17 @@
 #                                             launch was before parked: measurements and fleet display
 #                                             recordings keep it with CMUX_SIDE_PLACEMENT=shown)
 #                                   --front   in front, active: for a person who asked to look at it
+#                                   A parked copy draws its background windows (CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1);
+#                                   --shown keeps Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1
 #                                   Leo, 2026-11-22: "when you guys are testing stuff on [a test Mac], if you're
 #                                   trying to capture or whatever, ideally you guys are in some sort of
 #                                   background"
 #                                   Where `mac-budget` is on PATH (Leo's laptop), an agent's launch first waits for
 #                                   room in the Mac's memory budget (SIDE_INSTANCE_BUDGET_WAIT_S, default 1800)
 #                                   and is recorded with its owner and a deadline for the budget's reaper
+#   side-instance.sh seed-chat NAME [--fixture NAME|PATH] [--id ID]
+#                                   put one recorded chat (a sanitized chat-sim fixture) in the copy's acpmux home,
+#                                   so a slot with no signed-in account still shows a transcript (slot_chat_seed.py)
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
@@ -296,14 +301,33 @@ step_keychain() {
     || { echo "side-instance: $name: the step's keychain could not be made the default" >&2; return 0; }
   echo "$name: the step's own login keychain (its HOME had none): $kc"
 }
+app_executable() {
+  local app="$1" executable
+  executable="$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist" 2>/dev/null)" || return 1
+  [[ -n "$executable" ]] || return 1
+  printf '%s/Contents/MacOS/%s\n' "$app" "$executable"
+}
 running() {
-  local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
-  local exe; exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
-  [[ -n "$exe" && "$exe" == "$(app_of)/Contents/MacOS/"* ]]
+  local pid app expected exe
+  pid="$(pid_of)"; [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  app="$(app_of)" || return 1
+  expected="$(app_executable "$app")" || return 1
+  exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+  [[ "$exe" == "$expected" ]]
 }
 # Every process running from the copy: the app, its terminal daemon and its helpers.
 # Reads app= itself: app_of refuses a half-made copy, and an empty path would match every process.
-copy_pids() { local app; app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"; [[ -n "$app" ]] || return 0; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
+# Compare the executable path from its beginning, not a substring of another bundle's path.
+copy_pids() {
+  local app
+  app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"
+  [[ -n "$app" ]] || return 0
+  ps -axo pid=,comm= | CMUX_COPY_PREFIX="$app/" awk '{
+    pid = $1
+    sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+    if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
+  }'
+}
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -319,6 +343,11 @@ clear_state() {
   # The copy's own privacy rows (TCC: Full Disk Access, Automation, Screen Recording...), and those of its own
   # Screen Sharing helper (--fresh): ids only this copy ever had, so no other app's grant is touched.
   tcc_reset "$bundle"
+  # The copy's own staged Screen Sharing helper: a side build stages the helper it carries in its own
+  # folder, cmux-next/helper/<helper id>/<its bundle id>/ (cmux_signed_bundle::build_helper_folder).
+  for path in "$HOME/Library/Application Support/cmux-next/helper/"*/"$bundle"; do
+    if [[ -d "$path" && ! -L "$path" ]]; then rm -rf "${path:?}"; fi
+  done
   if [[ -n "$helper" ]]; then
     [[ "$helper" == com.cmuxterm.app.side-"$name"-*.screen-sharing ]] || die "unexpected helper id $helper"
     tcc_reset "$helper"
@@ -1061,6 +1090,7 @@ PY
     case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    exe="$(app_executable "$app")" || die "no bundle executable for $app"
     # Where it was asked to run, so rollback relaunches it there.
     echo "$placement" >"$dir/placement"
     # A fleet step never launches a bundle with a Network Extension: one deleted a host's Tailscale VPN
@@ -1096,6 +1126,13 @@ PY
     launch_acpmux_home="$(step_acpmux_home "$("$buddy" -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" 2>/dev/null || true)")"
     if [[ -n "$launch_acpmux_home" ]]; then open_args+=(--env ACPMUX_HOME="$launch_acpmux_home"); fi
     [[ "$placement" == front ]] || open_args+=(-g)
+    # A parked copy is one no person looks at, and Chromium draws nothing in a background window: its popovers and
+    # menus stayed invisible to window shots (2026-12-09). It draws anyway (CEFSwitches, CMUX_NEXT_CEF_UNTHROTTLE_
+    # BACKGROUND), also when the park display falls back to --shown. An explicit --shown is a measurement's and keeps
+    # Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1; --front is in front already.
+    if [[ "$placement" == parked || ( "$placement" == shown && "${CMUX_SIDE_UNTHROTTLE:-}" == 1 ) ]]; then
+      open_args+=(--env CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1)
+    fi
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
       # (TestWindowPlacement, WindowPlacement). A build older than those knobs opens behind, as --shown.
@@ -1114,7 +1151,6 @@ PY
     # CEF build one): CMUX_NEXT_ACCESSIBILITY=1 in the driver's environment goes to the copy (AssistiveClientRequests).
     [[ "${CMUX_NEXT_ACCESSIBILITY:-}" == 1 ]] && open_args+=(--env CMUX_NEXT_ACCESSIBILITY=1)
     if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
-    exe="$app/Contents/MacOS/$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
     launched=""
     # The newest process whose executable is exactly the copy's (a plain comparison: the path holds
     # spaces and #). Up to 30 s: a first launch waits on the system's scan of the new bundle. It is
@@ -1169,6 +1205,15 @@ PY
 )"
       if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
     fi
+    ;;
+  seed-chat)
+    # A recorded chat in the copy's acpmux home (slot_chat_seed.py): a slot has no signed-in account, so its chat
+    # starts no agent, but it can show a transcript. Before launch: the daemon reads its sessions at start.
+    [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+    seed_key="$(sed -n 's/^key=//p' "$marker")"
+    [[ -n "$seed_key" ]] || die "$name has no build key in its marker"
+    seed_account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || die "no account home"
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/slot_chat_seed.py" "$seed_account/.acpmux/builds/$seed_key" "$@"
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }

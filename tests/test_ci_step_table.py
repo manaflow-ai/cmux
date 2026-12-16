@@ -16,6 +16,7 @@ This test holds two things:
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -999,12 +1000,15 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
 # #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches web-browser, whose environment holds no secret, on every
-# event. linux never reads it (#79871: a secret-holding job never reads overflow or a vendor label;
-# tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+# event. linux reads it on a pull request only: its pull request run holds no secret (the base-red decide reads with
+# github.token; #79871: a secret-holding job never reads overflow), and its push run keeps the owned label and its
+# ci-routing-agent environment. A fork pull request and a fork's own run stay on GitHub's runners.
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
-PIPELINE_LINUX_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "'cmux-linux' }}"
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && "
+                          "vars.CI_OVERFLOW_LINUX_L || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || "
+                          "'cmux-linux' }}")
 # Both measure over the 4x8 overflow shape under pr-router.yml (11.3 and 15.0 GiB): the L label first (overflow_memory_floor.py).
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
@@ -2200,10 +2204,17 @@ class SetupTest(unittest.TestCase):
 
     def test_a_remote_step_runs_beside_the_others_not_after_them(self) -> None:
         # swift-test-compile waited 632 to 788 s on a fleet verdict after every other linux step (it was `alone`).
+        # Each step waits on the log line the right order writes before it, not on a sleep: a loaded runner that
+        # took 0.4 s to start `big` once read as `big` waiting for `wait` (run 49700138696). A runner that does
+        # hold `big` (or `a`) behind `wait` still fails: the wait gives up after 20 s and writes its end first.
+        until = "for i in $(seq 400); do grep -qx {line} {log} 2>/dev/null && break; sleep 0.05; done"
         with tempfile.TemporaryDirectory() as tmp:
+            log = f"{tmp}/log"
             body = (f'[step.wait]\njob = "linux"\nremote = true\n'
-                    f'run = "echo start-wait >> {tmp}/log; sleep 0.6; echo end-wait >> {tmp}/log"\n'
-                    f'[step.a]\njob = "linux"\nrun = "sleep 0.2; echo end-a >> {tmp}/log"\n'
+                    f'run = "echo start-wait >> {log}; {until.format(line="start-big", log=log)}; '
+                    f'echo end-wait >> {log}"\n'
+                    f'[step.a]\njob = "linux"\n'
+                    f'run = "{until.format(line="start-wait", log=log)}; echo end-a >> {log}"\n'
                     f'[step.big]\njob = "linux"\nalone = true\nrun = "echo start-big >> {tmp}/log"\n')
             code, out = self.run_job(table(body), "linux", workers=1)
             self.assertEqual(code, 0, out)
@@ -2641,8 +2652,7 @@ class PipelineTest(unittest.TestCase):
                 if name not in ("mac", "ios"):
                     self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
                                      else PIPELINE_LINUX_RUNS_ON)
-                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere
-                         and not s.workflow]
+                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
                 # A named step's first line exits 0 unless `ci/run step` named it, so a routed job spends no budget on it.
                 steps = [s for s in steps if not (s.klass == "named" and s.run.strip().splitlines()[0].startswith(
                     f'[ "${{CI_STEP_NAMED:-}}" = {s.name} ] || '))]
@@ -2733,47 +2743,6 @@ class PipelineTest(unittest.TestCase):
                             self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                                   f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
-
-    def test_every_sparse_checkout_of_the_runner_holds_the_key(self) -> None:
-        # ci_steps.step_key encodes with scripts/ci/result_key.py (RFD 0217 part 2, one result key): a sparse checkout
-        # with the runner and not the key would fail the first reusable step's lookup.
-        found = 0
-        for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            wf = yaml.safe_load(wf_path.read_text()) or {}
-            for job_name, job in (wf.get("jobs") or {}).items():
-                for step in job.get("steps") or []:
-                    sparse = ((step.get("with") or {}).get("sparse-checkout") or "").split()
-                    if "scripts/ci/ci_steps.py" not in sparse:
-                        continue
-                    found += 1
-                    with self.subTest(workflow=wf_path.name, job=job_name):
-                        self.assertIn("scripts/ci/result_key.py", sparse)
-        self.assertGreaterEqual(found, 5)
-
-    def test_a_step_its_own_workflow_runs_is_never_routed_sharded_or_run(self) -> None:
-        # Step.workflow: the table declares the step's inputs (its one result key) while its workflow still runs it.
-        table = ci_steps.load()
-        own = [s for s in table.steps.values() if s.workflow]
-        self.assertTrue(own, "no step names its workflow: this check checks nothing")
-        for step in own:
-            with self.subTest(step=step.name):
-                self.assertTrue((ROOT / step.workflow).is_file(), step.workflow)
-                for tier in ("pr", "full"):
-                    self.assertNotIn(step.name, sum(ci_steps.route(table, None, tier=tier).values(), []))
-                self.assertNotIn(step.name, ci_steps.nightly_gate_steps(table, None))
-                self.assertNotIn(step.name, ci_steps.shard_of(table, step.job, 3))
-                out = io.StringIO()
-                self.assertEqual(ci_steps.run_named_step(table, step.name, out=out, system="Linux"), 2)
-                self.assertIn("not through ci/run", out.getvalue())
-
-    def test_the_workflow_field_keeps_every_other_steps_key(self) -> None:
-        # Adding Step.workflow must not move a stored key: it is left out of the key like the step's prose.
-        table = ci_steps.load()
-        step = next(s for s in table.steps.values() if not s.workflow and ci_steps.reusable(s))
-        files = [["a", "100644", "1" * 40]]
-        key = ci_steps.step_key(step, table, files, "t" * 40, None, {})
-        self.assertEqual(ci_steps.step_key(ci_steps.replace(step, workflow=".github/workflows/x.yml"), table, files,
-                                           "t" * 40, None, {}), key)
 
     # The committed `inputs_from` lists left: the cargo steps' crate-graph reads (cargo_step_reads.py). Shrink only.
     COMMITTED_READ_LISTS = {
@@ -2962,10 +2931,9 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
         self.assertIs(decide["continue-on-error"], True)
-        # #67012: the base-red read goes out as its own App's pushed actions-read token, github.token when it is unset
-        # and as the fallback when it is refused.
-        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ secrets.BASE_RED_READ_TOKEN || github.token }}",
-                                         "GH_TOKEN_FALLBACK": "${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}"})
+        # The linux job may overflow on a pull request, so it holds no secret: the read goes out as github.token
+        # (#67012's own App token stays on the owned decides).
+        self.assertEqual(decide["env"], {"GH_TOKEN": "${{ github.token }}"})
         for part in ("github.event_name == 'pull_request'", "format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0'",
                      "!(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"):
             self.assertIn(part, decide["if"])
@@ -3185,7 +3153,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_job_timeout_covers_setup_and_every_wave(self) -> None:
         # Setup, the tools a routed step needs, then the linux steps two at once (a 2 vCPU runner), each wave as long as the longest step.
-        linux = [s for s in ci_steps.load().steps.values() if s.job == "linux" and not s.workflow]
+        linux = [s for s in ci_steps.load().steps.values() if s.job == "linux"]
         # An `alone` step is a wave of its own; a `remote` one runs beside every wave, on a thread of its own.
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -3700,7 +3668,11 @@ class WebBrowserStepsTest(unittest.TestCase):
             self.assertTrue(steps[name].run.lstrip().startswith(f"python3 -I scripts/ci/web_subareas.py has {subarea} || exit 0"))
 
     def test_has_answers_from_the_listed_paths(self) -> None:
-        script = ROOT / "scripts" / "ci" / "web_subareas.py"
+        # In process, through main(), as the step's `python3 -I scripts/ci/web_subareas.py has ...` line calls it.
+        # A subprocess per call derived web-bundle-key.py's inputs again each time (git ls-files, a promisor blob
+        # fetch in a blobless checkout) and one ran past its 60 s on a loaded runner (job 153132454480); here the
+        # lru_cache'd derivation is made once and shared with the other tests in this class.
+        import web_subareas
 
         def has(subarea, paths):
             env = {k: v for k, v in os.environ.items() if k != "CI_PATHS_FILE"}
@@ -3708,10 +3680,18 @@ class WebBrowserStepsTest(unittest.TestCase):
                 f.write("".join(p + "\n" for p in paths or []))
             if paths is not None:
                 env["CI_PATHS_FILE"] = f.name
+            cwd = os.getcwd()
             try:
-                return subprocess.run([sys.executable, "-I", str(script), "has", subarea], cwd=ROOT, env=env,
-                                      capture_output=True, text=True, timeout=60).returncode
+                os.chdir(ROOT)
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(sys, "argv", ["web_subareas.py", "has", subarea]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    try:
+                        return web_subareas.main()
+                    except SystemExit as stop:
+                        return stop.code if isinstance(stop.code, int) else 1
             finally:
+                os.chdir(cwd)
                 os.unlink(f.name)
 
         self.assertEqual(has("instant", ["web/app/page.tsx"]), 0)
@@ -4453,7 +4433,7 @@ class BaseLinuxShards(unittest.TestCase):
         load = [sum(s.timeout for s in alone if owner[s.name] == i) for i in range(1, count + 1)]
         self.assertLessEqual(max(load), self.ALONE_LEG_CAP_S, load)
         # every step of the job is on exactly one leg
-        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux" and not s.workflow})
+        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux"})
 
     def test_each_leg_records_its_own_tip_and_names_its_shard(self) -> None:
         legs = self.legs()
@@ -4484,6 +4464,41 @@ class BaseLinuxShards(unittest.TestCase):
         record = wf["jobs"]["record"]
         self.assertEqual(record["needs"], ["coalesce", "linux"])
         self.assertIn("needs.coalesce.outputs.run != 'false'", record["if"])
+
+class TerminalFindRelocationGateTest(unittest.TestCase):
+    def test_only_complete_wait_pattern_layouts_reach_cargo(self) -> None:
+        run = ci_steps.load().steps["cmux-next-terminal-find"].run
+        names = ("wait_pattern.rs", "wait_pattern_tests.rs")
+        paths = [Path("cmux-tui/crates") / crate / "src" / name
+                 for crate in ("cmux-tui-core", "cmux-terminal-find") for name in names]
+        for mask in range(16):
+            with self.subTest(mask=mask), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "cmux-tui").mkdir()
+                for index, path in enumerate(paths):
+                    if mask & (1 << index):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).touch()
+                marker = root / "invoked"
+                cargo = root / "cargo"
+                cargo.write_text(
+                    '#!/bin/sh\n'
+                    'touch "$MARKER"\n'
+                    'printf "%s\\n" '
+                    '"test wait_pattern::tests::an_invalid_pattern_says_why_on_one_line ... ok" '
+                    '"test wait_pattern::tests::w4j_anchors_match_at_each_line_unless_the_pattern_turns_multi_line_off ... ok"\n'
+                )
+                cargo.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", "-c", run], cwd=root,
+                    env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                         "MARKER": str(marker)},
+                    capture_output=True, text=True, timeout=10,
+                )
+                valid = mask in (3, 12)
+                self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+                self.assertEqual(marker.exists(), valid, "invalid layout must fail before Cargo")
+
 
 if __name__ == "__main__":
     unittest.main()

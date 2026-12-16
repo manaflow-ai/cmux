@@ -332,6 +332,11 @@ jobs:
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+          # Pass fresh cloud runner health so plan-build never pins fat legs onto a stalled cloud size
+          # (e.g. blacksmith-32vcpu/16vcpu stalled while Namespace sizes start; RC runs 49401538525, 49415885267).
+          CI_CLOUD_LABEL_HEALTH: ${{ vars.CI_CLOUD_LABEL_HEALTH }}
+          CI_OVERFLOW_LINUX_XL: ${{ vars.CI_OVERFLOW_LINUX_XL }}
+          CI_OVERFLOW_LINUX_L: ${{ vars.CI_OVERFLOW_LINUX_L }}
         shell: bash
         run: |
           python3 -I scripts/ci/cmux_tui_select_targets.py >> "$GITHUB_OUTPUT"
@@ -396,7 +401,7 @@ jobs:
       # (scripts/ci/cmux_tui_linux_retry_plan.py), so build-linux-retry builds it again in the same run.
       # Detector: tests/test_ci_tui_fat_leg_memory_floor.py.
       - name: Check runner memory for a fat musl leg
-        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && endsWith(matrix.target, '-unknown-linux-musl')
+        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && (endsWith(matrix.target, '-unknown-linux-musl') || matrix.darwin_on_linux)
         shell: bash
         env:
           FAT_LEG_MIN_GIB: "24"
@@ -670,7 +675,7 @@ jobs:
         # On a cmux-tui.yml dispatch, save only on an owned mini (GitHub store): a Blacksmith
         # save was not restored by later dispatch runs.
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       # The tree's own pin (the checkout above may be an older ref), as web-bundle-key.py keys it: a
       # second checkout of the pins would be a third actions/checkout on this tree path, outside its retry.
