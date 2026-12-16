@@ -2100,6 +2100,27 @@ def pinned_commit(p, want: str) -> str | None:
     return None
 
 
+def install_head_cli(p, state) -> dict:
+    """Make the slot's `cmux` CLI (the app bundle's Resources/bin/cmux, what `side-instance.sh cli` runs) the CLI this
+    checkout built, so a slot command is the head's: `cmux app inner` and every verb a PR adds. A Swift-only push left
+    the bundle's CLI at the base's build, and a slot's `app inner` answered with the base's usage (2026-12-16)."""
+    built = cargo_out(p) / "cmux-tui"
+    app = state.get("app")
+    if not app or not built.is_file():
+        return {"installed": False, "why": "no built cmux-tui or no app"}
+    target = Path(app) / "Contents/Resources/bin/cmux"
+    try:
+        if target.is_file() and target.stat().st_size == built.stat().st_size \
+                and subprocess.run(["cmp", "-s", str(built), str(target)]).returncode == 0:
+            return {"installed": False, "why": "already the head's build"}
+        tmp = target.with_name(".cmux.loop-new")
+        shutil.copy2(built, tmp)
+        os.replace(tmp, target)  # renamed over, as rust_swap does: a running process keeps its old inode
+        return {"installed": True, "bytes": target.stat().st_size}
+    except OSError as e:
+        return {"installed": False, "why": f"{type(e).__name__}: {e}"[:200]}
+
+
 def cargo_build(p, state, force: bool = False) -> float | None:
     """Incremental cargo build of the daemons; None when nothing Rust changed since the last one (skipped)."""
     sha = git(p, "rev-parse", "HEAD")
@@ -3455,6 +3476,8 @@ def remote_apply(args) -> int:
             out["health"] = h
             out["ok"] = h["ok"]
             out["app_path"] = state.get("app")
+            if out["ok"]:
+                out["cli"] = install_head_cli(p, state)
         except CleanBuild:
             pass
         except DiskAdmissionRefused as e:
