@@ -329,11 +329,7 @@ fn recording_readback_respects_session_ownership_and_current_policy() {
     let (_d, e) = rig();
     let owner = ctx();
     let peer = ctx_of("s2");
-    let finished = e.call(
-        &owner,
-        "record",
-        &json!({"seconds": 0.2, "fps": 20, "max_edge": 320}),
-    );
+    let finished = e.call(&owner, "record", &json!({"seconds": 0.2, "fps": 20, "max_edge": 320}));
     assert!(!finished.is_error, "{:?}", finished.body);
     let id = finished.body["recording_id"].as_str().unwrap();
     let read = json!({"action": "read", "recording_id": id});

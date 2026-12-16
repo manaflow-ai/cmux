@@ -6021,6 +6021,7 @@ jobs:
       - *github-token-for-git
       - uses: *a-checkout
         with: *nightly-with-dup-6
+      - *ci-infra-scripts-local
       - name: Cancel older queued nightly-next runs this commit contains
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6548,12 +6549,16 @@ jobs:
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         env:
           NIGHTLY_HELPER_SOURCE: *build-sha
+          NIGHTLY_LICENSES_SOURCE: *build-sha
           PREBUILT_APP_SOURCE_SHA: *builder-source
           PREBUILT_APP_SHA256: *builder-digest
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
+          PREBUILT_LICENSES_SHA256: ${{ needs.nightly-next-build.outputs.licenses_sha256 || needs.nightly-next-prebuild.outputs.licenses_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
-      # The verified app can supply the stripped arm64 helper. Other builds keep the usual lookup and build.
-      - *x2
+      # The verified app can supply the stripped arm64 helper and verified license trees. Other builds keep the usual lookup and build.
+      - name: Install Zig
+        if: &one-need-zig inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
+        run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
       - &reuse-local-helper
         name: Reuse the validated on-host Ghostty CLI helper
         if: *need-helper
@@ -6564,13 +6569,13 @@ jobs:
       - &one-zig-kept
         name: Read whether the kept Zig package cache is complete
         id: zig-kept
-        if: *same-if-3
+        if: *one-need-zig
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
       # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
       - &one-zig-cache
         name: Cache Zig packages
-        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         uses: *a-cache-restore
         with: *zig-cache
       - &one-helper-key
@@ -6591,14 +6596,22 @@ jobs:
         if: *same-if-35
         env: *helper-cache-env
         run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
-      - *x4
+      - name: Build the cmux-next source archive
+        id: source_archive
+        if: &one-need-licenses inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
+        env:
+          CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
+          GH_DOWNLOAD_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/nightly-steps/helper-source-archive.sh
       - &pb3
         name: Mark the kept Zig package cache complete
-        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         continue-on-error: true
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
-      - *x5
+      - name: libghostty-vt Zig packages are covered by the notices
+        if: *one-need-licenses
+        run: bash scripts/ci/nightly-steps/helper-zig-packages-notices.sh
       - name: Sign the prebuilt app's store packages
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         env:
@@ -7263,6 +7276,7 @@ jobs:
       actions: read
     outputs: &prebuild-outputs
       helper_sha256: ${{ steps.prebuild-pack.outputs.helper_sha256 }}
+      licenses_sha256: ${{ steps.prebuild-pack.outputs.licenses_sha256 }}
       app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
@@ -7388,6 +7402,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         env:
           NIGHTLY_HELPER_SOURCE: ${{ (steps.one-helper-build.outcome == 'success' || steps.reuse.outputs.hit == 'true' || env.NIGHTLY_LOCAL_HELPER_HIT == 'true') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
+          NIGHTLY_LICENSES_SOURCE: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Expect this job's digest

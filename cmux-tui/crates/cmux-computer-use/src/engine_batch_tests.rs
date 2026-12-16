@@ -537,11 +537,7 @@ fn adaptive_settle_uses_an_already_quiet_action_signal() {
     let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
     assert!(!e.call(&ctx(), "screenshot", &json!({"window_id": "1"})).is_error);
     *d.repaint_from.lock().unwrap() = Some((2, 77));
-    let watch = ScheduledWatch {
-        now,
-        events: vec![20],
-        on_advance: Box::new(|_| {}),
-    };
+    let watch = ScheduledWatch { now, events: vec![20], on_advance: Box::new(|_| {}) };
     let app = e.app_of(&e.window("1").unwrap());
     let mut out = ToolOutput::ok(json!({"evidence": "delivered"}));
     let settled =
@@ -557,8 +553,7 @@ fn adaptive_settle_uses_an_already_quiet_action_signal() {
 #[test]
 fn a_truncated_wide_wait_walks_once_per_subsequent_probe() {
     let mut tree = doc(false, "", "Save");
-    tree.children
-        .extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
+    tree.children.extend((0..5001).map(|i| el(&format!("item-{i}"), "row", &format!("Row {i}"))));
     identify(&mut tree, 1);
     let d = desktop_with(tree);
     let e = rig(d.clone());
@@ -790,7 +785,8 @@ fn a_wait_on_a_menu_item_id_uses_the_current_menu() {
     identify(&mut root, 1);
     let d = desktop_with(root.clone());
     let e = rig(d.clone());
-    let look = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    let look =
+        e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
     assert!(!look.is_error, "{}", look.body);
     let shown: Element = serde_json::from_value(look.body["root"].clone()).unwrap();
     fn save_id(element: &Element) -> Option<String> {
@@ -823,16 +819,14 @@ fn a_wait_on_a_menu_item_id_uses_the_current_menu() {
 #[test]
 fn a_carried_menu_item_is_not_fresh_wait_evidence() {
     let mut root = doc(false, "", "Save");
-    let menu = Element {
-        children: vec![el("ms", "menu_item", "Save")],
-        ..el("mm", "menu", "")
-    };
+    let menu = Element { children: vec![el("ms", "menu_item", "Save")], ..el("mm", "menu", "") };
     let file = Element { children: vec![menu], ..el("mf", "menu_bar_item", "File") };
     root.children.push(Element { children: vec![file], ..el("mb", "menu_bar", "") });
     identify(&mut root, 1);
     let d = desktop_with(root);
     let e = rig(d.clone());
-    let out = e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
+    let out =
+        e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1", "format": "json", "menus": true}));
     assert!(!out.is_error, "{}", out.body);
     let shown: Element = serde_json::from_value(out.body["root"].clone()).unwrap();
     let item = &shown.children[2].children[0].children[0].children[0];
@@ -946,10 +940,7 @@ fn a_malformed_step_runs_nothing() {
             json!({"action": "wait_for", "target": {"role": "x"}, "require": "confirmed"}),
             "require is for acting steps",
         ),
-        (
-            json!({"action": "wait", "target": {"role": "sheet"}}),
-            "use wait_for",
-        ),
+        (json!({"action": "wait", "target": {"role": "sheet"}}), "use wait_for"),
         (json!({"action": "wait", "until": "disappears"}), "use wait_for"),
         (json!({"action": "wait", "timeout_ms": 50}), "use wait_for"),
         (json!({"action": "wait", "value_equals": "Ready"}), "use wait_for"),
@@ -1242,10 +1233,8 @@ fn ambiguous_menu_item_targets_never_press_either_item() {
     identify(&mut root, 1);
     let d = desktop_with(root);
     let e = rig(d.clone());
-    let out = batch(
-        &e,
-        json!([{"action": "click", "target": {"role": "menu_item", "label": "Save"}}]),
-    );
+    let out =
+        batch(&e, json!([{"action": "click", "target": {"role": "menu_item", "label": "Save"}}]));
     assert_eq!(step(&out, 0)["status"], "failed", "{}", out.body);
     assert_eq!(step(&out, 0)["code"], "ambiguous_element", "{}", out.body);
     assert_eq!(out.body["stopped_at"]["code"], "ambiguous_element");
@@ -1273,11 +1262,9 @@ fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
 /// A failed probe with no budget still reports the actual observed state.
 #[test]
 fn wait_for_avoids_observer_registration_when_no_retry_is_needed() {
-    for (present, timeout_ms, status) in [
-        (true, 1000, "done"),
-        (true, 0, "done"),
-        (false, 0, "failed"),
-    ] {
+    for (present, timeout_ms, status) in
+        [(true, 1000, "done"), (true, 0, "done"), (false, 0, "failed")]
+    {
         let d = desktop_with(doc(present, "", "Save"));
         *d.signals.lock().unwrap() = Some(Signals::default());
         let (e, slept) = rig_with(d.clone(), |_, _| {});
@@ -1310,10 +1297,8 @@ fn wait_for_rechecks_a_change_during_observer_registration() {
     *d.tree_on_watch.lock().unwrap() = Some(doc(true, "", "Save"));
     let (e, slept) = rig_with(d.clone(), |_, _| {});
     assert!(!e.call(&ctx(), "get_ui_tree", &json!({"window_id": "1"})).is_error);
-    let out = batch(
-        &e,
-        json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]),
-    );
+    let out =
+        batch(&e, json!([{"action": "wait_for", "target": {"role": "sheet"}, "timeout_ms": 1000}]));
     assert_eq!(step(&out, 0)["status"], "done", "{}", out.body);
     assert_eq!(step(&out, 0)["reads"], 2);
     assert_eq!(step(&out, 0)["watched"], true);

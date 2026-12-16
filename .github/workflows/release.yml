@@ -216,6 +216,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CMUX_TUI_TREE_WAIT_SECONDS: "2700"
           RELEASE_SHA: ${{ github.sha }}
+          # When the tree's publishing commit lacks a slice these need, RELEASE_SHA's own complete manifest is used.
+          RELEASE_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}
+          PREPARE_TAG: ${{ inputs.prepare_tag }}
         # Requests the tree when nothing publishes it, then waits on that publisher.
         run: scripts/cmux-next/release-resolve-cmux-tui-client.sh
 
