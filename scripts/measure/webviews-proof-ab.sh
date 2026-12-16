@@ -15,7 +15,8 @@ test_file="${2:?usage: webviews-proof-ab.sh REVERSE_PATCH TEST [BEFORE_LABEL] [A
 before_label="${3:-BEFORE}"
 after_label="${4:-AFTER}"
 root="$(git rev-parse --show-toplevel)"
-out="$root/artifacts/proof"
+# A fleet job hands back only what lands in $FAST_CHECKS_OUT (cmux-ci test --artifact DIR).
+out="${FAST_CHECKS_OUT:-$root/artifacts/proof}"
 mkdir -p "$out"
 base="$(mktemp -d)/base"
 trap 'git -C "$root" worktree remove --force "$base" >/dev/null 2>&1 || true' EXIT
