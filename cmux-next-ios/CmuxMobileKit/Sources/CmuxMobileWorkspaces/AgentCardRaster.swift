@@ -15,7 +15,7 @@ struct AgentCardRasterKey: Equatable {
     var colorScheme: ColorScheme
     /// The page size the card is laid out at (the kit scales it down).
     var page: CGSize
-    /// Page points from the top the card shows (the rest is clipped).
+    /// Page points from the top the picture holds: a card's, the whole page (`AgentTabCard.pictureKey`).
     var visibleHeight: CGFloat
     var topInset: CGFloat
     var bottomInset: CGFloat
@@ -113,8 +113,11 @@ final class AgentCardRasterizer: NSObject {
     /// While the grid rests and no built card waits: the next card not built
     /// yet to draw (nearest first), or nil when the nearest `limit` are drawn.
     var ahead: (@MainActor (AgentCardRasterKey) -> (AgentCardFeed, AgentCardRasterKey)?)?
-    /// Pictures kept (about 1.6 MB each at a column card's resolution): an
-    /// 80-tab grid's agent cards, at most about 48 MB.
+    /// Pictures kept (about 2.3 MB each: a whole page at a column card's resolution): an
+    /// 80-tab grid's agent cards, at most about 46 MB. A picture holds the whole page, not only
+    /// the band its grid card shows: the card stands in for its page while it zooms open
+    /// (`tabsKitCardAnchored`), and a picture of the band left the page's lower part empty
+    /// until the zoom landed, where it came in at once.
     let limit: Int
     /// Pictures drawn (tests and the rig's log).
     private(set) var renders = 0
@@ -123,14 +126,14 @@ final class AgentCardRasterizer: NSObject {
     /// are two): a memory warning keeps their pictures.
     private var shown: [ObjectIdentifier: Int] = [:]
 
-    init(limit: Int = 30, memoryPressure: MemoryPressure = .shared) {
+    init(limit: Int = 20, memoryPressure: MemoryPressure = .shared) {
         self.limit = limit
         super.init()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
     }
 
     /// A memory warning: the thumbnails held for the card waiting go, and so does every
-    /// picture no card on screen shows (about 1.6 MB each). A card built again asks for its
+    /// picture no card on screen shows (about 2.3 MB each). A card built again asks for its
     /// picture (`AgentTabCard`) and shows the live preview until it is drawn, as a card never
     /// drawn does; the cards on screen keep theirs, so nothing the person sees changes.
     func relieveMemoryPressure() {
@@ -327,6 +330,39 @@ enum AgentCardArrival {
     static func filled(turnsEmpty: Bool, hasPicture: Bool) -> Bool { hasPicture || !turnsEmpty }
 }
 
+/// The rows a chat's card shows above its page's top bar's lower edge, covered while the card
+/// stands in for its page in a zoom to the page. The page hides those rows under its bar (its
+/// scroll view's soft top edge); the card shows them, the page's top being the card's. Without
+/// the cover they crossed the status bar's clock as the card grew and went in the dissolve at
+/// the landing (2026-12-15). The cover comes in over the first part of the flight, and goes
+/// again when the zoom is turned back to the grid, where the card shows those rows. One opacity
+/// animation each way, run by the render server: nothing is drawn again per frame.
+private struct BarZoneCover: View {
+    /// The top bar's lower edge on the page (page points).
+    let barBottom: CGFloat
+    let covers: Bool
+    @State private var shown = false
+
+    /// The cover is whole down to `soft` points above the bar's edge and clear just below it.
+    private static let soft: CGFloat = 28
+    private static let below: CGFloat = 4
+
+    var body: some View {
+        let height = barBottom + Self.below
+        let ground = Color.cmuxMobileBackground
+        LinearGradient(stops: [.init(color: ground, location: 0),
+                               .init(color: ground, location: height > 0 ? max(0, barBottom - Self.soft) / height : 0),
+                               .init(color: ground.opacity(0), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: height)
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear { withAnimation(.easeIn(duration: 0.2)) { shown = covers } }
+            .onChange(of: covers) { _, covers in withAnimation(.easeInOut(duration: 0.18)) { shown = covers } }
+    }
+}
+
 /// An agent tab's grid card: its picture when one matches, else the live
 /// preview (and a request for the picture).
 struct AgentTabCard: View {
@@ -346,21 +382,21 @@ struct AgentTabCard: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var textSize
     /// Drawn into a still (the dock's, a dragged card): the preview itself, the whole page the
-    /// still shows (a picture holds only the grid card's share of it), and no request for a
+    /// still shows, and no request for a
     /// picture or count of cards shown, for a card that is never on screen. It reads the chat's
     /// turns as they are now, not the feed's copy (which catches up only while the grid rests):
     /// the dock showed a chat that filled in after its card was made as its empty state ("What
     /// should Greeting Message do?"). The still's own watch draws it again when they change, at
     /// most every `QuickSlidePreviewStore.minInterval`.
     @Environment(\.tabsKitStill) private var still
+    /// The card stands in for its page in a zoom, and the zoom heads to the page (`BarZoneCover`).
+    @Environment(\.tabsKitCardAnchored) private var anchored
+    @Environment(\.tabsKitCardOpening) private var opening
 
     private struct PictureRequest: Equatable {
         var key: AgentCardRasterKey
         var drawn: Bool
     }
-
-    /// TabsKit's card aspect (`tabsKitCardAspect`): the page height a card shows per page width.
-    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
         if leading == 0, trailing == 0 {
@@ -377,12 +413,19 @@ struct AgentTabCard: View {
         if still {
             AgentChatPreview(store: feed.store, topInset: topInset, bottomInset: bottomInset)
         } else {
-            // The page's height the card shows reads over the page's whole width (`tabsKitCardAspect`).
-            onScreen(AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: chatSize,
-                                                visibleHeight: min(page.height, page.width * cardAspect),
-                                                topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
-                                                layoutScale: displayScale, textSize: textSize))
+            onScreen(Self.pictureKey(feed, colorScheme: colorScheme, page: chatSize, topInset: topInset, bottomInset: bottomInset,
+                                     displayScale: displayScale, cardScale: cardScale, textSize: textSize))
         }
+    }
+
+    /// The key of a card's picture: the whole page at the card's resolution. The grid card clips
+    /// it to its band, and the card standing in for its page in a zoom shows all of it
+    /// (`AgentCardRasterizer.limit`).
+    static func pictureKey(_ feed: AgentCardFeed, colorScheme: ColorScheme, page: CGSize, topInset: CGFloat, bottomInset: CGFloat,
+                           displayScale: CGFloat, cardScale: CGFloat, textSize: DynamicTypeSize) -> AgentCardRasterKey {
+        AgentCardRasterKey.current(feed, colorScheme: colorScheme, page: page, visibleHeight: page.height,
+                                   topInset: topInset, bottomInset: bottomInset, scale: displayScale * cardScale,
+                                   layoutScale: displayScale, textSize: textSize)
     }
 
     private func onScreen(_ key: AgentCardRasterKey) -> some View {
@@ -414,6 +457,9 @@ struct AgentTabCard: View {
                 MoveKeyframe(1.0)
                 LinearKeyframe(0.0, duration: AgentCardArrival.fade, timingCurve: .easeOut)
             }
+        }
+        .overlay(alignment: .top) {
+            if anchored { BarZoneCover(barBottom: max(0, topInset - 8), covers: opening) }
         }
         .onAppear { rasterizer.setShown(feed, true) }
         .onDisappear { rasterizer.setShown(feed, false) }

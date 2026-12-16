@@ -836,6 +836,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         ScaledContent(pageSize: size) {
                             source.card(for: tab).environment(\.tabsKitCardAnchored, true).offset(y: -contentOffset)
                                 .environment(\.tabsKitCardPageSize, size)
+                                .environment(\.tabsKitCardOpening, !(phase == .overview || phase == .interactive || zoomState.headingToOverview))
                         }
                             .allowsHitTesting(false)
                             // Safari's new start page sharpens as it grows.

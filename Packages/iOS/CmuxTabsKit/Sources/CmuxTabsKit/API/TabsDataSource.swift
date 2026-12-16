@@ -306,6 +306,11 @@ extension EnvironmentValues {
     /// with the zoom's scale, so a card that places its own content on the grid draws its page
     /// from the page's top here and leaves the anchoring to the kit. False everywhere else.
     @Entry public var tabsKitCardAnchored: Bool = false
+    /// With `tabsKitCardAnchored`: the zoom heads to the page (false once it is turned back to the
+    /// grid). It changes when the zoom turns, not per frame. A card whose page hides part of what
+    /// the card shows (rows under the top bar) hides it on the way to the page and shows it
+    /// again on the way back, so neither landing swaps it in one frame.
+    @Entry public var tabsKitCardOpening: Bool = true
     /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
     /// page's own last frame where there is one, as the page looked, rather than a stand-in.
     @Entry public var tabsKitFrozenPreview: Bool = false
