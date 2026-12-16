@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_optchat_chief_arch_cache.py"
+lane = "linux-guard"
