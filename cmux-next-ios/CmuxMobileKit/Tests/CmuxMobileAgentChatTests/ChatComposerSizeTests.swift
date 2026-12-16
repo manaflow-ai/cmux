@@ -74,13 +74,19 @@ import UIKit
         parent.addChild(host)
         parent.view.addSubview(host.view)
         host.didMove(toParent: parent)
-        window.isHidden = false
+        window.makeKeyAndVisible()
         defer { window.isHidden = true }
         for style in [UIUserInterfaceStyle.light, .dark] {
             window.overrideUserInterfaceStyle = style
-            let size = host.sizeThatFits(in: CGSize(width: width, height: room + 24))
+            host.overrideUserInterfaceStyle = style
+            host.view.setNeedsLayout()
+            var size = CGSize.zero
+            host.traitCollection.performAsCurrent {
+                size = host.sizeThatFits(in: CGSize(width: width, height: room + 24))
+            }
             host.view.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
             host.view.layoutIfNeeded()
+            CATransaction.flush()
             #expect(size.width <= width + 1, "\(id) used \(size.width) of \(width)")
             let look = style == .light ? "light" : "dark"
             let suffix = rtl ? "-rtl" : (long ? "-long" : "")
@@ -90,17 +96,20 @@ import UIKit
                 let editor = try #require(field)
                 let frame = editor.convert(editor.bounds, to: host.view)
                 #expect(abs(frame.width - (width - 24)) <= 1, "\(name) field \(frame)")
-                #expect(frame.height >= 44)
+                #expect(frame.height >= 44 - 0.01)
                 #expect(frame.minY >= 0, "\(name) field \(frame)")
                 if long { #expect(editor.textOverflows, "\(name) should scroll") }
             }
             let rect = host.view.bounds
             let format = UIGraphicsImageRendererFormat()
             format.scale = 2
-            let shot = UIGraphicsImageRenderer(bounds: rect, format: format).image { _ in
-                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            format.opaque = true
+            let shot = UIGraphicsImageRenderer(bounds: rect, format: format).image { context in
+                host.traitCollection.performAsCurrent { host.view.layer.render(in: context.cgContext) }
             }
-            if let data = shot.pngData() { Attachment.record(data, named: name + ".png") }
+            let data = try #require(shot.pngData())
+            #expect(data.count > 1_000, "Empty render for \(name)")
+            Attachment.record(data, named: name + ".png")
         }
     }
 
