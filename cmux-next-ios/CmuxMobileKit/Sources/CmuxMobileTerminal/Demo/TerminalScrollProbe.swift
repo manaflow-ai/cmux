@@ -199,7 +199,7 @@ public final class TerminalScrollProbe {
     private var topRead: (at: Double, clock: Double, moved: CGFloat, past: Double)?
     /// A rebuild's rows were placed between two reads: where the page was before, where the first
     /// read after found it, and how long lay between them.
-    private var topPlaced: (before: Double, at: Double, clock: Double, seconds: Double, past: Double)?
+    private var topPlaced: (before: Double, at: Double, clock: Double, seconds: Double, past: Double, moved: CGFloat, suspect: Bool)?
     private var flingClock = 0.0
     private var placedLog: [String] = []
     /// Callers waiting for the gesture in progress to end (`settled`).
@@ -542,33 +542,45 @@ public final class TerminalScrollProbe {
         flingEnded = (at, 0, abs(move), false)
     }
 
-    /// The first two lines read after a rebuild's rows were placed under a page that decelerates
-    /// or rests: the page is where it was before the rebuild, give or take what it moved meanwhile
-    /// (twice its speed after, three rows, and as far as it was past an edge). The deceleration's
-    /// own frames cannot tell when the rows were asked for under the finger and came as it lifted:
-    /// no frame of it was read before them.
+    /// The lines read after a rebuild's rows were placed under a page that decelerates or rests:
+    /// the page is where it was before the rebuild, give or take what it moved meanwhile (twice
+    /// its speed after, three rows, and as far as it was past an edge). The deceleration's own
+    /// frames cannot tell when the rows were asked for under the finger and came as it lifted: no
+    /// frame of it was read before them.
     private func trackPlaced(_ sample: Sample, at: Double, height: Double) {
         let past = max(0, Double(-sample.legibleTop), Double(sample.offsetY - sample.bottomY))
-        defer { topRead = (at, flingClock, sample.contentMoved, past) }
-        if let placed = topPlaced {
-            topPlaced = nil
-            let speed = abs(at - placed.at) / max(flingClock - placed.clock, 0.001)
-            let most = 2 * speed * placed.seconds + 3 * height + max(placed.past, past)
-            let off = placed.at - placed.before
-            if placedLog.count < 24 {
-                placedLog.append(String(format: "[%@] %.1f pt in the %.0f ms across a rebuild, %.1f at most (off=%.1f)", step, off, placed.seconds * 1000, most, sample.offsetY))
+        let last = topRead
+        topRead = (at, flingClock, sample.contentMoved, past)
+        guard let placed = topPlaced else {
+            // (Within half a second: the speed after stands for the one before.)
+            if let last, last.moved != sample.contentMoved, sample.decelerating || sample.phase == .reading, flingClock - last.clock < 0.5 {
+                topPlaced = (last.at, at, flingClock, flingClock - last.clock, max(last.past, past), sample.contentMoved, false)
             }
-            if abs(off) > most {
-                fling.jumpFrames += 1
-                fling.jumpMaxPt = max(fling.jumpMaxPt, abs(off) - most)
-                if flingLog.count < 24 {
-                    flingLog.append(String(format: "[%@] the rows were %.1f pt from where they were before a rebuild, %.1f at most (off=%.1f)", step, off, most, sample.offsetY))
-                }
+            return
+        }
+        topPlaced = nil
+        // Another rebuild's rows went under the page before this one's were read twice.
+        guard placed.moved == sample.contentMoved else { return }
+        // (No finger flings a page faster than 20,000 pt a second: a read further off is not the page's speed.)
+        let speed = min(20_000, abs(at - placed.at) / max(flingClock - placed.clock, 0.001))
+        let most = 2 * speed * placed.seconds + 3 * height + max(placed.past, past)
+        let off = placed.at - placed.before
+        // The first line read after the rows are placed can be read through a viewport that is
+        // not theirs yet: an odd one counts when the next read, held against the same line
+        // before, is odd too. A page that was put elsewhere is still there.
+        if abs(off) > most, !placed.suspect {
+            topPlaced = (placed.before, at, flingClock, placed.seconds + flingClock - placed.clock, placed.past, placed.moved, true)
+            return
+        }
+        if placedLog.count < 24 {
+            placedLog.append(String(format: "[%@] %.1f pt in the %.0f ms across a rebuild, %.1f at most (off=%.1f)", step, off, placed.seconds * 1000, most, sample.offsetY))
+        }
+        if abs(off) > most {
+            fling.jumpFrames += 1
+            fling.jumpMaxPt = max(fling.jumpMaxPt, abs(off) - most)
+            if flingLog.count < 24 {
+                flingLog.append(String(format: "[%@] the rows were %.1f pt from where they were before a rebuild, %.1f at most (off=%.1f)", step, off, most, sample.offsetY))
             }
-        } else if let last = topRead, last.moved != sample.contentMoved, sample.decelerating || sample.phase == .reading,
-                  flingClock - last.clock < 0.5 {
-            // (Within half a second: a deceleration loses half its speed in 350 ms, and the speed after stands for the one before.)
-            topPlaced = (last.at, at, flingClock, flingClock - last.clock, max(last.past, past))
         }
     }
 
