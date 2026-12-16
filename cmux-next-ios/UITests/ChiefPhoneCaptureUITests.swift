@@ -40,7 +40,9 @@ final class ChiefPhoneCaptureUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
 
+        // The root's search field hides until the list is pulled down (SettingsPushGalleryUITests does the same).
         let field = app.searchFields.firstMatch
+        if !field.waitForExistence(timeout: 5) { app.swipeDown(velocity: 1500) }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "search field\n\(app.debugDescription)")
         field.tap()
         field.typeText("number")
