@@ -28,6 +28,13 @@ import QuartzCore
 ///   reads are background; `leadingEmptyRowsMax`: the longest run of them from the top of the
 ///   page; `topGapMaxPt`: how far below the top bar the document's first row rested.
 ///
+/// - **How long the main thread is held.** Every step the screen times (`worked`: the main
+///   thread's, and the parse on the output queue) by name: how often, its longest run and that
+///   run's CPU time (a wait for a lock is the difference). A watchdog pings the main queue from
+///   another thread every 5 ms: a ping answered late is a stall, kept with the steps that ran
+///   in it. Each rebuild of the mirror (`rebuild`: reset, parsed, placed, still released) gets
+///   its own row: rows held, bytes replayed, its longest stall and display frame, its steps.
+///
 /// Counters the screen reports besides (`count`): what it did on the main thread per frame
 /// while a finger or a fling owned the page. `note` keeps a timeline of what the screen did
 /// (a fetch asked, a reset, a replay parsed, a place restored), in the report's `timeline`.
@@ -156,6 +163,47 @@ public final class TerminalScrollProbe {
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
 
+    /// One step of the screen's work, by name.
+    private struct Work {
+        var thread: String
+        var count = 0
+        var totalMs = 0.0
+        var maxMs = 0.0
+        /// The thread's own CPU time in the longest run.
+        var maxCPUMs = 0.0
+        /// Rows held when the longest one ran (a parse: its bytes).
+        var maxAt = 0
+    }
+    private var work: [String: Work] = [:]
+    /// The steps timed last on the main thread, for naming what a stall ran.
+    private var recentWork: [(start: CFTimeInterval, end: CFTimeInterval, name: String, depth: Int)] = []
+    /// One rebuild of the mirror, from its reset until the still over it goes.
+    private struct Rebuild {
+        var at: Double
+        var began: CFTimeInterval
+        var how: String
+        var rowsBefore: Int
+        var rowsAfter = 0
+        var bytes = 0
+        var parsedMs = -1.0, placedMs = -1.0, releasedMs = -1.0
+        /// The longest the main queue waited and the longest display frame while it was open.
+        var stallMs = 0.0, frameMs = 0.0
+        /// Milliseconds per step while it was open (a step inside another is in both).
+        var steps: [String: Double] = [:]
+        /// The main thread's longest step that no other timed step was around: its CPU time.
+        var stepCPUMs = 0.0
+        var stepName = ""
+    }
+    private var rebuilds: [Rebuild] = []
+    private var openRebuild: Int?
+    private var closedRebuild: (index: Int, at: CFTimeInterval)?
+    private var stalls: [(at: Double, ms: Double, rebuild: Int, ran: String)] = []
+    private var stallMaxMs = 0.0
+    private var lastStallEnd: CFTimeInterval = 0
+    private var watchdog: DispatchSourceTimer?
+    /// A ping answered this late is kept as a stall.
+    private static let stallFloorMs = 25.0
+
     public init() {}
 
     public func start() {
@@ -170,6 +218,19 @@ public final class TerminalScrollProbe {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         self.observer = observer
+        watchdog = Self.makeWatchdog { [weak self] sent in self?.pinged(sent: sent) }
+    }
+
+    /// A timer on its own queue that asks the main queue for a turn every 5 ms, and says when it asked.
+    private nonisolated static func makeWatchdog(_ pinged: @escaping @MainActor @Sendable (CFTimeInterval) -> Void) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "cmuxMobile.terminal.scroll-probe.watchdog", qos: .userInteractive))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(5))
+        timer.setEventHandler {
+            let sent = CACurrentMediaTime()
+            DispatchQueue.main.async { MainActor.assumeIsolated { pinged(sent) } }
+        }
+        timer.resume()
+        return timer
     }
 
     public func stop() {
@@ -177,6 +238,8 @@ public final class TerminalScrollProbe {
         token = nil
         if let observer { CFRunLoopObserverInvalidate(observer) }
         observer = nil
+        watchdog?.cancel()
+        watchdog = nil
         for waiter in settleWaiters { waiter.resume() }
         settleWaiters.removeAll()
     }
@@ -185,6 +248,86 @@ public final class TerminalScrollProbe {
     public func note(_ text: String) {
         guard timeline.count < 600 else { return }
         timeline.append(String(format: "%.3f %@%@ %@", CACurrentMediaTime() - startedAt, flooding ? "F" : "-", step.isEmpty ? "" : " [\(step)]", text))
+    }
+
+    /// A step of the screen's work ran from `start` to `end` (`TerminalViewController.measured`, the
+    /// surface's feed): `cpuMs` of its thread's own time, `at` the rows held (a parse: its bytes),
+    /// `depth` 0 when no other timed step was around it.
+    public func worked(_ name: String, start: CFTimeInterval, end: CFTimeInterval, cpuMs: Double, at: Int, depth: Int = 0,
+                       thread: String = "main") {
+        let ms = (end - start) * 1000
+        var entry = work[name] ?? Work(thread: thread)
+        entry.count += 1
+        entry.totalMs += ms
+        if ms > entry.maxMs {
+            entry.maxMs = ms
+            entry.maxCPUMs = cpuMs
+            entry.maxAt = at
+        }
+        work[name] = entry
+        if let open = openRebuild {
+            rebuilds[open].steps[name, default: 0] += ms
+            if thread == "main", depth == 0, cpuMs > rebuilds[open].stepCPUMs {
+                rebuilds[open].stepCPUMs = cpuMs
+                rebuilds[open].stepName = name
+            }
+        }
+        guard thread == "main" else { return }
+        recentWork.append((start, end, name, depth))
+        if recentWork.count > 96 { recentWork.removeFirst(recentWork.count - 64) }
+    }
+
+    /// A rebuild's milestone: `reset` opens one, `parsed` and `placed` mark it, `released` (the
+    /// still over it went) closes it. One that is never released closes at the next reset, or 3 s on.
+    public func rebuild(_ step: String, rows: Int, bytes: Int = 0, how: String = "") {
+        let now = CACurrentMediaTime()
+        if step == "reset" {
+            closeRebuild(at: now)
+            guard rebuilds.count < 24 else { return }
+            rebuilds.append(Rebuild(at: now - startedAt, began: now, how: how, rowsBefore: rows))
+            openRebuild = rebuilds.count - 1
+            return
+        }
+        guard let open = openRebuild else { return }
+        let ms = (now - rebuilds[open].began) * 1000
+        switch step {
+        case "parsed":
+            rebuilds[open].parsedMs = ms
+            rebuilds[open].bytes = bytes
+            rebuilds[open].rowsAfter = rows
+        case "placed":
+            rebuilds[open].placedMs = ms
+            rebuilds[open].rowsAfter = rows
+        default:
+            rebuilds[open].releasedMs = ms
+            rebuilds[open].rowsAfter = max(rows, rebuilds[open].rowsAfter)
+            closeRebuild(at: now)
+        }
+    }
+
+    private func closeRebuild(at now: CFTimeInterval) {
+        guard let open = openRebuild else { return }
+        openRebuild = nil
+        closedRebuild = (open, now)
+    }
+
+    /// The main queue answered the watchdog's ping of `sent`.
+    private func pinged(sent: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        let ms = (now - sent) * 1000
+        stallMaxMs = max(stallMaxMs, ms)
+        // The rebuild the wait was in: the open one, or one that closed inside the wait.
+        var rebuild = openRebuild ?? -1
+        if rebuild < 0, let closed = closedRebuild, closed.at >= sent { rebuild = closed.index }
+        if rebuild >= 0 { rebuilds[rebuild].stallMs = max(rebuilds[rebuild].stallMs, ms) }
+        if let open = openRebuild, now - rebuilds[open].began > 3 { closeRebuild(at: now) }
+        // One stall answers every ping sent during it, the longest first.
+        guard ms >= Self.stallFloorMs, sent >= lastStallEnd else { return }
+        lastStallEnd = now
+        let ran = recentWork.filter { $0.end > sent && $0.start < now }.sorted { $0.start < $1.start }
+            .map { String(repeating: ">", count: $0.depth) + String(format: "%@ %.1f", $0.name, ($0.end - $0.start) * 1000) }
+        stalls.append((sent - startedAt, ms, rebuild, ran.joined(separator: ", ")))
+        if stalls.count > 16, let least = stalls.indices.min(by: { stalls[$0].ms < stalls[$1].ms }) { stalls.remove(at: least) }
     }
 
     /// Returns once the page is committed with no finger, fling or glide on it.
@@ -221,11 +364,15 @@ public final class TerminalScrollProbe {
         defer { lastTick = tick.timestamp }
         guard lastTick > 0 else { return }
         pending = (tick.timestamp - lastTick, tick.nominal)
+        if let open = openRebuild { rebuilds[open].frameMs = max(rebuilds[open].frameMs, (tick.timestamp - lastTick) * 1000) }
     }
 
     private func commit() {
         guard let frame = pending else { return }
         pending = nil
+        // The probe's own read of the page is main-thread work too: named, so a stall's account shows it.
+        let began = CACurrentMediaTime()
+        defer { worked("probe-sample", start: began, end: CACurrentMediaTime(), cpuMs: 0, at: 0) }
         let sample = self.sample?()
         if sample?.phase != .interacting, !settleWaiters.isEmpty {
             let waiters = settleWaiters
@@ -486,8 +633,23 @@ public final class TerminalScrollProbe {
             "bareBlankFrames": swap.bareBlankFrames, "ms": swap.ms.rounded(), "bareMs": swap.bareMs.rounded(),
             "longestBareMs": swap.longestBareMs.rounded(),
         ]
+        func tenth(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+        let workRows = work.mapValues { entry -> [String: Any] in
+            ["thread": entry.thread, "n": entry.count, "totalMs": tenth(entry.totalMs), "maxMs": tenth(entry.maxMs),
+             "maxCPUms": tenth(entry.maxCPUMs), "maxAt": entry.maxAt]
+        }
+        let rebuildRows = rebuilds.map { run -> [String: Any] in
+            ["t": (run.at * 1000).rounded() / 1000, "how": run.how, "rowsBefore": run.rowsBefore, "rowsAfter": run.rowsAfter,
+             "bytes": run.bytes, "parsedMs": tenth(run.parsedMs), "placedMs": tenth(run.placedMs), "releasedMs": tenth(run.releasedMs),
+             "stallMs": tenth(run.stallMs), "frameMs": tenth(run.frameMs), "stepCPUms": tenth(run.stepCPUMs), "step": run.stepName,
+             "steps": run.steps.mapValues { tenth($0) }]
+        }
+        let stallRows = stalls.sorted { $0.ms > $1.ms }.map { stall in
+            String(format: "%.3f s: %.0f ms%@: %@", stall.at, stall.ms, stall.rebuild >= 0 ? " in rebuild \(stall.rebuild)" : "", stall.ran)
+        }
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
-                "rebuilt": rebuilt, "timeline": timeline,
+                "rebuilt": rebuilt, "timeline": timeline, "work": workRows, "rebuilds": rebuildRows, "stalls": stallRows,
+                "stallMaxMs": tenth(stallMaxMs),
                 "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
                 "followLag": followLagLog]
     }

@@ -225,6 +225,61 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         }
     }
 
+    /// "hitches": the picture stopped for several frames each time older rows arrived, longer with
+    /// every fetch (a recording of the app: 100 ms, 160 ms, then half a second in a fling).
+    ///
+    /// A fetch rebuilds the phone's copy of the terminal from a replay of every row it will hold:
+    /// the rows it held, the 2,000 older ones, and every row the agent wrote meanwhile. The agent
+    /// writes 120 rows a second here and the reader flings up through four fetches, so the
+    /// rebuilds hold about 2,000, 6,000, 11,000 and 15,000 rows. The probe's watchdog asks the main
+    /// queue for a turn every 5 ms and times every step of a rebuild (`rebuilds`, `work`,
+    /// `stalls` in the result): what the main thread does in a rebuild must not grow with the
+    /// rows held.
+    @MainActor
+    func testARebuildOfALongHistoryDoesNotHoldTheMainThread() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "110",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func drag(_ velocity: XCUIGestureVelocity, holding: TimeInterval = 0) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
+                       withVelocity: velocity, thenHoldForDuration: holding)
+        }
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        hold(1)
+        // The screen alone is held: the first pull brings 2,000 rows under the finger.
+        drag(.slow, holding: 1.5)
+        // Up through the rows held, fling after fling, while the agent writes: each fetch is larger.
+        let result = app.staticTexts["flood-bench.result"]
+        for _ in 0..<30 where !result.exists {
+            drag(XCUIGestureVelocity(9000))
+            hold(0.25)
+        }
+        XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
+        print("LONG_HISTORY_REBUILD_BENCH \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "long-history-rebuild-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let answered = object["history"] as? [[String: Any]] ?? []
+        let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
+        XCTAssertGreaterThanOrEqual(fetches.count, 3, "older rows fetched: \(answered)")
+        let rebuilds = scroll["rebuilds"] as? [[String: Any]] ?? []
+        let largest = rebuilds.map { $0["rowsAfter"] as? Int ?? 0 }.max() ?? 0
+        XCTAssertGreaterThanOrEqual(largest, 8000, "no rebuild of a long history: \(rebuilds)")
+    }
+
     /// "a weird large gap at the very top": the page of a terminal running Codex CLI started a
     /// screen or more above the first row written, and a reader could scroll up into it.
     ///

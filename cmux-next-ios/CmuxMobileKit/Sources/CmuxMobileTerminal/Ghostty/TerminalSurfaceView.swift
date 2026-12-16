@@ -609,6 +609,9 @@ final class TerminalSurfaceView: UIView {
         let done = completion.map(MainCallback.init)
         let predictor = prediction?.engine
         outputQueue.async {
+            #if DEBUG
+            let feedBegan = CACurrentMediaTime()
+            #endif
             let bytes = transform?(data) ?? data
             // What the remote sent (not the row shift), before Ghostty parses it.
             let predictionChanged = predictor?.output(bytes: data, nowUs: TerminalSurfacePrediction.now()) ?? false
@@ -616,7 +619,16 @@ final class TerminalSurfaceView: UIView {
                 guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
                 ghostty_surface_process_output(ref.surface, base, UInt(raw.count))
             }
+            #if DEBUG
+            let feedEnded = CACurrentMediaTime()
+            let fedBytes = bytes.count
+            #endif
             DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in
+                #if DEBUG
+                // The parse is the output queue's work, not the main thread's: the probe's table says so.
+                TerminalScrollProbe.shared?.worked("parse", start: feedBegan, end: feedEnded, cpuMs: (feedEnded - feedBegan) * 1000,
+                                                   at: fedBytes, thread: "output queue")
+                #endif
                 // Ghostty also renders on its own after parsing, but later:
                 // without this request a keystroke echo waited ~3x longer.
                 self?.setNeedsTerminalDraw()
