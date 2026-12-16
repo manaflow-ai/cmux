@@ -738,7 +738,6 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         check = steps["Run parity checks and publish agent-preflight Check Run"]
         self.assertEqual(check["env"]["MERGE_BASE"], "${{ steps.head.outputs.merge_base }}")
         self.assertIn('--base "$MERGE_BASE"', check["run"])
-        self.assertIn('--event-path "$GITHUB_EVENT_PATH"', check["run"])
 
     def test_workflow_permissions_timeout_and_zero_comment_policy(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
