@@ -5,6 +5,8 @@
 // layout_watch` (layoutWatch.ts) and the relaunch-shift bench, which ask after the swap may be over.
 // Leo, 2026-11-14: "too much render shift when the thing restarts to update".
 
+import { SNAPSHOT_CHROME_ONLY_ATTRIBUTE } from "./shared";
+
 type Box = { x: number; y: number; w: number; h: number };
 
 const ROWS = ".cv-message, .cv-worked, .cv-tool, .cv-turn-actions";
@@ -59,10 +61,14 @@ function boxesIn(scope: ParentNode): Record<string, Box> {
   add("dock", scope.querySelector(".acpmux-dock"));
   add("header", scope.querySelector("header, [role=banner]"));
   for (const chip of scope.querySelectorAll<HTMLElement>("button[data-menu]")) add(`chip:${chip.dataset.menu}`, chip);
-  const rows = [...scope.querySelectorAll(ROWS)].slice(-3);
-  rows.forEach((row, index) => add(`row-${rows.length - index}`, row));
-  // No scroll rail: the copy carries none (ThreadMinimap.tsx, SNAPSHOT_TRANSIENT_ATTRIBUTE), so the swap
-  // waits on no tick and only the live rail ever draws.
+  // A chrome-only copy hides its old-width rows with `visibility: hidden`, which still reports
+  // non-zero bounding rects at the old width; comparing them against the live new-width rows would
+  // fail every check and stall `swapChatSnapshot` for the full `SWAP_MATCH_MS` (600 ms).
+  if (!scope.querySelector(`[${SNAPSHOT_CHROME_ONLY_ATTRIBUTE}]`)) {
+    const rows = [...scope.querySelectorAll(ROWS)].slice(-3);
+    rows.forEach((row, index) => add(`row-${rows.length - index}`, row));
+  }
+  // No scroll rail: the copy carries none, so the swap waits on no tick and only the live rail draws.
   return boxes;
 }
 

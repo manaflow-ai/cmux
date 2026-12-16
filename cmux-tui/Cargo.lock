@@ -1532,6 +1532,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-surface"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [
@@ -2346,6 +2350,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
  "libc",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2956,14 +2961,15 @@ dependencies = [
  "core-foundation-sys",
  "rcgen",
  "rustls",
+ "rustls-native-certs",
  "rustls-platform-verifier",
+ "security-framework",
  "serde",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -3604,6 +3610,7 @@ dependencies = [
 name = "cmux-terminal-find"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "regex",
  "serde",
  "serde_json",
@@ -3639,6 +3646,7 @@ name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
  "ghostty-vt",
+ "proptest",
  "unicode-segmentation",
  "unicode-width",
 ]

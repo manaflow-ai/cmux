@@ -270,8 +270,7 @@ import { chatAccessGrants } from "./header/grantsMenu";
 import { SIGN_IN_REQUIRED } from "./startRefusal";
 import { type EmptyStateProjects } from "./EmptyState";
 import { isNewChat, projectName } from "./emptyStateModel";
-import type { TourOfferActions } from "./repoTour/TourOffer";
-import { dismissTour, isTourDismissed, offersTour, TOUR_PROMPT, type TourTask } from "./repoTour/tourModel";
+import type { TourTask } from "./repoTour/tourModel";
 import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
@@ -351,7 +350,6 @@ import { transcriptBackground, type TranscriptBackground } from "./summary/sessi
 import { openSourceFile } from "./session-info/sourcesSectionModel";
 import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
-import { HybridChip } from "./hybrid/HybridMounts";
 import { useSessionInfoCloud } from "./hybrid/useSessionInfoCloud";
 import {
   type BackgroundCommand,
@@ -390,7 +388,12 @@ import {
   isBackgroundPane,
   openBackgroundPane,
 } from "./backgroundTasks/backgroundPane";
-import { OpenBackgroundTasks, requestBackgroundFocus, useBackgroundFocus } from "./backgroundTasks/openBackgroundTasks";
+import {
+  OpenBackgroundTasks,
+  requestBackgroundFocus,
+  useBackgroundFocus,
+  type BackgroundTaskTarget,
+} from "./backgroundTasks/openBackgroundTasks";
 import { backgroundGroups, type TaskCache } from "./backgroundTasks/backgroundTasks";
 import { splitSilentTurns, type SilentTurn } from "./conversation/silentTurns";
 import { useListedSubagents } from "./backgroundTasks/useListedSubagents";
@@ -761,7 +764,7 @@ import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
 import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
-import { keptPaneSubagent } from "./subagents/subagentPaneKeep";
+import { keptPaneSubagent, paneSubagentShowsUnder } from "./subagents/subagentPaneKeep";
 import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
 import { knownMark } from "../shared/AgentMark";
 import { useSenderIconLook } from "./subagents/senderIconLook";
@@ -864,7 +867,6 @@ import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
 import { OfflineSends, lostToLink, untilLinked, withOfflineSends, type OfflineSend } from "./offlineSends";
 import { evacuateActions } from "./place/usePlace";
-import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
   chatSnapshotAnswered,
@@ -1292,13 +1294,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The host answered the handshake: the page shows what it is (a new chat's hero, a session).
   const [handshaken, setHandshaken] = useState(false);
   const handshakenRef = useRef(false);
+  // True once `window.cmuxAcpmuxActions` and `harnessSwitch.connect` (or no-acpmux fallback) are ready
+  // to serve New Tab prompt submits; prevents cold submits from firing before client actions exist.
+  const submitsReadyRef = useRef(false);
   const reconnectingRef = useRef(false);
   /// The handshake named a chat acpmux still has to attach: the page draws it once the client's first frame (rows, title, modes) is in, or the open's hold has passed.
   const [awaitsChat, setAwaitsChat] = useState(false);
-  /// New Tab submits made before acpmux answered, run in order after (never dropped).
+  /// New Tab submits made before acpmux client actions are installed, run in order once ready (never dropped).
   const pendingSubmits = useRef<Array<() => void>>([]);
   const whenHandshaken = (run: () => void) => {
-    if (handshakenRef.current) run();
+    if (handshakenRef.current && submitsReadyRef.current) run();
     else pendingSubmits.current.push(run);
   };
   /// New Tab screen actions with submits (a prompt, a recent session) held until the handshake: the field types from first render, a chat needs acpmux.
@@ -1992,7 +1997,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // l10n-allow: a bug message for a caller, never shown
     throw new Error("not ready");
   });
-  const reveal = (value: string) => {
+  /// `chat`: the chat the host opened this pane for, when the reveal came with it (the handshake's,
+  /// an adoption's). A subagent reveal shows only under that chat (subagents/subagentPaneKeep.ts).
+  const reveal = (value: string, chat?: string) => {
     // Another pane's Needs you asked about one of this chat's asks (needsYou/askReveal.ts): this pane
     // scrolls to the asking turn and starts the side chat once it shows that chat. A refusal shows as the composer's does.
     const asked = revealedAsk(value);
@@ -2036,6 +2043,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     subagentPane.current = true;
     setOwnSubagentPane(true);
     setRequestedSubagent(agent);
+    if (chat) paneSubagentHome.current = chat;
   };
   const revealRef = useRef(reveal);
   revealRef.current = reveal;
@@ -2260,7 +2268,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     (harness: string, login: string) => {
       healthStale.current = true;
       followLogin(harness);
-      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(() => true, () => false);
+      return callNative("tab.open", loginTerminal(login, cwdRef.current)).then(
+        () => true,
+        () => false,
+      );
     },
     [followLogin],
   );
@@ -2777,9 +2788,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [btwNotes] = useState(() => new BtwNotes());
   const btwSnapshot = useSyncExternalStore(btwNotes.subscribe, btwNotes.snapshot, btwNotes.snapshot);
   const hasBtwNotes = btwSnapshot.some((note) => note.sessionId === snapshot.sessionId);
+  /// True while a New Tab prompt start is handing off into the chat view so the premounted
+  /// transcript never unmounts to flash EmptyState and remount before the first prompt row lands.
+  const [startingPrompt, setStartingPrompt] = useState(false);
+  useEffect(() => {
+    if (startingPrompt && snapshot.rows.length > 0) setStartingPrompt(false);
+  }, [startingPrompt, snapshot.rows.length]);
   /// A fresh chat shows its empty state until it holds a prompt, a command it ran, or a
   /// side question (its aside is a transcript row).
-  const freshView = freshChat && chatShellRuns.length === 0 && !hasBtwNotes;
+  const freshView = freshChat && chatShellRuns.length === 0 && !hasBtwNotes && !startingPrompt;
   // The chat's name as the chat list shows it: never acpmux's generated name (`claude-2`);
   // "New chat" before it has a title.
   const chatName = snapshot.summary ? sessionTitle(snapshot.summary, t) : t("sidebar.newChat");
@@ -3578,11 +3595,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (!opened) openBackgroundHere();
     });
   }, [ownBackgroundPane, openBackgroundHere, backgroundTabTitle]);
-  // Session Info's Background tasks row opens the panel on that command's card
-  // (openBackgroundTasks.ts), wherever it draws: this page or the chat's Background tasks tab.
+  // Composer hat, Session Info, and summary command rows open the deduped Background tasks panel
+  // directly into that command's Background Task Output view (openBackgroundTasks.ts).
   const openBackgroundTask = useCallback(
-    (toolCallId: string) => {
-      if (panelSession) requestBackgroundFocus(panelSession, toolCallId);
+    (target: BackgroundTaskTarget) => {
+      if (panelSession) requestBackgroundFocus(panelSession, target);
       openBackgroundPanel();
     },
     [panelSession, openBackgroundPanel],
@@ -3677,7 +3694,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // refused or timed-out attach: the chat goes away and comes back). It shows again in the render
     // that shows its chat (below) and waits on it meanwhile; only another chat shows that chat.
     const keptSubagent = ownSubagentPane
-      ? keptPaneSubagent(subagentView ?? requestedSubagent, paneSubagentHome.current, shownSessionId)
+      ? keptPaneSubagent(
+          subagentView ?? requestedSubagent,
+          paneSubagentHome.current,
+          shownSessionId,
+          subagentView === undefined,
+        )
       : requestedSubagent;
     if (keptSubagent !== requestedSubagent) setRequestedSubagent(keptSubagent);
     const kept = shownSessionId === undefined ? undefined : chatFolds.get(shownSessionId);
@@ -3731,7 +3753,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }
   // After the reset above: a pane opened on a subagent shows it in the render that first shows its
   // chat, not an effect later, so no frame draws the chat's rows first.
-  if (requestedSubagent && shownSessionId && subagentChat === shownSessionId) {
+  // A pane opened on a subagent shows it only under the chat it was opened for, never under a chat the
+  // page showed before switching to it.
+  if (
+    requestedSubagent &&
+    shownSessionId &&
+    subagentChat === shownSessionId &&
+    (!ownSubagentPane || paneSubagentShowsUnder(paneSubagentHome.current, shownSessionId))
+  ) {
     setSubagentView(requestedSubagent);
     setRequestedSubagent(undefined);
     if (ownSubagentPane) paneSubagentHome.current = shownSessionId;
@@ -3918,6 +3947,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => ({
       listProcesses: (sessionId, recent, endedWithin) =>
         directClient.current?.listProcesses(sessionId, recent, endedWithin) ?? Promise.reject(new Error()),
+      listFinishedPage: (sessionId, limit, cursor) =>
+        directClient.current?.listFinishedProcessesPage(sessionId, limit, cursor) ?? Promise.reject(new Error()),
       listProcessCalls: (sessionId, calls) =>
         directClient.current?.listProcessCalls(sessionId, calls) ?? Promise.reject(new Error()),
       watchProcesses: (listener) => directClient.current?.watchProcesses(listener) ?? (() => undefined),
@@ -4010,10 +4041,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const fromOwn = shownSubagent === subagentView ? ownLogged?.views[shownSubagent] : undefined;
     return (fromOwn?.length ?? 0) > (fromChat?.length ?? 0) ? fromOwn : fromChat;
   }, [shownSubagent, snapshot.subagentViews, subagentView, ownLogged]);
-  // The whole history is read only while a list of it shows: Session Info, the Background tasks
-  // panel, or the summary card (which lists every task when Session Info is off, SummaryTasks.tsx).
-  const wholeProcessList =
-    (sessionInfoOn && sessionInfoOpened) || backgroundOpen || (!sessionInfoOn && summaryCard.shown);
+  // Background tasks stays windowed and streams older finished pages on demand so opening it with
+  // tens of thousands of finished commands never drains the whole process table over IPC.
+  const wholeProcessList = (sessionInfoOn && sessionInfoOpened) || (!sessionInfoOn && summaryCard.shown);
   // Otherwise the registry holds running processes, those ended last or within the tray's linger
   // (plus a minute for clocks, subagents/trayLinger.ts), and those of every call the transcript's
   // tasks and a subagent view's rows name, so the tray, running line and counts (`backgroundRows`,
@@ -4864,6 +4894,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     acpmuxPerf.resetStartState();
     newTabStartGeneration.current += 1;
     leftoverInField.current = undefined;
+    setStartingPrompt(false);
     setNewTabAdoptions((count) => count + 1);
     setNewTab(host);
     // The host's start for the adopting tab (its project, or none with Choose Folder…), as its handshake
@@ -7406,9 +7437,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the split is new on every snapshot; its key is not
     [turnTokens, splitKey, previewChips],
   );
-  // A tray command opens its terminal beside the chat; failing that (a peer's chat, or a command only
-  // the transcript knows), the Bash call that started it; with no call loaded, the summary card, or,
-  // while the Inspector replaces the card, its section listing it (Background tasks, dev servers too).
+  // Explicit "Open in terminal" action inside Background tasks: opens a process terminal tab or
+  // falls back to the starting tool call / section.
   const openTrayCommand = useCallback(
     (command: BackgroundCommand) => {
       const local = opensProcessTerminal(counted.current.summary);
@@ -7424,6 +7454,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       });
     },
     [showToolRow],
+  );
+  // Clicking a background shell command in the composer hat brings the user directly to the single
+  // deduped Background tasks view focused on that command's live output (never spawning duplicate
+  // blank terminal tabs). Quick Chat (no right-hand Background tasks pane) falls back to the call.
+  const openTrayCommandInTasks = useCallback(
+    (command: BackgroundCommand) => {
+      if (!quick && panelSession) {
+        openBackgroundTask({ toolCallId: command.toolCallId, processId: command.processId, id: command.id });
+        return;
+      }
+      if (command.toolCallId && showToolRow(command.toolCallId)) return;
+      const { summaryCard: card, sessionInfo: panel } = counted.current;
+      if (panel.reveal) panel.reveal(backgroundSection([command]));
+      else card.show();
+    },
+    [quick, panelSession, openBackgroundTask, showToolRow],
   );
   // Add new harness (+) opens Settings > Models directly instead of switching the tab to HarnessesScreen.
   // The Quick Composer registers no opener, so its + stays hidden.
@@ -7510,7 +7556,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     supportsBtwGuest(directClient.current?.capabilities);
   const remoteRef = useRef(remoteChat);
   remoteRef.current = remoteChat;
-  // The repo tour's offer and Start (repoTour/) only for a chat on this Mac: not a peer's or Cloud
+  // The repo tour's Start (repoTour/) only for a chat on this Mac: not a peer's or Cloud
   // chat, nor one whose page talks to another machine's acpmux (chatMachine.ts `elsewhere`).
   const tourHere = !remoteChat && snapshot.origin !== "remote" && snapshot.origin !== "peer";
   // The one-time share nudge (share/shareNudgeModel.ts): the first chat on this Mac, its first reply.
@@ -7772,7 +7818,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             working={hatWorking}
             waiting={waitingAgents}
             onOpen={showSubagent}
-            onOpenCommand={openTrayCommand}
+            onOpenCommand={openTrayCommandInTasks}
             canOpenTerminal={opensProcessTerminal(snapshot.summary)}
             canReadTail={
               chatProcessesHere(snapshot.summary) &&
@@ -8628,7 +8674,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // for (newtab/adoption.ts `adoptionPlan`): with the tail from its adopt event, the switch below
     // draws it in this turn.
     const plan = adoptionPlan(adoption);
-    if (plan.revealsFirst && revealTurn) revealRef.current(revealTurn);
+    if (plan.revealsFirst && revealTurn) revealRef.current(revealTurn, sessionId);
     const revealAfter = plan.revealsFirst ? undefined : revealTurn;
     // Where the reader left this chat, before rows draw, as a tab opened on it reads it: from the
     // adopt event when the host supplied it (no round trip on the click path), else asked.
@@ -8690,7 +8736,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     ).then((anchor) => {
       if (directClient.current?.selectedSession === pending.sessionId) setScrollAnchor(anchor);
     });
-    if (pending.revealTurn) revealRef.current(pending.revealTurn);
+    if (pending.revealTurn) revealRef.current(pending.revealTurn, pending.sessionId);
   };
   const adoptSession = useCallback(
     (adoption: SessionAdoption) => {
@@ -8704,6 +8750,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       paintReported.current = false;
       settledReported.current = undefined;
       liveReported.current = undefined;
+      setStartingPrompt(false);
       setAdoptingSession(adoption.sessionId);
       setAwaitsChat(true);
       setNewTab(undefined);
@@ -8739,6 +8786,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // An existing chat's adoption still reading its place never opens over this one.
     adoptionTicket.current += 1;
     pendingAdoption.current = undefined;
+    setStartingPrompt(false);
     setAdoptingSession(undefined);
     setAwaitsChat(false);
     setNewTab(undefined);
@@ -9616,6 +9664,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setNewSession,
       setHandshaken,
       handshakenRef,
+      submitsReadyRef,
       reconnectingRef,
       setAwaitsChat,
       pendingSubmits,
@@ -10858,9 +10907,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const failedSwitch = switchView.intent?.phase === "failed" ? switchView.intent : undefined;
   /// Every New Tab start leaves its page this way (the screen's `leave`, Classic's `chatFromNewTab`):
   /// the page is kept until the start opens a chat or fails.
+  const focusChatAfterNewTabLeave = useRef(false);
+  useLayoutEffect(() => {
+    if (!showsChatView || !focusChatAfterNewTabLeave.current) return;
+    focusChatAfterNewTabLeave.current = false;
+    composerHandle.current?.focus();
+  }, [showsChatView]);
   const leaveNewTabForStart = (sent?: { text: string; attachments: ComposerAttachment[] }) => {
     if (newTab) startLeftNewTab.current = newTab;
     startLeftDraft.current = sent;
+    focusChatAfterNewTabLeave.current = true;
+    if (sent && (sent.text.length > 0 || sent.attachments.length > 0)) setStartingPrompt(true);
     setNewTabStartFailure(undefined);
     setNewTab(undefined);
   };
@@ -10873,6 +10930,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     startLeftNewTab.current = undefined;
     returnedDraft.current = startLeftDraft.current;
     startLeftDraft.current = undefined;
+    focusChatAfterNewTabLeave.current = false;
+    setStartingPrompt(false);
     setNewTabStartFailure(failure);
     composerStoodIn.current = true;
     restoredAfterFailedStart.current = true;
@@ -11404,51 +11463,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (heroShown !== undefined) acpmuxPerf.noteStartState(heroShown);
   });
-  // The repo tour (repoTour/): a new chat in a folder no chat on this Mac has used offers it under
-  // the hero's question; Take the tour sends the tour prompt first, × closes the offer for that folder.
-  const [tourDismissed, setTourDismissed] = useState<ReadonlySet<string>>(() => new Set());
-  const tourCwd = composerSnapshot.summary?.cwd;
-  const tourOffered = useMemo(
-    () =>
-      Boolean(heroPicker) &&
-      tourHere &&
-      !cloudPicked &&
-      sandbox.mode !== "sandboxed" &&
-      offersTour({
-        cwd: tourCwd,
-        local: !composerSnapshot.summary?.peer && composerSnapshot.summary?.hostKind !== "cloud",
-        listed: composerSnapshot.listedSessions === true,
-        sessions: newTabSessions,
-        sessionId: snapshot.sessionId,
-        dismissed: (folder) => tourDismissed.has(folder) || isTourDismissed(folder),
-      }),
-    [
-      heroPicker,
-      tourHere,
-      cloudPicked,
-      sandbox.mode,
-      tourCwd,
-      composerSnapshot.summary?.peer,
-      composerSnapshot.summary?.hostKind,
-      composerSnapshot.listedSessions,
-      newTabSessions,
-      snapshot.sessionId,
-      tourDismissed,
-    ],
-  );
-  const tourOffer = useMemo<TourOfferActions | undefined>(
-    () =>
-      tourOffered && tourCwd
-        ? {
-            onTake: () => void callNative("chat.send", { text: TOUR_PROMPT }).catch(() => undefined),
-            onDismiss: () => {
-              dismissTour(tourCwd);
-              setTourDismissed((folders) => new Set(folders).add(tourCwd.replace(/(.)\/+$/, "$1")));
-            },
-          }
-        : undefined,
-    [tourOffered, tourCwd],
-  );
   // A tour task's Start (repoTour/TourCard.tsx): a new worktree of the chat's folder, then a tagged
   // chat there opened as this chat's side chat before its prompt goes. The prompt is the agent's
   // words, so it never runs in the person's checkout: no worktree means no task, and the card says why.
@@ -12573,23 +12587,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setTakenOverAt(Date.now());
     composerHandle.current?.focus();
   };
-  // A started chat's Local, Cloud, Auto chips beside the picker (not in the floating chat), memoized per chat: inline in drawPaneComposer it was a new `placeControl` every render, so each streamed chunk redrew the composer (composer-typing L1/L3: 190 renders per 500 keys). A move checks what it would strand at click time, via refs.
-  const placeSession = quick ? undefined : snapshot.sessionId;
-  const placeControl = useMemo(() => {
-    // A Cloud v2 chat runs on its machine: no Local, Cloud, Auto chips under its composer.
-    if (!placeSession || cloudV2Placed) return undefined;
-    const claims = () => ({
-      queued: snapshotRef.current?.queue.length ?? 0,
-      hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-    });
-    return (
-      <>
-        <PlaceChip session={placeSession} say={notices.transient} claims={claims} />
-        <HybridChip session={placeSession} say={notices.transient} claims={claims} />
-        <ComputerStatusLine session={placeSession} say={notices.transient} claims={claims} />
-      </>
-    );
-  }, [placeSession, cloudV2Placed, notices.transient]);
   const composer = drawPaneComposer({
     held,
     cloudLast,
@@ -12629,7 +12626,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     switchFailedByItself: switchFailedByItself !== undefined,
     switchStillTrying,
     composerHandle,
-    placeControl,
     healthStale,
     connectMachine,
     chooseWorkspaceFolder,
@@ -12826,7 +12822,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     offloads,
     offloadReasons,
     moveTargets,
-    moveChatToMachine,
     refreshTabState,
     canMove,
     newTabProjects,
@@ -13361,7 +13356,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     githubRepository,
     sandboxView,
     sandboxHoldsChat,
-    tourOffer,
     chatTones,
     chatAgentNames,
     chatAgentOpen,
@@ -13393,6 +13387,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     backgroundPanel,
     backgroundList,
     backgroundListing: listedSubagents.loading,
+    backgroundOmittedFinished: processRegistry.omitted ?? 0,
+    backgroundHasMoreFinished: processRegistry.hasMoreFinished ?? false,
+    backgroundLoadingMoreFinished: processRegistry.loadingMoreFinished ?? false,
+    onLoadMoreBackgroundFinished: processRegistry.loadMoreFinished,
     clientEpoch,
     backgroundFocus,
     stopSubagent,

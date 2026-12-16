@@ -49,8 +49,9 @@ struct SettingsPageSectionsTests {
         #expect(collapsed.map { $0["id"] as? String } == ["more"], "one collapsed section, More")
         #expect(sections.last?["id"] as? String == "more", "More is the sidebar's last section")
         let shown = sections.filter { $0["collapsed"] as? Bool != true }.flatMap { $0["categories"] as? [String] ?? [] }
-        // 20 since Customize (#49739), Cloud under AI (#69330) and Accounts (#71556) joined the top level.
-        #expect(shown.count <= 20, "the top level shows \(shown.count) pages: \(shown)")
+        // 21 since Customize (#49739), Cloud under AI (#69330), Accounts (#71556) and Projects & Setup
+        // under AI (#74445) joined the top level.
+        #expect(shown.count <= 21, "the top level shows \(shown.count) pages: \(shown)")
         let ids = Self.categories.map(\.spec.id)
         #expect(!ids.contains("personalization"))
         let appearance = try #require(Self.categories.first { $0.spec.id == "appearance" })

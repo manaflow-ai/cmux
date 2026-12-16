@@ -5,8 +5,8 @@ import Testing
 
 /// Chief's attachment bytes (a picture going up, a photo read) travel on their own `chief`
 /// channel. Pair run V9 (2026-12-14) saw it on the main stream with body routing on and off:
-/// there it ranks with the other chats and the list's deltas, ahead of other media. With body
-/// routing on it opens on the lane for large bodies.
+/// there it ranks with the other chats and the list's deltas, ahead of other media. It opens
+/// on the lane for large bodies.
 @Suite struct ChiefBytesChannelLaneTests {
     /// A link that records which kind of channel each open asked for.
     final class Link: MacLink, @unchecked Sendable {
@@ -38,17 +38,10 @@ import Testing
         func close() async {}
     }
 
-    @Test func withBodyRoutingOnChiefsBytesOpenOnTheBodyLane() async throws {
+    @Test func chiefsBytesOpenOnTheBodyLane() async throws {
         let link = Link()
-        let client = try await ChiefDaemonBackend.bytesChannel(on: link, routed: true)()
+        let client = try await ChiefDaemonBackend.bytesChannel(on: link)()
         await client.close()
         #expect(link.opens == ["body:chief"])
-    }
-
-    @Test func withBodyRoutingOffChiefsBytesStayOnTheMainStream() async throws {
-        let link = Link()
-        let client = try await ChiefDaemonBackend.bytesChannel(on: link, routed: false)()
-        await client.close()
-        #expect(link.opens == ["main:chief"])
     }
 }
