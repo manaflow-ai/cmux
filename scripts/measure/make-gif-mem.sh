@@ -20,7 +20,9 @@ swiftc -O -o "$work/check" "$root/scripts/measure/make-gif-mem-check.swift"
 swiftc -O -o "$work/make-gif" "$root/scripts/cmux-next/media/make-gif.swift"
 "$work/clip" "$work/still.mp4" 3 still
 "$work/make-gif" "$work/still.mp4" "$work/still.gif" 50 720
-"$work/check" "$work/still.gif" "$work/still.mp4" still | grep -E '^make-gif-mem\[still\]: frames=1 '
+still=$("$work/check" "$work/still.gif" "$work/still.mp4" still)
+echo "$still"
+[[ "$still" == *"]: frames=1 "* ]] || { echo "make-gif-mem[still]: a clip with no change should be one frame"; exit 1; }
 "$work/clip" "$work/partial.mp4" 4 partial
 "$work/make-gif" "$work/partial.mp4" "$work/partial.gif" 50 720
 "$work/check" "$work/partial.gif" "$work/partial.mp4" partial
