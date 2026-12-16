@@ -6083,6 +6083,7 @@ jobs:
       - *github-token-for-git
       - uses: *a-checkout
         with: *nightly-with-dup-6
+      - *ci-infra-scripts-local
       - name: Cancel older queued nightly-next runs this commit contains
         env:
           GH_TOKEN: ${{ github.token }}
