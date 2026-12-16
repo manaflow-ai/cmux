@@ -2,7 +2,7 @@
 // pasted/dropped local image files, inline base64 images, stand-in attaching images, oversized
 // original links, Strip vs Inline attachment modes, non-image file attachments, and edit/restore.
 import { afterEach, expect, test } from "bun:test";
-import { act, createRef } from "react";
+import { act, createRef, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
@@ -378,3 +378,284 @@ test("inline edit on an image-only queued prompt allows removing one of two imag
   });
   expect(edits).toEqual([{ id: "q-two-imgs", edit: { op: "update", text: "", images: ["img-b"] } }]);
 });
+
+test("a strip-mode text file cannot replace the question when a queued prompt is restored", async () => {
+  const file: ComposerAttachment = {
+    id: "file-1",
+    kind: "text",
+    name: "sample.txt",
+    mimeType: "text/plain",
+    size: 5,
+    text: "hello",
+  };
+  const inlineParts = queuedInlineParts([file]);
+  const body = inlineParts?.[0];
+  if (body?.kind !== "file" || !body.text) throw new Error("expected text file metadata");
+  const prompt = `What does this mean?\n\n${body.text}`;
+  const restored = await queuedPromptRestore({ id: "q-text-file", prompt, inlineParts });
+  expect(restored.text).toBe(prompt);
+});
+
+test("pull-all leaves unrecoverable document and audio rows queued while restoring complete rows", async () => {
+  const entries: QueuedPrompt[] = [
+    {
+      id: "q-pdf",
+      prompt: "Read this",
+      inlineParts: [{ kind: "document", name: "report.pdf", mimeType: "application/pdf", size: 4096 }],
+    },
+    { id: "q-text", prompt: "Keep these words" },
+    {
+      id: "q-audio",
+      prompt: "Listen",
+      inlineParts: [{ kind: "audio", name: "voice.m4a", mimeType: "audio/mp4", size: 8192 }],
+    },
+  ];
+  const handle = createRef<ComposerQueueHandle>();
+  const pulled: string[] = [];
+  const edited: string[] = [];
+  const container = await renderQueue(entries, {
+    handle,
+    onCancelEdit: async (id) => {
+      edited.push(id);
+      return true;
+    },
+    onPullAll: async (items) => {
+      pulled.push(...items.map((item) => item.id));
+      return items.map(() => true);
+    },
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-prompt-id="q-pdf"] [data-action="cancel-edit"]')!.click();
+    await actTurn();
+  });
+  expect(edited).toEqual([]);
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual(["q-text"]);
+  expect(container.querySelector('[data-prompt-id="q-pdf"]')).not.toBeNull();
+  expect(container.querySelector('[data-prompt-id="q-audio"]')).not.toBeNull();
+});
+
+test("a pane-held document restores from its original draft instead of its byte-free summary", async () => {
+  const attachment: ComposerAttachment = {
+    id: "doc",
+    kind: "document",
+    name: "report.pdf",
+    mimeType: "application/pdf",
+    size: 4,
+    data: "JVBERg==",
+  };
+  const entry: QueuedPrompt = {
+    id: "q-local",
+    prompt: "Read this",
+    inlineParts: queuedInlineParts([attachment]),
+  };
+  const handle = createRef<ComposerQueueHandle>();
+  const pulled: ComposerAttachment[][] = [];
+  await renderQueue([entry], {
+    handle,
+    readLocalDraft: (id) => (id === entry.id ? { text: entry.prompt, attachments: [attachment] } : undefined),
+    onPullAll: async (items) => {
+      pulled.push(...items.map((item) => item.attachments));
+      return items.map(() => true);
+    },
+  });
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual([[attachment]]);
+});
+
+test("a listing can neither open an editor nor replace a queued prompt on pull", async () => {
+  const handle = createRef<ComposerQueueHandle>();
+  const edited: string[] = [];
+  const pulled: string[] = [];
+  const container = await renderQueue(
+    [
+      { id: "q-cut", prompt: "a".repeat(200) + "…", previewOnly: true },
+      { id: "q-flat", prompt: "first second", previewOnly: true },
+      { id: "q-ready", prompt: "first\n  second" },
+    ],
+    {
+      handle,
+      onCancelEdit: async (id) => {
+        edited.push(id);
+        return true;
+      },
+      onPullAll: async (items) => {
+        pulled.push(...items.map((item) => item.text));
+        return items.map(() => true);
+      },
+    },
+  );
+  const row = container.querySelector<HTMLElement>('[data-prompt-id="q-cut"]')!;
+  const button = row.querySelector<HTMLButtonElement>('[data-action="cancel-edit"]')!;
+  expect(button.disabled).toBe(true);
+  await act(async () => {
+    button.click();
+    row.dispatchEvent(new row.ownerDocument.defaultView!.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await actTurn();
+  });
+  expect(edited).toEqual([]);
+  expect(row.querySelector("textarea")).toBeNull();
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual(["first\n  second"]);
+  expect(container.querySelector('[data-prompt-id="q-flat"]')).not.toBeNull();
+});
+
+test("restarting effects keeps complete prompts editable and eligible for Arrow Up", async () => {
+  const container = installDom();
+  const handle = createRef<ComposerQueueHandle>();
+  const actions: string[] = [];
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <StrictMode>
+        <ComposerQueue
+          handle={handle}
+          chat="chat-1"
+          queue={[{ id: "q-1", prompt: "full text" }]}
+          t={t}
+          onCancelEdit={async () => {
+            actions.push("edit");
+            return false;
+          }}
+          onPullAll={async () => {
+            actions.push("pull");
+            return [false];
+          }}
+        />
+      </StrictMode>,
+    );
+  });
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-action="cancel-edit"]')!.click();
+    await actTurn();
+  });
+  await act(async () => {
+    handle.current?.pullAllToComposer();
+    await actTurn();
+  });
+  expect(actions).toEqual(["edit", "pull"]);
+});
+
+for (const previewOnly of [true, false]) {
+  test(`a refreshed row preserves an edit already in progress (preview=${previewOnly})`, async () => {
+    const container = installDom();
+    const updates: QueueEdit[] = [];
+    const lost: string[] = [];
+    const draw = async (entry: QueuedPrompt) => {
+      await act(async () => {
+        root ??= createRoot(container);
+        root.render(
+          <ComposerQueue
+            chat="chat-1"
+            queue={[entry]}
+            t={t}
+            onChange={async (_, edit) => {
+              updates.push(edit);
+              return true;
+            }}
+            onLost={(text) => lost.push(text)}
+          />,
+        );
+      });
+    };
+    const view = container.ownerDocument.defaultView!;
+    const enter = (node: Element) =>
+      node.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await draw({ id: "same", prompt: "before" });
+    await act(async () => {
+      enter(container.querySelector('[data-prompt-id="same"]')!);
+    });
+    const editor = container.querySelector("textarea")!;
+    await act(async () => {
+      editor.value = "my changes";
+      editor.dispatchEvent(new view.InputEvent("input", { bubbles: true }));
+    });
+    await draw({ id: "same", prompt: "newer text", ...(previewOnly ? { previewOnly: true as const } : {}) });
+    await act(async () => {
+      enter(editor);
+      await actTurn();
+    });
+    expect(updates).toEqual([]);
+    expect(lost).toEqual(["my changes"]);
+  });
+}
+
+for (const action of ["edit", "pull"]) {
+  for (const change of ["replace image", "change file", "same content"]) {
+    test(`${action} rechecks attachments after reading a queued image: ${change}`, async () => {
+      const container = installDom();
+      const handle = createRef<ComposerQueueHandle>();
+      const returned: string[] = [];
+      let release!: (src: string) => void;
+      const pending = new Promise<string>((resolve) => {
+        release = resolve;
+      });
+      const image = { id: "img-a", mimeType: "image/png", name: "a.png" };
+      const other = { id: "other", prompt: "Unaffected" };
+      const draw = async (refresh: boolean) => {
+        const entry: QueuedPrompt = {
+          id: "waiting",
+          prompt: "Read this",
+          images: [{ ...image, id: refresh && change === "replace image" ? "img-b" : image.id }],
+          inlineParts: [
+            {
+              kind: "file",
+              name: "report.txt",
+              uri: refresh && change === "change file" ? "file:///new/report.txt" : "file:///old/report.txt",
+              mimeType: "text/plain",
+              size: 8,
+            },
+          ],
+        };
+        await act(async () => {
+          root ??= createRoot(container);
+          root.render(
+            <ComposerQueue
+              handle={handle}
+              chat="chat-1"
+              queue={[entry, other]}
+              t={t}
+              readImage={() => pending}
+              onCancelEdit={async (id) => {
+                returned.push(id);
+                return false;
+              }}
+              onPullAll={async (items) => {
+                returned.push(...items.map((item) => item.id));
+                return items.map(() => false);
+              }}
+            />,
+          );
+        });
+      };
+      await draw(false);
+      await act(async () => {
+        if (action === "edit") {
+          container.querySelector<HTMLButtonElement>('[data-prompt-id="waiting"] [data-action="cancel-edit"]')!.click();
+        } else {
+          expect(handle.current?.pullAllToComposer()).toBe(true);
+        }
+        await actTurn();
+      });
+      expect(returned).toEqual([]);
+      await draw(true);
+      await act(async () => {
+        release(PNG_URL);
+        await actTurn();
+      });
+      expect(returned).toEqual([
+        ...(change === "same content" ? ["waiting"] : []),
+        ...(action === "pull" ? ["other"] : []),
+      ]);
+    });
+  }
+}

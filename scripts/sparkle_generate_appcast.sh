@@ -128,7 +128,11 @@ if [[ "$OSTYPE" == darwin* ]]; then
 fi
 archives_dir="$work_dir/archives"
 mkdir -p "$archives_dir"
-cp "$DMG_PATH" "$archives_dir/$(basename "$DMG_PATH")"
+if [[ -n "$PREBUILD_ONLY_DIR" && -n "${SPARKLE_NEW_APP_DIR:-}" && -d "$SPARKLE_NEW_APP_DIR" && -f "$SPARKLE_NEW_APP_DIR/Contents/Info.plist" ]]; then
+  : # prebuild_sparkle_deltas.sh clones SPARKLE_NEW_APP_DIR directly; DMG_PATH need not exist yet.
+else
+  cp "$DMG_PATH" "$archives_dir/$(basename "$DMG_PATH")"
+fi
 
 if [[ -n "$PREBUILD_ONLY_DIR" ]]; then
   if [[ ! -x "$binary_delta" ]]; then
@@ -215,7 +219,18 @@ if [[ -n "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-}" ]]; then
   done
   echo "Previous archives available for deltas: $previous_count"
   if [[ "$previous_count" -gt 0 ]]; then
+    delta_compression="${SPARKLE_DELTA_COMPRESSION:-lzfse}"
+    case "$delta_compression" in
+      default|lzma|lzfse|lz4) ;;
+      *)
+        echo "Warning: unsupported SPARKLE_DELTA_COMPRESSION '${delta_compression}'; falling back to lzfse" >&2
+        delta_compression="lzfse"
+        ;;
+    esac
     delta_args=(--maximum-deltas "${SPARKLE_MAXIMUM_DELTAS:-2}")
+    if [[ "$delta_compression" != "default" ]]; then
+      delta_args+=(--delta-compression "$delta_compression")
+    fi
     # generate_appcast builds deltas one after another and reuses delta files
     # that already exist, so build them concurrently first. Deltas a keyless run
     # already built (SPARKLE_PREBUILT_DELTAS_DIR) are put in place instead, and

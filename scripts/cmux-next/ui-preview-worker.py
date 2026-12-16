@@ -133,7 +133,7 @@ WEB_APPEARANCES = ("light", "dark")
 # real SidebarView over a fixed model (UiShellSidebarScene.swift), `toasts` the Toast Playground. Each scene's
 # variants (`--variant`) and both looks (`--appearance light,dark`) are `cmux-ui-layer --list`'s and
 # scripts/ci/ui-shell-shoot.sh's; scripts/cmux-next/check-ui-shell-scenes.py holds these tables to the hosts.
-SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts")
+SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts", "themed-controls")
 # The heavy modules' scenes, by the UiLayerHost product that draws them. Each host links one heavy module (and what it
 # needs), so a push to it is that module's incremental build plus the host's link, on the warm .build the leaf shell
 # shares (ui-preview-heavy-rebuild.sh, one-module rebuilds: a per-module build 7.0 s median for AgentPane, the app
@@ -320,6 +320,51 @@ SWIFT_GRACE_S = 20
 PULL = "pull"  # worker.swift_peer under --swift-pull: a pulling Mac shoots the Swift scenes
 REACH_SECONDS = PEER_SECONDS + 120  # --swift-reach: the reach's connect and lease on top of the peer's own bound
 
+PROFILE_TOKEN_DEFAULT = "~/.config/cmux-ci/profile-token"
+
+
+def profile_token_admission(path: str | None = None, host: str | None = None, run=subprocess.run,
+                           environ=os.environ) -> tuple[bool, str]:
+    """Return whether this display worker may enter the look pool.
+
+    The file checks prevent an absent or malformed token from registering.  The read-only
+    ``cmux-ci workers`` probe is the controller-side check, so a token minted for another
+    host, expired, or revoked is refused before the worker starts its follow/claim loops.
+    The probe command is injectable for tests and for fleet hosts that wrap the client.
+    """
+    token_path = Path(os.path.expanduser(path or environ.get("CMUX_CI_PROFILE_TOKEN_FILE", PROFILE_TOKEN_DEFAULT)))
+    try:
+        st = token_path.stat()
+    except OSError:
+        return False, f"host-bound profile token missing at {token_path}"
+    if not token_path.is_file():
+        return False, f"host-bound profile token path is not a regular file: {token_path}"
+    if st.st_uid != os.getuid():
+        return False, f"host-bound profile token is owned by another user: {token_path}"
+    if st.st_mode & 0o777 != 0o600:
+        return False, f"host-bound profile token must be mode 0600: {token_path}"
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False, f"host-bound profile token is unreadable: {token_path}"
+    if not re.fullmatch(r"cmuxpt_[A-Za-z0-9_-]+", token):
+        return False, f"host-bound profile token is malformed: {token_path}"
+    command = shlex.split(environ.get("CMUX_CI_PROFILE_TOKEN_PROBE", "cmux-ci workers --online"))
+    if "{host}" in command:
+        command = [host if part == "{host}" else part for part in command]
+    elif host:
+        command.extend(["--name", host])
+    try:
+        probe_environ = dict(environ)
+        probe_environ["CMUX_CI_PROFILE_TOKEN_FILE"] = str(token_path)
+        result = run(command, env=probe_environ, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return False, f"host-bound profile token probe failed: {err}"
+    if result.returncode:
+        detail = (result.stderr or "").strip().splitlines()[-1:] or [f"exit {result.returncode}"]
+        return False, f"host-bound profile token was not admitted by cmux-ci: {detail[0]}"
+    return True, "host-bound profile token admitted by cmux-ci"
+
 
 class SwiftPulls:
     """serve --swift-pull: the Swift asks waiting for a display Mac's `pull` (GET /swift/next) and their answers
@@ -329,12 +374,15 @@ class SwiftPulls:
         self.cond = threading.Condition()
         self.waiting: list[dict] = []  # asked, not yet taken by a Mac
         self.answers: dict[str, dict | None] = {}  # id -> its answer (None until it comes), while its ask waits
+        self.started_at = time.monotonic()
         self.polled_at = 0.0  # when a Mac last asked for a job
 
     def ask(self, job: dict, timeout: float = PEER_SECONDS) -> dict:
         job = dict(job, id=secrets.token_hex(16))
         with self.cond:
-            if time.monotonic() - self.polled_at > PULL_STALE_S:
+            now = time.monotonic()
+            last_poll = self.polled_at if self.polled_at else self.started_at
+            if now - last_poll > PULL_STALE_S:
                 raise LookError(f"no display Mac has pulled a Swift job in {PULL_STALE_S} s (`pull --from` on the "
                                 f"ui-preview-swift holder)")
             self.waiting.append(job)
@@ -359,7 +407,9 @@ class SwiftPulls:
     def fresh(self) -> bool:
         """A Mac asked for a job within PULL_STALE_S: an ask now goes to it."""
         with self.cond:
-            return time.monotonic() - self.polled_at <= PULL_STALE_S
+            now = time.monotonic()
+            last_poll = self.polled_at if self.polled_at else self.started_at
+            return now - last_poll <= PULL_STALE_S
 
     def answer(self, job_id: str, doc: dict) -> bool:
         with self.cond:
@@ -373,6 +423,16 @@ GALLERY_UP_SECONDS = 180
 # The gallery's ranker of touched entries; a tree without it (a branch off main) has no gallery to shoot.
 GALLERY_RANKER = "webviews/scripts/gallery/touched.ts"
 STRINGS_GENERATOR = "scripts/pages/gen-strings.mjs"  # under webviews/; writes the gitignored generated/strings.json
+GITHUB_REFS_GENERATOR = "scripts/gen-github-refs-wasm.mjs"
+# These outputs are imported while the gallery ranks touched entries and derives the pane's stylesheet graph. They are
+# ignored build products, so a resident sparse tree can have the same source digest while one has been removed.
+GALLERY_GENERATED_ARTIFACTS = (
+    "webviews/src/agent-session/acpmux/generated/strings.json",
+    "webviews/src/gallery/generated/strings.json",
+    "webviews/src/ui/designTokens.generated.ts",
+    "webviews/src/ui/featureTips/tips.generated.json",
+)
+GITHUB_REFS_ARTIFACT = "webviews/src/githubRefs.wasm.ts"
 SEND_SECONDS = 60
 # The census publish (state_put of a doc up to PUBLISH_MAX through the broker) runs on the publisher's own thread, so a
 # long bound costs no look. At SEND_SECONDS it timed out 417 times in two days on the two web workers (11-28..11-29)
@@ -459,6 +519,19 @@ def tail(text, most: int = 400) -> str:
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     return " ".join((text or "").split())[-most:]
+
+
+def error_excerpt(text, most: int = 500) -> str:
+    """Keep the error's identifying prefix and its final stderr tail in bounded receipts and notices."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    compact = " ".join((text or "").split())
+    if len(compact) <= most:
+        return compact
+    marker = " … "
+    head = min(160, max(1, (most - len(marker)) // 2))
+    tail_length = most - len(marker) - head
+    return f"{compact[:head]}{marker}{compact[-tail_length:]}"
 
 
 def pixel_diff(before: Path, after: Path) -> dict | None:
@@ -785,7 +858,8 @@ class Gallery:
         """bun install when the lockfile changed since the last install; True when it ran. Then the strings tables
         when a catalog or their generator changed: generated/strings.json is gitignored build output that only
         bun install's postinstall writes, so a push adding a catalog on an unchanged lockfile had no table and
-        touched.ts failed "Cannot find module '../generated/strings.json'" (3 looks on 11-27)."""
+        touched.ts failed "Cannot find module '../generated/strings.json'" (3 looks on 11-27). Check the outputs too,
+        because a resident sparse tree can lose an ignored output without changing the source digest."""
         lock = self.tree / "bun.lock"
         digest = git(self.tree, "hash-object", str(lock)) if lock.exists() else "none"
         ran = False
@@ -797,10 +871,16 @@ class Gallery:
         strings = self.strings_digest()
         if ran:
             self.strings_hash = strings  # the postinstall wrote them
-        elif strings != self.strings_hash:
+        missing = [path for path in GALLERY_GENERATED_ARTIFACTS if not (self.tree / path).exists()]
+        if strings != self.strings_hash or missing:
             run([self.worker.bun(), STRINGS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
                 timeout=INSTALL_SECONDS, what="gen-strings")
             self.strings_hash = strings
+        # The output is ignored and survives branch checkouts. Always ask the generator to validate its source key so
+        # a module made for the previous checkout cannot poison touched.ts; a current module takes the generator's
+        # fast path without compiling.
+        run([self.worker.bun(), GITHUB_REFS_GENERATOR, "--best-effort"], cwd=self.tree / "webviews",
+            timeout=INSTALL_SECONDS, what="gen-github-refs-wasm")
         return ran
 
     def strings_digest(self) -> str:
@@ -1109,12 +1189,16 @@ class Worker:
         self.swift_reach = ""  # serve --swift-reach CMD: the standby Mac's `shoot`, run when no Mac pulls
         self.mirror = MIRROR if (MIRROR / "objects").is_dir() else None
         self.publisher = Publisher(self)
-        # The pictures go to pr-media too when this host has a broker client and a writer lane-gh accepts for a PR's
-        # media (a session's name; tools/lane-gh lease_for_write). The systemd worker has neither, and the broker
-        # fences a PR's media to its branch's lease, so there it stays off and the message carries the pixel diff.
+        # The pictures go to pr-media, and the PR's UI preview section (post_section), when this worker delivers
+        # (serve --send: a test's worker writes outbox/ and calls nothing) and this host has a broker client. Neither
+        # write needs a session: the broker takes `media` (no force) for any open PR after its privacy check, and
+        # `pr_edit ui_preview_section` from any client; lane-gh names a session-less caller vm-shell for exactly these
+        # two (cmux-infra tools/service_identity.py vm_shell_ui_preview_writer). Before this, both were gated on a
+        # session name the systemd worker never has, and 0 of its 356 looks in 36 h reached a PR.
         self.lane_gh_bin = shutil.which("lane-gh") or ""
-        named = any((os.environ.get(k) or "").strip() for k in ("ACPMUX_SESSION_NAME", "LANE_GH_SERVICE"))
-        self.media_on = bool(self.lane_gh_bin) and named and os.environ.get("UI_PREVIEW_MEDIA", "1") != "0"
+        delivers = bool(self.lane_gh_bin) and bool(send)
+        self.media_on = delivers and os.environ.get("UI_PREVIEW_MEDIA", "1") != "0"
+        self.section_on = self.media_on and os.environ.get("UI_PREVIEW_SECTION", "1") != "0"
         self.newest: dict[str, tuple[float, str]] = {}  # branch -> (received, head) of its newest queued request
         self.newest_lock = threading.Lock()
         self.galleries_lock = threading.Lock()
@@ -2131,7 +2215,7 @@ class Worker:
     def refuse(self, req: dict, why: str, received: float | None = None) -> dict:
         """REQ's receipt with WHY and no look: nothing fetched, nothing shot."""
         receipt = self.new_receipt(req)
-        receipt["error"] = why[:500]
+        receipt["error"] = error_excerpt(why)
         receipt["stages"] = {"queue": round(time.monotonic() - received, 3) if received is not None else 0.0}
         self.write_receipt(receipt)
         log(f"{req.get('head_sha', '')[:12]}: {receipt['error']}")
@@ -2164,7 +2248,7 @@ class Worker:
         try:
             self._look(req, receipt, stages)
         except LookError as err:
-            receipt["error"] = str(err)[:500]
+            receipt["error"] = error_excerpt(str(err))
             log(f"{req.get('head_sha', '')[:12]}: {receipt['error']}")
             if isinstance(err, NoShotError) and PUSHER_ERROR in receipt["error"]:
                 self.post_error(req, receipt)
@@ -2181,6 +2265,7 @@ class Worker:
         pushed, posted = parse_ts(receipt.get("pushed_at")), parse_ts(receipt.get("posted_at"))
         if pushed and posted:
             receipt["push_to_post_s"] = round((posted - pushed).total_seconds(), 3)
+        self.post_section(req, receipt)
         self.write_receipt(receipt)
         return receipt
 
@@ -2277,7 +2362,7 @@ class Worker:
         if planned["needs_build"]:
             errors.append(needs_build_reason(planned))  # last: the 500-character error keeps the web side's why
         if errors:
-            receipt["error"] = "; ".join(errors)[:500]
+            receipt["error"] = error_excerpt("; ".join(errors))
         if not any(s.get("before") and s.get("after") for s in scenes):
             raise NoShotError(receipt.get("error") or "no scene was shot")
         with stages("send"):
@@ -2312,13 +2397,16 @@ class Worker:
                 if shot:
                     receipt["swift_posted_at"] = utc_now()
                 if run.error:
-                    receipt["error"] = "; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x)[:500]
+                    receipt["error"] = error_excerpt("; ".join(x for x in (f"swift: {run.error}", receipt.get("error")) if x))
                 receipt["swift_sent_to"] = sent
         except LookError as err:
             with self.receipt_lock:
-                receipt["error"] = "; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x)[:500]
+                receipt["error"] = error_excerpt("; ".join(x for x in (receipt.get("error"), f"swift follow-up: {err}") if x))
         except Exception as err:
             log(f"{head}: swift follow-up: {type(err).__name__}: {err}")
+        with self.receipt_lock:
+            receipt["swift_late"] = []  # shot or failed: the section no longer says they are coming
+        self.post_section(req, receipt)
         self.write_receipt(receipt)
 
     def scene_rows(self, token: str, pairs) -> list[dict]:
@@ -2367,15 +2455,22 @@ class Worker:
             receipt["sent_to"] = self.send(send_targets(req), text)
             receipt["error_posted_at"] = utc_now()
         except LookError as err:
-            receipt["error"] = f"{receipt['error']}; the error note: {err}"[:500]
+            receipt["error"] = error_excerpt(f"{receipt['error']}; the error note: {err}")
 
     def publish_media(self, req: dict, scenes: list[dict], receipt: dict) -> None:
         """Each changed scene's before and after, onto the push's open PR on pr-media (lane-gh call media), so a
         lane with no route to this worker's tailnet port can still read them: row[side + "_public"]. A push with no
-        open PR, or no broker client here, keeps the tailnet URLs only; receipt["media_error"] says why."""
+        open PR, or no broker client here, keeps the tailnet URLs only; receipt["media_error"] says why. A look where
+        no scene changed still sends one picture: the first unchanged scene's after (nochange_shot), so the section
+        shows what the PR looks like. Leo, on a PR without one: "i have no idea what that does and there's no
+        screenshot and no way to try out the thing"."""
         if not self.media_on or not req.get("branch"):
             return
         rows = [s for s in scenes if s.get("changed", True) and s.get("before_path") and s.get("after_path")]
+        sides = ("before", "after")
+        if not rows:
+            rows = [s for s in [nochange_shot(scenes)] if s and s.get("after_path")]
+            sides = ("after",)
         if not rows:
             return
         try:
@@ -2390,7 +2485,7 @@ class Worker:
         sent = 0
         errors = []
         for row in rows:
-            for side in ("before", "after"):
+            for side in sides:
                 if sent >= MEDIA_MAX_FILES:
                     break
                 path = Path(row[f"{side}_path"])
@@ -2409,10 +2504,45 @@ class Worker:
         if errors:
             receipt["media_error"] = "; ".join(errors)[:300]
 
+    def post_section(self, req: dict, receipt: dict) -> None:
+        """The look onto its PR's body: the marked UI preview section (section_text), replaced at each head by the
+        broker's pr_edit ui_preview_section (cmuxterm-hq lane-gh-broker parts/49-calls-ui-preview.py), which writes
+        only between the markers, only at the live head, only with this PR's own media links. Leo, 2026-12-16: "i need
+        you guys to all be able to do renderings ... they aren't being automatically done". A look that shot nothing
+        writes its reason there too, so a PR never just lacks pictures. receipt["section_posted_at"], or
+        ["section_error"] saying why not. Detector: tests/test_ui_preview_worker.py PrSectionTests."""
+        if not self.section_on or not req.get("branch"):
+            return
+        try:
+            number = receipt.get("media_pr") or self.open_pr(req["branch"])
+            if not number:
+                receipt["section_error"] = f"no open PR for {req['branch']}"
+                return
+            text = section_text(req, list(receipt.get("scenes") or []), receipt)
+            args = {"number": number, "head_sha": req["head_sha"], "ui_preview_section": text}
+            self.lane_gh(["call", "pr_edit", CMUX_REPO, "-"], json.dumps(args))
+            receipt["section_pr"] = number
+            receipt["section_posted_at"] = utc_now()
+            receipt.pop("section_error", None)
+        except LookError as err:
+            receipt["section_error"] = str(err)[:300]
+
+    def post_refusal_section(self, req: dict, receipt: dict) -> None:
+        """post_section for a request refused before any look (needs an app build, no scene), off the follow loop."""
+        self.post_section(req, receipt)
+        self.write_receipt(receipt)
+
     def open_pr(self, branch: str) -> int | None:
         query = {"path": "pulls", "query": {"head": f"{CMUX_REPO.split('/')[0]}:{branch}", "state": "open",
                                              "per_page": 1}}
-        out = self.lane_gh(["call", "get", CMUX_REPO, "-", "--field", "0.number"], json.dumps(query)).strip()
+        try:
+            out = self.lane_gh(["call", "get", CMUX_REPO, "-", "--field", "0.number"], json.dumps(query)).strip()
+        except LookError as err:
+            # lane-gh's --field 0.number on the empty list GitHub answers for a branch with no open PR exits 1 "the
+            # data is a list of 0"; that is no PR, not a failed write (2026-12-16 receipts kept it as section_error).
+            if "list of 0" in str(err):
+                return None
+            raise
         return int(out) if out.isdigit() else None
 
     def lane_gh(self, argv: list[str], stdin: str) -> str:
@@ -2600,6 +2730,85 @@ def prune_transforms(folder: Path, cap_mb: int = TRANSFORM_CACHE_MB) -> int:
     return removed
 
 
+# The PR body's UI preview section is public text: no fleet host, address or local path. The broker's public-text
+# check refuses a section that names one (section_error then says so); these keep a look's own error from tripping it.
+SECTION_HOST_RE = re.compile(r"\b(?:cmuxs-[\w.-]+|cmux\d+|gcp-[\w-]+|aws-[\w-]+|datapacket-\d+|ovh-\d+|scw-[\w-]+"
+                             r"|owned-[\w-]+|ultra\d*|[\w-]+\.local|[\w.-]+\.ts\.net)\b"
+                             r"|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b", re.I)
+SECTION_PATH_RE = re.compile(r"(?:/(?:Users|home|srv|cache|tmp|private|var|opt)/|~/)[^\s,;)]*")
+SECTION_OWNER = "`scripts/cmux-next/ui-preview-worker.py` (RFD 0285)"
+
+
+def public_text(text) -> str:
+    """TEXT with fleet hosts, addresses and local paths taken out, for the PR's section."""
+    text = SECTION_PATH_RE.sub("<path>", str(text or ""))
+    return SECTION_HOST_RE.sub("a preview host", text)[:600]
+
+
+def scene_label(s: dict) -> str:
+    look = f", {s['appearance']}" if s.get("appearance") else ""
+    return f"{s['kind']} {s['scene']}{look}"
+
+
+def nochange_shot(scenes: list[dict]) -> dict | None:
+    """The scene pictured when none changed: the first unchanged one with an after, or None when any scene changed
+    (those are pictured instead) or none was shot."""
+    if any(s.get("changed", True) is not False for s in scenes):
+        return None
+    return next((s for s in scenes if s.get("after_path") or s.get("after_public")), None)
+
+
+def section_text(req: dict, scenes: list[dict], receipt: dict) -> str:
+    """The PR's UI preview section for REQ's look (post_section): each changed scene's before and after, full width,
+    one per line, caption above (never a table); when none changed, the first unchanged scene's after (same layout);
+    the unchanged ones by name; why anything was not pictured, and whose it is."""
+    head, base = req["head_sha"][:12], str(req.get("base_sha") or "")[:12]
+    lines = ["## UI preview", "",
+             f"Pictured automatically at `{head}`" + (f" against base `{base}`" if base else "")
+             + f" by {SECTION_OWNER}. Each push replaces this section.", ""]
+    shown, unchanged, unuploaded = [], [], []
+    for s in scenes:
+        if s.get("changed", True) is False:
+            unchanged.append(scene_label(s))
+        elif s.get("after_public") or s.get("before_public"):
+            shown.append(s)
+        elif s.get("before") or s.get("after"):
+            unuploaded.append(scene_label(s))
+    for s in shown:
+        mark = " (new)" if s.get("before_absent") else " (removed)" if s.get("after_absent") else ""
+        for side in ("before", "after"):
+            url = s.get(f"{side}_public")
+            if url:
+                lines += [f"**{scene_label(s)}{mark}: {side}**", "", f"![{scene_label(s)} {side}]({url})", ""]
+        if s.get("diff"):
+            lines += [f"Changed: {public_text(diff_text(s['diff']))}", ""]
+    same = nochange_shot(scenes)
+    if same and same.get("after_public"):
+        label = scene_label(same)
+        lines += [f"**{label}: after (same as before)**", "", f"![{label} after]({same['after_public']})", ""]
+    if unchanged:
+        lines += [f"No visible change: {', '.join(unchanged)}.", ""]
+    if unuploaded:
+        why = public_text(receipt.get("media_error") or "the upload failed")
+        lines += [f"Shot but not uploaded: {', '.join(unuploaded)} ({why}).", ""]
+    late = receipt.get("swift_late") or []
+    if late:
+        lines += [f"Swift scenes still shooting: {', '.join(late)}. This section updates when they finish.", ""]
+    error = receipt.get("error")
+    if error:
+        lead = "Not pictured" if not shown else "Partly"
+        lines += [f"{lead}: {public_text(error)}", ""]
+        if "needs an app build" in error:
+            lines += ["These files change the app itself, which the resident worker pictures without building. A DEV "
+                      "build of this head shows them.", ""]
+    if not shown and not unchanged and not unuploaded and not error and not late:
+        lines += ["No scene was shot for this push.", ""]
+    plan_ = receipt.get("plan") or {}
+    if plan_.get("web"):
+        lines += ["Try it live with no build: `cmux app try .` from this branch's checkout.", ""]
+    return "\n".join(lines).strip() + "\n"
+
+
 def needs_build_reason(planned: dict) -> str:
     files = planned["needs_build"]
     more = f" and {len(files) - 3} more" if len(files) > 3 else ""
@@ -2753,7 +2962,10 @@ def enqueue(worker: "Worker", jobs: "queue.Queue", req: dict) -> threading.Threa
     received = time.monotonic()
     why = skip_reason(plan(req["ui_files"]))
     if why:
-        worker.refuse(req, why, received)
+        receipt = worker.refuse(req, why, received)
+        if worker.section_on:
+            threading.Thread(target=worker.post_refusal_section, args=(req, receipt), daemon=True,
+                             name=f"section-{req['head_sha'][:8]}").start()
         return None
     worker.note_queued(req, received)
     jobs.put((req, received))
@@ -2903,10 +3115,58 @@ def follow(worker: "Worker", jobs: "queue.Queue", call=lane_gh_call) -> None:
                 seq_file.write_text(f"{after}\n")
 
 
+REQUEST_FIELDS = ("repo", "head_sha", "base_sha", "branch", "pushed_at", "ui_files", "recipient", "recipient_host")
+
+
+def resume_interrupted(worker: "Worker", jobs: "queue.Queue", now: dt.datetime | None = None) -> list[str]:
+    """At serve start, each of this host's own receipts a stopped worker left started-only (started_at, no stages,
+    neither posted_at nor error) is looked at again, or closed with a named error when it cannot be: the head shas
+    re-queued or closed.
+
+    A look writes its started receipt first and its final one after; follow-seq had already moved past the request,
+    so a worker stopped mid-look (a restart, a deploy, a SIGTERM) left it answered by no one, with no post and no
+    error: 77 of 357 receipts in 36 h (2026-12-15/16), each worker restart taking the looks in flight with it."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    try:
+        rows = json.loads(worker.receipts_path.read_text()).get("receipts") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    done = []
+    for row in rows:
+        if not isinstance(row, dict) or answered(row) or row.get("stages") is not None or not row.get("started_at"):
+            continue
+        req = dict({k: row.get(k) for k in REQUEST_FIELDS}, schema=SCHEMA_REQUEST)
+        if row.get("synthetic"):
+            req["synthetic"] = True
+        stopped = f"the worker stopped mid-look (started {row['started_at']})"
+        pushed = parse_ts(req.get("pushed_at"))
+        age = (now - pushed).total_seconds() if pushed else None
+        try:
+            check_request(req)
+        except LookError as err:
+            worker.refuse(req, f"{stopped} and the request cannot be taken again: {err}")
+        else:
+            if req.get("synthetic"):
+                worker.refuse(req, f"{stopped}: a synthetic request is not looked at again")
+            elif age is None or age > REPLAY_MAX_S:
+                worker.refuse(req, f"{stopped} and its push is {int(age or 0)} s old, past REPLAY_MAX_S "
+                                   f"({REPLAY_MAX_S} s): not looked at again this late")
+            else:
+                log(f"resume: {req['head_sha'][:12]} ({req.get('branch')}): {stopped}; looked at again")
+                enqueue(worker, jobs, req)
+        done.append(str(req.get("head_sha") or ""))
+    return done
+
+
 def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
     worker.drop_old_web_shots()
     worker.swift_on = not args.no_swift
+    if worker.swift_on:
+        admitted, reason = profile_token_admission(host=worker.host)
+        if not admitted:
+            log(f"refusing display-worker registration: {reason}")
+            return 3
     worker.swift_peer = PULL if args.swift_pull else (args.swift_peer or "")
     worker.swift_reach = (args.swift_reach or "") if args.swift_pull else ""
     bind = args.bind or tailnet_address() or "127.0.0.1"
@@ -2917,6 +3177,7 @@ def command_serve(args) -> int:
     jobs: queue.Queue = queue.Queue()
     worker.start_prewarm()
     if args.follow:
+        resume_interrupted(worker, jobs)
         threading.Thread(target=follow, args=(worker, jobs), name="follow", daemon=True).start()
         if worker.swift_scenes_here() and not args.no_warm:
             threading.Thread(target=worker.warm_bases, args=(jobs,), name="warm-base", daemon=True).start()
@@ -3116,6 +3377,53 @@ def command_publish(args) -> int:
     return 0
 
 
+# rolldown (bundle.mjs under touched.ts, the gallery's vite and its dev server) starts one worker thread per core in
+# each process: 96 on a 128-core host. The unit's task cap (TasksMax counts threads) was hit 100 times on 2026-12-13
+# with two galleries and a touched.ts run up; bundle.mjs died and every web look failed "touched.ts exited 1 ... at
+# hostStylesheets". The worker runs about eight rolldown processes at once (two galleries' vite and dev server, their
+# bundle.mjs and touched.ts children); rolldown as a whole gets a quarter of the cap, so one process a 32nd. The
+# output is the same at 8 threads as at 96 (touched.ts --inputs 16: same JSON, 5.3 s against 5.5 s).
+ROLLDOWN_THREAD_ENV = ("ROLLDOWN_WORKER_THREADS", "ROLLDOWN_MAX_BLOCKING_THREADS")
+ROLLDOWN_SHARE_OF_TASKS = 32
+
+
+def cgroup_pids_max(proc_cgroup: str = "/proc/self/cgroup", root: str = "/sys/fs/cgroup") -> int | None:
+    """The smallest pids.max on this process's cgroup v2 path, its own group up to the root (a parent's cap binds
+    too); None with no cap (macOS, cgroup v1, "max" all the way up)."""
+    try:
+        line = next(ln for ln in Path(proc_cgroup).read_text().splitlines() if ln.startswith("0::"))
+    except (OSError, StopIteration):
+        return None
+    base = Path(root)
+    group = base / line[3:].strip().lstrip("/")
+    caps: list[int] = []
+    while True:
+        with _suppress():
+            value = (group / "pids.max").read_text().strip()
+            if value.isdigit():
+                caps.append(int(value))
+        if group == base or base not in group.parents:
+            break
+        group = group.parent
+    return min(caps) if caps else None
+
+
+def rolldown_threads(cpus: int | None, pids_max: int | None) -> int | None:
+    """Worker threads for one rolldown process under a task cap of PIDS_MAX; None leaves rolldown's own default."""
+    if not pids_max or not cpus:
+        return None
+    return max(2, min(cpus, pids_max // ROLLDOWN_SHARE_OF_TASKS))
+
+
+def bound_rolldown_threads(environ=os.environ, cpus: int | None = None, pids_max: int | None = None) -> int | None:
+    """The rolldown thread bound every child (touched.ts, the gallery's vite) inherits; a value the unit set wins."""
+    n = rolldown_threads(cpus or os.cpu_count(), pids_max if pids_max is not None else cgroup_pids_max())
+    if n is not None:
+        for key in ROLLDOWN_THREAD_ENV:
+            environ.setdefault(key, str(n))
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -3165,6 +3473,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file")
     p.add_argument("host")
     args = ap.parse_args(argv)
+    bound_rolldown_threads()
     return {"serve": command_serve, "once": command_once, "warm": command_warm, "submit": command_submit,
             "publish": command_publish, "pull": command_pull, "shoot": command_shoot,
             "map": command_map}[args.command](args)

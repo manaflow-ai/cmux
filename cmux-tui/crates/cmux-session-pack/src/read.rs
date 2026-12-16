@@ -14,12 +14,14 @@ pub(crate) fn par_map<T: Sync, R: Send>(
     items: &[T],
     f: impl Fn(&T) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
-    if items.len() < 2 {
+    // As many threads as a pack may encode on here (`pack::with_encode_workers`): a background
+    // seal's checks and table reads stay on its lowered thread too.
+    let workers = crate::pack::encode_workers(items.len());
+    if items.len() < 2 || workers == 1 {
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<Result<R>>>> = Mutex::new(items.iter().map(|_| None).collect());
-    let workers = std::thread::available_parallelism().map_or(1, usize::from).min(items.len());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
@@ -241,7 +243,7 @@ impl Pack {
                     };
                     b.get((n - self.segment(seg)?.blob) as usize, o)
                 };
-                let mut text = Vec::with_capacity(s.raw as usize);
+                let mut text = Vec::new();
                 for l in range.start.max(s.line)..range.end.min(s.line + s.lines) {
                     e.line((l - s.line) as usize, &mut blob, &mut text)?;
                     if self.manifest.final_newline || l + 1 < self.manifest.lines {
@@ -322,7 +324,7 @@ impl Pack {
             let parts: Vec<(&Segment, Events)> = group.iter().copied().zip(events).collect();
             self.load_blobs(&parts, &(0..self.manifest.lines))?;
             for (s, e) in &parts {
-                let mut raw = Vec::with_capacity(s.raw as usize);
+                let mut raw = Vec::new();
                 for i in 0..e.len() {
                     e.line(i, &mut blob, &mut raw)?;
                     if self.manifest.final_newline || s.line + (i as u64) + 1 < self.manifest.lines

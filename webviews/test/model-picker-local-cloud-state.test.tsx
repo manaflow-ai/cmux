@@ -100,7 +100,7 @@ type Call = { method: string; params: Record<string, unknown> };
 const FOLDER = "/home/dev/local-cloud-state";
 
 async function catalog(): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   return BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({
     id: harness.id,
     name: harness.name,
@@ -297,7 +297,7 @@ test("Cloud with nothing picked yet starts on the model the chip names, not the 
   expect(start.harness).toBe("codex");
   // A named model: the chip's, so the machine never picks its own.
   expect(start.model).toBeTruthy();
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const name = BUNDLED_MODEL_CATALOG.harnesses
     .find((entry) => entry.id === "codex")
     ?.models.find((model) => model.id === start.model)?.name;

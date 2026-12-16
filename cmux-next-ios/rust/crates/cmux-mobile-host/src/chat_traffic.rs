@@ -7,7 +7,9 @@
 //!
 //! - a notification by its method without the `_acpmux/` prefix, and for a row or an event its
 //!   kind: `session_changed:row`, `session_changed:status`, `event:agent_message_chunk`;
-//! - a reply by the method the phone asked: `reply:watch`, `reply:attach`, `reply:events`;
+//! - a reply by the method the phone asked: `reply:watch`, `reply:attach`, `reply:events` (a watch
+//!   that follows the chat list from a cursor is `reply:watch:follow`, one that reads it
+//!   `reply:watch`);
 //!
 //! with the message count, the JSON text's bytes and the bytes that went onto the link (after
 //! `link_deflate`), and the three chats that cost the most, by the first 8 characters of their
@@ -40,6 +42,14 @@ struct Request {
     method: Option<String>,
     #[serde(default)]
     id: Option<serde_json::Value>,
+    #[serde(default)]
+    params: Option<RequestParams>,
+}
+
+#[derive(Deserialize)]
+struct RequestParams {
+    #[serde(default, rename = "afterSeq")]
+    after: Option<serde::de::IgnoredAny>,
 }
 
 /// One channel's requests waiting for a reply: what a reply is the answer to.
@@ -53,7 +63,12 @@ impl Asked {
         if let (Some(method), Some(id)) = (request.method, request.id)
             && self.0.len() < WAITING_MOST
         {
-            self.0.insert(id.to_string(), short(&method).to_owned());
+            // A watch that follows the chat list from a cursor (`acpmux_list_follow.rs`) is
+            // counted apart from one that reads the list: `reply:watch:follow`.
+            let follows =
+                method == "_acpmux/watch" && request.params.is_some_and(|params| params.after.is_some());
+            let label = if follows { "watch:follow".to_owned() } else { short(&method).to_owned() };
+            self.0.insert(id.to_string(), label);
         }
     }
 }
@@ -182,17 +197,36 @@ mod tests {
     #[test]
     fn a_row_an_event_and_a_reply_get_their_labels() {
         let mut asked = Asked::default();
-        asked.note(r#"{"jsonrpc":"2.0","id":7,"method":"_acpmux/watch","params":{"enabled":true,"limit":100}}"#);
+        asked.note(
+            r#"{"jsonrpc":"2.0","id":7,"method":"_acpmux/watch","params":{"enabled":true,"limit":100}}"#,
+        );
         asked.note(r#"{"jsonrpc":"2.0","id":"a-1","method":"session/prompt","params":{}}"#);
         let row = r#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"sessionId":"01a24f0f-392c","session":{"sessionId":"01a24f0f-392c","kind":"not this one","preview":"x"},"kind":"row","recordKind":"row","seq":4}}"#;
-        assert_eq!(label(row, &mut asked), ("session_changed:row".to_owned(), Some("01a24f0f-392c".to_owned())));
+        assert_eq!(
+            label(row, &mut asked),
+            ("session_changed:row".to_owned(), Some("01a24f0f-392c".to_owned()))
+        );
         let event = r#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s1","seq":9,"kind":"agent_message_chunk","msg":{"kind":"inner"}}}"#;
         assert_eq!(label(event, &mut asked).0, "event:agent_message_chunk");
-        assert_eq!(label(r#"{"jsonrpc":"2.0","id":7,"result":{"sessions":[]}}"#, &mut asked).0, "reply:watch");
-        assert_eq!(label(r#"{"jsonrpc":"2.0","id":"a-1","result":{}}"#, &mut asked).0, "reply:session/prompt");
+        assert_eq!(
+            label(r#"{"jsonrpc":"2.0","id":7,"result":{"sessions":[]}}"#, &mut asked).0,
+            "reply:watch"
+        );
+        assert_eq!(
+            label(r#"{"jsonrpc":"2.0","id":"a-1","result":{}}"#, &mut asked).0,
+            "reply:session/prompt"
+        );
+        asked.note(r#"{"jsonrpc":"2.0","id":8,"method":"_acpmux/watch","params":{"enabled":true,"limit":100,"afterSeq":812,"listEpoch":"e"}}"#);
+        assert_eq!(
+            label(r#"{"jsonrpc":"2.0","id":8,"result":{"follow":true,"sessions":[]}}"#, &mut asked).0,
+            "reply:watch:follow"
+        );
         // Answered once: a second reply to the same id is not known.
         assert_eq!(label(r#"{"jsonrpc":"2.0","id":7,"result":{}}"#, &mut asked).0, "reply:?");
-        assert_eq!(label(r#"{"jsonrpc":"2.0","method":"_acpmux/lagged","params":{"dropped":3}}"#, &mut asked).0, "lagged");
+        assert_eq!(
+            label(r#"{"jsonrpc":"2.0","method":"_acpmux/lagged","params":{"dropped":3}}"#, &mut asked).0,
+            "lagged"
+        );
         assert_eq!(label("not json", &mut asked).0, "unparsed");
     }
 
@@ -207,7 +241,12 @@ mod tests {
         detail.add("reply:watch".into(), None, 270_000, 45_000);
         let (text, link, kinds, chats, heard) = detail.line().unwrap();
         assert_eq!((text, link, heard), (294_300, 51_300, 2));
-        assert!(kinds.starts_with("reply:watch n=1 text=270000B link=45000B, session_changed:row n=3 text=24000B link=6000B"), "{kinds}");
+        assert!(
+            kinds.starts_with(
+                "reply:watch n=1 text=270000B link=45000B, session_changed:row n=3 text=24000B link=6000B"
+            ),
+            "{kinds}"
+        );
         assert_eq!(chats, "01a24f0f 6000B, 01a24cf2 300B");
     }
 

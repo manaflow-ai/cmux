@@ -7,7 +7,7 @@ if [[ "$EVENT_NAME" != pull_request ]]; then
   echo "Pushes run every tier; the replay checks pull request routing only."
   exit 0
 fi
-if git diff --quiet HEAD^1 HEAD -- scripts/ci/cmux_next_route.py scripts/ci/select_package_tests.py; then
+if git diff --quiet HEAD^1 HEAD -- scripts/ci/cmux_next_route.py scripts/ci/cmux_next_rust_inputs.py scripts/ci/select_package_tests.py; then
   echo "The router did not change."
   exit 0
 fi

@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_steps_before_warm_checkout.py"
+lane = "linux-guard"
