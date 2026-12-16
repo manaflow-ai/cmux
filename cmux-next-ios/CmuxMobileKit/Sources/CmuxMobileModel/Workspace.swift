@@ -307,7 +307,18 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
 
         /// A palette color's name as the Mac's menu shows it ("Grey"); a custom color reads "Custom".
         public static func colorTitle(_ token: String) -> String {
-            colors.contains(token) ? token.prefix(1).uppercased() + token.dropFirst() : "Custom"
+            switch token {
+            case "grey": String(localized: "mobile.tabGroup.color.grey", defaultValue: "Grey", bundle: .module)
+            case "blue": String(localized: "mobile.tabGroup.color.blue", defaultValue: "Blue", bundle: .module)
+            case "red": String(localized: "mobile.tabGroup.color.red", defaultValue: "Red", bundle: .module)
+            case "yellow": String(localized: "mobile.tabGroup.color.yellow", defaultValue: "Yellow", bundle: .module)
+            case "green": String(localized: "mobile.tabGroup.color.green", defaultValue: "Green", bundle: .module)
+            case "pink": String(localized: "mobile.tabGroup.color.pink", defaultValue: "Pink", bundle: .module)
+            case "purple": String(localized: "mobile.tabGroup.color.purple", defaultValue: "Purple", bundle: .module)
+            case "cyan": String(localized: "mobile.tabGroup.color.cyan", defaultValue: "Cyan", bundle: .module)
+            case "orange": String(localized: "mobile.tabGroup.color.orange", defaultValue: "Orange", bundle: .module)
+            default: String(localized: "mobile.tabGroup.color.custom", defaultValue: "Custom", bundle: .module)
+            }
         }
 
         /// The Mac's next group color (`GroupColor.automatic`): the first of its automatic order
@@ -319,8 +330,10 @@ public struct WorkspaceTab: Identifiable, Hashable, Sendable, Codable {
         /// The group's name, else its color ("Red group"), as a phone line reads it.
         public var displayName: String {
             if !name.trimmingCharacters(in: .whitespaces).isEmpty { return name }
-            let color = color.hasPrefix("#") ? "Tab" : color.prefix(1).uppercased() + color.dropFirst()
-            return "\(color) group"
+            if color.hasPrefix("#") { return String(localized: "mobile.tabGroup.unnamedCustom", defaultValue: "Tab group", bundle: .module) }
+            // A palette color reads in the phone's language; another token (a newer Mac's) as it comes.
+            let title = Self.colors.contains(color) ? Self.colorTitle(color) : color.prefix(1).uppercased() + color.dropFirst()
+            return String(localized: "mobile.tabGroup.unnamed", defaultValue: "\(title) group", bundle: .module)
         }
     }
 
