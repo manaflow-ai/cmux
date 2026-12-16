@@ -2,7 +2,7 @@ import XCTest
 
 /// Tap Mode: a terminal tab where the keyboard never comes up. The `testTapMode…` walks use the
 /// long press on the key row's keyboard key (Tap Mode Entry `longPress`) to turn it on; taps on the rows, drags and a long press then never raise the
-/// keyboard; the key shows the mode, the composer steps aside, and a tap on the key ends the mode
+/// keyboard; the key shows the mode, the composer dims in place (a tap on it ends the mode), and a tap on the key ends the mode
 /// and raises the keyboard. In portrait and landscape, light and dark, on whatever phone runs it
 /// (an iPhone, either display of iPhone Duo).
 ///
@@ -109,7 +109,7 @@ final class TerminalTapModeUITests: XCTestCase {
         shot(app, "\(name)-1-on-announced")
         XCTAssertEqual(key.label, "Tap Mode", "the key does not show Tap Mode")
         XCTAssertEqual(key.value as? String, "On")
-        XCTAssertFalse(app.textViews["terminal.composer.field"].exists, "the composer stayed in Tap Mode")
+        XCTAssertTrue(app.buttons["terminal.composer.tapModeShield"].exists, "the composer was not held in Tap Mode")
         pause(1.8)
         shot(app, "\(name)-2-on")
 

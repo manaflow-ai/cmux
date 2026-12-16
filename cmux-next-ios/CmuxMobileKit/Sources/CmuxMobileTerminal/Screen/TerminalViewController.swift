@@ -384,6 +384,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var settleTask: Task<Void, Never>?
     /// Hide Toolbar: the key row's height is 0.
     private var keyRowCollapsed: NSLayoutConstraint!
+    /// Over the composer while Tap Mode dims it: a tap there ends the mode and focuses the field.
+    private let composerShield = UIButton(type: .custom)
     /// The composer is closed or hidden: its height is 0.
     private var composerCollapsed: NSLayoutConstraint!
     /// Counts dock reflows: only the last one's completion fades the key row in.
@@ -661,6 +663,19 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: false, keyboard: keyboardTracker)
         keyboardDock.trackInteractiveDismissal(of: scrollView)
         let guide = keyboardDock.guide
+        composerShield.translatesAutoresizingMaskIntoConstraints = false
+        composerShield.isHidden = true
+        composerShield.accessibilityLabel = String(localized: "Turn Off Tap Mode")
+        composerShield.accessibilityHint = String(localized: "Ends Tap Mode and opens the keyboard for the message field")
+        composerShield.accessibilityIdentifier = "terminal.composer.tapModeShield"
+        composerShield.addTarget(self, action: #selector(composerShieldTapped), for: .touchUpInside)
+        bottomStack.addSubview(composerShield)
+        NSLayoutConstraint.activate([
+            composerShield.topAnchor.constraint(equalTo: composer.view.topAnchor),
+            composerShield.bottomAnchor.constraint(equalTo: composer.view.bottomAnchor),
+            composerShield.leadingAnchor.constraint(equalTo: composer.view.leadingAnchor),
+            composerShield.trailingAnchor.constraint(equalTo: composer.view.trailingAnchor),
+        ])
         keyRowCollapsed = keyBarClip.heightAnchor.constraint(equalToConstant: 0)
         composerCollapsed = composer.view.heightAnchor.constraint(equalToConstant: 0)
         keyRowGap = composer.view.topAnchor.constraint(equalTo: keyBarClip.bottomAnchor, constant: TerminalDockMetrics.keyRowGap)
@@ -1422,6 +1437,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let revealsComposer = composerHost.view.isHidden && dock.showsComposer
         composerHost.view.isHidden = !dock.showsComposer
         if revealsComposer { composerHost.view.alpha = 0 }
+        // Tap Mode dims the composer in place and lays a shield over it (a tap ends the mode
+        // and focuses the field); nothing in the dock moves.
+        composerShield.isHidden = !dock.dimsComposer
+        composerShield.accessibilityElementsHidden = !dock.dimsComposer
+        if !revealsComposer {
+            // motion: allow a 0.22 s fade; Reduce Motion sets it at once.
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled || view.window == nil ? 0 : 0.22,
+                           delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.composerHost.view.alpha = self.composerAlpha
+            }
+        }
         updateBottomBacking()
         view.setNeedsLayout()
         // motion: allow UIKit dock reflow, one bounded 0.25 s pass like classic's band; Reduce Motion applies it at once.
@@ -1438,7 +1464,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     // Interruptible: the key row takes taps while it fades in.
                     UIView.animate(withDuration: 0.15, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                         self.keyBarClip.alpha = 1
-                        self.composerHost.view.alpha = 1
+                        self.composerHost.view.alpha = self.composerAlpha
                     }
                 }
                 self.keyboardDidChange()
@@ -1446,9 +1472,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         } else {
             view.layoutIfNeeded()
             keyBarClip.alpha = 1
-            composerHost.view.alpha = 1
+            composerHost.view.alpha = composerAlpha
             keyboardDidChange()
         }
+    }
+
+    /// The composer's resting alpha: dimmed while Tap Mode holds it.
+    private var composerAlpha: CGFloat { dock.dimsComposer ? TerminalDockMetrics.tapModeComposerAlpha : 1 }
+
+    @objc private func composerShieldTapped() {
+        model.composeKeyTapped()
     }
 
     override func viewDidLayoutSubviews() {
@@ -3751,6 +3784,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func debugTapTerminal() { terminalTapped() }
     /// The composer's visibility as drawn: hidden, and its alpha (it fades in after its slot opens).
     var debugComposerDrawn: (hidden: Bool, alpha: CGFloat) { (composerHost.view.isHidden, composerHost.view.alpha) }
+    /// The key row's and the composer's frames, laid out now (Tap Mode moves neither).
+    var debugDockFrames: [CGRect] {
+        view.layoutIfNeeded()
+        return [keyBarClip.convert(keyBarClip.bounds, to: view), composerHost.view.convert(composerHost.view.bounds, to: view)]
+    }
+
+    func debugTapComposerShield() {
+        precondition(!composerShield.isHidden, "no shield over the composer")
+        composerShieldTapped()
+    }
     /// A two-finger tap on the rows (Tap Mode Entry `twoFingers`).
     func debugTwoFingerTap() { twoFingerTapped() }
     #endif

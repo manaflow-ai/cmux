@@ -25,8 +25,9 @@ public enum TapModeEntry: String, CaseIterable, Sendable {
 /// Tap Mode: a terminal tab where the keyboard never comes up. A tap on the rows does what it
 /// does with the keyboard up, minus raising it: it ends a selection, opens a link, or clicks a
 /// full-screen app's button or row; a drag scrolls, a long press selects. The key row stays (Esc,
-/// arrows, ^C drive a full-screen app without a keyboard); the composer steps aside, and the key
-/// row's first key shows the mode (a hand) and is the way out.
+/// arrows, ^C drive a full-screen app without a keyboard); the composer dims in place (a tap on
+/// it ends the mode and focuses it), so nothing moves; the hand key shows the mode and is the way
+/// out.
 ///
 /// On: the page menu's Turn On Tap Mode, or a long press on the keyboard key. Off: the same row,
 /// the keyboard key or the compose key (both then raise the keyboard they always raise), or a

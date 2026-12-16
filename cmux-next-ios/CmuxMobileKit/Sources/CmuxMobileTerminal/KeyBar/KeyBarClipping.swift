@@ -19,8 +19,10 @@ public struct TerminalDockVisibility: Equatable, Sendable {
     public var chromeHidden = false
     public var composerPresented = true
     public var softKeyboard: SoftKeyboard = .none
-    /// Tap Mode holds the composer aside (the field would raise the keyboard). Find's bar, which
-    /// stands in the composer's place, still shows: the dock sets this false while Find is on.
+    /// Tap Mode dims the composer in place (``dimsComposer``): it keeps its slot, so turning the
+    /// mode on or off moves nothing (folding it slid the key row out from under the finger that
+    /// tapped the hand key). Find's bar, in the composer's place, is not dimmed: the dock sets
+    /// this false while Find is on.
     public var tapMode = false
 
     public init(chromeHidden: Bool = false, composerPresented: Bool = true, softKeyboard: SoftKeyboard = .none,
@@ -32,7 +34,10 @@ public struct TerminalDockVisibility: Equatable, Sendable {
     }
 
     public var showsKeyRow: Bool { !chromeHidden }
-    public var showsComposer: Bool { !chromeHidden && composerPresented && !tapMode }
+    public var showsComposer: Bool { !chromeHidden && composerPresented }
+    /// The composer is shown but stands down: drawn dimmed, and a tap on it ends Tap Mode and
+    /// focuses it (the field would otherwise raise the keyboard).
+    public var dimsComposer: Bool { showsComposer && tapMode }
 
     /// A will-show or will-change-frame notification's end frame height (pt
     /// on screen): a frame under 100 pt is a hardware keyboard's bar or none.
@@ -91,6 +96,8 @@ public struct TerminalDockMetrics: Sendable {
     public static let minKeyWidth: CGFloat = 32
     /// Between the key row and the composer.
     public static let keyRowGap: CGFloat = 8
+    /// The composer's alpha while Tap Mode holds it: present, plainly not taking typing.
+    public static let tapModeComposerAlpha: CGFloat = 0.35
     public static let horizontalInset: CGFloat = 12
     public static let control: CGFloat = 40
     public static let sendDiameter: CGFloat = 28

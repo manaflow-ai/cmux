@@ -80,13 +80,16 @@ import UIKit
         #expect(model.composerFocusOnAppear)
     }
 
-    @Test func theDockHoldsTheComposerAsideButNotTheKeyRow() {
+    @Test func theDockKeepsTheComposerInItsSlotDimmed() {
         var dock = TerminalDockVisibility(tapMode: true)
         #expect(dock.showsKeyRow)
-        #expect(!dock.showsComposer)
-        #expect(dock.composerPresented, "Tap Mode forgot the composer was open")
+        #expect(dock.showsComposer, "Tap Mode folded the composer: the key row slid on every toggle")
+        #expect(dock.dimsComposer)
+        dock.composerPresented = false
+        #expect(!dock.dimsComposer)
+        dock.composerPresented = true
         dock.tapMode = false
-        #expect(dock.showsComposer)
+        #expect(dock.showsComposer && !dock.dimsComposer)
     }
 }
 
@@ -135,23 +138,35 @@ import UIKit
         #expect(!screen.model.tapMode, "a two-finger tap turned the mode on outside its variant")
     }
 
-    /// Turning Tap Mode off brings the composer back after its slot opens, never drawn full size over
-    /// the key row while the row slides up (Aziz, 2026-12-15: the off transition was "a bit aggressive").
-    @Test func theComposerFadesInAfterItsSlotOpens() async throws {
+    /// Turning Tap Mode on or off moves nothing in the dock: the composer keeps its slot and
+    /// only dims (Aziz, 2026-12-15: the off transition was still "bad" with the composer folding
+    /// away and back, which slid the key row under the finger on the hand key).
+    @Test func togglingMovesNothingAndDimsTheComposer() async throws {
+        let page = try await TerminalTUIAreaTests.open(.embedded)
+        defer { page.close() }
+        let screen = page.screen
+        let before = screen.debugDockFrames
+        screen.model.setTapMode(true)
+        try await TerminalPredictionInputTests.waitUntil(2) { screen.debugComposerDrawn.alpha < 0.5 }
+        #expect(!screen.debugComposerDrawn.hidden, "the composer left its slot in Tap Mode")
+        #expect(screen.debugComposerDrawn.alpha < 0.5, "the composer was not dimmed")
+        #expect(screen.debugDockFrames == before, "turning Tap Mode on moved the dock")
+        screen.model.setTapMode(false)
+        try await TerminalPredictionInputTests.waitUntil(2) { screen.debugComposerDrawn.alpha == 1 }
+        #expect(screen.debugComposerDrawn.alpha == 1, "the composer stayed dimmed")
+        #expect(screen.debugDockFrames == before, "turning Tap Mode off moved the dock")
+    }
+
+    /// A tap on the dimmed composer ends Tap Mode and focuses the field.
+    @Test func aTapOnTheDimmedComposerEndsTheModeAndFocusesIt() async throws {
         let page = try await TerminalTUIAreaTests.open(.embedded)
         defer { page.close() }
         let screen = page.screen
         screen.model.setTapMode(true)
-        try await TerminalPredictionInputTests.waitUntil(2) { screen.debugComposerDrawn.hidden }
-        #expect(screen.debugComposerDrawn.hidden, "the composer stayed in Tap Mode")
-        screen.model.setTapMode(false)
-        let drawn = screen.debugComposerDrawn
-        #expect(!drawn.hidden)
-        if !UIAccessibility.isReduceMotionEnabled {
-            #expect(drawn.alpha == 0, "the composer was drawn at once, over the key row still moving")
-        }
-        try await TerminalPredictionInputTests.waitUntil(2) { screen.debugComposerDrawn.alpha == 1 }
-        #expect(screen.debugComposerDrawn.alpha == 1, "the composer never faded in")
+        screen.debugTapComposerShield()
+        #expect(!screen.model.tapMode)
+        #expect(screen.model.composerPresented)
+        #expect(screen.model.composerFocusOnAppear)
     }
 
     @Test func turningItOnPutsTheKeyboardDown() async throws {
