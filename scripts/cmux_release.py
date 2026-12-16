@@ -232,7 +232,8 @@ def plan_prepare(
     commands: list[list[str]] = []
     existing_tag_sha = _resolve_tag_commit_sha(tag, api_call)
     tag_deleted = False
-    if existing_tag_sha is not None and existing_tag_sha != target_sha:
+    stale_tag = existing_tag_sha is not None and existing_tag_sha != target_sha
+    if stale_tag:
         delete_cmd = ["git", "push", "origin", f":refs/tags/{tag}"]
         if not replace_unpublished_tag:
             return ReleasePlan(
@@ -247,18 +248,6 @@ def plan_prepare(
                 details={"tag": tag, "existing_tag_sha": existing_tag_sha, "target_sha": target_sha},
                 exit_code=2,
             )
-        commands.append(["gh", "api", "--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}"])
-        if execute:
-            drc, derr = api_call(f"git/refs/tags/{tag}", method="DELETE")
-            if drc != 0:
-                return ReleasePlan(
-                    action="prepare",
-                    status="FAIL",
-                    execute=execute,
-                    summary=f"failed to delete stale unpublished tag {tag}: {derr}",
-                    exit_code=2,
-                )
-            tag_deleted = True
 
     # 3. Check existing draft releases for this tag (reuse exact-SHA draft, block mismatched drafts).
     drafts = [r for r in matching_releases if r.get("draft")]
@@ -349,7 +338,22 @@ def plan_prepare(
                 exit_code=2,
             )
 
-    # 6. Cut rc/<tag> only when needed (reusing exact-SHA rc/<tag> avoids triggering a duplicate RC build).
+    # 6. Finish all read-only checks before any requested stale tag replacement.
+    if stale_tag and replace_unpublished_tag:
+        commands.append(["gh", "api", "--method", "DELETE", f"repos/{REPO}/git/refs/tags/{tag}"])
+        if execute:
+            drc, derr = api_call(f"git/refs/tags/{tag}", method="DELETE")
+            if drc != 0:
+                return ReleasePlan(
+                    action="prepare",
+                    status="FAIL",
+                    execute=execute,
+                    summary=f"failed to delete stale unpublished tag {tag}: {derr}",
+                    exit_code=2,
+                )
+            tag_deleted = True
+
+    # 7. Cut rc/<tag> only when needed (reusing exact-SHA rc/<tag> avoids triggering a duplicate RC build).
     if need_cut_rc:
         cut_cmd = [str(repo_root / "scripts/release/cut-rc.sh"), tag, target_sha]
         commands.append(cut_cmd)
@@ -379,7 +383,7 @@ def plan_prepare(
                 )
             prepare_sha = new_sha
 
-    # 7. Create exact-SHA private draft if one does not already exist.
+    # 8. Create exact-SHA private draft if one does not already exist.
     if draft_action == "create":
         draft_payload = {
             "tag_name": tag,
@@ -402,7 +406,7 @@ def plan_prepare(
             draft_id = str(created["id"])
             draft_action = "created"
 
-    # 7b. For latest-tip prepares requiring x86_64/universal, auto-kick cmux-tui-artifacts.yml
+    # 8b. For latest-tip prepares requiring x86_64/universal, auto-kick cmux-tui-artifacts.yml
     # (rc_dry=intel) when Intel companions are not yet published for this commit/tree, so
     # preparing from a fresh feat-cmux-next tip stays a single frictionless command.
     dispatched_universal_tui = False
@@ -431,7 +435,7 @@ def plan_prepare(
                     )
             dispatched_universal_tui = True
 
-    # 8. Dispatch release.yml with all pins explicitly bound.
+    # 9. Dispatch release.yml with all pins explicitly bound.
     dispatch_cmd = [
         "gh", "workflow", "run", "release.yml",
         "--repo", REPO,
