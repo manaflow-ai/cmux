@@ -209,6 +209,8 @@ fn session_grant_is_scoped_and_revocation_requires_fresh_approval() {
 
     e.revoke_sessions();
     assert!(!e.sessions().has_grant("s1", "com.apple.Safari"));
+    // s2's refused call claimed the window before approval was asked.
+    e.leases().release_session("s2");
     let revoked = e.call(&ctx("s1", "c"), "click", &args);
     assert_eq!(revoked.code.as_deref(), Some("approval_unavailable"));
     assert_eq!(d.events().len(), 1);
