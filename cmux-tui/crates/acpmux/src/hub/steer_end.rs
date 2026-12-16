@@ -13,6 +13,17 @@
 
 use super::*;
 
+/// Active Antigravity (`agy acp`) prompt-to-steer handoffs for one turn.
+/// When a mid-turn `session/prompt` arrives, `agy acp` resolves the previous prompt immediately
+/// with `end_turn` and keeps the running turn open under the newest prompt until the turn ends.
+#[derive(Default)]
+pub(super) struct HandoffSteer {
+    pub(super) turn_id: String,
+    pub(super) next_gen: u64,
+    pub(super) live: std::collections::BTreeSet<u64>,
+    pub(super) fallback: Option<Value>,
+}
+
 /// `agy acp` ("Antigravity ACP Server") steers a running turn when another `session/prompt`
 /// arrives: it resolves the earlier prompt immediately with `end_turn`, keeps running tools and
 /// subagents alive, and answers the newest prompt once the combined turn finishes. It does not
