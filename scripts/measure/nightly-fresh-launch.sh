@@ -114,7 +114,7 @@ build_dmg() {
     local bin
     # The path is resolve-acpmux.sh's stdout, kept in a file; its notes go to the log with measure_quiet's.
     measure_quiet "NFL acpmux $name" "$out/build-$name.log" \
-      bash -c '"$@" >"$0"' "$out/acpmux-$name.path" env ${arch[@]+"${arch[@]}"} "$resolve" --published-first --repo "$PWD" \
+      bash -c '"$@" >"$0"' "$out/acpmux-$name.path" env ${arch[@]+"${arch[@]}"} "$resolve" --repo "$PWD" \
       && bin="$(cat "$out/acpmux-$name.path")" && [[ -n "$bin" ]] \
       || { echo "NFL acpmux for $name: none (build-$name.log)" >&2; return 3; }
     acpmux=(CMUX_NEXT_ACPMUX_BIN="$bin")

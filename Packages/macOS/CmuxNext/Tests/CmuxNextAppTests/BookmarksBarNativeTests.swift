@@ -107,8 +107,7 @@ struct BookmarksBarNativeTests {
         let event = try #require(NSEvent.mouseEvent(with: middle ? .otherMouseUp : .leftMouseUp, location: .zero,
                                                     modifierFlags: middle ? [] : .command, timestamp: 0, windowNumber: window.windowNumber,
                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
-        // On a screen the folder's menu pops up as on base; end its tracking at once so the test goes on.
-        // This window is never shown, so it is on no screen and the bar pops nothing up (AppKit would throw).
+        // The folder's menu pops up as on base; end its tracking at once so the test goes on.
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
             (note.object as? NSMenu)?.cancelTrackingWithoutAnimation()
         }

@@ -1,6 +1,5 @@
 import CmuxAgentQuestion
 import CmuxMobileArtifacts
-import CmuxMobileTransport
 import struct CmuxMobileModel.AgentHarnessChoice
 import Foundation
 
@@ -282,23 +281,6 @@ public struct AgentAttachment: Hashable, Sendable, Codable, Identifiable {
         return nil
     }
 
-    /// Whether the composer sends this to the Mac as it is added (``AttachmentUploads``): a file
-    /// or a video, which the prompt links by its path there. An image goes inside the prompt, and
-    /// a PDF small enough to go inline is read at send; a file already on the Mac goes as its link.
-    public var uploadsWhenAdded: Bool {
-        guard macPath == nil, imageMIMEType == nil, data != nil || fileURL != nil else { return false }
-        if kind == .image { return false }
-        if isPDF, (data?.count ?? byteCount ?? .max) <= Self.maxDocumentBytes { return false }
-        return true
-    }
-
-    /// What ``uploadsWhenAdded`` sends.
-    public var uploadPayload: LinkUpload.Payload? {
-        if let data { return .data(data) }
-        if let fileURL { return .file(fileURL) }
-        return nil
-    }
-
     /// The attachment as a preview reads it (composer and sent message alike).
     public var localFile: LocalFile { LocalFile(id: id, name: name, data: data, isImage: kind == .image, fileURL: fileURL) }
 
@@ -358,10 +340,6 @@ public protocol AgentSessionSource: AnyObject {
     func discardHandoff(_ draft: AgentHandoffDraft) async
     /// Loads the session's referenced files for the artifacts browser.
     var artifactSource: any ArtifactSource { get }
-    /// Sends a composer attachment to the Mac as soon as it is added (the chip's progress ring),
-    /// returning its path there, which the prompt then links. nil: the source uploads a prompt's
-    /// files when it is sent (a chat not started yet, a mock), and the chips show no progress.
-    var attachmentUploader: AttachmentUploads.Uploader? { get }
     /// The bytes of an attachment a recorded prompt names but this phone does not hold (an
     /// image another device or an earlier launch sent), or nil when the source can't read it.
     func attachmentData(_ attachment: AgentAttachment) async -> Data?
@@ -434,7 +412,6 @@ public protocol AgentSessionSource: AnyObject {
 }
 
 extension AgentSessionSource {
-    public var attachmentUploader: AttachmentUploads.Uploader? { nil }
     public func openEvents() -> (held: [AgentSessionEvent], later: AsyncStream<AgentSessionEvent>) { ([], events()) }
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }

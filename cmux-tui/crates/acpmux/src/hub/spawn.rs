@@ -557,6 +557,7 @@ impl Hub {
                 }
             }
         }
+        crate::local_sandbox::capture_launch_origin(meta.remote_origin, &mut p, &meta.cwd);
         // Claude on a cmux Cloud machine: the model-plane pair the image's launcher puts back in
         // team mode (claude_cloud_auth.rs). A bound route owns the provider instead.
         // The family as the launch derives it (`agent/command.rs`): a discovered Claude profile has

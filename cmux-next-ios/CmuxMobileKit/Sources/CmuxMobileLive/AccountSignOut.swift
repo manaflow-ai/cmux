@@ -60,8 +60,6 @@ public struct AccountSignOut {
                     MacHomeFeed.shared.discardForSignOut()
                     AgentChatsMemory.shared.removeAll()
                     AgentTranscriptCache.standard.removeAll()
-                    // Each Mac's chat list kept for the next launch's follow.
-                    AcpmuxListDisk.standard.removeAll()
                     #if os(iOS)
                     // Cloud chats are iOS-only (`CloudChatsMemory` is declared under `os(iOS)`).
                     CloudChatsMemory.shared.removeAll()

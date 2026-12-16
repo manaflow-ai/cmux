@@ -600,15 +600,6 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           ./scripts/install-rust-ci.sh
-          # The notices generator fans out cargo tree for several products in
-          # parallel. Resolve cmux-tui's pinned toolchain and both release
-          # targets before that fan-out, otherwise a cold signing Mac lets
-          # rustup processes race while renaming the same downloads.
-          . scripts/lib/rust-targets.sh
-          CMUX_TUI_RUST_TOOLCHAIN="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' cmux-tui/rust-toolchain.toml)"
-          test -n "$CMUX_TUI_RUST_TOOLCHAIN"
-          ensure_rust_toolchain "$CMUX_TUI_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
-          ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
           CMUX_NODE_BIN="$(command -v node)"
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
           mkdir -p "$npm_config_prefix"

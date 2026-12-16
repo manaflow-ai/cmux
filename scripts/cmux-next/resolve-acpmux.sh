@@ -8,24 +8,18 @@
 # fetch, a fleet Mac that never runs Cargo stopped every dmg=build launch measurement with "no cached acpmux
 # for this checkout" (launch-ready.sh base 2a9cba42 on a fleet Mac, 2026-11-16).
 #
-# Usage: resolve-acpmux.sh [--published-first] [--repo DIR]
+# Usage: resolve-acpmux.sh [--repo DIR]
 #   --repo DIR  the checkout (default: this script's). Only DIR's own build-acpmux.sh and pin-cmux-tui.sh run,
 #               so a copy of this script resolves an older commit's checkout too (launch-ready.sh base=SHA).
-#   --published-first  look for the tree's published acpmux before a Cargo build on a build host (a launch
-#               measurement's build of a clean commit, nightly-fresh-launch.sh build_dmg): fleet job
-#               1bc54f2e57ae7323f3e3f556 compiled a published tree's acpmux for 2,800 s on a capture Mac and ran
-#               out its build budget before measuring anything. A miss there still builds.
 # Environment: CMUX_TUI_TREE_WAIT_SECONDS (default 0 here: look once; a tree nobody published yet fails now
 #   instead of waiting 45 minutes). Prints the path on stdout and what it did on stderr; exit 1 when nothing has it.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-published_first=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --published-first) published_first=1; shift ;;
     --repo) repo="$(cd "${2:?missing DIR after --repo}" && pwd)"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -40,16 +34,7 @@ if path="$(cached)"; then
   printf '%s\n' "$path"
   exit 0
 fi
-can_build=0
-(cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh" --check-build-allowed) && can_build=1
-if [[ "$published_first" == 1 && "$can_build" == 1 && -x "$repo/scripts/cmux-next/pin-cmux-tui.sh" ]] \
-  && (cd "$repo" && CMUX_TUI_TREE_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-0}" "$repo/scripts/cmux-next/pin-cmux-tui.sh" fetch-acpmux) >&2 \
-  && path="$(cached)"; then
-  echo "acpmux: the published acpmux of this checkout's cmux-tui tree, before a build $path" >&2
-  printf '%s\n' "$path"
-  exit 0
-fi
-if [[ "$can_build" == 1 ]]; then
+if (cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh" --check-build-allowed); then
   (cd "$repo" && "$repo/scripts/cmux-next/build-acpmux.sh") >&2
   path="$(cached)" || { echo "error: build-acpmux.sh finished without a cached acpmux" >&2; exit 1; }
   echo "acpmux: built on this host $path" >&2

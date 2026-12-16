@@ -307,7 +307,6 @@ extension WindowController: WindowDockFrame {
             frameClaim(key.rawValue); return key.rawValue
         }
         var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
-        if edge == .right { spawn.placesBySetting = false }
         if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
         let id: String
         do { id = try await ActionRunScope.$current.withValue(quiet) { try await services.windows.createWorkspace(spawn, on: daemon, into: state.id) } } // concurrency-allow: binds quiet claim inside this create

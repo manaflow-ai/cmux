@@ -1408,18 +1408,9 @@ extension LiveCoordinator {
     /// Sends a terminal attachment to the tab's Mac (the `upload` service)
     /// into the tab's folder, next to acpmux's attachments, or the Mac's own
     /// uploads folder when the tab has none; returns the file's path there.
-    public func terminalUploader(tabID: String, macID: String? = nil) -> AttachmentUploads.Uploader {
-        { [weak self] payload, name, progress in
-            guard let self else { throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected") }
-            // Uploads start as an attachment is added (the composer's chip waits meanwhile): a
-            // link that is coming back is waited for, as a resumed upload waits for it.
-            if self.session(tabID: tabID, macID: macID)?.servedLink == nil {
-                _ = await self.waitUntil(within: .seconds(120)) { [weak self] in
-                    self?.session(tabID: tabID, macID: macID)?.servedLink != nil
-                }
-            }
-            try Task.checkCancellation()
-            guard let owner = self.session(tabID: tabID, macID: macID), let link = owner.servedLink else {
+    public func terminalUploader(tabID: String, macID: String? = nil) -> @MainActor (LinkUpload.Payload, String) async throws -> String {
+        { [weak self] payload, name in
+            guard let self, let owner = self.session(tabID: tabID, macID: macID), let link = owner.servedLink else {
                 throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected")
             }
             let cwd = LinkUpload.folder(owner.tree?.directories[tabID])
@@ -1432,9 +1423,9 @@ extension LiveCoordinator {
                 return back ? await self.session(tabID: tabID, macID: macID)?.servedLink : nil
             }
             do {
-                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume, progress: progress)
+                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume)
             } catch let failure as LinkUpload.Failure where cwd != nil && (failure.code == "forbidden" || failure.code == "not_found") {
-                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
+                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
             }
         }
     }

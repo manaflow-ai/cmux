@@ -2663,7 +2663,7 @@ def bench_host(state, cur, t, host_whys=None):
     return min(hosts, key=rank)
 
 
-def give_up_host(state, t, refusal_feed_missing=False):
+def give_up_host(state, t):
     """End the pin of the measurement in flight when its host took none of its parts for HOST_WAIT_HOURS since the
     first request to it (cur['host_asked_since'], cleared by every Mac part result), or when the fleet check reported
     the host offline. A tip measurement goes on on any idle measure host; a bisect step ends ('waited': no skip, its
@@ -2678,8 +2678,7 @@ def give_up_host(state, t, refusal_feed_missing=False):
     asked = parse_iso(cur.get("host_asked_since") or None)
     offline = host_unreachable(state, host, t)
     wait = host_wait_hours(cur, t)
-    refused_feed_bound = refusal_feed_missing and host_refused_long(cur, t)
-    if not offline and not (refused_feed_bound or (asked and hours_between(asked, t) > wait)):
+    if not offline and not (asked and hours_between(asked, t) > wait):
         return None
     why = f"{host} is offline" if offline else f"{host} took no part for {round(wait, 1):g} h" + refused_note(cur, t)
     if not offline:
@@ -2857,10 +2856,8 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     drop_dead_measurement(state, t, measurable)
     if state.get("current"):
         note_host_refusal(state["current"], host_whys, t)
-    stale_refused_pin = bool(controller_route and host_whys is None and state.get("current")
-                             and state["current"].get("host") and host_refused_long(state["current"], t))
     no_host = no_host_for_tip(state, t)
-    give_up_host(state, t, refusal_feed_missing=stale_refused_pin)
+    give_up_host(state, t)
     superseded = None if mac_disabled else supersede_for_unread(state, t, newest, supported_parts,
                                                                 side_route=side_route, controller_done=controller_done)
     cur = state.get("current")
@@ -2908,7 +2905,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
     # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
     # idle (hq#47805).
-    bench = None if stale_refused_pin else (bench_host(state, cur, t, host_whys) if github_busy and fleet else None)
+    bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
     # When the hosts feed reads the best bench host as refusing the step now (HOST_REFUSING_WHYS: drained, claim
     # paused, no room, offline...), "only on the bench host" runs no part anywhere, and no_host_for_tip ends the tip's
     # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
@@ -2916,8 +2913,8 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
     # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
     # ran, and the memory-agents rows went stale.
-    bench_refusing = stale_refused_pin or (bool(bench) and controller_route and host_whys is not None and
-                                           host_whys.get(bench) in HOST_REFUSING_WHYS)
+    bench_refusing = bool(bench) and controller_route and host_whys is not None and \
+        host_whys.get(bench) in HOST_REFUSING_WHYS
     if bench_refusing:
         bench = None
     bench_only = bool(bench)

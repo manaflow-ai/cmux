@@ -136,14 +136,7 @@ private struct NeverAnsweringDialer: MacLinkDialer {
         #expect((attaches.first?.params["afterSeq"] as? NSNumber)?.intValue == 600, "the attach reads after the head's newest seq")
         #expect(attaches.first?.params["beforeSeq"] != nil, "a read after the kept copy (tail-first, capped as an open), not a first open")
         Kept.expectInOrderThroughNewest(chat)
-        // What the attach brought is the three turns after the head's newest. The count is not held to
-        // `headTurns + 3`: while the link is down the chat's list may read the older turns of the kept
-        // copy off this phone (`readEarlierKept`, a page of 400 records: 80 turns), and the bind first
-        // reads the chat list kept on disk, so there is time for it (whole-target runs d14f1734 and
-        // b231d927: 107 turns, the head's 24, one kept page of 80 and these three).
-        #expect(chat.turns.suffix(3).map(\.id) == ["t120", "t121", "t122"])
-        #expect(chat.turns.count >= headTurns + 3)
-        #expect(chat.turns.count <= Kept.keptTurns + 3, "\(chat.turns.count) turns: more than the kept copy and the three read after it")
+        #expect(chat.turns.count == headTurns + 3)
 
         let text = log.joined(separator: "\n")
         print(text)
