@@ -309,7 +309,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     }
 
     /// A root row with its tile.
-    private func tileLabel(_ title: LocalizedStringResource, _ icon: (symbol: String, tint: SettingsTint),
+    private func tileLabel(_ title: String.LocalizationValue, _ icon: (symbol: String, tint: SettingsTint),
                            value: String? = nil, badge: String? = nil) -> SettingsTileLabel {
         SettingsTileLabel(title, symbol: icon.symbol, tint: icon.tint, value: value, badge: badge)
     }
@@ -533,7 +533,7 @@ struct SettingsLabel: View {
     let detail: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(_ title: LocalizedStringResource, value: String? = nil, detail: LocalizedStringResource? = nil) {
+    init(_ title: String.LocalizationValue, value: String? = nil, detail: String.LocalizationValue? = nil) {
         self.init(verbatim: title.settingsText, value: value, detail: detail.map(\.settingsText))
     }
 
@@ -544,7 +544,7 @@ struct SettingsLabel: View {
         self.detail = detail
     }
 
-    init(_ title: LocalizedStringResource, action symbol: String, value: String? = nil) {
+    init(_ title: String.LocalizationValue, action symbol: String, value: String? = nil) {
         self.init(verbatim: title.settingsText, action: symbol, value: value)
     }
 
@@ -743,17 +743,17 @@ extension NotificationPermission {
 }
 
 struct LinkRow: View {
-    let title: LocalizedStringResource
+    let title: String.LocalizationValue
     let glyph: SettingsGlyph
     let url: String
     @Environment(\.openURL) private var openURL
 
-    init(_ title: LocalizedStringResource, symbol: String, url: String) {
+    init(_ title: String.LocalizationValue, symbol: String, url: String) {
         self.init(title, glyph: .symbol(symbol), url: url)
     }
 
     /// A brand's logo (About → Community) as the row's icon, drawn as the line icons are.
-    init(_ title: LocalizedStringResource, glyph: SettingsGlyph, url: String) {
+    init(_ title: String.LocalizationValue, glyph: SettingsGlyph, url: String) {
         self.title = title
         self.glyph = glyph
         self.url = url
