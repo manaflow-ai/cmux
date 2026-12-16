@@ -1307,6 +1307,8 @@ class PerJobPlacement(unittest.TestCase):
 ROOT_MINI = "mac-root-std" if PLAIN else "glaeda-root-std-xcode-26.6"
 SIDE_MINI = "mac-std" if PLAIN else "glaeda-side-std-xcode-26.6"
 GUI_MINI = "mac-gui" if PLAIN else "glaeda-gui-std-xcode-26.6"
+# The console gui runner label gui-token jobs take: mac-gui-console once the script has it (cmux-infra#9734), else GUI_MINI.
+GUI_CONSOLE = getattr(pool, "MAC_GUI_CONSOLE", GUI_MINI) if PLAIN else GUI_MINI
 
 
 class QueueBehindBusyRunners(unittest.TestCase):
@@ -1755,7 +1757,7 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(routed[SIDE_MINI], 1 if PLAIN else 0)
 
     def test_gui_jobs_take_the_gui_label_beside_a_root_and_gui_count(self):
-        gui = GUI_MINI
+        gui = GUI_CONSOLE
         self.assertTrue(PLAIN or pool.persistent(gui))
         self.assertEqual((pool.gui_label(MINI), pool.pool_label(gui)), (gui, MINI))
         self.assertEqual((pool.gui_label(ROOT_MINI), pool.gui_label(gui), pool.gui_label(SMALL)), ("", "", ""))
@@ -1767,7 +1769,8 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(pool.gui_runner(pool.Choice(MINI, PR_XCODE, "", LARGE, 5), {MINI: 50, gui: 10}), "")
         self.assertEqual(pool.gui_runner(pool.Choice(LARGE, "", ""), {MINI: 50, ROOT_MINI: 19, gui: 10}), "")
         # The class form counts, and a gui count above the pool's machines is a typo.
-        self.assertEqual(pool.slots('{"std": 50, "root-std": 19, "gui-std": 10}', PR_XCODE)[gui], 10)
+        # The variable's class form counts toward the logged-in runners' label (GUI_MINI).
+        self.assertEqual(pool.slots('{"std": 50, "root-std": 19, "gui-std": 10}', PR_XCODE)[GUI_MINI], 10)
         self.assertIn("10 gui runners, more than the 4 machines",
                       pool.slot_problems('{"std": 4, "gui-std": 10}', PR_XCODE)[0])
 
@@ -2679,7 +2682,8 @@ class Wiring(unittest.TestCase):
                          "${{ steps.next-route.outputs.release_build || steps.detect.outputs.release_build }}")
 
 
-IOS_SIM = "glaeda-ios-sim"
+# The simulator capability label the script emits (plain mac-ios-sim after cmux-infra#9726, glaeda-ios-sim before).
+IOS_SIM = ios_pool.SIM_LABEL
 SIGNING_WORKFLOWS = ("ios-testflight.yml", "ios-app-store.yml", "ios-appstore-upload.yml")
 IOS_SLOTS = {MINI: 40, ROOT_MINI: 10, IOS_SIM: 2}
 
@@ -4447,7 +4451,7 @@ class LiveIdleRunners(unittest.TestCase):
                              live_now={MINI: 9}, live_runs={MINI: 3}, live_unknown=2)
         kwargs = dict(machines=29, jobs=10, root_jobs=1, queue_rounds="2", split="1", routed=routed,
                       live_owned={MINI: 3, ROOT_MINI: 3}, live_online={MINI: 29, ROOT_MINI: 15})
-        fixed = owned_choice(fleet(busy=26), owned_slots=json.dumps({MINI: 29, ROOT_MINI: 19, GUI_MINI: 10}),
+        fixed = owned_choice(fleet(busy=26), owned_slots=json.dumps({MINI: 29, ROOT_MINI: 19, GUI_CONSOLE: 10}),
                              **kwargs)
         self.assertEqual((fixed.runner, fixed.root_runner), (MINI, ROOT_MINI))
         self.assertGreaterEqual(fixed.root_budget, 1)
