@@ -88,9 +88,9 @@ BASENAME_DIRS = ("scripts/", ".github/workflows/", ".github/actions/", "tests/")
 
 
 def changed_files(root: Path, base: str, head: str) -> list[str]:
-    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", f"{base}...{head}"],
-                         check=True, capture_output=True, text=True).stdout
-    return sorted({line for line in out.splitlines() if line})
+    out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "-z", "--no-renames", f"{base}...{head}"],
+                         check=True, capture_output=True).stdout
+    return sorted({os.fsdecode(path) for path in out.split(b"\0") if path})
 
 
 def registry_texts(root: Path) -> list[str]:
@@ -211,11 +211,13 @@ def python_imports(text: str) -> set[str]:
 PY_MODULE_DIRS = ("scripts/", "tests/")  # where tests import modules from (scripts/ci, tests/ helpers)
 
 
-def python_modules(root: Path) -> dict[str, list[str]]:
+def python_modules(root: Path, *, inventory: list[str] | None = None) -> dict[str, list[str]]:
     """Module stem -> the tracked scripts/ and tests/ .py paths of that stem, from git's listing alone (no file read):
     what test_reads() needs to find a test's helpers, so a sparse checkout without scripts/ derives the same reads."""
     modules: dict[str, list[str]] = {}
-    for path in tracked(root, "scripts") + tracked(root, "tests"):
+    paths = (tracked(root, "scripts") + tracked(root, "tests") if inventory is None
+             else (path for path in inventory if path.startswith(PY_MODULE_DIRS)))
+    for path in paths:
         if path.endswith(".py") and "/node_modules/" not in path:
             modules.setdefault(Path(path).stem, []).append(path)
     return modules
@@ -346,6 +348,8 @@ def python_tests(root: Path) -> dict[str, str]:
 # no single file of it, and would route every Rust change to every such test.
 MAX_READ_DIR_FILES = 500
 CODE_DIRS = ("scripts/", "tests/")  # imports already map these; a read of one is not a data dependency
+# The module a whole-tree scan guard imports to read only a pull request's changed files (tests/guard_delta.py).
+SCAN_SCOPE = "guard_delta"
 
 
 def _chain(node: ast.AST) -> str | None:
@@ -390,7 +394,48 @@ def _call_arguments(call: ast.Call) -> list[ast.AST]:
     return [*call.args, *(keyword.value for keyword in call.keywords)]
 
 
-def declared_reads(text: str) -> set[str]:
+class _Index:
+    """One parse of a source, walked once: its nodes in ast.walk order, each node's parent and children.
+    declared_reads() and asserted_only() share it, and used() reads a subtree's names from a memo, so a source costs
+    one parse and a linear walk, not one walk per loop it holds (python_tests_reading_changes' derived inputs took
+    26 s cold on a lane host and past 60 s on the overflow runner, where `ci/run route` built them: #79289)."""
+
+    def __init__(self, tree: ast.AST):
+        self.tree = tree
+        self.nodes: list[ast.AST] = []
+        self.parent: dict[ast.AST, ast.AST] = {}
+        self.children: dict[ast.AST, list[ast.AST]] = {}
+        todo = [tree]
+        while todo:  # breadth-first, as ast.walk
+            batch, todo = todo, []
+            for node in batch:
+                self.nodes.append(node)
+                kids = list(ast.iter_child_nodes(node))
+                self.children[node] = kids
+                for child in kids:
+                    self.parent[child] = node
+                todo.extend(kids)
+
+    def walk(self, top: ast.AST) -> list[ast.AST]:
+        out, todo = [], [top]
+        while todo:
+            node = todo.pop()
+            out.append(node)
+            todo.extend(self.children.get(node, ()))
+        return out
+
+
+def _index(text: str) -> _Index | None:
+    try:
+        return _Index(ast.parse(text))
+    except (SyntaxError, ValueError):
+        return None
+
+
+_NO_NAMES: frozenset[str] = frozenset()
+
+
+def declared_reads(text: str, index: _Index | None = None) -> set[str]:
     """The repo-relative paths a Python source reads from the tree, spelled out:
 
     - a Path-division chain (`ROOT / "docs" / "privacy.md"`), or its constant head when it ends in a name
@@ -406,14 +451,10 @@ def declared_reads(text: str) -> set[str]:
     through a loop or a name too), a comment. #76039 (2026-12-06): 30 tests spelled cmux-tui/Cargo.lock that way, a
     lockfile change selected them all and python-tests-reading-changes ran past its 900 s. Whether a path is a file
     or a directory is decided against the tree by test_reads()."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    index = index or _index(text)
+    if index is None:
         return set()
-    parent: dict[ast.AST, ast.AST] = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parent[child] = node
+    tree, parent, children = index.tree, index.parent, index.children
 
     def written(node: ast.AST) -> bool:
         """NODE is part of a chain a write method is called on."""
@@ -422,24 +463,33 @@ def declared_reads(text: str) -> set[str]:
         up = parent.get(node)
         return isinstance(up, ast.Attribute) and up.attr in WRITES
 
+    def own(n: ast.AST) -> frozenset[str]:
+        """The names node N itself joins onto a path (not to write it) or hands to an opener."""
+        if _div(n) and isinstance(n.right, ast.Name) and not written(n):
+            return frozenset((n.right.id,))
+        if isinstance(n, ast.Call) and _opener(n):
+            return frozenset(a.id for a in [*n.args, *(k.value for k in n.keywords)] if isinstance(a, ast.Name))
+        return _NO_NAMES
+
+    below: dict[ast.AST, frozenset[str]] = {}
+    for n in reversed(index.nodes):  # children before parents: each subtree's names, once
+        names = own(n)
+        for child in children[n]:
+            if below[child]:
+                names = names | below[child]
+        below[n] = names
+
     def used(scope) -> set[str]:
         """The names SCOPE joins onto a path (not to write it) or hands to an opener."""
-        out: set[str] = set()
-        for top in scope:
-            for n in ast.walk(top):
-                if _div(n) and isinstance(n.right, ast.Name) and not written(n):
-                    out.add(n.right.id)
-                elif isinstance(n, ast.Call) and _opener(n):
-                    out.update(a.id for a in [*n.args, *(k.value for k in n.keywords)] if isinstance(a, ast.Name))
-        return out
+        return set().union(*(below[top] if top in below else _NO_NAMES for top in scope))
 
     def targets(target: ast.AST) -> set[str]:
-        return {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
+        return {n.id for n in index.walk(target) if isinstance(n, ast.Name)}
 
     joined = used([tree])
     # A name bound to a collection is read when a loop or comprehension iterates it into a name it joins or opens.
     iterated: set[str] = set()
-    for n in ast.walk(tree):
+    for n in index.nodes:
         if isinstance(n, (ast.For, ast.AsyncFor)) and isinstance(n.iter, ast.Name) and targets(n.target) & used(n.body):
             iterated.add(n.iter.id)
         elif isinstance(n, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
@@ -481,8 +531,8 @@ def declared_reads(text: str) -> set[str]:
             return loop_reads(up) or (isinstance(holder, (ast.Assign, ast.AnnAssign)) and bound_reads(holder))
         return False
 
-    found: set[str] = set()
-    for node in ast.walk(tree):
+    found: set[str] = set(_git_listed(index))
+    for node in index.nodes:
         if not isinstance(node, (ast.Constant, ast.BinOp)):
             continue
         if _div(parent.get(node)) and _chain(parent[node]) is not None:
@@ -493,39 +543,135 @@ def declared_reads(text: str) -> set[str]:
     return found
 
 
-def _spelled(tree: ast.AST, nodes) -> set[str]:
-    """Every path NODES spell out (string constants, Path-division chains), read or not: asserted_only() compares
-    what an assertion spells with what the rest of the source spells."""
-    found: set[str] = set()
+def _spellings(nodes):
+    """Yield each path spelling without constructing a set for unrelated nodes."""
     for node in nodes:
         value = _chain(node) if isinstance(node, (ast.Constant, ast.BinOp)) else None
         if value and len(value) < 200 and "\n" not in value and " " not in value:
-            found.add(value.strip("/").removeprefix("./"))
-    return found
+            yield value.strip("/").removeprefix("./")
 
 
-def asserted_only(text: str) -> set[str]:
+def _spelled(tree: ast.AST, nodes) -> set[str]:
+    """Every path NODES spell out (string constants, Path-division chains), read or not."""
+    return set(_spellings(nodes))
+
+
+def asserted_only(text: str, index: _Index | None = None) -> set[str]:
     """The paths a source spells only as a bare string handed straight to an assertion (`self.assertIn("a/b/", out)`):
     the output it expects. One names a file the test depends on (renaming it fails the test), but never a folder it
     enumerates."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    index = index or _index(text)
+    if index is None:
         return set()
-    expected = [arg for node in ast.walk(tree) if _is_assertion(node) for arg in _call_arguments(node)
+    tree = index.tree
+    expected = [arg for node in index.nodes if _is_assertion(node) for arg in _call_arguments(node)
                 if isinstance(arg, ast.Constant)]
+    remaining = _spelled(tree, expected)
+    if not remaining:
+        return remaining
     held = {id(arg) for arg in expected}
-    elsewhere = _spelled(tree, (node for node in ast.walk(tree) if id(node) not in held))
-    return _spelled(tree, expected) - elsewhere
+    # Only assertion candidates can survive the difference. Stop once every
+    # candidate also occurs elsewhere; unrelated spellings need no set entries.
+    for value in _spellings(node for node in index.nodes if id(node) not in held):
+        remaining.discard(value)
+        if not remaining:
+            break
+    return remaining
 
 
-ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(")
+ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(|[\"']ls-files[\"']")
+# git subcommands whose pathspecs (after `--`) name what a test lists or searches: `git ls-files -- *DIRS`.
+GIT_LISTERS = {"ls-files", "grep"}
 
 
-def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+def _git_listed(index: _Index) -> set[str]:
+    """The pathspecs a `git ls-files` or `git grep` argument list names after `--`: string constants, or a starred
+    name bound to a tuple or list of them (`DIRS = ("scripts", ".github")` then `["git", "ls-files", "--", *DIRS]`).
+    A whole-tree scan guard lists its tree this way, which no Path chain or opener spells
+    (tests/test_ci_noclobber_sweep.py, cmux#80932)."""
+    bound: dict[str, list[str]] = {}
+    for node in index.nodes:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, (ast.Tuple, ast.List)) and node.value.elts
+                and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.value.elts)):
+            bound[node.targets[0].id] = [e.value for e in node.value.elts]
+    out: set[str] = set()
+    for node in index.nodes:
+        if not isinstance(node, (ast.List, ast.Tuple)):
+            continue
+        words = [e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None for e in node.elts]
+        if "git" not in words or not GIT_LISTERS & set(words) or "--" not in words:
+            continue
+        for e in node.elts[words.index("--") + 1:]:
+            if isinstance(e, ast.Constant) and isinstance(e.value, str):
+                out.add(e.value)
+            elif isinstance(e, ast.Starred) and isinstance(e.value, ast.Name):
+                out.update(bound.get(e.value.id, ()))
+    return {p.strip("/").removeprefix("./") for p in out
+            if p and not p.startswith((":", "-")) and "*" not in p and " " not in p}
+
+
+def _raw_reads(text: str) -> tuple[set[str], set[str], bool]:
+    """What a source alone says, before the tree is consulted: declared_reads(), asserted_only(), and whether it
+    enumerates a folder. A pure function of the text, so test_reads() spreads it over processes."""
+    index = _index(text)
+    enumerates = bool(ENUMERATES.search(text))
+    if index is None:
+        return set(), set(), enumerates
+    return declared_reads(text, index), asserted_only(text, index), enumerates
+
+
+# Parsing is most of test_reads()' cost (the whole tests/ corpus is 12 s of ast.parse on one core), so it runs on
+# up to this many processes; the answer is the same as one process's.
+READ_JOBS = 8
+
+
+def _raw_reads_of(texts: list[str]) -> dict[str, tuple[set[str], set[str], bool]]:
+    try:
+        from ci_process_tree import usable_cpus  # the slot's CPUs, not the host's
+        cpus = usable_cpus()
+    except ImportError:  # a sparse checkout without it
+        cpus = os.cpu_count() or 1
+    jobs = min(READ_JOBS, cpus)
+    if jobs > 1 and len(texts) > 64:
+        from concurrent.futures import ProcessPoolExecutor
+
+        try:
+            with ProcessPoolExecutor(jobs) as pool:
+                return dict(zip(texts, pool.map(_raw_reads, texts, chunksize=8)))
+        except (OSError, RuntimeError):  # no processes here (a sandbox, a broken pool): one process reads them
+            pass
+    return {text: _raw_reads(text) for text in texts}
+
+
+def tracked_folder_counts(files: set[str]) -> dict[str, int]:
+    """Count tracked descendants once per distinct immediate parent.
+
+    Preserve pathlib's ancestor spelling and exclude the checkout root, just
+    as the original folder-membership and descendant-count scans did.
+    """
+    from collections import Counter
+
+    counts: dict[str, int] = {}
+    # Use the spelling as the key, even on a case-insensitive pathlib flavour.
+    for folder, count in Counter(str(Path(f).parent) for f in files).items():
+        for name in (folder, *(str(parent) for parent in Path(folder).parents)):
+            if name != ".":
+                counts[name] = counts.get(name, 0) + count
+    return counts
+
+
+def tracked_inventory(root: Path) -> list[str] | None:
+    """One full Git index listing; distinguish an empty index from an unreadable one."""
+    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
+    return [p for p in listing.stdout.split("\0") if p] if listing.returncode == 0 else None
+
+
+def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]], *,
+               inventory: list[str] | None = None) -> dict[str, set[str]]:
     """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
     its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
-    those), itself and through the tests/ helper modules it imports. A directory a source only names to open one
+    those), itself and transitively through the tests/ helper modules it imports. A directory a source only names to open one
     file under it counts for that file, which the exact read already gives. This is the detector for "a PR edits a
     file a test reads and the test does not run": test_ci_step_table.py reaches every .github/workflows file
     through test_ci_post_merge_checks.load_workflows (a glob); test_egress_gate.py spells ROOT / "docs" / "privacy.md"."""
@@ -535,60 +681,111 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so the derived read map
     # (python_tests_reading_changes.derived_inputs) drifted by the machine (cmux-next checks, Companion workflows,
     # 2026-12-01). No git: what is on disk.
-    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
-    files = {p for p in listing.stdout.split("\0") if p} if listing.returncode == 0 else None
-    folders = {str(parent) for f in files or () for parent in Path(f).parents if str(parent) != "."}
+    if inventory is None:
+        inventory = tracked_inventory(root)
+    files = set(inventory) if inventory is not None else None
+    under = tracked_folder_counts(files or set())
 
     def on_disk(r: str) -> bool:
-        return (root / r).exists() if files is None else r in files or r in folders
+        return (root / r).exists() if files is None else r in files or r in under
 
     def is_file(r: str) -> bool:
         return (root / r).is_file() if files is None else r in files
 
-    under: dict[str, int] = {}  # tracked files per folder, counted from the listing once (not one git call a folder)
-
     def files_under(r: str) -> int:
         if files is None:
             return len(tracked(root, r))
-        if not under:
-            for f in files:
-                for parent in Path(f).parents:
-                    if str(parent) != ".":
-                        under[str(parent)] = under.get(str(parent), 0) + 1
         return under.get(r.rstrip("/"), 0)
+
+    raw = _raw_reads_of(list(dict.fromkeys(corpus.values())))
 
     def reads_of(text: str) -> set[str]:
         if text in cache:
             return cache[text]
-        enumerates = bool(ENUMERATES.search(text))
         # A folder named only in an assertion is expected output, not one the test lists: the pre-push gate test
         # asserts its refusal names "plans/cmux-next/sidebar-owner/", and with an unrelated iterdir() in the file that
         # counted as enumerating the real folder, so every sidebar look change (each adds an entry there) ran its 193
         # git fixture cases here and went past the step's 900 s (#74905, #76285). declared_reads() already leaves out
         # a string handed to an assertion (an assertion is not an opener); this stays as a second guard, so a later
         # widening of declared_reads cannot bring that folder back.
-        expected = asserted_only(text)
+        declared, expected, enumerates = raw.pop(text, None) or _raw_reads(text)
+        # A whole-tree scan guard (it imports guard_delta) reads on a pull request only the files the change touched,
+        # so the folders it lists route it whatever their size, one segment (scripts, .github) or code: its cost is
+        # its delta run. Left out, cmux#80932 edited a line tests/test_ci_noclobber_sweep.py's allowance named, no
+        # step ran the sweep, and cmux-next-guards went red on the push.
+        scan = SCAN_SCOPE in python_imports(text)
         out = set()
-        for r in declared_reads(text):
-            if "/" not in r or r.startswith(CODE_DIRS) or "*" in r or r.startswith(("/", "..")):
+        for r in declared:
+            if "*" in r or r.startswith(("/", "..")) or (not scan and ("/" not in r or r.startswith(CODE_DIRS))):
                 continue
             if r not in exists:
                 exists[r] = on_disk(r)
-            if exists[r] and (is_file(r) or (enumerates and r not in expected and files_under(r) <= MAX_READ_DIR_FILES)):
+            if not exists[r] or r in expected and not is_file(r):
+                continue
+            if is_file(r) or (enumerates and (scan or files_under(r) <= MAX_READ_DIR_FILES)):
                 out.add(r)
         cache[text] = out
         return out
 
-    helper: dict[str, set[str]] = {}
+    helper: dict[str, tuple[set[str], set[str]]] = {}
 
-    def helper_reads(stem: str) -> set[str]:
+    def helper_info(stem: str) -> tuple[set[str], set[str]]:
         if stem not in helper:
-            helper[stem] = set().union(*(reads_of((root / p).read_text(encoding="utf-8", errors="replace"))
-                                         for p in modules.get(stem, ()) if p.startswith("tests/") and (root / p).is_file()))
+            reads: set[str] = set()
+            imports: set[str] = set()
+            for path in modules.get(stem, ()):
+                # Keep sparse-checkout parity: follow test helpers only,
+                # without opening scripts/ or any other source tree.
+                if not path.startswith("tests/") or not (root / path).is_file():
+                    continue
+                text = corpus[path] if path in corpus else (root / path).read_text(
+                    encoding="utf-8", errors="replace")
+                reads.update(reads_of(text))
+                imports.update(python_imports(text) & modules.keys())
+            helper[stem] = reads, imports
         return helper[stem]
 
-    return {test: reads_of(text).union(*(helper_reads(name) for name in python_imports(text) if name in modules))
-            for test, text in corpus.items()}
+    def through_helpers(text: str) -> set[str]:
+        reads = reads_of(text).copy()
+        pending = python_imports(text) & modules.keys()
+        seen: set[str] = set()
+        while pending:
+            stem = pending.pop()
+            if stem in seen:
+                continue
+            seen.add(stem)
+            found, imports = helper_info(stem)
+            reads.update(found)
+            pending.update(imports - seen)
+        return reads
+
+    return {test: through_helpers(text) for test, text in corpus.items()}
+
+
+def index_readers(reads: dict[str, set[str]]) -> dict[str, list[str]]:
+    """Invert the declared reads once, without changing their selection semantics."""
+    indexed: dict[str, list[str]] = {}
+    for test, found in reads.items():
+        for ref in found:
+            indexed.setdefault(ref, []).append(test)
+    return indexed
+
+
+def matching_readers(indexed: dict[str, list[str]], path: str) -> dict[str, str]:
+    """Tests reading PATH or an ancestor, with the same first sorted match as the scan.
+
+    All matching references are prefixes of PATH, so shortest first is also
+    lexicographically first. Preserve literal slash-boundary matching.
+    """
+    matched: dict[str, str] = {}
+    for end, char in enumerate(path):
+        if char == "/":
+            ref = path[:end]
+            for test in indexed.get(ref, ()):
+                matched.setdefault(test, ref)
+    for test in indexed.get(path, ()):
+        matched.setdefault(test, path)
+    return matched
 
 
 def distinctive(path: str) -> str | None:
@@ -613,7 +810,7 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
     native: dict[str, str] = {}
     docs: list[str] = []
     unmapped = []
-    reads = None  # test_reads(), read on the first path
+    reads = None  # indexed test_reads(), read on the first path
     corpus_web = None  # WebTests, read on the first webviews change
     py_imports = PythonImports(root) if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files) else None
     test_imports = {test: python_imports(text) for test, text in corpus.items()} if py_imports else {}
@@ -676,9 +873,11 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
                 cargo.append(path)
                 hit = True
         if reads is None:
-            reads = test_reads(root, corpus, (py_imports or PythonImports(root)).modules)
-        for test, found in reads.items():
-            via = next((r for r in sorted(found) if path == r or path.startswith(r + "/")), None)
+            # Data-only changes need the module inventory for helper reads, not
+            # the reverse import graph (which reads every Python source).
+            modules = py_imports.modules if py_imports is not None else python_modules(root)
+            reads = index_readers(test_reads(root, corpus, modules))
+        for test, via in matching_readers(reads, path).items():
             if test != path and via:
                 python.setdefault(test, f"reads {via} (reaches {path})")
                 hit = True

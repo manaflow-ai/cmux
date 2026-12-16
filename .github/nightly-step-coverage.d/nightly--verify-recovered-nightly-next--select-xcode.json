@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-recovered-nightly-next",
+  "step": "Select Xcode",
+  "plumbing": true
+}

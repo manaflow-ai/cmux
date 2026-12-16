@@ -209,8 +209,10 @@ impl Hub {
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
         let idle_rhythm = self.restored_rhythm(&meta);
-        // A Claude chat saved without `steering` (an older build) still steers once adopted.
-        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat of an agent that steers saved without `steering` (an older build) still steers once
+        // adopted.
+        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
+            || super::steer_end::steers_unadvertised(meta.agent_info.as_ref());
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
@@ -246,6 +248,7 @@ impl Hub {
             turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
+            prompt_index: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
             reply_slot: Default::default(),
             history_fold: StdMutex::new(None),
@@ -308,6 +311,7 @@ impl Hub {
             resume_cut_ask: AtomicBool::new(false),
             resumed_cut: AtomicBool::new(false),
             rehydrate_note: StdMutex::new(rehydrate_note),
+            claude_store: StdMutex::new(None),
             forum_retell: AtomicBool::new(false),
             forum_retold: std::sync::Mutex::default(),
             forum_telling: std::sync::Mutex::default(),
@@ -347,6 +351,7 @@ impl Hub {
             start_retry_waits: AtomicBool::new(false),
             start_retry_cancels: AtomicU64::new(start_retry::NO_RETRY),
             cancel_forced_turn: StdMutex::new(None),
+            stalled_cut: StdMutex::new(None),
             unwritten_prompt: StdMutex::new(None),
             gathering: StdMutex::new(None),
             cold_batch: StdMutex::new(None),
@@ -354,6 +359,7 @@ impl Hub {
             person_hold: StdMutex::new(None),
             cancel_forced_result_turn: StdMutex::new(None),
             stopping: StdMutex::new(None),
+            cancel_delivered: StdMutex::new(None),
             stop_restart: StdMutex::new(None),
             stop_cause: StdMutex::new(None),
             stopped_agent: AtomicU64::new(0),
@@ -450,16 +456,25 @@ impl Hub {
     /// Keep the hot-path index in step with a session's status. The complete session map is
     /// intentionally retained so an explicit history/restore lookup can still load a closed chat.
     pub(crate) fn update_live_session_index(&self, session: &Session) {
+        let status = session.status();
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
-        if session.status() == SessionStatus::Closed {
+        let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
+        if status == SessionStatus::Closed {
             live.remove(&session.id);
         } else {
             live.insert(session.id.clone());
+        }
+        if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
+        {
+            agents.insert(session.id.clone());
+        } else {
+            agents.remove(&session.id);
         }
     }
 
     pub(crate) fn remove_live_session_index(&self, id: &str) {
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         // A purged session leaves the map; a replacement may take its id.
         self.chat_activity_cache.invalidate();
     }
@@ -520,8 +535,12 @@ impl Hub {
         self.events.tee_lists_hub_rows()
     }
 
-    /// Every chat this daemon has, in memory or evicted (`evict.rs`).
+    /// Every chat this daemon has, in memory or evicted (`evict.rs`). The map's lock is let go
+    /// before the tier's is taken: held across it, every reader of the map (a send's resolve, a
+    /// delivery's `session_get`) queued behind each resolve's scan of the tier, and a starved
+    /// daemon answered no `send` for 20 s (a delivery probe, 2026-12-15).
     pub(crate) fn session_count(&self) -> usize {
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len() + self.evicted.len()
+        let resident = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len();
+        resident + self.evicted.len()
     }
 }

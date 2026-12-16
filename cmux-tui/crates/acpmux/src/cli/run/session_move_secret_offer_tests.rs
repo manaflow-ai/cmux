@@ -85,3 +85,26 @@ fn a_hub_move_offers_every_allowed_set_name_and_says_which_the_target_did_not_ta
     assert_eq!(refusal(&send, false, |_| None), None);
     assert!(refusal(&send, true, |_| None).is_some());
 }
+
+#[test]
+fn provider_auth_env_vars_in_unset_are_never_offerable() {
+    for secret in [
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CODEX_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENCODE_AUTH_CONTENT",
+        "COPILOT_GITHUB_TOKEN",
+        "GROK_AUTH_PATH",
+        "CMUX_CHATGPT_ACCESS_TOKEN",
+        "CMUX_CODEX_AUTH",
+    ] {
+        assert!(!crate::chat_secrets::offerable(secret), "{secret} must never be offerable");
+        let finish =
+            serde_json::json!({ crate::chat_secrets::MOVE_FIELD: { secret: "raw-token" } });
+        assert!(
+            Offered::from_finish(true, &finish).is_err(),
+            "target must refuse {secret} in chatSecrets"
+        );
+    }
+}

@@ -315,6 +315,7 @@ type Queries = Arc<std::sync::Mutex<std::collections::HashMap<u64, oneshot::Send
 /// receipt: its lines wait here for its end, or for their request's answer (review 83).
 type Receipts = std::sync::Mutex<std::collections::HashMap<u64, (String, crate::agent::Fence)>>;
 
+// test-hook-allow: holds no hook; the daemon's runtime fences of sent lines, keyed by receipt, which no test replaces
 static RECEIPTS: std::sync::LazyLock<Receipts> = std::sync::LazyLock::new(Default::default);
 
 /// This daemon's next receipt: random high bits, so a receipt a previous daemon left in a
@@ -795,10 +796,17 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
                         // does not: its host may still write a line to a descendant that kept
                         // the harness's stdin; its host's own end does (review 87).
                         if let Entry::Tap { dir: TapDir::Out, msg } = &e
-                            && msg["method"] == WRITTEN_METHOD
-                            && let Some(r) = msg["params"]["receipt"].as_u64()
+                            && msg.get("method").and_then(serde_json::Value::as_str)
+                                == Some(WRITTEN_METHOD)
+                            && let Some(params) = msg.get("params")
+                            && let Some(r) =
+                                params.get("receipt").and_then(serde_json::Value::as_u64)
                         {
-                            settle_receipt(r, msg["params"]["written"] == true);
+                            settle_receipt(
+                                r,
+                                params.get("written").and_then(serde_json::Value::as_bool)
+                                    == Some(true),
+                            );
                         }
                         if entries_tx.send((h, e)).await.is_err() {
                             break;

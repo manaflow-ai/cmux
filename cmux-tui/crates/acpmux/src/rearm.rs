@@ -9,7 +9,7 @@
 //!   (kind `pr_wait`, `cli/pr_wait.rs`);
 //! - `acpmux ci wait pr|run ID --repo OWNER/REPO --timeout SECS` (kind `ci_wait`,
 //!   `cli/ci_wait.rs`);
-//! - `glaeda-gh wait pr OWNER/REPO#N | run OWNER/REPO/ID [--until WORD] [--sha SHA] --timeout
+//! - `cmux-gh wait pr OWNER/REPO#N | run OWNER/REPO/ID [--until WORD] [--sha SHA] --timeout
 //!   SECS` (the machine's GitHub poller: `pr_wait` for a pull request, `ci_wait` for a run).
 //!
 //! Only one simple command is read: any other character than a letter, a digit, a space or one
@@ -38,23 +38,24 @@ pub enum Form {
     AcpmuxCiPr,
     /// `acpmux ci wait run`.
     AcpmuxCiRun,
-    /// `glaeda-gh wait pr`.
-    GlaedaPr,
-    /// `glaeda-gh wait run`.
-    GlaedaRun,
+    /// `cmux-gh wait pr`.
+    CmuxPr,
+    /// `cmux-gh wait run`.
+    CmuxRun,
 }
 
 impl Form {
     const ALL: [Form; 5] =
-        [Form::AcpmuxPrWait, Form::AcpmuxCiPr, Form::AcpmuxCiRun, Form::GlaedaPr, Form::GlaedaRun];
+        [Form::AcpmuxPrWait, Form::AcpmuxCiPr, Form::AcpmuxCiRun, Form::CmuxPr, Form::CmuxRun];
 
+    // Keep the version 1 wire names so older peers can still resume these waits.
     pub fn as_str(self) -> &'static str {
         match self {
             Form::AcpmuxPrWait => "acpmux-pr-wait",
             Form::AcpmuxCiPr => "acpmux-ci-wait-pr",
             Form::AcpmuxCiRun => "acpmux-ci-wait-run",
-            Form::GlaedaPr => "glaeda-wait-pr",
-            Form::GlaedaRun => "glaeda-wait-run",
+            Form::CmuxPr => "glaeda-wait-pr",
+            Form::CmuxRun => "glaeda-wait-run",
         }
     }
 
@@ -66,17 +67,17 @@ impl Form {
     /// `acpmux ci wait`).
     pub fn kind(self) -> &'static str {
         match self {
-            Form::AcpmuxPrWait | Form::GlaedaPr => "pr_wait",
-            Form::AcpmuxCiPr | Form::AcpmuxCiRun | Form::GlaedaRun => "ci_wait",
+            Form::AcpmuxPrWait | Form::CmuxPr => "pr_wait",
+            Form::AcpmuxCiPr | Form::AcpmuxCiRun | Form::CmuxRun => "ci_wait",
         }
     }
 
     fn takes_sha(self) -> bool {
-        matches!(self, Form::AcpmuxPrWait | Form::GlaedaPr)
+        matches!(self, Form::AcpmuxPrWait | Form::CmuxPr)
     }
 
     fn takes_until(self) -> bool {
-        matches!(self, Form::AcpmuxPrWait | Form::GlaedaPr | Form::GlaedaRun)
+        matches!(self, Form::AcpmuxPrWait | Form::CmuxPr | Form::CmuxRun)
     }
 }
 
@@ -91,6 +92,15 @@ pub struct Wait {
     pub until: Option<String>,
     /// When it gives up (its start plus its `--timeout`), Unix ms.
     pub deadline_ms: u64,
+}
+
+/// Choose on the destination host. Upgrades can move a wait between installations.
+pub(crate) fn wait_client() -> &'static str {
+    select_wait_client(|name| crate::harness_install::which_on_path(name).is_some())
+}
+
+fn select_wait_client(installed: impl Fn(&str) -> bool) -> &'static str {
+    if installed("cmux-gh") || !installed("glaeda-gh") { "cmux-gh" } else { "glaeda-gh" }
 }
 
 fn repo_ok(repo: &str) -> bool {
@@ -147,13 +157,13 @@ pub fn parse(command: &str, started_at_ms: u64) -> Option<Wait> {
         ["acpmux", "pr-wait", n, rest @ ..] => (Form::AcpmuxPrWait, n, rest),
         ["acpmux", "ci", "wait", "pr", n, rest @ ..] => (Form::AcpmuxCiPr, n, rest),
         ["acpmux", "ci", "wait", "run", n, rest @ ..] => (Form::AcpmuxCiRun, n, rest),
-        ["glaeda-gh", "wait", "pr", t, rest @ ..] => (Form::GlaedaPr, t, rest),
-        ["glaeda-gh", "wait", "run", t, rest @ ..] => (Form::GlaedaRun, t, rest),
+        ["cmux-gh" | "glaeda-gh", "wait", "pr", t, rest @ ..] => (Form::CmuxPr, t, rest),
+        ["cmux-gh" | "glaeda-gh", "wait", "run", t, rest @ ..] => (Form::CmuxRun, t, rest),
         _ => return None,
     };
-    let glaeda = matches!(form, Form::GlaedaPr | Form::GlaedaRun);
-    let (mut repo, number) = if glaeda {
-        let sep = if form == Form::GlaedaPr { '#' } else { '/' };
+    let inline_repo = matches!(form, Form::CmuxPr | Form::CmuxRun);
+    let (mut repo, number) = if inline_repo {
+        let sep = if form == Form::CmuxPr { '#' } else { '/' };
         let (r, n) = target.rsplit_once(sep)?;
         (Some(r.to_owned()), number_of(n)?)
     } else {
@@ -175,7 +185,7 @@ pub fn parse(command: &str, started_at_ms: u64) -> Option<Wait> {
         };
         i += 1;
         let slot = match flag {
-            "--repo" | "-R" if !glaeda => &mut repo,
+            "--repo" | "-R" if !inline_repo => &mut repo,
             "--sha" if form.takes_sha() => &mut sha,
             "--until" if form.takes_until() => &mut until,
             "--timeout" => &mut timeout,
@@ -267,8 +277,8 @@ impl Wait {
             Form::AcpmuxPrWait => format!("acpmux pr-wait {n} --repo {repo}"),
             Form::AcpmuxCiPr => format!("acpmux ci wait pr {n} --repo {repo}"),
             Form::AcpmuxCiRun => format!("acpmux ci wait run {n} --repo {repo}"),
-            Form::GlaedaPr => format!("glaeda-gh wait pr {repo}#{n}"),
-            Form::GlaedaRun => format!("glaeda-gh wait run {repo}/{n}"),
+            Form::CmuxPr => format!("{} wait pr {repo}#{n}", wait_client()),
+            Form::CmuxRun => format!("{} wait run {repo}/{n}", wait_client()),
         };
         if let Some(until) = &self.until {
             words.push_str(&format!(" --until {until}"));

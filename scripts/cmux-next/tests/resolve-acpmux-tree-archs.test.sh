@@ -20,7 +20,7 @@ git_q init "$src"
 mkdir -p "$src/cmux-tui/crates/acpmux" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/build-acpmux.sh" "$ROOT/scripts/cmux-next/resolve-acpmux.sh" \
   "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
 echo '[package]' > "$src/cmux-tui/crates/acpmux/Cargo.toml"
@@ -80,12 +80,13 @@ publish() {
   printf '{"commit":"%s","binaries":{%s}}\n' "$sha" "$binaries" > "$TMP/cdn/$sha/manifest.json"
   rm -rf "$src/cmux-tui/target"
 }
-# reload.sh's call, from a developer Mac that never runs Cargo.
+# reload.sh's call, from a developer Mac that never runs Cargo. The Mac is named: on a Linux runner
+# fetch-acpmux would otherwise ask for the host's musl target (#83335).
 resolve() {
   (cd "$src" && env -u GITHUB_ACTIONS -u CI -u CI_JOB_DIR -u CMUX_FLEET_BUILD_TAG -u NX_JOB_ID -u NX_APP -u ARCHS \
     PATH="$TMP/bin:$PATH" REAL_CURL="$real_curl" TEST_CDN_ROOT="$TMP/cdn" \
     CMUX_TUI_PIN_BASE=https://cdn.test/cmux-tui CMUX_TUI_TREE_KEY="$key" CMUX_TUI_TREE_POLL_SECONDS=1 \
-    CMUX_NEXT_ACPMUX_ARCHS="$1" bash scripts/cmux-next/resolve-acpmux.sh --repo "$src" 2>"$TMP/err")
+    CMUX_TUI_TREE_TARGET=aarch64-apple-darwin CMUX_NEXT_ACPMUX_ARCHS="$1" bash scripts/cmux-next/resolve-acpmux.sh --repo "$src" 2>"$TMP/err")
 }
 
 # A native-architecture build: the fetched arm64 companion.

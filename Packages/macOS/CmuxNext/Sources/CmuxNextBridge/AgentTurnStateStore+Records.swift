@@ -55,7 +55,7 @@ extension AgentTurnStateStore {
     /// Past ``recordCap``: the idle records (no turn running or waiting, no unread end, no
     /// subagent or command running) written longest ago go, down to seven eighths of the cap, so
     /// this runs once per cap/8 new records. Logged with the counts: no real list is this long.
-    private func dropIdleRecords() {
+    func dropIdleRecords() {
         let before = sessions.count
         let target = recordCap - recordCap / 8
         let idle = sessions.filter { $0.value.state == nil && !AgentTurnState.isWorking(nil, detail: $0.value.detail) }
@@ -141,6 +141,20 @@ extension AgentTurnStateStore {
 
     /// The model and running turn of the chat an agent chat tab shows; nil off this Mac.
     public func detail(for ref: AgentSessionRef) -> AgentChatDetail? { local(ref)?.detail }
+
+    /// The folder the chat `ref` shows runs in (acpmux `cwd`): this Mac's (or a mirrored acpmux's) watch's, else what its
+    /// live page noted of a chat on another machine (a Cloud VM, ``noteRemote(_:host:machine:)``). A chat has no shell to
+    /// report one, so its sidebar row's Folder element reads this (`sidebar.workspaceRow.directory`).
+    public func folder(for ref: AgentSessionRef) -> String? {
+        if let record = local(ref) { return record.detail?.cwd }
+        return remote(ref)?.remoteFolder
+    }
+
+    /// The git branch of that folder (acpmux `gitBranch`), read like ``folder(for:)``: the row's Git branch element.
+    public func branch(for ref: AgentSessionRef) -> String? {
+        if let record = local(ref) { return record.detail?.branch }
+        return remote(ref)?.remoteBranch
+    }
 
     /// The title of the chat an agent chat tab shows; nil when it has none yet, or for a chat of
     /// another machine whose page has not read it yet (``noteRemote(_:host:machine:)``).

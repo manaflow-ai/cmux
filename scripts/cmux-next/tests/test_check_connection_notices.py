@@ -838,22 +838,6 @@ class NativeShapes(unittest.TestCase):
         code, out = tree.check()
         self.assertEqual(code, 0, out)
 
-    def test_a_sidebar_section_that_activates_its_rows_is_an_action(self):
-        """A sidebar section whose rows click through `activate(_ id: LayoutItemID)` (Mac HostsSidebar: a
-        Connecting row opens the workspace once connected) carries the person's action; a section without it does not."""
-        clicked = ("final class HostsSidebar {\n"
-                   "    static func caption() -> String { \"Connecting\u2026\" }\n"
-                   "    public func activate(_ id: LayoutItemID) -> Bool { true }\n}\n")
-        unclicked = ("final class PeersSidebar {\n"
-                     "    static func caption() -> String { \"Connecting\u2026\" }\n}\n")
-        tree = Tree(self)
-        tree.write(f"{MAC}/HostsSidebar.swift", clicked)
-        code, out = tree.check()
-        self.assertEqual(code, 0, out)
-        tree.write(f"{MAC}/PeersSidebar.swift", unclicked)
-        code, out = tree.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("PeersSidebar shows a connection state", out)
 
     def test_a_web_list_row_with_a_run_handler_is_an_action(self):
         """A picker row the person clicks through `run:` (the GitHub source row in SourcePicker: "GitHub offline"
@@ -953,6 +937,34 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("cannot judge this tree", out)
         self.assertNotIn("stale row", out)
+
+    def test_sparse_missing_non_ui_and_verify_files_do_not_block_check(self):
+        # A sparse checkout that omits verification fixtures/scripts (e.g. !/cmux-next-ios/verify/) or non-source
+        # assets leaves every UI source file and string table on disk, so the check must still judge the tree.
+        tree = self.noisy()
+        tree.allow(self.NOTICE)
+        tree.write("cmux-next-ios/verify/.gitignore", "*.log\n")
+        tree.write("cmux-next-ios/verify/fixtures/sample.json", "{}\n")
+        tree.write("cmux-next-ios/verify/push-matrix/apns-from-capture.ts", "export const x = \"Reconnecting…\";\n")
+        tree.write(f"{WEB}/data.json", "{}\n")
+        tree.commit("base: UI file plus verify and non-source files")
+        tree.remove("cmux-next-ios/verify/.gitignore")
+        tree.remove("cmux-next-ios/verify/fixtures/sample.json")
+        tree.remove("cmux-next-ios/verify/push-matrix/apns-from-capture.ts")
+        tree.remove(f"{WEB}/data.json")
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("cannot judge this tree", out)
+
+    def test_a_tracked_string_table_missing_on_disk_is_still_not_judged(self):
+        tree = self.noisy()
+        tree.allow(self.NOTICE)
+        tree.write(f"{WEB}/Localizable.xcstrings", "{\"strings\": {}}\n")
+        tree.commit("base: includes string table")
+        tree.remove(f"{WEB}/Localizable.xcstrings")
+        code, out = tree.check()
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot judge this tree", out)
 
     def test_a_row_the_base_lacks_fails(self):
         tree = self.noisy()

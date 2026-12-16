@@ -250,6 +250,75 @@ func (value *AddTabsToTabGroupOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// APIDescribeRequest is the exact api-describe wire payload.
+type APIDescribeRequest struct {
+	Method string `json:"method"`
+}
+
+func (value *APIDescribeRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APIDescribeRequest: expected object")
+	}
+	var fields struct {
+		Method *string `json:"method"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APIDescribeRequest: %w", err)
+	}
+	type wire APIDescribeRequest
+	var decoded wire
+	if fields.Method == nil {
+		return fmt.Errorf("decode APIDescribeRequest: required field method is missing or null")
+	}
+	decoded.Method = *fields.Method
+	*value = APIDescribeRequest(decoded)
+	return nil
+}
+
+type APIDescribeResult = JSONValue
+
+// APIListRequest is the exact api-list wire payload.
+type APIListRequest struct {
+}
+
+func (value *APIListRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APIListRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APIListRequest: %w", err)
+	}
+	type wire APIListRequest
+	var decoded wire
+	*value = APIListRequest(decoded)
+	return nil
+}
+
+type APIListResult = JSONValue
+
+// APILlmsRequest is the exact api-llms wire payload.
+type APILlmsRequest struct {
+}
+
+func (value *APILlmsRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APILlmsRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APILlmsRequest: %w", err)
+	}
+	type wire APILlmsRequest
+	var decoded wire
+	*value = APILlmsRequest(decoded)
+	return nil
+}
+
+type APILlmsResult = JSONValue
+
 // ApplyLayoutRequest is the exact apply-layout wire payload.
 type ApplyLayoutRequest struct {
 	Cols      Presence[uint16]  `json:"-"`
@@ -3417,7 +3486,8 @@ type CloseTerminalRequest struct {
 	ExpectedRevision    Presence[uint64] `json:"-"`
 	MutationID          Presence[string] `json:"-"`
 	Origin              Presence[string] `json:"-"`
-	TerminalID          string           `json:"terminal_id"`
+	Tab                 Presence[string] `json:"-"`
+	TerminalID          Presence[string] `json:"-"`
 	TerminalIncarnation Presence[string] `json:"-"`
 }
 
@@ -3479,6 +3549,30 @@ func (value CloseTerminalRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["origin"] = encodedField
 	}
+	if value.Tab.IsAbsent() {
+		delete(object, "tab")
+	} else if value.Tab.IsNull() {
+		object["tab"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Tab.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTerminalRequest.Tab: %w", err)
+		}
+		object["tab"] = encodedField
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTerminalRequest.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
 	if value.TerminalIncarnation.IsAbsent() {
 		delete(object, "terminal_incarnation")
 	} else if value.TerminalIncarnation.IsNull() {
@@ -3503,7 +3597,8 @@ func (value *CloseTerminalRequest) UnmarshalJSON(data []byte) error {
 		ExpectedRevision    Presence[uint64] `json:"expected_revision"`
 		MutationID          Presence[string] `json:"mutation_id"`
 		Origin              Presence[string] `json:"origin"`
-		TerminalID          *string          `json:"terminal_id"`
+		Tab                 Presence[string] `json:"tab"`
+		TerminalID          Presence[string] `json:"terminal_id"`
 		TerminalIncarnation Presence[string] `json:"terminal_incarnation"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -3515,10 +3610,8 @@ func (value *CloseTerminalRequest) UnmarshalJSON(data []byte) error {
 	decoded.ExpectedRevision = fields.ExpectedRevision
 	decoded.MutationID = fields.MutationID
 	decoded.Origin = fields.Origin
-	if fields.TerminalID == nil {
-		return fmt.Errorf("decode CloseTerminalRequest: required field terminal_id is missing or null")
-	}
-	decoded.TerminalID = *fields.TerminalID
+	decoded.Tab = fields.Tab
+	decoded.TerminalID = fields.TerminalID
 	decoded.TerminalIncarnation = fields.TerminalIncarnation
 	*value = CloseTerminalRequest(decoded)
 	return nil
@@ -3529,6 +3622,8 @@ type CloseTerminalOptions struct {
 	ExpectedRevision    Presence[uint64] `json:"-"`
 	MutationID          Presence[string] `json:"-"`
 	Origin              Presence[string] `json:"-"`
+	Tab                 Presence[string] `json:"-"`
+	TerminalID          Presence[string] `json:"-"`
 	TerminalIncarnation Presence[string] `json:"-"`
 }
 
@@ -3590,6 +3685,30 @@ func (value CloseTerminalOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["origin"] = encodedField
 	}
+	if value.Tab.IsAbsent() {
+		delete(object, "tab")
+	} else if value.Tab.IsNull() {
+		object["tab"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Tab.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTerminalOptions.Tab: %w", err)
+		}
+		object["tab"] = encodedField
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTerminalOptions.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
 	if value.TerminalIncarnation.IsAbsent() {
 		delete(object, "terminal_incarnation")
 	} else if value.TerminalIncarnation.IsNull() {
@@ -3614,6 +3733,8 @@ func (value *CloseTerminalOptions) UnmarshalJSON(data []byte) error {
 		ExpectedRevision    Presence[uint64] `json:"expected_revision"`
 		MutationID          Presence[string] `json:"mutation_id"`
 		Origin              Presence[string] `json:"origin"`
+		Tab                 Presence[string] `json:"tab"`
+		TerminalID          Presence[string] `json:"terminal_id"`
 		TerminalIncarnation Presence[string] `json:"terminal_incarnation"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -3625,6 +3746,8 @@ func (value *CloseTerminalOptions) UnmarshalJSON(data []byte) error {
 	decoded.ExpectedRevision = fields.ExpectedRevision
 	decoded.MutationID = fields.MutationID
 	decoded.Origin = fields.Origin
+	decoded.Tab = fields.Tab
+	decoded.TerminalID = fields.TerminalID
 	decoded.TerminalIncarnation = fields.TerminalIncarnation
 	*value = CloseTerminalOptions(decoded)
 	return nil
@@ -13921,6 +14044,27 @@ func (value *DeleteWorkspaceGroupRequest) UnmarshalJSON(data []byte) error {
 
 type DeleteWorkspaceGroupResult = JSONValue
 
+// DescribeAPIRequest is the exact describe-api wire payload.
+type DescribeAPIRequest struct {
+}
+
+func (value *DescribeAPIRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode DescribeAPIRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode DescribeAPIRequest: %w", err)
+	}
+	type wire DescribeAPIRequest
+	var decoded wire
+	*value = DescribeAPIRequest(decoded)
+	return nil
+}
+
+type DescribeAPIResult = JSONValue
+
 // DetachAttachedViewRequest is the exact detach-attached-view wire payload.
 type DetachAttachedViewRequest struct {
 	Lease   Presence[string] `json:"-"`
@@ -16841,6 +16985,32 @@ func (value *ListNotificationsOptions) UnmarshalJSON(data []byte) error {
 
 // ListPersonalRequest is the exact list-personal wire payload.
 type ListPersonalRequest struct {
+	Known Presence[ListPersonalKnown] `json:"-"`
+}
+
+func (value ListPersonalRequest) MarshalJSON() ([]byte, error) {
+	type wire ListPersonalRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Known.IsAbsent() {
+		delete(object, "known")
+	} else if value.Known.IsNull() {
+		object["known"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Known.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalRequest.Known: %w", err)
+		}
+		object["known"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *ListPersonalRequest) UnmarshalJSON(data []byte) error {
@@ -16848,17 +17018,65 @@ func (value *ListPersonalRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListPersonalRequest: expected object")
 	}
 	var fields struct {
+		Known Presence[ListPersonalKnown] `json:"known"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListPersonalRequest: %w", err)
 	}
 	type wire ListPersonalRequest
 	var decoded wire
+	decoded.Known = fields.Known
 	*value = ListPersonalRequest(decoded)
 	return nil
 }
 
 type ListPersonalResult = JSONValue
+
+type ListPersonalOptions struct {
+	Known Presence[ListPersonalKnown] `json:"-"`
+}
+
+func (value ListPersonalOptions) MarshalJSON() ([]byte, error) {
+	type wire ListPersonalOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Known.IsAbsent() {
+		delete(object, "known")
+	} else if value.Known.IsNull() {
+		object["known"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Known.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListPersonalOptions.Known: %w", err)
+		}
+		object["known"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ListPersonalOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ListPersonalOptions: expected object")
+	}
+	var fields struct {
+		Known Presence[ListPersonalKnown] `json:"known"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ListPersonalOptions: %w", err)
+	}
+	type wire ListPersonalOptions
+	var decoded wire
+	decoded.Known = fields.Known
+	*value = ListPersonalOptions(decoded)
+	return nil
+}
 
 // ListSavedScreenGroupsRequest is the exact list-saved-screen-groups wire payload.
 type ListSavedScreenGroupsRequest struct {
@@ -17209,6 +17427,7 @@ type ListWorkspaceGroupsResult = JSONValue
 // ListWorkspacesRequest is the exact list-workspaces wire payload.
 type ListWorkspacesRequest struct {
 	After    Presence[uint64]                 `json:"-"`
+	Have     Presence[ListWorkspacesHave]     `json:"-"`
 	Known    Presence[ListWorkspacesKnown]    `json:"-"`
 	Limit    Presence[uint64]                 `json:"-"`
 	Since    Presence[ListWorkspacesSince]    `json:"-"`
@@ -17236,6 +17455,18 @@ func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("encode ListWorkspacesRequest.After: %w", err)
 		}
 		object["after"] = encodedField
+	}
+	if value.Have.IsAbsent() {
+		delete(object, "have")
+	} else if value.Have.IsNull() {
+		object["have"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Have.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListWorkspacesRequest.Have: %w", err)
+		}
+		object["have"] = encodedField
 	}
 	if value.Known.IsAbsent() {
 		delete(object, "known")
@@ -17294,6 +17525,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	}
 	var fields struct {
 		After    Presence[uint64]                 `json:"after"`
+		Have     Presence[ListWorkspacesHave]     `json:"have"`
 		Known    Presence[ListWorkspacesKnown]    `json:"known"`
 		Limit    Presence[uint64]                 `json:"limit"`
 		Since    Presence[ListWorkspacesSince]    `json:"since"`
@@ -17305,6 +17537,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	type wire ListWorkspacesRequest
 	var decoded wire
 	decoded.After = fields.After
+	decoded.Have = fields.Have
 	decoded.Known = fields.Known
 	decoded.Limit = fields.Limit
 	decoded.Since = fields.Since
@@ -28272,7 +28505,45 @@ func (value *ResizeSurfaceRequest) UnmarshalJSON(data []byte) error {
 
 // ResolveTerminalRequest is the exact resolve-terminal wire payload.
 type ResolveTerminalRequest struct {
-	TerminalID string `json:"terminal_id"`
+	Tab        Presence[string] `json:"-"`
+	TerminalID Presence[string] `json:"-"`
+}
+
+func (value ResolveTerminalRequest) MarshalJSON() ([]byte, error) {
+	type wire ResolveTerminalRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Tab.IsAbsent() {
+		delete(object, "tab")
+	} else if value.Tab.IsNull() {
+		object["tab"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Tab.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResolveTerminalRequest.Tab: %w", err)
+		}
+		object["tab"] = encodedField
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResolveTerminalRequest.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *ResolveTerminalRequest) UnmarshalJSON(data []byte) error {
@@ -28280,18 +28551,78 @@ func (value *ResolveTerminalRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ResolveTerminalRequest: expected object")
 	}
 	var fields struct {
-		TerminalID *string `json:"terminal_id"`
+		Tab        Presence[string] `json:"tab"`
+		TerminalID Presence[string] `json:"terminal_id"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ResolveTerminalRequest: %w", err)
 	}
 	type wire ResolveTerminalRequest
 	var decoded wire
-	if fields.TerminalID == nil {
-		return fmt.Errorf("decode ResolveTerminalRequest: required field terminal_id is missing or null")
-	}
-	decoded.TerminalID = *fields.TerminalID
+	decoded.Tab = fields.Tab
+	decoded.TerminalID = fields.TerminalID
 	*value = ResolveTerminalRequest(decoded)
+	return nil
+}
+
+type ResolveTerminalOptions struct {
+	Tab        Presence[string] `json:"-"`
+	TerminalID Presence[string] `json:"-"`
+}
+
+func (value ResolveTerminalOptions) MarshalJSON() ([]byte, error) {
+	type wire ResolveTerminalOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Tab.IsAbsent() {
+		delete(object, "tab")
+	} else if value.Tab.IsNull() {
+		object["tab"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Tab.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResolveTerminalOptions.Tab: %w", err)
+		}
+		object["tab"] = encodedField
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ResolveTerminalOptions.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ResolveTerminalOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ResolveTerminalOptions: expected object")
+	}
+	var fields struct {
+		Tab        Presence[string] `json:"tab"`
+		TerminalID Presence[string] `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ResolveTerminalOptions: %w", err)
+	}
+	type wire ResolveTerminalOptions
+	var decoded wire
+	decoded.Tab = fields.Tab
+	decoded.TerminalID = fields.TerminalID
+	*value = ResolveTerminalOptions(decoded)
 	return nil
 }
 
@@ -39097,6 +39428,27 @@ func (c *Client) AddTabsToTabGroup(ctx context.Context, request AddTabsToTabGrou
 	return result, err
 }
 
+// APIDescribe sends api-describe. Protocol v12; authority control.
+func (c *Client) APIDescribe(ctx context.Context, method string) (APIDescribeResult, error) {
+	var result APIDescribeResult
+	err := c.requestGenerated(ctx, commandMetadata["api-describe"], "api-describe", map[string]any{"method": method}, &result)
+	return result, err
+}
+
+// APIList sends api-list. Protocol v12; authority control.
+func (c *Client) APIList(ctx context.Context) (APIListResult, error) {
+	var result APIListResult
+	err := c.requestGenerated(ctx, commandMetadata["api-list"], "api-list", nil, &result)
+	return result, err
+}
+
+// APILlms sends api-llms. Protocol v12; authority control.
+func (c *Client) APILlms(ctx context.Context) (APILlmsResult, error) {
+	var result APILlmsResult
+	err := c.requestGenerated(ctx, commandMetadata["api-llms"], "api-llms", nil, &result)
+	return result, err
+}
+
 // ApplyLayout sends apply-layout. Protocol v6; authority control.
 func (c *Client) ApplyLayout(ctx context.Context, request ApplyLayoutRequest) (ApplyLayoutResult, error) {
 	var result ApplyLayoutResult
@@ -39363,9 +39715,9 @@ func (c *Client) CloseTabs(ctx context.Context, request CloseTabsRequest) (Close
 }
 
 // CloseTerminal sends close-terminal. Protocol v9; authority control.
-func (c *Client) CloseTerminal(ctx context.Context, terminalID string, options CloseTerminalOptions) (CloseTerminalResult, error) {
+func (c *Client) CloseTerminal(ctx context.Context, options CloseTerminalOptions) (CloseTerminalResult, error) {
 	var result CloseTerminalResult
-	params, err := mergeCommandParams(map[string]any{"terminal_id": terminalID}, options)
+	params, err := commandMap(options)
 	if err != nil {
 		err = fmt.Errorf("%w: encode close-terminal parameters: %v", ErrInvalidArgument, err)
 		return result, err
@@ -40153,6 +40505,13 @@ func (c *Client) DeleteWorkspaceGroup(ctx context.Context, group string) (Delete
 	return result, err
 }
 
+// DescribeAPI sends describe-api. Protocol v12; authority control.
+func (c *Client) DescribeAPI(ctx context.Context) (DescribeAPIResult, error) {
+	var result DescribeAPIResult
+	err := c.requestGenerated(ctx, commandMetadata["describe-api"], "describe-api", nil, &result)
+	return result, err
+}
+
 // DetachAttachedView sends detach-attached-view. Protocol v10; authority frontend.
 func (c *Client) DetachAttachedView(ctx context.Context, surface ID, options DetachAttachedViewOptions) (DetachAttachedViewResult, error) {
 	var result DetachAttachedViewResult
@@ -40459,9 +40818,14 @@ func (c *Client) ListNotifications(ctx context.Context, options ListNotification
 }
 
 // ListPersonal sends list-personal. Protocol v12; authority control.
-func (c *Client) ListPersonal(ctx context.Context) (ListPersonalResult, error) {
+func (c *Client) ListPersonal(ctx context.Context, options ListPersonalOptions) (ListPersonalResult, error) {
 	var result ListPersonalResult
-	err := c.requestGenerated(ctx, commandMetadata["list-personal"], "list-personal", nil, &result)
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode list-personal parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["list-personal"], "list-personal", params, &result)
 	return result, err
 }
 
@@ -41324,9 +41688,14 @@ func (c *Client) ResizeSurface(ctx context.Context, surface ID, cols uint16, row
 }
 
 // ResolveTerminal sends resolve-terminal. Protocol v9; authority control.
-func (c *Client) ResolveTerminal(ctx context.Context, terminalID string) (ResolveTerminalResult, error) {
+func (c *Client) ResolveTerminal(ctx context.Context, options ResolveTerminalOptions) (ResolveTerminalResult, error) {
 	var result ResolveTerminalResult
-	err := c.requestGenerated(ctx, commandMetadata["resolve-terminal"], "resolve-terminal", map[string]any{"terminal_id": terminalID}, &result)
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode resolve-terminal parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["resolve-terminal"], "resolve-terminal", params, &result)
 	return result, err
 }
 

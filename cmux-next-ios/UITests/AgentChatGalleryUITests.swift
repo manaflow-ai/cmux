@@ -195,7 +195,7 @@ final class AgentChatGalleryUITests: XCTestCase {
         case "answer-streaming", "thought-streaming":
             // Mid-stream: part of the answer is in.
             Thread.sleep(forTimeInterval: 1.6)
-        case "composer-focused", "composer-slash", "composer-mention", "working-stop":
+        case "composer-focused", "composer-slash", "composer-at-text", "working-stop":
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
             dismissKeyboardIntro(app)
             Thread.sleep(forTimeInterval: 0.8)

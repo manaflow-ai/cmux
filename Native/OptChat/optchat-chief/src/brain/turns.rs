@@ -896,12 +896,23 @@ impl Brain {
                 preset,
                 // The Chief's own name: `MUX_CHIEF_TITLE`, which the app
                 // gives each Chief's brain (a rename restarts it).
-                tags: crate::acpmux::turn_tags(
-                    &self.settings.chief_id,
-                    &self.settings.parent,
-                    &self.settings.membership.participant,
-                    crate::cli::env("MUX_CHIEF_TITLE").as_deref(),
-                ),
+                tags: {
+                    let mut tags = crate::acpmux::turn_tags(
+                        &self.settings.chief_id,
+                        &self.settings.parent,
+                        &self.settings.membership.participant,
+                        crate::cli::env("MUX_CHIEF_TITLE").as_deref(),
+                    );
+                    // The turn is deleted after it: acpmux stamps it, and resolves its name, as
+                    // this Chief's stable session (acpmux reply_to.rs).
+                    if let Some(title) = &self.settings.chief_inbox {
+                        tags.insert(
+                            crate::acpmux::REPLY_TO_TAG.to_owned(),
+                            super::chief_inbox::name(&self.settings.membership.participant, title),
+                        );
+                    }
+                    tags
+                },
                 // Only the Chief's own turn gets the seal its `chiefs`
                 // tool needs (chief_profile.rs TURN_KEY_ENV).
                 env: [(
@@ -2845,6 +2856,10 @@ impl KeptTurn {
 /// at a tenth of the input price.
 const KEEP_MAX_TOKENS: u64 = 160_000;
 
+// A turn session must not compact below the size it is kept at
+// (`session_dir::TURN_COMPACT_WINDOW`, 200k).
+const _: () = assert!(KEEP_MAX_TOKENS < 200_000);
+
 /// A first request this large that read and wrote no cache ran with Claude
 /// Code's caching off (a pooled process started for our marks): not kept.
 const UNCACHED_LIMIT: u64 = 10_000;
@@ -3039,7 +3054,9 @@ impl Brain {
             .and_then(|t| t.conversation.clone());
         // The turn moved its running work to the background (`steer.rs`):
         // ending the session would kill that work and its promised report.
-        let moved = self.moved.as_deref() == Some(key);
+        // The runner read the move's answer before it finished; the brain's
+        // own note of it (`SteerBackgrounded`) may come after this.
+        let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         match pending {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>

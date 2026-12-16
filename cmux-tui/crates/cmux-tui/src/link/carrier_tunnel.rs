@@ -79,7 +79,7 @@ fn keeper(
 
 /// The hub socket of the app whose link state directory is `state_dir`:
 /// `<workspace state dir>/carrier/tunnel.sock`, where that app's dial looks
-/// (`carrier::ssh::default_hub`). The app's link lives at
+/// (`carrier::ssh::hub_in`). The app's link lives at
 /// `<workspace state dir>/link` (`state::default_dir`), so the socket is found
 /// from it, never from this process's environment: launchd starts `serve`
 /// without the app's `CMUX_TUI_STATE_DIR`, which a Nightly or tagged build sets

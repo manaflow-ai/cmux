@@ -7,6 +7,7 @@ import { JSDOM } from "jsdom";
 import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
+import { SignInContext, type SignIn } from "./signIn";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth, roomAround } from "./modelMenuWidth";
@@ -140,6 +141,9 @@ type Calls = {
   /// The chat routes set (`ChatAccounts.set`) and the family defaults set (`setDefault`), in order.
   routes: (string | null)[];
   defaults: string[];
+  listFamilyCalls: string[];
+  recheckAuthCalls: number;
+  launches: string[];
 };
 
 function Harness({
@@ -173,15 +177,26 @@ function Harness({
         scope: "chat",
         family: "claude",
       },
+    ...(session.listFamily
+      ? {
+          listFamily: async (family: string) => {
+            calls.listFamilyCalls.push(family);
+            return session.listFamily!(family);
+          },
+        }
+      : {}),
     add: async (account) => {
       calls.added.push(account);
     },
     set: async (_sessionId, routeId) => {
       calls.routes.push(routeId);
+      if (session.failSwitch) throw new Error("route.unavailable");
     },
     setDefault: async (family, routeId) => {
       calls.defaults.push(`${family}:${routeId}`);
+      if (session.failSwitch) throw new Error("route.unavailable");
     },
+    ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
     ...(session.terminalLogIn
       ? {
           logIn: async (harness: string) => {
@@ -191,7 +206,7 @@ function Harness({
         }
       : {}),
   };
-  return (
+  const picker = (
     <QuickModelColumns
       open={open}
       onOpenChange={setOpen}
@@ -206,6 +221,9 @@ function Harness({
             : { current: session.current ?? "claude-Opus" }),
         ...(session.signIn ? { signIn: session.signIn } : {}),
         onModel() {},
+        onModelEffort(_id, value) {
+          calls.efforts.push(value);
+        },
         inlineEffort: true,
         ...(auth
           ? {
@@ -220,19 +238,23 @@ function Harness({
               },
             }
           : {}),
-        effort: {
-          levels: [
-            { id: "low", name: "Low" },
-            { id: "medium", name: "Medium", recommended: true },
-            { id: "high", name: "High" },
-            ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
-          ],
-          current: effort,
-          onPick(value) {
-            calls.efforts.push(value);
-            setEffort(value);
-          },
-        },
+        ...(session.noEffort
+          ? {}
+          : {
+              effort: {
+                levels: [
+                  { id: "low", name: "Low" },
+                  { id: "medium", name: "Medium", recommended: true },
+                  { id: "high", name: "High" },
+                  ...(startEffort === "ultracode" ? [{ id: "ultracode", name: "Ultracode" }] : []),
+                ],
+                current: effort,
+                onPick(value) {
+                  calls.efforts.push(value);
+                  setEffort(value);
+                },
+              },
+            }),
         // The session reports Fast later: the switch must show the pick before it does.
         fast: {
           checked: session.fastOn === true,
@@ -240,7 +262,9 @@ function Harness({
             calls.fast.push(on);
           },
         },
-        account: { sessionId: "chat-1", accounts },
+        account: session.noSessionId
+          ? { family: session.family ?? "claude", accounts }
+          : { sessionId: "chat-1", accounts },
         search: {
           // A trailing level word names the level a match lands with, as the real search's does ("sol high").
           find: (query) => {
@@ -264,6 +288,10 @@ function Harness({
             calls.picks.push(row);
             if (session.landsPicks) setLanded(row);
           },
+          onLaunch(id) {
+            calls.launches.push(id);
+            return !session.refuseLaunch;
+          },
           stars: { has: () => false, toggle() {} },
         },
         ...(session.setup ? { setup: session.setup } : {}),
@@ -273,6 +301,16 @@ function Harness({
       Model
     </QuickModelColumns>
   );
+  if (!session.signInCtx) return picker;
+  const ctx: SignIn = {
+    signedOut: {},
+    logIn() {},
+    recheckAuth: () => {
+      calls.recheckAuthCalls += 1;
+    },
+    ...session.signInCtx,
+  };
+  return <SignInContext.Provider value={ctx}>{picker}</SignInContext.Provider>;
 }
 
 /// The chat the menu opens on: its running model (null: the session has named none yet) and its Fast.
@@ -283,8 +321,16 @@ type Session = {
   fastOn?: boolean;
   family?: string;
   accounts?: ChatAccountList;
+  accountSignIn?: ChatAccounts["signIn"];
+  listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
+  noSessionId?: boolean;
+  noEffort?: boolean;
+  failSwitch?: boolean;
+  signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
+  /// onLaunch refuses (a signed-out or unsupported harness): nothing starts.
+  refuseLaunch?: boolean;
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
@@ -309,6 +355,9 @@ async function openMenu(
     routes: [],
     defaults: [],
     terminalLogins: [],
+    listFamilyCalls: [],
+    recheckAuthCalls: 0,
+    launches: [],
   };
   await act(async () => {
     root = createRoot(container);
@@ -322,8 +371,10 @@ async function openMenu(
 }
 
 const popup = () => document.querySelector<HTMLElement>(".acpmux-cols")!;
-// The account card is its own popover under the avatar (cmux#66053), not inside the menu.
-const accountCard = () => document.querySelector<HTMLElement>(".acpmux-cols-card");
+// Accounts render inline inside the model picker frame; Add account opens Settings > Models.
+const profileFooter = () => popup().querySelector<HTMLElement>(".acpmux-cols-profile-bar");
+const accountsPanel = () => popup().querySelector<HTMLElement>(".acpmux-cols-accounts");
+const goBack = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-back")!);
 const tabs = () => [...popup().querySelectorAll<HTMLElement>(".acpmux-cols-tab[role=tab]")];
 const tab = (name: string) => tabs().find((node) => node.getAttribute("aria-label") === name)!;
 const rows = () => [...popup().querySelectorAll<HTMLElement>("[role=listbox] [role=option]")];
@@ -334,8 +385,8 @@ const levels = () =>
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     checked: node.getAttribute("aria-checked") === "true",
   }));
-/// The levels shown but not the shown model's own: the tab's other models have them (disabled, so the
-/// column keeps its rows as the highlight moves).
+/// Levels drawn disabled. The column lists only the shown model's own levels (the person, 2026-12-14:
+/// "we should just not show it in the reasoning, if it is not an available effort to pick"), so none.
 const offLevels = () =>
   [...tune().querySelectorAll<HTMLElement>("[role=radio][aria-disabled=true]")].map(
     (node) => node.querySelector(".acpmux-cols-name")?.textContent,
@@ -384,18 +435,18 @@ test("a scrollIntoView that returns a Promise never breaks a tab change or the m
   root = undefined;
 });
 
-// An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
-// button (Lucas 2026-11-28: an empty corner read as missing).
-test("the Starred tab is always first; an empty one draws a plain person ring in the corner", async () => {
+// An empty Starred tab has no model, so no account: its footer draws a plain person ring placeholder,
+// not an interactive button.
+test("the Starred tab is always first; an empty one draws a plain person ring placeholder in the footer", async () => {
   await openMenu();
   expect(tabs()[0]!.getAttribute("aria-label")).toBe("Starred");
   await click(tabs()[0]!);
   expect(popup().querySelector(".acpmux-cols-note")?.textContent).toBe("No starred models");
-  const corner = popup().querySelector(".acpmux-cols-corner")!;
-  expect(corner).not.toBeNull();
-  expect(corner.querySelector(".acpmux-cols-avatar[data-empty] svg")).not.toBeNull();
-  expect(corner.querySelector(".acpmux-cols-avatar-badge")).toBeNull();
-  expect(corner.querySelector("button")).toBeNull();
+  const foot = popup().querySelector(".acpmux-cols-profile-foot")!;
+  expect(foot).not.toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-icon[data-empty] svg")).not.toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-divider")).toBeNull();
+  expect(foot.querySelector("button")).toBeNull();
 });
 
 // Lucas 2026-11-28: an unstar changed the menu's size. Starred leads the rail, so a star on or off
@@ -804,6 +855,48 @@ test("by default the Reasoning column is as wide as its widest row, Extra High w
   expect(fit).toBeGreaterThan("Fast".length * CHAR + gap + 28 + padding);
 });
 
+test("an open menu keeps its size when names and levels change under it, and measures them at the next opening (cmux#83634)", async () => {
+  // A catalog landing, a pick the session answers with other levels, or a provider list arriving while the
+  // menu is open re-measured it and the open menu changed size under the pointer.
+  fakeLayout = installFakeLayout;
+  const calls = await openMenu();
+  const sizes = () => ({
+    width: popup().style.width,
+    tuneFit: popup().querySelector<HTMLElement>(".acpmux-cols-body")!.dataset.tuneFit,
+    fitHeight: popup().querySelector<HTMLElement>(".acpmux-cols-frame")!.dataset.fitHeight,
+  });
+  const opened = sizes();
+  expect(opened.width).toContain("em");
+  expect(Number(opened.tuneFit)).toBeGreaterThan(0);
+  const longName = "A Much Longer Model Name Than Any Other Model";
+  const routed = model("claude", "Routed", {
+    efforts: ["low", "high"],
+    offers: ["Anthropic", "A Provider With A Very Long Name"].map((provider) => ({
+      ...model("claude", `Routed-${provider}`),
+      provider,
+    })),
+  });
+  const grown = [{ ...claude, models: [...claude.models, routed, model("claude", longName)] }, codex, gemini];
+  await act(async () => {
+    root!.render(<Harness calls={calls} list={grown} startEffort="medium" />);
+  });
+  await settle();
+  await press("ArrowDown");
+  await press("ArrowDown");
+  expect(calls.open).toBe(true);
+  expect(sizes()).toEqual(opened);
+  // The next opening measures the longer name and the provider.
+  await press("Escape");
+  expect(calls.open).toBe(false);
+  await act(async () => document.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+  await settle();
+  const reopened = sizes();
+  expect(Number.parseFloat(reopened.width.replace(/^min\(/, ""))).toBeGreaterThan(
+    Number.parseFloat(opened.width.replace(/^min\(/, "")),
+  );
+  expect(Number(reopened.tuneFit)).toBeGreaterThan(Number(opened.tuneFit));
+});
+
 test("arrows move the highlight without landing; Return lands it and closes", async () => {
   const calls = await openMenu();
   await press("ArrowDown");
@@ -908,14 +1001,13 @@ test("the running model clicked after another pick in the same opening lands it 
 test("a picked model keeps the chat's level when it has it, else takes its recommended one", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
-  // The chat is on Medium: Sol has no Medium (Astra's, shown disabled), so it takes its recommended Low.
+  // The chat is on Medium: Sol has no Medium (Astra's, not listed for Sol), so it takes its recommended Low.
   await click(row("Sol"));
   expect(levels()).toEqual([
     { name: "Low", checked: true },
-    { name: "Medium", checked: false },
     { name: "High", checked: false },
   ]);
-  expect(offLevels()).toEqual(["Medium"]);
+  expect(offLevels()).toEqual([]);
   expect(calls.picks[0]).toMatchObject({ id: "codex-Sol", effort: "low" });
   // Astra has Medium: it keeps it.
   await click(row("Astra"));
@@ -1020,9 +1112,9 @@ test("a Claude Code model shown but not picked lists Ultracode, and its pick lan
   await press("ArrowDown");
   expect(row("Sonnet").hasAttribute("data-hl")).toBe(true);
   expect(calls.picks).toEqual([]);
-  // Medium is Opus's (the running model's session levels), disabled for Sonnet.
-  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High", "Extra High", "Ultracode"]);
-  expect(offLevels()).toEqual(["Medium"]);
+  // Medium is Opus's (the running model's session levels), not Sonnet's: not listed for it.
+  expect(levels().map((level) => level.name)).toEqual(["Low", "High", "Extra High", "Ultracode"]);
+  expect(offLevels()).toEqual([]);
   const ultracode = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
     (node) => node.textContent === "Ultracode",
   )!;
@@ -1045,7 +1137,6 @@ test("another model, then a level, then Fast each land at once, the level kept w
   await click(fastSwitch());
   expect(levels()).toEqual([
     { name: "Low", checked: false },
-    { name: "Medium", checked: false },
     { name: "High", checked: true },
   ]);
   expect(calls.picks.map((pick) => [pick.id, pick.effort, !!pick.fast])).toEqual([
@@ -1064,8 +1155,8 @@ test("a tab without the running model shows its first model's catalog levels", a
   await openMenu();
   await click(tab("Codex"));
   expect(row("Sol").hasAttribute("data-hl")).toBe(true);
-  expect(levels().map((level) => level.name)).toEqual(["Low", "Medium", "High"]);
-  expect(offLevels()).toEqual(["Medium"]);
+  expect(levels().map((level) => level.name)).toEqual(["Low", "High"]);
+  expect(offLevels()).toEqual([]);
 });
 
 test("a level on the running model goes through the session's effort", async () => {
@@ -1134,46 +1225,91 @@ test("the chat's tab listing other models but not the running one toggles the se
   expect(calls.picks).toHaveLength(0);
 });
 
-test("the account card lists only the other accounts, then Add account…", async () => {
+test("the inline accounts view lists active and other accounts, and Add account opens inline inside the model picker", async () => {
   const calls = await openMenu();
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const card = accountCard()!;
-  expect(card.querySelector(".acpmux-cols-card-name")?.textContent).toBe("Max");
-  const names = [...card.querySelectorAll(".acpmux-cols-card-list [role=button] .acpmux-cols-name")].map(
+  await click(profileFooter()!);
+  const panel = accountsPanel()!;
+  expect(panel).not.toBeNull();
+  expect(panel.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe("Max");
+  const names = [...panel.querySelectorAll(".acpmux-cols-accounts-body [role=button] .acpmux-cols-name")].map(
     (node) => node.textContent,
   );
-  expect(names).toEqual(["CLI login", "Work key", "Add account…"]);
-  const add = [...card.querySelectorAll<HTMLElement>("[role=button]")].find(
-    (node) => node.textContent === "Add account…",
-  )!;
+  expect(names).toEqual(["Max", "CLI login", "Work key"]);
+  const add = panel.querySelector<HTMLElement>(".acpmux-cols-add")!;
+  expect(add.querySelector(".acpmux-cols-name")?.textContent).toBe("Add another Claude account");
+  expect(add.querySelector(".acpmux-cols-add-hint")?.textContent).toBe("Browser, CLI, or API key");
   const opened = watchLinks();
   await click(add);
-  // Settings > Models adds the account; the chat draws no sheet of its own.
-  expect(opened).toEqual(["cmux://settings/models"]);
+  // Add account renders inline inside the model picker with no modal dialog and no jump to Settings.
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]');
+  expect(inlineAdd).not.toBeNull();
+  expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
-  expect(calls.added).toHaveLength(0);
-  expect(calls.open).toBe(false);
+  expect(calls.open).toBe(true);
+  // Submitting adds the account and returns to the inline accounts view.
+  await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+  expect(calls.added).toHaveLength(1);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).toBeNull();
+  expect(accountsPanel()).not.toBeNull();
+  expect(calls.open).toBe(true);
 });
 
-test("an account switch folds the card back to the avatar and keeps the menu open (#50998)", async () => {
+test("Antigravity keeps multiple signed-in Google accounts selectable in the picker", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Hydrogen",
+    accounts: {
+      family: "antigravity",
+      builtins: { antigravity: { signedIn: true, email: "home@example.com" } },
+      accounts: [
+        {
+          id: "antigravity-work",
+          name: "work@example.com",
+          email: "work@example.com",
+          kind: "direct-subscription",
+          signedIn: true,
+        },
+      ],
+    },
+  });
+
+  await openCard();
+  const panel = accountsPanel()!;
+  const rows = [...panel.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  expect(rows.some((row) => row.textContent?.includes("home@example.com"))).toBe(true);
+  await click(rows.find((row) => row.textContent?.includes("work@example.com"))!);
+  await settle();
+  expect(calls.routes).toEqual(["antigravity-work"]);
+  expect(calls.defaults).toEqual(["antigravity:antigravity-work"]);
+  expect(accountsPanel()).toBeNull();
+});
+
+test("an account switch returns to the models view and keeps the menu open (#50998)", async () => {
   const calls = await openMenu();
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const card = accountCard()!;
-  const work = [...card.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+  await click(profileFooter()!);
+  const panel = accountsPanel()!;
+  const work = [...panel.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
     node.textContent?.includes("Work key"),
   )!;
   await click(work);
   expect(calls.open).toBe(true);
-  expect(accountCard()).toBeNull();
-  expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-expanded")).toBe("false");
+  expect(accountsPanel()).toBeNull();
+  expect(popup().querySelector(".acpmux-cols-body")).not.toBeNull();
 });
 
 // cmux#74125: an account picked in a chat is the one that harness's next chat starts on (a New Tab, a
 // switch back from another harness, a relaunch): acpmux's family binding follows the chat's switch.
 test("an account picked in a chat becomes its harness's default for new chats (cmux#74125)", async () => {
   const calls = await openMenu();
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const work = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+  await click(profileFooter()!);
+  const work = [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
     node.textContent?.includes("Work key"),
   )!;
   await click(work);
@@ -1182,81 +1318,73 @@ test("an account picked in a chat becomes its harness's default for new chats (c
   expect(calls.defaults).toEqual(["claude:key"]);
 });
 
-// cmux#66053: the account card opened in the menu's flow, above the rail and the models (cmux#63232),
-// and took their room: the models and the provider icons were cut off at the bottom. It is its own
-// popover right under the avatar, over the menu: the menu, its rail and its models keep every pixel.
-test("the account card is its own popover under the avatar, never inside the menu (#66053)", async () => {
+test("accounts live inline inside the model picker with a compact footer trigger and zero modal or floating card", async () => {
   await openMenu();
   const frame = popup().querySelector<HTMLElement>(".acpmux-cols-frame")!;
-  const lists = popup().querySelector<HTMLElement>(".acpmux-cols-lists")!;
-  const strips = popup().querySelector<HTMLElement>(".acpmux-cols-strips")!;
-  const before = { height: frame.style.height, maxHeight: frame.style.maxHeight, strips: strips.childElementCount };
-  expect(accountCard()).toBeNull();
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const card = accountCard()!;
-  expect(card).not.toBeNull();
-  // Its own surface, outside the menu's: nothing in the menu moves or shrinks for it.
-  expect(card.classList.contains("ui-popup")).toBe(true);
-  expect(card.getAttribute("role")).toBe("dialog");
-  // Right under the avatar, as it always hung (not off to the menu's side).
-  expect(card.getAttribute("data-side")).toBe("bottom");
-  expect(card.getAttribute("data-align")).toBe("start");
-  expect(popup().contains(card)).toBe(false);
-  expect(card.contains(popup())).toBe(false);
-  expect(card.contains(lists)).toBe(false);
-  expect(popup().querySelector(".acpmux-cols-card")).toBeNull();
-  expect(strips.childElementCount).toBe(before.strips);
-  expect(frame.style.height).toBe(before.height);
-  expect(frame.style.maxHeight).toBe(before.maxHeight);
-  expect(popup().querySelector(".acpmux-cols-profile")?.getAttribute("aria-expanded")).toBe("true");
-  // The search field keeps the keyboard; the menu stays open.
-  expect(document.activeElement).toBe(popup().querySelector(".acpmux-cols-search input"));
-  // A press inside the card keeps it open; one on the list closes it and keeps the menu.
-  await act(async () => {
-    card
-      .querySelector(".acpmux-cols-card-head")!
-      .dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
-  });
-  await settle();
-  expect(accountCard()).not.toBeNull();
-  await act(async () => {
-    row("Haiku").dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
-  });
-  await settle();
-  expect(accountCard()).toBeNull();
-  expect(popup()).not.toBeNull();
-  expect(frame.style.height).toBe(before.height);
+  expect(frame.dataset.panel).toBe("models");
+  expect(accountsPanel()).toBeNull();
+  expect(document.querySelector(".acpmux-cols-card")).toBeNull();
+  // The footer reads the same at any account count: the account with a chevron, then + Add account.
+  const foot = profileFooter()!;
+  expect(foot.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
+  expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Max");
+  expect(foot.querySelector(".acpmux-cols-profile-count")).toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-chev")).not.toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-meta")).toBeNull();
+  expect(popup().querySelector(".acpmux-cols-profile-add")).not.toBeNull();
+  await click(foot);
+  expect(frame.dataset.panel).toBe("accounts");
+  expect(popup().contains(accountsPanel()!)).toBe(true);
+  expect(document.querySelector(".acpmux-cols-card")).toBeNull();
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
+  await goBack();
+  expect(frame.dataset.panel).toBe("models");
+  expect(popup().querySelector(".acpmux-cols-body")).not.toBeNull();
 });
 
-test("Escape closes the account card before the menu (#66053)", async () => {
+test("single-account footer splits active account from a direct + Add account button that returns to Models", async () => {
+  await openMenu(undefined, "medium", undefined, { accounts: { accounts: [], family: "claude" } });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  const trigger = profileFooter()!;
+  expect(trigger.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
+  expect(trigger.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("CLI login");
+  expect(trigger.querySelector(".acpmux-cols-profile-chev")).not.toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-divider")).not.toBeNull();
+  const directAdd = foot.querySelector<HTMLButtonElement>(".acpmux-cols-profile-add")!;
+  expect(directAdd).not.toBeNull();
+  expect(directAdd.textContent).toContain("Add account");
+  await click(directAdd);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(inlineAdd).not.toBeNull();
+  expect(inlineAdd.querySelector(".acpmux-add-account-back")?.textContent).toContain("Models");
+  expect(inlineAdd.querySelector(".acpmux-add-account-subtitle")?.textContent).toBe("Add Claude account");
+  await click(inlineAdd.querySelector<HTMLButtonElement>(".acpmux-add-account-back")!);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).toBeNull();
+  expect(popup().querySelector(".acpmux-cols-body")).not.toBeNull();
+});
+
+test("Escape steps back from inline accounts to models before closing the menu", async () => {
   const calls = await openMenu();
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  expect(accountCard()).not.toBeNull();
+  await click(profileFooter()!);
+  expect(accountsPanel()).not.toBeNull();
   await act(async () => {
-    popup()
-      .querySelector(".acpmux-cols-search input")!
-      .dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    accountsPanel()!.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
   await settle();
-  expect(accountCard()).toBeNull();
+  expect(accountsPanel()).toBeNull();
   expect(calls.open).toBe(true);
 });
 
-test("the account card's style: its own scrolling popover, and no rule in the menu makes room for it (#66053)", async () => {
+test("the inline accounts view has no floating card rules left in quickModelColumns.css", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("./quickModelColumns.css", import.meta.url), "utf8");
-  const rule = (selector: string) =>
-    new RegExp(`${selector.replace(/[.()>:]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
-  const card = rule(".acpmux-cols-card.ui-popup");
-  expect(card).not.toBe("");
-  expect(card).toMatch(/max-height\s*:\s*var\(--available-height/);
-  expect(card).toMatch(/overflow-y\s*:\s*auto/);
-  // The menu's lists never give their rows to the card (cmux#63232's :has() rules cut them off).
-  expect(css).not.toMatch(/:has\([^)]*acpmux-cols-card/);
+  expect(css).toContain(".acpmux-cols-accounts");
+  expect(css).toContain(".acpmux-cols-subhead");
+  expect(css).not.toMatch(/\.acpmux-cols-card\.ui-popup/);
 });
 
 // cmux#63167: a chat on Claude Code (sr2 internal) showed "CLI login · Claude Code". With no route
-// bound, the card names the sign-in acpmux reports for the chat, and the harness by its own name.
+// bound, the inline panel names the sign-in acpmux reports for the chat, and the harness by its own name.
 const claudeCode: QuickFamily = { ...claude, name: "Claude Code" };
 const sr2: QuickFamily = {
   id: "claude-sr2",
@@ -1268,22 +1396,22 @@ const sr2: QuickFamily = {
 };
 const noRoutes: ChatAccountList = { accounts: [], family: "claude-sr2" };
 const cardWho = () => {
-  const card = accountCard()!;
+  const panel = accountsPanel()!;
   return {
-    name: card.querySelector(".acpmux-cols-card-name")?.textContent,
-    detail: card.querySelector(".acpmux-cols-card-head .acpmux-cols-detail")?.textContent,
-    rows: [...card.querySelectorAll(".acpmux-cols-card-list [role=button] .acpmux-cols-name")].map(
-      (node) => node.textContent,
-    ),
+    name: panel.querySelector("[data-current] .acpmux-cols-name")?.textContent,
+    detail: panel.querySelector(".acpmux-cols-subhead-title")?.textContent,
+    rows: [
+      ...panel.querySelectorAll(".acpmux-cols-accounts-body [role=button]:not([data-current]) .acpmux-cols-name"),
+    ].map((node) => node.textContent),
   };
 };
-const openCard = () => click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
+const openCard = () => click(profileFooter()!);
 const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 account pool (sr2 claude)" };
 
 test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
-  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
-  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+  const footer = profileFooter()!;
+  expect(footer.getAttribute("aria-label")).not.toContain("CLI login");
   await openCard();
   const who = cardWho();
   expect(who.name).toBe("Claude Code (sr2 internal)");
@@ -1293,35 +1421,37 @@ test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, an
 
 // A chat on sr2 listed Claude Code (another harness) under "Other Claude Code accounts", and its
 // Add account added to sr2: no way to tell a harness from an account, nor where an account lands.
-// The card now has a Harness section (sr2 checked) and that harness's accounts with its own Add.
-test("the card keeps harnesses apart from accounts; a harness pick moves the check and the Add", async () => {
+// The inline panel keeps a Harness section (sr2 checked) and that harness's accounts with its own Add.
+test("the inline accounts view keeps harnesses apart from accounts; a harness pick moves the check and the Add", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
   await openCard();
-  const card = accountCard()!;
-  const captions = () => [...card.querySelectorAll(".acpmux-cols-caption")].map((node) => node.textContent);
+  const panel = accountsPanel()!;
+  const captions = () => [...panel.querySelectorAll(".acpmux-cols-caption")].map((node) => node.textContent);
   const harnessRows = () =>
-    [...card.querySelectorAll<HTMLElement>('[role="group"] [role=button]')].map((node) => ({
+    [...panel.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')].map((node) => ({
       name: node.querySelector(".acpmux-cols-name")?.textContent,
       current: node.getAttribute("aria-current") === "true",
     }));
-  const addRow = () => card.querySelector(".acpmux-cols-add .acpmux-cols-name")?.textContent;
+  const addRow = () => panel.querySelector(".acpmux-cols-add .acpmux-cols-name")?.textContent;
   expect(captions()).toEqual(["Harness", "Accounts on Claude Code (sr2 internal)"]);
   expect(harnessRows()).toEqual([
     { name: "Claude Code", current: false },
     { name: "Claude Code (sr2 internal)", current: true },
   ]);
   expect(addRow()).toBe("Add account to Claude Code (sr2 internal)…");
-  await click([...card.querySelectorAll<HTMLElement>('[role="group"] [role=button]')][0]!);
-  expect(accountCard()).not.toBeNull();
+  await click([...panel.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][0]!);
+  expect(accountsPanel()).not.toBeNull();
   expect(harnessRows()).toEqual([
     { name: "Claude Code", current: true },
     { name: "Claude Code (sr2 internal)", current: false },
   ]);
   expect(addRow()).toBe("Add account to Claude Code…");
   const opened = watchLinks();
-  await click(card.querySelector<HTMLElement>(".acpmux-cols-add")!);
-  // Every Add opens Settings > Models, where Claude Code's setup token is offered.
-  expect(opened).toEqual(["cmux://settings/models"]);
+  await click(panel.querySelector<HTMLElement>(".acpmux-cols-add")!);
+  // Add account opens inline inside the picker with no modal and no jump to Settings.
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).not.toBeNull();
+  expect(opened).toEqual([]);
+  expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
 });
 
 // cmux#66547: a chat Chief started with `cmux agents chat new --harness claude-sr2` read "SR2 token"
@@ -1379,6 +1509,59 @@ test("the chat's sign-in never shows on another harness's tab (#63167)", async (
   expect(cardWho().detail).toBe("Codex");
 });
 
+test("on a chat, another harness's accounts list every account of that harness, and a pick sets its default", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    listFamily: (family) => ({
+      family,
+      active: "codex-5",
+      scope: "family",
+      builtins: { codex: { email: "work@cmux.dev", signedIn: true, enabled: false } },
+      accounts: [
+        { id: "codex-3", name: "ChatGPT", kind: "direct-subscription", email: "work@cmux.dev", signedIn: true },
+        { id: "codex-5", name: "ChatGPT 2", kind: "direct-subscription", email: "home@cmux.dev", signedIn: true },
+      ],
+    }),
+  });
+  await click(tab("Codex"));
+  await openCard();
+  expect(calls.listFamilyCalls).toEqual(["codex"]);
+  const rows = () =>
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].map(
+      (row) => `${row.querySelector(".acpmux-cols-name")?.textContent}${row.hasAttribute("data-current") ? " *" : ""}`,
+    );
+  expect(rows()).toEqual(["home@cmux.dev *", "work@cmux.dev"]);
+  await click(
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find((row) =>
+      row.textContent?.includes("work@cmux.dev"),
+    )!,
+  );
+  expect(calls.defaults).toEqual(["codex:codex-3"]);
+  expect(calls.routes).toEqual([]);
+});
+
+test("on a chat, another harness's accounts show only the loading row until its list arrives", async () => {
+  let arrive: (list: ChatAccountList) => void = () => {};
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    listFamily: () => new Promise<ChatAccountList>((resolve) => (arrive = resolve)),
+  });
+  await click(tab("Codex"));
+  await openCard();
+  expect(accountsPanel()!.querySelector("[data-current]")).toBeNull();
+  expect(accountsPanel()!.querySelectorAll(".acpmux-cols-acct-row")).toHaveLength(0);
+  expect(accountsPanel()!.querySelector(".acpmux-cols-note")?.textContent).toBe("…");
+  await act(async () =>
+    arrive({
+      family: "codex",
+      active: "codex-5",
+      scope: "family",
+      accounts: [{ id: "codex-5", name: "ChatGPT", kind: "direct-subscription", email: "home@cmux.dev" }],
+    }),
+  );
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe("home@cmux.dev");
+});
+
 test("a bound route still names the account; the default row stays the harness login (#63167)", async () => {
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
@@ -1390,8 +1573,8 @@ test("back to the default in this opening, the old route's reported sign-in is n
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
   await click(
-    [...document.querySelectorAll<HTMLElement>(".acpmux-cols-card [role=button]")].find(
-      (node) => node.textContent === "CLI login",
+    [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find(
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login",
     )!,
   );
   await openCard();
@@ -1410,24 +1593,25 @@ for (const [why, signIn] of [
   });
 }
 
-test("the card never names the account twice: Claude Code over Claude Code (#66053)", async () => {
+test("the footer never names the account twice: Claude Code over Claude Code (#66053)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { accounts: { accounts: [], family: "claude" } });
+  expect(profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Claude Code");
+  expect(profileFooter()!.querySelector(".acpmux-cols-profile-meta")).toBeNull();
   await openCard();
   const who = cardWho();
   expect(who.name).toBe("Claude Code");
-  expect(who.detail).toBeUndefined();
   expect(who.rows).toContain("Claude Code (sr2 internal)");
 });
 
-test("a harness this Mac does not have draws no avatar in the corner", async () => {
+test("a harness this Mac does not have draws a non-interactive placeholder in the footer", async () => {
   await openMenu();
   await click(tab("Antigravity"));
-  const corner = popup().querySelector(".acpmux-cols-corner")!;
-  expect(corner.querySelector(".acpmux-cols-profile")).toBeNull();
-  expect(corner.querySelector(".acpmux-cols-avatar")).toBeNull();
+  const foot = popup().querySelector(".acpmux-cols-profile-foot")!;
+  expect(foot.querySelector("button.acpmux-cols-profile-bar")).toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-bar[data-placeholder]")).not.toBeNull();
   // Back on the chat's harness, the account switcher is there (Leo 2026-10-29: it stays).
   await click(tab("Claude"));
-  expect(popup().querySelector("button.acpmux-cols-profile")).not.toBeNull();
+  expect(popup().querySelector("button.acpmux-cols-profile-bar")).not.toBeNull();
 });
 
 test("Escape clears a search before it closes the menu", async () => {
@@ -1494,9 +1678,9 @@ test("a re-render never takes the keyboard back from a control outside the menu"
   other.remove();
 });
 
-// Sign-in / readiness issues live only inside the account card, never as a banner across the main
+// Sign-in / readiness issues live only inside the inline accounts view, never as a banner across the main
 // model picker menu, and stay scoped to the harness they apply to.
-const authRow = () => accountCard()?.querySelector<HTMLElement>(".acpmux-cols-auth") ?? null;
+const authRow = () => accountsPanel()?.querySelector<HTMLElement>(".acpmux-cols-auth") ?? null;
 const authActions = () => [...(authRow()?.querySelectorAll("button") ?? [])].map((button) => button.textContent);
 async function search(text: string) {
   const input = popup().querySelector<HTMLInputElement>(".acpmux-cols-search input")!;
@@ -1565,11 +1749,13 @@ for (const { name, auth, words, actions } of cases)
     expect(authRow()?.textContent, name).toContain(words);
     expect(authRow()?.querySelector("span")?.textContent).toBe(authText(auth));
     expect(authActions()).toEqual(actions);
-    // Switching to another harness tab does not show this chat's auth issue on its card.
+    // Switching to another harness tab does not show this chat's auth issue on its inline accounts panel.
+    await goBack();
     await click(tab("Codex"));
     expect(popup().querySelector(".acpmux-cols-strips .acpmux-cols-auth")).toBeNull();
     await openCard();
     expect(authRow()).toBeNull();
+    await goBack();
     await click(tab("Claude"));
     await openCard();
     const check = [...authRow()!.querySelectorAll("button")].find((button) => button.textContent === CHECK_AGAIN)!;
@@ -1589,6 +1775,7 @@ test("an unknown verdict draws no readiness row, before or during a search", asy
   expect(popup().querySelector(".acpmux-cols-auth")).toBeNull();
   await openCard();
   expect(authRow()).toBeNull();
+  await goBack();
   await search("sol");
   expect(popup().querySelector(".acpmux-cols-auth")).toBeNull();
 });
@@ -1615,7 +1802,9 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
   // sr2 itself does not show claude's expired sign-in banner.
   expect(authRow()).toBeNull();
   // Default Claude Code stays visible in the Harness section with its Signed out detail.
-  const harnessRows = [...accountCard()!.querySelectorAll<HTMLElement>('[role="group"] [role=button]')].map((node) => ({
+  const harnessRows = [
+    ...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]'),
+  ].map((node) => ({
     name: node.querySelector(".acpmux-cols-name")?.textContent,
     detail: node.querySelector(".acpmux-cols-detail")?.textContent,
   }));
@@ -1623,12 +1812,30 @@ test("an expired default claude auth verdict does not bleed onto claude-sr2", as
     { name: "Claude Code (sr2 internal)", detail: undefined },
     { name: "Claude Code", detail: "Signed out" },
   ]);
-  // Clicking the signed-out Claude Code harness switches the card to offer its sign-in CTA.
-  await click([...accountCard()!.querySelectorAll<HTMLElement>('[role="group"] [role=button]')][1]!);
-  expect(accountCard()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
+  // Clicking the signed-out Claude Code harness switches the inline view to offer its sign-in CTA.
+  await click(
+    [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
+  );
+  expect(accountsPanel()!.querySelector(".acpmux-cols-signin")?.textContent).toBe(SIGN_IN_CLAUDE);
 });
 
-test("when an auth note has no terminal/cmux login action, the card keeps the owner's own sign-in CTA", async () => {
+for (const refuseLaunch of [true, false])
+  test(`a launch-only harness picked in the card ${refuseLaunch ? "stays open when refused" : "closes the menu once launched"}`, async () => {
+    const launcher: QuickFamily = { ...claudeCode, launch: true, models: [], more: [] };
+    const calls = await openMenu([sr2, launcher, codex], "medium", undefined, {
+      ...onSr2,
+      accounts: noRoutes,
+      refuseLaunch,
+    });
+    await openCard();
+    await click(
+      [...accountsPanel()!.querySelectorAll<HTMLElement>('[role="group"][aria-label="Harness"] [role=button]')][1]!,
+    );
+    expect(calls.launches).toEqual(["claude"]);
+    expect(!!document.querySelector(".acpmux-cols")).toBe(refuseLaunch);
+  });
+
+test("when an auth note has no terminal/cmux login action, the inline accounts view keeps the owner's own sign-in CTA", async () => {
   let ownerLogins = 0;
   const claudeSignedOut: QuickFamily = {
     ...claudeCode,
@@ -1655,7 +1862,7 @@ test("when an auth note has no terminal/cmux login action, the card keeps the ow
   );
   await openCard();
   expect(authRow()?.textContent).toContain("team-route");
-  const cta = accountCard()!.querySelector<HTMLElement>(".acpmux-cols-signin");
+  const cta = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-signin");
   expect(cta?.textContent).toBe(SIGN_IN_CLAUDE);
   await click(cta!);
   expect(ownerLogins).toBe(1);
@@ -1681,9 +1888,8 @@ test("a harness this Mac does not have leads its list with its note and Install 
   expect(rows.slice(0, 3)).toEqual(["Antigravity not installed", translate("harnesses.install"), "Pro"]);
 });
 
-// Add account… on any harness's card opens Settings > Models, where its sign-in lives (Antigravity's
-// own Google sign-in included, cmux#68911), and never starts a sign-in or adds a route from the chat.
-test("Add account… on a one-login harness opens Settings > Models, not a sign-in in the chat", async () => {
+// Add account on a one-login harness stays inline inside the model picker (no modal, no Settings jump).
+test("Add account on a one-login harness renders inline in the picker and runs terminal login on submit", async () => {
   const antigravity: QuickFamily = {
     id: "agy",
     name: "Antigravity",
@@ -1697,19 +1903,20 @@ test("Add account… on a one-login harness opens Settings > Models, not a sign-
     terminalLogIn: true,
   });
   await click(tab("Antigravity"));
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  const add = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")].find(
-    (node) => node.textContent === "Add account…",
-  )!;
+  await click(profileFooter()!);
+  const add = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add")!;
   const opened = watchLinks();
   await click(add);
-  expect(opened).toEqual(["cmux://settings/models"]);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]');
+  expect(inlineAdd).not.toBeNull();
+  expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
-  expect(calls.terminalLogins).toEqual([]);
+  await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+  expect(calls.terminalLogins).toEqual(["antigravity"]);
   expect(calls.added).toEqual([]);
 });
 
-test("account card hides uninstalled sibling routes like Gemini CLI under Other accounts", async () => {
+test("inline accounts view hides uninstalled sibling routes like Gemini CLI", async () => {
   const antigravity: QuickFamily = {
     id: "agy",
     name: "Antigravity",
@@ -1735,12 +1942,12 @@ test("account card hides uninstalled sibling routes like Gemini CLI under Other 
     terminalLogIn: true,
   });
   await click(tab("Antigravity"));
-  await click(popup().querySelector<HTMLElement>(".acpmux-cols-profile")!);
-  expect(accountCard()!.textContent).not.toContain("Gemini CLI");
-  expect(accountCard()!.textContent).not.toContain("Not installed");
+  await click(profileFooter()!);
+  expect(accountsPanel()!.textContent).not.toContain("Gemini CLI");
+  expect(accountsPanel()!.textContent).not.toContain("Not installed");
 });
 
-test("account card hides unavailable and legacy Gemini CLI routes beside Antigravity while keeping logged-in profiles", async () => {
+test("inline accounts view hides unavailable and legacy Gemini CLI routes beside Antigravity while keeping logged-in profiles", async () => {
   const antigravity: QuickFamily = {
     id: "antigravity",
     name: "Antigravity",
@@ -1773,7 +1980,7 @@ test("account card hides unavailable and legacy Gemini CLI routes beside Antigra
   expect(who.detail).toBe("Antigravity");
   expect(who.rows).toContain("Work");
   expect(who.rows).not.toContain("Antigravity");
-  expect(accountCard()!.textContent).not.toContain("Unavailable");
+  expect(accountsPanel()!.textContent).not.toContain("Unavailable");
 });
 
 test("account card hides working legacy Gemini CLI route when Antigravity is available", async () => {
@@ -1931,11 +2138,11 @@ test("a row with a note is marked for the one-line layout and its note names its
   expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
 });
 
-test("an entry the plan includes names that in its account corner, never CLI login", async () => {
+test("an entry the plan includes names that in its profile footer, never CLI login", async () => {
   await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
-  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
-  expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
-  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+  const footer = profileFooter()!;
+  expect(footer.getAttribute("title")).toBe("Particle Included with your plan");
+  expect(footer.getAttribute("aria-label")).not.toContain("CLI login");
 });
 
 test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
@@ -2088,7 +2295,10 @@ test("frames: no two model rows ever draw in one slot when a pick or late data r
   expectNoOverlapInAnyFrame();
 });
 
-test("the Reasoning column keeps every level of the tab, a level the shown model lacks disabled", async () => {
+// The person, 2026-12-14, on Grok's Opus 5.5 drawn with Minimal, None and Extra High dimmed: "for some of
+// these, we should just not show it in the reasoning, if it is not an available effort to pick.. come on".
+// The column lists the shown model's own levels only, and the next model's when the highlight moves.
+test("the Reasoning column lists only the shown model's own levels, none of the tab's others", async () => {
   const wide: QuickFamily = {
     ...codex,
     models: [gpt("6.2 Sol"), gpt("6.1 Sol", ["low", "medium", "high", "xhigh", "max", "ultra"]), gpt("6 Luna")],
@@ -2099,27 +2309,698 @@ test("the Reasoning column keeps every level of the tab, a level the shown model
       node.querySelector(".acpmux-cols-name")?.textContent,
       node.getAttribute("aria-disabled") === "true",
     ]);
-  // The running 6.2 Sol shows the session's levels; Extra High, Max and Ultra are the tab's, disabled for it.
+  // The running 6.2 Sol shows the session's levels alone: 6.1 Sol's Extra High, Max and Ultra are not its.
   const onRunning = shownLevels();
-  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
-  expect(onRunning.filter(([, off]) => off).map(([name]) => name)).toEqual(["Extra High", "Max", "Ultra"]);
+  expect(onRunning.map(([name]) => name)).toEqual(["Low", "Medium", "High"]);
+  expect(onRunning.every(([, off]) => !off)).toBe(true);
   await press("ArrowDown");
   expect(row("6.1 Sol").hasAttribute("data-hl")).toBe(true);
-  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
+  expect(shownLevels().map(([name]) => name)).toEqual(["Low", "Medium", "High", "Extra High", "Max", "Ultra"]);
   expect(shownLevels().every(([, off]) => !off)).toBe(true);
-  await press("ArrowDown");
-  expect(shownLevels().map(([name]) => name)).toEqual(onRunning.map(([name]) => name));
 });
 
-test("a disabled level lands nothing, by click or by key", async () => {
+test("a level the shown model lacks is not listed, so nothing lands it", async () => {
   const calls = await openMenu();
   await click(tab("Codex"));
   await click(row("Sol"));
-  const medium = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
-    (node) => node.textContent === "Medium",
-  )!;
-  expect(medium.getAttribute("aria-disabled")).toBe("true");
-  await click(medium);
+  const names = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].map((node) => node.textContent);
+  expect(names).not.toContain("Medium");
   expect(calls.picks.map((pick) => [pick.id, pick.effort])).toEqual([["codex-Sol", "low"]]);
   expect(calls.efforts).toEqual([]);
+});
+
+test("unsigned harness (accounts=none) keeps models/reasoning un-dimmed, reads No Claude account, and opens inline Add from footer", async () => {
+  const calls = await openMenu(
+    undefined,
+    "medium",
+    { state: "signedOut", source: "authCheck", evidenceAt: 1, harness: "claude", host: null },
+    { accounts: { accounts: [], family: "claude" } },
+  );
+  const modelsList = popup().querySelector<HTMLElement>('.acpmux-cols-list[role="listbox"]')!;
+  expect(modelsList.hasAttribute("data-unsigned")).toBe(false);
+  expect(tune().hasAttribute("data-unsigned")).toBe(false);
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.hasAttribute("data-unsigned")).toBe(true);
+  expect(foot.hasAttribute("data-split")).toBe(true);
+  expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("No Claude account");
+  expect(foot.querySelector(".acpmux-cols-profile-harness")).toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-add")?.textContent).toContain("Add account");
+  // Models and reasoning stay crisp and selectable while unsigned; the top strip and footer handle sign-in.
+  expect(rows().some((r) => r.getAttribute("aria-selected") === "true")).toBe(true);
+  expect(levels().some((l) => l.checked === true)).toBe(true);
+  // Clicking "+ Add account" in the footer opens inline Add Account directly inside the picker.
+  await click(foot.querySelector<HTMLButtonElement>(".acpmux-cols-profile-add")!);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).not.toBeNull();
+  expect(calls.picks).toHaveLength(0);
+});
+
+test("isHarnessUnsigned flags conclusive refusals without false positives on macOS keychain unknown or active routes", async () => {
+  const { isHarnessUnsigned, boundFamilyRoutes } = await import("./signIn");
+  const unknownAuth = { state: "unknown" as const, source: "none" as const, evidenceAt: null, harness: "claude" };
+  const signedOutAuth = { state: "signedOut" as const, source: "turn" as const, evidenceAt: 1, harness: "claude" };
+  // Auth::Unknown (macOS Keychain CLIs like Claude and Antigravity) is never a refusal.
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "unknown" }, { local: true })).toBe(false);
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "signedIn" }, { local: true })).toBe(false);
+  // Conclusive signedOut / expired health or sessionAuth verdicts are flagged unless an active route covers the family.
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "signedOut" }, { local: true })).toBe(true);
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "expired" }, { local: true })).toBe(true);
+  expect(isHarnessUnsigned("claude", signedOutAuth, { claude: "unknown" }, { local: true })).toBe(true);
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "signedOut" }, { local: true, hasActiveRoute: true })).toBe(
+    false,
+  );
+  expect(
+    isHarnessUnsigned("claude", { ...unknownAuth, state: "ready" }, { claude: "signedOut" }, { local: true }),
+  ).toBe(false);
+  expect(
+    isHarnessUnsigned(
+      "claude",
+      { ...unknownAuth, routeId: "anthropic-work" },
+      { claude: "signedOut" },
+      { local: true },
+    ),
+  ).toBe(false);
+  expect(isHarnessUnsigned("claude-sr2", unknownAuth, { claude: "signedOut" }, { local: true })).toBe(false);
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "signedOut" }, { local: false })).toBe(false);
+  expect(isHarnessUnsigned("claude", unknownAuth, { claude: "signedOut" }, { local: true, pending: true })).toBe(false);
+  expect(isHarnessUnsigned("claude", unknownAuth, {}, { local: true })).toBe(false);
+  const bound = boundFamilyRoutes({
+    routes: [
+      { id: "claude-token", enabled: true, families: ["claude"] },
+      { id: "codex-off", enabled: false, families: ["codex"] },
+      { id: "antigravity-2", enabled: true, signedIn: true, families: ["antigravity"] },
+      { id: "gemini-out", enabled: true, signedIn: false, families: ["gemini"] },
+    ],
+    bindings: { families: { claude: "claude-token", codex: "codex-off", gemini: "gemini-out" } },
+  });
+  expect(bound.has("claude")).toBe(true);
+  expect(bound.has("codex")).toBe(false);
+  expect(bound.has("antigravity")).toBe(true);
+  expect(bound.has("gemini")).toBe(false);
+});
+
+test("UnsignedTopStrip renders lead/detail with Switch model and Add account actions", async () => {
+  const { UnsignedTopStrip } = await import("./UnsignedTopStrip");
+  const { registerAddAccountOpener, registerPicker } = await import("./pickerOpeners");
+  let pickerOpened = 0;
+  let addOpened = 0;
+  const stopPicker = registerPicker("Model", () => {
+    pickerOpened += 1;
+  });
+  const stopAdd = registerAddAccountOpener(() => {
+    addOpened += 1;
+  });
+  const host = installDom();
+  root = createRoot(host);
+  try {
+    await act(async () => {
+      root!.render(<UnsignedTopStrip lead="No Claude account connected." detail="Add an account to send messages." />);
+    });
+    const alert = host.querySelector<HTMLElement>('.acpmux-composer-remote-note[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("No Claude account connected.");
+    expect(alert?.textContent).toContain("Add an account to send messages.");
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Switch model", "Add account"]);
+    await click(buttons[0]!);
+    expect(pickerOpened).toBe(1);
+    await click(buttons[1]!);
+    expect(addOpened).toBe(1);
+  } finally {
+    stopPicker();
+    stopAdd();
+  }
+});
+
+test("footer defaults built-in CLI login label to discovered email address instead of CLI login", async () => {
+  const { rememberAccountEmails, setAccountLabel } = await import("../../pages/shared/accountLabels");
+  rememberAccountEmails({ "codex-login": "lucas@manaflow.ai" });
+  try {
+    await openMenu([claude, codex], "medium", undefined, {
+      family: "codex",
+      current: "codex-Sol",
+      accounts: { accounts: [], family: "codex" },
+    });
+    const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+    expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("lucas@manaflow.ai");
+    // A custom label overrides the email default.
+    await act(async () => {
+      setAccountLabel("codex-login", "Work Codex");
+    });
+    await settle();
+    expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Work Codex");
+  } finally {
+    setAccountLabel("codex-login", null);
+    rememberAccountEmails({ "codex-login": null });
+  }
+});
+
+test("openAddAccount opens a closed model picker directly to the inline Add Account panel", async () => {
+  const { openAddAccount } = await import("./pickerOpeners");
+  await openMenu(
+    undefined,
+    "medium",
+    { state: "signedOut", source: "authCheck", evidenceAt: 1, harness: "claude", host: null },
+    { accounts: { accounts: [], family: "claude" } },
+  );
+  // Close the picker via Escape, then invoke openAddAccount() as the below-composer button does.
+  await press("Escape");
+  expect(document.querySelector(".acpmux-cols")).toBeNull();
+  let opened = false;
+  await act(async () => {
+    opened = openAddAccount();
+  });
+  await settle();
+  expect(opened).toBe(true);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).not.toBeNull();
+});
+
+test("unsigned Claude Code footer never repeats Claude Code before No Claude account even when logInLabel is set", async () => {
+  const claudeWithLoginLabel: QuickFamily = {
+    ...claudeCode,
+    logIn: () => undefined,
+    logInLabel: SIGN_IN_CLAUDE,
+  };
+  await openMenu(
+    [claudeWithLoginLabel, codex],
+    "medium",
+    { state: "signedOut", source: "authCheck", evidenceAt: 1, harness: "claude", host: null },
+    { accounts: { accounts: [], family: "claude" } },
+  );
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.querySelector(".acpmux-cols-profile-harness")).toBeNull();
+  expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("No Claude account");
+  expect(foot.querySelector(".acpmux-cols-profile-bar")?.getAttribute("title")).toBe("No Claude account");
+});
+
+test("Codex accounts view hides internal acp and app-server transports and the Harness section when SR2 is absent", async () => {
+  const codexAcp: QuickFamily = {
+    ...codex,
+    id: "codex-acp",
+    name: "Codex (acp)",
+  };
+  const codexAppServer: QuickFamily = {
+    ...codex,
+    id: "codex-app-server",
+    name: "Codex (app-server)",
+  };
+  await openMenu([claude, codex, codexAcp, codexAppServer], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    accounts: { accounts: [], family: "codex" },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  // Single account keeps the clean split + Add account footer instead of counting transport routes.
+  expect(foot.hasAttribute("data-split")).toBe(true);
+  await openCard();
+  const panel = accountsPanel()!;
+  expect(panel.querySelector('[role="group"][aria-label="Harness"]')).toBeNull();
+  expect(panel.textContent).not.toContain("Codex (acp)");
+  expect(panel.textContent).not.toContain("Codex (app-server)");
+  expect(panel.textContent).not.toContain("Accounts on Codex");
+});
+
+test("open model picker tracks vertical chip moves on composer resize while keeping horizontal anchor pinned", async () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  const observed: Element[] = [];
+  const prevResizeObserver = (globalThis as Record<string, unknown>).ResizeObserver;
+  class FakeResizeObserver {
+    private cb: ResizeObserverCallback;
+    constructor(cb: ResizeObserverCallback) {
+      this.cb = cb;
+      callbacks.push(cb);
+    }
+    observe(el: Element) {
+      observed.push(el);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  (globalThis as Record<string, unknown>).ResizeObserver = FakeResizeObserver;
+  try {
+    let chipRect = { x: 400, y: 200, left: 400, top: 200, right: 520, bottom: 226, width: 120, height: 26 };
+    await openMenu([claude, codex], "medium", undefined, {
+      family: "claude",
+      current: "claude-Opus",
+      accounts: { accounts: [], family: "claude" },
+    });
+    const chipEl = chip();
+    const box = chipEl.parentElement!;
+    box.classList.add("nt-box");
+    chipEl.getBoundingClientRect = () => ({ ...chipRect, toJSON: () => chipRect }) as DOMRect;
+
+    // Close and reopen so the observer binds to `.nt-box` and pins initial bounds.
+    await press("Escape");
+    callbacks.length = 0;
+    observed.length = 0;
+    await click(chipEl);
+    expect(observed).toContain(box);
+
+    // Simulate a 38px vertical shift AND a 24px horizontal width rename while the menu stays open.
+    chipRect = { x: 376, y: 238, left: 376, top: 238, right: 520, bottom: 264, width: 144, height: 26 };
+    await act(async () => {
+      for (const cb of callbacks) cb([], {} as ResizeObserver);
+    });
+    await settle();
+
+    expect(popup()).not.toBeNull();
+    expect(chipEl.getBoundingClientRect().top).toBe(238);
+  } finally {
+    if (prevResizeObserver === undefined) delete (globalThis as Record<string, unknown>).ResizeObserver;
+    else (globalThis as Record<string, unknown>).ResizeObserver = prevResizeObserver;
+  }
+});
+
+test("duplicate-email CLI login and subscription collapse into one row, keep single-account footer, and API key stays separate", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    accounts: {
+      family: "codex",
+      active: "chatgpt-2",
+      scope: "family",
+      builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+      accounts: [
+        {
+          id: "chatgpt-2",
+          name: "ChatGPT 2",
+          kind: "direct-subscription",
+          email: "lucas@cmux.dev",
+          signedIn: true,
+        },
+      ],
+    },
+  });
+  // Merged into 1 email account -> Quiet Footer Swap keeps the split + Add account button.
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.hasAttribute("data-split")).toBe(true);
+  expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("lucas@cmux.dev");
+  await openCard();
+  const names = [
+    ...accountsPanel()!.querySelectorAll(".acpmux-cols-accounts-body [role=button] .acpmux-cols-name"),
+  ].map((node) => node.textContent);
+  expect(names).toEqual(["lucas@cmux.dev"]);
+});
+
+test("merged email row picks the healthiest working method while API keys with the same email stay separate", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    accounts: {
+      family: "codex",
+      active: "work-sub",
+      scope: "chat",
+      builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+      accounts: [
+        {
+          id: "work-sub",
+          name: "Work",
+          kind: "direct-subscription",
+          email: "work@acme.com",
+          signedIn: true,
+        },
+        {
+          id: "chatgpt-broken",
+          name: "ChatGPT 2",
+          kind: "direct-subscription",
+          email: "lucas@cmux.dev",
+          signedIn: false,
+        },
+        {
+          id: "api-key",
+          name: "API key",
+          kind: "direct-api-key",
+          email: "lucas@cmux.dev",
+          signedIn: true,
+        },
+      ],
+    },
+  });
+  await openCard();
+  const rows = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]")];
+  expect(rows.map((node) => node.querySelector(".acpmux-cols-name")?.textContent)).toEqual([
+    "Work",
+    "lucas@cmux.dev",
+    "API key",
+  ]);
+  // Picking lucas@cmux.dev chooses built-in (routeId: null) because built-in is signedIn while chatgpt-broken is not.
+  await click(rows[1]!);
+  expect(calls.routes).toEqual([null]);
+  expect(calls.defaults).toEqual(["codex:null"]);
+});
+
+test("switching back to built-in is enabled when scope is family and clears family default", async () => {
+  const familyCalls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "max",
+      scope: "family",
+      accounts: [{ id: "max", name: "Max", kind: "direct-subscription" }],
+    },
+  });
+  await openCard();
+  const builtinRow = [
+    ...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]"),
+  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login")!;
+  expect(builtinRow.getAttribute("aria-disabled")).toBeNull();
+  await click(builtinRow);
+  expect(familyCalls.routes).toEqual([null]);
+  expect(familyCalls.defaults).toEqual(["claude:null"]);
+});
+
+test("switching back to built-in stays disabled when scope is workspace", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "max",
+      scope: "workspace",
+      accounts: [{ id: "max", name: "Max", kind: "direct-subscription" }],
+    },
+  });
+  await openCard();
+  const wsBuiltin = [
+    ...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]"),
+  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login")!;
+  expect(wsBuiltin.getAttribute("aria-disabled")).toBe("true");
+});
+
+test("failed account switch stays in the accounts view showing the error message", async () => {
+  await openMenu([claude, codex], "medium", undefined, { failSwitch: true });
+  await openCard();
+  const work = [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+    node.textContent?.includes("Work key"),
+  )!;
+  await click(work);
+  expect(accountsPanel()).not.toBeNull();
+  expect(accountsPanel()!.textContent).toContain("Couldn’t switch account");
+});
+
+test("onAdded auto-binds the newly added route when unsigned and triggers recheckAuth", async () => {
+  const calls = await openMenu(
+    [claude, codex],
+    "medium",
+    { state: "signedOut", source: "authCheck", evidenceAt: 1, harness: "claude", host: null },
+    {
+      family: "claude",
+      accounts: { accounts: [], family: "claude" },
+      signInCtx: { signedOut: { claude: "claude login" }, harnessAuth: { claude: "signedOut" } },
+    },
+  );
+  await click(popup().querySelector<HTMLButtonElement>(".acpmux-cols-profile-add")!);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  await click(inlineAdd.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+  expect(calls.added).toHaveLength(1);
+  expect(calls.routes).toEqual([calls.added[0]!.id]);
+  expect(calls.defaults).toEqual([`claude:${calls.added[0]!.id}`]);
+  expect(calls.recheckAuthCalls).toBe(1);
+});
+
+test("New Tab lists and switches family accounts via listFamily and setDefault without a sessionId", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: (family) => ({
+      family,
+      active: "work-codex",
+      scope: "family",
+      ids: ["work-codex", "personal-codex", "codex-login"],
+      accounts: [
+        { id: "work-codex", name: "Work Codex", kind: "direct-subscription" },
+        { id: "personal-codex", name: "Personal Codex", kind: "direct-subscription" },
+      ],
+    }),
+  });
+  expect(calls.listFamilyCalls).toEqual(["codex"]);
+  expect(profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Work Codex");
+  await openCard();
+  const personal = [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+    node.textContent?.includes("Personal Codex"),
+  )!;
+  await click(personal);
+  expect(calls.routes).toEqual([]);
+  expect(calls.defaults).toEqual(["codex:personal-codex"]);
+  expect(accountsPanel()).toBeNull();
+  // The footer names the picked account at once, and the rows keep their order while the menu
+  // stays open: only the check moves.
+  expect(profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Personal Codex");
+  await openCard();
+  const rows = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  expect(rows.map((row) => row.querySelector(".acpmux-cols-name")?.textContent)).toEqual([
+    "Work Codex",
+    "CLI login",
+    "Personal Codex",
+  ]);
+  expect(rows[2]!.hasAttribute("data-current")).toBe(true);
+});
+
+test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
+  const codexAppServer: QuickFamily = {
+    ...codex,
+    id: "codex-app-server",
+    name: "Codex",
+    accountFamily: "codex",
+    note: "Signed out",
+    logIn: () => undefined,
+  };
+  await openMenu([claude, codexAppServer], "medium", undefined, {
+    family: "codex-app-server",
+    current: "codex-Sol",
+    accounts: {
+      family: "codex",
+      active: "chatgpt-2",
+      scope: "family",
+      accounts: [{ id: "chatgpt-2", name: "lucas@cmux.dev", kind: "chatgpt-plan", signedIn: true }],
+    },
+    signInCtx: {
+      harnessAuth: { "codex-app-server": "signedOut", codex: "signedOut" },
+      activeFamilyRoutes: new Set(["codex"]),
+    },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.hasAttribute("data-unsigned")).toBe(false);
+  expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("lucas@cmux.dev");
+});
+
+test("footer keeps harness name before an email starting with the brand name and shows email under custom route labels", async () => {
+  const { setAccountLabel } = await import("../../pages/shared/accountLabels");
+  try {
+    await openMenu([claude, codex], "medium", undefined, {
+      family: "claude",
+      accounts: {
+        family: "claude",
+        active: "c1",
+        scope: "chat",
+        accounts: [{ id: "c1", name: "Claude 2", kind: "direct-subscription", email: "claude@company.com" }],
+      },
+    });
+    const foot = profileFooter()!;
+    expect(foot.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
+    expect(foot.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("claude@company.com");
+
+    await act(async () => {
+      setAccountLabel("c1", "Work");
+    });
+    await settle();
+    await openCard();
+    expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe("Work");
+    expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent).toBe(
+      "claude@company.com",
+    );
+  } finally {
+    setAccountLabel("c1", null);
+  }
+});
+
+test("openAddAccount while menu is open on another tab switches back to the chat's harness before opening Add Account", async () => {
+  const { openAddAccount } = await import("./pickerOpeners");
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: { accounts: [], family: "claude" },
+  });
+  await click(tab("Codex"));
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).toBeNull();
+  await act(async () => {
+    openAddAccount();
+  });
+  await settle();
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(inlineAdd).not.toBeNull();
+  expect(inlineAdd.querySelector(".acpmux-add-account-subtitle")?.textContent).toBe("Add Claude account");
+});
+
+test("UnsignedTopStrip stops pointerdown/mousedown propagation on Switch model to prevent outside-press bounce", async () => {
+  const { UnsignedTopStrip } = await import("./UnsignedTopStrip");
+  const host = installDom();
+  root = createRoot(host);
+  let docPointerDowns = 0;
+  let docMouseDowns = 0;
+  const onDocPointer = () => {
+    docPointerDowns += 1;
+  };
+  const onDocMouse = () => {
+    docMouseDowns += 1;
+  };
+  document.addEventListener("pointerdown", onDocPointer);
+  document.addEventListener("mousedown", onDocMouse);
+  try {
+    await act(async () => {
+      root!.render(<UnsignedTopStrip lead="No Claude account connected." detail="Add an account to send messages." />);
+    });
+    const switchBtn = host.querySelector<HTMLButtonElement>(".acpmux-unsigned-strip-ghost")!;
+    await act(async () => {
+      switchBtn.dispatchEvent(new dom!.window.Event("pointerdown", { bubbles: true }));
+      switchBtn.dispatchEvent(new dom!.window.Event("mousedown", { bubbles: true }));
+    });
+    expect(docPointerDowns).toBe(0);
+    expect(docMouseDowns).toBe(0);
+  } finally {
+    document.removeEventListener("pointerdown", onDocPointer);
+    document.removeEventListener("mousedown", onDocMouse);
+  }
+});
+
+test("signed-out Codex with in-place signIn opens AddAccountPanel instead of stealing focus to a terminal login", async () => {
+  let terminalLogins = 0;
+  const codexSignedOut: QuickFamily = {
+    ...codex,
+    accountFamily: "codex",
+    note: "Signed out",
+    logIn: () => {
+      terminalLogins += 1;
+    },
+    logInLabel: "Sign in to Codex",
+  };
+  await openMenu([codexSignedOut, claude], "medium", undefined, {
+    family: "codex",
+    accounts: { accounts: [], family: "codex" },
+    accountSignIn: { run: async () => ({ ok: true, value: {} }) },
+  });
+  await click(profileFooter()!);
+  const inlineAdd = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]');
+  expect(inlineAdd).not.toBeNull();
+  expect(inlineAdd?.querySelector(".acpmux-add-account-subtitle")?.textContent).toBe("Add ChatGPT account");
+  expect(terminalLogins).toBe(0);
+});
+
+test("subscription rows show no plan line (not the plan, Subscription or OAuth)", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "c1",
+      scope: "chat",
+      accounts: [
+        { id: "c1", name: "Claude 2", kind: "direct-subscription", email: "ultra@cmux.dev", plan: "max_20x" },
+        { id: "c2", name: "Claude 3", kind: "direct-subscription", email: "sub@cmux.dev" },
+      ],
+    },
+  });
+  await openCard();
+  // The plan stays in Settings > Models; the picker lists accounts by email only.
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")).toBeNull();
+  expect(accountsPanel()!.textContent).not.toContain("Claude Ultra");
+  const subRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
+    (row) => row.querySelector(".acpmux-cols-name")?.textContent === "sub@cmux.dev",
+  );
+  expect(subRow?.querySelector(".acpmux-cols-acct-sub")).toBeNull();
+  expect(accountsPanel()!.textContent).not.toContain("Subscription");
+  expect(accountsPanel()!.textContent).not.toContain("OAuth");
+});
+
+test("running model keeps its catalog reasoning levels when the session has not reported effort yet", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["low", "medium", "high", "xhigh"] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    noEffort: true,
+    landsPicks: true,
+  });
+  expect(tune().querySelector(".acpmux-cols-none")).toBeNull();
+  expect(levels().map((choice) => choice.name)).toEqual(["Low", "Medium", "High", "Extra High"]);
+  // Clicking a fallback level still lands through onModelEffort while the live effort option is absent.
+  const highRow = [...tune().querySelectorAll<HTMLElement>("[role=radio]")].find(
+    (node) => node.querySelector(".acpmux-cols-name")?.textContent === "High",
+  )!;
+  await click(highRow);
+  expect(calls.efforts).toEqual(["high"]);
+});
+
+// Antigravity signs in through its own CLI (`agy acp --login`): a footer reading "No Antigravity account" with a
+// chevron opened an accounts view with nothing to pick (2026-12-16). Not connected, the footer is its Log in.
+const antigravity: QuickFamily = {
+  id: "antigravity",
+  name: "Antigravity",
+  accountFamily: "antigravity",
+  loginCommand: "agy acp --login",
+  models: [model("antigravity", "Gemini 4 Neon")],
+  more: [],
+};
+
+test("a signed-out Antigravity footer offers Log in, which runs agy's own login", async () => {
+  const logins: [string, string][] = [];
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+    signInCtx: {
+      harnessAuth: { antigravity: "signedOut" },
+      logIn: (harness: string, command: string) => {
+        logins.push([harness, command]);
+      },
+    },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  const bar = foot.querySelector<HTMLElement>(".acpmux-cols-profile-bar")!;
+  expect(bar.hasAttribute("data-log-in")).toBe(true);
+  expect(bar.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Log In");
+  expect(foot.textContent).not.toContain("No Antigravity account");
+  // A button that acts, not a row that opens an empty accounts view.
+  expect(bar.querySelector(".acpmux-cols-profile-right")).toBeNull();
+  await click(bar);
+  expect(logins).toEqual([["antigravity", "agy acp --login"]]);
+  // The login runs in its terminal: the menu closes, no empty accounts view opened.
+  expect(document.querySelector(".acpmux-cols-accounts")).toBeNull();
+});
+
+test("an Antigravity tab with no models yet and no health read never claims No Antigravity account", async () => {
+  const unprobed: QuickFamily = { ...antigravity, models: [] };
+  await openMenu([unprobed, claude], "medium", undefined, {
+    family: "antigravity",
+    current: null,
+    accounts: { accounts: [], family: "antigravity" },
+    signInCtx: { logIn() {} },
+  });
+  const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
+  expect(foot.textContent).not.toContain("No Antigravity account");
+  expect(foot.querySelector("[data-log-in]")).toBeNull();
+});
+
+test("a signed-out Antigravity footer's Log In signs in in place when acpmux can, never in a terminal", async () => {
+  const logins: string[] = [];
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    accounts: { accounts: [], family: "antigravity" },
+    accountSignIn: { run: async () => ({ ok: true, value: {} }) },
+    signInCtx: {
+      harnessAuth: { antigravity: "signedOut" },
+      logIn: (harness: string) => {
+        logins.push(harness);
+      },
+    },
+  });
+  const bar = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot .acpmux-cols-profile-bar")!;
+  expect(bar.hasAttribute("data-log-in")).toBe(true);
+  await click(bar);
+  expect(popup().querySelector('[data-testid="add-account-inline"]')).not.toBeNull();
+  expect(logins).toEqual([]);
 });

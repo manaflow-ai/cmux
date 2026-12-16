@@ -10322,11 +10322,11 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 103,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -10396,11 +10396,11 @@
         "contextMenus" : [
           {
             "context" : "sidebarBackground",
-            "folder" : null,
+            "folder" : "group",
             "group" : "organize",
             "label" : null,
             "parent" : null,
-            "rank" : 104,
+            "rank" : 201,
             "style" : "item"
           }
         ],
@@ -18361,7 +18361,18 @@
         "canonical_action_id" : "equalizeSplits",
         "cli" : true,
         "default_aliases" : [
-
+          {
+            "keys" : [
+              {
+                "key" : "=",
+                "modifiers" : [
+                  "ctrl",
+                  "cmd"
+                ]
+              }
+            ],
+            "when" : null
+          }
         ],
         "is_palette_visible" : true,
         "palette_family" : null,
@@ -18373,6 +18384,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
+          "shift",
           "cmd"
         ]
       },
@@ -26385,15 +26397,6 @@
         "cli" : "offered",
         "contextMenuExemption" : null,
         "contextMenus" : [
-          {
-            "context" : "tab",
-            "folder" : "new",
-            "group" : "create",
-            "label" : null,
-            "parent" : null,
-            "rank" : 2,
-            "style" : "item"
-          },
           {
             "context" : "newTab",
             "folder" : null,
@@ -46914,10 +46917,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "navigate",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 3,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -47716,17 +47719,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -47971,10 +47966,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "view",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 0,
+            "rank" : 210,
             "style" : "item"
           }
         ],
@@ -48054,10 +48049,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "view",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 1,
+            "rank" : 211,
             "style" : "item"
           }
         ],
@@ -49432,10 +49427,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "inspect",
+            "group" : "view",
             "label" : null,
             "parent" : null,
-            "rank" : 99,
+            "rank" : 1,
             "style" : "item"
           }
         ],
@@ -56689,17 +56684,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 4,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -56769,17 +56756,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 5,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -79095,6 +79074,24 @@
           "name" : "signedInRole",
           "suggestions" : null,
           "title" : "Signed-in Guests"
+        },
+        {
+          "isAskedInPalette" : false,
+          "isRequired" : false,
+          "isSuppliedByTarget" : false,
+          "isTargetDescription" : false,
+          "isTargetName" : false,
+          "kind" : "string",
+          "name" : "team",
+          "suggestions" : {
+            "allowsMultiple" : false,
+            "otherTitle" : null,
+            "pinned" : [
+
+            ],
+            "source" : "cloudTeams"
+          },
+          "title" : "Team"
         }
       ],
       "category" : "agents",
@@ -79112,7 +79109,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Makes a guest link to an agent chat (--target tab:<id>, --surface N, else the chat that runs the command, else the focused chat): the guest sees the chat as you do, including command output and the agent's reasoning, and each message they send waits for you. --ttl (seconds, or 30m, 24h, 7d; default 24h) and --uses (1 to 8; default 1). --role (view or talk) gives the link a role; a guest who opens it without signing in only watches either way. --signed-in-role (talk, the default, or view) says whether a guest signed in to cmux may also send. `cmux share chat --view-only` sends both as view: a link where nobody sends. Returns share_id, url (null when no share service is configured), expires_at (ms), uses_left, session and surface. Errors: share.needs_sign_in, share.room_unreachable (try again), share.room_refused, share.not_a_chat, share.limit.",
+      "description" : "Makes a guest link to an agent chat (--target tab:<id>, --surface N, else the chat that runs the command, else the focused chat): the guest sees the chat as you do, including command output and the agent's reasoning, and each message they send waits for you. --ttl (seconds, or 30m, 24h, 7d; default 24h) and --uses (1 to 8; default 1). --role (view or talk) gives the link a role; a guest who opens it without signing in only watches either way. --signed-in-role (talk, the default, or view) says whether a guest signed in to cmux may also send. `cmux share chat --view-only` sends both as view: a link where nobody sends. --team names a backend team from the Share dialog and always asks the owner to confirm its name and role before minting a scoped token. A team address requires sign-in and cannot combine with --uses or --signed-in-role. Returns share_id, team_id, url (null when no share service is configured), expires_at (ms), uses_left, session and surface. Errors: share.needs_sign_in, share.room_unreachable (try again), share.room_refused, share.not_a_chat, share.limit.",
       "focuses" : false,
       "group" : "AgentShareActionCatalog",
       "hint" : null,
@@ -89197,78 +89194,6 @@
         "machine"
       ],
       "title" : "Reconnect",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "remote",
-      "cliName" : "machine switch",
-      "computed" : {
-        "canonical_action_id" : "machine.switch",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "daily"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "RemoteActionCatalog",
-      "hint" : null,
-      "id" : "machine.switch",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "host",
-        "machine",
-        "switch",
-        "go to",
-        "remote",
-        "ssh",
-        "cloud",
-        "server",
-        "mac",
-        "session"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : "machine",
-      "paletteTargetSource" : "hosts",
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard"
-      ],
-      "symbol" : "server.rack",
-      "targets" : [
-        "machine"
-      ],
-      "title" : "Switch Host…",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -99989,7 +99914,7 @@
         "key" : "=",
         "modifiers" : [
           "ctrl",
-          "shift",
+          "opt",
           "cmd"
         ]
       },
@@ -108508,7 +108433,13 @@
         "palette_tier" : "standard"
       },
       "defaultChord" : null,
-      "defaultShortcut" : null,
+      "defaultShortcut" : {
+        "key" : "b",
+        "modifiers" : [
+          "opt",
+          "cmd"
+        ]
+      },
       "description" : null,
       "focuses" : false,
       "group" : "LayoutActionCatalog",
@@ -108525,9 +108456,13 @@
         "right",
         "show",
         "hide",
-        "frame"
+        "frame",
+        "sidebar",
+        "right sidebar",
+        "dock.json",
+        "controls"
       ],
-      "mainMenu" : null,
+      "mainMenu" : "view",
       "opensWorkspaceContent" : false,
       "paletteTarget" : null,
       "paletteTargetSource" : null,
@@ -108547,7 +108482,9 @@
         "palette" : "offered"
       },
       "surfaces" : [
-        "palette"
+        "palette",
+        "keyboard",
+        "menu"
       ],
       "symbol" : "sidebar.right",
       "targets" : [
@@ -113583,10 +113520,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "inspect",
+            "group" : "view",
             "label" : null,
             "parent" : null,
-            "rank" : 100,
+            "rank" : 0,
             "style" : "item"
           },
           {
@@ -115399,9 +115336,11 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "chief",
         "home",
         "sidebar",
         "section",
+        "add",
         "pin",
         "show"
       ],
@@ -115417,9 +115356,17 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : null,
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 99,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -115433,7 +115380,7 @@
       "targets" : [
 
       ],
-      "title" : "Add Chief to Sidebar",
+      "title" : "Show Chief",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -115467,9 +115414,11 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "chief",
         "home",
         "sidebar",
         "section",
+        "remove",
         "unpin",
         "hide"
       ],
@@ -115500,7 +115449,7 @@
       "targets" : [
 
       ],
-      "title" : "Remove Chief from Sidebar",
+      "title" : "Hide Chief",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -118870,9 +118819,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 100,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -118941,9 +118898,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "group",
+            "group" : "organize",
+            "label" : null,
+            "parent" : null,
+            "rank" : 101,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -119231,9 +119196,17 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : "options",
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 102,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -128307,6 +128280,25 @@
         "source" : "default",
         "when" : null,
         "when_text" : null
+      },
+      {
+        "argument" : null,
+        "arguments" : {
+
+        },
+        "command" : "equalizeSplits",
+        "keys" : [
+          {
+            "key" : "=",
+            "modifiers" : [
+              "ctrl",
+              "cmd"
+            ]
+          }
+        ],
+        "source" : "default",
+        "when" : null,
+        "when_text" : null
       }
     ],
     "scoped_defaults" : [
@@ -129359,7 +129351,7 @@
       "group" : "inspect",
       "id" : "tools",
       "symbol" : "wrench.and.screwdriver",
-      "title" : "Tools"
+      "title" : "Developer Tools"
     },
     {
       "group" : "close",
@@ -129541,7 +129533,6 @@
       "jumpToUnread",
       "keybindings.open",
       "macScreen.open",
-      "machine.switch",
       "newCloudWorkspace",
       "newTab",
       "newTab.default",

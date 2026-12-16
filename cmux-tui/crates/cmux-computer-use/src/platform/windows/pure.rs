@@ -3,6 +3,18 @@
 //! Win32 calls and no crate imports, so the unit tests also run on Linux:
 //! `rustc --edition 2024 --test src/platform/windows/pure.rs`.
 
+/// Byte length of a top-down 32-bit DIB, within the existing axis limits.
+/// A Rust slice cannot describe more than isize::MAX bytes.
+pub fn dib_byte_len(width: i32, height: i32) -> Option<usize> {
+    if !(1..=32768).contains(&width) || !(1..=32768).contains(&height) {
+        return None;
+    }
+    let width = usize::try_from(width).ok()?;
+    let height = usize::try_from(height).ok()?;
+    let bytes = width.checked_mul(height)?.checked_mul(4)?;
+    (bytes <= isize::MAX as usize).then_some(bytes)
+}
+
 /// Virtual-key codes we post or inject (winuser.h).
 pub mod vk {
     pub const BACK: u16 = 0x08;
@@ -149,6 +161,29 @@ pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> 
         }
     }
     out
+}
+
+/// Convert only the clipped visible rectangle of a tightly packed BGRA image.
+/// The source stride remains the full image width; no full RGBA intermediate.
+pub fn bgra_crop_to_rgba(
+    bgra: &[u8],
+    width: usize,
+    height: usize,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+) -> (Vec<u8>, usize, usize) {
+    let x = x.min(width);
+    let y = y.min(height);
+    let w = w.min(width - x);
+    let h = h.min(height - y);
+    if w == 0 || h == 0 {
+        return (Vec::new(), w, h);
+    }
+    let stride = width * 4;
+    let start = y * stride + x * 4;
+    (bgra_to_rgba(&bgra[start..], w, h, stride), w, h)
 }
 
 /// True when every pixel is black: what PrintWindow returns for a window

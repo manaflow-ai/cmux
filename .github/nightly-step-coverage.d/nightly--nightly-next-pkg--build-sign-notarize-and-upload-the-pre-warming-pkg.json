@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-pkg",
+  "step": "Build, sign, notarize and upload the pre-warming .pkg",
+  "pr": "cmux-next-guards.yml:tooling-tests:cmux NEXT installer package and its pre-warm postinstall",
+  "note": "next-pkg.test.sh runs build-pkg.sh and the postinstall on fixtures; signing, notarization and the upload need release-next secrets only the nightly holds (RFD 0134 cut 2, #54859)"
+}

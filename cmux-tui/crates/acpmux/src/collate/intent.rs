@@ -11,8 +11,14 @@ pub enum Intent {
     Fetch { common: PathBuf, git_dir: PathBuf, key: String },
     /// `git ls-remote`; `key` is what a kept answer must match.
     LsRemote { key: String },
+    /// A history walk whose answer is keyed by the repository's current ref tips.
+    /// The key stays valid while those tips stay unchanged, so completed walks can be replayed.
+    HistoryScan { common: PathBuf, key: String },
     /// A whole-tree search or a history scan: it takes a slot. `what` says which, for the ledger.
     Scan { what: &'static str },
+    /// A `gh` read (`gh api` GET, `gh pr view`, ...): one in flight answers every identical one;
+    /// `revalidate`: a plain `gh api` GET, asked again with its `ETag` (slice 2, `gh.rs`).
+    GhRead { key: String, revalidate: bool },
     /// Anything else: run as asked.
     Pass,
 }
@@ -139,9 +145,19 @@ fn upstream_of(git: &str, repo: &Path, git_dir: &Path) -> Value {
         .output();
     match out {
         // 0: found; 1: no such keys (no upstream). Anything else: unknown, so not shared.
+        // Only what the upstream is goes in the key, never the branch's own name: git prints
+        // `branch.agent3.merge refs/heads/main`, and ten agents' branches tracking one upstream
+        // (`git worktree add -b agentN ... origin/main`) write the same FETCH_HEAD, so they must
+        // share one fetch. With the name in the key each had its own and every fetch ran, one at
+        // a time under the repository's lock (80 of 80 reads, ten deep in a queue, at 75 ms RTT).
         Ok(o) if o.status.code() == Some(0) || o.status.code() == Some(1) => {
-            let mut lines: Vec<String> =
-                String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect();
+            let mut lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| match l.split_once(' ') {
+                    Some((k, v)) => format!("{} {v}", k.rsplit('.').next().unwrap_or(k)),
+                    None => l.rsplit('.').next().unwrap_or(l).to_owned(),
+                })
+                .collect();
             lines.sort();
             json!(lines)
         }
@@ -250,13 +266,114 @@ fn classify_git(args: &[String], cwd: &Path, git: &str) -> Intent {
         }
         "log" | "rev-list" | "whatchanged" => {
             if history_scan(sub, rest) {
-                Intent::Scan { what: "history" }
+                let Some((_, common)) = git_dirs(git, &repo) else { return Intent::Pass };
+                let Some(key) = history_key(git, &repo, &common, &configs, rest) else {
+                    return Intent::Pass;
+                };
+                Intent::HistoryScan { common, key }
             } else {
                 Intent::Pass
             }
         }
         _ => Intent::Pass,
     }
+}
+
+/// A stable key for a history walk. Git history output depends on the arguments, repository
+/// configuration and the tips it can reach. Including every ref tip is conservative and avoids
+/// replaying a result after any branch or tag moved, while still letting repeated polls reuse a
+/// completed walk indefinitely.
+fn history_key(
+    git: &str,
+    repo: &Path,
+    common: &Path,
+    configs: &[String],
+    rest: &[String],
+) -> Option<String> {
+    // Reflog walks depend on the append-only logs/ files, which are not represented by ref tips.
+    // Leave those calls untouched until their reflog state has a similarly cheap key.
+    if rest.iter().any(|arg| arg == "--reflog") {
+        return None;
+    }
+    let refs = ref_tips(git, repo)?;
+    let config = git_config_key(git, repo)?;
+    Some(
+        json!({
+            "common": common,
+            "refs": refs,
+            "config": config,
+            "configs": configs,
+            "args": rest,
+            "env": history_env_key(),
+        })
+        .to_string(),
+    )
+}
+
+/// Hash the effective Git configuration without putting values such as credentials in the key.
+fn git_config_key(git: &str, repo: &Path) -> Option<String> {
+    let out = cmux_process::Command::new(git)
+        .arg("-C")
+        .arg(repo)
+        .args(["config", "--null", "--list"])
+        .env(DONE_ENV, "1")
+        .stdin(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| crate::sha256::sha256_hex(&out.stdout))
+}
+
+/// The reachable ref tips, plus HEAD when it is detached. `for-each-ref` is local and does not
+/// invoke a remote, so asking for the key cannot add network work to the collated command.
+fn ref_tips(git: &str, repo: &Path) -> Option<Vec<String>> {
+    let out = cmux_process::Command::new(git)
+        .arg("-C")
+        .arg(repo)
+        .args(["for-each-ref", "--format=%(refname) %(objectname)"])
+        .env(DONE_ENV, "1")
+        .stdin(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut refs: Vec<String> =
+        String::from_utf8(out.stdout).ok()?.lines().map(str::to_owned).collect();
+    let head = cmux_process::Command::new(git)
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .env(DONE_ENV, "1")
+        .stdin(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .output()
+        .ok()?;
+    if head.status.success() {
+        if let Ok(head) = String::from_utf8(head.stdout) {
+            if let Some(tip) = head.lines().next() {
+                if !refs.iter().any(|r| r.ends_with(&format!(" {tip}"))) {
+                    refs.push(format!("HEAD {tip}"));
+                }
+            }
+        }
+    }
+    refs.sort_unstable();
+    Some(refs)
+}
+
+/// Hash output-affecting environment knobs rather than placing their values in the on-disk key.
+fn history_env_key() -> String {
+    let mut env: Vec<(String, String)> = std::env::vars()
+        .filter(|(name, _)| {
+            name.starts_with("GIT_")
+                || name.starts_with("LC_")
+                || matches!(name.as_str(), "LANG" | "TZ" | "COLUMNS" | "LINES" | "PAGER")
+        })
+        .collect();
+    env.sort_unstable();
+    crate::sha256::sha256_hex(serde_json::to_string(&env).unwrap_or_default().as_bytes())
 }
 
 /// Whether `git SUB REST` walks much of history: all refs, a content search (`-S`, `-G`, `-L`,

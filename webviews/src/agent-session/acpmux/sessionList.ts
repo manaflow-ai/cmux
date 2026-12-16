@@ -26,6 +26,8 @@ export type AcpmuxSessionEntry = {
   /** The harness's own chat id (Claude Code's session id); the device chat index lists it too. */
   agentSessionId?: string;
   status?: string;
+  /** The session's current mode from the list, before its full mode options arrive. */
+  currentModeId?: string;
   model?: string;
   /** Harness thinking effort, when the summary supplies it. */
   effort?: string;
@@ -334,6 +336,7 @@ export function sessionEntry(session: Record<string, any> & { sessionId: string 
     harness: session.harness,
     agentSessionId: text(session.agentSessionId),
     status: session.status,
+    currentModeId: text(session.currentModeId),
     model: text(session.model),
     effort: text(session.effort),
     cwd: typeof session.cwd === "string" ? session.cwd : undefined,

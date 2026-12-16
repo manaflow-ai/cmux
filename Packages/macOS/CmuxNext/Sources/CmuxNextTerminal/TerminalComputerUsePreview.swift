@@ -2,6 +2,7 @@ public import AppKit
 import CmuxAgentCursorKit
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextWakeups
 import ImageIO
 import QuartzCore
 
@@ -143,8 +144,10 @@ public final class TerminalComputerUsePreview: NSView {
     /// The done session whose linger ran out: hidden until it runs again.
     private var settled: String?
     private var fadeGeneration = 0
-    /// The pending linger of a done card, with its session.
-    private var linger: (session: String, task: Task<Void, Never>)?
+    /// The session of the done card whose linger is pending.
+    private var linger: String?
+    /// The linger's one-shot deadline; `lingerEnded` checks `linger` again, so a fire claimed before a reset is moot.
+    private let lingerTimer = DemandTimer(owner: "terminal.computer-use-preview.linger")
     /// How long a done card stays here (tests shorten it).
     var lingerDuration: Duration = TerminalComputerUsePreview.doneLinger
     /// Dragging, manual resizing and the expand button (on by default). Off, the card is the top
@@ -325,32 +328,38 @@ public final class TerminalComputerUsePreview: NSView {
             if settled == card.session { settled = nil }
             return
         }
-        guard linger?.session != card.session, settled != card.session else { return }
+        guard linger != card.session, settled != card.session else { return }
         endLinger()
         let session = card.session
-        let duration = lingerDuration
-        // task-owner: one done card's linger; a running card, another session or a hide ends it (`linger`).
-        let task = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled else { return }
+        linger = session
+        lingerTimer.schedule(after: lingerDuration) { @MainActor [weak self] in
             self?.lingerEnded(session)
         }
-        linger = (session, task)
     }
 
     private func endLinger() {
-        linger?.task.cancel()
+        lingerTimer.cancel()
         linger = nil
     }
 
     /// The done card of `session` stayed its linger: it fades and goes until the session runs again.
     private func lingerEnded(_ session: String) {
-        guard linger?.session == session, card?.session == session, card?.done == true else { return }
+        guard linger == session, card?.session == session, card?.done == true else { return }
         linger = nil
         settled = session
         guard !isHidden else { return }
         fadeGeneration += 1
         let gen = fadeGeneration
+        // An unattached view has no Core Animation presentation tree. Motion accepts the fade,
+        // but AppKit does not reliably deliver its completion until the view enters a window.
+        // Settle it synchronously so an offscreen card reaches the same hidden state as a mounted one.
+        if window == nil {
+            Motion.withoutAnimation { self.animator().alphaValue = 0 }
+            isHidden = true
+            Motion.withoutAnimation { self.animator().alphaValue = 1 }
+            superview?.needsLayout = true
+            return
+        }
         Motion.overlays.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in
             // A card that ran again during the fade stays (``show(_:)`` retargeted its alpha back).
             guard let self, self.fadeGeneration == gen, self.settled == session, self.card?.session == session else { return }

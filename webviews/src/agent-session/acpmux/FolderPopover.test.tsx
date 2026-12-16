@@ -26,6 +26,7 @@ async function openPicker(
   ],
   props: Partial<React.ComponentProps<typeof FolderPopover>> = {},
 ) {
+  dom?.window.close();
   dom = new JSDOM("<!doctype html><main></main>", { url: "http://localhost/", pretendToBeVisual: true });
   const { window } = dom;
   const globals = {
@@ -43,7 +44,8 @@ async function openPicker(
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
+  // A test that opens the picker twice keeps what was there before the first window, not the first window.
+  if (saved.length === 0) saved = Object.keys(globals).map((key) => [key, key in scope, scope[key]]);
   Object.assign(scope, globals);
   const mount = window.document.querySelector("main")!;
   root = createRoot(mount);
@@ -175,8 +177,8 @@ test("a folder row of this Mac draws the project's badge, as the chip does", asy
     { id: root, label: "cmux", repo: { root, top: root, name: "cmux-workspace", branch: "main" } },
     { id: "/projects/site", label: "site" },
   ]);
-  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-row[title]")];
-  expect(rows.map((row) => row.title)).toEqual([root, "/projects/site"]);
+  const rows = [...popup().querySelectorAll<HTMLElement>(".acpmux-location-row[data-path]")];
+  expect(rows.map((row) => row.dataset.path)).toEqual([root, "/projects/site"]);
   for (const row of rows) {
     expect(row.querySelector(".acpmux-project-badge")).not.toBeNull();
     expect(row.querySelector('[data-icon="folder"]')).toBeNull();

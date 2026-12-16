@@ -646,21 +646,30 @@ impl Hub {
         let read = tokio::task::spawn_blocking(move || {
             if fam == "claude" {
                 let Ok(mut input) = std::fs::File::open(&file) else {
-                    return (Vec::new(), 0, None);
+                    return (Vec::new(), 0, None, Default::default());
                 };
-                let page = crate::adopt_replay::claude_page_with_turns_open(
+                // A forked transcript starts with what it copied from its parent: that shows from the
+                // parent, so the seed starts at the fork's own work (`fork_lineage.rs`), and the
+                // cursor goes on there even when the whole fork fits in this page.
+                let floor = super::fork_lineage::own_floor(&file);
+                let page = crate::adopt_replay::claude_page_with_turns_from(
                     &mut input,
                     None,
                     crate::adopt_replay::PAGE_TURNS,
+                    floor,
                 );
-                let mark = super::native_history::mark(&mut input, page.start);
-                (page.turns, page.start, mark)
+                let before = if page.start == 0 { floor } else { page.start };
+                let mark = super::native_history::mark(&mut input, before);
+                // Its subagents' files, so each Agent call shows as its subagent
+                // (`adopt_subagents.rs`).
+                let agents = crate::adopt_subagents::AgentFiles::beside(&file);
+                (page.turns, before, mark, agents)
             } else {
-                (crate::adopt_replay::read(&fam, &file), 0, None)
+                (crate::adopt_replay::read(&fam, &file), 0, None, Default::default())
             }
         })
         .await;
-        let Ok((turns, before, mark)) = read else { return false };
+        let Ok((turns, before, mark, agents)) = read else { return false };
         if turns.is_empty() {
             return false;
         }
@@ -679,7 +688,10 @@ impl Hub {
             let ids = (format!("adopted-{i}"), format!("adopted-prompt-{i}"));
             // Each record keeps the transcript's time, so a fork through it cuts Claude's
             // transcript there (`fork_at.rs`) and the turn shows its real time.
-            let records = super::native_history::turn_records(turn, &agent_sid, &ids.0, &ids.1);
+            let subagents = (family == "claude").then_some((session.id.as_str(), &agents));
+            let records = super::native_history::turn_records_with(
+                turn, &agent_sid, &ids.0, &ids.1, subagents,
+            );
             self.append_past_turn(session, records);
         }
         true
@@ -732,16 +744,48 @@ impl Hub {
         records: Vec<super::native_history::TurnRecord>,
     ) {
         let mut turn_seq = 0;
+        let mut subagents = false;
+        let running_before =
+            session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count();
         for record in records {
             let mut msg = record.msg;
             if record.names_turn {
                 msg.set("turnSeq", json!(turn_seq));
+            }
+            // A past subagent's records carry the subagent model a live one's do (`tap.rs`), so
+            // every client draws it; past, they never change what runs in the background.
+            if matches!(
+                record.kind,
+                "subagent_spawned" | "subagent_state_update" | "subagent_progress"
+            ) && let Some(params) = msg.get_mut("params")
+            {
+                self.annotate_past_subagent(session, params, record.at);
+                subagents = true;
             }
             let seq = self.append_at(session, record.dir, record.kind, msg, None, record.at).0.seq;
             if record.kind == "turn_started" {
                 turn_seq = seq;
             }
         }
+        if subagents {
+            let running =
+                session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count();
+            if running != running_before {
+                self.subagents_running(session, running);
+            }
+            self.refresh_work_below(session);
+        }
+    }
+
+    /// Annotates one past subagent record of `session` as the tap annotates a live one.
+    fn annotate_past_subagent(&self, session: &Session, params: &mut Value, at: Option<u64>) {
+        let (own, retired) = session
+            .read_meta(|m| (m.agent_session_id.clone(), m.retired_agent_session_ids.clone()));
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_own(own.as_deref());
+        tree.set_chat(&session.id);
+        tree.set_roots(own.iter().chain(&retired).map(String::as_str));
+        tree.annotate_at(params, false, at.unwrap_or_else(crate::store::now_ms));
     }
 }
 
@@ -752,6 +796,10 @@ mod page_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "adoption_profile_tests.rs"]
 mod profile_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "adoption_subagents_tests.rs"]
+mod subagents_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod unavailable_resume_tests {
