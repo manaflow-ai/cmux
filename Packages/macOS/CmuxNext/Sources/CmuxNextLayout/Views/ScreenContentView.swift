@@ -290,7 +290,7 @@ final class ScreenContentView: NSView {
         reconcilePasses += 1
         applyCamera()
         reconciledScale = scale
-        baseGeometry = layoutGeometry(shown, style: style, scale: scale, previous: baseGeometry)
+        baseGeometry = LayoutTreeWireGeometry.compute(for: self, shown, style: style, scale: scale, previous: baseGeometry)
         geometry = baseGeometry.shiftingAreas(areaOffsets).shiftingRows(rowOffsets)
         // A structural change (a split, a close, a zoom, an unzoom, a pane moved) is one commit: its end is known when
         // it starts, so no pane and no divider of it shows between the two layouts. Every frame snaps to its place in
