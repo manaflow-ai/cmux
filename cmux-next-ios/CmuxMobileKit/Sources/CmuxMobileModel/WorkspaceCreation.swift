@@ -931,7 +931,7 @@ public final class WorkspaceCreator {
                 try await self?.backend.rename(workspace, to: title)
             } catch {
                 self?.store.renameWorkspace(workspace.id, to: old)
-                self?.onManageFailure?(workspace, "Couldn't rename \(old)", Self.message(error))
+                self?.onManageFailure?(workspace, ManageFailureText.rename(old), Self.message(error))
             }
         }
     }
@@ -944,7 +944,7 @@ public final class WorkspaceCreator {
                 try await self?.backend.close(workspace)
             } catch {
                 self?.store.restoreWorkspace(removed.workspace, at: removed.index)
-                self?.onManageFailure?(workspace, "Couldn't close \(workspace.title)", Self.message(error))
+                self?.onManageFailure?(workspace, ManageFailureText.close(workspace.title), Self.message(error))
             }
         }
     }
@@ -963,7 +963,7 @@ public final class WorkspaceCreator {
             do {
                 _ = try await self?.backend.duplicate(workspace, browsers: browsers)
             } catch {
-                self?.onManageFailure?(workspace, "Couldn't duplicate \(workspace.title)", Self.message(error))
+                self?.onManageFailure?(workspace, ManageFailureText.duplicate(workspace.title), Self.message(error))
             }
         }
     }

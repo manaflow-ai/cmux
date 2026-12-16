@@ -368,7 +368,7 @@ extension WorkspaceCreator {
         guard canGroup(workspace), workspace.group?.id != group?.id, let grouper else { return }
         let old = store.updateWorkspace(workspace.id) { $0.group = group }
         let generation = store.groupEdits.begin([workspace.id], group: group)
-        let failure = group == nil ? "Couldn't remove \(workspace.title) from its group" : "Couldn't move \(workspace.title) to \(group?.displayName ?? "")"
+        let failure = group.map { ManageFailureText.moveToGroup(workspace.title, group: $0.displayName) } ?? ManageFailureText.removeFromGroup(workspace.title)
         regroup([old].compactMap { $0 }, generation: generation, workspace: workspace, failure: failure) {
             try await grouper.place(workspace, in: group)
         }
@@ -387,7 +387,7 @@ extension WorkspaceCreator {
         // Not held over refreshes (the Mac names the new group with its own
         // id), but it is the workspace's latest edit: earlier ones stop.
         let generation = store.groupEdits.begin([workspace.id], group: pending, holds: false)
-        regroup([old].compactMap { $0 }, generation: generation, workspace: workspace, failure: "Couldn't make a group for \(workspace.title)") {
+        regroup([old].compactMap { $0 }, generation: generation, workspace: workspace, failure: ManageFailureText.makeGroupFor(workspace.title)) {
             try await grouper.moveToNewGroup(workspace, name: name, color: color)
         }
     }
@@ -396,7 +396,7 @@ extension WorkspaceCreator {
     public func renameGroup(_ group: MacWorkspaceGroup, on macID: String, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != group.name else { return }
-        updateGroup(group, on: macID, failure: "Couldn't rename \(group.displayName)", { $0.name = name }) { grouper in
+        updateGroup(group, on: macID, failure: ManageFailureText.rename(group.displayName), { $0.name = name }) { grouper in
             try await grouper.updateGroup(group, on: macID, name: name, color: nil, collapsed: nil)
         }
     }
@@ -404,7 +404,7 @@ extension WorkspaceCreator {
     /// The group's color (one of the Mac's nine).
     public func setGroupColor(_ group: MacWorkspaceGroup, on macID: String, _ color: WorkspaceColor) {
         guard group.color != color.rawValue else { return }
-        updateGroup(group, on: macID, failure: "Couldn't change the color of \(group.displayName)", { $0.color = color.rawValue }) { grouper in
+        updateGroup(group, on: macID, failure: ManageFailureText.changeColor(group.displayName), { $0.color = color.rawValue }) { grouper in
             try await grouper.updateGroup(group, on: macID, name: nil, color: color, collapsed: nil)
         }
     }
@@ -422,7 +422,7 @@ extension WorkspaceCreator {
     /// The group takes no color (`none`), as the Mac's No Color swatch: every member shows it at once.
     func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) {
         guard group.hasColor else { return }
-        updateGroup(group, on: macID, failure: "Couldn't remove the color of \(group.displayName)",
+        updateGroup(group, on: macID, failure: ManageFailureText.removeColor(group.displayName),
                     { $0.color = MacWorkspaceGroup.noColor }) { grouper in
             try await grouper.clearGroupColor(group, on: macID)
         }
@@ -439,7 +439,7 @@ extension WorkspaceCreator {
     /// Ungroup Workspaces / Delete Group: the members leave the group at once
     /// and stay open; they come back into it if the Mac refuses.
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) {
-        updateGroup(group, on: macID, failure: "Couldn't delete \(group.displayName)", { _ in }, removes: true) { grouper in
+        updateGroup(group, on: macID, failure: ManageFailureText.delete(group.displayName), { _ in }, removes: true) { grouper in
             try await grouper.deleteGroup(group, on: macID)
         }
     }
@@ -500,7 +500,7 @@ extension WorkspaceCreator {
                     }
                 } catch {
                     // The group stays: its workspaces stay with it, never an empty group left behind.
-                    self?.onManageFailure?(first, "Couldn't close \(group.displayName)", Self.message(error))
+                    self?.onManageFailure?(first, ManageFailureText.close(group.displayName), Self.message(error))
                     continue
                 }
                 self?.close(members.filter { $0.group?.id == group.id })
