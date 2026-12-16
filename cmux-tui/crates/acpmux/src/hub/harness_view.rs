@@ -43,9 +43,11 @@ impl Hub {
                 if crate::byo_endpoint::is_particle(name, p) {
                     o.insert("particle".into(), json!(true));
                 }
-                // Remote pickers cannot see the endpoint and some cannot make a retention choice.
-                if crate::session_env::inference::local_router(name, p).is_some() {
-                    o.insert("requiresInferenceMode".into(), json!(true));
+                // Pickers can't see remote endpoints. Explicit false distinguishes a custom
+                // endpoint using a builtin name from an older host that omits the field.
+                if crate::session_env::inference::local_harness(name) {
+                    let required = crate::session_env::inference::local_router(name, p).is_some();
+                    o.insert("requiresInferenceMode".into(), json!(required));
                 }
                 // What a remote device (a phone) may start with it: the modes
                 // a session it starts runs in, the start mode first, or why

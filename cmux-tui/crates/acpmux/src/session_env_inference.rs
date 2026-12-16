@@ -15,8 +15,12 @@ pub(crate) const FIELD: &str = "inferenceMode";
 /// selection private there and restore it if that history returns to a cmux model.
 pub(crate) const HISTORY: &str = "ACPMUX_INFERENCE_HISTORY";
 
+pub(crate) fn local_harness(harness: &str) -> bool {
+    matches!(harness, CMUX_MODELS_PROFILE | "cmux-models")
+}
+
 fn cmux_harness(harness: &str) -> bool {
-    matches!(harness, CMUX_MODELS_PROFILE | "cmux-models" | CLOUD_V2_PROFILE)
+    local_harness(harness) || harness == CLOUD_V2_PROFILE
 }
 
 type Env = BTreeMap<String, String>;
@@ -111,7 +115,7 @@ pub(crate) fn fork(parent: &Env, to: &str, env: &mut Env) -> Result<(), RpcError
 
 /// The picker and the spawn check must agree even when a custom endpoint uses a builtin name.
 pub(crate) fn local_router<'a>(harness: &str, profile: &'a HarnessProfile) -> Option<&'a str> {
-    if !matches!(harness, CMUX_MODELS_PROFILE | "cmux-models") {
+    if !local_harness(harness) {
         return None;
     }
     profile.env.get("ANTHROPIC_BASE_URL").map(String::as_str).filter(|url| is_cmux_models_url(url))

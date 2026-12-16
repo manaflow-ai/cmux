@@ -58,10 +58,14 @@ async fn only_local_cmux_router_profiles_require_an_inference_mode_in_the_picker
     // Same name, model ids and Particle branding, but a custom server.
     let mut custom = builtin;
     custom.env.insert("ANTHROPIC_BASE_URL".into(), "https://example.org/v1/inference".into());
-    hub.config.write().await.harnesses.insert("cmux".into(), custom);
+    for name in ["cmux", "cmux-models"] {
+        hub.config.write().await.harnesses.insert(name.into(), custom.clone());
+    }
     let view = hub.harnesses_view().await;
     assert_eq!(view["harnesses"]["cmux"]["particle"], true);
-    assert!(view["harnesses"]["cmux"].get("requiresInferenceMode").is_none());
+    for name in ["cmux", "cmux-models"] {
+        assert_eq!(view["harnesses"][name]["requiresInferenceMode"], false);
+    }
 }
 
 #[tokio::test]
