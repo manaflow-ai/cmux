@@ -256,7 +256,7 @@ jobs:
         if: github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
         timeout-minutes: 1
-        env:
+        env: &gh-token-env
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -923,7 +923,7 @@ jobs:
         name: Build the cmux-next source archive
         id: source_archive
         if: &shared-if-14 inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
-        env:
+        env: &source-archive-env
           CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/helper-source-archive.sh
@@ -1848,8 +1848,7 @@ jobs:
 
       - name: Stop when the run can no longer publish (before the compile)
         if: *same-if-1
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: &check-publish-peers |
           # An older resolved build_sha may predate the check: fail open.
           check=scripts/ci/stop_if_publish_doomed.py
@@ -2060,8 +2059,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/browser-data-proof-start.sh
       - name: Stop when the run can no longer publish (before the upload)
         if: *same-if-32
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: *check-publish-peers
       - name: Upload unsigned nightly app
         id: upload-unsigned
@@ -2835,8 +2833,7 @@ jobs:
         if: *prepare-here-if
         id: signing-inputs-parallel
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: bash -e scripts/ci/nightly-steps/prepare-download-signing-inputs.sh
       - &download-unsigned-nightly-app
         name: Download unsigned nightly app
@@ -2894,8 +2891,7 @@ jobs:
       - &verify-shipped-libintl-has-its
         name: Verify shipped libintl has its source
         if: *same-if-29
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: bash scripts/ci/nightly-steps/prepare-verify-libintl-source.sh
       - &verify-nightly-binary-archs
         name: Verify nightly binary architectures
@@ -4331,10 +4327,8 @@ jobs:
         if: always()
         continue-on-error: true
         timeout-minutes: 9
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 480 python3 -I scripts/ci/desktop_visual_diff.py --head-root "$RUNNER_TEMP/visual-gate" --head-sha "$BUILD_SHA" --fetch-baseline --work "$RUNNER_TEMP/desktop-visual-baseline" --out "$GITHUB_STEP_SUMMARY"
+        env: *gh-token-env
+        run: bash scripts/ci/nightly-steps/visual-gate-diff-previous.sh
       - name: Keep the stills and the report
         id: upload-keep-the-stills-and-the-report
         continue-on-error: true
@@ -5471,7 +5465,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         uses: *a-app-token
-        with:
+        with: &release-tooling-read-token
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
           owner: ${{ github.repository_owner }}
@@ -5481,8 +5475,7 @@ jobs:
       - *wait-through-github-api-rate-l-2
       - name: Find the attempt that compiled the published build
         id: producer
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-find-attempt.sh
       - name: Download the published build's dSYMs from the run that compiled it (parallel)
         id: dsyms-parallel
@@ -5638,8 +5631,7 @@ jobs:
           name: *variant-name
           path: ${{ runner.temp }}/nightly-delta/input
       - name: Build the deltas without the key
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/inline-20-build-the-deltas-without-the-k.sh
       - name: Upload the prebuilt deltas
         id: upload-the-prebuilt-deltas
@@ -5662,8 +5654,7 @@ jobs:
         if: "!cancelled() && steps.delta-tools.outcome == 'success' && needs.published-build.outputs.track == 'nightly-next' && matrix.variant == 'arm64' && (vars.NIGHTLY_NEXT_SIGNERS || '2') == '2'"
         continue-on-error: true
         timeout-minutes: 6
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: python3 -I .publish-tooling/scripts/live-code/yield-signer.py
       - name: Yield the signer Mac to the nightly-next build loop
         id: deltas-yield
@@ -6329,12 +6320,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         uses: *a-app-token
-        with:
-          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
-          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: read
+        with: *release-tooling-read-token
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -6463,9 +6449,7 @@ jobs:
       - name: Build the cmux-next source archive
         id: source_archive
         if: &one-need-licenses inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
-        env:
-          CMUX_NEXT_SOURCE_ARCHIVE_TARBALL: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' && '1' || '0' }}
-          GH_DOWNLOAD_TOKEN: ${{ github.token }}
+        env: *source-archive-env
         run: bash scripts/ci/nightly-steps/helper-source-archive.sh
       - &pb3
         name: Mark the kept Zig package cache complete
@@ -6830,8 +6814,7 @@ jobs:
       - name: Wait for the macOS matrix job's verdict
         if: needs.decide.outputs.should_publish == 'true' && !env.LEFT_SLOT && vars.MACOS_MATRIX_BLOCKS
         timeout-minutes: 185
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
@@ -7895,8 +7878,7 @@ jobs:
       - name: Yield to primary Nightly signing
         continue-on-error: true
         timeout-minutes: 23
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: python3 -I scripts/live-code/yield-signer.py
 
   # Why: jobs/sign-live-code-variant.md
@@ -8299,8 +8281,7 @@ jobs:
       - *ensure-gh
       - *wait-through-github-api-rate-l
       - name: Fetch the published span
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: *gh-token-env
         run: bash scripts/ci/nightly-steps/inline-33-fetch-the-published-span.sh
       - *older-tree-step-scripts-plain
       - name: Mint the comments' App token
