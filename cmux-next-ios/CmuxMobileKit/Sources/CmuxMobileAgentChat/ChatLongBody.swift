@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileMarkdown
 import SwiftUI
 import UIKit
@@ -30,14 +31,15 @@ struct ChatLongBody: View {
             let level = self.level
             let shown = ChatLongFold.shown(text, level: level)
             VStack(alignment: .leading, spacing: 6) {
-                // One body whatever the level, its text swapped with no animation: two bodies cross-faded,
-                // and the one going drew over the rows below at its old size (verifier 001, P1). The
-                // transcript grows or shrinks the row (`toggleDisclosure`); the body never leaves it.
-                if level > 0, ChatNativeMarkdownBody.draws(shown.text) {
-                    // Open, a notice's text (command output, kilobytes of it) draws in UIKit labels laid out
-                    // off the main thread (`NoticeFoldLine` warms it): as SwiftUI `Text`, its layout and its
-                    // selection's text layout were the open's 60 to 80 ms frame.
-                    ChatNativeMarkdownBody(text: shown.text)
+                // Its text swapped with no animation: two bodies cross-faded, and the one going drew over the
+                // rows below at its old size (verifier 001, P1). The transcript grows or shrinks the row
+                // (`toggleDisclosure`).
+                if level > 0, ChatNativeMarkdownBody.draws(shown.text, code: true) {
+                    // Open, a notice (its command's output, kilobytes of it, as a code block) draws in UIKit
+                    // labels and the transcript's code card, laid out off the main thread (`NoticeFoldLine` warms
+                    // it): as SwiftUI `Text` and `CodeCard`, their layout and the selection's text layout were the
+                    // open's 60 to 80 ms frame. The card shows the chunk whole: Show more opens the next one.
+                    ChatNativeMarkdownBody(text: shown.text, drawsCode: true)
                 } else {
                     MarkdownView(markdown: shown.text, margin: 0)
                         .mask(alignment: .top) { Self.fade(on: level == 0 && !shown.endsInCode) }
@@ -146,6 +148,7 @@ struct NoticeFoldLine: View {
     @Environment(\.transcriptFoldHold) private var hold
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.sizeCategory) private var sizeCategory
+    @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
 
     var body: some View {
         Button {
@@ -186,7 +189,7 @@ struct NoticeFoldLine: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             guard !text.isEmpty else { return }
             ChatNativeMarkdownBody.warm(ChatLongFold.shown(text, level: 1).text, width: width - 28,
-                                        category: UIContentSizeCategory(sizeCategory))
+                                        category: UIContentSizeCategory(sizeCategory), code: true, wrapCode: wrapCode)
         }
         .accessibilityLabel(summary.title)
         .accessibilityValue("Collapsed, \(Self.lines(summary.lines))")

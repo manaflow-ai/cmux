@@ -62,17 +62,20 @@ import UIKit
         #expect(layouts.alternatesTaken == 0)
     }
 
-    /// The stress profile's notice (`StressAcpmuxProfile`): a command's title, then kilobytes of shell output
-    /// full of `$VAR`, paths and `&&`.
-    static func notice(bytes: Int) -> String {
+    /// The stress profile's notice (`StressAcpmuxProfile`) as the card's Markdown (`AgentIncoming.fencingOutput`):
+    /// a command's title, then kilobytes of shell output full of `$VAR`, paths and `&&` in a code block.
+    static func notice(bytes: Int) -> String { AgentIncoming.fencingOutput(rawNotice(bytes: bytes)) }
+
+    static func rawNotice(bytes: Int) -> String {
         var out = "[notice from acpmux] Background command finished: Run the lte rows (exit 0) Task bg-1: cd ~/x && F=a/b.rs && mkdir -p v &&... "
             + "Last 20 lines of its output:\n"
         var line = 0
         while out.utf8.count < bytes {
-            switch line % 4 {
+            switch line % 5 {
             case 0: out += "('2', '\(line % 3)', 'v2') n 4 s [9.37, 9.39, 9.38, 9.38] med 9.38 p50 \(150 + line % 30) ok True\n"
             case 1: out += "cmux-ci test: bash -o pipefail -c 'set -uo pipefail; W=$PWD; F=cmux-tui/crates/cmux-wg/src/delay_window.rs; S=$(mktemp -d)'\n"
             case 2: out += "cmp -s $S/v2.rs $S/before.rs && exit 7; cd cmux-next-ios/rust; T=$HOME/.cache/wg-\(line); echo \"$T\" > /dev/null\n"
+            case 3: out += "    Finished `release` profile [optimized] target(s) in \(line % 60).\(line % 10)s\n"
             default: out += "test delay_window::tests::jitter_bounds_\(line) ... ok (\(line % 97) ms)\n"
             }
             line += 1
@@ -80,23 +83,52 @@ import UIKit
         return out
     }
 
-    @Test func anOpenNoticesFirstChunkDrawsInLabels() {
+    @Test func anOpenNoticesFirstChunkDrawsInLabelsAndTheChatsCodeCard() throws {
         let open = ChatLongFold.shown(Self.notice(bytes: 24_000), level: 1)
         #expect(!open.isWhole)
-        #expect(ChatNativeMarkdownBody.draws(open.text))
+        // Its output is a code block: an agent's message with one stays SwiftUI (its card is capped there).
+        #expect(ChatNativeMarkdownBody.draws(open.text, code: true))
+        #expect(!ChatNativeMarkdownBody.draws(open.text))
+        let drawn = ChatNativeMarkdownBody.makeLayout(open.text, width: 322, category: .large, code: true, wrapCode: false)
+        // The command's head as text, then its output as the code card, whole, 12 pt under it.
+        try #require(drawn.parts.count == 2)
+        guard case .text(let head, let headY) = drawn.parts[0], case .code(let card, let cardY, let cardHeight) = drawn.parts[1] else {
+            Issue.record("not text then code: \(drawn.parts)")
+            return
+        }
+        #expect(headY == 0)
+        #expect(abs(cardY - (head.height + ChatNativeMarkdownBody.blockSpacing)) < 0.5)
+        #expect(!card.capped)
+        #expect(card.code.contains("jitter_bounds_"))
+        #expect(abs(drawn.height - ceil(cardY + cardHeight)) < 0.5)
+        #expect(cardHeight > 1_000)
     }
 
     @Test func aNoticesFirstChunkIsLaidOutBeforeItOpens() async throws {
         let text = ChatLongFold.shown(Self.notice(bytes: 90_000), level: 1).text
-        ChatNativeMarkdownBody.warm(text, width: 322, category: .large)
-        for _ in 0..<400 where !ChatNativeMarkdownBody.isLaidOut(text, width: 322, category: .large) {
+        ChatNativeMarkdownBody.warm(text, width: 322, category: .large, code: true)
+        for _ in 0..<400 where !ChatNativeMarkdownBody.isLaidOut(text, width: 322, category: .large, code: true) {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(ChatNativeMarkdownBody.isLaidOut(text, width: 322, category: .large))
+        #expect(ChatNativeMarkdownBody.isLaidOut(text, width: 322, category: .large, code: true))
+        #expect(ChatNativeMarkdownBody.draws(text, code: true))
         // At another width (a rotation) it is laid out when asked, never drawn at the warmed one.
-        #expect(!ChatNativeMarkdownBody.isLaidOut(text, width: 500, category: .large))
-        let layout = ChatNativeMarkdownBody.layout(text, width: 322, category: .large)
+        #expect(!ChatNativeMarkdownBody.isLaidOut(text, width: 500, category: .large, code: true))
+        let layout = ChatNativeMarkdownBody.layout(text, width: 322, category: .large, code: true)
         #expect(layout.height > 1_000)
+    }
+
+    /// The view draws the head's labels and the card, and a hold selects in both.
+    @Test func anOpenNoticeDrawsItsCardAndSelectsInIt() throws {
+        let text = ChatLongFold.shown(Self.notice(bytes: 6_000), level: 1).text
+        let view = ChatNativeMarkdownBodyView()
+        view.frame = CGRect(x: 0, y: 0, width: 322, height: ChatNativeMarkdownBody.layout(text, width: 322, category: .large, code: true).height)
+        view.show(text, category: .large, code: true)
+        view.layoutIfNeeded()
+        let cards = view.subviews.compactMap { $0 as? ChatCodeCardView }.filter { !$0.isHidden }
+        #expect(cards.count == 1)
+        #expect(cards.first?.codeLabels.isEmpty == false)
+        #expect(view.subviews.contains { $0 is NativeMarkdownView && !$0.isHidden })
     }
 }
 #endif
