@@ -558,6 +558,77 @@ describe("the fall to v1", () => {
 });
 
 describe("the cap", () => {
+  test("streaming an oversized open row does not rescan the settled row budget", () => {
+    const store = new ChatRowStore();
+    store.open("c");
+    let settledReads = 0;
+    const settled = range(1_024).map((entry) => {
+      Object.defineProperty(entry, "open", {
+        enumerable: true,
+        get() {
+          settledReads += 1;
+          return false;
+        },
+      });
+      return entry;
+    });
+    const streaming = row(1_025, { open: true, body: { text: "x".repeat(STORE_MAX_BYTES) } });
+    store.applyBatch([
+      {
+        kind: "chatWindow",
+        replaces: true,
+        window: {
+          sid: "c",
+          cursor: 10,
+          edition: 1,
+          rows: settled,
+          open: [{ row: streaming }],
+          hasBefore: true,
+          hasAfter: false,
+        },
+      },
+    ]);
+    const before = store.held("c")!;
+    expect(before.bytes).toBeGreaterThan(STORE_MAX_BYTES);
+    expect(before.rows).toBe(1_025);
+    settledReads = 0;
+    for (let i = 0; i < 20; i += 1) {
+      store.applyBatch([
+        { kind: "chatOp", sid: "c", replay: false, op: { op: "text", seq: 11 + i, rowId: 1_025, text: "x" } },
+      ]);
+    }
+    expect(settledReads).toBe(0);
+    expect(store.held("c")).toEqual({ ...before, bytes: before.bytes + 20 });
+    expect(store.snapshot("c")!.rows[0]!.row).toBe(settled[0]!);
+    // The open row becomes chargeable as soon as it settles.
+    store.applyBatch([
+      {
+        kind: "chatOp",
+        sid: "c",
+        replay: false,
+        op: {
+          op: "row",
+          seq: 31,
+          row: row(1_025, { rev: 2, body: { text: "x".repeat(STORE_MAX_BYTES - 200) } }),
+        },
+      },
+    ]);
+    expect(store.held("c")!.bytes).toBeLessThanOrEqual(STORE_MAX_BYTES);
+    expect(store.held("c")!.rows).toBeLessThan(1_025);
+    expect(store.snapshot("c")!.rows.at(-1)?.id).toBe(1_025);
+
+    // A replacement window must reset both budget totals.
+    store.applyBatch([
+      {
+        kind: "chatWindow",
+        replaces: true,
+        window: { sid: "c", cursor: 32, edition: 2, rows: [row(1)], hasBefore: false, hasAfter: false },
+      },
+    ]);
+    expect(ids(store.snapshot("c"))).toEqual([1]);
+    expect(store.held("c")!.bytes).toBeLessThan(STORE_MAX_BYTES);
+  });
+
   test("paging past the cap lets go of the end farthest from where the person reads", async () => {
     const { send, store, host } = await opened();
     const last = 20_000;

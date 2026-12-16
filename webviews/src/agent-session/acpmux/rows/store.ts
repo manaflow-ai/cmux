@@ -131,6 +131,9 @@ class SidRows {
   /// Each entry's bytes, kept so a text op adds its delta instead of measuring the row again.
   private sizes = new Map<number, number>();
   private bytes = 0;
+  /// The trim budget excludes open rows. Maintain it as entries move into and out of the stretch.
+  private settledRows = 0;
+  private settledBytes = 0;
   /// Open rows past the stretch (decision 243), by id.
   private apart = new Map<number, ChatRowEntry>();
   private hasBefore = false;
@@ -254,18 +257,26 @@ class SidRows {
     this.changed = this.apartChanged = true;
   }
 
+  private account(entry: ChatRowEntry, size: number, delta: 1 | -1): void {
+    this.bytes += delta * size;
+    if (!isOpen(entry)) {
+      this.settledRows += delta;
+      this.settledBytes += delta * size;
+    }
+  }
+
   /// Holds `entry` in the stretch. A gap before the row it replaces stays; `size` is its bytes
   /// when the caller knows them.
   private put(entry: ChatRowEntry, size = entryBytes(entry)): void {
     const was = this.entries.get(entry.id);
     if (was) {
-      this.bytes -= this.sizes.get(entry.id)!;
+      this.account(was, this.sizes.get(entry.id)!, -1);
       if (was.gapBefore && !entry.gapBefore) entry = marked(entry, true);
     } else this.ids.splice(lowerBound(this.ids, entry.id), 0, entry.id);
     if (this.apart.delete(entry.id)) this.touchApart();
     this.entries.set(entry.id, entry);
     this.sizes.set(entry.id, size);
-    this.bytes += size;
+    this.account(entry, size, 1);
     this.touchRows();
   }
 
@@ -273,7 +284,7 @@ class SidRows {
     const at = lowerBound(this.ids, id);
     if (this.ids[at] !== id) return;
     this.ids.splice(at, 1);
-    this.bytes -= this.sizes.get(id)!;
+    this.account(this.entries.get(id)!, this.sizes.get(id)!, -1);
     this.sizes.delete(id);
     this.entries.delete(id);
     this.assemblies.delete(`row:${id}`);
@@ -325,11 +336,11 @@ class SidRows {
       this.entries = new Map(incoming.map((entry) => [entry.id, entry]));
       this.ids = [...this.entries.keys()].sort((a, b) => a - b);
       this.sizes = new Map();
-      this.bytes = 0;
+      this.bytes = this.settledRows = this.settledBytes = 0;
       for (const entry of this.entries.values()) {
         const size = entryBytes(entry);
         this.sizes.set(entry.id, size);
-        this.bytes += size;
+        this.account(entry, size, 1);
       }
       if (this.apart.size) this.touchApart();
       this.apart.clear();
@@ -558,22 +569,14 @@ class SidRows {
   /// Past the cap on settled rows, lets go of the end farthest from the anchor and marks that side
   /// to page. An open row is never let go of (decision 243): one past the end is held apart.
   private trim(): void {
-    if (this.ids.length <= STORE_MAX_ROWS && this.bytes <= STORE_MAX_BYTES) return;
-    let rows = 0;
-    let bytes = 0;
-    for (const id of this.ids) {
-      if (isOpen(this.entries.get(id))) continue;
-      rows += 1;
-      bytes += this.sizes.get(id)!;
-    }
-    if (rows <= STORE_MAX_ROWS && bytes <= STORE_MAX_BYTES) return;
+    if (this.settledRows <= STORE_MAX_ROWS && this.settledBytes <= STORE_MAX_BYTES) return;
     const anchor = this.anchor;
     const at =
       anchor === "end" ? this.ids.length - 1 : Math.min(lowerBound(this.ids, anchor.rowId), this.ids.length - 1);
     let lo = 0;
     let hi = this.ids.length - 1;
     // ends: each pass takes `lo` up or `hi` down by one, until they meet
-    while ((rows > STORE_MAX_ROWS || bytes > STORE_MAX_BYTES) && lo < hi) {
+    while ((this.settledRows > STORE_MAX_ROWS || this.settledBytes > STORE_MAX_BYTES) && lo < hi) {
       let front = at - lo >= hi - at;
       // Never the anchor's row.
       if (front && lo >= at) front = false;
@@ -585,13 +588,11 @@ class SidRows {
       const size = this.sizes.get(id)!;
       this.entries.delete(id);
       this.sizes.delete(id);
-      this.bytes -= size;
+      this.account(entry, size, -1);
       if (isOpen(entry)) {
         this.holdApart(entry);
         continue;
       }
-      rows -= 1;
-      bytes -= size;
       this.assemblies.delete(`row:${id}`);
     }
     this.ids = this.ids.slice(lo, hi + 1);
