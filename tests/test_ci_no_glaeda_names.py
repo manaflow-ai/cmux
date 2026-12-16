@@ -6,8 +6,7 @@ NAMING". Glaeda is the system that runs runners; it must not show up in their na
 replacements (mac-std, mac-light, mac-gui, mac-ios-sim, mac-nightly, mac-gateway, then the cmux-* words).
 
 tests/test_ci_glaeda_label_ratchet.py holds workflow runs-on. This test holds everything else that routes: the pool
-map (.github/runners.json), the single-host table, the pool and label code under scripts/ci, and every workflow
-line. A file may only name fewer glaeda-* labels than .github/glaeda-name-baseline.json says; a file not in the
+map (.github/runners.json), the single-host table and every workflow line. A file may only name fewer glaeda-* labels than .github/glaeda-name-baseline.json says; a file not in the
 baseline names none. Removing a name means lowering its file's count in the same PR; the goal is an empty baseline.
 Tool names (glaeda-gh, glaeda-route, glaeda-cmux-runner ...) are not labels and are not counted.
 """
@@ -28,7 +27,10 @@ LABEL = re.compile(
     r"trusted|fast|dev|aws|runner|ram|cores|macos|mini|dedicated|hq)\b[\w.-]*"
     r"|(?<![\w])[a-z0-9][a-z0-9.]*-glaeda(?:-\d+)?(?![\w-])"
 )
-SCAN = (".github/workflows", ".github/runners.json", ".github/single-host-fallbacks.json", "scripts/ci")
+# cmux-owned files only. scripts/ci is cmux-infra's (cmux jobs lay ci-stable's copy over it at run time), so a count
+# of it here moves whenever cmux-infra lands, not when this tree changes: cmux#85353's first run went red on
+# scripts/ci/owned_pool_rescue.py (baseline 0, laid copy 6). cmux-infra holds that half of the ratchet.
+SCAN = (".github/workflows", ".github/runners.json", ".github/single-host-fallbacks.json")
 
 
 def counts(root: Path = ROOT) -> dict[str, int]:
