@@ -97,12 +97,31 @@ def logged(sock_path, word: str, since_ms: float | None = None) -> bool | None:
     return any(f"{MARK} {word}" in str(e.get("sample", "")) for e in found.get("entries") or [])
 
 
-def on_screen(ocr: Path | None, shot: Path, word: str) -> bool | None:
-    """Whether the banner reads on screen; None when there is no reader or no screenshot."""
+def capture_refusal(environ=None) -> str | None:
+    """Why this run takes no screenshot, or None when it may. `screencapture` run from this job is charged to the
+    runner's launcher (bash, or the fleet's devtools-responsible), so on a screen nobody watches macOS asks for
+    Screen Recording and leaves the alert up over every later capture on that Mac (two CI Macs, 2026-12-16, this
+    loop under live-apply-agent-loop.yml). The
+    banner read is evidence only, so a CI or fleet run (CI, GITHUB_ACTIONS or CMUX_CI_JOB_ID set) never shoots, with or
+    without the MDM bypass key; a person's run sets CMUX_CAPTURE_ATTENDED=1 or has none of them."""
+    env = os.environ if environ is None else environ
+    if (env.get("CMUX_CAPTURE_ATTENDED") or "").strip() == "1":
+        return None
+    for name in ("CMUX_CI_JOB_ID", "GITHUB_ACTIONS", "CI"):
+        if (env.get(name) or "").strip() not in ("", "0", "false"):
+            return f"{name} is set: nobody answers a Screen Recording alert on this Mac"
+    return smoke.screenshot_refusal()
+
+
+def on_screen(ocr: Path | None, shot: Path, word: str, refusal=capture_refusal) -> bool | None:
+    """Whether the banner reads on screen; None when there is no reader or no screenshot (never shot when refused)."""
     if ocr is None or not ocr.exists():
         return None
+    if refusal():
+        return None
     try:
-        if subprocess.run(["screencapture", "-x", str(shot)], capture_output=True, timeout=20).returncode != 0:
+        if subprocess.run(["screencapture", "-x", str(shot)],  # screencapture-ok: gated by capture_refusal, a watched screen only
+                           capture_output=True, timeout=20).returncode != 0:
             return None
         text = subprocess.run([str(ocr), str(shot)], capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):

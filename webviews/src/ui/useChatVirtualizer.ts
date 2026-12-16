@@ -31,7 +31,7 @@ export type ChatVirtualizerOptions = {
   getItemGap?: (index: number) => number;
   /** Token whose identity changes whenever `getItemGap` may return different values. */
   itemGapToken?: unknown;
-  onProgrammaticWrite?: (landed: number) => void;
+  onProgrammaticWrite?: (landed: number, delta?: number) => void;
 };
 
 export type ChatVirtualizerApi = {
@@ -112,6 +112,8 @@ function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Elemen
 function refreshItemSizesInInstance(
   instance: Virtualizer<HTMLDivElement, Element>,
   changes: Iterable<{ index: number; size: number }>,
+  getItemGap: ((index: number) => number) | undefined,
+  gapHolder: GapSyncHolder,
 ): void {
   const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
   const prevOnChange = instance.options.onChange;
@@ -128,6 +130,7 @@ function refreshItemSizesInInstance(
       const key = instance.options.getItemKey(index);
       if (elements?.get(key)?.isConnected) continue;
       if (instance.itemSizeCache.get(key) !== size) {
+        if (getItemGap) gapHolder.noteMeasured(key, getItemGap(index));
         instance.resizeItem(index, size);
       }
     }
@@ -137,36 +140,75 @@ function refreshItemSizesInInstance(
   }
 }
 
-/// Updates cached row sizes after a gap changes for a keyed row. This runs after React commits so
-/// TanStack's cache is never mutated while options are being read during render.
-function syncGapSizesInInstance(
-  instance: Virtualizer<HTMLDivElement, Element>,
-  count: number,
-  getItemKey: (index: number) => string | number,
-  getItemGap: (index: number) => number,
-  bakedGaps: Map<VirtualItem["key"], number>,
-): void {
-  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
-  const prevOnChange = instance.options.onChange;
-  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
-  if (prevOnChange) instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
-  try {
+/// Keeps the inter-row gap baked into each cached `itemSizeCache` entry synchronized BEFORE
+/// `Virtualizer.setOptions()` computes `anchorTo: "end"` scroll adjustments.
+///
+/// Why before `setOptions()` (not in `useLayoutEffect`): when a zero-height divider (DATE or
+/// SINCE_DIVIDER) is inserted or removed between two turns, the preceding row's trailing gap moves
+/// onto the divider. If `itemSizeCache` still holds the preceding row's old gap when `setOptions()`
+/// runs, `newMeasurements` sees a double gap (+32 px) on insert or a collapsed gap (-32 px) on
+/// remove, writes a bogus `anchorDelta` to `scrollTop`, and leaves the transcript shifted even after
+/// a post-commit layout effect fixes the size cache.
+///
+/// Updating `itemSizeCache` entries without bumping `itemSizeCacheVersion` preserves the memoized
+/// `prevOptions` measurements hit inside `setOptions()`, while ensuring `newMeasurements` reads the
+/// exact new `body + nextGap` sizes so `anchorDelta === 0` on the very first render pass.
+class GapSyncHolder {
+  private instance: Virtualizer<HTMLDivElement, Element> | null = null;
+  private readonly bakedGaps = new Map<VirtualItem["key"], number>();
+  private initialized = false;
+  private lastToken: unknown = undefined;
+  private lastCount = -1;
+  private lastKeyVersion: string | number | undefined = undefined;
+
+  attach(instance: Virtualizer<HTMLDivElement, Element>): void {
+    this.instance = instance;
+  }
+
+  noteMeasured(key: VirtualItem["key"], gap: number): void {
+    this.bakedGaps.set(key, gap);
+  }
+
+  syncBeforeOptions(
+    count: number,
+    getItemKey: (index: number) => string | number,
+    getItemGap: ((index: number) => number) | undefined,
+    token: unknown,
+    keyVersion: string | number | undefined,
+  ): boolean {
+    if (!getItemGap) return false;
+    const shouldScan =
+      this.initialized && (this.lastToken !== token || this.lastCount !== count || this.lastKeyVersion !== keyVersion);
+    this.initialized = true;
+    this.lastToken = token;
+    this.lastCount = count;
+    this.lastKeyVersion = keyVersion;
+    const instance = this.instance;
+    if (!shouldScan || !instance || this.bakedGaps.size === 0) return false;
     let changed = false;
+    const cache = instance.itemSizeCache;
     for (let index = 0; index < count; index += 1) {
       const key = getItemKey(index);
-      const oldGap = bakedGaps.get(key);
-      const oldSize = instance.itemSizeCache.get(key);
-      if (oldGap === undefined || oldSize === undefined) continue;
+      const oldGap = this.bakedGaps.get(key);
+      if (oldGap === undefined) continue;
+      const oldSize = cache.get(key);
+      if (oldSize === undefined) {
+        this.bakedGaps.delete(key);
+        continue;
+      }
       const nextGap = getItemGap(index);
       if (nextGap === oldGap) continue;
-      bakedGaps.set(key, nextGap);
-      instance.resizeItem(index, Math.max(0, oldSize + (nextGap - oldGap)));
+      this.bakedGaps.set(key, nextGap);
+      cache.set(key, Math.max(0, oldSize + (nextGap - oldGap)));
       changed = true;
     }
-    if (changed) freshMeasurements(instance);
-  } finally {
-    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
-    instance.options.onChange = prevOnChange;
+    return changed;
+  }
+
+  prune(live: ReadonlySet<VirtualItem["key"]>): void {
+    for (const key of this.bakedGaps.keys()) {
+      if (!live.has(key)) this.bakedGaps.delete(key);
+    }
   }
 }
 
@@ -185,11 +227,20 @@ class StableKeyHolder {
   resolve(
     read: (index: number) => string | number,
     version: string | number | undefined,
+    forceNewIdentity = false,
   ): (index: number) => string | number {
-    if (version === undefined) return read;
-    if (this.version !== version) {
+    if (version === undefined) {
+      if (!forceNewIdentity) return read;
+      const box = { read };
+      this.box = box;
+      this.fn = (index: number) => box.read(index);
+      return this.fn;
+    }
+    if (this.version !== version || forceNewIdentity) {
       // Keep each version's own `{ read }` box so `prevOptions.getItemKey` still reads the previous
-      // row keys while `Virtualizer.setOptions()` computes prepend/trim anchors.
+      // row keys while `Virtualizer.setOptions()` computes prepend/trim anchors. A fresh identity on
+      // `forceNewIdentity` also invalidates `getMeasurementOptions()` when a cached item's gap changed
+      // in place without changing count or edge keys.
       this.version = version;
       const box = { read };
       this.box = box;
@@ -292,27 +343,27 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
   const visibleSizeChange = useRef(false);
+  const lastHoldOffsetRef = useRef(0);
+  const inCommitRef = useRef(false);
   const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
-  const bakedGapsRef = useRef(new Map<VirtualItem["key"], number>());
-  const gapStateRef = useRef<{
-    initialized: boolean;
-    token: unknown;
-    count: number;
-    keyVersion: string | number | undefined;
-  }>({
-    initialized: false,
-    token: undefined,
-    count: -1,
-    keyVersion: undefined,
-  });
+  const getItemGapRef = useRef(options.getItemGap);
   useLayoutEffect(() => {
     fallbackRectRef.current = options.initialRect;
     onProgrammaticWriteRef.current = options.onProgrammaticWrite;
+    getItemGapRef.current = options.getItemGap;
   });
+  const [gapHolder] = useState(() => new GapSyncHolder());
+  const gapsChanged = gapHolder.syncBeforeOptions(
+    options.count,
+    options.getItemKey,
+    options.getItemGap,
+    options.itemGapToken,
+    options.itemKeyVersion,
+  );
   const [keyHolder] = useState(() => new StableKeyHolder(options.getItemKey, options.itemKeyVersion));
-  const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion);
+  const getItemKey = keyHolder.resolve(options.getItemKey, options.itemKeyVersion, gapsChanged);
   const estimateSize = options.getItemGap
     ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
     : options.estimateSize;
@@ -322,7 +373,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         const index = instance.indexFromElement(element);
         const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
         if (index >= 0 && index < instance.options.count) {
-          bakedGapsRef.current.set(instance.options.getItemKey(index), gap);
+          gapHolder.noteMeasured(instance.options.getItemKey(index), gap);
         }
         return body + gap;
       }
@@ -363,8 +414,18 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // TanStack notifies once after measuring the whole batch. Without a scroll correction
     // React can defer its render past paint while the next line still sits inside the reply.
     // Supply the callback on every render, including renders that suspend before commit.
-    onChange: (_instance, sync) => {
-      if (!visibleSizeChange.current) return;
+    onChange: (instance, sync) => {
+      const items = instance.getVirtualItems();
+      const firstItem = items[0];
+      const nextHold = firstItem
+        ? (instance.measurementsCache[firstItem.index]?.start ?? firstItem.start) - firstItem.start
+        : 0;
+      // When @tanstack/virtual-core._flushHoldIfReady(false) clears a non-zero holdOffset before
+      // writing `scrollTop += holdOffset`, synchronously commit the un-shifted DOM row positions
+      // in the same frame so the viewport never flashes blank for a frame.
+      const holdReleased = lastHoldOffsetRef.current !== 0 && nextHold === 0 && !inCommitRef.current;
+      if (holdReleased) lastHoldOffsetRef.current = 0;
+      if (!visibleSizeChange.current && !holdReleased) return;
       visibleSizeChange.current = false;
       if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
     },
@@ -417,8 +478,10 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       if (behavior === "smooth" && typeof el.scrollTo === "function" && motionMode(el.ownerDocument, el) === "full") {
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
+        const before = el.scrollTop;
         writeScrollTop(el, target, "anchor");
-        onProgrammaticWriteRef.current?.(el.scrollTop);
+        const landed = el.scrollTop;
+        onProgrammaticWriteRef.current?.(landed, landed - before);
       }
     },
   });
@@ -431,20 +494,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   }, [virtualizer]);
 
   useLayoutEffect(() => {
-    const getItemGap = options.getItemGap;
-    if (!getItemGap) return;
-    const state = gapStateRef.current;
-    const changed =
-      state.initialized &&
-      (state.token !== options.itemGapToken ||
-        state.count !== options.count ||
-        state.keyVersion !== options.itemKeyVersion);
-    state.initialized = true;
-    state.token = options.itemGapToken;
-    state.count = options.count;
-    state.keyVersion = options.itemKeyVersion;
-    if (changed) syncGapSizesInInstance(virtualizer, options.count, getItemKey, getItemGap, bakedGapsRef.current);
-  }, [virtualizer, options.getItemGap, options.itemGapToken, options.count, options.itemKeyVersion, getItemKey]);
+    gapHolder.attach(virtualizer);
+  }, [gapHolder, virtualizer]);
 
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
@@ -459,10 +510,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     for (const key of cache.keys()) {
       if (!live.has(key)) cache.delete(key);
     }
-    for (const key of bakedGapsRef.current.keys()) {
-      if (!live.has(key)) bakedGapsRef.current.delete(key);
-    }
-  }, [virtualizer, options.count, getItemKey]);
+    gapHolder.prune(live);
+  }, [gapHolder, virtualizer, options.count, getItemKey]);
 
   const latestRef = useRef(virtualizer);
   useLayoutEffect(() => {
@@ -496,7 +545,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     refreshItemSizes: (changes) => {
       const instance = latestRef.current;
       readOffsetIn(instance, readOffsetRef.current);
-      refreshItemSizesInInstance(instance, changes);
+      refreshItemSizesInInstance(instance, changes, getItemGapRef.current, gapHolder);
     },
     cancelScroll: () => latestRef.current.cancelScroll(),
     disableEndAnchor: () => {
@@ -511,6 +560,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const measurementsCache = virtualizer.measurementsCache;
   const first = virtualItems[0];
   const holdOffset = first ? (measurementsCache[first.index]?.start ?? first.start) - first.start : 0;
+  inCommitRef.current = true;
+  useLayoutEffect(() => {
+    lastHoldOffsetRef.current = holdOffset;
+    inCommitRef.current = false;
+  });
 
   return {
     virtualItems,

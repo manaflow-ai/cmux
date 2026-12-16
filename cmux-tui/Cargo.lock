@@ -22,6 +22,7 @@ dependencies = [
  "backtrace",
  "base64",
  "blake2",
+ "blake3",
  "bytes",
  "chrono",
  "chrono-tz",
@@ -2961,14 +2962,15 @@ dependencies = [
  "core-foundation-sys",
  "rcgen",
  "rustls",
+ "rustls-native-certs",
  "rustls-platform-verifier",
+ "security-framework",
  "serde",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -3355,6 +3357,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "blake3",
+ "libc",
  "memchr",
  "serde",
  "serde_json",

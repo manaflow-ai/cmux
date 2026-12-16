@@ -30,6 +30,7 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Start the third-party notices (they need no build output)`: [docs/ci/nightly-workflow-notes.md#note-17](../../nightly-workflow-notes.md#note-17)
 - step `Build nightly app (Release)`: [docs/ci/nightly-workflow-notes.md#note-48](../../nightly-workflow-notes.md#note-48)
 - step `Finish the third-party notices`: [docs/ci/nightly-workflow-notes.md#note-17](../../nightly-workflow-notes.md#note-17)
+- step `Package unsigned app for signer shadow`: [docs/ci/nightly-workflow-notes.md#note-55](../../nightly-workflow-notes.md#note-55)
 - step `Package unsigned app for signer shadow`: [2026-11-26-nightly-next-one-package-unsigned-app-for-signer-shadow.md](../2026-11-26-nightly-next-one-package-unsigned-app-for-signer-shadow.md)
 - step `Sign a copy on the fleet's sign workers (shadow)`: .github/actions/nightly-sign-shadow/action.yml (RFD 0265: the fleet's sign workers sign a copy)
 - step `Parse signing and notarize scripts with /bin/bash 3.2`: [2026-12-13-nightly-next-one-l7351.md](../2026-12-13-nightly-next-one-l7351.md)
@@ -51,3 +52,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Bundle size budget`: [2026-12-13-nightly-next-one-l7710.md](../2026-12-13-nightly-next-one-l7710.md)
 - step `Bundle size budget`: [2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md](../2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md)
 - step `Bundle size budget`: [2026-12-13-bundle-size-report-runs-on-a-busy-train.md](../2026-12-13-bundle-size-report-runs-on-a-busy-train.md)
+- step `Retain the encrypted Nightly checkpoint`: [2026-12-16-checkpoint-retain-bound.md](../2026-12-16-checkpoint-retain-bound.md)
