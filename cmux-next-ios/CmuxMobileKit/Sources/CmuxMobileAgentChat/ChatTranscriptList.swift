@@ -554,6 +554,17 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
 /// changed the content height).
 @MainActor
 final class ChatTranscriptCollectionView: UICollectionView {
+    /// A pull on a composer bar moves the keyboard (`MobileComposerPull`, this chat's or another screen's
+    /// in the same window): the offset and bounds moves it makes are a finger's, so the motion log leaves
+    /// them out as it does a drag's (each logged move symbolicates its callers, which took the pull's
+    /// frames to 50 to 90 ms in DEBUG).
+    ///
+    /// The same holds for the moves that carry the content with the composer stack as SwiftUI draws it,
+    /// once a frame (`followsStack`): after a pull lets go, the stack collapses over the keyboard's
+    /// 0.38 s and those frames fell to 20 a second.
+    private var fingerMovesKeyboard: Bool { MobileComposerPull.active != nil || followsStack }
+    /// Set by the controller around its per-frame stack follow (`ChatTranscriptController.stackHeightFrame`).
+    var followsStack = false
     var didLayout: (() -> Void)?
     /// The content is about to take a new height (before UIKit clamps the offset to it): a following
     /// transcript keeps its offset in range there (`ChatTranscriptController`).
@@ -619,7 +630,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
         willSet { settingOffset = true }
         didSet {
             settingOffset = false
-            guard ChatMotionLog.isOn, !isTracking, abs(contentOffset.y - oldValue.y) > 0.01 else { return }
+            guard ChatMotionLog.isOn, !isTracking, !fingerMovesKeyboard, abs(contentOffset.y - oldValue.y) > 0.01 else { return }
             let head = String(format: "agent write %.2f->%.2f dec=%d inh=%.3f by ", oldValue.y, contentOffset.y,
                               isDecelerating ? 1 : 0, UIView.inheritedAnimationDuration)
             ChatMotionLog.note(head + ChatMotionLog.callers())
@@ -632,7 +643,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
 
     override dynamic var bounds: CGRect {
         didSet {
-            guard ChatMotionLog.isOn, !settingOffset, !isTracking, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
+            guard ChatMotionLog.isOn, !settingOffset, !isTracking, !fingerMovesKeyboard, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
             let head = String(format: "agent bounds %.2f->%.2f dec=%d inh=%.3f by ", oldValue.minY, bounds.minY,
                               isDecelerating ? 1 : 0, UIView.inheritedAnimationDuration)
             ChatMotionLog.note(head + ChatMotionLog.callers())
