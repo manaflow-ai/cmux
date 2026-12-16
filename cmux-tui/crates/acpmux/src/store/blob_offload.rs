@@ -25,7 +25,7 @@
 //!   UTF-8 strings, verifying both byte length and BLAKE3 digest on every decompression.
 
 use super::log_line::Needle;
-use super::{EventRecord, parse_record};
+use super::{EventRecord, LocalStore, parse_record};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -569,6 +569,95 @@ pub(super) fn hydrate_line_bytes(
     }
     let out = serde_json::to_vec(&rec)?;
     Ok(Some(out))
+}
+
+/// Parses and hydrates one line during a kind-index scan (`store/kind_index.rs`).
+pub(super) fn parse_kind_scan_line(
+    path: &Path,
+    line: &[u8],
+    strict: bool,
+) -> Result<Option<EventRecord>> {
+    match path.parent().and_then(Path::parent) {
+        Some(dir) => match parse_record_hydrated(dir, line, None) {
+            ParsedLine::Ok(rec) => Ok(Some(rec)),
+            ParsedLine::MalformedJson(e) if strict => {
+                anyhow::bail!("{}: a record could not be read: {e}", path.display())
+            }
+            ParsedLine::MalformedJson(_) => Ok(None),
+            ParsedLine::HydrateErr(e) => {
+                anyhow::bail!("{}: failed to hydrate offloaded blob: {e:#}", path.display())
+            }
+        },
+        None => match parse_record(line) {
+            Ok(rec) => Ok(Some(rec)),
+            Err(e) if strict => {
+                anyhow::bail!("{}: a record could not be read: {e}", path.display())
+            }
+            Err(_) => Ok(None),
+        },
+    }
+}
+
+/// Per-scan state for hydrating offloaded blobs during `scan_back_in` (`store/kind_index.rs`).
+pub(super) struct ScanBackBlobs {
+    session_dir: PathBuf,
+    cache: RefCell<BlobReadCache>,
+    err: RefCell<Option<anyhow::Error>>,
+}
+
+impl ScanBackBlobs {
+    pub(super) fn new(session_dir: PathBuf) -> Self {
+        Self { session_dir, cache: Default::default(), err: Default::default() }
+    }
+
+    pub(super) fn parse(&self, line: &[u8], done: &std::cell::Cell<bool>) -> Option<EventRecord> {
+        match parse_record_hydrated(&self.session_dir, line, Some(&mut self.cache.borrow_mut())) {
+            ParsedLine::Ok(rec) => Some(rec),
+            ParsedLine::MalformedJson(_) => None,
+            ParsedLine::HydrateErr(e) => {
+                *self.err.borrow_mut() = Some(e);
+                done.set(true);
+                None
+            }
+        }
+    }
+
+    pub(super) fn finish(&self) -> Result<()> {
+        self.err.borrow_mut().take().map_or(Ok(()), Err)
+    }
+}
+
+impl LocalStore {
+    /// Overrides the minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
+    pub fn with_blob_offload_min_bytes(self, min_bytes: usize) -> Self {
+        self.set_blob_offload_min_bytes(min_bytes);
+        self
+    }
+
+    /// Updates the minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
+    pub fn set_blob_offload_min_bytes(&self, min_bytes: usize) {
+        self.blob_offload_min_bytes.store(min_bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Current minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
+    pub fn blob_offload_min_bytes(&self) -> usize {
+        self.blob_offload_min_bytes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Serializes `record` as a newline-terminated JSON line, offloading any string `>= threshold`
+    /// into `<session>/blobs/<hh>/<blake3>.zst` first. Refuses when the store is sealed.
+    pub(super) fn encode_record_line(&self, id: &str, record: &EventRecord) -> Result<String> {
+        let _open = self.writable()?;
+        let min_bytes = self.blob_offload_min_bytes();
+        let mut line = offload_record_to_line(&self.dir(id), record, min_bytes)?;
+        line.push('\n');
+        Ok(line)
+    }
+
+    /// Whether chat `id` has an on-disk `blobs/` directory.
+    pub(super) fn session_has_blobs(&self, id: &str) -> bool {
+        crate::home_fs::try_exists_nofollow(self.dir(id).join(BLOBS_DIR)).unwrap_or(false)
+    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

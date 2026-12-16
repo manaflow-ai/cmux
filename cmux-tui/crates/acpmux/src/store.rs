@@ -21,6 +21,8 @@ pub use blob_offload::{
     BlobRef, DEFAULT_MIN_BYTES as BLOB_OFFLOAD_DEFAULT_MIN_BYTES, has_blob_refs, list_blob_hashes,
     parse_blob_ref,
 };
+mod local_io;
+use local_io::{held_file_bytes, is_zero, sync_directory};
 mod compact;
 pub use compact::{CompactMode, Compaction, Staged};
 mod deferred;
@@ -999,13 +1001,6 @@ const INBOX_POINT: &str = "inbox-point.json";
 /// A chat's adoption checkpoint, beside its `session.json` (`hub/hosts/checkpoint.rs`).
 const ADOPTION_CHECKPOINT: &str = "adoption-checkpoint.json";
 
-/// `path`'s bytes, read in the held home (`None` when it is missing or unreadable).
-fn held_file_bytes(path: &Path) -> Option<Vec<u8>> {
-    let mut bytes = Vec::new();
-    crate::home_fs::private_state_file(path).ok()?.read_to_end(&mut bytes).ok()?;
-    Some(bytes)
-}
-
 pub struct LocalStore {
     root: PathBuf,
     segment_bytes: u64,
@@ -1116,38 +1111,6 @@ impl LocalStore {
             #[cfg(test)]
             meta_saves: Default::default(),
         })
-    }
-
-    /// Overrides the minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
-    pub fn with_blob_offload_min_bytes(self, min_bytes: usize) -> Self {
-        self.set_blob_offload_min_bytes(min_bytes);
-        self
-    }
-
-    /// Updates the minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
-    pub fn set_blob_offload_min_bytes(&self, min_bytes: usize) {
-        self.blob_offload_min_bytes.store(min_bytes, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Current minimum string length (bytes) offloaded to `<session>/blobs/` (`0` disables).
-    pub fn blob_offload_min_bytes(&self) -> usize {
-        self.blob_offload_min_bytes.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Serializes `record` as a newline-terminated JSON line, offloading any string `>= threshold`
-    /// into `<session>/blobs/<hh>/<blake3>.zst` first. Refuses when the store is sealed.
-    pub(super) fn encode_record_line(&self, id: &str, record: &EventRecord) -> Result<String> {
-        let _open = self.writable()?;
-        let min_bytes = self.blob_offload_min_bytes();
-        let mut line = blob_offload::offload_record_to_line(&self.dir(id), record, min_bytes)?;
-        line.push('\n');
-        Ok(line)
-    }
-
-    /// Whether chat `id` has an on-disk `blobs/` directory.
-    pub(super) fn session_has_blobs(&self, id: &str) -> bool {
-        crate::home_fs::try_exists_nofollow(self.dir(id).join(blob_offload::BLOBS_DIR))
-            .unwrap_or(false)
     }
 
     /// Held through a write; refused once the store is sealed (`Store::seal`).
@@ -2238,29 +2201,6 @@ impl Store for LocalStore {
     }
 }
 
-/// Sync a directory entry after a file or subdirectory was created or replaced.
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<()> {
-    #[cfg(test)]
-    if log_sync::fail_dir_sync(path) {
-        return Err(SyncFailed(std::io::Error::other("a failed folder sync (a test)")).into());
-    }
-    // The folder the held home has at `path` (`home_fs`), the one a rename through it changed.
-    let dir = crate::home_fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(path)?;
-    log_sync::sync_full(&dir).map_err(SyncFailed)?;
-    #[cfg(test)]
-    sync_model::folder_synced(path);
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<()> {
-    Ok(())
-}
-
 /// Open one event segment for append, owner-only from creation and after an
 /// older build left it with wider permissions.
 #[cfg(unix)]
@@ -2303,10 +2243,6 @@ mod line_rev_tests;
 #[cfg(test)]
 mod agent_session_history_tests;
 
-fn is_zero(v: &u64) -> bool {
-    *v == 0
-}
-
 #[cfg(test)]
 mod head_tests;
 #[cfg(test)]
@@ -2341,75 +2277,9 @@ thread_local! {
 #[path = "store/startup_tests.rs"]
 mod startup_tests;
 
-/// Tests only: the chat whose next commit (`compact.rs` `commit_compaction`) fails once its
-/// segments are in place, before its record says it is complete, as a failed write of that
-/// record does: the log is the shorter one already, and the call fails (review of #37284 at
-/// fd33a65b, F2).
 #[cfg(test)]
-static FAIL_BEFORE_MARKER: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests only: arms [`FAIL_BEFORE_MARKER`] for chat `id`, once.
+use test_write_fault::{between_segments, fails_before_marker, fails_kept_read};
 #[cfg(test)]
-pub(crate) fn fail_before_marker_once(id: &str) {
-    FAIL_BEFORE_MARKER.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_owned());
-}
-
-/// Tests only: what runs once a commit of chat `id`'s staged log (`compact.rs`
-/// `commit_compaction`) replaced its first segment, before its second: a crash there, as a test
-/// copies what the disk holds then (review of #37284 at b7496c3f, F2).
-#[cfg(test)]
-type Crash = Box<dyn FnOnce() + Send>;
-
-// test-hook-allow: armed per chat id, and only that chat's run takes it
-#[cfg(test)]
-static BETWEEN_SEGMENTS: std::sync::Mutex<Vec<(String, Crash)>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests only: arms [`BETWEEN_SEGMENTS`] for chat `id`, once. The hook is process-wide and tests
-/// run in parallel: `id` is a chat no other test uses, or another test's commit takes the crash.
-#[cfg(test)]
-pub(crate) fn between_segments_once(id: &str, crash: Crash) {
-    BETWEEN_SEGMENTS.lock().unwrap_or_else(|e| e.into_inner()).push((id.to_owned(), crash));
-}
-
-/// Runs [`between_segments_once`]'s crash of chat `id`, on the committing thread.
-#[cfg(test)]
-fn between_segments(id: &str) {
-    let crash = {
-        let mut armed = BETWEEN_SEGMENTS.lock().unwrap_or_else(|e| e.into_inner());
-        let at = armed.iter().position(|(at, _)| at == id);
-        at.map(|at| armed.swap_remove(at).1)
-    };
-    if let Some(crash) = crash {
-        crash();
-    }
-}
-
-/// Tests only: the chats whose reads of their kept records (`parked.json`, `Store::kept_parked`)
-/// fail, as a transient read error does, until [`kept_reads_again`] (review of #37284 at
-/// 23e76b07, F2). Per chat: tests run at once.
-#[cfg(test)]
-static FAIL_KEPT_READ: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests only: every read of chat `id`'s kept records fails from now ([`FAIL_KEPT_READ`]).
-#[cfg(test)]
-pub(crate) fn fail_kept_reads(id: &str) {
-    FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).push(id.to_owned());
-}
-
-/// Tests only: chat `id`'s kept records read again.
-#[cfg(test)]
-pub(crate) fn kept_reads_again(id: &str) {
-    FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| a != id);
-}
-
-#[cfg(test)]
-fn fails_kept_read(id: &str) -> bool {
-    FAIL_KEPT_READ.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|a| a == id)
-}
-
-#[cfg(test)]
-fn fails_before_marker(id: &str) -> bool {
-    let mut armed = FAIL_BEFORE_MARKER.lock().unwrap_or_else(|e| e.into_inner());
-    let at = armed.iter().position(|a| a == id);
-    at.map(|at| armed.swap_remove(at)).is_some()
-}
+pub(crate) use test_write_fault::{
+    between_segments_once, fail_before_marker_once, fail_kept_reads, kept_reads_again,
+};
