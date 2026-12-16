@@ -187,8 +187,8 @@ fn fewer_columns_keep_every_row_of_a_frame_the_program_repaints() {
     frame.resize(80, 19);
     frame.assert_whole("80x20 -> 80x19");
 
-    // Narrower in steps of two columns, as a divider drag sends them; the
-    // program answers each. Every rule on the screen is too wide for the
+    // Narrower by one column, then in steps of two, as a divider drag sends
+    // them; the program answers each. Every rule on the screen is too wide for the
     // next width.
     for cols in (60..80).rev().step_by(2) {
         frame.resize(cols, 19);

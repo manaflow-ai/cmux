@@ -249,9 +249,10 @@ import PackageDescription
 // differential, #84380); and a change of the column count keeps each row of
 // the active area as one row, cut at a narrower width, once the program on
 // the primary screen answered a resize with a repaint from the top row
-// (#106, under the option of #103). An inline renderer that repaints only
-// the visible rows then finds every other row in scrollback once at every
-// width. No C API change.
+// (#106, under the option of #103). A width step then no longer leaves one
+// more copy of the picture's top rows in scrollback under an inline renderer
+// that repaints only the visible rows. The first resize after the program
+// starts is not covered. No C API change.
 //
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin

@@ -37,13 +37,14 @@ When we change the fork, update this document and the parent submodule SHA.
   Claude Code 2.1.348) grew a turn of 152 rows to 481 rows at the narrowest width and left 311 rows, with 33 extra
   copies of rows and rows of two layouts joined on one line. With the rule the same bytes leave 172 rows and no
   joined row.
-- What stops it: a shell prompt mark (OSC 133;A), a full reset, a switch of the screen (the picture on the screen
-  the program leaves does not count for the other one), a line feed that scrolls the whole primary screen outside a
-  synchronized update (plain output, which no repaint replaces; `Terminal.programIndex`), or two resizes in a row
-  that the program answered with a whole picture that did not reach row 0 (an inline viewport that repaints only
-  its own rows, whose static rows above it must rewrap and not be cut). Fewer columns and more rows in one resize
-  rewrap as before: the rows that come back out of scrollback would be cut for good under a program that repaints
-  only a region.
+- What stops it: a shell prompt mark (OSC 133;A), a full reset, a line feed that scrolls the whole primary screen
+  outside a synchronized update (plain output, which no repaint replaces; `Terminal.programIndex`), or two resizes
+  in a row that the program answered with a whole picture that did not reach row 0 (an inline viewport that repaints
+  only its own rows, whose static rows above it must rewrap and not be cut). Fewer columns and more rows in one
+  resize rewrap as before: the rows that come back out of scrollback would be cut for good under a program that
+  repaints only a region. A switch of the screen does not end the rule: it drops only an answer that is not complete
+  yet (the picture on the screen the program leaves does not count for the other one), so a program that opens the
+  alternate screen and comes back keeps it.
 - A resize turns synchronized output off. When it lands inside the program's update, the rest of that update is
   not plain output: `ProgramRedraw.sync_cut` (set by `Terminal.programSyncCut` in `resize` and in the reset timer)
   is a budget of line feeds, twice the grid's rows, that the program's next change of mode 2026 ends.

@@ -506,9 +506,9 @@ reattaches only on a user tap.
   wrapped the wide rows (a table border, a rule), the top rows of the
   picture became scrollback, and the repaint showed them again: one more
   copy per step of a divider drag. A shell prompt mark (OSC 133) ends it.
-  A terminal built again from a VT replay has not learned it: a phone's
-  terminal, and a mirror between two host resizes, rewrap as before, and
-  take the host's rows with the next replay.
+  A terminal built again from a VT replay has not learned it. A phone's
+  terminal and a daemon mirror do not reflow by themselves: they take the
+  host's rows with each replay.
 
 ## 8. Latency budget
 

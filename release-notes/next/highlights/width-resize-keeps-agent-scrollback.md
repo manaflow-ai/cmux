@@ -1,5 +1,5 @@
-title: A narrower pane keeps an agent's scrollback whole
+title: A narrower pane no longer repeats an agent's answer
 category: fixed
 docs: https://cmux.com/next/docs/agents
 
-A pane that runs Claude Code keeps each line of its scrollback once when it gets narrower or wider. Before, each step of a divider drag left one more copy of the answer above.
+A divider drag no longer fills the scrollback of a pane that runs Claude Code with copies of its answer. Before, each narrower step left one more copy above, and some lines showed text of two widths.
