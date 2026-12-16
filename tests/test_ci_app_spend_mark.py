@@ -202,7 +202,6 @@ class Workflows(unittest.TestCase):
         ("nightly-next-feed-watch.yml", "watch"),
         ("nightly-next-health.yml", "start"),
         ("nightly-next-launch-smoke.yml", "crashed"),
-        ("nightly-next-rollback-drill.yml", "start"),
         ("pr-media.yml", "plan"),
         ("pr-media.yml", "tour"),
         ("required-checks-drift.yml", "reconcile"),

@@ -71,6 +71,18 @@ SYNCED_PRODUCERS = {
         '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
         '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
     },
+    '982e0d7a3ed335f2f88a680018b8405b56cd82ff': {  # feat-cmux-next 977fc5868f9a: ci(release): add Linux R2 fast-path and macOS 26 fallback for Ghostty CLI helper (#85719)
+        '.github/workflows/release.yml': '982e0d7a3ed335f2f88a680018b8405b56cd82ff',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+    '0bc4a0264aefeccd45316daa8f15f71404afd848': {  # feat-cmux-next 1dea3ad4c1dd: perf(nightly): restore web bundles from files.cmux.com R2 and variant DMGs from CDN feed before Azur
+        '.github/workflows/release.yml': '0bc4a0264aefeccd45316daa8f15f71404afd848',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
 }
 # sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
