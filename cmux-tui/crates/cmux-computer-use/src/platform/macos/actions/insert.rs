@@ -63,7 +63,7 @@ pub(super) fn ax_insert(
             };
             let mut after = el.try_value_text().ok().flatten();
             if !secure {
-                super::menus::wait_for(INSERT_WAIT, || {
+                super::super::menus::wait_for(INSERT_WAIT, || {
                     after = el.try_value_text().ok().flatten();
                     after.as_deref().is_some_and(|a| a != before)
                 });
@@ -184,5 +184,5 @@ pub(super) enum Fallback {
     /// The value changed since it was read: nothing written.
     Changed,
     /// Written; the error, if the write returned one.
-    Wrote(Option<super::sys::AXError>),
+    Wrote(Option<super::super::sys::AXError>),
 }

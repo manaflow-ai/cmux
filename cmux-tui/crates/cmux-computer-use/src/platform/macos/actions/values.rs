@@ -250,7 +250,7 @@ pub(super) fn pick_closed(
     // flag. Wait for the index first so the subsequent pick gate and those
     // flags observe the same readiness state.
     let names_ready = workspace::app_names_ready_soon();
-    let items = super::menus::items(d, &menu);
+    let items = super::super::menus::items(d, &menu);
     if items.is_empty() {
         return Ok(None);
     }
@@ -259,7 +259,7 @@ pub(super) fn pick_closed(
     let mut items = items;
     // Items are checked against the app names: none is chosen while they
     // load (the protected apps always apply).
-    let picked = super::menus::gated_pick(names_ready, &titles, &hidden, value)
+    let picked = super::super::menus::gated_pick(names_ready, &titles, &hidden, value)
         .map_err(|why| DesktopError::Unsupported(why.into()))?;
     let item = match picked {
         menus::Pick::Item(i) => {
@@ -295,7 +295,7 @@ pub(super) fn pick_closed(
     item.el.perform("AXPress").map_err(|e| ax_error(e, &format!("the item {title:?}")))?;
     // Some pop-ups show the item a little after the press.
     let mut after = el.value_text();
-    super::menus::wait_for(CLOSED_PICK_WAIT, || {
+    super::super::menus::wait_for(CLOSED_PICK_WAIT, || {
         after = el.value_text();
         after != before
     });

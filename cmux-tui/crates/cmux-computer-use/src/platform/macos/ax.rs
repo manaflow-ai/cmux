@@ -780,7 +780,7 @@ impl Walk {
                         }
                     })
                     .unwrap_or_default();
-                Ok((element, children, raw))
+                Ok::<_, AXError>((element, children, raw))
             },
             |ax| ax.string("AXTitle").unwrap_or_default(),
             blocked,
