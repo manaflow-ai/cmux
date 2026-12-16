@@ -36,6 +36,7 @@ import { useSplitOpenResize } from "../../../ui/SplitEdge";
 import {
   createContext,
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -44,6 +45,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { formatDuration, spanDuration } from "../conversation/turns";
 import { Bot, Check, ChevronLeft, Close, Copy, Expand, TerminalSquare } from "../conversation/icons";
@@ -74,7 +76,14 @@ import { FOCUS_FRESH_MS } from "./openBackgroundTasks";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { NestedAgents } from "./subagentTranscriptModel";
 import "./backgroundTasks.css";
-import { FINISHED_PAGE, type PanelSection, panelSections } from "./backgroundTasksPanelModel";
+import {
+  FINISHED_LOAD_MORE_THRESHOLD,
+  FINISHED_PAGE,
+  FINISHED_ROW_PX,
+  finishedWindowRange,
+  type PanelSection,
+  panelSections,
+} from "./backgroundTasksPanelModel";
 import { Clock } from "../../../ui/Typography";
 
 /// Whether this chat's subagents stop on their own (Claude Code's do; App.tsx `stopsSubagents`): a
@@ -114,6 +123,10 @@ export function BackgroundTasksPanel({
   onClearFinished,
   onExpand,
   onClose,
+  omittedFinished = 0,
+  hasMoreFinished = false,
+  loadingMoreFinished = false,
+  onLoadMoreFinished,
   onOpenSession,
   onOpenCommand,
 }: {
@@ -146,6 +159,14 @@ export function BackgroundTasksPanel({
   onClose?(): void;
   /// A started chat's row opens that chat; unset leaves it plain text.
   onOpenSession?(sessionId: string): void;
+  /// Finished commands remaining on the daemon outside the loaded pages, added to the Finished count.
+  omittedFinished?: number;
+  /// Whether additional finished pages can be fetched progressively on scroll.
+  hasMoreFinished?: boolean;
+  /// Whether a finished-page fetch is currently in flight.
+  loadingMoreFinished?: boolean;
+  /// Requests the next newest-first page of finished commands when scrolling near the loaded tail.
+  onLoadMoreFinished?(): void;
   /// A command's row opens its terminal; unset leaves it plain text.
   onOpenCommand?(task: BackgroundTask): void;
 }) {
@@ -190,7 +211,7 @@ export function BackgroundTasksPanel({
     ),
   };
   const finished = useMemo(() => finishedGroupIds(groups), [groups]);
-  const sections = useMemo(() => panelSections(groups), [groups]);
+  const sections = useMemo(() => panelSections(groups, omittedFinished), [groups, omittedFinished]);
   const drilled = drill && agentOf(groups, drill.agentId);
   // A subagent's drill-in: the snapshot's view of it, else (or, once it finished, when fuller) its
   // own records, the rule its pane follows (Leo, 2026-11-12: "NO MESSAGES DISPLAYED?").
@@ -220,42 +241,66 @@ export function BackgroundTasksPanel({
             onClose={onClose}
           >
             <div ref={list} className="acpmux-bg__list" hidden={drill !== undefined}>
-              {groups.length === 0
+              {sections.length === 0
                 ? // Nothing while the list loads, no loading words (Leo, 2026-11-27: "unnecesssary message").
                   !loading && <p className="acpmux-bg__empty">{t("backgroundTasks.empty")}</p>
                 : sections.map((section) => (
                     <Section
                       key={section.id}
                       id={section.id}
-                      count={section.groups.length + section.commands.length}
+                      count={
+                        section.groups.length +
+                        section.commands.length +
+                        (section.id === "finished" ? omittedFinished : 0)
+                      }
                       openAt={focusedIn(section.commands, target)}
                       onClear={
                         section.id === "finished" && finished.length > 0 ? () => onClearFinished(finished) : undefined
                       }
-                    >
-                      {section.commands.map((task) => (
-                        <TaskRow
-                          key={task.id}
-                          task={task}
-                          openAt={focusedIn([task], target)}
-                          now={now}
-                          onDrill={open}
-                          onStop={onStop}
-                          onOpenCommand={onOpenCommand}
-                        />
-                      ))}
-                      {section.groups.map((group) => (
-                        <GroupBlock
-                          key={group.id}
-                          group={group}
-                          now={now}
-                          onDrill={open}
-                          onStop={onStop}
-                          onOpenSession={onOpenSession}
-                          onOpenCommand={onOpenCommand}
-                        />
-                      ))}
-                    </Section>
+                      renderBody={() =>
+                        section.id === "finished" ? (
+                          <VirtualizedFinishedRows
+                            commands={section.commands}
+                            groups={section.groups}
+                            listRef={list}
+                            target={target}
+                            omittedFinished={omittedFinished}
+                            hasMoreFinished={hasMoreFinished}
+                            loadingMoreFinished={loadingMoreFinished}
+                            onLoadMoreFinished={onLoadMoreFinished}
+                            onDrill={open}
+                            onStop={onStop}
+                            onOpenSession={onOpenSession}
+                            onOpenCommand={onOpenCommand}
+                          />
+                        ) : (
+                          <>
+                            {section.commands.map((task) => (
+                              <TaskRow
+                                key={task.id}
+                                task={task}
+                                openAt={focusedIn([task], target)}
+                                now={now}
+                                onDrill={open}
+                                onStop={onStop}
+                                onOpenCommand={onOpenCommand}
+                              />
+                            ))}
+                            {section.groups.map((group) => (
+                              <GroupBlock
+                                key={group.id}
+                                group={group}
+                                now={now}
+                                onDrill={open}
+                                onStop={onStop}
+                                onOpenSession={onOpenSession}
+                                onOpenCommand={onOpenCommand}
+                              />
+                            ))}
+                          </>
+                        )
+                      }
+                    />
                   ))}
             </div>
             {drill?.workflow && workflow && (
@@ -297,7 +342,7 @@ function Section({
   count,
   openAt,
   onClear,
-  children,
+  renderBody,
 }: {
   id: PanelSection["id"];
   count: number;
@@ -306,7 +351,9 @@ function Section({
   /// Finished only: clears the ended groups. A text button on the heading's own line, shown while the
   /// heading is hovered or has focus (Leo, 2026-11-24: "there is for some reason a garbage can").
   onClear?(): void;
-  children: ReactNode;
+  /// Rendered lazily only while `open` is true so collapsed sections with tens of thousands of
+  /// finished tasks do zero JSX allocation on render or clock ticks.
+  renderBody(): ReactNode;
 }) {
   const t = useT();
   const [open, setOpen] = useState(id === "running" || openAt !== undefined);
@@ -341,9 +388,170 @@ function Section({
       </div>
       {open && (
         <StopColumn.Provider value={id === "running"}>
-          <div className="acpmux-bg__rows">{children}</div>
+          <div className="acpmux-bg__rows">{renderBody()}</div>
         </StopColumn.Provider>
       )}
+    </div>
+  );
+}
+
+type FinishedEntry =
+  | { kind: "command"; id: string; task: BackgroundTask }
+  | { kind: "group"; id: string; group: BackgroundGroup };
+
+const MemoFinishedEntry = memo(function MemoFinishedEntry({
+  entry,
+  openAt,
+  onDrill,
+  onStop,
+  onOpenSession,
+  onOpenCommand,
+}: {
+  entry: FinishedEntry;
+  openAt?: number;
+  onDrill(drill: Drill): void;
+  onStop?(target: StopTarget): Promise<unknown>;
+  onOpenSession?(sessionId: string): void;
+  onOpenCommand?(task: BackgroundTask): void;
+}) {
+  if (entry.kind === "command") {
+    return (
+      <TaskRow
+        task={entry.task}
+        openAt={openAt}
+        now={0}
+        onDrill={onDrill}
+        onStop={onStop}
+        onOpenCommand={onOpenCommand}
+      />
+    );
+  }
+  return (
+    <GroupBlock
+      group={entry.group}
+      now={0}
+      onDrill={onDrill}
+      onStop={onStop}
+      onOpenSession={onOpenSession}
+      onOpenCommand={onOpenCommand}
+    />
+  );
+});
+
+/// O(1) virtualized viewport window for the Finished section: mounts only the visible rows
+/// (<= 30 DOM nodes at desktop viewport heights) regardless of whether there are 50 or 50,000+
+/// finished commands, and progressively streams older pages from the daemon as the reader scrolls.
+function VirtualizedFinishedRows({
+  commands,
+  groups,
+  listRef,
+  target,
+  omittedFinished,
+  hasMoreFinished,
+  loadingMoreFinished,
+  onLoadMoreFinished,
+  onDrill,
+  onStop,
+  onOpenSession,
+  onOpenCommand,
+}: {
+  commands: readonly BackgroundTask[];
+  groups: readonly BackgroundGroup[];
+  listRef: RefObject<HTMLDivElement | null>;
+  target?: { toolCallId: string; at: number };
+  omittedFinished: number;
+  hasMoreFinished: boolean;
+  loadingMoreFinished: boolean;
+  onLoadMoreFinished?(): void;
+  onDrill(drill: Drill): void;
+  onStop?(target: StopTarget): Promise<unknown>;
+  onOpenSession?(sessionId: string): void;
+  onOpenCommand?(task: BackgroundTask): void;
+}) {
+  const entries = useMemo<FinishedEntry[]>(() => {
+    const out: FinishedEntry[] = [];
+    for (const task of commands) out.push({ kind: "command", id: task.id, task });
+    for (const group of groups) out.push({ kind: "group", id: group.id, group });
+    return out;
+  }, [commands, groups]);
+
+  const focusIndex = useMemo(() => {
+    if (!target) return undefined;
+    const idx = entries.findIndex((entry) => entry.kind === "command" && entry.task.toolCallId === target.toolCallId);
+    return idx >= 0 ? idx : undefined;
+  }, [entries, target]);
+
+  const hostRef = useRef<HTMLDivElement>(null);
+  const readMetrics = useCallback(() => {
+    const scroller = listRef.current;
+    const viewport = scroller?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 640) || 640;
+    const scrollTop = scroller?.scrollTop ?? 0;
+    const offsetTop = hostRef.current?.offsetTop ?? 0;
+    return { scrollTop, viewport, offsetTop };
+  }, [listRef]);
+
+  const [windowRange, setWindowRange] = useState(() => {
+    const { scrollTop, viewport, offsetTop } = readMetrics();
+    return finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+  });
+
+  // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
+  useEffect(() => {
+    const scroller = listRef.current;
+    const update = () => {
+      const { scrollTop, viewport, offsetTop } = readMetrics();
+      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+      setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+    };
+    update();
+    if (!scroller) return;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf !== 0) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        update();
+      });
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      if (raf !== 0) window.cancelAnimationFrame(raf);
+    };
+  }, [listRef, entries.length, focusIndex, readMetrics]);
+
+  // Clamp window if entries shrank (e.g. Clear finished).
+  const start = Math.min(windowRange.start, entries.length);
+  const end = Math.min(Math.max(start, windowRange.end), entries.length);
+
+  // Progressively load the next newest-first page from the daemon when approaching the loaded tail.
+  useEffect(() => {
+    if (!hasMoreFinished || loadingMoreFinished || !onLoadMoreFinished) return;
+    if (entries.length === 0 || end >= entries.length - FINISHED_LOAD_MORE_THRESHOLD) {
+      onLoadMoreFinished();
+    }
+  }, [entries.length, end, hasMoreFinished, loadingMoreFinished, onLoadMoreFinished]);
+
+  const visibleEntries = entries.slice(start, end);
+  const topPx = start * FINISHED_ROW_PX;
+  const remainingCount = Math.max(0, entries.length - end) + omittedFinished;
+  const bottomPx = remainingCount * FINISHED_ROW_PX;
+
+  return (
+    <div ref={hostRef} className="acpmux-bg__virtual" data-total-finished={entries.length + omittedFinished}>
+      {topPx > 0 && <div className="acpmux-bg__spacer" style={{ height: topPx }} aria-hidden="true" />}
+      {visibleEntries.map((entry) => (
+        <MemoFinishedEntry
+          key={entry.id}
+          entry={entry}
+          openAt={entry.kind === "command" ? focusedIn([entry.task], target) : undefined}
+          onDrill={onDrill}
+          onStop={onStop}
+          onOpenSession={onOpenSession}
+          onOpenCommand={onOpenCommand}
+        />
+      ))}
+      {bottomPx > 0 && <div className="acpmux-bg__spacer" style={{ height: bottomPx }} aria-hidden="true" />}
     </div>
   );
 }

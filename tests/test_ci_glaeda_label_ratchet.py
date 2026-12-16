@@ -23,9 +23,7 @@ PREFIX = "glaeda-"
 
 # The glaeda-* labels workflow runs-on still names on 2026-12-13 (feat-cmux-next). Remove an entry in the PR that
 # moves its last job onto the RFD 0185 words; never add one.
-BASELINE: frozenset[str] = frozenset({
-    "glaeda-nightly-only-m4pro",  # nightly.yml fallback when vars.CI_NIGHTLY_ONLY_RUNNER is unset
-})
+BASELINE: frozenset[str] = frozenset()
 
 
 def glaeda_labels(labels: dict[str, set[str]]) -> dict[str, set[str]]:
