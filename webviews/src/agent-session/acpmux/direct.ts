@@ -4717,6 +4717,18 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const connection = socket?.readyState === WebSocket.OPEN ? "open" : "not open";
     const asked = Date.now();
+    // acpmux left this chat's stream out while the page was hidden (`quietHidden`, server/delivery.rs).
+    // On a show `wake` asks before `syncView`'s `_acpmux/view`, whose `_acpmux/lagged {reason: "hidden"}`
+    // reads the hole: the records left out read as missed, written long ago, and the pane reconnected
+    // and rebuilt the chat on every show. Held at ask or answer: read the hole. Only a wake or quiet check
+    // reads it: a Stop or send that did not end is a stall the hole does not explain, and reconnects as before.
+    const readsHole = cause === "wake" || cause === "quiet";
+    const quietHole = () => {
+      if (!readsHole) return undefined;
+      const hole = this.quietHiddenHole;
+      return hole?.sessionId === sessionId && hole.generation === generation ? hole.afterSeq : undefined;
+    };
+    const holeAtAsk = quietHole();
     void this.typed(
       "_acpmux/events",
       // In order: queued records aren't read as missed.
@@ -4740,6 +4752,16 @@ export class AcpmuxDirectClient {
         if (owed?.sessionId === sessionId && owed.generation === generation && this.socket === socket) {
           this.lagReadOwed = undefined;
           this.readMissedAfterLag(sessionId, generation, owed.afterSeq, 0);
+          return done?.(false);
+        }
+        const hole = holeAtAsk ?? quietHole();
+        if (hole !== undefined) {
+          this.wire.lifecycle("hidden hole read", {
+            sessionId,
+            afterSeq: hole,
+            message: "the stream acpmux left out while hidden",
+          });
+          this.readMissedAfterLag(sessionId, generation, Math.min(hole, paneSeq), 0);
           return done?.(false);
         }
         console.error(line);
@@ -5809,6 +5831,42 @@ export class AcpmuxDirectClient {
       read.add(next);
       cursor = next;
     }
+  }
+
+  /// Lightweight newest-first page of finished processes for `sessionId` (`_acpmux/process/list`
+  /// with `order: "newest"`, `state: "finished"`, `summary: true`). Full output is fetched lazily
+  /// via `tailProcess` only when a task is opened.
+  async listFinishedProcessesPage(
+    sessionId: string,
+    limit: number,
+    cursor?: string,
+  ): Promise<{
+    processes?: unknown[];
+    nextCursor?: string | null;
+    hasMore?: boolean;
+    totalFinished?: number;
+  }> {
+    const reply = (await this.request("_acpmux/process/list", {
+      sessionId,
+      limit,
+      ...(cursor ? { cursor } : {}),
+      order: "newest",
+      state: "finished",
+      summary: true,
+    })) as
+      | {
+          processes?: unknown;
+          nextCursor?: unknown;
+          hasMore?: unknown;
+          totalFinished?: unknown;
+        }
+      | undefined;
+    return {
+      processes: Array.isArray(reply?.processes) ? reply.processes : [],
+      nextCursor: typeof reply?.nextCursor === "string" ? reply.nextCursor : null,
+      hasMore: reply?.hasMore === true || (typeof reply?.nextCursor === "string" && reply.nextCursor.length > 0),
+      ...(typeof reply?.totalFinished === "number" ? { totalFinished: reply.totalFinished } : {}),
+    };
   }
 
   /// Processes of `sessionId` started by `calls`, however old (hub/processes.rs
@@ -12890,6 +12948,10 @@ export class AcpmuxDirectClient {
   /** The session this pane shows, if any. */
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
+  }
+  /** The host-bound session this pane was opened for, if any (not a transient fallback). */
+  get boundSession(): string | undefined {
+    return this.host.sessionId;
   }
   /// A held send must still own the selected chat and the chat the pane acts on.
   /// During an attach hold these can differ, so neither is sufficient alone.

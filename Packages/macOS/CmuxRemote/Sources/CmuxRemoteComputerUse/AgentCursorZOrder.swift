@@ -49,11 +49,18 @@ enum AgentCursorZOrder {
         return out
     }
 
-    /// The frontmost visible non-own window containing `desktopTip` (used when an action has no
-    /// explicit `window_id`, e.g. screen-coordinate clicks).
+    /// macOS system chrome begins at `kCGDockWindowLevel` (20): Dock (20), Notification Center
+    /// (23), Menubar (24), status indicators, etc. Dock and Notification Center own full-screen
+    /// transparent `alpha == 1.0` windows on every display, so treating them as occluding windows
+    /// hides the cursor on every normal/floating/modal app window (layer < 20).
+    static let dockLayer: Int = Int(CGWindowLevelForKey(.dockWindow))
+
+    /// The frontmost visible non-own app window containing `desktopTip` (used when an action has
+    /// no explicit `window_id`, e.g. screen-coordinate clicks), skipping system chrome layers.
     static func windowAt(_ desktopTip: CGPoint, in windows: [WindowInfo], ownPID: pid_t) -> CGWindowID? {
         windows.first { w in
-            w.pid != ownPID && w.alpha > 0 && w.frame.width >= 2 && w.frame.height >= 2 && w.frame.contains(desktopTip)
+            w.pid != ownPID && w.layer < dockLayer && w.alpha > 0
+                && w.frame.width >= 2 && w.frame.height >= 2 && w.frame.contains(desktopTip)
         }?.id
     }
 
@@ -66,7 +73,8 @@ enum AgentCursorZOrder {
         let target = windows[idx]
         let occluded = windows[..<idx].contains { w in
             w.pid != ownPID && w.alpha > 0 && w.frame.width >= 2 && w.frame.height >= 2
-                && w.layer >= target.layer && w.frame.contains(desktopTip)
+                && w.layer >= target.layer && (w.layer < dockLayer || target.layer >= dockLayer)
+                && w.frame.contains(desktopTip)
         }
         return occluded ? .hidden : .aboveWindow(id: wid, layer: target.layer)
     }
@@ -77,7 +85,10 @@ enum AgentCursorZOrder {
         case .hidden:
             panel.orderOut(nil)
         case .aboveWindow(let id, let layer):
-            let behavior: NSWindow.CollectionBehavior = [.stationary, .ignoresCycle]
+            // Keep `.canJoinAllSpaces` and `.fullScreenAuxiliary` so the panel can render on
+            // secondary displays ("Displays have separate Spaces") and full-screen Spaces; z-order
+            // stays pinned directly above `id` (behind foreground apps) via `level` and `order`.
+            let behavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             let targetLevel = NSWindow.Level(rawValue: layer)
             if panel.isFloatingPanel { panel.isFloatingPanel = false }
             if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }

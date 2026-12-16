@@ -50,6 +50,45 @@ def listing(page, key):
     return page[key]
 
 
+def _api_error_detail(error):
+    """Return captured CLI output without hiding the response body."""
+    parts = []
+    for value in (getattr(error, "stderr", None), getattr(error, "output", None)):
+        if value:
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", "replace")
+            value = value.strip()
+            if value and value not in parts:
+                parts.append(value)
+    return "\n".join(parts)
+
+
+def _api_status(detail):
+    match = re.search(r"\bHTTP\s+(\d{3})\b|\bstatus(?:\s+code)?\s*[:=]\s*(\d{3})\b", detail,
+                      flags=re.IGNORECASE)
+    return match.group(1) or match.group(2) if match else "unknown"
+
+
+def _run_gh_api(args, env):
+    command = ["gh", "api", *args]
+    result = subprocess.run(command, env=env, timeout=30, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise subprocess.CalledProcessError(
+            result.returncode,
+            command,
+            output=result.stdout,
+            stderr=result.stderr,
+        )
+    return result.stdout
+
+
+def _report_api_failure(args, error):
+    detail = _api_error_detail(error)
+    status = _api_status(detail)
+    path = next((arg for arg in args if isinstance(arg, str) and arg.startswith("repos/")), "<unknown>")
+    print(f"gh api GET {path} failed: status={status} body={detail or '<empty>'}", file=sys.stderr)
+
+
 def _gh_api(args, env=None):
     env = os.environ if env is None else env
     app_token = env.get("GH_APP_TOKEN", "")
@@ -57,11 +96,16 @@ def _gh_api(args, env=None):
     if app_token and app_token != fallback_token:
         app_env = dict(env, GH_TOKEN=app_token)
         try:
-            return subprocess.check_output(["gh", "api", *args], env=app_env, timeout=30)
-        except subprocess.CalledProcessError:
+            return _run_gh_api(args, app_env)
+        except subprocess.CalledProcessError as error:
             if not fallback_token:
+                _report_api_failure(args, error)
                 raise
-    return subprocess.check_output(["gh", "api", *args], env=env, timeout=30)
+    try:
+        return _run_gh_api(args, env)
+    except subprocess.CalledProcessError as error:
+        _report_api_failure(args, error)
+        raise
 
 
 def get(path):
@@ -126,7 +170,7 @@ def candidate(run, read, download):
     parsed = _match_prepared_title(TITLE, run["display_title"])
     require(parsed and run["event"] == "workflow_dispatch" and run["workflow_id"] == 227907677
             and run["path"] == WORKFLOW and run["head_repository"]["id"] == 1144115288
-            and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
+            and (run["head_branch"] in ("main", "feat-cmux-next") or run["head_branch"].startswith("rc/"))
             and re.fullmatch("[0-9a-f]{40}", run["head_sha"]), "unexpected preparation")
     tag, draft, mode = parsed
     rid, attempt = run["id"], run["run_attempt"]
@@ -197,7 +241,14 @@ def select(env, event, read=get, download=receipt_zip, ls_remote=None):
 
 def _verify_draft_release(draft_id, tag, sha, read):
     """Verify the pinned draft matches (id, tag, commit SHA) and index uploaded assets."""
-    release = read("releases/" + str(draft_id))
+    path = "releases/" + str(draft_id)
+    try:
+        release = read(path)
+    except subprocess.CalledProcessError:
+        # _gh_api has already emitted the HTTP status and response body. Keep this
+        # context so a missing draft, auth failure, and proxy error are distinct.
+        print(f"draft release GET failed for {path}", file=sys.stderr)
+        raise
     require(
         release["id"] == int(draft_id)
         and release["draft"] is True
@@ -338,7 +389,7 @@ def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_V
         and run["workflow_id"] == 227907677
         and run["path"] == WORKFLOW
         and run["head_repository"]["id"] == 1144115288
-        and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
+        and (run["head_branch"] in ("main", "feat-cmux-next") or run["head_branch"].startswith("rc/"))
         and re.fullmatch("[0-9a-f]{40}", run["head_sha"])
         and run["head_sha"] == sha,
         "unexpected preparation",

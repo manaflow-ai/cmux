@@ -7,8 +7,7 @@ Subcommands:
          catches any stale unpublished tag (prints exact delete command or deletes it with
          --replace-unpublished-tag).
       2. Runs fast read-only release_publish_preflight.py before dispatching any runner.
-      3. Reuses an exact-SHA rc/<tag> branch (avoiding duplicate RC builds) or plans
-         scripts/release/cut-rc.sh.
+      3. Dispatches release.yml on feat-cmux-next pinned to the SHA (no rc/* branch is cut).
       4. Reuses or creates the exact-SHA private draft release so prepare_draft_id is
          always populated (eliminating unpinned prepare runs).
       5. Prints (dry-run by default) or dispatches release.yml with --execute.
@@ -36,6 +35,7 @@ from typing import Any, Callable, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "manaflow-ai/cmux"
+RELEASE_REF = "feat-cmux-next"  # releases and RCs run here, pinned by SHA; there is no rc/* branch
 TAG_RE = re.compile(r"^v[0-9]+(?:\.[0-9]+){2,3}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 VALID_VARIANTS = ("all", "universal", "split", "arm64", "x86_64")
@@ -263,14 +263,8 @@ def plan_prepare(
         )
 
     # 4. Check whether rc/<tag> already points to target_sha so we avoid pushing a duplicate RC build.
-    rc_branch = f"rc/{tag}"
-    rc_ref_code, rc_ref_obj = api_call(f"git/ref/heads/{rc_branch}", method="GET")
-    rc_head_sha = (
-        str(((rc_ref_obj or {}).get("object") or {}).get("sha", ""))
-        if rc_ref_code == 0 and isinstance(rc_ref_obj, dict)
-        else ""
-    )
-    need_cut_rc = rc_head_sha != target_sha
+    # No rc/* branch (Leo, 2026-12-16): the release runs on feat-cmux-next, pinned to target_sha by prepare_sha.
+    rc_branch = RELEASE_REF
     prepare_sha = target_sha
 
     if drafts:
@@ -287,21 +281,6 @@ def plan_prepare(
                 ),
                 fix_command=f"gh api --method DELETE repos/{REPO}/releases/{draft_obj.get('id')}",
                 details={"tag": tag, "existing_draft_id": draft_obj.get("id"), "draft_sha": draft_sha},
-                exit_code=2,
-            )
-        # cut-rc.sh creates a new commit even for an identical source tree.
-        # An existing draft pins the commit, so it cannot follow a recut.
-        if need_cut_rc:
-            return ReleasePlan(
-                action="prepare",
-                status="FAIL",
-                execute=execute,
-                summary=(
-                    f"existing draft {draft_obj.get('id')} pins {draft_sha}, but {rc_branch} "
-                    f"is at {rc_head_sha or 'an unknown commit'}. A new cut would create a different commit."
-                ),
-                fix_command="Verify the protected RC head and private draft target before preparing.",
-                details={"draft_sha": draft_sha, "rc_head_sha": rc_head_sha, "rc_branch": rc_branch},
                 exit_code=2,
             )
         draft_id = str(draft_obj["id"])
@@ -367,36 +346,6 @@ def plan_prepare(
                     exit_code=2,
                 )
             tag_deleted = True
-
-    # 6. Cut rc/<tag> only when needed (reusing exact-SHA rc/<tag> avoids triggering a duplicate RC build).
-    if need_cut_rc:
-        cut_cmd = [str(repo_root / "scripts/release/cut-rc.sh"), tag, target_sha]
-        commands.append(cut_cmd)
-        if execute:
-            cut_res = runner(cut_cmd, timeout=60)
-            if cut_res.returncode != 0:
-                return ReleasePlan(
-                    action="prepare",
-                    status="FAIL",
-                    execute=execute,
-                    summary=f"cut-rc.sh failed: {cut_res.stderr.strip() or cut_res.stdout.strip()}",
-                    exit_code=2,
-                )
-            rc_code2, rc_obj2 = api_call(f"git/ref/heads/{rc_branch}", method="GET")
-            new_sha = (
-                str(((rc_obj2 or {}).get("object") or {}).get("sha", ""))
-                if rc_code2 == 0 and isinstance(rc_obj2, dict)
-                else ""
-            )
-            if not SHA_RE.fullmatch(new_sha):
-                return ReleasePlan(
-                    action="prepare",
-                    status="FAIL",
-                    execute=execute,
-                    summary=f"cut-rc.sh succeeded but could not read refs/heads/{rc_branch}",
-                    exit_code=2,
-                )
-            prepare_sha = new_sha
 
     # 7. Create exact-SHA private draft if one does not already exist.
     if draft_action == "create":
@@ -490,7 +439,7 @@ def plan_prepare(
             "prepare_sha": prepare_sha,
             "prepare_draft_id": draft_id,
             "draft_action": draft_action,
-            "reused_rc_branch": not need_cut_rc,
+            "reused_rc_branch": False,
             "deleted_stale_tag": tag_deleted,
             "variants": variants,
             "reuse_rc_helper": reuse_rc_helper,
