@@ -11,9 +11,15 @@
 //! Off the append path. The store calls a hook from the append that took a log segment past a
 //! multiple of 4 MiB (two divisions on every append, the hook once per 4 MiB): it only puts the
 //! chat's id in [`Hub::pack_grown`] and wakes the worker ([`Hub::pack_as_it_grows_worker`]). The
-//! worker takes the set and, on a thread of its own at the lowest CPU priority (its zstd workers
-//! inherit it), packs one chat after another. No append waits for it, and no lock an append
-//! takes is held while it encodes: it holds only the chat's [`PackTurn`], which only packs take.
+//! worker takes the set and, on a thread of its own at the lowest CPU priority, packs one chat
+//! after another, every chunk encoded on that thread ([`pack::with_encode_workers`]). No append
+//! waits for it, and no lock an append takes is held while it encodes: it holds only the chat's
+//! [`PackTurn`], which only packs take.
+//!
+//! One thread, not one a core: a thread a pack spawns starts at the process's priority, not the
+//! lowered one, so the seals' zstd level-19 workers ran a core each at normal priority, and an
+//! idle NIGHTLY daemon sat at 100-180% CPU sealing chats that agents were writing to
+//! (cmux#85724). A move's export, which a person waits for, still encodes on every core.
 //!
 //! What a seal packs is the lines an export packs ([`Hub::write_lines`]): records through the
 //! chat's last stored seq, after [`Hub::display_logged`]. The first seal of a chat in a daemon's
@@ -103,7 +109,7 @@ impl Hub {
                 let spawned =
                     std::thread::Builder::new().name("acpmux-pack-grow".into()).spawn(move || {
                         lower_this_thread();
-                        hub.pack_round(ids);
+                        pack::with_encode_workers(1, || hub.pack_round(ids));
                         let _ = done.send(());
                     });
                 match spawned {
