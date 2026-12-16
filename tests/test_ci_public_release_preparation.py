@@ -443,8 +443,90 @@ class TagPreparedReuseBridge(unittest.TestCase):
         self.assertIn("--reuse-bridge", jobs["pick-sign-runner"]["steps"][1]["run"])
         self.assertEqual(jobs["resolve-variants"]["needs"], "pick-sign-runner")
         self.assertIn("needs.pick-sign-runner.outputs.tag_route == 'build'", jobs["resolve-variants"]["if"])
+
+    def test_release_workflow_prunes_ios_screenshots_on_dispatch_gates_ghostty_and_allows_partial_draft(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+        ios_if = jobs["generate-ios-screenshots"]["if"]
+        self.assertIn("github.event_name == 'push'", ios_if)
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", ios_if)
+        self.assertNotIn("github.event_name != 'push'", ios_if)
+
+        guard_step = next(
+            s for s in jobs["build-sign-notarize"]["steps"] if s.get("id") == "guard_release_assets"
+        )
+        guard_env = guard_step.get("env") or {}
+        self.assertEqual(guard_env.get("REUSE_MODE"), "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
+        self.assertEqual(guard_env.get("PREPARED_PLAN"), "${{ needs.pick-sign-runner.outputs.prepared_plan }}")
+        self.assertIn("plan.missing_variants.includes(variant)", guard_step["with"]["script"])
         self.assertEqual(jobs["resolve-variants"]["steps"][0]["env"]["REUSE_MODE"], "${{ needs.pick-sign-runner.outputs.reuse_mode }}")
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
+
+
+class ReleasePostNotarizeOverlapTests(unittest.TestCase):
+    def test_sentry_dsym_upload_starts_in_background_and_joins_after_sparkle_and_upload(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+
+        notarize_idx = names.index("Notarize app")
+        sentry_start_idx = names.index("Upload dSYMs to Sentry")
+        syspolicy_idx = names.index("Gate distribution with syspolicy_check")
+        appcast_idx = names.index("Generate Sparkle appcast")
+        upload_idx = names.index("Upload signed variant bundle")
+        sentry_finish_idx = names.index("Finish uploading dSYMs to Sentry")
+        cleanup_idx = names.index("Cleanup keychain")
+
+        self.assertLess(notarize_idx, sentry_start_idx)
+        self.assertLess(sentry_start_idx, syspolicy_idx)
+        self.assertLess(syspolicy_idx, appcast_idx)
+        self.assertLess(appcast_idx, upload_idx)
+        self.assertLess(upload_idx, sentry_finish_idx)
+        self.assertLess(sentry_finish_idx, cleanup_idx)
+
+        start_step = steps[sentry_start_idx]
+        self.assertIn("background_build.py start", start_step["run"])
+        self.assertIn("./scripts/upload-sentry-dsyms.sh", start_step["run"])
+        self.assertIn("sentry-dsyms", start_step["run"])
+
+        finish_step = steps[sentry_finish_idx]
+        self.assertTrue(finish_step.get("continue-on-error"))
+        self.assertIn("background_build.py join", finish_step["run"])
+        self.assertIn("sentry-dsyms", finish_step["run"])
+
+        cleanup_step = steps[cleanup_idx]
+        self.assertIn("background_build.py stop", cleanup_step["run"])
+        self.assertIn("sentry-dsyms", cleanup_step["run"])
+
+
+class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
+    def test_build_app_release_wires_persistent_slot_and_compilation_cache_with_retry(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        build_step = next(step for step in steps if step.get("name") == "Build app (Release)")
+        script = build_step["run"]
+        self.assertIn("CMUX_DERIVED_DATA_SLOT", script)
+        self.assertIn("scripts/ci/apfs_clone.py", script)
+        self.assertIn("scripts/ci/fleet-compilation-cache.sh", script)
+        self.assertIn("CMUX_FLEET_CAS_DERIVED_DATA", script)
+        self.assertIn('COMPILATION_CACHE_ENABLE_CACHING="$caching"', script)
+        self.assertIn("run_build YES", script)
+        self.assertIn("run_build NO", script)
+        self.assertIn("name '*.app' -exec rm -rf", script)
+
+
+class ReleaseRestorePinnedGoTests(unittest.TestCase):
+    def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        restore_idx = names.index("Restore pinned Go from the CI cache bucket")
+        setup_idx = names.index("Set up Go for bundled daemons")
+        self.assertLess(restore_idx, setup_idx)
+        restore_step = steps[restore_idx]
+        self.assertTrue(restore_step.get("continue-on-error"))
+        self.assertEqual((restore_step.get("env") or {}).get("TOOLCHAIN_R2_ALL"), "1")
+        self.assertIn("toolchain-r2.sh", restore_step["run"])
+        self.assertIn("daemon/remote/go.mod", restore_step["run"])
 
 
 if __name__ == "__main__":

@@ -4121,7 +4121,10 @@ func (ParticipantAvatarChangedEvent) isSubscribeEvent() {}
 
 // PersonalChangedEvent is emitted by protocol v12.
 type PersonalChangedEvent struct {
-	PersonalRevision uint64 `json:"personal_revision"`
+	PersonalRevision uint64     `json:"personal_revision"`
+	Pins             *JSONValue `json:"pins,omitempty"`
+	PreviousRevision *uint64    `json:"previous_revision,omitempty"`
+	Workspaces       *JSONValue `json:"workspaces,omitempty"`
 }
 
 func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
@@ -4129,7 +4132,10 @@ func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode PersonalChangedEvent: expected object")
 	}
 	var fields struct {
-		PersonalRevision *uint64 `json:"personal_revision"`
+		PersonalRevision *uint64                        `json:"personal_revision"`
+		Pins             optionalNonNullJSON[JSONValue] `json:"pins"`
+		PreviousRevision optionalNonNullJSON[uint64]    `json:"previous_revision"`
+		Workspaces       optionalNonNullJSON[JSONValue] `json:"workspaces"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode PersonalChangedEvent: %w", err)
@@ -4140,6 +4146,24 @@ func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode PersonalChangedEvent: required field personal_revision is missing or null")
 	}
 	decoded.PersonalRevision = *fields.PersonalRevision
+	if fields.Pins.null {
+		return fmt.Errorf("decode PersonalChangedEvent: non-nullable field pins is null")
+	}
+	if fields.Pins.set {
+		decoded.Pins = &fields.Pins.value
+	}
+	if fields.PreviousRevision.null {
+		return fmt.Errorf("decode PersonalChangedEvent: non-nullable field previous_revision is null")
+	}
+	if fields.PreviousRevision.set {
+		decoded.PreviousRevision = &fields.PreviousRevision.value
+	}
+	if fields.Workspaces.null {
+		return fmt.Errorf("decode PersonalChangedEvent: non-nullable field workspaces is null")
+	}
+	if fields.Workspaces.set {
+		decoded.Workspaces = &fields.Workspaces.value
+	}
 	*value = PersonalChangedEvent(decoded)
 	return nil
 }
