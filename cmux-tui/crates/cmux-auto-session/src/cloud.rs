@@ -19,8 +19,8 @@ pub use error::AutoCloudError;
 
 use crate::wire::{
     Assignment, CreateRequest, EventsAppend, EventsPage, Fence, InboxAck, InboxMessage, InboxPost,
-    InboxPosted, LeaseAnswer, LeaseRequest, MachineSetting, MoveRequest, PutRequest, SessionList,
-    LaunchCheck, LaunchCheckRequest, SessionView, SnapshotAnswer, SnapshotPost,
+    InboxPosted, LaunchCheck, LaunchCheckRequest, LeaseAnswer, LeaseRequest, MachineSetting,
+    MoveRequest, PutRequest, SessionList, SessionView, SnapshotAnswer, SnapshotPost,
 };
 
 pub type CloudResult<T> = Result<T, AutoCloudError>;
@@ -35,7 +35,9 @@ fn default_launch_check(request: &LaunchCheckRequest) -> LaunchCheck {
         return LaunchCheck::refused(format!("The {harness} harness is not supported on Cloud"));
     }
     if !request.cwd.is_absolute() {
-        return LaunchCheck::refused("Cloud sandbox refused the target folder: it must be absolute");
+        return LaunchCheck::refused(
+            "Cloud sandbox refused the target folder: it must be absolute",
+        );
     }
     LaunchCheck::ready()
 }

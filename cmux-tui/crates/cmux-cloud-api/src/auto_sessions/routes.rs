@@ -8,9 +8,9 @@ use cmux_auto_session::cloud::{AutoCloudError, CloudResult};
 use cmux_auto_session::consts::{EPOCH_HEADER, HOLDER_HEADER, WAIT_MAX_MS};
 use cmux_auto_session::wire::{
     Assignment, Assignments, CreateRequest, EventsAppend, EventsAppended, EventsPage, Fence,
-    InboxAck, InboxMessage, InboxPage, InboxPost, InboxPosted, KeepRequest, LeaseAnswer,
-    LaunchCheck, LaunchCheckRequest, LeaseRequest, MachineSetting, MoveRequest, PutRequest, SessionAnswer, SessionList, SessionView,
-    SnapshotAnswer, SnapshotPost, SnapshotPosted,
+    InboxAck, InboxMessage, InboxPage, InboxPost, InboxPosted, KeepRequest, LaunchCheck,
+    LaunchCheckRequest, LeaseAnswer, LeaseRequest, MachineSetting, MoveRequest, PutRequest,
+    SessionAnswer, SessionList, SessionView, SnapshotAnswer, SnapshotPost, SnapshotPosted,
 };
 use reqwest::Method;
 use zeroize::Zeroizing;

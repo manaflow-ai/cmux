@@ -17,7 +17,9 @@
 use cmux_auto_session::AutoCloud;
 use cmux_auto_session::cloud::AutoCloudError;
 use cmux_auto_session::holder::{CopyState, Event, Side, State};
-use cmux_auto_session::wire::{ErrorCode, LaunchCheck, LaunchCheckRequest, MoveRefusal, MoveRequest, MoveTo, SessionView};
+use cmux_auto_session::wire::{
+    ErrorCode, LaunchCheckRequest, MoveRefusal, MoveRequest, MoveTo, SessionView,
+};
 use serde_json::json;
 
 use super::chats::auto;
@@ -286,12 +288,12 @@ impl<C: AutoCloud + 'static> Ctx<C> {
         request: MoveRequest,
         reply: Reply,
     ) {
-        let ready = self
-            .session(&id)
-            .map(|session| session.read_meta(|meta| LaunchCheckRequest {
+        let ready = self.session(&id).map(|session| {
+            session.read_meta(|meta| LaunchCheckRequest {
                 harness: meta.harness.clone(),
                 cwd: meta.cwd.clone(),
-            }));
+            })
+        });
         let result = match ready {
             Some(requested) => match tokio::time::timeout(
                 std::time::Duration::from_secs(15),

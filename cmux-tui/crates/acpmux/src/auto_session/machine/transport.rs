@@ -20,9 +20,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use cmux_auto_session::cloud::{AutoCloud, AutoCloudError, CloudResult};
 use cmux_auto_session::wire::{
     Assignment, Assignments, CreateRequest, EventsAppend, EventsAppended, EventsPage, Fence,
-    Holder, InboxAck, InboxMessage, InboxPage, InboxPost, InboxPosted, LeaseAnswer, LeaseRequest,
-    LaunchCheck, LaunchCheckRequest, MachineSetting, MoveRequest, PutRequest, SessionAnswer, SessionList, SessionView,
-    SnapshotAnswer, SnapshotPost, SnapshotPosted,
+    Holder, InboxAck, InboxMessage, InboxPage, InboxPost, InboxPosted, LaunchCheck,
+    LaunchCheckRequest, LeaseAnswer, LeaseRequest, MachineSetting, MoveRequest, PutRequest,
+    SessionAnswer, SessionList, SessionView, SnapshotAnswer, SnapshotPost, SnapshotPosted,
 };
 use cmux_host::cloud::auto_session::{Call, Kind, PAUSING_CODE, SOCKET, pausing_line};
 use serde::Serialize;
