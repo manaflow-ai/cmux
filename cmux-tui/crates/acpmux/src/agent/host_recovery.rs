@@ -191,7 +191,7 @@ impl ChildAgent {
                         if let Some(tx) = p.map.remove(&key(&id)) {
                             let _ = tx.send(answer);
                         } else if !p.cancelled.take_late(&key(&id), "agent host") {
-                            p.orphan(&id, answer);
+                            p.orphans.push(&id, answer);
                         }
                     }
                     Message::Request { id, method, params } => {

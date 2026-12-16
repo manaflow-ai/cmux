@@ -211,9 +211,7 @@ impl ChildAgent {
     pub async fn await_response(&self, id: Id) -> oneshot::Receiver<Result<Value, RpcError>> {
         let (tx, rx) = oneshot::channel();
         let mut p = self.pending.lock().await;
-        let orphan =
-            p.orphans.iter().position(|(k, _)| *k == key(&id)).and_then(|i| p.orphans.remove(i));
-        if let Some((_, answer)) = orphan {
+        if let Some(answer) = p.orphans.take(&key(&id)) {
             let _ = tx.send(answer);
         } else {
             p.map.insert(key(&id), tx);
@@ -226,14 +224,7 @@ impl ChildAgent {
     /// it: the agent's own end of the turn is its real outcome.
     pub async fn await_unclaimed_prompt_answer(&self) -> oneshot::Receiver<Value> {
         let (tx, rx) = oneshot::channel();
-        let mut p = self.pending.lock().await;
-        let at =
-            p.orphans.iter().position(|(_, a)| matches!(a, Ok(v) if v.get("stopReason").is_some()));
-        if let Some((_, Ok(answer))) = at.and_then(|i| p.orphans.remove(i)) {
-            let _ = tx.send(answer);
-        } else {
-            p.unclaimed = Some(tx);
-        }
+        self.pending.lock().await.orphans.claim(tx);
         rx
     }
 
