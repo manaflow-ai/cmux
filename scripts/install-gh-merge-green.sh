@@ -14,7 +14,7 @@
 # it is built from git objects, not from anyone's working tree.
 #
 # A Mac that runs no test suites (build role submitter-only, Leo's Macs) uses no
-# git at all: it downloads the release bundle ci-fast-guards.yml publishes for a
+# git at all: it downloads the release bundle gh-merge-green-bundle.yml publishes for a
 # main commit that passed "CI fast guards" (release $RELEASE_TAG: release.json
 # and gh-merge-green.tar.gz), requires the archive's size and SHA-256 and every
 # file's SHA-256 from release.json, and unpacks it into a plain directory
@@ -54,7 +54,7 @@ CI_TESTS_CHECK="CI fast guards / CI fast guards"
 # this workflow passed is installed instead: one REST read, never paginated.
 CI_TESTS_WORKFLOW="ci-fast-guards.yml"
 CI_TESTS_REPO="manaflow-ai/cmux"
-# The release ci-fast-guards.yml's publish-bundle job keeps current (scripts/ci/gh_merge_green_bundle.py).
+# The release gh-merge-green-bundle.yml keeps current (scripts/ci/gh_merge_green_bundle.py).
 RELEASE_TAG="${GH_MERGE_GREEN_RELEASE_TAG:-gh-merge-green-bundle}"
 BUNDLE_TOOL="$(dirname -- "$SELF")/ci/gh_merge_green_bundle.py"
 BUNDLE_MANIFEST=".gh-merge-green-release.json"
@@ -163,10 +163,21 @@ run_tests() { # SNAPSHOT
   (cd "$snap" && PYTHONPATH="$snap/tests${PYTHONPATH:+:$PYTHONPATH}" GH_MERGE_GREEN_NO_AUTO_UPDATE=1 python3 -m unittest "${modules[@]}")
 }
 
-tests_where() { # local, or ci on a Mac that runs no test suites
+no_build_host() { # this host runs no builds or test suites: host-baseline's CMUX_LOCAL_HEAVY_CHECKS=0, or ws-sync's
+  # host_policy saying no-build (exit 3). Agent hosts have no build-role file, so only these name them.
+  [ "${CMUX_LOCAL_HEAVY_CHECKS:-}" = 0 ] && return 0
+  local policy="${CMUX_HOST_POLICY:-$HOME/.local/share/ws-sync/deploy/tools/host_policy.py}" rc=0
+  [ -f "$policy" ] || return 1
+  python3 "$policy" heavy-local-ok >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 3 ]
+}
+
+tests_where() { # local, or ci on a Mac or host that runs no test suites
   case "${GH_MERGE_GREEN_TESTS:-}" in local|ci) echo "$GH_MERGE_GREEN_TESTS"; return 0 ;; esac
   local role="${CMUX_LOCAL_BUILD_GUARDS_DIR:-$HOME/.local/lib/cmux-local-build-guards}/build-role"
-  if [ -f "$role" ] && [ "$(cat "$role")" = submitter-only ]; then echo ci; else echo local; fi
+  if [ -f "$role" ] && [ "$(cat "$role")" = submitter-only ]; then echo ci
+  elif no_build_host; then echo ci
+  else echo local; fi
 }
 
 install_from() { # bundle on a Mac that runs no test suites, else git
@@ -198,12 +209,14 @@ cmd_install_bundle() { # [--bin DIR] [--force]: download, check and unpack the r
   mkdir -p "$GMG_HOME/snapshots"
   printf '%s\n' "$bin" > "$GMG_HOME/bin"
   touch "$GMG_HOME/last-check"
-  local tmp sha snap current
+  local tmp sha snap current err
   tmp="$(mktemp -d "$GMG_HOME/download.XXXXXX")"
-  if ! "${GH_MERGE_GREEN_GH:-gh}" release download "$RELEASE_TAG" -R "$CI_TESTS_REPO" \
-       -p release.json -p gh-merge-green.tar.gz -D "$tmp" >/dev/null 2>&1; then
+  # gh's own reason (no login, a rate limit, a missing release) goes into the refusal, not /dev/null.
+  if ! err="$("${GH_MERGE_GREEN_GH:-gh}" release download "$RELEASE_TAG" -R "$CI_TESTS_REPO" \
+       -p release.json -p gh-merge-green.tar.gz -D "$tmp" 2>&1 >/dev/null)"; then
     rm -rf "$tmp"
-    die "cannot download release $RELEASE_TAG of $CI_TESTS_REPO; kept the current install"
+    err="$(printf '%s\n' "$err" | tail -n 3 | tr '\n' ' ')"
+    die "cannot download release $RELEASE_TAG of $CI_TESTS_REPO (gh: ${err% }); kept the current install"
   fi
   sha="$(python3 -I -c 'import json, re, sys
 s = json.load(open(sys.argv[1])).get("sha", "")
@@ -300,8 +313,11 @@ cmd_install() {
   [ -n "$repo" ] || die "pass --repo DIR (a cmux clone whose origin is GitHub) on the first install"
   repo="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ||
     die "--repo is not a git checkout"
-  # Worktrees are added from the main checkout of that repository.
-  repo="$(git -C "$repo/.." rev-parse --show-toplevel 2>/dev/null || dirname "$repo")"
+  # Worktrees are added from the main checkout of that repository. A bare mirror (wt lanes are its worktrees) has
+  # no main checkout: add them from the mirror itself, not from the folder it sits in.
+  if [ "$(git -C "$repo" config --bool core.bare 2>/dev/null)" != true ]; then
+    repo="$(git -C "$repo/.." rev-parse --show-toplevel 2>/dev/null || dirname "$repo")"
+  fi
   # Exact URLs only: a lookalike host (evilgithub.com) must not be fetched and tested. The configured URL, not
   # `remote get-url`: a git cache's url.<mirror>.insteadOf rewrites what that prints, and the updater refused
   # every GitHub clone behind one (cmux#79536, 2026-12-10).

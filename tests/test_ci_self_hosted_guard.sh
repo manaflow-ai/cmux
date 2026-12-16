@@ -1516,7 +1516,10 @@ for key, entry in declared.items():
                         + [f"{k} {v}" for field in ("with", "env") for k, v in (step.get(field) or {}).items()])
         if WORK.search(text):
             fail(f"{key}: it builds, signs, notarizes, publishes or releases ({WORK.search(text).group(0)})")
-    exact = [line for line in source.splitlines() if line.strip().startswith("runs-on:") and runs_on in line]
+    # Compare each runs-on line's value, not a substring: another job's fork branch ('ubuntu-24.04' in
+    # `${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ... }}`) also contains the label.
+    exact = [line for line in source.splitlines()
+             if line.strip().startswith("runs-on:") and line.strip()[len("runs-on:"):].strip() == runs_on.strip()]
     if len(exact) != 1:
         fail(f"{key}: its runs-on line must appear once in {workflow_name}, found {len(exact)}")
     print(f"{workflow_name}:{exact[0]}")
@@ -1593,7 +1596,8 @@ PY_LIGHT
   # in a runner-selection position that is not an exact exception. It is run
   # on fixtures first, so a narrowed key pattern cannot pass vacuously.
   hosted_scan() {
-    local dir="$1" line file content stripped exception allowed
+    local dir="$1" line file content exception allowed i
+    local -a hit_lines=() hit_contents=() nightly_contents=() stripped_contents=()
     # YAML parses each workflow, so no spelling of a runner selection hides
     # from the line scan below: every scalar under runs-on, os, labels, group
     # or any key naming a runner (quoted keys, list items and values that
@@ -1642,24 +1646,41 @@ for f in sorted(root.rglob("*.y*ml")):
         elif f"{f.name}:{rows[line - 1]}" not in exceptions:
             print(f"FAIL: GitHub-hosted runner label: {where}:{line}:{rows[line - 1]}"[:260])
 PY
+    # The same line scan as one sed and one grep over every hit, not a fork per line: ~1,600 runner lines
+    # forked sed, grep and basename about 8,000 times, ~15 s a scan on a loaded runner.
     while IFS= read -r line; do
-      file="${line%%:*}"
       content="${line#*:*:}"
       [[ "$content" =~ ^[[:space:]]*# ]] && continue
+      hit_lines+=("$line")
+      hit_contents+=("$content")
+    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|\"?[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*\"?:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir")
+    if (( ${#hit_lines[@]} )); then
       # Nightly workflows may name the hosted Windows image (above); their
       # Linux and macOS jobs take Blacksmith or an owned Mac.
-      if [[ "$(basename "$file")" == *nightly*.yml || "$(basename "$file")" == *notarization*.yml ]]; then
-        content="$(printf '%s\n' "$content" | sed -E "s/$nightly_hosted//g")"
-      fi
-      stripped="$(printf '%s\n' "$content" | sed -E "s/$fork_branch//g; s/$trusted_list//g")"
-      printf '%s\n' "$stripped" | grep -Eq "$hosted" || continue
-      allowed=0
-      for exception in "${exceptions[@]}"; do
-        if [[ "$(basename "$file"):$content" == "$exception" ]]; then allowed=1; break; fi
+      while IFS= read -r line; do nightly_contents+=("$line"); done \
+        < <(printf '%s\n' "${hit_contents[@]}" | sed -E "s/$nightly_hosted//g")
+      for i in "${!hit_lines[@]}"; do
+        file="${hit_lines[i]%%:*}"
+        if [[ "${file##*/}" == *nightly*.yml || "${file##*/}" == *notarization*.yml ]]; then
+          hit_contents[i]="${nightly_contents[i]}"
+        fi
       done
-      [[ "$allowed" -eq 1 ]] && continue
-      echo "FAIL: GitHub-hosted runner label: ${line#"$ROOT_DIR"/}" | cut -c1-260
-    done < <(grep -rnE "(runs-on:|^[[:space:]]+(labels|group):|[[:space:]\"](os|runs_on|runs-on|[A-Za-z0-9_-]*[Rr]unner)\"?:[[:space:]]|\"?[A-Za-z0-9_-]*RUNNER[A-Za-z0-9_-]*\"?:[[:space:]]|^[[:space:]]*-[[:space:]]+[A-Za-z0-9._-]+[[:space:]]*$|^[[:space:]]+default:[[:space:]])" "$dir")
+      while IFS= read -r line; do stripped_contents+=("$line"); done \
+        < <(printf '%s\n' "${hit_contents[@]}" | sed -E "s/$fork_branch//g; s/$trusted_list//g")
+      (( ${#stripped_contents[@]} == ${#hit_lines[@]} )) || { echo "FAIL: GitHub-hosted runner scan lost lines"; return; }
+      # grep -n numbers the stripped lines that still name a hosted label.
+      while IFS=: read -r i _; do
+        line="${hit_lines[i - 1]}"
+        file="${line%%:*}"
+        content="${hit_contents[i - 1]}"
+        allowed=0
+        for exception in "${exceptions[@]}"; do
+          if [[ "${file##*/}:$content" == "$exception" ]]; then allowed=1; break; fi
+        done
+        [[ "$allowed" -eq 1 ]] && continue
+        echo "FAIL: GitHub-hosted runner label: ${line#"$ROOT_DIR"/}" | cut -c1-260
+      done < <(printf '%s\n' "${stripped_contents[@]}" | grep -nE "$hosted")
+    fi
     } | awk '!seen[$0]++'
   }
   local fixture scan_out failed=0

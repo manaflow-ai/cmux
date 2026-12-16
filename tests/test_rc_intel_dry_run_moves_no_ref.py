@@ -51,6 +51,14 @@ class RcIntelDryRunMovesNoRef(unittest.TestCase):
         body = self.run_text("build")
         self.assertRegex(body, r"gh workflow run nightly\.yml[^\n]*-f rc_dry=intel")
 
+    def test_build_dispatches_nightly_even_when_the_branch_moved(self) -> None:
+        # A busy feat-cmux-next always moves while cmux-tui builds; a "moved" skip never reached the Intel nightly.
+        # nightly.yml builds the tip and takes or builds its cmux-tui tree itself (resolve-tree-pending.sh).
+        body = self.run_text("build")
+        before_dispatch = body.split("gh workflow run nightly.yml", 1)[0]
+        self.assertNotRegex(before_dispatch, r"\bexit 0\b")
+        self.assertNotIn("moved from", before_dispatch)
+
     def test_workflow_run_follows_feat_cmux_next_but_only_dry_run_titles(self) -> None:
         self.assertIn("feat-cmux-next", self.on["workflow_run"]["branches"])
         for job in ("build", "verdict"):

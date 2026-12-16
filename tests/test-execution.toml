@@ -1398,6 +1398,10 @@ path = "tests/test_rc_intel_dry_run_moves_no_ref.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_workflow_run_matches_by_path.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_required_checks_are_bounded.py"
 lane = "linux-guard"
 
@@ -2292,6 +2296,14 @@ path = "tests/test_poll_notary_submission.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_prepare_candidate_plan.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_release_preflight_manifest.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_opencode_v2_tui_bridge.py"
 lane = "manual"
 reason = "Focused OpenCode V2 Node bridge harness; it uses a TUI/socket fixture and is run by the OpenCode regression verification command."
@@ -2340,6 +2352,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_compose_stable_appcast.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_stable_candidate_preview.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2665,6 +2681,10 @@ path = "tests/test_ci_api_call_log_bootstrap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_api_call_log_node_options.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_media_lint.py"
 lane = "linux-guard"
 
@@ -2879,4 +2899,36 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rc_dry_sim_workflow.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_hosted_runner_scan_forks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fast_checks_source_mtimes.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_appstore_distribution_certificate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pipeline_masks_failure.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_public_release_publish.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_public_release_feeds.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_glaeda_label_ratchet.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_sealed_checkpoint_rerun.py"
 lane = "linux-guard"

@@ -129,6 +129,12 @@ def in_flight_reason(
     )
 
 
+def tested_run_order(run: Mapping[str, object]) -> tuple[str, int]:
+    """Creation order, breaking same-second ties by CI's workflow run number."""
+    number = run.get("run_number")
+    return str(run.get("created_at") or ""), number if isinstance(number, int) else 0
+
+
 def latest_tested_run(runs: Iterable[Mapping[str, object]], branch: str = "main") -> Mapping[str, object] | None:
     """The newest completed full-suite run on the branch that went green or red."""
     tested = [
@@ -137,7 +143,7 @@ def latest_tested_run(runs: Iterable[Mapping[str, object]], branch: str = "main"
         and run.get("status") == "completed"
         and run.get("conclusion") in TESTED_CONCLUSIONS
     ]
-    tested.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
+    tested.sort(key=tested_run_order, reverse=True)
     return tested[0] if tested else None
 
 
@@ -441,13 +447,26 @@ def read_extra_section(path: str | None) -> str:
 
 
 def command_report(args: argparse.Namespace) -> int:
+    recent = list_runs(args.repo, args.branch, ["-f", "status=completed"])
+    latest = latest_tested_run(recent, args.branch)
     if args.run_id:
-        run = gh_json_lines([f"repos/{args.repo}/actions/runs/{args.run_id}", "--jq", "tojson"])[0]
+        # Usually the completion event is already in this list. Read by ID
+        # only if it has fallen outside the window or is not visible yet.
+        run = next((row for row in recent if str(row.get("id")) == str(args.run_id)), None)
+        if run is None:
+            run = gh_json_lines([f"repos/{args.repo}/actions/runs/{args.run_id}", "--jq", "tojson"])[0]
         if not is_main_full_suite_run(run, args.branch) or run.get("status") != "completed":
             print(f"Run {args.run_id} is not a completed full-suite CI run on {args.branch}; nothing to report.")
             return 0
+        # A delayed completion or a rerun of an older dispatch cannot close
+        # or reopen the tracking issue for a newer tested run. The periodic
+        # sync and the newer run's own event handle its matching attribution.
+        if (latest is not None and run.get("created_at") and latest.get("id") != run.get("id")
+                and tested_run_order(latest) > tested_run_order(run)):
+            print(f"Run {args.run_id} is superseded by tested run {latest['id']}; nothing to report.")
+            return 0
     else:
-        run = latest_tested_run(list_runs(args.repo, args.branch, ["-f", "status=completed"]), args.branch)
+        run = latest
         if run is None:
             print(f"No completed full-suite CI run on {args.branch} yet.")
             return 0
