@@ -64,6 +64,9 @@ extern "C" {
 #define CMUX_RD_INPUT_BUTTON 3u
 #define CMUX_RD_INPUT_SCROLL 4u
 #define CMUX_RD_INPUT_TEXT 5u
+/* A scroll with AppKit's gesture and momentum phases (phase, momentum). Send only when
+   welcome lists "input.scroll_phase". */
+#define CMUX_RD_INPUT_SCROLL_PHASED 6u
 /* A service-defined event (0x80): text and text_len carry its opaque bytes,
    1 to CMUX_RD_INPUT_MAX_SERVICE. Send only when welcome lists "input.service". */
 #define CMUX_RD_INPUT_SERVICE 128u
@@ -122,6 +125,9 @@ typedef struct CmuxRdInputEvent {
     uint8_t down;            /* key and button: 1 pressed, 0 released (other values refused) */
     uint8_t precise;         /* scroll: 1 pixel-precise deltas, 0 lines (other values refused) */
     uint8_t service_flags;   /* service: CMUX_RD_INPUT_MUST_DELIVER or 0 (other bits refused) */
+    uint8_t phase;           /* phased scroll: NSEvent.Phase raw bits of the gesture (began 1, stationary 2,
+                                changed 4, ended 8, cancelled 16, mayBegin 32; other bits refused) */
+    uint8_t momentum;        /* phased scroll: NSEvent.Phase raw bits of the momentum, as phase */
 } CmuxRdInputEvent;
 
 uint32_t cmux_rd_ffi_abi_version(void);
