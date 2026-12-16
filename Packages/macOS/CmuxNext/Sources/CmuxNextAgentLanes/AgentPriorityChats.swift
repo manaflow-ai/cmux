@@ -3,6 +3,7 @@ import CmuxAgentBrands
 public import CmuxNextActions
 public import CmuxNextAgentActivity
 public import CmuxNextBridge
+public import CmuxNextDaemon
 public import CmuxNextDesign
 public import CmuxNextSidebar
 public import Foundation
@@ -24,24 +25,36 @@ public final class AgentPriorityChats {
         /// The display name of the machine an acpmux peer is; nil when none matches (the row
         /// then shows the peer's name).
         public var peer: @MainActor (String) -> String?
+        public var peerID: @MainActor (String) -> String?
         /// This Mac's tag: its name while `sidebar.showLocalMachine` is on, else nil.
         public var local: @MainActor () -> String?
+        /// This Mac's stable machine identity, used to keep duplicate session ids separate.
+        public var localID: @MainActor () -> String?
+        /// A tab this Mac's app already shows for a session, optionally on the named machine.
+        public var localTab: @MainActor (String, String?) -> String?
 
         public init(remote: @escaping @MainActor () -> [SidebarPriorityMachine], peer: @escaping @MainActor (String) -> String?,
-                    local: @escaping @MainActor () -> String?) {
+                    local: @escaping @MainActor () -> String?, localID: @escaping @MainActor () -> String? = { nil },
+                    peerID: @escaping @MainActor (String) -> String? = { _ in nil },
+                    localTab: @escaping @MainActor (String, String?) -> String? = { _, _ in nil }) {
             self.remote = remote
             self.peer = peer
+            self.peerID = peerID
             self.local = local
+            self.localID = localID
+            self.localTab = localTab
         }
 
         /// No other machine, every peer by its own name, this Mac untagged.
-        public static var none: Self { Self(remote: { [] }, peer: { _ in nil }, local: { nil }) }
+        public static var none: Self { Self(remote: { [] }, peer: { _ in nil }, local: { nil }, localID: { nil }, localTab: { _, _ in nil }) }
     }
 
     public let marks: AgentPriorityMarks
     public let stores: [AgentLaneStore]
     /// Set by the App once its machines exist (the app's chats outlive no window).
     public var machines: Machines
+    /// The sessions open tabs show, by session (the Priority view's `isOpened`); the App gives it its tabs.
+    public let openedSessions = AgentOpenedSessions()
     private let ranking = AgentPriorityRanking()
     /// `_acpmux/archive` for a session on the acpmux socket at the first argument.
     private let archiveRequest: @Sendable (_ socketPath: String, _ sessionId: String) async throws -> Void
@@ -73,6 +86,8 @@ public final class AgentPriorityChats {
     public struct Snapshot {
         public let lanes: [AgentActivityLane]
         let tags: [String: String]
+        /// The stable machine that supplied each retained lane; absent for compatibility fixtures without ids.
+        let origins: [String: String]
         public let failingChecks: Set<String>
         let machines: [SidebarPriorityMachine]
     }
@@ -80,21 +95,44 @@ public final class AgentPriorityChats {
     /// Every lane of every store, then of every other machine's tree, this Mac's first when an id
     /// repeats (a peer's chat that its machine's tree shows too), and each one's machine tag.
     public func snapshot() -> Snapshot {
-        var seen = Set<String>()
-        var tags: [String: String] = [:]
         let localTag = machines.local()
-        var lanes = stores.flatMap { $0.lanes.values.sorted { $0.id < $1.id } }.filter { seen.insert($0.id).inserted }
-        for lane in lanes {
-            tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
-        }
+        let localID = machines.localID()
         let remote = machines.remote()
-        for machine in remote {
-            for lane in machine.lanes() where seen.insert(lane.id).inserted {
+        let totalLocal = stores.reduce(0) { $0 + $1.lanes.count }
+        let needsSeen = stores.count > 1 || !remote.isEmpty
+        var seen = Set<String>()
+        if needsSeen { seen.reserveCapacity(totalLocal) }
+        var lanes: [AgentActivityLane] = []
+        lanes.reserveCapacity(totalLocal)
+        var tags: [String: String] = [:]
+        tags.reserveCapacity(totalLocal)
+        var origins: [String: String] = [:]
+        if localID != nil || !remote.isEmpty { origins.reserveCapacity(totalLocal) }
+        var peers: [String: String] = [:]
+        var failing = Set<String>()
+        for store in stores {
+            let storeLanes = store.lanes.values.sorted { $0.id < $1.id }
+            for lane in storeLanes {
+                if needsSeen, !seen.insert(lane.id).inserted { continue }
                 lanes.append(lane)
-                tags[lane.id] = machine.name ?? localTag
+                tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
+                if let peer = lane.peer { peers[lane.id] = machines.peerID(peer) }
+                if let localID { origins[lane.id] = localID }
+                if checksFailing(lane) { failing.insert(lane.id) }
             }
         }
-        return Snapshot(lanes: lanes, tags: tags, failingChecks: failingChecks, machines: remote)
+        for machine in remote {
+            for lane in machine.lanes() {
+                if !seen.insert(lane.id).inserted {
+                    if let owner = peers[lane.id], owner == machine.machineID { origins[lane.id] = owner }
+                    continue
+                }
+                lanes.append(lane)
+                tags[lane.id] = machine.name ?? localTag
+                if let machineID = machine.machineID { origins[lane.id] = machineID }
+            }
+        }
+        return Snapshot(lanes: lanes, tags: tags, origins: origins, failingChecks: failing, machines: remote)
     }
 
     /// Every chat the view ranks.
@@ -121,12 +159,33 @@ public final class AgentPriorityChats {
         machines.remote().lazy.compactMap { $0.tab(showing: id) }.first
     }
 
+    /// The tab to reveal for a retained row, restricted to that row's machine when known.
+    public func openTarget(for id: String) -> (tab: String, machine: String?)? {
+        let built = snapshot()
+        let machine = built.origins[id]
+        if let tab = machines.localTab(id, machine) { return (tab, machine) }
+        for source in built.machines where machine == nil || source.machineID == machine {
+            if let tab = source.tab(showing: id) { return (tab, source.machineID) }
+        }
+        return nil
+    }
+
     /// The chats with a pull request whose checks fail (Red CI). Only this Mac's and the Chief
     /// home's: the session tree reads pull requests from a lane's folder and opened URLs, which
     /// another machine's chat tab does not carry, so a remote row is never Red CI.
     public var failingChecks: Set<String> {
+        var failing = Set<String>()
+        if stores.count == 1, let only = stores.first {
+            for lane in only.lanes.values where checksFailing(lane) { failing.insert(lane.id) }
+            return failing
+        }
         var seen = Set<String>()
-        return Set(stores.flatMap { $0.lanes.values }.filter { seen.insert($0.id).inserted && checksFailing($0) }.map(\.id))
+        for store in stores {
+            for lane in store.lanes.values where seen.insert(lane.id).inserted && checksFailing(lane) {
+                failing.insert(lane.id)
+            }
+        }
+        return failing
     }
 
     /// The rows as the Priority view ranks them now, Red CI included and each named by its
@@ -181,9 +240,22 @@ public final class AgentPriorityChats {
         AgentPriorityRanking.running(indexed(\.working), marks: marks.state, now: now)
     }
 
-    /// ``unread(now:)`` and ``running(now:)`` as the menu bar's rows: the sidebar's title and harness.
-    public func menuBarChats(running: Bool) -> [MenuBarMenuState.Chat] {
-        (running ? self.running() : unread()).map { MenuBarMenuState.Chat(id: $0.id, title: $0.title, harness: $0.harness) }
+    /// ``unread(now:)`` and ``running(now:)`` as the menu bar's rows: the sidebar's title and
+    /// harness, the chat's workspace by name (`workspaceName`, by workspace id) and its folder.
+    public func menuBarChats(running: Bool, workspaceName: (String) -> String? = { _ in nil }) -> [MenuBarMenuState.Chat] {
+        (running ? self.running() : unread()).map { menuBarChat($0, workspaceName: workspaceName) }
+    }
+
+    /// ``menuBarChats(running:workspaceName:)`` with each chat's workspace named as `store`'s
+    /// sidebar names it (none for Home).
+    public func menuBarChats(running: Bool, store: DaemonStore) -> [MenuBarMenuState.Chat] {
+        menuBarChats(running: running) { AgentChatTabTitle.workspaceName(store.workspace(id: $0)) }
+    }
+
+    /// One lane as a menu bar chat (``menuBarChats(running:workspaceName:)``).
+    public func menuBarChat(_ lane: AgentActivityLane, workspaceName: (String) -> String?) -> MenuBarMenuState.Chat {
+        MenuBarMenuState.Chat(id: lane.id, title: lane.title, harness: lane.harness,
+                              workspace: lane.workspaceID.flatMap(workspaceName), project: lane.project)
     }
 
     /// A menu bar chat row's harness mark (the sidebar's), the sidebar's person mark for an unknown harness.
@@ -208,46 +280,6 @@ public final class AgentPriorityChats {
             }
         }
         return out
-    }
-
-    /// The chat's row, nil when the view does not list it (archived, snoozed, idle too long).
-    public func entry(_ id: String, now: Date = Date()) -> SidebarPriorityEntry? {
-        entries(now: now).first { $0.id == id }
-    }
-
-    @discardableResult
-    public func markRead(_ id: String) -> Bool {
-        guard let lane = lane(id) else { return false }
-        marks.markRead(lane)
-        return true
-    }
-
-    @discardableResult
-    public func togglePin(_ id: String) -> Bool {
-        guard lane(id) != nil else { return false }
-        marks.togglePin(id)
-        return true
-    }
-
-    /// Moves the chat one place earlier (`by: -1`) or later (`by: 1`) among the rows the view shows, and keeps it
-    /// there, as a drag to that place does (`AgentPriorityMarks.place`). At the first or last place it stays put.
-    /// False when the view does not list the chat.
-    @discardableResult
-    public func move(_ id: String, by step: Int, now: Date = Date()) -> Bool {
-        var order = entries(now: now).map(\.id)
-        guard let from = order.firstIndex(of: id) else { return false }
-        let to = from + step
-        guard order.indices.contains(to) else { return true }
-        order.swapAt(from, to)
-        marks.place(id, in: order)
-        return true
-    }
-
-    @discardableResult
-    public func snooze(_ id: String, now: Date = Date()) -> Bool {
-        guard let lane = lane(id) else { return false }
-        marks.snooze(lane, now: now)
-        return true
     }
 
     /// Hides the chat here at once, then archives it in the acpmux that reports it (this Mac's or

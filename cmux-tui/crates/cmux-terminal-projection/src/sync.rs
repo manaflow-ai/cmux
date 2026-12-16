@@ -1,6 +1,6 @@
 //! Viewport state sync over datagrams.
 //!
-//! Leo: "the scroll occurs or whatever on f***ing mac / then it delays on my
+//! Leo: "the scroll occurs or whatever on mac / then it delays on my
 //! actual iphone display. thats the asinine part."
 //!
 //! The live viewport goes to the phone as newest-wins screen diffs in

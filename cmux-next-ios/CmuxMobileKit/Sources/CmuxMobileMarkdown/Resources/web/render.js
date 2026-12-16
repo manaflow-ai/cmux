@@ -16,11 +16,23 @@
     },
     renderer: function (t) { return '<div class="math-block">' + tex(t.text, true) + '</div>'; }
   };
+  // The native detector's rule (CmuxMobileMarkdown MarkdownInlineMath.isTex): a `$...$` span without a backslash is
+  // a formula only when it reads like one, not like a shell command (`$PWD; F=a/b/c`, `$HOME/x`, `a && b`).
+  function isTex(span) {
+    if (span.indexOf('\\') >= 0) return true;
+    if (span.length > 80) return false;
+    if (/[;"`]|&&|\|\|/.test(span)) return false;
+    if ((span.match(/\//g) || []).length >= 2) return false;
+    return !/^[A-Z_]{3}/.test(span);
+  }
   var mathInline = {
     name: 'mathInline', level: 'inline',
     start: function (src) { var m = src.match(/\$|\\\(/); return m ? m.index : undefined; },
     tokenizer: function (src) {
-      var m = /^\$(?!\s)([^$\n]+?)(?<!\s)\$(?![\w$])/.exec(src) || /^\\\(([\s\S]+?)\\\)/.exec(src);
+      var d = /^\$(?!\s)([^$\n]+?)(?<!\s)\$(?![\w$({])/.exec(src);
+      if (d && isTex(d[1])) return { type: 'mathInline', raw: d[0], text: d[1] };
+      if (d || src[0] === '$') return;
+      var m = /^\\\(([\s\S]+?)\\\)/.exec(src);
       if (m) return { type: 'mathInline', raw: m[0], text: m[1] };
     },
     renderer: function (t) { return tex(t.text, false); }
@@ -84,9 +96,8 @@
   // Renders and returns the laid-out height synchronously. With a token, posts `painted` once the frame
   // that draws it has gone by (two animation frames), so the host swaps its fallback out with no blank frame.
   var renders = 0;
-  window.cmuxMobileRender = function (markdown, compact, selectable, token) {
+  window.cmuxMobileRender = function (markdown, compact, token) {
     document.body.className = compact ? 'compact' : '';
-    document.body.classList.toggle('selectable', !!selectable);
     content.innerHTML = markdown ? marked.parse(markdown) : '';
     renderedToken = token === undefined ? 0 : token;
     var render = ++renders;
@@ -106,6 +117,13 @@
       });
     });
     return h;
+  };
+  // Measuring off screen: the height a host's render posts, once the math font has loaded.
+  window.cmuxMobileMeasure = async function (markdown, compact) {
+    window.cmuxMobileRender(markdown, compact);
+    if (fontsLoading()) { await document.fonts.ready; }
+    fitMath();
+    return height();
   };
   // Display math wider than the column scales down to fit (the views are not scrollable).
   function fitMath() {

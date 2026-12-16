@@ -1,5 +1,6 @@
 // The machine row's place choices (SessionInfoCloud.tsx `MachinePlace` draws them; the native
 // Session Info builds its menu from the same keys).
+import { gatedPlaceModes } from "../autoCloudLab";
 import type { HybridBlocked, HybridPin } from "./hybridModel";
 
 /// How the machine row offers its place (SessionInfoCloud.gallery.tsx compares them). `menu` (shipped):
@@ -24,7 +25,8 @@ const MACHINE_PLACE_ORDER: readonly HybridPin[] = ["local", "auto", "cloud"];
 
 /// The offered choices in the row's order (Local, AutoCloud, Cloud), whatever order the app sent.
 export function machinePlaceModes(modes: readonly HybridPin[]): HybridPin[] {
-  return MACHINE_PLACE_ORDER.filter((mode) => modes.includes(mode));
+  const offered = gatedPlaceModes(modes);
+  return MACHINE_PLACE_ORDER.filter((mode) => offered.includes(mode));
 }
 
 /// The choices a blocked control still offers: only Local, which can always bring a chat home.
@@ -39,9 +41,7 @@ const GATE_ACTION_KEYS = {
   "no-plan": "cloudStart.plans.subscribe",
 } as const;
 
-export function machinePlaceGate(
-  blocked: HybridBlocked | undefined,
-):
+export function machinePlaceGate(blocked: HybridBlocked | undefined):
   | {
       note: (typeof GATE_KEYS)[keyof typeof GATE_KEYS];
       action: (typeof GATE_ACTION_KEYS)[keyof typeof GATE_ACTION_KEYS];

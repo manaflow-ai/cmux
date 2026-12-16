@@ -9,7 +9,7 @@ public struct WorkspaceGap: Hashable, Sendable {
     private let after: SidebarNode.ID?
 
     public init?(_ position: DropPosition, in sections: [SidebarRowSection], moving: Set<String> = []) {
-        guard let members = Self.members(section: position.section, group: position.group, in: sections, moving: moving) else { return nil }
+        guard let (_, members) = Self.members(section: position.section, group: position.group, in: sections, moving: moving) else { return nil }
         let index = min(max(position.index, 0), members.count)
         section = position.section
         group = position.group
@@ -17,8 +17,11 @@ public struct WorkspaceGap: Hashable, Sendable {
         after = index > 0 ? members[index - 1] : nil
     }
 
+    /// Where the gap is in `sections` now. A gap in a group is where those rows list the group: a group pinned on the
+    /// sidebar document lists under its machine in the rows a create's stand-in draws over and in Pinned in the
+    /// sidebar model, so the section the gap was captured in is not the one every caller's rows list it in.
     public func position(moving: Set<String>, in sections: [SidebarRowSection]) -> DropPosition? {
-        guard let members = Self.members(section: section, group: group, in: sections, moving: moving) else { return nil }
+        guard let (section, members) = Self.members(section: section, group: group, in: sections, moving: moving) else { return nil }
         let index: Int
         if before == nil, after == nil { index = 0 } // captured in an empty container
         else if let before, let found = members.firstIndex(of: before) { index = found }
@@ -27,24 +30,34 @@ public struct WorkspaceGap: Hashable, Sendable {
         return DropPosition(section: section, group: group, index: index)
     }
 
-    private static func members(section: SectionID, group: GroupID?, in sections: [SidebarRowSection], moving: Set<String>) -> [SidebarNode.ID]? {
-        guard let section = sections.first(where: { $0.id == section }) else { return nil }
-        let ids: [SidebarNode.ID]
+    /// The container's rows without `moving`, and the section that lists it: `section`, or for a group the section
+    /// that lists the group in `sections` (`section` first, else Pinned or a custom section listing it for that
+    /// machine, ``WorkspaceSlot/bands(for:in:)``; never another machine's list).
+    private static func members(section: SectionID, group: GroupID?, in sections: [SidebarRowSection],
+                                moving: Set<String>) -> (section: SectionID, ids: [SidebarNode.ID])? {
+        let own = sections.first { $0.id == section }
+        let home: SectionID, ids: [SidebarNode.ID]
         if let group {
-            guard let found = section.nodes.compactMap({ node -> SidebarGroup? in
-                if case let .group(value) = node { return value }
+            func listed(_ section: SidebarRowSection) -> (SectionID, SidebarGroup)? {
+                for case let .group(value) in section.nodes where value.id == group { return (section.id, value) }
                 return nil
-            }).first(where: { $0.id == group }) else { return nil }
+            }
+            guard let (at, found) = own.flatMap(listed) ?? WorkspaceSlot.bands(for: section, in: sections).lazy.compactMap(listed).first else { return nil }
+            home = at
             ids = found.members.map { member in
                 switch member {
                 case let .workspace(workspace): .workspace(workspace.id)
                 case let .item(item): .item(item.id)
                 }
             }
-        } else { ids = section.nodes.map(\.id) }
-        return ids.filter { id in
+        } else {
+            guard let own else { return nil }
+            home = own.id
+            ids = own.nodes.map(\.id)
+        }
+        return (home, ids.filter { id in
             if case let .workspace(workspace) = id { return !moving.contains(workspace.rawValue) }
             return true
-        }
+        })
     }
 }

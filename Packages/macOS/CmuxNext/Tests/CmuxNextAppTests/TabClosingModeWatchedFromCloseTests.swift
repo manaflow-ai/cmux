@@ -22,7 +22,9 @@ import Testing
 
     @Test func aMouseCloseIsWatchedWithNoExitEvent() {
         let (strip, _) = strip(count: 12)
-        strip.close(TabID("tab11"), source: .mouse)
+        // A tab before the last: closing the last keeps the previous width (`TabLayoutEngine.closingModeWidth`), so the
+        // remaining tabs may grow back toward the pointer.
+        strip.close(TabID("tab5"), source: .mouse)
         #expect(strip.closingModeWidth != nil, "a mouse close holds the tabs' widths")
         #expect(strip.closingWatch.isWatching, "and something is watching for the pointer to leave, with no exit event sent")
         strip.closingWatch.exit()

@@ -28,9 +28,9 @@ GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh \
 echo "-- vdisplay output:"
 sed 's/^/  /' "$log" | cut -c1-400
 ready="$(grep '^ready ' "$log" | tail -1 || true)"
-p50="$(awk '{print $3}' <<<"$ready")"
-drawn="$(sed -n 's/.* drawn=\([0-9.]*\).*/\1/p' <<<"$ready")"
-maxfps="$(sed -n 's/.* maxfps=\([0-9]*\).*/\1/p' <<<"$ready")"
+p50="$(awk '{print $3}' < <(printf '%s\n' "$ready"))"
+drawn="$(sed -n 's/.* drawn=\([0-9.]*\).*/\1/p' < <(printf '%s\n' "$ready"))"
+maxfps="$(sed -n 's/.* maxfps=\([0-9]*\).*/\1/p' < <(printf '%s\n' "$ready"))"
 measured="$(awk -v p="${p50:-0}" 'BEGIN{ if (p>0) printf "%.1f", 1000/p; else print 0 }')"
 verdict="$(awk -v p="${p50:-0}" -v hz="$hz" 'BEGIN{ t=1000/hz; print (p>0 && p>t*0.9 && p<t*1.1) ? "PASS" : "FAIL" }')"
 echo "VDISPLAY-120 host=$(hostname -s) hz_asked=$hz p50_ms=${p50:-none} measured_hz=$measured drawn_ms=${drawn:-none} maxfps=${maxfps:-none} verdict=$verdict"

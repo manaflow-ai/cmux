@@ -10,7 +10,7 @@ import PackageDescription
 //   CmuxRemoteWire           -> JSON lines, process stamps, peer checks (no AppKit)
 //   CmuxRemoteHost           -> Wire, AppKit (supervisor link, worker supervision, permissions, app socket)
 //   CCmuxComputerUse         -> the cmux Computer Use C ABI header (types only; the dylib is dlopened)
-//   CmuxRemoteComputerUse    -> Wire, CCmuxComputerUse, CmuxAgentCursor, AppKit, ScreenCaptureKit (the Computer
+//   CmuxRemoteComputerUse    -> Wire, CCmuxComputerUse, CmuxAgentCursorKit, AppKit, ScreenCaptureKit (the Computer
 //                               Use worker: hosts libcmux_computer_use, draws the agent cursor, asks the person,
 //                               captures windows, watches for the person's takeover)
 //   CmuxRemoteScreenSharing  -> Wire, CmuxDeviceHub, CmuxVNCWebRTC, AppKit (this Mac's device, sessions, banner)
@@ -29,7 +29,7 @@ let package = Package(
         .library(name: "CmuxRemoteWire", targets: ["CmuxRemoteWire"]),
     ],
     dependencies: [
-        .package(path: "../../Shared/CmuxAgentCursor"),
+        .package(path: "../../Shared/CmuxAgentCursorKit"),
         .package(path: "../../Shared/CmuxDeviceHub"),
         .package(path: "../../Shared/CmuxTheme"),
         .package(path: "../../Shared/CmuxVNCWebRTC"),
@@ -45,7 +45,7 @@ let package = Package(
         .target(name: "CCmuxComputerUse"),
         .target(
             name: "CmuxRemoteComputerUse",
-            dependencies: ["CmuxRemoteWire", "CCmuxComputerUse", .product(name: "CmuxAgentCursor", package: "CmuxAgentCursor"),
+            dependencies: ["CmuxRemoteWire", "CCmuxComputerUse", .product(name: "CmuxAgentCursorKit", package: "CmuxAgentCursorKit"),
                            .product(name: "CmuxTheme", package: "CmuxTheme")],
             resources: [.process("Resources")],
             swiftSettings: swiftSettings,

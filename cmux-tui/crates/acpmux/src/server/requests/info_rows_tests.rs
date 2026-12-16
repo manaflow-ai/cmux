@@ -473,3 +473,93 @@ async fn a_resolve_of_an_own_chat_reads_its_row_not_the_detail() {
     );
     assert!(row_bytes * 20 < detail_bytes, "row {row_bytes} B vs detail {detail_bytes} B");
 }
+
+/// Every line of `lines` on one new connection to `hub` of `origin`, after its `initialize`:
+/// the `initialize` result, then each line's result or error in order.
+async fn exchange(
+    hub: &Arc<Hub>,
+    origin: Origin,
+    lines: &[(&str, Value)],
+) -> Vec<Result<Value, Value>> {
+    let (input, incoming) = mpsc::channel(8);
+    let (output, mut outgoing) = mpsc::channel(64);
+    tokio::spawn(serve_connection_with(hub.clone(), incoming, output, origin));
+    let hello = json!({"protocolVersion": 1, "clientCapabilities": {}});
+    let mut replies = Vec::new();
+    let all = std::iter::once((method::INITIALIZE, hello)).chain(lines.iter().cloned());
+    for (at, (m, params)) in all.enumerate() {
+        let id = at as u64 + 1;
+        input.send(Message::request(id, m, params).to_line()).await.unwrap();
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(20), outgoing.recv()).await;
+            let reply: Value = serde_json::from_str(&line.unwrap().unwrap()).unwrap();
+            if reply.get("id") == Some(&json!(id)) {
+                replies.push(match reply.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(reply["result"].clone()),
+                });
+                break;
+            }
+        }
+    }
+    replies
+}
+
+/// The iPhone's "does the Mac still have this chat?" (`tests/fixtures/phone-chat-presence.json`,
+/// the file the Mac's phone host and the phone hold their tests to), asked of this daemon on a
+/// web-origin connection, as the phone host asks: a chat it has answers with its id; a chat
+/// deleted at once, deleted with its grace, or never there is refused with the not-found the
+/// phone host reads as "unknown session"; and rows by key are refused there, so no phone check
+/// may be built on them. Two versions of the phone's check were: one on `_acpmux/sessions {ids}`,
+/// which no daemon answers, one on rows by key, which a phone cannot reach; each passed its own
+/// tests and failed on a real pair (cmux#82437, 2026-12-13 and 12-14).
+#[tokio::test]
+async fn the_phones_presence_check_hears_here_and_gone_from_this_daemon() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/phone-chat-presence.json"))
+            .unwrap();
+    assert_eq!(fixture["ask"]["method"], method::MUX_INFO);
+    let ask = |key: &str| -> (&'static str, Value) {
+        let params = fixture["ask"]["params"].to_string().replace("$KEY", key);
+        (method::MUX_INFO, serde_json::from_str(&params).unwrap())
+    };
+    let hub = memory_hub();
+    let here = session(&hub, 0, "idle");
+    let deleted = session(&hub, 1, "idle");
+    let kept = session(&hub, 2, "idle");
+    let never = "0190f2a4-7c1e-7d3a-9f00-0000000000ff";
+    let deletes = exchange(
+        &hub,
+        Origin::Local,
+        &[
+            (method::MUX_KILL, json!({"sessionId": deleted, "purge": true})),
+            (method::MUX_KILL, json!({"sessionId": kept, "purge": true, "grace": true})),
+        ],
+    )
+    .await;
+    assert_eq!(deletes[1].as_ref().unwrap()["purged"], true, "{:?}", deletes[1]);
+    assert_eq!(deletes[2].as_ref().unwrap()["deleted"], true, "{:?}", deletes[2]);
+    let replies = exchange(
+        &hub,
+        Origin::Web,
+        &[
+            ask(&here),
+            ask(&deleted),
+            ask(&kept),
+            ask(never),
+            (method::MUX_INFO, json!({"sessionIds": [here], "row": true})),
+        ],
+    )
+    .await;
+    assert_eq!(replies[1].as_ref().unwrap()["sessionId"], json!(here));
+    let gone = &fixture["acpmux"]["gone"];
+    for (at, key) in [(2, deleted.as_str()), (3, kept.as_str()), (4, never)] {
+        let error = replies[at].as_ref().unwrap_err();
+        assert_eq!(error["code"], gone["code"], "{key}: {error}");
+        let prefix = gone["messagePrefix"].as_str().unwrap();
+        assert!(error["message"].as_str().unwrap().starts_with(prefix), "{key}: {error}");
+    }
+    let rows = replies[5].as_ref().unwrap_err();
+    assert_eq!(rows["code"], fixture["acpmux"]["rowsByKey"]["code"]);
+    assert_eq!(rows["message"], fixture["acpmux"]["rowsByKey"]["message"]);
+}

@@ -101,27 +101,25 @@ final class SidebarFooterBand {
         let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
         if host.spacesPosition == .top {
             if bar.superview !== host { host.addSubview(bar) }
-            bar.leadingInset = nil
-            bar.frame = NSRect(x: 0, y: top, width: bounds.width, height: height)
-            bar.centerX = bounds.midX
+            bar.place(frame: NSRect(x: 0, y: top, width: bounds.width, height: height),
+                      leadingInset: nil, centerX: bounds.midX, refresh: modelChanged)
         } else if let row = bandFirstRow {
             if bar.superview !== host { host.addSubview(bar) }
             // The bar runs from right after the control to the Search button (the
             // strip never covers either; the slots carry the gap) and centers on
             // the sidebar's middle.
             let lead = leadMaxX ?? row.itemsMaxX, end = trailing ?? bounds.width
-            bar.leadingInset = 0
-            bar.frame = NSRect(x: lead, y: row.frame.minY, width: max(0, end - lead), height: row.frame.height)
-            bar.centerX = bounds.midX - lead
+            bar.place(frame: NSRect(x: lead, y: row.frame.minY, width: max(0, end - lead), height: row.frame.height),
+                      leadingInset: 0, centerX: bounds.midX - lead, refresh: modelChanged)
         } else {
             if bar.superview !== footer { footer.addSubview(bar) }
             // The strip ends before the Search and update buttons at the row's right end.
             let end = trailing.map { footer.convert(NSPoint(x: $0, y: 0), from: host).x } ?? footer.bounds.width
-            bar.leadingInset = leadMaxX.map { footer.convert(NSPoint(x: $0, y: 0), from: host).x + Metrics.space2 }
-            bar.frame = NSRect(x: 0, y: 0, width: max(0, end), height: footer.bounds.height)
-            bar.centerX = footer.convert(NSPoint(x: bounds.midX, y: 0), from: host).x
+            let leading = leadMaxX.map { footer.convert(NSPoint(x: $0, y: 0), from: host).x + Metrics.space2 }
+            let center = footer.convert(NSPoint(x: bounds.midX, y: 0), from: host).x
+            bar.place(frame: NSRect(x: 0, y: 0, width: max(0, end), height: footer.bounds.height),
+                      leadingInset: leading, centerX: center, refresh: modelChanged)
         }
-        if modelChanged { bar.refresh() }
     }
 
     // MARK: Search button
@@ -279,13 +277,26 @@ final class SidebarFooterBand {
         }
         if let liveMaxX { x = liveMaxX + Metrics.space1 }
         let end = (searchMinX ?? host.bounds.width - Metrics.space4) - Metrics.space1
-        guard x + size.width <= end else {
+        // A long mark (a DEV build's commit, slot, time and branch) is cut at the room it has, its tail truncated, so
+        // its lead (the commit) always shows; it steps out of the line only under `minimumLiveBadgeWidth`.
+        let width = Self.liveBadgeWidth(fitting: size.width, room: end - x)
+        guard width > 0 else {
             badge.frame = .zero
             return nil
         }
-        badge.frame = WindowTitlebar.alignedFrame(NSRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height),
+        badge.frame = WindowTitlebar.alignedFrame(NSRect(x: x, y: midY - size.height / 2, width: width, height: size.height),
                                                   scale: host.window?.backingScaleFactor ?? 2)
         return badge.frame.maxX
+    }
+
+    /// The narrowest the footer's mark is shown at, cut; below it the mark leaves the line.
+    static let minimumLiveBadgeWidth: CGFloat = 56
+
+    /// The mark's width in `room`: its fitting width when that fits, else `room` when at least
+    /// ``minimumLiveBadgeWidth``, else 0 (not shown).
+    static func liveBadgeWidth(fitting: CGFloat, room: CGFloat) -> CGFloat {
+        if fitting <= room { return fitting }
+        return room >= minimumLiveBadgeWidth ? room.rounded(.down) : 0
     }
 
     // MARK: Experiments mark

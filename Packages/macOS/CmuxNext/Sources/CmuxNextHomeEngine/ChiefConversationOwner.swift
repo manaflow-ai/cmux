@@ -63,17 +63,24 @@ public final class ChiefConversationOwner {
     /// `brainsValue` resolves acpmux, whose team-signature check reads the whole executable (2.86 s
     /// on the main thread at launch, cmuxterm-hq#6338). A refused acpmux still gives no `acpmux_bin`.
     @concurrent nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String],
-                                                         resources: URL?) async -> [String: String] {
-        ownerEnvironment(home: home, process: process, brains: await timedBrainsValue(home: home, process: process, resources: resources))
+                                                         resources: URL?, debugTunablesFile: URL? = nil) async -> [String: String] {
+        ownerEnvironment(home: home, process: process, brains: await timedBrainsValue(home: home, process: process, resources: resources),
+                         debugTunablesFile: debugTunablesFile)
     }
 
-    /// ``ownerEnvironment(home:process:resources:)`` with `brains` already built (``OwnerEnvironmentPrefetch``).
+    /// ``ownerEnvironment(home:process:resources:debugTunablesFile:)`` with `brains` already built (``OwnerEnvironmentPrefetch``).
     /// Records the build space, so it runs only when an owner is spawned.
-    nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?) -> [String: String] {
+    nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?,
+                                             debugTunablesFile: URL? = nil) -> [String: String] {
         var environment = process
         recordBuildSpace(home: home, environment: process)
         environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = home.muxHome.appendingPathComponent("optchat/tools.sock").path
         environment["CMUX_TUI_CHIEF_BRAINS"] = brains
+        if let debugTunablesFile {
+            environment["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = debugTunablesFile.path
+        } else {
+            environment.removeValue(forKey: "CMUX_NEXT_DEBUG_TUNABLES_FILE")
+        }
         return environment
     }
 
@@ -99,7 +106,8 @@ public final class ChiefConversationOwner {
     }
 
     /// Ensures the owner and keeps a connection to it. Idempotent.
-    public func start(bundle: Bundle = .main, environment: [String: String] = ProcessInfo.processInfo.environment) {
+    public func start(bundle: Bundle = .main, environment: [String: String] = ProcessInfo.processInfo.environment,
+                      debugTunablesFile: URL? = nil) {
         guard runTask == nil else { return }
         let launcher: DaemonLauncher
         let ownerHome = home
@@ -113,7 +121,8 @@ public final class ChiefConversationOwner {
                                                    bundle: bundle, processEnvironment: environment,
                                                    ownerEnvironment: {
                                                        Self.ownerEnvironment(home: ownerHome, process: environment,
-                                                                             brains: await prefetch.value())
+                                                                             brains: await prefetch.value(),
+                                                                             debugTunablesFile: debugTunablesFile)
                                                    })
         } catch {
             lastError = String(describing: error)

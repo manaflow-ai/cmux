@@ -89,7 +89,9 @@ def main() -> int:
             for hit in where[key]:
                 print(f"{key[0]}: {hit}")
     if args.update_baseline:
-        lowered = {key: min(n, found.get(key, 0)) for key, n in baseline.items()}
+        # A row whose file is not on disk here (a sparse checkout) keeps its count: this tree did not read it.
+        lowered = {key: min(n, found.get(key, 0)) if (args.root / key[1]).is_file() else n
+                   for key, n in baseline.items()}
         write_baseline(args.baseline, lowered)
         print(f"check-motion-tokens: lowered {len(under)} row(s); {len(over)} file(s) still over (never raised)")
     elif under:

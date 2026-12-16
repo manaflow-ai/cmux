@@ -3,7 +3,7 @@ use crate::wire::{ChatDelta, HelloReply, Limits, OpenRow, QueueHead, ReplayMark,
 use serde_json::{Value, json};
 
 fn hello(limits: Limits) -> Vec<u8> {
-    Frame::json(FrameKind::Hello, &HelloReply { daemon_id: "d".into(), limits }).unwrap().encode()
+    Frame::json(FrameKind::Hello, &HelloReply::new("d", limits)).unwrap().encode()
 }
 
 fn ready_with(limits: Limits) -> Client<Value> {
@@ -161,6 +161,24 @@ fn each_op_is_one_change_and_only_a_record_moves_the_cursor() {
     let changes = chat_changes(feed(&mut client, &delta("c", None, vec![patch])));
     assert_eq!(changes.len(), 1);
     assert_eq!(cursor(&client, "c"), 12);
+}
+
+#[test]
+fn a_delta_advances_to_the_highest_known_or_unknown_sequence() {
+    let mut client = open_chat();
+    let frame = Frame::json(
+        FrameKind::Delta,
+        &json!({"sid":"c","ops":[
+            {"op":"future","seq":30},
+            {"op":"row","seq":20,"row":{"id":20}},
+            {"op":"later","seq":25}
+        ]}),
+    )
+    .unwrap();
+    let changes = chat_changes(feed(&mut client, &frame));
+    assert!(matches!(changes.as_slice(), [ChatChange::Op { op: ChatOp::Row { seq: 20, .. }, .. }]));
+    assert_eq!(cursor(&client, "c"), 30);
+    assert_eq!(client.skip_counters().unknown_op, 2);
 }
 
 #[test]

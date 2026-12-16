@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.billing.inference.sharedTeamOff" : {
+      "comment" : "Billing: the Zero data retention switch is on and only a team admin can allow turning it off.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدم الاحتفاظ بالبيانات مفعّل. يجب أن يسمح مسؤول الفريق بإيقافه أولًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Null-Datenspeicherung ist an. Ein Team-Admin muss das Ausschalten zuerst erlauben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La retención cero de datos está activada. Un administrador del equipo debe permitir desactivarla primero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La zéro rétention des données est activée. Un administrateur de l’équipe doit d’abord autoriser sa désactivation."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データ保持なしはオンです。オフにするには、先にチーム管理者の許可が必要です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터 무보존이 켜져 있습니다. 끄려면 먼저 팀 관리자가 허용해야 합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. A team admin has to allow turning it off first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "零数据保留已开启。需先由团队管理员允许关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "零資料保留已開啟。需先由團隊管理員允許關閉。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

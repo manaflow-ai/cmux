@@ -3,18 +3,22 @@ import CryptoKit
 import Darwin
 public import Foundation
 
-/// What a kept bundle's full signature check covered, sealed: a digest over every item in the
-/// bundle (its path, type, mode, size, inode and change time; a symlink's target). A rollback trusts
-/// a kept build's recorded team, without checking every file's signature again at the click, only
-/// while the bundle's seal is the one taken around that full check.
+/// Seals what a kept bundle's full signature check covered.
 ///
-/// The change time is the kernel's: any write to a file, a rename or replacement into the bundle,
-/// a chmod or a touch moves it (or the inode), and no process sets it back. A file added or removed
-/// changes the list. So a bundle whose seal matches has every byte the full check read, without the
-/// check having to read them again (seconds for a Chromium bundle; the walk is a stat per file).
+/// A rollback trusts the recorded team while this digest matches. Every item contributes its path,
+/// type, mode and inode. Files and symlinks also contribute size and ctime, and symlinks their target.
+/// Adding, removing or renaming a file changes the path list. A write, replacement or chmod changes
+/// the file's ctime or inode. Replacing a directory changes its inode, and chmod changes its mode.
+/// Directory size reflects its entries, already covered by the path list. Directory ctime adds
+/// noise from timestamps and xattrs macOS writes, including on the bundle root.
+///
 /// Review of cmux#41013: a fingerprint of only the signature files and the executable let a changed
 /// resource (bundled JavaScript) through a check that skipped resources.
 nonisolated public struct KeptSeal: Codable, Equatable, Sendable {
+    /// The walk ``init(bundle:)`` takes now. Directories count by path, mode and inode only.
+    static let currentVersion = 2
+    /// Nil for seals that included directory size and ctime.
+    var version: Int?
     /// SHA-256 of the walk, hex.
     public var digest: String
     /// How many items it covered (a quick, readable sanity check in `kept.json`).
@@ -44,15 +48,22 @@ nonisolated public struct KeptSeal: Codable, Equatable, Sendable {
             let full = path.isEmpty ? root : root + "/" + path
             var info = stat()
             guard lstat(full, &info) == 0 else { return nil }
-            var line = "\(path)\u{0}\(info.st_mode)\u{0}\(info.st_size)\u{0}\(info.st_ino)\u{0}"
-                + "\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
-            if info.st_mode & S_IFMT == S_IFLNK {
+            let type = info.st_mode & S_IFMT
+            var line: String
+            if type == S_IFDIR {
+                line = "\(path)\u{0}\(info.st_mode)\u{0}\(info.st_ino)"
+            } else {
+                line = "\(path)\u{0}\(info.st_mode)\u{0}\(info.st_size)\u{0}\(info.st_ino)\u{0}"
+                    + "\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
+            }
+            if type == S_IFLNK {
                 line += "\u{0}" + ((try? FileManager.checked.destinationOfSymbolicLink(atPath: full)) ?? "?")
             }
             hash.update(data: Data((line + "\n").utf8))
         }
         digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
         items = paths.count
+        version = Self.currentVersion
     }
 
     /// The team `fullCheck` finds for `bundle`, with the seal taken around it: both nil when the

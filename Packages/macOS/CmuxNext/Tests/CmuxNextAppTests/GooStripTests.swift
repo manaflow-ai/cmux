@@ -11,7 +11,10 @@ import Testing
 /// per strip runs one keyframed path animation per layer, retargets from what shows, holds still under reduced
 /// motion, and plans in the same FFI calls at any tab count.
 @MainActor @Suite(.serialized, .closesItsWindows) struct GooStripTests {
-    /// A strip whose selected tab runs into the card (the flush corner pinned on, Default's density), with `level`.
+    /// A strip whose selected tab runs into the card (the flush corner pinned on, Default's density, the Connected Tab
+    /// Sheet window style), with `level`. Only Connected Tab Sheet connects the selected tab to the card since the window
+    /// styles became Flat, Shell and Connected Tab Sheet (#76900, `TabLayoutStyle.connectsActiveTab`); Flat, the
+    /// default, keeps every tab a pill.
     final class Harness {
         let window: NSWindow
         let strip: TabStripView
@@ -20,8 +23,9 @@ import Testing
 
         init(count: Int = 5, level: GooeyTabs) {
             let settings = DesignSettings.shared
-            let (density, gooey) = (settings.densityTokens, settings.gooeyTabs)
+            let (density, gooey, style) = (settings.densityTokens, settings.gooeyTabs, settings.chromeStyle)
             settings.densityTokens = DensityPreset.cozy.tokens
+            settings.chromeStyle = .connectedTabSheet
             let store = TunableStore.shared
             store.register([CornerFlush.tunable.descriptor])
             if !store.isActive { store.activate(file: nil) }
@@ -31,6 +35,7 @@ import Testing
                 _ = store.set(CornerFlush.tunable.key, flush)
                 settings.gooeyTabs = gooey
                 settings.densityTokens = density
+                settings.chromeStyle = style
             }
             let tabs = (0..<count).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") }
             model = TabStripModel(tabs: tabs, selectedID: TabID("tab1"))
@@ -81,9 +86,13 @@ import Testing
         #expect(cell.gooFill == nil && cell.runsIntoCard)
         let clip = try #require(strip.tabsClip.layer)
         let folder = try #require(cell.folderPath())
-        let expected = TabStripView.map(folder, from: cell.layer, to: clip).intersection(CGPath(rect: clip.bounds, transform: nil))
-        #expect(strip.selectedFolderPath(in: clip)?.boundingBoxOfPath == expected.boundingBoxOfPath,
-                "off: the chrome's hole is the selected tab's folder, not the row")
+        // The hole runs 2 pt past the strip's bottom, into the card under it (`selectedFolderPath(in:)`).
+        let reach = CGRect(x: clip.bounds.minX, y: clip.bounds.minY, width: clip.bounds.width, height: clip.bounds.height + 2)
+        let expected = TabStripView.map(folder, from: cell.layer, to: clip).intersection(CGPath(rect: reach, transform: nil))
+        let hole = try #require(strip.selectedFolderPath(in: clip)?.boundingBoxOfPath)
+        let want = expected.boundingBoxOfPath
+        #expect([hole.minX - want.minX, hole.minY - want.minY, hole.width - want.width, hole.height - want.height].allSatisfy { abs($0) < 0.001 },
+                "off: the chrome's hole is the selected tab's folder, not the row: \(hole) vs \(want)")
         let before = strip.layer?.sublayers?.count
         harness.select(2)
         #expect(strip.goo == nil)

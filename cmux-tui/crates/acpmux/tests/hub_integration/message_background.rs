@@ -182,3 +182,80 @@ async fn an_agents_message_does_not_move_the_call() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Send now while a foreground subagent runs (Leo, 2026-12-13: "the send now button currently
+/// isn'tworking"): Claude Code's interrupt would end the subagent, so the step was never stopped,
+/// acpmux still answered the Send now as taken (`sent: steer`), the button went away, and the
+/// message sat unread until the subagent ended. Now the subagent goes to the background at once
+/// (`hub/queue_edit.rs` `step_now`) and the message is read while it runs on. The waiting
+/// message's own threshold is set out of reach, so only the Send now can move it.
+#[tokio::test]
+async fn send_now_on_a_waiting_steer_moves_a_foreground_subagent_and_is_read_at_once() {
+    let (hub, mut c, root) = hub_with(Duration::from_secs(60)).await;
+    let (id, _turn) = fg_work(&mut c, "agent", 10_000).await;
+    c.send(method::SESSION_PROMPT, steer(&id, "p-now", "NOW", None)).await;
+    let accepted = c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-now").await;
+    assert_eq!(accepted["steer"], true, "{accepted}");
+    let sent_at = std::time::Instant::now();
+    let mut pane = connect(&hub).await;
+    let edit = json!({"sessionId": id, "promptId": "p-now", "op": "send_now"});
+    let sent = pane.request("_acpmux/queue_edit", edit).await.unwrap();
+    assert_eq!((sent["ok"].clone(), sent["sent"].clone()), (json!(true), json!("now")), "{sent}");
+    reply_after(&mut c, "NOW").await;
+    let took = sent_at.elapsed();
+    assert!(took < PROMPTLY, "the Send now waited {took:?} for the subagent");
+    assert_eq!(
+        background_asks(&hub, &id),
+        vec![json!({"subtype": "background_tasks", "tool_use_id": "toolu_work"})]
+    );
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The composer queue's Send now on a prompt queued behind a turn whose step is a foreground
+/// subagent: it is steered in and the subagent goes to the background at once, not after the
+/// waiting message's threshold (`hub/steer_end.rs`, `answer_moving_work_now`).
+#[tokio::test]
+async fn send_now_on_a_queued_prompt_moves_a_foreground_subagent_and_is_read_at_once() {
+    let (hub, mut c, root) = hub_with(Duration::from_secs(60)).await;
+    let (id, _turn) = fg_work(&mut c, "agent", 10_000).await;
+    let queued = json!({"sessionId": id, "prompt": [{"type": "text", "text": "LATER"}],
+        "_meta": {"acpmux": {"promptId": "p-later"}}});
+    c.send(method::SESSION_PROMPT, queued).await;
+    let accepted = c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-later").await;
+    assert_eq!(accepted["queued"], true, "{accepted}");
+    let sent_at = std::time::Instant::now();
+    let mut pane = connect(&hub).await;
+    let edit = json!({"sessionId": id, "promptId": "p-later", "op": "send_now"});
+    let sent = pane.request("_acpmux/queue_edit", edit).await.unwrap();
+    assert_eq!((sent["ok"].clone(), sent["sent"].clone()), (json!(true), json!("steer")), "{sent}");
+    reply_after(&mut c, "LATER").await;
+    let took = sent_at.elapsed();
+    assert!(took < PROMPTLY, "the Send now waited {took:?} for the subagent");
+    assert_eq!(
+        background_asks(&hub, &id),
+        vec![json!({"subtype": "background_tasks", "tool_use_id": "toolu_work"})]
+    );
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The composer queue's Send now during a foreground shell: the step's stop ends it as before,
+/// so nothing goes to the background (only a subagent, which that stop would kill, is moved).
+#[tokio::test]
+async fn send_now_on_a_queued_prompt_during_a_shell_moves_nothing() {
+    let (hub, mut c, root) = hub_with(Duration::from_secs(60)).await;
+    let (id, turn) = fg_work(&mut c, "bash", 10_000).await;
+    let queued = json!({"sessionId": id, "prompt": [{"type": "text", "text": "SOON"}],
+        "_meta": {"acpmux": {"promptId": "p-soon"}}});
+    c.send(method::SESSION_PROMPT, queued).await;
+    c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-soon").await;
+    let mut pane = connect(&hub).await;
+    let edit = json!({"sessionId": id, "promptId": "p-soon", "op": "send_now"});
+    let sent = pane.request("_acpmux/queue_edit", edit).await.unwrap();
+    assert_eq!(sent["ok"], true, "{sent}");
+    let _ = tokio::time::timeout(Duration::from_secs(15), c.response(turn)).await;
+    assert_eq!(background_asks(&hub, &id), Vec::<Value>::new());
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

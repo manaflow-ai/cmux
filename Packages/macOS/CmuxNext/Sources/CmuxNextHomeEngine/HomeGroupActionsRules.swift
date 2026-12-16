@@ -101,16 +101,16 @@ nonisolated enum HomeGroupActionsRules {
 
     /// The member of `participants` that `text` names: by id, else by name (any case).
     static func member(_ text: String, in participants: [Participant]) -> ParticipantID? {
-        named("inbox.group_actions_member", NamedRequest(text: text, contacts: [], participants: participants, me: nil))
+        namedRule("inbox.group_actions_member", NamedRequest(text: text, contacts: [], participants: participants, me: nil))
     }
 
     /// The contact `text` names, else an active person or Chief (not me) of `participants`.
     static func contact(_ text: String, contacts: [Contact], participants: [Participant], me: ParticipantID?) -> ParticipantID? {
-        named("inbox.group_actions_contact",
+        namedRule("inbox.group_actions_contact",
               NamedRequest(text: text, contacts: contacts, participants: participants, me: me?.rawValue))
     }
 
-    private static func named(_ op: String, _ request: NamedRequest) -> ParticipantID? {
+    private static func namedRule(_ op: String, _ request: NamedRequest) -> ParticipantID? {
         do {
             let id: String? = try HomeRules.call(op, request)
             return id.map(ParticipantID.init(rawValue:))
