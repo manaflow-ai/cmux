@@ -867,6 +867,12 @@ def fetch_bundle(p, data: bytes, want: str | None) -> tuple[str | None, str]:
 
 
 def cmd_push(args) -> int:
+    flag = getattr(args, "branch_flag", None)
+    if flag and args.branch and args.branch != flag:
+        raise SystemExit(f"loop push: two branches named ({args.branch!r} and --branch {flag!r}); name one")
+    args.branch = flag or args.branch
+    if args.sha and not args.branch and not args.diff:
+        raise SystemExit("loop push: --sha checks a branch's tip; name the branch: loop push --branch BRANCH --sha SHA")
     t0 = time.monotonic()
     phases: dict[str, float] = {}
     top = run(["git", "rev-parse", "--show-toplevel"], check=False)
@@ -5138,11 +5144,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("push")
     s.add_argument("branch", nargs="?")
+    # `warm-slot push --branch lane/X` takes the flag; two helpers in a row typed it here too and got "unrecognized
+    # arguments" (2026-12-16). Both spellings name the same ref.
+    s.add_argument("--branch", dest="branch_flag", metavar="BRANCH", help="the branch, as `loop push BRANCH`")
     s.add_argument("--diff", action="store_true")
     s.add_argument("--host")
     s.add_argument("--slot")
     s.add_argument("--rebuild", action="store_true")
-    s.add_argument("--sha", help="the commit REF must be at (checked on the slot)")
+    s.add_argument("--sha", help="the commit BRANCH must be at (checked on the slot)")
     s.add_argument("--bundle", action="store_true", help="an incremental build, never a live patch: app_path is a built app")
     s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--lease", help="the lease of a leased slot (loop lease prints it)")
