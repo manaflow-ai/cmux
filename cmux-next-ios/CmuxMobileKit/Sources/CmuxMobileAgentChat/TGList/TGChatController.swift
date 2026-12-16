@@ -424,11 +424,8 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
                 self?.externalMetricsChanged()
             }
         }
-        guard remaining > 0 else {
-            view.layoutIfNeeded()
-            return
-        }
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) { self.view.layoutIfNeeded() }
+        // A let-go UIKit finishes in a few frames gets a short ease instead of a cut (`MobileKeyboardRelease`).
+        MobileKeyboardRelease.ride { self.view.layoutIfNeeded() }
     }
 
     private func notifiedTop(_ note: Notification) -> CGFloat {

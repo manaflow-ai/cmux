@@ -1936,7 +1936,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         let budget = catchUp
             ? Self.hiddenFeedBudget
-            : TerminalOutputQueue.budget(interacting: scroll.isInteracting && !Self.legacyInteraction && !replayGate.isReplaying)
+            // A pull on the composer is a finger on the page too: each of its frames moves the page's insets and
+            // asks Ghostty for the viewport under the terminal lock a batch's parse holds (a full batch held the
+            // main thread for 300 to 1000 ms per pull, ComposerPullDownFramesUITests).
+            : TerminalOutputQueue.budget(interacting: (scroll.isInteracting || composerPull?.isPulling == true)
+                                         && !Self.legacyInteraction && !replayGate.isReplaying)
         while !feedInFlight, !holdsAtGrid(), let step = output.next(budget: budget) {
             switch step {
             case .alternateScreen(let on):

@@ -998,17 +998,9 @@ public final class ConversationViewController: UIViewController {
     /// keyboard left while the field stayed first responder, so tapping the
     /// field showed its edit menu instead of bringing the keyboard back.
     private func layoutRidingKeyboardAnimation() {
-        let remaining = UIView.inheritedAnimationDuration
-        guard remaining > 0 else {
-            view.layoutIfNeeded()
-            return
-        }
-        // Reduce Motion keeps this: it only ever rides the system keyboard's
-        // own animation (remaining > 0), which Reduce Motion doesn't remove;
-        // landing early would part the composer from the keyboard.
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) {
-            self.view.layoutIfNeeded()
-        }
+        // Rides the system keyboard's own animation; a let-go UIKit finishes in a
+        // few frames gets a short ease instead of a cut (`MobileKeyboardRelease`).
+        MobileKeyboardRelease.ride { self.view.layoutIfNeeded() }
     }
 
     var bottomOffset: CGPoint {

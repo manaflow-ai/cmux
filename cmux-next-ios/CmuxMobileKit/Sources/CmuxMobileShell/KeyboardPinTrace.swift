@@ -204,6 +204,11 @@ final class KeyboardPinTrace: NSObject {
             let placeholder = announcedEnds.contains { abs($0 - keyboardTop) <= 0.5 }
             // A keyboard read at a notified end frame (ComposerPullDownFramesUITests skips it).
             parts.append("kbp=\(placeholder ? 1 : 0)")
+            // A composer pull's keyboard top (the finger plus the dismiss padding): UIKit moves neither the
+            // placeholder nor the layout guide during an interactive dismissal on iOS 27.
+            if let pullTop = MobileComposerPull.active?.keyboardTopUnderFinger {
+                parts.append(String(format: "pull=%.2f", pullTop))
+            }
             fieldSteps.add(time: CACurrentMediaTime() - start, frame: link.targetTimestamp - start,
                            bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
             fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil,

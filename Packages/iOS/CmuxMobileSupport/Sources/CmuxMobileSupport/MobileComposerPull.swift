@@ -22,8 +22,9 @@ public import UIKit
 /// The pan starts only over a docked keyboard, for a pull that is mostly down, and not when the finger
 /// touched down in a text view that can still scroll its own overflowing text down or that holds a selection
 /// (its handles drag with the finger). For the pull, the keyboard layout guide's `keyboardDismissPadding`
-/// is the touch-down point's distance from the keyboard's top edge, so the keyboard keeps that distance
-/// below the finger from the first point on; the screen's own padding comes back when the finger lets go.
+/// is the finger's distance from the keyboard's top edge where the pan begins, so the keyboard keeps that
+/// distance below the finger from its first point on (no step for the pan's slop, as a scroll view starts
+/// a drag); the screen's own padding comes back when the finger lets go.
 @MainActor
 public final class MobileComposerPull: NSObject {
     /// The scroll view whose pan drives UIKit's interactive dismissal.
@@ -32,9 +33,22 @@ public final class MobileComposerPull: NSObject {
     public var pan: UIPanGestureRecognizer { driver.panGestureRecognizer }
     /// Called with true when a pull starts, false when the finger lets go.
     public var onDragging: ((Bool) -> Void)?
-    /// A pull holds the keyboard right now: from the moment its pan may begin until the finger lets go.
+    /// A pull holds the keyboard right now: from the moment its pan may begin until the finger lets go (or,
+    /// for a pan that never begins, the next turn of the main queue).
     /// Owners that size `keyboardDismissPadding` for transcript drags skip that while this is true.
     public private(set) var isPulling = false
+    /// The pull that holds the keyboard now, if any (the keyboard-pin trace reads it).
+    public private(set) static weak var active: MobileComposerPull?
+
+    /// Where UIKit draws the keyboard's top edge during this pull, in window points: the finger plus the
+    /// dismiss padding, never below the window. Nil when no pull holds the keyboard. On iOS 27 neither the
+    /// keyboard's placeholder view nor the keyboard layout guide moves during an interactive dismissal
+    /// (cmux-next-ios/verify/keyboard-pin.md), so this is the reading of the keyboard a check can use.
+    public var keyboardTopUnderFinger: CGFloat? {
+        guard isPulling, pan.state == .began || pan.state == .changed,
+              let window = driver.window, let guide = paddingView?.keyboardLayoutGuide else { return nil }
+        return min(pan.location(in: window).y + guide.keyboardDismissPadding, window.bounds.maxY)
+    }
 
     /// The view whose keyboard layout guide's `keyboardDismissPadding` UIKit's dismissal reads (the
     /// screen's root view, where the owner sets it for transcript drags).
@@ -67,25 +81,39 @@ public final class MobileComposerPull: NSObject {
         driver.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
     }
 
-    /// The pull may begin, the finger having touched down at `touchDown` (window points) over a keyboard
-    /// whose top edge is at `keyboardTop`: UIKit puts the keyboard's top edge at the finger plus the
-    /// dismiss padding, so the padding becomes the distance it has now. The keyboard then moves with the
-    /// finger from its first point, with no jump onto the finger and no stretch before it moves.
-    fileprivate func begins(touchDown: CGFloat, keyboardTop: CGFloat) {
+    /// The pull may begin with the finger at `finger` (window points) over a keyboard whose top edge is at
+    /// `keyboardTop`: UIKit puts the keyboard's top edge at the finger plus the dismiss padding, so the
+    /// padding becomes the distance it has now. The keyboard then moves with the finger from its first
+    /// point, with no jump onto the finger and no stretch before it moves.
+    fileprivate func begins(finger: CGFloat, keyboardTop: CGFloat) {
         guard let guide = paddingView?.keyboardLayoutGuide else { return }
         if !isPulling { savedPadding = guide.keyboardDismissPadding }
         isPulling = true
-        guide.keyboardDismissPadding = max(0, keyboardTop - touchDown)
+        Self.active = self
+        guide.keyboardDismissPadding = max(0, keyboardTop - finger)
+        // The padding has to be in place before UIKit's own `.began` handling, so it is set here, in
+        // `gestureRecognizerShouldBegin`. A pan another recognizer or the bar refuses after this never begins
+        // and sends no action: the next turn of the main queue undoes the pull then.
+        // main-async-allow: UIKit sends no action for a pan that fails before `.began`; its state is settled one turn on.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isPulling, self.pan.state == .possible || self.pan.state == .failed else { return }
+            self.endPull()
+        }
+    }
+
+    private func endPull() {
+        guard isPulling else { return }
+        isPulling = false
+        if Self.active === self { Self.active = nil }
+        paddingView?.keyboardLayoutGuide.keyboardDismissPadding = savedPadding
+        onDragging?(false)
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began: onDragging?(true)
         case .ended, .cancelled, .failed:
-            guard isPulling else { return }
-            isPulling = false
-            paddingView?.keyboardLayoutGuide.keyboardDismissPadding = savedPadding
-            onDragging?(false)
+            endPull()
         default: break
         }
     }
@@ -117,7 +145,7 @@ private final class PullDriverScrollView: UIScrollView {
             view = current.superview
         }
         guard super.gestureRecognizerShouldBegin(recognizer) else { return false }
-        pull?.begins(touchDown: bar.convert(touchDown, to: window).y, keyboardTop: keyboardTop)
+        pull?.begins(finger: bar.convert(location, to: window).y, keyboardTop: keyboardTop)
         return true
     }
 }

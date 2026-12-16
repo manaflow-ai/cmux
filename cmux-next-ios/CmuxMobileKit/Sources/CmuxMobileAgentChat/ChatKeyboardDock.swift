@@ -154,6 +154,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var dragLink: CADisplayLink?
     /// A pull down on the composer stack takes the keyboard with the finger (`MobileComposerPull`).
     private var composerPull: MobileComposerPull?
+    /// A pull on the composer holds the stack on the notified pin (`pullHoldsKeyboard`), placed from the
+    /// finger, until the keyboard's next notification.
+    private var pullHolds = false
+    /// The notified pin's constant for the docked keyboard as the pull began: the stack never goes above it.
+    private var pullDockedConstant: CGFloat = 0
+    /// After a pull's lift, until the hold ends (`settleAfterPull`).
+    private var settleLink: CADisplayLink?
+    private var settleFrom: CGFloat?
     /// The keyboard layout guide did not move with a docked keyboard: seen
     /// on the iOS 27.0 simulator (24A434), where the guide stayed at the
     /// bottom edge for this transcript and for Chief's conversation while
@@ -540,7 +548,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // downward pan ended editing once it passed 14 pt, and the keyboard hid on its own curve
             // from there while nothing followed the finger.
             let pull = MobileComposerPull(bar: dock, paddingView: view)
-            pull.onDragging = { [weak self] on in self?.followDraggedKeyboard(on) }
+            pull.onDragging = { [weak self] on in
+                if on { self?.pullHoldsKeyboard() } else { self?.settleAfterPull() }
+                self?.followDraggedKeyboard(on)
+            }
             pull.pan.addTarget(self, action: #selector(composerPulled(_:)))
             composerPull = pull
         case .external:
@@ -568,6 +579,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboardDidChangeFrame(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         surface.scroller = self
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
@@ -610,7 +622,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             lastBoundsSize = view.bounds.size
             landAtOnceForAWhile()
         }
-        if let pin = keyboardPin, !Self.layoutGuideStalls, pin.isActive != keyboardPinApplies {
+        if let pin = keyboardPin, !Self.layoutGuideStalls, !pullHolds, pin.isActive != keyboardPinApplies {
             pin.isActive = keyboardPinApplies
             view.setNeedsLayout()
             view.layoutIfNeeded()
@@ -752,8 +764,83 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// pass, as a transcript drag's own scroll does.
     @objc private func composerPulled(_ pan: UIPanGestureRecognizer) {
         guard pan.state == .changed else { return }
+        if pullHolds, let constraint = notifiedKeyboardTop, let top = composerPull?.keyboardTopUnderFinger {
+            let local = view.convert(CGPoint(x: 0, y: top), from: nil).y
+            constraint.constant = max(pullDockedConstant, min(local, view.bounds.maxY) - view.bounds.maxY)
+        }
         view.setNeedsLayout()
         view.layoutIfNeeded()
+    }
+
+    /// A pull on the composer takes the stack off the keyboard layout guide and onto the notified pin,
+    /// placed from the finger (`MobileComposerPull.keyboardTopUnderFinger`). When the finger lets go, UIKit
+    /// moves its guide to the keyboard's end inside its own animation, before any notification, in the few
+    /// hundredths of a second the finger's speed leaves (0.044 s in ComposerPullDownFramesUITests): on the
+    /// guide the stack stood still and then jumped 192 pt in one frame. On the notified pin it stays where
+    /// the finger left it until `keyboardWillChangeFrame` eases it on (`MobileKeyboardRelease`).
+    private func pullHoldsKeyboard() {
+        // A hardware keyboard's guide is a short frame near the top (`keyboardPinApplies`): no hold there.
+        guard !Self.layoutGuideStalls, !pullHolds, keyboardPinApplies, let keyboardPin, let fallbackPin,
+              let notifiedKeyboardTop else { return }
+        let top = view.keyboardLayoutGuide.layoutFrame.minY
+        guard top < view.bounds.maxY - 1 else { return }
+        pullDockedConstant = top - view.bounds.maxY
+        notifiedKeyboardTop.constant = pullDockedConstant
+        keyboardPin.isActive = false
+        fallbackPin.isActive = true
+        pullHolds = true
+    }
+
+    /// Back on the keyboard layout guide after a pull's hold. Called where the guide and the notified frame
+    /// agree (the keyboard's notification, or a keyboard that settled after a pull called off), so the swap
+    /// moves nothing by itself.
+    private func endPullHold() {
+        settleLink?.invalidate()
+        settleLink = nil
+        settleFrom = nil
+        guard pullHolds else { return }
+        pullHolds = false
+        fallbackPin?.isActive = false
+        keyboardPin?.isActive = keyboardPinApplies
+    }
+
+    /// A keyboard that settled with no will-change notification after a pull (a pull called off).
+    @objc private func keyboardDidChangeFrame(_ note: Notification) {
+        guard pullHolds, composerPull?.isPulling != true else { return }
+        notifiedKeyboardTop?.constant = notifiedTop(note) - view.bounds.maxY
+        endPullHold()
+        view.setNeedsLayout()
+        guard !UIAccessibility.isReduceMotionEnabled else { return view.layoutIfNeeded() }
+        // motion: allow (the bar's last few points back onto a keyboard that settled; Reduce Motion places it)
+        UIView.animate(withDuration: MobileKeyboardRelease.minimumRide, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) { self.view.layoutIfNeeded() }
+    }
+
+    /// From the finger's lift until the keyboard's notification ends the hold: the stack rides the keyboard
+    /// as drawn. A pull called off posts no will-change, and the keyboard springs back up over the bar
+    /// until its did-change; a let-go's will-change comes a frame or two after the lift.
+    private func settleAfterPull() {
+        guard pullHolds, settleLink == nil else { return }
+        let link = CADisplayLink(target: SettleLinkTarget(self), selector: #selector(SettleLinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        settleLink = link
+    }
+
+    /// Each display frame of `settleAfterPull`. Moves only once the drawn keyboard leaves where the lift
+    /// found it: where the simulator draws no keyboard motion, the stack waits for the notification.
+    fileprivate func settleFrame() {
+        guard pullHolds, composerPull?.isPulling != true, let constraint = notifiedKeyboardTop,
+              let top = MobileKeyboardProbe().drawnTop(in: view.window) else { return endPullHold() }
+        guard let from = settleFrom else {
+            settleFrom = top
+            return
+        }
+        guard abs(top - from) > 0.5 else { return }
+        let local = view.convert(CGPoint(x: 0, y: top), from: nil).y
+        let constant = max(pullDockedConstant, min(local, view.bounds.maxY) - view.bounds.maxY)
+        guard abs(constraint.constant - constant) > 0.01 else { return }
+        constraint.constant = constant
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
     }
 
     /// Insets from the header and the stack; content shorter than the space
@@ -1520,6 +1607,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         dockContainer?.interactiveHeight = height
         dockHeightConstraint?.constant = height
         view.setNeedsLayout()
+        scrollView.followsStack = true
+        defer { scrollView.followsStack = false }
         UIView.performWithoutAnimation {
             if ChatStackStill.isOn, !foldHolding { _ = takeContentHeight() }
             updateInsets()
@@ -1642,6 +1731,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // instead of jumping.
         let top = notifiedTop(note)
         notifiedKeyboardTop?.constant = top - view.bounds.maxY
+        // A pull's hold ends on the notified frame the guide already has.
+        if composerPull?.isPulling != true { endPullHold() }
         view.setNeedsLayout()
         let remaining = UIView.inheritedAnimationDuration
         let noted = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
@@ -1659,11 +1750,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 self.view.layoutIfNeeded()
             }
         }
-        guard remaining > 0 else {
-            layout()
-            return
-        }
-        UIView.animate(withDuration: remaining, delay: 0, options: [.beginFromCurrentState]) { layout() }
+        // A let-go UIKit finishes in a few frames gets a short ease instead of a cut (`MobileKeyboardRelease`).
+        MobileKeyboardRelease.ride(layout)
     }
 
     /// A keyboard frame notification: whether it ends up, and how long it moves. The external
@@ -2714,6 +2802,17 @@ private final class DragLinkTarget: NSObject {
     weak var owner: ChatTranscriptController?
     init(_ owner: ChatTranscriptController) { self.owner = owner }
     @objc func tick() { owner?.draggedKeyboardFrame() }
+}
+
+/// Breaks the settle link's retain of the controller.
+@MainActor
+private final class SettleLinkTarget: NSObject {
+    weak var owner: ChatTranscriptController?
+    init(_ owner: ChatTranscriptController) { self.owner = owner }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        owner.settleFrame()
+    }
 }
 
 /// Breaks the zoom's display link's retain of the controller.
