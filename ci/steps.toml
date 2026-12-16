@@ -153,6 +153,20 @@ if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --to
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
   "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
 fi
+# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
+# wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
+# rename 'downloaded' file", phone-speed-icount, pr pipeline / linux on blacksmith-16vcpu, run 49526752885): install
+# each here, one at a time. A warm runner only probes (no install, no channel sync).
+git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
+done | sort -u | while IFS= read -r ch; do
+  ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
+  if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
+    || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
+    || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
+    "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+  fi
+done
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -1118,8 +1132,8 @@ exit "$rc"
 job = "linux"
 timeout = 120
 pr_scope = false
-title = "acpmux, cmux-tui-core, cmux-tui, cmux-host and cmux-browser-host build on Windows (unix-only uses)"
-about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host or cmux-browser-host outside a cfg(unix) item or module"
+title = "acpmux, cmux-tui and Computer Use build on Windows (unix-only uses)"
+about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host, cmux-browser-host or cmux-computer-use outside a cfg(unix) item or module"
 inputs = [
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/acpmux/**",
@@ -1129,6 +1143,7 @@ inputs = [
   "cmux-tui/crates/cmux-host/**",
   "cmux-tui/crates/cmux-browser-host/**",
   "cmux-tui/crates/cmux-tui-lib/**",
+  "cmux-tui/crates/cmux-computer-use/**",
   ".github/workflows/cmux-tui-windows-check.yml",
   "scripts/ci/unix_only_on_windows.py",
   "scripts/ci/libc_windows_gnu.txt",
@@ -1138,6 +1153,8 @@ run = '''
 rc=0
 python3 -I tests/test_ci_unix_only_on_windows.py || rc=1
 python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1
+# Cover Computer Use before adding it to the shared Windows-check crate list.
+python3 -I scripts/ci/unix_only_on_windows.py --github --crate cmux-tui/crates/cmux-computer-use || rc=1
 exit "$rc"
 '''
 
@@ -1781,6 +1798,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-main-actor-work.py",
   "scripts/cmux-next/main-actor-work-baseline.json",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/ci/new_red_only.sh",
 ]
 run = '''
@@ -2872,14 +2890,17 @@ if [ ! -f scripts/ci/pr_status.py ]; then
   echo "::notice title=link::the base has no scripts/ci/pr_status.py; skipped"
   exit 0
 fi
-feed_url="${FEED_URL:-https://cmux-lawrences-mac-mini.tail137216.ts.net:18443/feed/}"
+feed_link=""
+if [ -n "${FEED_URL:-}" ]; then
+  feed_link="[HQ feed card](${FEED_URL}?pr=${PR}&view=all) · "
+fi
 repo_url="$SERVER/$REPOSITORY"
 ref_query=$(jq -rn --arg q "branch:$HEAD_REF" '$q|@uri')
 # The branch keeps reload-build's cache warm; a name that is not shell-safe to paste falls back to the SHA.
 build_ref=$HEAD_SHA
 if [[ "$HEAD_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then build_ref=$HEAD_REF; fi
 cat > "$RUNNER_TEMP/review-link.md" <<EOF
-Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): [HQ feed card](${feed_url}?pr=${PR}&view=all) · [gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
+Review [\`${HEAD_SHA:0:7}\`]($repo_url/commit/$HEAD_SHA): ${feed_link}[gallery before/after runs]($repo_url/actions/workflows/gallery-advisory.yml?query=$ref_query) · [checks]($repo_url/pull/$PR/checks?sha=$HEAD_SHA)
 <details><summary>App of this head (app.zip, kept 1 day)</summary>
 
 \`gh workflow run reload-build.yml -R $REPOSITORY --ref feat-cmux-next -f tag=pr$PR -f ref=$build_ref -f platform=macos -f backend_mode=local\`
@@ -4506,6 +4527,7 @@ inputs = [
   "Packages/macOS/CmuxNext/Package.swift",
   "scripts/cmux-next/check-concurrency.sh",
   "scripts/cmux-next/check-main-actor-work.py",
+  "scripts/cmux-next/main-actor-exemptions.toml",
   "scripts/cmux-next/swift_scope.py",
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",

@@ -20,7 +20,13 @@ nonisolated public struct UpdateHealthCheck: Sendable {
         public var ok: Bool
         public var commit: String?
         public var checks: [Check]
-        public var failed: [Check] { checks.filter { !$0.ok && $0.reason != "skipped" } }
+    }
+
+    public struct Decision: Equatable, Sendable {
+        public var failed: [Check]
+        public var canGoBack: Bool
+        public var offerGoBack: Bool
+        public var summary: String
     }
 
     /// The bundle whose CLI runs (the running app's).
@@ -58,6 +64,33 @@ nonisolated public struct UpdateHealthCheck: Sendable {
         }
         let commit = (object["app"] as? [String: Any])?["commit"] as? String
         return Report(ok: ok, commit: commit, checks: checks)
+    }
+
+    static func decide(_ report: Report, previousKept: Bool, runsPickedBuild: Bool) -> Decision? {
+        let checks = report.checks.map { [
+            "name": $0.name,
+            "ok": $0.ok,
+            "reason": $0.reason,
+            "detail": $0.detail,
+        ] as [String: Any] }
+        let request: [String: Any] = [
+            "ok": report.ok,
+            "checks": checks,
+            "previousKept": previousKept,
+            "runsPickedBuild": runsPickedBuild,
+        ]
+        guard let reply = UpdaterRust.call("health.decide", request) as? [String: Any],
+              let rows = reply["failed"] as? [[String: Any]],
+              let canGoBack = reply["canGoBack"] as? Bool,
+              let offerGoBack = reply["offerGoBack"] as? Bool,
+              let summary = reply["summary"] as? String else { return nil }
+        let failed = rows.compactMap { row -> Check? in
+            guard let name = row["name"] as? String, let ok = row["ok"] as? Bool else { return nil }
+            return Check(name: name, ok: ok, reason: row["reason"] as? String ?? "",
+                         detail: row["detail"] as? String ?? "")
+        }
+        guard failed.count == rows.count else { return nil }
+        return Decision(failed: failed, canGoBack: canGoBack, offerGoBack: offerGoBack, summary: summary)
     }
 
     /// The commit a bundle's cmux-tui stamp names (`Contents/Resources/bin/cmux-tui.version`,

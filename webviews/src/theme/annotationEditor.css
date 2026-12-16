@@ -1,7 +1,22 @@
+/* The annotation comment editor (`<Surface role="popover">` in annotations/AnnotationOverlay.tsx) in
+   the composer's and Session Info's theme material. Leo, 2026-12-12 & 2026-12-15: "it's still theemed
+   differently from composer colour themed color + session info color! it shouldnt be".
+   Inside `.acpmux-shell`, it reads the composer stack's live glass tint, backdrop, edge, elevation
+   and solid fallback (`composerStates.css` `--acpmux-stack-*` / `--acpmux-composer-*`), so it matches
+   the composer and Session Info across Plain glass, previousGlass, Lens/Spectrum, Reduce Transparency
+   and Liquid Glass off. Outside `.acpmux-shell` (markdown viewer, diff viewer, standalone stages), it
+   falls back to `ui/glass/composerMaterial.css` (`--composer-material-*`), which uses the same theme
+   derivation. (0,3,0) outranks the role's values on the same element (surface.css / glass.css). */
 .cv-annotation-layer .cv-annotation-editor.ui-surface {
-  --ui-surface-fill: var(--acpmux-composer-surface, var(--surface-card-fill));
-  --ui-surface-stroke: var(--acpmux-composer-edge, var(--surface-card-stroke));
-  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--surface-card-elevation));
+  --ui-surface-fill: var(--acpmux-stack-tint, var(--composer-material-tint, var(--surface-popover-fill)));
+  --ui-surface-stroke: var(--acpmux-composer-edge, var(--composer-material-edge, var(--surface-popover-stroke)));
+  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--composer-material-depth, var(--surface-popover-elevation)));
+  --glass-backdrop: var(
+    --acpmux-stack-backdrop,
+    blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation))
+  );
+  /* glass-opaque-allow: the Reduce Transparency / Liquid Glass off fill only (glass.css applies it under those settings) */
+  --glass-opaque: var(--acpmux-composer-solid, var(--composer-material-solid, var(--glass-surface)));
 }
 /* Focused, its hairline steps to the composer's focused edge, the same one rule
    (composerStates.css --acpmux-composer-edge-focus, which names this editor beside the composer): no

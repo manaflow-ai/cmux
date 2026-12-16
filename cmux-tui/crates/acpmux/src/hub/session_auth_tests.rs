@@ -197,6 +197,23 @@ fn a_refusal_names_whose_credential_it_is() {
     assert_eq!(credential_of("Invalid API key · Fix external API key"), Credential::ApiKey);
     // Claude Code's own sign-in, though its words name a key: /login renews it.
     assert_eq!(credential_of("Invalid API key · Please run /login"), Credential::Login);
+    // Kiro's refusal names its key variable as one way, its own login as the other: Sign In
+    // (`kiro-cli login`), never Replace key (Kiro CLI 3.9.0, 2026-12-14).
+    assert_eq!(
+        credential_of(
+            "Authentication required. Not logged in. Set the KIRO_API_KEY environment variable or \
+             run `kiro-cli login` first. Then reconnect to start the Kiro agent."
+        ),
+        Credential::Login
+    );
+    // Cursor's: "Please run 'agent login' first".
+    assert_eq!(
+        credential_of(
+            "Authentication required. Please run 'agent login' first, then call authenticate() \
+             with methodId 'cursor_login'."
+        ),
+        Credential::Login
+    );
 
     let out = facts(
         None,

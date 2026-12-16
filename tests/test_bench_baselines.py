@@ -84,6 +84,13 @@ class Rule(unittest.TestCase):
     def test_exactly_fifteen_percent_passes(self):
         self.assertEqual(bl.judge([1.15, 1.15, 1.15], 1.0), bl.PASSED)
 
+    def test_same_runner_rule_needs_every_repeat_over_the_noise_band(self):
+        self.assertTrue(bl.slower_than_base([1.5, 1.5, 1.5], [1.0, 1.0, 1.0]))
+        self.assertFalse(bl.slower_than_base([1.2, 1.2, 1.2], [1.0, 1.0, 1.0]))  # under the 1.25x floor
+        self.assertFalse(bl.slower_than_base([1.5, 1.5, 1.5], [1.0, 1.6, 0.7]))  # a noisy base widens the band
+        self.assertFalse(bl.slower_than_base([0.2332, 0.2338, 0.2221], [0.2357, 0.2185, 0.238]))  # cmux#84455 A/B
+        self.assertFalse(bl.slower_than_base([9.0, 9.0], [1.0, 1.0, 1.0]))  # too few repeats
+
     def test_fewer_than_three_repeats_never_regresses(self):
         self.assertEqual(bl.judge([5.0, 5.0], 1.0), bl.NO_MEASURE)
 
@@ -196,10 +203,12 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("within-baseline", ok.stdout)
         noise = self.check("1.5,1.4,1.10")  # one repeat inside 15%: noise, passes
         self.assertEqual(noise.returncode, 0, noise.stdout + noise.stderr)
+        # Over the nightly value with no base measured on this runner: a warning, not a red (the red needs the
+        # same-runner base: test_over_the_nightly_baseline_is_red_only_when_slower_than_base_on_this_runner).
         slow = self.check("1.3,1.25,1.2")
-        self.assertEqual(slow.returncode, 1, slow.stdout + slow.stderr)
-        self.assertIn("regressed", slow.stdout)
-        self.assertIn("by more than 15%", slow.stderr)
+        self.assertEqual(slow.returncode, 0, slow.stdout + slow.stderr)
+        self.assertIn("base-not-measured", slow.stdout)
+        self.assertIn("::warning title=Bench vs base::", slow.stderr)
 
     def test_missing_baseline_warns_and_passes(self):
         res = self.check("9,9,9")
@@ -228,9 +237,11 @@ class EndToEnd(unittest.TestCase):
         slow_change = self.cli(*args, values="1.5,1.5,1.5,1.0,1.0,1.0", stdin="fake/x.py\n")
         self.assertEqual(slow_change.returncode, 1, slow_change.stdout + slow_change.stderr)
         self.assertIn("regressed", slow_change.stdout)
-        # Without --base-ref, over the nightly baseline is red as before.
+        # Without --base-ref the base is not measured: the nightly value from another host warns, never a red.
         bare = self.cli(*args[:-2], values="1.5,1.5,1.5", stdin="fake/x.py\n")
-        self.assertEqual(bare.returncode, 1, bare.stdout + bare.stderr)
+        self.assertEqual(bare.returncode, 0, bare.stdout + bare.stderr)
+        self.assertIn("base-not-measured", bare.stdout)
+        self.assertIn("::warning title=Bench vs base::", bare.stderr)
         # Inside the baseline, no base is checked out.
         fast = self.cli(*args, values="1.0,1.0,1.0", stdin="fake/x.py\n")
         self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
@@ -260,6 +271,43 @@ class EndToEnd(unittest.TestCase):
         bare = self.cli(*args[:-2], values="2,2,2", stdin="fake/x.py\n")
         self.assertEqual(bare.returncode, 0, bare.stdout + bare.stderr)
         self.assertIn("no baseline recorded", bare.stderr)
+
+    def test_report_prints_the_same_runner_base_beside_head_and_nightly(self):
+        """(a) The line names the head's repeats, the nightly value and the base measured on this runner, with the
+        limit above which it would be red."""
+        self.record("1.0,1.0,1.0")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        res = self.cli(*args, values="1.5,1.5,1.5,1.45,1.5,1.55", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("baseline 1.000 s", res.stdout)
+        self.assertIn("base 1.500 s on this runner (repeats 1.450, 1.500, 1.550; red above", res.stdout)
+        self.assertIn("repeats 1.500, 1.500, 1.500", res.stdout)
+
+    def test_within_the_base_noise_band_is_not_red(self):
+        """(b) cmux#84455: the self-bench measured 0.166-0.177 s against a 0.124 s nightly value from another host;
+        a head inside its same-runner base's noise band (here 20% over a steady base, under the 1.25x floor)
+        passes with a notice."""
+        self.record("0.124,0.124,0.124")
+        args = ("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                str(self.store), "--base-ref", "HEAD")
+        res = self.cli(*args, values="0.169,0.177,0.166,0.142,0.140,0.145", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("over-nightly-base-too", res.stdout)
+        beyond = self.cli(*args, values="0.200,0.210,0.205,0.142,0.140,0.145", stdin="fake/x.py\n")
+        self.assertEqual(beyond.returncode, 1, beyond.stdout + beyond.stderr)
+        self.assertIn("by more than its noise band", beyond.stderr)
+
+    def test_base_commit_missing_warns_and_passes(self):
+        """(c) The base cannot be checked out on this runner (the commit is not in the checkout): over the nightly
+        value is a warning naming why, never a red."""
+        self.record("1.0,1.0,1.0")
+        res = self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
+                       str(self.store), "--base-ref", "0" * 40, values="2,2,2", stdin="fake/x.py\n")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("base-not-measured", res.stdout)
+        self.assertIn("could not be checked out on this runner", res.stderr)
+        self.assertIn("::warning title=Bench vs base::", res.stderr)
 
     def test_unknown_base_ref_fails_open(self):
         res = self.cli("for-paths", "--stdin", "--map", str(self.map), "--run", "--repeats", "3", "--baselines",
@@ -476,6 +524,8 @@ class BaseWorktreeTests(unittest.TestCase):
             with unittest.mock.patch.object(rel, "ROOT", repo):
                 dirs = cli._base_dirs(plan)
                 self.assertIn("webviews", dirs)
+                # The bench tooling reads ci/steps.toml: a base without ci/ measured a smaller map (cmux#84455).
+                self.assertIn("ci", dirs)
                 tmp, why = cli._base_worktree("HEAD", dirs)
                 self.assertIsNotNone(tmp, why)
                 try:
@@ -511,6 +561,16 @@ class BaseWorktreeTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("base run error missing module", out.getvalue())
         self.assertIn("base run error missing module", err.getvalue())
+
+    def test_error_tail_skips_bun_version_footer(self):
+        stderr = (
+            "error: Cannot find module '../reactCompiler.mjs' from '/tmp/bench/run.ts'\n"
+            "\n"
+            "Bun v1.4.4 (Linux x64)\n"
+        )
+        got = rel._error_tail(stderr)
+        self.assertIn("Cannot find module", got)
+        self.assertNotIn("Bun v1.4.4", got)
 
 
 if __name__ == "__main__":

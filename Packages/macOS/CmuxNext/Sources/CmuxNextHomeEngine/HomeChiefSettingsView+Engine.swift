@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextSettings
 import Foundation
@@ -183,7 +184,7 @@ extension HomeChiefSettingsView {
     func fillHarness(_ snapshot: HomeChiefSnapshot, _ shown: HomeChiefEngineTitles) {
         let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
         let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
-            HomeChiefBackendList.parse(listedAnswer) { id in
+            HomeChiefBackendList.parse(listedAnswer, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) { id in
                 HomeChiefBackendList.displayName(id, given: titles[id], fallback: { _ in id.chiefHarnessName })
             }
         } else {

@@ -16,6 +16,8 @@ import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
 import type { AgentRow, AgentsState } from "./ops";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
+import { isParticle } from "../../experiments/particleGate";
 import { OPS } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { agentDetail, agentsStatus } from "./text";
@@ -269,7 +271,9 @@ export function AgentsStep({
 }) {
   const { strings } = useOnboarding();
   const status = agentsStatus(strings, agents);
-  const rows = agents?.rows ?? [];
+  // A harness that runs Particle's inference is left out while its release flag is off (experiments/particleGate.ts).
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const rows = (agents?.rows ?? []).filter((row) => particleOn || !isParticle(row));
   const readyFor = (family: string | null) =>
     family == null ? undefined : readiness?.rows.find((ready) => ready.family === family);
   // Installed agents on top; below them, under "More agents", the ones cmux can install that are not on this Mac

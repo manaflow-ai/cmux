@@ -2237,6 +2237,21 @@ svg[data-icon-fill] {
 .toolbar-submenu-anchor {
   position: relative;
 }
+/* Invisible hover bridge across the 4px gap between the trigger item and its flyout submenu
+   (on the unclipped anchor rather than the scrolling submenu) so crossing horizontally never
+   fires mouseleave in dead space. */
+.toolbar-submenu-anchor[data-submenu-open]::after {
+  content: "";
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  left: 100%;
+  width: 8px;
+}
+.toolbar-submenu-anchor[data-submenu-open][data-submenu-side="left"]::after {
+  left: auto;
+  right: 100%;
+}
 .toolbar-submenu {
   position: absolute;
   top: -6px;

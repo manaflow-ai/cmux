@@ -54,9 +54,9 @@ import Testing
     }
 
     /// The up-to-date notice, the staged update card and the Now Playing card share one padding, corner and type.
-    @Test func sidebarCardsShareOnePaddingCornerAndType() throws {
+    @Test func sidebarCardsShareOnePaddingCornerAndType() {
         _ = NSApplication.shared
-        try Self.atEachDensity { preset in
+        Self.atEachDensity { preset in
             let notice = SidebarNoticeCard(id: "update", symbol: nil, title: "cmux Is Up to Date",
                                            detail: "Version 1.0.0-nightly.4496387397801, checked just now", dismissLabel: "Dismiss")
             let noticeCard = SidebarNoticeCardView(motionPolicy: { MotionPolicy(speed: .fast, reduceMotion: true) })
@@ -80,8 +80,8 @@ import Testing
                     "\(preset): corners \(noticeCard.surface.cornerRadius) and \(updateCard.surface.cornerRadius), not \(corner)")
             #expect(noticeCard.titleLabel.font == Typography.cardTitle && updateCard.titleLabel.font == Typography.cardTitle)
             #expect(updateCard.detailLabel.font == Typography.cardBody)
-            let detail = try #require(noticeCard.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSTextField }
-                .first { $0.stringValue == notice.detail })
+            let detail = noticeCard.detailLabel
+            #expect(!detail.isHidden && detail.stringValue == notice.detail, "\(preset): the notice must show its detail")
             #expect(detail.font == Typography.cardBody, "\(preset): the notice's detail is \(detail.font?.pointSize ?? 0) pt")
         }
     }

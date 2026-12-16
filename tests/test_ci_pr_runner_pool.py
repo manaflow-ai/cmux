@@ -2133,7 +2133,7 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(pool.runner_member("cmux7s-glaeda"), "cmux7s")
         self.assertEqual(pool.runner_member("cmux7s-glaeda-2"), "cmux7s")
         self.assertEqual(pool.runner_member("mini-a-glaeda-12"), "mini-a")
-        for name in ("", "cmux15", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
+        for name in ("", "blacksmith-6vcpu-macos-26", "glaeda", "-glaeda", "cmux7s-glaeda-x"):
             self.assertEqual(pool.runner_member(name), "", name)
 
     def test_spreads_to_an_empty_mini(self):
@@ -2229,8 +2229,8 @@ class SpreadFirstAdmission(unittest.TestCase):
         self.assertEqual(spread(runners)[0], "glaeda-runner-mini-b-glaeda")
         self.assertEqual(spread(runners[:1]), ("", False))
         # A runner named outside glaeda's scheme has no known mini.
-        stray = {"name": "cmux15", "status": "online", "busy": False,
-                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-cmux15"}]}
+        stray = {"name": "blacksmith-6vcpu-macos-26", "status": "online", "busy": False,
+                 "labels": [{"name": ROOT_MINI}, {"name": "glaeda-runner-blacksmith-6vcpu-macos-26"}]}
         self.assertEqual(spread([stray]), ("", False))
 
 
@@ -4226,9 +4226,8 @@ class IrohReleaseGateWiring(unittest.TestCase):
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
-        # #78543 (RFD 0284 step 2): the job lays cmux-infra's ci-stable scripts/ci, so it also needs the overlay.
-        # Or it lays ci-stable itself (.github/actions/ci-infra-lay) and needs no overlay job.
-        self.assertIn(job["needs"], (["ci-infra-overlay", "resolve-ref"], ["resolve-ref"]))
+        # It lays ci-stable itself (.github/actions/ci-infra-lay, RFD 0284), so it waits only for the ref.
+        self.assertEqual(job["needs"], ["resolve-ref"])
         self.assertEqual(job["if"], "${{ !cancelled() && needs.resolve-ref.result == 'success' }}")
         self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}")
         self.assertNotIn("CMUX_CI_XCODE_APP", env_of(job))

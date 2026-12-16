@@ -1,8 +1,13 @@
 /* Response annotations (annotationModel.ts): the selection toolbar, the numbered markers, the comment
    editor, the composer's chip and its list, and a reply's "Annotation N". Sizes follow Text Size
    (--ui-px). Each floating part is a <Surface> (ui/surface): the toolbar a popover, the comment preview a
-   tooltip, the list a hover card, the editor a card. Their fill, ring, corner and elevation are the
+   tooltip, the list a hover card, the editor a popover in the composer's material. Their fill, ring, corner and elevation are the
    role's; this sheet sets only their geometry. */
+/* A static scroller made its marker layer's containing block (AnnotationOverlay.tsx anchorable): the
+   layer rides its scroll with no listener. No offsets: the scroller itself does not move. */
+[data-cv-annotation-anchor] {
+  position: relative;
+}
 .cv-annotation-layer {
   --cv-annotation-edge: var(--acpmux-composer-edge, color-mix(in srgb, var(--agent-text) 14%, transparent));
   --cv-annotation-hover: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 8%, transparent));
@@ -92,12 +97,23 @@
    scrolled content's top left, so the compositor moves each marker with its text while it scrolls and no
    script places it per frame (Leo, 2026-12-09: "make it follow the scroll"). Clipped by the scroller and
    drawn under what sits over it (the composer dock). */
+/* A static, uncontained block scroller's layer: a zero-size float at its content's top left, positioned in
+   itself, so nothing else on the page changes its containing block. Scrollers that are already containing
+   blocks (such as `.acpmux-scroll` with `contain: strict`) append the layer last as `position: absolute`. */
+.cv-annotation-markers.cv-annotation-markers--anchored[data-flow] {
+  position: relative;
+  inset: auto;
+  float: left;
+}
 .cv-annotation-markers.cv-annotation-markers--anchored {
   position: absolute;
   inset: 0 auto auto 0;
   width: 0;
   height: 0;
-  z-index: var(--layer-raised);
+  /* Strictly above hovered/raised transcript rows (article.acpmux-row:hover and --layer-raised)
+     so rows never paint over or intercept clicks on the toolbar, markers, or editor, while staying
+     below overlays, modals, and dropdowns outside the scroller. */
+  z-index: var(--layer-sticky);
 }
 .cv-annotation-marker {
   position: absolute;
@@ -169,6 +185,7 @@
   --cv-annotation-font-size: var(--text-content, var(--text-body));
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
 }
+/* Its material: the composer's, fed in theme/annotationEditor.css. */
 /* Drawn in its words' scroller layer (AnnotationOverlay): placed in the layer's content px, so the
    compositor moves it with the words and the marker as the chat scrolls (Leo, 2026-12-12: "please fix
    the annotation text box so that it ALSO has the fix for following the scroll like the annotation
@@ -246,8 +263,12 @@
   bottom: 0;
 }
 .cv-annotation-editor__field[data-multiline] {
-  overflow-y: auto;
   white-space: pre-wrap;
+}
+/* Scrollable only past the 4-line cap (AnnotationOverlay.tsx overflowing): lines 1..4 stay
+   overflow: hidden so the height transition never flashes a transient scrollbar. */
+.cv-annotation-editor__field[data-overflowing] {
+  overflow-y: auto;
 }
 .cv-annotation-editor__field::placeholder {
   color: var(--acpmux-composer-placeholder, var(--agent-muted));
@@ -501,7 +522,7 @@
   flex: 1;
   overflow: hidden;
   padding-inline-end: calc(4 * var(--ui-px, 1px));
-  font-weight: var(--weight-medium, 500);
+  font-weight: var(--weight-emphasis);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -705,7 +726,7 @@
      garish"); a quiet dashed underline says it opens something. */
   color: var(--cmux-app-accent-text, var(--agent-text));
   font: inherit;
-  font-weight: var(--weight-medium, 500);
+  font-weight: var(--weight-emphasis);
   vertical-align: baseline;
   text-decoration: underline dashed 0.5px color-mix(in srgb, currentColor 45%, transparent);
   text-underline-offset: 2px;

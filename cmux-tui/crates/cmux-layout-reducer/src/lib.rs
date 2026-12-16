@@ -57,6 +57,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod kinds;
 pub mod layout_model;
 pub mod pane_close;
+pub mod personal_pins;
+pub mod personal_rows;
 mod rows;
 mod scope;
 pub mod screen_layout;

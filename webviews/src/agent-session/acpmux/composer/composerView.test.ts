@@ -3,6 +3,7 @@ import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { queuePauseReason } from "../queuePause";
 import { composerTrustBlock } from "../useFolderTrustAsk";
 import { composerRows, composerView, sameComposerView } from "./composerView";
+import { noteKeptPrefix } from "../conversation/prefixFlatMap";
 
 const row = (id: string, kind: AcpmuxRow["kind"], extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
   ({ id, version: 1, at: 0, kind, ...extra }) as AcpmuxRow;
@@ -26,6 +27,46 @@ test("the composer's rows keep what it reads: prompts, queued, failed turns, the
   // A chat whose only rows are past its start keeps its first, so it reads as started.
   expect(composerRows([reply, tool]).map((r) => r.id)).toEqual(["a1"]);
   expect(composerRows([])).toEqual([]);
+});
+
+test("irrelevant streamed updates retain the entire composer row projection by identity", () => {
+  const history = Array.from({ length: 10_000 }, (_, index) => row(`p-${index}`, "user"));
+  const before = [start, ...history, reply];
+  const kept = composerRows(before);
+  const after = [...before.slice(0, -1), { ...reply, version: 2, text: "still working" }];
+  noteKeptPrefix(after, before, before.length - 1);
+  expect(composerRows(after)).toBe(kept);
+  const appended = [...after, tool];
+  noteKeptPrefix(appended, after, after.length);
+  expect(composerRows(appended)).toBe(kept);
+
+  const withPrompt = [...appended, queued];
+  noteKeptPrefix(withPrompt, appended, appended.length);
+  const next = composerRows(withPrompt);
+  expect(next).not.toBe(kept);
+  expect(next).toEqual([...kept, queued]);
+  // A previously read snapshot still has its original projection.
+  expect(composerRows(before)).toBe(kept);
+});
+
+test("composer row projection tracks the first row past session start even if no prompt changes", () => {
+  const before = [start, reply, tool];
+  const kept = composerRows(before);
+  const newReply = { ...reply, version: 2, text: "changed first row" };
+  const after = [start, newReply, tool];
+  noteKeptPrefix(after, before, 1);
+  expect(composerRows(after)).toEqual([start, newReply]);
+  expect(composerRows(after)).not.toBe(kept);
+  // A chat with only session-start rows must change its projection when the first reply arrives.
+  const empty = [start];
+  const emptyKept = composerRows(empty);
+  const started = [start, reply];
+  noteKeptPrefix(started, empty, 1);
+  expect(composerRows(started)).toEqual([start, reply]);
+  expect(composerRows(started)).not.toBe(emptyKept);
+  // A prepended older prompt is visible in order, including after returning to another chat.
+  expect(composerRows([prompt, start, newReply, tool])).toEqual([prompt]);
+  expect(composerRows(after)).toEqual([start, newReply]);
 });
 
 const snapshot = (rows: AcpmuxRow[], connection = "connected", commands = [{ name: "plan" }]): AcpmuxSnapshot =>

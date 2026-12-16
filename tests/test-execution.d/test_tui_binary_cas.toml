@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_tui_binary_cas.py"
+lane = "linux-guard"

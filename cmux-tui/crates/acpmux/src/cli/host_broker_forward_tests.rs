@@ -81,6 +81,69 @@ fn daemon(dir: &Path, brokers: Vec<(&'static str, Broker)>) -> PathBuf {
     path
 }
 
+/// 2026-12-14: forwards started before an update kept the old build for days and held their
+/// sockets, so no forward on the new build could take them. Now a call
+/// in flight when the binary is replaced finishes on the old build, calls that come meanwhile
+/// wait in the socket's queue, and the same listening socket goes to the new build (`run`
+/// execs it in place): every call is answered, none is cut and none finds the socket gone.
+#[tokio::test]
+async fn a_forward_whose_binary_was_replaced_finishes_its_calls_and_hands_the_socket_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let exe = dir.path().join("acpmux");
+    std::fs::write(&exe, b"build one").unwrap();
+    let watch = crate::exe_handover::ExeWatch::new(exe.clone());
+    let socket = dir.path().join("carrier.sock");
+    let listener = bind(&socket).unwrap();
+    let owners = Arc::new(Owners::new(&names(&["cp-1"]), None));
+    let old = {
+        let (owners, daemon) = (owners.clone(), daemon.clone());
+        tokio::spawn(async move { serve_watching(listener, owners, daemon, Some(&watch)).await })
+    };
+    // Call one: a connection that stays open across the update.
+    let mut one = BufReader::new(UnixStream::connect(&socket).await.unwrap());
+    let ask = |n: u32| format!("{{\"op\":\"call\",\"tool\":\"get\",\"n\":{n}}}\n");
+    one.get_mut().write_all(ask(1).as_bytes()).await.unwrap();
+    let mut back = String::new();
+    one.read_line(&mut back).await.unwrap();
+    assert_eq!(back, format!("cp-1:{}", ask(1)));
+
+    // The update: a new build renamed over the old one, as self-update installs it.
+    let staged = dir.path().join("acpmux.new");
+    std::fs::write(&staged, b"build two, a longer file").unwrap();
+    std::fs::rename(&staged, &exe).unwrap();
+
+    // Calls two and three come after it.
+    let two = tokio::spawn({
+        let socket = socket.clone();
+        async move { call(&socket).await }
+    });
+    tokio::time::sleep(FAST).await;
+    let three = tokio::spawn({
+        let socket = socket.clone();
+        async move { call(&socket).await }
+    });
+    tokio::time::sleep(FAST).await;
+    // Call one is still carried on the old build, then ends.
+    one.get_mut().write_all(ask(4).as_bytes()).await.unwrap();
+    back.clear();
+    one.read_line(&mut back).await.unwrap();
+    assert_eq!(back, format!("cp-1:{}", ask(4)), "the call in flight was cut by the update");
+    drop(one);
+
+    // The old build hands its listening socket over; the new build serves the queue on it.
+    let listener = tokio::time::timeout(Duration::from_secs(10), old)
+        .await
+        .expect("the old build never handed the socket over after its binary was replaced")
+        .unwrap()
+        .expect("the old build's listener");
+    let new = tokio::spawn(serve_watching(listener, owners, daemon, None));
+    let answer = "cp-1:{\"op\":\"call\",\"tool\":\"get\"}\n";
+    assert_eq!(two.await.unwrap().as_deref(), Some(answer), "call two was not answered");
+    assert_eq!(three.await.unwrap().as_deref(), Some(answer), "call three was not answered");
+    new.abort();
+}
+
 fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| (*s).to_owned()).collect()
 }
@@ -245,6 +308,26 @@ fn a_much_slower_healthy_owner_goes_behind_a_fast_one() {
     assert_eq!(owners.order(), names(&["huge-blue", "datapacket-1", "cp-1"]));
     owners.note("datapacket-1", Ok(Duration::from_millis(120)));
     assert_eq!(owners.order()[0], "datapacket-1", "within the band the given order holds");
+}
+
+/// The relay's route stalled (7-10 s), so an open to the home owner over it ran past lane-gh's
+/// 3 s ping while the standby, punched direct, answered in under 0.5 s; the forward kept sending
+/// to the home until its next check. Now one slow open moves the next connection to the faster
+/// owner, and the next check decides again.
+#[test]
+fn a_slow_open_puts_its_owner_behind_a_faster_one_before_the_next_check() {
+    let owners = Owners::new(&names(&["home", "standby"]), None);
+    owners.note("home", Ok(Duration::from_millis(320)));
+    owners.note("standby", Ok(Duration::from_millis(390)));
+    assert_eq!(owners.order()[0], "home");
+    owners.note_open("home", Duration::from_millis(300));
+    assert_eq!(owners.order()[0], "home", "a quick open changes nothing");
+    owners.note_open("home", Duration::from_millis(2_800));
+    assert_eq!(owners.order(), names(&["standby", "home"]), "the slow open moved it back");
+    owners.note_open("home", Duration::from_millis(1_200));
+    assert_eq!(owners.records()[0].rtt_ms, Some(2_800), "a slow open never lowers the round trip");
+    owners.note("home", Ok(Duration::from_millis(320)));
+    assert_eq!(owners.order()[0], "home", "the next check's round trip decides again");
 }
 
 #[test]
@@ -583,4 +666,22 @@ fn only_an_absolute_path_is_a_direct_owner() {
     assert!(direct_owner("/tmp/lane-gh/ssh.sock").is_some());
     assert!(direct_owner("broker-a").is_none());
     assert!(direct_owner("broker-b").is_none());
+}
+
+/// An owner that fails three checks in a row is due a redial (a new circuit); one good check clears it.
+#[test]
+fn an_owner_failing_checks_in_a_row_is_due_a_redial() {
+    let owners = Owners::new(&["m".to_owned()], None);
+    for _ in 0..REDIAL_AFTER_MISSES - 1 {
+        owners.note("m", Err("no ping answer within 5 s".into()));
+    }
+    assert!(!owners.needs_redial("m"));
+    owners.note("m", Err("no ping answer within 5 s".into()));
+    assert!(owners.needs_redial("m"));
+    owners.note_redial("m");
+    assert!(!owners.needs_redial("m"));
+    owners.note("m", Err("x".into()));
+    owners.note("m", Ok(Duration::from_millis(5)));
+    owners.note("m", Err("x".into()));
+    assert!(!owners.needs_redial("m"), "a good check starts the count over");
 }
