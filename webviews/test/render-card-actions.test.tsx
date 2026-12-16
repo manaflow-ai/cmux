@@ -78,11 +78,6 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find(
-    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
-  )!;
-  act(() => runBtn.click());
-
   const iframe = host.querySelector("iframe")!;
   expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
