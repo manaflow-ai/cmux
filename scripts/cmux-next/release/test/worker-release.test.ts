@@ -269,9 +269,16 @@ describe("backend deployment lock wiring", () => {
     const gates = workflow.jobs["promote-gates"]
     expect(gates.needs).toEqual(["test", "deploy-staging"])
     expect(gates.if).toContain("needs.deploy-staging.result != 'cancelled' && needs.test.outputs.superseded != 'true'")
-    // Production stays one ordered queue shared with rollback dispatches; it is not fed one job per push any more.
-    expect(gates.concurrency.queue).toBe("max")
+    // The gates deploy nothing, so they wait in their own group (one pending per ref), never in the production queue: its
+    // 100 pending slots filled with gates and failed promote-gates 152859156593 and 152859156627 (2026-12-15).
+    expect(gates.concurrency.group).not.toContain("cmux-next-deploy-production")
+    expect(gates.concurrency.queue).toBeUndefined()
     expect(gates.concurrency["cancel-in-progress"]).toBe(false)
+    // Production stays one ordered queue shared with rollback dispatches.
+    for (const name of ["promote-production", "deploy-production", "rollback-production"]) {
+      expect(workflow.jobs[name].concurrency.group).toStartWith("cmux-next-deploy-production")
+      expect(workflow.jobs[name].concurrency.queue).toBe("max")
+    }
   })
 })
 

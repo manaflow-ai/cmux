@@ -444,7 +444,7 @@ private final class CalculatorCursorOverlayView: NSView {
         host.contentsScale = scale
         layer = host
 
-        kite.label = "cmux"
+        kite.label = ""
         kite.root.opacity = 0
         host.addSublayer(kite.root)
     }
