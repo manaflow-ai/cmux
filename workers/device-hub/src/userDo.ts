@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
+import { DEVICE_HUB_API } from "./api";
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
@@ -552,6 +553,18 @@ export class UserDO extends DurableObject<Env> {
     return this.liveSockets(deviceId).length > 0;
   }
 
+  /** Returns the live device ids with one Durable Object socket enumeration. */
+  private onlineDeviceIds(): Set<string> {
+    const now = Date.now();
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.isLive(ws, now)) continue;
+      const [deviceId] = this.ctx.getTags(ws);
+      if (deviceId) ids.add(deviceId);
+    }
+    return ids;
+  }
+
   /** Closes a device's sockets and marks them closed so they stop counting as online at once. */
   private closeSockets(deviceId: string, code: number, reason: string) {
     for (const ws of this.ctx.getWebSockets(deviceId)) {
@@ -765,6 +778,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "machine_scope", "a joined machine's session can only set up and serve this machine; open cmux for this change");
     }
     if (a === "auth" && b === "device" && d === "anchor" && n === 3 && m === "POST") return this.anchor(me, c);
+    if (a === "api" && n === 1 && m === "GET") return json(DEVICE_HUB_API);
 
     if (a === "me" && n === 1 && m === "GET") {
       const answer = await this.entitlement(c).catch(() => "error" as const);
@@ -776,7 +790,8 @@ export class UserDO extends DurableObject<Env> {
     if (a === "devices") {
       if (n === 1 && m === "GET") {
         const rows = this.sql.exec("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").toArray() as unknown as DeviceRow[];
-        return json({ devices: rows.map((r) => publicDevice(r, this.online(r.id))) });
+        const online = this.onlineDeviceIds();
+        return json({ devices: rows.map((r) => publicDevice(r, online.has(r.id))) });
       }
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);

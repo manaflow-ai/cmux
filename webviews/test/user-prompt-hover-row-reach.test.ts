@@ -6,12 +6,13 @@
 // row hid it, so the click meant for its Copy landed in the gap (a word selection in the bubble),
 // while the lower message's row stayed up with its check.
 //
-// The real pane on a stand-in acpmux daemon, a real mouse in Chromium and WebKit: for every message
+// The real pane on a stand-in acpmux daemon, a real mouse in WebKit (the app's engine; its hover state
+// updates with the frame, and a Chromium run only repeated the same reads): for every message
 // of the run, the pointer comes from the bubble's middle down onto each of its row's buttons in
 // small steps, as a hand moves it. At every step the row stays shown and its button is the element
 // under the pointer; a click on Copy checks that message's Copy alone, and the check goes back.
 import { expect, test } from "bun:test";
-import { chromium, webkit, type BrowserType, type Page } from "playwright";
+import { webkit, type BrowserType, type Page } from "playwright";
 import { papercutPane, type PapercutStep } from "./support/papercutChat";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -63,10 +64,7 @@ await requireBrowserLane("user-prompt-hover-row-reach.test.ts", async () => {
   }
 
   const engines: [string, BrowserType][] = [];
-  for (const engine of [
-    ["chromium", chromium],
-    ["webkit", webkit],
-  ] as [string, BrowserType][])
+  for (const engine of [["webkit", webkit]] as [string, BrowserType][])
     if (await probeEngineOrSkip(FILE, engine[0], engine[1])) engines.push(engine);
 
   const cases: { name: string; texts: string[]; steer: boolean }[] = [

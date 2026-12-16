@@ -360,3 +360,90 @@ async fn a_replay_the_chat_cannot_be_placed_in_adds_nothing_and_says_so() {
     let unplaced = events.iter().find(|e| e.kind == "history_unplaced").unwrap();
     assert_eq!(unplaced.msg, json!({"turns": 1}));
 }
+
+#[test]
+fn unsettled_indexed_matches_reference_across_edge_cases() {
+    fn reference_unsettled(turn: &LoadedTurn) -> Vec<String> {
+        let mut open: Vec<String> = Vec::new();
+        for (_, msg) in &turn.updates {
+            let Some(update) = msg.pointer("/params/update") else { continue };
+            let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { continue };
+            let status = update.get("status").and_then(Value::as_str);
+            let starts = update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call");
+            match status {
+                Some("completed" | "failed") => open.retain(|o| o != id),
+                None if !starts => {}
+                _ if open.iter().any(|o| o == id) => {}
+                _ => open.push(id.to_owned()),
+            }
+        }
+        open
+    }
+
+    let make = |kind: &'static str, id: &str, status: Option<&str>| -> (&'static str, Value) {
+        let mut u = json!({"sessionUpdate": kind, "toolCallId": id});
+        if let Some(s) = status {
+            u["status"] = json!(s);
+        }
+        (kind, json!({"jsonrpc": "2.0", "method": "session/update", "params": {"update": u}}))
+    };
+
+    // Empty, single, duplicate, missing status, completion + restart order, non-tool updates.
+    let cases: Vec<Vec<(&'static str, Value)>> = vec![
+        vec![],
+        vec![make("tool_call", "t1", None)],
+        vec![make("tool_call_update", "t1", None)],
+        vec![make("tool_call_update", "t1", Some("in_progress"))],
+        vec![
+            make("tool_call", "t1", None),
+            make("tool_call", "t2", Some("pending")),
+            make("tool_call_update", "t1", Some("in_progress")),
+            make("tool_call_update", "t1", Some("completed")),
+            make("tool_call", "t3", Some("in_progress")),
+            // Restarting a completed id places it after t3, matching Vec::retain + Vec::push.
+            make("tool_call", "t1", None),
+            make("tool_call_update", "t2", Some("failed")),
+            make("tool_call_update", "never_started", Some("completed")),
+            (
+                "agent_message_chunk",
+                json!({"params": {"update": {"sessionUpdate": "agent_message_chunk"}}}),
+            ),
+        ],
+    ];
+    for updates in cases {
+        let turn = LoadedTurn { prompt: String::new(), updates };
+        assert_eq!(super::load_history::unsettled(&turn), reference_unsettled(&turn));
+    }
+
+    // Randomized deterministic stress across overlapping starts, updates, completions, and restarts.
+    let mut state: u64 = 0x5eed_cafe_1234_5678;
+    let mut next_rand = || -> u64 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state >> 33
+    };
+    let mut updates = Vec::with_capacity(2_000);
+    for _ in 0..2_000 {
+        let id = format!("call-{}", next_rand() % 64);
+        let (kind, status) = match next_rand() % 6 {
+            0 => ("tool_call", None),
+            1 => ("tool_call", Some("in_progress")),
+            2 => ("tool_call_update", Some("in_progress")),
+            3 => ("tool_call_update", None),
+            4 => ("tool_call_update", Some("completed")),
+            _ => ("tool_call_update", Some("failed")),
+        };
+        updates.push(make(kind, &id, status));
+    }
+    let turn = LoadedTurn { prompt: String::new(), updates };
+    assert_eq!(super::load_history::unsettled(&turn), reference_unsettled(&turn));
+
+    // Sequential start -> complete pairs (K_max = 1, K_final = 0): exercises zero-tombstone empty fast path.
+    let mut sequential = Vec::with_capacity(400);
+    for i in 0..200 {
+        let id = format!("seq-{i}");
+        sequential.push(make("tool_call", &id, None));
+        sequential.push(make("tool_call_update", &id, Some("completed")));
+    }
+    let seq_turn = LoadedTurn { prompt: String::new(), updates: sequential };
+    assert!(super::load_history::unsettled(&seq_turn).is_empty());
+}

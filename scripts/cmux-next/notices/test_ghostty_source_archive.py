@@ -342,9 +342,42 @@ else:
             assert len(archives) == int(tarball), archives
 
 
+def test_source_archive_defaults_to_existing_home_zig_cache() -> None:
+    script = ROOT / "scripts/cmux-next/build-ghostty-source-archive.sh"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "repo"
+        scripts = root / "scripts/cmux-next"
+        notices = root / "cmux-tui/build-support/notices/ghostty"
+        (root / "ghostty").mkdir(parents=True)
+        scripts.mkdir(parents=True)
+        notices.mkdir(parents=True)
+        target = scripts / "build-ghostty-source-archive.sh"
+        target.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
+        target.chmod(0o755)
+        home = Path(tmp) / "home"
+        home_cache = home / ".cache" / "zig"
+        (home_cache / "p").mkdir(parents=True)
+        seen_cache = Path(tmp) / "seen_cache.txt"
+        fetch = scripts / "zig-fetch-all.sh"
+        fetch.write_text(f"#!/bin/bash\necho \"$ZIG_GLOBAL_CACHE_DIR\" > {seen_cache}\nexit 1\n", encoding="utf-8")
+        fetch.chmod(0o755)
+        bin_dir = Path(tmp) / "bin"
+        bin_dir.mkdir()
+        git = bin_dir / "git"
+        git.write_text("#!/bin/bash\nprintf '%040d\\n' 1\n", encoding="utf-8")
+        git.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k != "ZIG_GLOBAL_CACHE_DIR"}
+        env.update(PATH=str(bin_dir) + os.pathsep + os.environ["PATH"], HOME=str(home), RUNNER_TEMP=str(Path(tmp) / "rt"))
+        subprocess.run(["bash", str(target), str(Path(tmp) / "out")], env=env, capture_output=True, text=True, timeout=30)
+        assert seen_cache.read_text(encoding="utf-8").strip() == str(home_cache), seen_cache.read_text(encoding="utf-8")
+
+
 class SourceArchivePhaseTest(unittest.TestCase):
     def test_archive_phases(self) -> None:
         test_source_archive_reuses_offer_and_reports_phases()
+
+    def test_default_zig_cache_reuses_home_cache(self) -> None:
+        test_source_archive_defaults_to_existing_home_zig_cache()
 
 
 if __name__ == "__main__":

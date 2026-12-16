@@ -209,8 +209,10 @@ impl Hub {
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
         let idle_rhythm = self.restored_rhythm(&meta);
-        // A Claude chat saved without `steering` (an older build) still steers once adopted.
-        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        // A chat of an agent that steers saved without `steering` (an older build) still steers once
+        // adopted.
+        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
+            || super::steer_end::steers_unadvertised(meta.agent_info.as_ref());
         // A chat saved before synthetic full access existed (e.g. an older or hibernated
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
@@ -309,6 +311,7 @@ impl Hub {
             resume_cut_ask: AtomicBool::new(false),
             resumed_cut: AtomicBool::new(false),
             rehydrate_note: StdMutex::new(rehydrate_note),
+            claude_store: StdMutex::new(None),
             forum_retell: AtomicBool::new(false),
             forum_retold: std::sync::Mutex::default(),
             forum_telling: std::sync::Mutex::default(),
@@ -532,8 +535,12 @@ impl Hub {
         self.events.tee_lists_hub_rows()
     }
 
-    /// Every chat this daemon has, in memory or evicted (`evict.rs`).
+    /// Every chat this daemon has, in memory or evicted (`evict.rs`). The map's lock is let go
+    /// before the tier's is taken: held across it, every reader of the map (a send's resolve, a
+    /// delivery's `session_get`) queued behind each resolve's scan of the tier, and a starved
+    /// daemon answered no `send` for 20 s (a delivery probe, 2026-12-15).
     pub(crate) fn session_count(&self) -> usize {
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len() + self.evicted.len()
+        let resident = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).len();
+        resident + self.evicted.len()
     }
 }

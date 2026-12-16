@@ -155,7 +155,7 @@ export function ModelEndpointForm({
     savingNow.current = true;
     setSaving(true);
     setFailure(null);
-    try {
+    const execute = async () => {
       await service.addBackend({
         ...modelEndpointBackend(
           {
@@ -175,28 +175,31 @@ export function ModelEndpointForm({
       });
       await store.refreshModels();
       onDone();
-    } catch (error) {
-      const code = (error as { code?: string } | null)?.code;
-      const message = failureText(error);
-      const regionName = selectedRegion ? t(selectedRegion.label) : regionOrResource;
-      if (code === "cmux.agents.endpoint_check" && regionName && /HTTP 40[13]/.test(message)) {
-        setFailure(t("settingsWindow.models.endpoint.regionKeyRefused", regionName));
-      } else if (
-        code === "cmux.agents.invalid" ||
-        code === "cmux.protocol.invalid_params" ||
-        code === "cmux.agents.secret_inline"
-      ) {
-        setFailure(t("settingsWindow.models.endpoint.invalidConnection"));
-      } else if (code === "cmux.agents.failed" || code === "cmux.agents.not_found") {
-        setFailure(t("settingsWindow.models.endpoint.saveFailed"));
-      } else {
-        setFailure(message);
-      }
-      next.refresh();
-    } finally {
-      savingNow.current = false;
-      setSaving(false);
-    }
+    };
+    return execute()
+      .catch((error) => {
+        const code = (error as { code?: string } | null)?.code;
+        const message = failureText(error);
+        const regionName = selectedRegion ? t(selectedRegion.label) : regionOrResource;
+        if (code === "cmux.agents.endpoint_check" && regionName && /HTTP 40[13]/.test(message)) {
+          setFailure(t("settingsWindow.models.endpoint.regionKeyRefused", regionName));
+        } else if (
+          code === "cmux.agents.invalid" ||
+          code === "cmux.protocol.invalid_params" ||
+          code === "cmux.agents.secret_inline"
+        ) {
+          setFailure(t("settingsWindow.models.endpoint.invalidConnection"));
+        } else if (code === "cmux.agents.failed" || code === "cmux.agents.not_found") {
+          setFailure(t("settingsWindow.models.endpoint.saveFailed"));
+        } else {
+          setFailure(message);
+        }
+        next.refresh();
+      })
+      .finally(() => {
+        savingNow.current = false;
+        setSaving(false);
+      });
   };
 
   return (
