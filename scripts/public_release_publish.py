@@ -95,6 +95,12 @@ SYNCED_PRODUCERS = {
         '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
         '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
     },
+    '13683780ef08a5ef31401c602c97c69723236c03': {  # feat-cmux-next 08ca583d8150: Verify each reused cmux-tui slice against its producer before the release build (#85820)
+        '.github/workflows/release.yml': '13683780ef08a5ef31401c602c97c69723236c03',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
 }
 # sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
