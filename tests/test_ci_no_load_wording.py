@@ -6,7 +6,7 @@ Leo, 2026-12-16: ""load " is meaningless we cant keep doing load"
 
 A load average counts runnable threads, I/O waits and VM vCPU threads, not CPU in use, and says nothing of RAM,
 swap or disk. A script that decides on a host's resources reads CPU % busy (/proc/stat, `top`), RAM unused, swap
-used and disk free. Two ratchets over scripts/ and .github/:
+used and disk free. Two ratchets over scripts/ (but scripts/ci/, cmux-infra's copy) and .github/:
 - READERS: a file outside LEGACY that reads a load average (os.getloadavg, /proc/loadavg, vm.loadavg, uptime's
   "load average") fails; a file in LEGACY that no longer reads one must leave LEGACY, so the list cannot go stale.
 - WORDING: a Python string a person reads (not a docstring or comment) under scripts/ that states a load figure
@@ -26,19 +26,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCOPE = ("scripts", ".github")
+SCOPE = ("scripts", ".github", ":!scripts/ci")
+# scripts/ci/ is cmux-infra's CI copy (the ci-stable overlay replaces it at CI time): its own detector holds it,
+# cmux-infra tools/test_single_load_number.py over cmux/scripts/ci/, so this one never reads a tree that CI swaps out.
 READS = re.compile(r"getloadavg|/proc/loadavg|vm\.loadavg|(^|[^A-Za-z_])loadavg|load averages?:")
 LOAD_WORDING = re.compile(r"(?i)\bload(?:avg|_avg)\b|\bload average|\bload1\b|\b(?:1|5|15)[- ]min(?:ute)? load\b"
                           r"|\bload\s*(?:\{|\d|per\b|cap\b|over\b)|\bper core\b")
 LEGACY: set = {
     "scripts/bench/tailnet-four-way-e2e.sh",
     "scripts/bench/tailnet-race-netlab.sh",
-    "scripts/ci/acpmux_soak.py",
-    "scripts/ci/fresh_home_launch_smoke.py",
-    "scripts/ci/launch_budget_gate.py",
-    "scripts/ci/launch_tti_check.py",
-    "scripts/ci/startup_paths.py",
-    "scripts/ci/tui-tree-minutes-bench.py",
     "scripts/cloud_start_bench.py",
     "scripts/cmux-next/acpmux-overhead-bench.py",
     "scripts/cmux-next/austins-day/driver.py",
@@ -128,11 +124,6 @@ LEGACY: set = {
     "scripts/perf-bench/session_real.py",
 }
 WORDING_LEGACY: dict = {  # {path: load figures its strings still state}; each only goes down
-    "scripts/ci/launch_budget_gate.py": 3,
-    "scripts/ci/launch_tti_check.py": 3,
-    "scripts/ci/nightly_next_signer_pick.py": 2,
-    "scripts/ci/startup_paths.py": 2,
-    "scripts/ci/transcript_replay_report.py": 5,
     "scripts/cloud_start_bench.py": 3,
     "scripts/cmux-next/acpmux-overhead-bench.py": 5,
     "scripts/cmux-next/austins-day/driver.py": 2,
@@ -220,7 +211,7 @@ def strings(src: str):
 @functools.lru_cache(maxsize=1)
 def wording() -> tuple:
     """((path, count of load figures its strings state), ...) over scripts/ Python, tests left out."""
-    paths = subprocess.run(["git", "ls-files", "--", "scripts/**/*.py", "scripts/*.py"], cwd=ROOT,
+    paths = subprocess.run(["git", "ls-files", "--", "scripts/**/*.py", "scripts/*.py", ":!scripts/ci"], cwd=ROOT,
                            capture_output=True, text=True).stdout.split()
     out = {}
     for path in paths:
