@@ -213,6 +213,49 @@ pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
     overloaded && used_fraction < 0.90
 }
 
+/// What a running automatic pass asks before each worktree it reads: whether it gives way to
+/// the host now. `None` outside an automatic pass (a clean someone asked for never waits).
+type GiveWay = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+static GIVE_WAY: std::sync::Mutex<Option<GiveWay>> = std::sync::Mutex::new(None);
+
+/// How long a pass that gives way sleeps before it asks again.
+const GIVE_WAY_NAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// While held, every worktree read of the pass first waits while `gives_way` says so (never
+/// past the pass's deadline). [`waits_for_load`] gated only a pass's start: one started on a
+/// quiet host kept reading every worktree for hours while the load climbed past the cores,
+/// git the host's top system-time user, and it freed nothing.
+#[must_use = "the pass stops giving way when the guard is dropped"]
+pub struct GivingWay(());
+
+impl Drop for GivingWay {
+    fn drop(&mut self) {
+        *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
+pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
+    *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(std::sync::Arc::new(gives_way));
+    GivingWay(())
+}
+
+/// Waits while the running pass gives way, never past `deadline`. Returns how many naps it took.
+pub(crate) fn give_way(deadline: std::time::Instant) -> u32 {
+    let gives_way = GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let Some(gives_way) = gives_way else { return 0 };
+    let mut naps = 0;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !gives_way() {
+            return naps;
+        }
+        std::thread::sleep(GIVE_WAY_NAP.min(left));
+        naps += 1;
+    }
+}
+
 /// What the numbers say about the next pass.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
