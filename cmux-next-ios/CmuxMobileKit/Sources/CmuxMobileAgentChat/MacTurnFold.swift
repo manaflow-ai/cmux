@@ -173,9 +173,10 @@ enum MacTurnFold {
     /// `formatDuration`: whole seconds, "0s" under one, "1h 39m 25s".
     static func formatDuration(_ ms: Double) -> String {
         let total = Int((ms / 1000).rounded(.down))
-        guard total > 0 else { return "0s" }
-        let parts = [(total / 3600, "h"), ((total % 3600) / 60, "m"), (total % 60, "s")]
-        return parts.filter { $0.0 > 0 }.map { "\($0.0)\($0.1)" }.joined(separator: " ")
+        // The phone's locale's narrow units: "1h 39m 25s" in English, as the Mac writes it; built
+        // by hand it read "Gearbeitet: 1m" in German and a Latin "1m" beside "١ د ٠ ث" in Arabic.
+        return Duration.seconds(max(0, total)).formatted(
+            .units(allowed: [.hours, .minutes, .seconds], width: .narrow, zeroValueUnits: total > 0 ? .hide : .show(length: 1)))
     }
 
     /// The turn's time, from its prompt to its result (`turnClock`); nil when either is unknown.

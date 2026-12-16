@@ -100,4 +100,15 @@ import Testing
         #expect(String(format: de("mobile.agentChat.subagents.running"), 2) == "2 laufen")
         #expect(de("mobile.agentChat.subagents.state.completed") == "Fertig")
     }
+
+    /// A fold's time was "1m 16s" built by hand: Latin digits and English units in every language.
+    @Test func foldTimeIsTheLocalesNarrowDuration() {
+        #expect(MacTurnFold.formatDuration(5_963_000) == "1h 39m 23s")
+        #expect(MacTurnFold.formatDuration(76_000) == "1m 16s")
+        #expect(MacTurnFold.formatDuration(60_000) == "1m")
+        #expect(MacTurnFold.formatDuration(400) == "0s")
+        let arabic = Duration.seconds(76).formatted(
+            Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .narrow).locale(Locale(identifier: "ar")))
+        #expect(!arabic.contains("1m"))
+    }
 }
