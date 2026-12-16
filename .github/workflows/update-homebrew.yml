@@ -133,6 +133,8 @@ jobs:
     # environment's deployment branch policy: main, tags v*).
     environment: release
     needs: gate
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     if: ${{ needs.gate.outputs.proceed == 'true' }}

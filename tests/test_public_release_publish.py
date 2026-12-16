@@ -387,6 +387,12 @@ class Handoff(unittest.TestCase):
         self.publish.assert_not_called()
 
     def test_rehearsal_retry_after_lost_upload_response(self):
+        import tempfile
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        receipt = Path(folder.name) / "homebrew.json"
+        self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="1")
         self.lanes(["arm64", "x86_64", "universal"])
         dmg = p.DMGS["x86_64"]
         original = self.files.pop(dmg)
@@ -399,6 +405,7 @@ class Handoff(unittest.TestCase):
 
         with patch.object(self, "upload", lose_response), self.assertRaisesRegex(ConnectionError, "lost upload"):
             self.promote()
+        self.assertFalse(receipt.exists())
         self.assertEqual(self.files[dmg], original)
         self.assertEqual(len(self.writes), 2)
         self.assertEqual(self.writes[0], dmg)
@@ -420,7 +427,13 @@ class Handoff(unittest.TestCase):
         self.assertFalse(plan["fallback_packages"])
         self.assertFalse(self.writes)
         self.publish.assert_not_called()
+        self.assertFalse(receipt.exists())
+        self.env["GITHUB_RUN_ATTEMPT"] = "2"
         self.promote()
+        handoff = json.loads(receipt.read_text())
+        self.assertEqual(handoff["attempt"], "2")
+        self.assertEqual(handoff["tag"], self.c["tag"])
+        self.assertFalse(p.missing_assets(self.files, handoff["assets"]))
         self.assertCountEqual(self.writes[:-2], remaining)
         self.assertEqual(self.writes[-2:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
         self.assertEqual(self.downloads.count("actions/artifacts/101/zip"), 1)
