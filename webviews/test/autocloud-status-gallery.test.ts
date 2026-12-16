@@ -1,35 +1,55 @@
-// RFD 0140's status icon gallery is a contract: every semantic state appears in each design,
-// with Spaces both hidden and shown. Keep the check browser-free so a missing matrix arm fails in
-// the ordinary web test tier before an expensive capture run.
+// Exercise the entries the gallery actually loads. A capture with a valid name can still
+// silently show the wrong design, fall back to the first fixture, or omit the popover.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import path from "node:path";
+import capture from "../scripts/gallery/autocloud-status.capture.json";
+import gallery from "../src/sidebar/AutoCloudStatus.gallery";
+import matrix from "../src/sidebar/AutoCloudStatusMatrix.gallery";
+import fixtures from "../src/sidebar/autocloudStatus.fixtures.json";
 import { AUTO_CLOUD_MATRIX_DESIGNS, AUTO_CLOUD_MATRIX_STATES } from "../src/sidebar/autocloudStatusMatrix";
 
-const sidebar = path.resolve(import.meta.dir, "../src/sidebar");
-const gallery = path.resolve(import.meta.dir, "../scripts/gallery/autocloud-status.capture.json");
-const EXPECTED_STATES = ["off", "synced", "syncing", "offline", "warming", "active", "here", "crowd"] as const;
-
-test("AutoCloud status gallery covers every state, design, and Spaces arm", () => {
-  const fixtures = JSON.parse(readFileSync(path.join(sidebar, "autocloudStatus.fixtures.json"), "utf8")) as {
-    id: string;
-  }[];
-  const fixtureIds = new Set(fixtures.map(({ id }) => id));
-  expect(AUTO_CLOUD_MATRIX_STATES).toEqual(EXPECTED_STATES);
-  expect(new Set(AUTO_CLOUD_MATRIX_STATES).size).toBe(AUTO_CLOUD_MATRIX_STATES.length);
-  expect(AUTO_CLOUD_MATRIX_STATES.every((state) => fixtureIds.has(state))).toBe(true);
+test("each AutoCloud design exposes every matrix state with a unique fixture", () => {
+  expect(AUTO_CLOUD_MATRIX_STATES).toEqual([
+    "off",
+    "synced",
+    "syncing",
+    "offline",
+    "warming",
+    "active",
+    "here",
+    "crowd",
+  ]);
   expect(AUTO_CLOUD_MATRIX_DESIGNS).toEqual(["glyph", "pill", "split", "strip"]);
+  const ids = fixtures.map(({ id }) => id);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const state of AUTO_CLOUD_MATRIX_STATES) {
+    expect(ids).toContain(state);
+    for (const design of AUTO_CLOUD_MATRIX_DESIGNS) {
+      expect(gallery.variants[`${design}-${state}`]?.props).toEqual({ design, state });
+    }
+  }
+  for (const { props } of Object.values(gallery.variants)) expect(ids).toContain(props.state);
+});
 
-  const spec = JSON.parse(readFileSync(gallery, "utf8")) as {
-    shots: { name: string; entry: string; variant: string }[];
-  };
-  const matrixShots = spec.shots.filter((shot) => shot.entry === "sidebar.autocloud-status-matrix");
-  expect(matrixShots.map(({ variant }) => variant).sort()).toEqual(["spaces-off", "spaces-on"]);
-  expect(new Set(matrixShots.map(({ name }) => name)).size).toBe(2);
+test("AutoCloud shots cover both matrices and open each design's popover and Spaces variant", () => {
+  const names = capture.shots.map(({ name }) => name);
+  expect(new Set(names).size).toBe(names.length);
+  const variants = (entry: string) => capture.shots.filter((shot) => shot.entry === entry).map((shot) => shot.variant);
+  for (const shot of capture.shots) {
+    const entry = [gallery, matrix].find(({ id }) => id === shot.entry);
+    expect(entry).toBeDefined();
+    expect(entry?.variants[shot.variant]).toBeDefined();
+  }
+  expect(variants(matrix.id).sort()).toEqual(["spaces-off", "spaces-on"]);
+  expect(matrix.variants["spaces-off"].props.spaces ?? false).toBe(false);
+  expect(matrix.variants["spaces-on"].props.spaces).toBe(true);
 
-  const designShots = spec.shots.filter((shot) => shot.entry === "sidebar.autocloud-status");
+  const shots = variants(gallery.id);
   for (const design of AUTO_CLOUD_MATRIX_DESIGNS) {
-    expect(designShots.some(({ variant }) => variant === `${design}-popover`)).toBe(true);
-    expect(designShots.some(({ variant }) => variant === `${design}-spaces`)).toBe(true);
+    const popover = `${design}-popover`;
+    const spaces = `${design}-spaces`;
+    expect(shots).toContain(popover);
+    expect(shots).toContain(spaces);
+    expect(gallery.variants[popover]?.props).toMatchObject({ design, open: true });
+    expect(gallery.variants[spaces]?.props).toMatchObject({ design, spaces: true });
   }
 });
