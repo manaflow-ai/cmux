@@ -205,6 +205,9 @@ final class PermissionsOnboardingDemoFixture {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         let folders = MacFolderAccess(defaults: defaults)
+        // Folders start off here, as on a phone whose person turned Allow All Macs off: a new phone has
+        // every Mac's folders on already (T99), and this prototype shows what its folders switch writes.
+        folders.setAllowsAllMacs(false)
         let signIns = MacSignIns(defaults: defaults)
         let system = PermissionsDemoSystem(notifications: start.notifications, localNetwork: start.localNetwork, autoAnswer: start.autoAnswer)
         let model = PermissionsOnboardingModel(variant: variant, macs: macs, folders: folders, signIns: signIns, system: system.system)

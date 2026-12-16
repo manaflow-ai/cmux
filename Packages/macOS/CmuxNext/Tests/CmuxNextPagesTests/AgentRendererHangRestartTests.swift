@@ -6,18 +6,30 @@ import Testing
 /// restarted it from App Health, no chat took a click and every new chat fell back to WebKit.
 @MainActor
 struct AgentRendererHangRestartTests {
-    private final class Rig {
+    @MainActor private final class Rig {
         let clock = ManualClock()
         var restarts = 0
         var allowed = true
+        private var waiter: CheckedContinuation<Void, Never>?
         lazy var policy = AgentRendererHangRestart(clock: clock, limit: .seconds(5), mayRestart: { [unowned self] in allowed },
-                                                   restart: { [unowned self] in restarts += 1 })
+                                                   restart: { [unowned self] in
+                                                       restarts += 1
+                                                       waiter?.resume()
+                                                       waiter = nil
+                                                   })
 
         /// Lets the timer's hop to the main actor run.
         func settle() async { for _ in 0..<50 { await Task.yield() } }
+
+        /// Waits until `count` restarts ran. The fired sleep resumes on the global executor and then hops to the main
+        /// actor, so a fixed number of main-actor yields can end first on a loaded runner (swift test red, 2026-12-16:
+        /// `rig.restarts == 1` read 0).
+        func restarted(_ count: Int) async {
+            while restarts < count { await withCheckedContinuation { waiter = $0 } }
+        }
     }
 
-    @Test func aRendererThatStaysHungIsRestartedOnceTheLimitPasses() async throws {
+    @Test(.timeLimit(.minutes(1))) func aRendererThatStaysHungIsRestartedOnceTheLimitPasses() async throws {
         let rig = Rig()
         rig.policy.rendererChanged(unresponsive: true)
         try await rig.clock.waitForSleeper()
@@ -25,7 +37,7 @@ struct AgentRendererHangRestartTests {
         await rig.settle()
         #expect(rig.restarts == 0)
         rig.clock.advance(by: .seconds(1))
-        await rig.settle()
+        await rig.restarted(1)
         #expect(rig.restarts == 1)
         #expect(!rig.policy.isPending)
     }
@@ -41,13 +53,14 @@ struct AgentRendererHangRestartTests {
         #expect(!rig.policy.isPending)
     }
 
-    @Test func repeatedHangReportsDoNotPushTheRestartBack() async throws {
+    @Test(.timeLimit(.minutes(1))) func repeatedHangReportsDoNotPushTheRestartBack() async throws {
         let rig = Rig()
         rig.policy.rendererChanged(unresponsive: true)
         try await rig.clock.waitForSleeper()
         rig.clock.advance(by: .seconds(3))
         rig.policy.rendererChanged(unresponsive: true)
         rig.clock.advance(by: .seconds(2))
+        await rig.restarted(1)
         await rig.settle()
         #expect(rig.restarts == 1)
     }
