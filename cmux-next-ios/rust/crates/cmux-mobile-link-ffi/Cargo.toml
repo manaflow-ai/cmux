@@ -32,6 +32,7 @@ cmux-rd-proto.workspace = true
 # The iOS page's terminal size claim reducer (src/terminal_size_claim.rs).
 cmux-terminal-sizing.workspace = true
 cmux-terminal-prediction.workspace = true
+cmux-terminal-projection.workspace = true
 # The VNC client's rules for CmuxVNC (src/vnc.rs: `vnc_json`).
 cmux-vnc.workspace = true
 cmux-window-rules.workspace = true
