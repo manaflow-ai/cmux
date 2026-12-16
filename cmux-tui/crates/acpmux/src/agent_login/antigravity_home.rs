@@ -25,6 +25,13 @@ use std::path::{Path, PathBuf};
 /// switch, which `agy login --status` honours (a keychain item alone reads as signed out).
 pub const FILE_TOKENS: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
 
+/// What every `agy` of the account stored at `store` runs with: its [`private_home`] as `HOME`
+/// and [`FILE_TOKENS`].
+pub fn account_env(store: &Path) -> io::Result<[(&'static str, String); 2]> {
+    let home = private_home(store)?.display().to_string();
+    Ok([("HOME", home), (FILE_TOKENS.0, FILE_TOKENS.1.to_owned())])
+}
+
 /// The folder of the private homes, beside the account stores (`~/.cmux/accounts`).
 const HOMES: &str = ".agy-homes";
 /// Not linked from the person's home: the account's own store goes there.

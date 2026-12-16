@@ -6,6 +6,21 @@ use serde_json::{Value, json};
 
 use crate::policy::Access;
 
+/// Reads a non-empty `app_id` argument, falling back to its `app` alias so callers passing
+/// `{"app": "Calculator"}` work identically to `{"app_id": "Calculator"}`.
+pub(crate) fn app_id_arg(args: &Value) -> Option<&str> {
+    args.get("app_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| args.get("app").and_then(Value::as_str).filter(|s| !s.is_empty()))
+}
+
+/// Like [`app_id_arg`], returning the `invalid_arguments` error expected by `launch_app`.
+pub(crate) fn need_app_id(args: &Value) -> Result<&str, crate::engine::ToolOutput> {
+    app_id_arg(args)
+        .ok_or_else(|| crate::engine::ToolOutput::error("invalid_arguments", "app_id is required"))
+}
+
 /// The MCP server name agents see.
 pub const SERVER_NAME: &str = "cmux-computer-use";
 /// Tool names are prefixed with this in the folded `cmux` server (`cu_click`).
@@ -405,7 +420,17 @@ pub static TOOLS: &[Tool] = &[
         name: "launch_app",
         access: Access::Act,
         description: "Start an app by id (bundle id, executable or desktop id; on macOS also its name, such as Notes) without bringing it to the front where the platform allows. Returns its pid and its windows (window_id, title, frame, as list_windows gives them), so act on one next without listing; the list is empty while a cold start's window has not mapped. When the task needs the app in front (shown to the person, frontmost) and the person allowed foreground input, act on one of its windows with delivery foreground, which raises it.",
-        schema: || obj(json!({"app_id": {"type": "string"}}), &["app_id"]),
+        schema: || {
+            obj(
+                json!({
+                    "app_id": {
+                        "type": "string",
+                        "description": "App identifier (bundle id, executable or desktop id; on macOS also its name, such as Calculator or Notes)."
+                    }
+                }),
+                &["app_id"],
+            )
+        },
     },
     Tool {
         name: "request_permission",

@@ -211,6 +211,9 @@ export type QuickFamily = {
   logInLabel?: string;
   /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
   logInKeepsOpen?: true;
+  /// Its models have not come (check pending or never answered): showing its tab runs `logIn`
+  /// (Refresh models) once per opening, so the check runs as a person's ask, not in the queue.
+  checksOnShow?: true;
   /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
   /// menu stays open and shows its progress (`setup`).
   setUp?(): void;
