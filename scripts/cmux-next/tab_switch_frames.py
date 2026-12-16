@@ -544,6 +544,8 @@ class Harness:
         self.index = {}
         self.ids = {}  # tab name -> its tab id (tab.focus by id: a pane with more than nine tabs, the tabs-N load)
         self.chat_note = None  # why the chat scenario is unmeasured, when it is
+        self.chat_required = False  # the primary long-chat scenario must have a rendered transcript
+        self.chat_session_aliases = {}
         self.sidebar = None
         self.sidebar_scroll = {}
         self.watch = None  # the foreign-window watch (tab_switch_foreign.Watch), once the capture is up
@@ -651,20 +653,49 @@ class Harness:
                     return workspace.get("id")
         return None
 
-    def open_chat_tab(self, session):
+    def open_chat_tab(self, session, marker=None):
         if not self.pane_id:
             raise Unmeasurable("the measured pane has no id")
-        reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
+        last_error = None
+        for attempt in range(3):
+            reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
+            containers = [reply]
+            if isinstance(reply, dict) and isinstance(reply.get("result"), dict):
+                containers.append(reply["result"])
+            resolved = next((item.get("session") for item in containers
+                             if isinstance(item, dict) and item.get("session")), session)
+            reply_tab = next((item.get("tab") for item in containers
+                              if isinstance(item, dict) and item.get("tab")), None)
+            candidates = {session, resolved}
 
-        def session_tab():
-            return next((tab["id"] for tab in self.pane_tabs()[0]
-                         if tab.get("agent_session") == session and tab.get("id")
-                         and not tab["id"].startswith("pending_tab_")), None)
+            def session_tab():
+                tabs = self.pane_tabs()[0]
+                if reply_tab:
+                    found = next((tab["id"] for tab in tabs if tab.get("id") == reply_tab
+                                  and not tab["id"].startswith("pending_tab_")), None)
+                    if found:
+                        return found
+                return next((tab["id"] for tab in tabs
+                             if tab.get("agent_session") in candidates and tab.get("id")
+                             and not tab["id"].startswith("pending_tab_")), None)
 
-        tab = wait_until(session_tab, f"chat {session} in the measured pane", timeout=30, raise_on_timeout=False)
-        if not tab:
-            raise Unmeasurable(f"agent.openSessionTab: {reply.get('error') or 'no matching tab appeared'} ({session})")
-        return tab
+            tab = wait_until(session_tab, f"chat {resolved} in the measured pane", timeout=30,
+                             raise_on_timeout=False)
+            if not tab:
+                raise Unmeasurable(f"agent.openSessionTab: {reply.get('error') or 'no matching tab appeared'} ({session})")
+            self.chat_session_aliases[session] = resolved
+            if not marker:
+                return tab
+            ready = wait_until(lambda: self.chat_tail_rendered(marker),
+                               f"the {resolved} transcript rendered", timeout=45, interval=2,
+                               raise_on_timeout=False)
+            if ready:
+                return tab
+            last_error = f"the {resolved} transcript did not render"
+            self.c.action("closeTab", focus=False, target=f"tab:{tab}")
+            self.wait_tabs_gone([tab], "the failed chat tab closed")
+            time.sleep(1)  # test script: allow the lane watch to publish its live session mapping
+        raise Unmeasurable(f"{last_error} after 3 open attempts ({session})")
 
     def chat_tail_rendered(self, marker):
         """Check the seeded transcript in the measured app's window before starting the load."""
@@ -730,19 +761,23 @@ class Harness:
         self.workspace_id = made[0] if made else self.focused_workspace()
         _tabs, pane = self.c.focused_tabs()
         self.pane_id = (pane or {}).get("id")
-        # The chat is optional: without it the terminal and page scenarios still run, the chat's reported unmeasured.
+        # The primary chat is required for chat-long-return; a second chat remains optional for chat-chat-return.
+        self.chat_required = bool(chat_session)
         base_tabs = ["terminal"]
         chat_names = {}
         chat_tabs = {}
         for name, session, settle_seconds in (("chat", chat_session, 4), ("chat2", second_session, 3)):
             if not session:
                 continue
-            chat_names[session] = name
             try:
-                chat_tabs[name] = self.open_chat_tab(session)
+                marker = "the anchor is the first row in view" if name == "chat" else None
+                chat_tabs[name] = self.open_chat_tab(session, marker=marker)
             except Unmeasurable as error:
+                if name == "chat":
+                    raise
                 setattr(self, f"{name}_note", str(error))
             else:
+                chat_names[self.chat_session_aliases.get(session, session)] = name
                 time.sleep(settle_seconds)  # test script: the transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
@@ -790,9 +825,23 @@ class Harness:
         from them the content, strip and sidebar rects. Again after a load changes the measured pane's size."""
         self.rec.begin()
         for name in self.index:
-            self.select(name)
+            reply = self.select(name)
             time.sleep(1.5)  # test script: the tab settles
             self.rec.flip(f"ref-{name}")
+            if name in ("terminal", "chat", "chromium"):
+                selected = self.selected_tab()
+                readback = {
+                    "tab": name,
+                    "expected": self.ids.get(name),
+                    "selected": "unknown" if selected is UNKNOWN else selected,
+                    "action_error": reply.get("error"),
+                }
+                if name == "chat":
+                    try:
+                        readback["fixture_visible"] = self.chat_tail_rendered("the anchor is the first row in view")
+                    except (Unmeasurable, capture.CaptureError, OSError, subprocess.SubprocessError) as error:
+                        readback["readback_error"] = str(error)
+                say(f"reference selection {json.dumps(readback)}")
         time.sleep(0.3)  # sleep-ok: recorded span after the last ref flip, so its tab's frame is in the video
         frames, flips = self.rec.end()
         shown = {name: self.at(frames, flips[f"ref-{name}"]) for name in self.index}
@@ -810,7 +859,15 @@ class Harness:
         if "chat" in self.index:
             chat = shown["chat"]
             cterm, cchat = (judge.crop(f, self.rec.w, self.content) for f in (terminal, chat))
-            if judge.diff_share(cterm, cchat) <= self.args.tolerance:
+            difference = judge.diff_share(cterm, cchat)
+            comparison = {"difference": difference, "tolerance": self.args.tolerance,
+                          "rect": self.content, "frames": len(frames), "marks": flips}
+            say(f"chat reference comparison {json.dumps(comparison)}")
+            if difference <= self.args.tolerance:
+                if self.chat_required:
+                    raise Unmeasurable("the required chat reference shows the same pixels as the terminal")
+                for name in ("terminal", "chromium", "chat"):
+                    self.write_png(judge.png_gray(self.rec.w, self.rec.h, shown[name]), f"reference-{name}")
                 # Its tab stays in the pane (the indexes hold); its scenario is reported unmeasured.
                 self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
             else:
@@ -1537,6 +1594,31 @@ def build_stress(control, measured, workspaces, terminals):
     return made
 
 
+def keep_logs(root, dest, cap=2 << 20):
+    """Copies the app's and acpmux's logs out of the scratch root before it is removed, so a run whose chat
+    never rendered says why in report.tgz. Each file keeps its last `cap` bytes."""
+    kept = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.endswith(".app") and d != "capture"]
+        for name in files:
+            if not (name.endswith(".log") or ".log." in name):
+                continue
+            source = os.path.join(folder, name)
+            relative = os.path.relpath(source, root)
+            target = os.path.join(dest, relative)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(source, "rb") as reader:
+                    reader.seek(max(0, os.path.getsize(source) - cap))
+                    data = reader.read()
+                with open(target, "wb") as writer:
+                    writer.write(data)
+                kept.append(relative)
+            except OSError as error:
+                say(f"  note: kept log {relative}: {error}")
+    return kept
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", help="an app bundle to launch (a copy of it is not made)")
@@ -1707,6 +1789,8 @@ def main(argv=None):
             app.end()
             timing["app_quit_ended_unix_s"] = time.time()
         dialog.__exit__(None, None, None)
+        # Every run, not only one that could not measure: a chat skipped as unrendered still exits 0.
+        extra["kept_logs"] = keep_logs(root, os.path.join(args.out, "logs"))
         shutil.rmtree(root, ignore_errors=True)
     # Which process crashed during the run, if one did (the dialog is off, the report is on disk).
     reports = foreign.crash_reports(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/Logs/DiagnosticReports"), started)

@@ -50,48 +50,91 @@ extension SidebarPriorityPanelView: VisibleRowsList {
         listWork.walked(panel.entries.count)
     }
 
-    /// After a scroll or a resize: the rows that came into the drawn range get views at their slots, and those
-    /// that left it go. The rows still drawn are not touched.
+    /// Upper bound on detached pooled rows kept for reuse across jumps, filter changes, and collapses.
+    static let rowPoolLimit = 48
+
+    /// After a scroll or a resize: leaving rows already in `document` are handed directly to entering rows
+    /// in place (zero view allocations and zero superview churn on steady scrolling); excess leavers park in
+    /// the bounded detached `rowPool`. Rows still in the drawn range are not touched.
     func realizeDrawnRows() {
         let width = clip.bounds.width
         guard document.frame.width == width else { return placeRows(animated: false) }
-        var kept = Set<String>()
-        for index in drawnIndices() {
+        let drawn = drawnIndices()
+        var kept = Set<String>(minimumCapacity: drawn.count)
+        for index in drawn { kept.insert(panel.entries[index].id) }
+        var leavers: [SidebarPriorityRowView] = []
+        for (id, row) in rows where !kept.contains(id) && !slidingOut.contains(id) {
+            rows.removeValue(forKey: id)
+            opensUntil[ObjectIdentifier(row)] = nil
+            leavers.append(row)
+        }
+        let now = Date()
+        for index in drawn {
             let entry = panel.entries[index]
-            kept.insert(entry.id)
             guard rows[entry.id] == nil else { continue }
-            let row = mount(entry), frame = slotFrame(index, width: width)
+            let frame = slotFrame(index, width: width)
+            let row: SidebarPriorityRowView
+            if let handed = leavers.popLast() {
+                handed.resetForReuse()
+                handed.statusWords = panel.statusWords
+                handed.configure(entry, now: now)
+                listWork.configured()
+                wire(handed)
+                rows[entry.id] = handed
+                row = handed
+            } else {
+                row = mount(entry, now: now)
+            }
             row.frame = frame
             row.slot = frame
             listWork.laidOut()
         }
-        for id in rows.keys where !kept.contains(id) && !slidingOut.contains(id) { unmount(id) }
+        for row in leavers { recycle(row) }
     }
 
-    /// A view for `entry`'s row in the document.
-    func mount(_ entry: SidebarPriorityEntry) -> SidebarPriorityRowView {
-        let row = SidebarPriorityRowView(entry: entry)
+    /// A view for `entry`'s row in the document, popping a warm view from `rowPool` when available.
+    func mount(_ entry: SidebarPriorityEntry, now: Date = Date()) -> SidebarPriorityRowView {
+        let row: SidebarPriorityRowView
+        if let pooled = rowPool.popLast() {
+            pooled.resetForReuse()
+            pooled.statusWords = panel.statusWords
+            pooled.configure(entry, now: now)
+            row = pooled
+        } else {
+            row = SidebarPriorityRowView(entry: entry, now: now)
+            row.statusWords = panel.statusWords
+        }
         listWork.configured()
-        row.statusWords = panel.statusWords
+        wire(row)
+        document.addSubview(row)
+        rows[entry.id] = row
+        return row
+    }
+
+    private func wire(_ row: SidebarPriorityRowView) {
         row.onAction = { [weak self] action in self?.onAction?(action) }
         row.onMove = { [weak self, weak row] direction in
             guard let self, let row else { return }
             self.move(row.entry.id, direction: direction)
         }
         row.onDrag = { [weak self] row, offset, ended in self?.drag(row, offset: offset, ended: ended) }
-        document.addSubview(row)
-        rows[entry.id] = row
-        return row
     }
 
-    /// Takes `id`'s row out of the document: it left the drawn range.
+    /// Takes `id`'s row out of the document and recycles it into the bounded `rowPool`.
     func unmount(_ id: String) {
         guard let row = rows.removeValue(forKey: id) else { return }
+        recycle(row)
+    }
+
+    /// Resets and detaches `row`, keeping it in `rowPool` up to `rowPoolLimit`.
+    func recycle(_ row: SidebarPriorityRowView) {
         row.onAction = nil
         row.onDrag = nil
         row.onMove = nil
         opensUntil[ObjectIdentifier(row)] = nil
-        row.removeFromSuperview()
+        row.resetForReuse()
+        if row.superview != nil { row.removeFromSuperview() }
+        if rowPool.count < Self.rowPoolLimit { rowPool.append(row) }
     }
 
     /// The scroll moved: the rows it revealed come and those it left go, and a held row follows it, as a

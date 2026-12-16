@@ -531,12 +531,19 @@ pub fn is_sign_in_failure(message: &str) -> bool {
     let m = message.to_lowercase();
     m.contains(crate::recovery::SIGN_IN_REQUIRED)
         || m.contains("not logged in")
+        // Muse Code's ACP server, signed out (muse 1.4.28): "log in to Muse before opening a
+        // session". Without it the model probe retried it as transient and read Checking… forever.
+        || (m.contains("log in to ") && m.contains(" before "))
         || m.contains("please run /login")
         || m.contains("invalid api key")
         || m.contains("oauth token has expired")
         || m.contains("authentication_failed")
         || m.contains("authentication_error")
         || m.contains("failed to authenticate. api error")
+        // Gemini CLI with `NO_BROWSER=true` when cached OAuth creds are missing, expired, or
+        // rejected: "Manual authorization is required..." or "Failed to authenticate with user code."
+        || m.contains("manual authorization is required")
+        || m.contains("failed to authenticate with user code")
         || (m.contains("failed to authenticate:") && !is_revoked_token(message))
         || is_expired_credential(message)
 }

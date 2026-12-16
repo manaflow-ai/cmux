@@ -131,7 +131,7 @@ private struct InternalHeaderCard: View {
 struct InternalSettingsRow: View {
     var body: some View {
         NavigationLink(value: SettingsRoute.internalSettings) {
-            SettingsLabel(verbatim: InternalSettingsPage.title, symbol: "testtube.2")
+            SettingsLabel(verbatim: InternalSettingsPage.title)
         }
         .accessibilityIdentifier("settings.internal")
     }

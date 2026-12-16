@@ -133,6 +133,8 @@ pub(super) struct SideEntry {
     pub dir: PathBuf,
     pub app: Option<PathBuf>,
     pub pid: Option<i32>,
+    /// Recorded app PID corroborated by the process snapshot, excluding helpers.
+    pub app_pid: Option<i32>,
     pub running: bool,
     pub pids: Vec<i32>,
     pub source: Option<String>,
@@ -155,6 +157,8 @@ impl SideEntry {
             "app": self.app.as_ref().map(|p| p.to_string_lossy().into_owned()),
             "running": self.running,
             "pid": self.pid,
+            "app_pid": self.app_pid,
+            "app_running": self.app_pid.is_some(),
             "process_count": self.pids.len(),
             "pids": self.pids,
             "source": self.source,
@@ -333,6 +337,16 @@ pub(super) fn list_sides(
                 .ok()
                 .and_then(|s| s.trim().parse::<i32>().ok())
                 .filter(|p| *p > 0);
+            // A parked display or daemon can outlive the app window. Keep the recorded
+            // PID for existing consumers, but report the corroborated app process separately.
+            let app_pid = pid.filter(|recorded| {
+                app.as_ref().is_some_and(|app| {
+                    let prefix = format!("{}/Contents/MacOS/", app.to_string_lossy());
+                    all_procs
+                        .iter()
+                        .any(|(actual, comm)| actual == recorded && comm.starts_with(&prefix))
+                })
+            });
             let app_prefix = app.as_ref().map(|a| format!("{}/", a.to_string_lossy()));
             let mut pids: Vec<i32> = app_prefix
                 .as_deref()
@@ -399,6 +413,7 @@ pub(super) fn list_sides(
                 dir,
                 app,
                 pid,
+                app_pid,
                 running,
                 pids,
                 source,
@@ -547,8 +562,10 @@ fn run_list(global: &GlobalArgs, root: &Path, procs: &dyn ProcessEnv) -> i32 {
         return 0;
     }
     for e in &entries {
-        let state = if e.running {
+        let state = if e.app_pid.is_some() {
             format!("running ({} proc)", e.pids.len().max(1))
+        } else if e.running {
+            format!("helpers only ({} proc)", e.pids.len())
         } else {
             "stopped".to_owned()
         };
