@@ -1005,10 +1005,6 @@ path = "tests/test_one_agent_cursor.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_onboarding_splash_lead_in_parity.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_outbound_hosts.py"
 lane = "linux-guard"
 

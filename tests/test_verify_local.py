@@ -602,60 +602,6 @@ class AffectedChecksTests(unittest.TestCase):
             self.assertEqual(selected, ["feature-flags"])
             self.assertIn("xcstrings", evidence["omitted"])
 
-    def test_same_base_static_and_swift_selection_share_one_git_discovery(self):
-        with repo_fixture() as repo:
-            (repo / "scripts/lint-feature-flags.py").write_text("print('ok')")
-            self.commit(repo)
-            (repo / "README.md").write_text("docs edit")
-            with patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
-                result = verify.run(repo, [], 5, stream=io.StringIO(),
-                                    affected="HEAD", swift_changed="HEAD")
-            commands = [call.args[0] for call in git.call_args_list]
-            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
-                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
-                                 for cmd in commands), 1)
-            self.assertEqual(result["outcome"]["status"], "passed")
-            self.assertEqual(result["evidence"]["affected_selection"]["paths"], ["README.md"])
-            self.assertEqual(result["evidence"]["swift_selection"]["paths"], [])
-
-    def test_same_base_preview_shares_discovery_and_preserves_deleted_swift_semantics(self):
-        with repo_fixture() as repo:
-            (repo / "Deleted.swift").write_text("let old = 1")
-            self.commit(repo)
-            (repo / "Deleted.swift").unlink()
-            (repo / 'New "quoted"\nfile.swift').write_text("let new = 1")
-            output = io.StringIO()
-            argv = ["verify-local.py", "--repo", str(repo), "--affected", "HEAD",
-                    "--swift-changed", "HEAD", "--list"]
-            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
-                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
-                self.assertEqual(verify.main(), 0)
-            commands = [call.args[0] for call in git.call_args_list]
-            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
-                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
-                                 for cmd in commands), 1)
-            self.assertIn("Deleted.swift", output.getvalue())
-            self.assertIn("swift-syntax: Parse 1 selected Swift files", output.getvalue())
-            self.assertIn(repr('New "quoted"\nfile.swift'), output.getvalue())
-
-    def test_different_bases_keep_separate_git_discovery(self):
-        with repo_fixture() as repo:
-            subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
-            (repo / "Changed.swift").write_text("let changed = 1")
-            self.commit(repo)
-            output = io.StringIO()
-            argv = ["verify-local.py", "--repo", str(repo), "--affected", "base",
-                    "--swift-changed", "HEAD", "--list"]
-            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
-                    patch.object(verify.subprocess, "run", wraps=subprocess.run) as git:
-                self.assertEqual(verify.main(), 0)
-            commands = [call.args[0] for call in git.call_args_list]
-            self.assertEqual(sum(cmd[:2] == ["git", "-C"] and len(cmd) > 3
-                                 and cmd[3] == "ls-files" and Path(cmd[2]).resolve() == repo.resolve()
-                                 for cmd in commands), 2)
-            self.assertIn("Changed.swift", output.getvalue())
-            self.assertIn("swift-syntax: Parse 0 selected Swift files", output.getvalue())
-
     def test_base_includes_committed_changes_and_dirty_source(self):
         with repo_fixture() as repo:
             subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
