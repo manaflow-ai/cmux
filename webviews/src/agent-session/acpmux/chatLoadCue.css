@@ -1,7 +1,8 @@
-/* Variant C: a small, shared-spinner marker over the saved history while the live pane takes over. */
+/* Variant C: a small, shared-spinner marker in the header bar while the live pane takes over the saved history. */
 .acpmux-chat-load-cue {
   position: fixed;
-  inset-block-start: calc(var(--acpmux-header-height, var(--cmux-card-header-height, 28px)) + var(--ds-space-fixed-2));
+  /* Centered inside the header bar, in the gutter between the title and the tools, so it covers no history. */
+  inset-block-start: calc((var(--acpmux-header-height, var(--cmux-card-header-height, 28px)) - var(--ds-control-icon)) / 2);
   left: 50%;
   z-index: var(--layer-sticky);
   display: inline-flex;
