@@ -58,7 +58,7 @@ final class OnboardingService {
     private var projectScanTask: Task<Void, Never>?
     /// Follows `browser.import.enabled` (``BrowserImportGate``).
     private var importSettingFollow: Task<Void, Never>?; private var cookieBannerFollow: Task<Void, Never>?
-    private(set) lazy var cookieSyncGate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+    private(set) lazy var cookieSyncGate: OnboardingCookieSyncGate = makeCookieSyncGate(); private func makeCookieSyncGate() -> OnboardingCookieSyncGate { OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) } }
 
     /// How `workspace.importClassic` reaches a classic SSH workspace's host:
     /// the daemon for that destination. Nil connects through `SSHService`
