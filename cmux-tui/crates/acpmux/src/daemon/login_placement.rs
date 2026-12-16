@@ -266,6 +266,18 @@ pub(crate) fn own_home(home: &Path, default: &Path) -> bool {
     }
 }
 
+/// The login-session job a daemon removes as its shutdown ends: the one it runs as (launchd's
+/// `XPC_SERVICE_NAME`) when a start placed it ([`LABEL_PREFIX`]) and its home is gone. No start
+/// uses that home again, so the ended job would stay loaded until a later start's sweep (a test's
+/// temporary home under `~/.acpmux` left 135 on one Mac). None for any other service or a home
+/// still there.
+pub(crate) fn job_to_remove_after_home_lost(
+    service: Option<&str>,
+    home_lost: bool,
+) -> Option<&str> {
+    service.filter(|label| home_lost && label.starts_with(LABEL_PREFIX))
+}
+
 /// The one line the starting command prints for [`Placement::NoGuiLogin`].
 pub(crate) fn no_gui_login_warning() -> String {
     format!(
