@@ -1,4 +1,5 @@
 import React from "react";
+import { ComposerHistoryLoadDot } from "./ComposerHistoryLoadDot";
 import { InQuietRow } from "./quietRow";
 
 // The quiet row under a composer box, as Claude Code draws it (Leo 2026-10-19: "stick it to the
@@ -19,7 +20,10 @@ export function ComposerFoot({
 }) {
   return (
     <div ref={ref} className="acpmux-composer-bar acpmux-composer-foot" data-footer-look={plain ? "plain" : undefined}>
-      <InQuietRow.Provider value={true}>{children}</InQuietRow.Provider>
+      <InQuietRow.Provider value={true}>
+        {children}
+        <ComposerHistoryLoadDot />
+      </InQuietRow.Provider>
     </div>
   );
 }

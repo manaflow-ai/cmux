@@ -18,7 +18,7 @@ import "../../ui/ghost.css";
 import "../../ui/findPill.css";
 import "../../theme/messages.css";
 import "./styles.css";
-import "./chatLoadCue.css";
+import "./composerHistoryLoad.css";
 import "./diffTokens.css";
 import "./conversation/conversation.css";
 import "./chips/chips.css";

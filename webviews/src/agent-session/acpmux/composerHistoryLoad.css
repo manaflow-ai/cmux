@@ -1,0 +1,42 @@
+/* Saved-history handoff cue. Keep one reserved footer slot so loading never moves the composer controls. */
+.acpmux-composer-history-load-dot {
+  --acpmux-history-load-dot-size: 6px;
+  flex: none;
+  width: var(--acpmux-history-load-dot-size);
+  height: var(--acpmux-history-load-dot-size);
+  margin-inline: var(--ds-space-fixed-2);
+  border-radius: 50%;
+  background: var(--agent-accent, currentColor);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--agent-motion-in, 160ms) var(--agent-ease-out, ease-out);
+}
+
+:root[data-chat-load="loading"] .acpmux-composer-history-load-dot {
+  opacity: 1;
+}
+
+:root[data-chat-load="loaded"] .acpmux-composer-history-load-dot {
+  animation: acpmux-composer-history-load-dot-leave 850ms var(--agent-ease-out, ease-out) forwards;
+}
+
+@keyframes acpmux-composer-history-load-dot-leave {
+  0%,
+  38% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-composer-history-load-dot {
+    transition: none;
+  }
+
+  :root[data-chat-load="loaded"] .acpmux-composer-history-load-dot {
+    animation: none;
+    opacity: 0;
+  }
+}
