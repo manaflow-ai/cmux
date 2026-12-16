@@ -11,7 +11,9 @@ public struct CodeCard: View {
     let code: String
     var title: String?
     var maxHeight: CGFloat
-    @State private var expanded = false
+    /// Lines shown once opened (0: capped). A long output opens `revealLines` at a time: a 70 KB tool
+    /// output laid out whole stalled the tap that opened it.
+    @State private var shownLines = 0
     @State private var copied = false
     @State private var copiedReset: Task<Void, Never>?
     @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
@@ -27,13 +29,48 @@ public struct CodeCard: View {
 
     private var lineCount: Int { code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 } }
     private var lineHeight: CGFloat { codeSize * 1.46 }
-    private var isCapped: Bool { !expanded && CGFloat(lineCount) * lineHeight + 20 > maxHeight }
+    private var isCapped: Bool { shownLines == 0 && CGFloat(lineCount) * lineHeight + 20 > maxHeight }
+    /// Lines opened with each Show more.
+    static let revealLines = 400
+
+    /// The code the card lays out: capped, only the lines its cap shows (a 70 KB output was highlighted and
+    /// laid out whole under a 248 pt window); opened, the lines opened so far.
+    private var visibleCode: String {
+        if isCapped { return Self.prefix(code, lines: Int(maxHeight / max(lineHeight, 1)) + 4) }
+        if shownLines > 0, shownLines < lineCount { return Self.prefix(code, lines: shownLines) }
+        return code
+    }
+
+    /// The first `lines` lines of `text`.
+    static func prefix(_ text: String, lines: Int) -> String {
+        var count = 0
+        var index = text.utf8.startIndex
+        while index != text.utf8.endIndex {
+            if text.utf8[index] == 0x0A {
+                count += 1
+                if count == lines { return String(text[..<index]) }
+            }
+            index = text.utf8.index(after: index)
+        }
+        return text
+    }
+
+    private func reveal() {
+        let next = shownLines == 0 ? Self.revealLines : shownLines + Self.revealLines
+        withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { shownLines = next >= lineCount ? Int.max : next }
+    }
+
+    private var moreLabel: String {
+        let left = lineCount - shownLines
+        if shownLines == 0 { return lineCount <= Self.revealLines ? "Show all \(lineCount) lines" : "Show \(Self.revealLines) of \(lineCount.formatted()) lines" }
+        return left <= Self.revealLines ? "Show the last \(left) lines" : "Show \(Self.revealLines) more of \(left.formatted()) lines"
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             HorizontalScroll(fillsWidth: wrapCode) {
-                Text(CodeHighlightCache.shared.highlighted(code, language: language))
+                Text(CodeHighlightCache.shared.highlighted(visibleCode, language: language))
                     .font(.system(size: codeSize, design: .monospaced))
                     .lineSpacing(codeSize * 0.46)
                     // A hold selects the code; no transcript row has a long-press menu (Aziz, 2026-12-03).
@@ -54,15 +91,20 @@ public struct CodeCard: View {
                     VStack(spacing: 0) {
                         LinearGradient(colors: [.cmuxMobileCodeBackground.opacity(0), .cmuxMobileCodeBackground], startPoint: .top, endPoint: .bottom)
                             .frame(height: 48)
-                        Button("Show all \(lineCount) lines") {
-                            withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { expanded = true }
-                        }
+                        Button(moreLabel) { reveal() }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background(Color.cmuxMobileCodeBackground)
                     }
                 }
+            }
+            // Opened part way: the rest a tap at a time.
+            if shownLines > 0, shownLines < lineCount {
+                Button(moreLabel) { reveal() }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 40)
             }
         }
         .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))

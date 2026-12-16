@@ -3,7 +3,7 @@ name: agent-preflight
 # Fast, machine-readable pre-commit/pre-push parity and merge-readiness Check Run for
 # hookless/MCP-only agents (e.g., GitHub MCP connectors without local git hooks or CLIs).
 # Publishes one structured GitHub Check Run (`agent-preflight`) with title verdict
-# (PASS / NEEDS_FIX / BLOCKED / MERGED), compact Markdown + fenced JSON summary, and
+# (PASS / NEEDS_FIX / BLOCKED / MERGED / INFRA), compact Markdown + fenced JSON summary, and
 # native file/line annotations — zero PR comment spam.
 #
 # Trusted boundary: scripts always come from the base branch (`base/`), never the PR tree.
@@ -105,11 +105,14 @@ jobs:
         timeout-minutes: 3
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The base branch's tip, not the event's base.sha: GitHub runs this yaml from the merge ref,
+          # and base.sha can be older than it, which pairs this yaml with older scripts.
+          ref: ${{ github.event.pull_request.base.ref || github.sha }}
           path: base
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            .github/actions/ci-infra-lay
             scripts/cmux-next/agent_preflight.py
             scripts/cmux-next/arch-ratchet.py
             scripts/cmux-next/arch_counts.py
@@ -140,6 +143,21 @@ jobs:
             scripts/ci/workload_entrypoints.py
           sparse-checkout-cone-mode: false
 
+      # The base's scripts/ci copy is frozen (RFD 0284: cmux-infra owns it, and the CI-copy guard refuses edits
+      # here), so its registry validator kept a base-tree read that took 83-99 s in this job's blobless clone, past
+      # the test-registry check's 30 s bound, and failed every PR touching a workflow or test (cmux-infra#9139 fixed
+      # it there). Lay ci-stable's copy over base/scripts/ci like every other job that runs these scripts.
+      # Use the local base sparse-checkout copy instead of a remote manaflow-ai/cmux@... action ref: a remote
+      # ref makes Set up job download a full monorepo tarball (33-55 s on every PR; runs 49699852961, 49702189094,
+      # 49702202337).
+      - name: Lay ci-stable scripts/ci over the base scripts (RFD 0284)
+        if: ${{ github.event.pull_request.base.ref != 'main' }}
+        timeout-minutes: 2
+        uses: ./base/.github/actions/ci-infra-lay
+        with:
+          path: base/scripts/ci
+          pin: ${{ vars.CI_INFRA_PIN }}
+
       - name: Resolve PR base and head
         id: meta
         env:
@@ -148,7 +166,6 @@ jobs:
           PR_INPUT: ${{ inputs.pr }}
           PR_NUM_EVENT: ${{ github.event.pull_request.number }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
@@ -157,7 +174,7 @@ jobs:
             {
               echo "pr=$PR_NUM_EVENT"
               echo "base_ref=$PR_BASE_REF"
-              echo "base_sha=$PR_BASE_SHA"
+              echo "base_sha=$(git -C base rev-parse HEAD)"
               echo "head_sha=$PR_HEAD_SHA"
               echo "draft=$PR_DRAFT"
             } >> "$GITHUB_OUTPUT"
@@ -186,35 +203,32 @@ jobs:
           # The pull request's own change is BASE...HEAD: its lines and commits since the merge base, as
           # GitHub's diff shows them. A --depth=1 head has no parent, so `git merge-base` found nothing
           # ("no merge base" from check-profanity.py) and BASE..HEAD counted base commits the head lacks
-          # as this change's files. GitHub's compare names the merge base and how many commits the head
-          # has past it: fetch the base tip and the merge base at depth 1 and the head that many commits
-          # deep plus one, so the head's history reaches the merge base (blobless: commits and trees only).
-          # The compare is the fast path, not the proof: when it fails, or refs/pull/N/head moved past
-          # HEAD_SHA so that depth falls short, the shared scripts/cmux-next/fetch-pr-history.sh deepens
-          # (64, 512, 4096, then whole) until `git merge-base` finds it. A merge base still out of reach
-          # fails this step as infra (::error::), never as the PR's NEEDS_FIX.
+          # as this change's files. Find the merge base with git alone: GitHub's compare endpoint spends
+          # the workflow token's hourly API budget, shared by every run in the repo, and a spent budget
+          # failed this step with a 403 for a PR that was fine. Fetch both tips shallow, then deepen
+          # both until their histories meet (blobless: commits and trees only; git transport is not
+          # metered like the REST API).
           fetch() {
-            timeout 45 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
+            timeout 60 git -C pr-head -c "http.https://github.com/.extraheader=$auth" \
               fetch --quiet --no-tags --no-recurse-submodules --filter=blob:none "$@"
           }
-          compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE_SHA}...${HEAD_SHA}?per_page=1" \
-            --jq '"\(.merge_base_commit.sha) \(.ahead_by)"' 2>/dev/null)" || compare=""
-          merge_base="${compare% *}" ahead="${compare#* }"
-          if [[ "$merge_base" =~ ^[0-9a-f]{40}$ && "$ahead" =~ ^[0-9]+$ ]]; then
-            fetch --depth=1 pr-head "$BASE_SHA" "$merge_base"
-            fetch --depth="$((ahead + 1))" pr-head "refs/pull/$PR_NUM/head" || fetch --depth="$((ahead + 1))" pr-head "$HEAD_SHA"
-          else
-            echo "::warning::GitHub compare ${BASE_SHA}...${HEAD_SHA} gave no merge base (got '${compare}'); deepening to find it"
-            merge_base=""
-          fi
-          if [ -z "$merge_base" ] || ! git -C pr-head cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null \
-            || [ "$(git -C pr-head merge-base "$merge_base" "$HEAD_SHA" 2>/dev/null)" != "$merge_base" ]; then
-            (
-              n="${GIT_CONFIG_COUNT:-0}"
-              export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
-              cd pr-head && bash ../base/scripts/cmux-next/fetch-pr-history.sh "$HEAD_SHA" "$BASE_SHA" "$HEAD_SHA" pr-head
-            ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
-            merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
+          fetch --depth=20 pr-head "$BASE_SHA" "refs/pull/$PR_NUM/head" || fetch --depth=20 pr-head "$BASE_SHA" "$HEAD_SHA"
+          merge_base=""
+          for deepen in 100 400 1600 6400; do
+            merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+            [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]] && break
+            fetch --deepen="$deepen" pr-head "$BASE_SHA" "$HEAD_SHA"
+          done
+          merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)"
+          if ! [[ "$merge_base" =~ ^[0-9a-f]{40}$ ]]; then
+              # Last resort, the shared deepening script (64, 512, 4096, then whole). A merge base still out of
+              # reach fails this step as infra (::error::), never as the PR's NEEDS_FIX.
+              (
+                n="${GIT_CONFIG_COUNT:-0}"
+                export GIT_CONFIG_COUNT="$((n + 1))" "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$n=$auth"
+                cd pr-head && bash ../base/scripts/cmux-next/fetch-pr-history.sh "$HEAD_SHA" "$BASE_SHA" "$HEAD_SHA" pr-head
+              ) || { echo "::error::infra: could not fetch ${HEAD_SHA} back to its merge base with ${BASE_SHA}; not a finding of this PR"; exit 1; }
+              merge_base="$(git -C pr-head merge-base "$BASE_SHA" "$HEAD_SHA")"
           fi
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           git -C pr-head diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths.txt"
@@ -235,6 +249,15 @@ jobs:
             # and every tests/test_*.py. Same paths as agent_preflight.py's check_test_registry.
             if grep -qE '^(tests/test_[^/]+\.py|tests/test-execution\.d/|\.github/workflows/)' "$RUNNER_TEMP/changed-paths.txt"; then
               printf '%s/\n' .github ci tests scripts
+            fi
+            # acpmux-protocol (check-swift-acpmux-protocol.py) scans every Swift source of the app and renders
+            # the pane policy: without them it finds no names, so each allowlist entry reads as unused and the
+            # check fails. Same trigger paths as agent_preflight.py's check_acpmux_protocol.
+            if grep -qE '^(cmux-tui/crates/acpmux/spec/acpmux-protocol\.json|cmux-tui/crates/cmux-agent-pane-policy/policy\.json|scripts/ci/swift-acpmux-protocol-allowlist\.txt|Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/)' "$RUNNER_TEMP/changed-paths.txt"; then
+              printf '%s\n' \
+                "Packages/macOS/CmuxNext/Sources/" \
+                "cmux-tui/crates/cmux-agent-pane-policy/policy.json" \
+                "scripts/cmux-next/gen-agent-pane-policy-swift.py"
             fi
             # no-godfiles sums a Swift type over every file of its module: a changed Sources file brings its module.
             sed -nE 's#^(Packages/macOS/CmuxNext/Sources/[^/]+)/.+\.swift$#\1/#p' "$RUNNER_TEMP/changed-paths.txt"

@@ -3,7 +3,7 @@ public import CmuxNextSettings
 import CryptoKit
 public import Foundation
 
-/// The disk tier under ``AgentPaneTailCache``: each chat's kept tail as one small JSON file, so a
+/// The disk tier under ``AgentPaneTailCache`` (and, with its own folder, ``AgentPaneChatSnapshots``): each chat's kept tail as one small JSON file, so a
 /// chat opened from the sidebar or a link draws its last read rows before acpmux's attach answers,
 /// also right after the app restarted, when the memory tier is empty (Leo, 2026-11-05: "there's
 /// stuff opening up subagents or opening up other sessions. Those need to be fast. There's no
@@ -24,6 +24,15 @@ public import Foundation
 /// File names are a hash of the session id, so no id names a path. ``clear()`` (sign-out) removes
 /// the whole folder. The app has one per folder, from ``AgentPaneStateFiles/tails(in:)``, so the
 /// quit awaits its queued saves with the other state files' (#36492 review F3).
+///
+/// Saves wait ``persistWindow`` for newer ones: every chat snapshot puts its drawn copy and hands its
+/// chat's whole tail over again (App.tsx `watchChatSnapshot`, at most every 10 s per chat on screen),
+/// and with a 0.25 s (tails) or 0.02 s (copies) window each was a fresh file of up to 256 KiB with an
+/// fsync. On a Mac with about twenty live chats these were the largest writer in a 2.1 GB, 50 min
+/// disk-writes report (cmux#85350). This launch reads through memory and through ``read(_:)`` and
+/// ``readRecent(limit:maxTotalBytes:)``, which run what is pending first, and the quit runs it too
+/// (``AgentPaneStateFiles/drained()``): only a crash loses the last window. A removal (a forgotten
+/// chat) is written at once.
 public nonisolated final class AgentPaneTailDisk: Sendable {
     public let directory: URL
     private let queue: DispatchQueue
@@ -36,6 +45,8 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     public static let files = 500
     /// Most bytes one folder's files add up to: twenty full files, the bound when it was by count.
     public static let totalBytes = 20 * AgentPaneTailCache.bytes
+    /// How long a save waits for a newer one of its file before it is written.
+    public static let persistWindow: TimeInterval = 60
     /// Whether a file read back is one this keeps (a tail, by default); one that is not is removed.
     private let accepts: @Sendable (JSONValue) -> Bool
     /// Told each time a ``read(_:)`` is queued, before it runs (a test holds the queue there).
@@ -59,7 +70,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         self.readQueued = readQueued
         let queue = DispatchQueue(label: "com.cmuxterm.app.next.agent-pane.tail-disk", qos: qos)
         self.queue = queue
-        writer = CoalescingFileWriter(queue: queue, window: qos == .utility ? CoalescingFileWriter.defaultWindow : 0.02)
+        writer = CoalescingFileWriter(queue: queue, window: Self.persistWindow)
     }
 
     /// The file chat `sessionId`'s tail is kept in.
@@ -72,7 +83,9 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     public func write(_ tail: JSONValue?, for sessionId: String) {
         let file = url(for: sessionId)
         guard let tail else {
+            // A forgotten chat's copy goes now: a crash in the window must not bring it back.
             writer.save(to: file) { nil }
+            writer.flushNow()
             return
         }
         let limitBytes = limitBytes, directory = directory
@@ -108,6 +121,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         let directory = directory
         let limitBytes = limitBytes
         let accepts = accepts
+        writer.flushNow()
         return await withCheckedContinuation { (done: CheckedContinuation<[(sessionId: String, tail: JSONValue)], Never>) in
             queue.async {
                 let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]

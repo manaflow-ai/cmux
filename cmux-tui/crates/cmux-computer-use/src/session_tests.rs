@@ -106,10 +106,7 @@ fn opening_a_session_removes_expired_results_from_its_file() {
     let second = Sessions::open(Some(&dir));
     assert_eq!(second.prior(key, "expired"), Prior::New);
     assert_eq!(second.prior(key, "started"), Prior::Interrupted);
-    assert_eq!(
-        second.prior(key, "recent"),
-        Prior::Finished("synthetic-current-result".into())
-    );
+    assert_eq!(second.prior(key, "recent"), Prior::Finished("synthetic-current-result".into()));
     let disk: SessionFile = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(disk.calls.len(), 2);
     assert!(!std::fs::read_to_string(&path).unwrap().contains("synthetic-old-content"));
