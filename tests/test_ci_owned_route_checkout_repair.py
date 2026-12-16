@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Every checkout of a job that can take the owned GCP build lane repairs a reused workspace.
 
-The owned build-lane runners (cmux-need-l, and cmux-need-xl, the nightly label the tree jobs
-take since cmux #48261, renamed in #76467) are persistent: jobs share one
+The GCP build-lane runners (cmux-need-l) are persistent: jobs share one
 _work/cmux/cmux. After an earlier job's sparse checkout, actions/checkout's full checkout
 there stopped at "not uptodate; will not remove from working tree" with HEAD at the right
 commit and tracked files missing: proof run 44398113924's `publish to R2` failed on
@@ -24,7 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 REPAIR = "Repair a reused self-hosted checkout"
-OWNED = ("cmux-need-l", "cmux-need-xl")
+OWNED = "cmux-need-l"
 FILES = ("cmux-tui-artifacts.yml", "cmux-tui-build-package.yml", "cmux-tui-tree-request.yml", "cloud-vm-image-roll.yml")
 
 
@@ -32,7 +31,7 @@ def owned_jobs(workflow: dict) -> dict[str, dict]:
     jobs = {}
     for name, job in workflow["jobs"].items():
         runs_on = str(job.get("runs-on", ""))
-        if any(label in runs_on for label in OWNED) or "linux_runner" in runs_on:
+        if OWNED in runs_on or "linux_runner" in runs_on:
             jobs[name] = job
     return jobs
 
