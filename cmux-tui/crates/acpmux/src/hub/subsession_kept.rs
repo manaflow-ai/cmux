@@ -30,10 +30,15 @@ impl Drop for KeptWorktree {
     fn drop(&mut self) {
         if !self.kept {
             let (folder, held, made) = (self.folder.clone(), self.held.clone(), self.made.clone());
-            std::thread::spawn(move || {
+            let remove = move || {
                 let at = crate::subsession_worktree::Dir::held(&folder, held.as_deref());
-                crate::subsession_worktree::remove_worktree(at, &made)
-            });
+                crate::subsession_worktree::remove_worktree(at, &made);
+            };
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn_blocking(remove);
+            } else {
+                remove();
+            }
         }
     }
 }

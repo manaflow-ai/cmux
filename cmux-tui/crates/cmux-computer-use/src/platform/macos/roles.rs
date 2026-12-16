@@ -982,9 +982,13 @@ pub fn unanswered_windows_message(
     priority: Option<i32>,
 ) -> String {
     let why = match priority {
+        // retry-prompt-ok: bringing the app to the front takes focus from what the person is doing, so the
+        // caller chooses it; the call does not activate apps on its own
         Some(p) if p <= BACKGROUND_PRIORITY_MAX => format!(
             "macOS runs it at background priority {p} (App Nap: it was launched in the background and never activated) and this Mac is too busy to schedule it; bring it to the front once (launch_app, or click it), then retry"
         ),
+        // retry-prompt-ok: the call already waited `seconds` for it; waiting longer or moving on is the caller's
+        // call, and a hung app may never answer
         _ => "it is busy or hung; retry when it answers".to_string(),
     };
     format!(
