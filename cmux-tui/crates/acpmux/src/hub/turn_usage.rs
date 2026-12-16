@@ -360,6 +360,13 @@ impl Hub {
     pub(super) fn emit_antigravity_turn_signals(&self, session: &Session, result: &Value) {
         let existing_usage = session.read_meta(|m| m.usage.clone());
         let signals = antigravity_turn_signals(result, existing_usage.as_ref());
+        if let Some(usage_update) = signals.usage_update.as_ref() {
+            {
+                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                meta.usage = Some(usage_update.clone());
+            }
+            self.save_meta(session);
+        }
         if let Some(compaction) = signals.compaction {
             let msg = json!({
                 "jsonrpc": "2.0",
@@ -369,11 +376,6 @@ impl Hub {
             self.append(session, "in", "compaction", msg);
         }
         if let Some(usage_update) = signals.usage_update {
-            {
-                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                meta.usage = Some(usage_update.clone());
-            }
-            self.save_meta(session);
             let msg = json!({
                 "jsonrpc": "2.0",
                 "method": crate::rpc::method::SESSION_UPDATE,
