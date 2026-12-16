@@ -426,13 +426,15 @@ final class ChatNativeRowCell: UICollectionViewCell {
             let element = ChatHitElement(accessibilityContainer: contentView)
             element.accessibilityFrameInContainerSpace = area.frame
             var label = area.label
-            if let file = area.file, actions.viewed.contains(file) { label += ", viewed" }
+            if let file = area.file, actions.viewed.contains(file) {
+                label = String(localized: "mobile.agentChat.ax.viewedFile", defaultValue: "\(label), viewed", bundle: .module)
+            }
             element.accessibilityLabel = label
             element.accessibilityTraits = .button
             // A drawn disclosure is always a closed one; open, its row is SwiftUI, which says "Expanded".
             if area.isDisclosure {
-                element.accessibilityHint = "Shows details"
-                element.accessibilityValue = "Collapsed"
+                element.accessibilityHint = String(localized: "mobile.agentChat.ax.showsDetails", defaultValue: "Shows details", bundle: .module)
+                element.accessibilityValue = ChatSpokenCounts.disclosure(open: false)
             }
             element.activate = { [weak self] in
                 guard let self, index < self.hits.count else { return }

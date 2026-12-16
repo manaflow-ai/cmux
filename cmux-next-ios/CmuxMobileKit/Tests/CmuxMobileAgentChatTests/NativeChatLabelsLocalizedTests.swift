@@ -53,5 +53,9 @@ import Testing
         #expect(de("Previous Turn") == "Vorheriger Durchgang")
         #expect(de("Voice Mode") == "Sprachmodus")
         #expect(de("Show more") == "Mehr anzeigen")
+        // The drawn (UIKit) rows: their disclosure hint and the answer's Copy, Share and Retry hits.
+        #expect(de("mobile.agentChat.ax.showsDetails") == "Zeigt Details")
+        #expect(de("mobile.agentChat.ax.viewedFile") == "%@, angesehen")
+        #expect(PromptMenuText.retry == "Retry")
     }
 }
