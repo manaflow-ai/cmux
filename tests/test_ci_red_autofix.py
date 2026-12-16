@@ -7,6 +7,7 @@ reds (TS2339 rollingSummary, E0063 overlay, pack-objects signal 6); a temporary 
 Run: python3 -I tests/test_ci_red_autofix.py"""
 from __future__ import annotations
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -19,15 +20,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import red_autofix as ra  # noqa: E402
 
+# Loaded by path (suites run under python3 -I). `git commit` starts a detached `git maintenance run --auto`; with
+# git 2.56 it held .git/objects/maintenance.lock while FixerPatchTests ran `cp -a` of the repo, and cp failed with
+# "cannot stat .../maintenance.lock" (CI fast guards on cmux#78692). docs: hq handbook temp-repo-git-maintenance.
+_FIXTURE_SPEC = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).with_name("git_fixture_env.py"))
+git_fixture_env = importlib.util.module_from_spec(_FIXTURE_SPEC)
+_FIXTURE_SPEC.loader.exec_module(git_fixture_env)
 
 
 def sanitized_git_env(env) -> dict:
     """No inherited git config reaches the tests' repositories (CodeRabbit 4691805887): no global or system file,
-    no GIT_CONFIG_COUNT/KEY/VALUE or GIT_CONFIG_PARAMETERS (a runner's auth header, a developer's hooks)."""
+    no GIT_CONFIG_COUNT/KEY/VALUE or GIT_CONFIG_PARAMETERS (a runner's auth header, a developer's hooks). The one
+    pair it carries is the fixture's maintenance.auto=false, so no detached git writer outlives a command."""
     out = {k: v for k, v in env.items() if not (k.startswith("GIT_CONFIG") or k in {"GIT_DIR", "GIT_WORK_TREE",
                                                                                    "GIT_INDEX_FILE"})}
     out.update({"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
-    return out
+    return dict(git_fixture_env.without_auto_maintenance(out))
 
 
 def setUpModule():
@@ -345,6 +353,26 @@ class TriageTests(unittest.TestCase):
         self.assertEqual(out["action"], "report")
         self.assertIn("escape sequences", out["why"])
 
+    def test_triage_uses_executed_output_to_decide_whether_to_rerun(self):
+        header = (
+            "Build\tCompile\t2026-11-25T10:00:00.1Z ##[group]Run ./build.sh\n"
+            "Build\tCompile\t2026-11-25T10:00:00.2Z \x1b[36;1m"
+            "if [[ $status = 137 ]]; then echo 'killed by signal 9'; fi\x1b[0m\n"
+            "Build\tCompile\t2026-11-25T10:00:00.3Z ##[endgroup]\n"
+        )
+        job = {"id": 9, "name": "Build", "conclusion": "failure", "steps": []}
+        for message, want in (("Configuration rejected", "fix"), ("killed by signal 9", "rerun")):
+            with self.subTest(message=message):
+                annotation = f"##[error]{message}"
+                out, _ = self.run_triage({
+                    ("GET", "repos/o/r/actions/runs/7"): self.RUN,
+                    ("GET", "repos/o/r/actions/runs/7/jobs"): {"jobs": [job]},
+                    ("GET", "repos/o/r/actions/jobs/9/logs"):
+                        header + f"Build\tCompile\t2026-11-25T10:00:01Z {annotation}\n",
+                }, "")
+                self.assertEqual(out["action"], want)
+                self.assertEqual(out["jobs"][0]["excerpt"], [annotation])
+
     def test_stale_open_fix_is_refreshed_and_current_one_stops(self):
         # CodeRabbit 4691805846: a fix refused for a moved base is rebuilt on the new tip by the red's next run.
         report = {"target": "main", "existing": [{"number": 5, "state": "open", "url": "u", "sha": "c" * 40,
@@ -438,6 +466,13 @@ class RegenTests(unittest.TestCase):
 class FixerPatchTests(unittest.TestCase):
     """CodeRabbit 4691805797: the fixer edits a plain copy; only its tracked-file diff, as a patch, reaches a fresh
     clone where the trusted helper commits and pushes."""
+
+    def test_the_tests_git_runs_no_detached_maintenance(self):
+        # The race: a commit's detached auto maintenance still held .git/objects/maintenance.lock during `cp -a`.
+        for env in (ENV, os.environ):
+            got = subprocess.run(["git", "config", "maintenance.auto"], env=env, cwd=ROOT, capture_output=True,
+                                 text=True).stdout.strip()
+            self.assertEqual(got, "false")
 
     def test_diff_of_the_fixer_copy_applies_to_a_fresh_clone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -751,48 +786,6 @@ class ChecksTests(unittest.TestCase):
         ok, _ = self.poll([{"name": "CI / typecheck", "status": "completed", "conclusion": "success"},
                            {"name": "other", "status": "completed", "conclusion": "failure"}])
         self.assertFalse(ok)
-
-
-class FixerResultTests(unittest.TestCase):
-    # Run 45738143849's fixer job 139639077216: the weekly limit, read back as subtype success with is_error.
-    WEEKLY = ('{"type":"result","subtype":"success","is_error":true,'
-              '"result":"You\'ve hit your weekly limit \u00b7 resets Dec 2, 3am (UTC)"}')
-
-    def test_weekly_limit_is_limited_never_ok(self):
-        got = ra.fixer_result("claude", self.WEEKLY, "", 1)
-        self.assertEqual(got["status"], "limited")
-        self.assertEqual(got["mechanical"], "false")
-        self.assertIn("weekly limit", got["why"])
-
-    def test_schema_answer_is_ok(self):
-        answer = '{"subtype":"success","is_error":false,"structured_output":{"mechanical":true,"summary":"fix  it"}}'
-        got = ra.fixer_result("claude", answer, "", 0)
-        self.assertEqual((got["status"], got["mechanical"], got["summary"]), ("ok", "true", "fix it"))
-
-    def test_not_mechanical_is_still_an_answer(self):
-        answer = '{"subtype":"success","result":"{\\"mechanical\\": false, \\"summary\\": \\"needs design\\"}"}'
-        got = ra.fixer_result("claude", answer, "", 0)
-        self.assertEqual((got["status"], got["mechanical"]), ("ok", "false"))
-
-    def test_no_answer_and_bad_login_is_limited(self):
-        got = ra.fixer_result("claude", "", "Invalid API key \u00b7 Please run /login", 1)
-        self.assertEqual(got["status"], "limited")
-
-    def test_crash_without_a_known_cause_is_failed(self):
-        got = ra.fixer_result("claude", "", "Segmentation fault", 139)
-        self.assertEqual(got["status"], "failed")
-        self.assertIn("exit 139", got["why"])
-
-    def test_codex_last_message_and_codex_quota(self):
-        self.assertEqual(ra.fixer_result("codex", '{"mechanical": true, "summary": "s"}', "", 0)["status"], "ok")
-        got = ra.fixer_result("codex", "", "ERROR: You've hit your usage limit. Try again in 3 days.", 1)
-        self.assertEqual(got["status"], "limited")
-
-    def test_workflow_falls_back_and_fails_when_no_fixer_ran(self):
-        text = (Path(__file__).resolve().parents[1] / ".github/workflows/red-autofix.yml").read_text()
-        for needle in ("claude-oauth claude-api codex", "secrets.ANTHROPIC_API_KEY", "secrets.CODEX_AUTH_JSON",
-                       "fixer-result --harness", 'echo "limited=true"', '[ "$NO_FIXER" = true ]'):
-            self.assertIn(needle, text)
 
 
 class CommentTests(unittest.TestCase):

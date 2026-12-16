@@ -145,6 +145,35 @@ class ExtractionTests(unittest.TestCase):
         self.assertFalse(MODULE.app_host_ran([{"name": "macos / macOS compile admission", "conclusion": "failure"}]))
 
 
+    def test_missing_shards_are_not_a_complete_baseline(self):
+        # The complete matrix from main full-suite run 49158033630, in API order.
+        jobs = [{"name": f"macos / app-host unit tests ({n}/7)", "conclusion": "success"}
+                for n in (6, 5, 4, 1, 7, 2, 3)]
+        self.assertTrue(MODULE.app_host_ran(jobs))
+        for omitted in range(len(jobs)):
+            with self.subTest(omitted=omitted):
+                self.assertFalse(MODULE.app_host_ran(jobs[:omitted] + jobs[omitted + 1:]))
+        self.assertFalse(MODULE.app_host_ran(jobs[:1]))
+
+    def test_duplicate_or_inconsistent_shard_numbers_are_not_a_baseline(self):
+        jobs = [{"name": f"macos / app-host unit tests ({n}/7)", "conclusion": "failure"}
+                for n in range(1, 8)]
+        self.assertFalse(MODULE.app_host_ran(jobs[:-1] + [jobs[0]]))
+        self.assertFalse(MODULE.app_host_ran(jobs + [jobs[0]]))
+        for name in ("macos / app-host unit tests (7/8)", "macos / app-host unit tests (8/7)",
+                     "macos / app-host unit tests (0/7)", "macos / app-host unit tests (7/0)"):
+            with self.subTest(name=name):
+                self.assertFalse(MODULE.app_host_ran(jobs[:-1] + [dict(jobs[-1], name=name)]))
+
+    def test_complete_historical_matrix_sizes_are_accepted(self):
+        for total in (1, 4, 7, 8):
+            with self.subTest(total=total):
+                jobs = [{"name": f"macos / app-host unit tests ({n}/{total})",
+                         "conclusion": "success" if n % 2 else "failure"}
+                        for n in range(total, 0, -1)]
+                self.assertTrue(MODULE.app_host_ran(jobs))
+
+
 class CrashTests(unittest.TestCase):
     def test_a_restarted_batch_names_the_test_the_app_died_under_and_the_crash(self):
         crash = MODULE.host_crash(CRASH_LOG, (), "7", "https://job/7")

@@ -33,7 +33,10 @@ env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
   # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
 
 jobs:
   evidence:
@@ -56,17 +59,20 @@ jobs:
     # secret-jit pool (each a second grade of a head already graded, and each cancelling the push's grade in
     # flight), while risk evidence waited p50 4.5 min (peak 7-12) in that pool's queue for a 0.3 min grade.
     # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')))) }}
+    # The agent test reads names a fork chooses (its head branch, its login), so it holds only with the
+    # same-repository check in its own `&&`: a fork's pull request never starts this job on a name
+    # (tests/test_pr_target_trust_gate.py). Every other event and every label/edit skip keep running as before.
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')))) }}
     name: ${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) && 'risk evidence label (ignored)' || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) && 'risk evidence title edit (ignored)' || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')) && 'risk evidence review bot edit (ignored)' || 'risk evidence' }}
     concurrency:
       group: risk-evidence-${{ github.event.pull_request.number }}${{ (((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))) && format('-ignored-{0}', github.run_id) || '' }}
       cancel-in-progress: true
     # The PR control one-job JIT label, not the secret one: this is a PR verdict hop (one-job ephemeral, so App keys
     # stay safe), and cmuxterm-hq runner_pool.py serves PR_CONTROL_JIT_LABEL at CONTROL_PRIORITY
-    # with a verdict quota share (VERDICT_QUOTA_LABELS names risk evidence). On cmux-gcp-secret-jit-x64 it queued
+    # with a verdict quota share (VERDICT_QUOTA_LABELS names risk evidence). On cmux-need-secret it queued
     # behind ci-failure-attribution's bulk: 2026-11-27 12:46Z, 133 queued there (42 Attribute, 32 risk evidence),
     # p90 wait 539 s, while the PR control label had nothing queued; #61609's 26 s job waited 11.6 min.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-pr-control-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate-control' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 10  # the grade, plus the grade step's RATE_LIMIT_WAIT_S (420 s) wait for a refused budget; at most cron_concurrency's TRIVIAL_TIMEOUT_MINUTES
     permissions:
       contents: read
@@ -398,6 +404,8 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           LABEL: ${{ steps.grade.outputs.label }}
+          # The event's own copy of the labels: a PR that already has a risk label needs no label read.
+          EVENT_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: |
           create_labels() {
             for tier in low normal high; do
@@ -408,18 +416,28 @@ jobs:
               --description "A maintainer looked at this high-risk PR (agents never add it)" 2>/dev/null || true
           }
           labels() { gh pr view "$NUMBER" --repo "$REPO" --json labels --jq '.labels[].name'; }
-          if [ -z "${READ_TOKEN:-}" ] || ! current=$(GH_TOKEN="$READ_TOKEN" labels); then
+          if grep -qE '(^| )risk:(low|medium|normal|high)( |$)' <<<"$EVENT_LABELS"; then
+            current=$(tr ' ' '\n' <<<"$EVENT_LABELS")
+          elif [ -z "${READ_TOKEN:-}" ] || ! current=$(GH_TOKEN="$READ_TOKEN" labels); then
             current=$(labels)
           fi
           # risk:medium is the old name for risk:normal.
+          # REST, not `gh pr edit`: the runners' gh reads repository.pullRequest.projectCards, which GitHub refuses
+          # ("Projects (classic) is being deprecated"), so every edit failed and fell into create_labels and a second
+          # failing edit: six GITHUB_TOKEN calls a run, and no label set.
+          add_label() { gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$1" --silent; }
           for old in $(grep -E '^risk:(low|medium|normal|high)$' <<<"$current" || true); do
-            [ "$old" = "$LABEL" ] || gh pr edit "$NUMBER" --repo "$REPO" --remove-label "$old"
+            [ "$old" = "$LABEL" ] || gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$old" --silent
           done
           if ! grep -qx "$LABEL" <<<"$current"; then
-            gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL" || {
+            if ! err=$(add_label "$LABEL" 2>&1 >/dev/null); then
+              printf '%s\n' "$err" >&2
+              # Create the labels only when the label is missing: a refused token (spent hour, 403) made 5 more
+              # calls per run on the same empty pool (16 of risk tier's 52 calls, 2026-12-11 12:00Z).
+              grep -qi "not found" <<<"$err" || exit 1
               create_labels
-              gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL"
-            }
+              add_label "$LABEL"
+            fi
           fi
 
       - name: Log the glaeda-route App budget after
@@ -453,6 +471,22 @@ jobs:
           sparse-checkout: |
             scripts/ci/merge_freeze.py
           sparse-checkout-cone-mode: false
+      # The merge freeze status's second token: the cmux-bot App's, statuses write, its own hour. GITHUB_TOKEN's
+      # installation hour runs out (cmux#84508 at a3ec416c, 2026-12-15 14:37Z: 0 calls left, the POST refused, and
+      # the head never got the status).
+      - name: Mint the merge freeze status token (cmux-bot, statuses write)
+        id: freeze-status-token
+        if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
+          skip-token-revoke: true
       - name: Check the pull request against open freezes (merge freeze status)
         if: ${{ !cancelled() && vars.MERGE_FREEZE_OWN_RUNNER != '1' && !github.event.pull_request.draft }}
         continue-on-error: true
@@ -461,6 +495,7 @@ jobs:
           GH_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) || github.token }}
           GH_FALLBACK_TOKEN: ${{ github.token }}
           STATUS_TOKEN: ${{ github.token }}
+          STATUS_FALLBACK_TOKEN: ${{ steps.freeze-status-token.outputs.token }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           BASE: ${{ github.event.pull_request.base.ref }}
@@ -492,17 +527,28 @@ jobs:
             *) state=failure; desc="Could not read the merge freezes (exit $status)" ;;
           esac
           { printf '### merge freeze: %s\n\n%s\n' "$state" "$desc"; [ -z "$out" ] || printf '\n```\n%s\n```\n' "$out"; } >> "$GITHUB_STEP_SUMMARY"
-          # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
-          # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
-          # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
+          # The status is a report, posted on GITHUB_TOKEN and, when GitHub refuses that, on the cmux-bot status token
+          # (STATUS_FALLBACK_TOKEN, its own hour). cmux#84508 at a3ec416c (2026-12-15 14:37Z): GITHUB_TOKEN had 0 calls
+          # left, the one POST was refused, and the head never got `merge freeze / merge freeze`, with only a warning to
+          # say so. Leo, 2026-12-15: "reducing bullshit!" Every head gets the status; one that no token could post gets
+          # an ::error naming it. The step still ends green: on cmux#55855 run 46224681913 (2026-11-29 04:31:53Z) a
+          # step error one above the job's real red (a takeback) was read as its cause.
           # Not paced (API_CALL_LOG_PACE=off): the api_call_log gh shim slept up to 120 s before this one report
           # POST whenever the GITHUB_TOKEN hour was ahead of pace, 122 of the job's ~150 s (job 142316003406,
-          # 2026-12-01 01:14:28Z `job-token-pace: ... waited=120`), about 2 of risk evidence's 8.3k runner-min a day
-          # per graded run. One call per graded head is a rounding error on the hour; a refusal is the warning below.
-          if ! err=$(API_CALL_LOG_PACE=off GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
-            -f state="$state" -f context="merge freeze / merge freeze" \
-            -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
-            echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          # 2026-12-01 01:14:28Z `job-token-pace: ... waited=120`). One call per graded head is a rounding error.
+          posted="" err=""
+          for token in "$STATUS_TOKEN" "${STATUS_FALLBACK_TOKEN:-}"; do
+            [ -n "$token" ] || continue
+            if err=$(API_CALL_LOG_PACE=off GH_TOKEN="$token" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+              -f state="$state" -f context="merge freeze / merge freeze" \
+              -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
+              posted=1
+              break
+            fi
+            echo "::warning title=merge freeze status refused::$state was refused on one token; trying the next: $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
+          done
+          if [ -z "$posted" ]; then
+            echo "::error title=merge freeze status not posted::$state was not posted: every status token was refused (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
           fi
 
       # Only an unowned takeback warns here (any tier), and the check stays green: a squash from a stale base
