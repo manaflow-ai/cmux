@@ -98,7 +98,7 @@ extension PaneController {
     private func prependOwnRows(to menu: NSMenu, tab id: String, model: TabModel?) {
         let toggle = model.map { terminalChatSwitchRows(tab: id, model: $0) } ?? []
         let content = stripModel.selectedID?.rawValue == id ? view.toolbar?.contentRows() ?? [] : []
-        Self.prepend(toggle + content, to: menu)
+        TabMenuRows.prepend(toggle + content, to: menu)
     }
 
     /// Switch to Chat or Switch to Terminal for tab `id` (`model`) on half of a terminal and chat pair, else none:
@@ -117,13 +117,6 @@ extension PaneController {
         let rows = menu.items
         menu.removeAllItems()
         return rows
-    }
-
-    /// Puts `rows` first in `menu`, a separator after them.
-    static func prepend(_ rows: [NSMenuItem], to menu: NSMenu) {
-        guard !rows.isEmpty else { return }
-        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-        for (index, row) in rows.enumerated() { menu.insertItem(row, at: index) }
     }
 
     /// Toggle Terminal and Chat (`palette.toggleTerminalChat`): the tab right-click's row runs it, as its key does.
