@@ -38,6 +38,11 @@ BLOBS = {PRODUCER: "50cb2538fa3fab8a5e78e0d44a660cec37b7d3c4",
 # valid for its retention window and require both new files as a pair.
 TAG_ROUTE = {**BLOBS, PRODUCER: "c5108e79e7c02dc3ffaffd01ecab71d702f58d2e",
              ".github/scripts/public_release_tag.py": "6209948635e13392515c3290f1cf0aa26fe602ae"}
+# The 2.0.0 RC adds a tag-push reuse path. Only a manual preparation from
+# this exact source can supply receipts. Never fall back to an older pair here.
+RC_200_SOURCE = "66d4e8493906b7abc2a573e16bca38f3abdc9fbd"
+RC_200 = {**BLOBS, PRODUCER: "29ae5fbb5170f605acc69a6a6d4f844c2a1651e3",
+          ".github/scripts/public_release_tag.py": "c337460cf7ada749617a33b9848f89e56b760ccc"}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
           "manifest.json", "checksums.txt", "THIRD_PARTY_LICENSES.txt")} | {
@@ -84,7 +89,12 @@ def producer(c, read):
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
     workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]
-    expected = TAG_ROUTE if workflow == TAG_ROUTE[PRODUCER] else BLOBS
+    if c["source"] == RC_200_SOURCE:
+        require(run["head_branch"] == "rc/v2.0.0" and c["tag"] == "v2.0.0" and c["build"] == "117",
+                "wrong 2.0.0 preparation")
+        expected = RC_200
+    else:
+        expected = TAG_ROUTE if workflow == TAG_ROUTE[PRODUCER] else BLOBS
     for file, blob in expected.items():
         actual = workflow if file == PRODUCER else read(f"contents/{file}?ref={c['source']}")["sha"]
         require(actual == blob, "unreviewed producer")
