@@ -4,11 +4,11 @@
 //! `antigravity`) whatever `--gemini-dir` names, so every added account's sign-in replaced the
 //! last one there and wrote nothing into the account's folder: acpmux then read the new account
 //! as signed out and removed it (cmux-next 2026-12-15, "The sign-in didn't finish"). `agy` finds
-//! that keychain through `$HOME/Library/Keychains`. Depending on the CLI and keychain state,
-//! a new login can land in that keychain or in the private home's token file.
+//! that keychain through `$HOME/Library/Keychains`; with no item there it reads and writes
+//! `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` instead.
 //!
 //! So an added account runs with `HOME` set to a folder of its own beside its store: `.gemini`
-//! there is the account's store, `Library/Keychains` holds an unlocked keychain of its own
+//! there is the account's store, `Library/Keychains` holds an empty, unlocked keychain of its own
 //! (no keychain at all makes macOS ask about a missing one), and every other entry of the
 //! person's home is linked in, so git, ssh and the shell tools an agent runs still find their
 //! files. The person's own keychain is never in it, so an added account never reads or replaces
@@ -117,7 +117,8 @@ fn restrict(_dir: &Path) -> io::Result<()> {
 }
 
 /// The private home's own empty keychain, made once, with no password and no auto-lock, so
-/// `agy` can use it without a missing-keychain prompt. `security` runs with `HOME` set to the private home, so the
+/// `agy`'s keychain read finds no item there (and no missing keychain to ask about) and falls
+/// back to the account's token file. `security` runs with `HOME` set to the private home, so the
 /// person's keychain search list never names it.
 fn make_keychain(home: &Path, path: &Path) -> io::Result<()> {
     if path.is_file() {

@@ -346,14 +346,7 @@ impl ReservedId {
     ) -> (String, String, Self) {
         let mut reserved = lock_reserved();
         let (id, name) = new_account(family, listed, typed, |id| {
-            // A failed add can leave a valid private login behind after its store is gone.
-            // Never count that old credential as proof of a fresh sign-in.
-            let store = account_home(user_home, id);
-            reserved.contains(id)
-                || adding_pending(id)
-                || store.exists()
-                || (family == "antigravity"
-                    && crate::agent_login::antigravity_home::private_home_of(&store).exists())
+            reserved.contains(id) || adding_pending(id) || account_home(user_home, id).exists()
         });
         reserved.insert(id.clone());
         (id.clone(), name, Self(Some(id)))

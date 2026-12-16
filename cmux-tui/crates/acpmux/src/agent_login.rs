@@ -93,7 +93,6 @@ use zeroize::Zeroizing;
 #[path = "agent_login/antigravity.rs"]
 mod antigravity;
 pub mod antigravity_home;
-pub(crate) mod antigravity_keychain;
 mod cursor_keychain;
 mod device_flow;
 pub(crate) use device_flow::pending;
@@ -798,7 +797,6 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
         Agent::Antigravity => {
             store.join("antigravity-acp/acp_token.json").is_file()
                 || store.join("antigravity-cli/antigravity-oauth-token").is_file()
-                || antigravity_keychain::present(store)
                 || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
                     let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
                     dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
@@ -1664,7 +1662,7 @@ pub async fn finish(
     // never reads (`claude_auth.rs`); its exit says it.
     let signed_in = if agent == Agent::Github {
         true
-    } else if cfg!(target_os = "macos") && matches!(agent, Agent::Cursor | Agent::Antigravity) {
+    } else if cfg!(target_os = "macos") && agent == Agent::Cursor {
         let store = store.clone();
         tokio::task::spawn_blocking(move || stored_sign_in(agent, &store, &home, true))
             .await
@@ -1700,13 +1698,7 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
         return antigravity::sign_out_gemini(cli, home);
     }
     if agent == Agent::Antigravity {
-        let cli = cli.clone();
-        let home = home.map(Path::to_owned);
-        return tokio::task::spawn_blocking(move || {
-            antigravity::sign_out_in(&cli, home.as_deref())
-        })
-        .await
-        .map_err(|_| LoginError::new(reason::FAILED, "Could not disconnect Antigravity"))?;
+        return antigravity::sign_out_in(cli, home);
     }
     let Some(args) = logout_args(agent) else {
         return Err(LoginError::new(
