@@ -108,6 +108,7 @@ class OneListOfTheExports(unittest.TestCase):
         "scripts/cmux-next/export-settings-linux.sh",         # the Linux export's entry point
         "scripts/cmux-next/tests/export-settings-linux.test.sh",     # its fixture copies the list
         "scripts/cmux-next/tests/regenerate-exports-linux.test.sh",  # its fixture writes a short list
+        "scripts/cmux-next/settings-export-key-drift.py",     # compares their keys with the base's
     )
 
     # A test's own fixture may name the exports it drives: a short copy there weakens that test,
