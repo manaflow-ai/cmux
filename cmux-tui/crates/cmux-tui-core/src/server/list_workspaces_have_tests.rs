@@ -237,6 +237,16 @@ fn a_number_outside_the_slot_places_is_part_of_the_row() {
 
 /// A `have` whose digests do not pair with its ids is refused; a digest that is not one the
 /// daemon gives is a row to send.
+/// A newer peer may add fields to `have`; an older daemon ignores them (protocol skew).
+#[test]
+fn a_have_with_an_unknown_field_still_decodes() {
+    let have: Have = serde_json::from_value(json!({
+        "ids": [1], "digests": "", "future_field": {"x": 1}
+    }))
+    .expect("unknown fields are ignored");
+    assert_eq!(have.ids, vec![1]);
+}
+
 #[test]
 fn a_have_that_does_not_add_up_is_refused_or_answered_whole() {
     let after = tree(vec![row(1, 100, "vim"), row(2, 200, "vim")]);
