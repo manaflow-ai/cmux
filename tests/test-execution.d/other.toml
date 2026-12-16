@@ -1310,6 +1310,10 @@ path = "tests/test_rc_intel_mac_support.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rc_tui_provenance.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_rc_tui_reuse.py"
 lane = "linux-guard"
 
