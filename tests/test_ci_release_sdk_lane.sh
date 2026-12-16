@@ -62,9 +62,17 @@ assert "environment" not in helper and "needs" not in helper
 steps = {step["name"]: step for step in helper["steps"]}
 assert steps["Checkout"]["with"]["ref"] == "${{ github.sha }}"
 assert steps["Checkout"]["with"]["persist-credentials"] is False
-build = steps["Build universal Ghostty CLI helper"]["run"]
+producer = steps["Build universal Ghostty CLI helper"]
+assert producer["env"]["CMUX_SKIP_ZIG_BUILD"] == "0"
+assert producer["env"]["CMUX_DISABLE_GHOSTTY_HELPER_CACHE"] == "1"
+build = producer["run"]
 assert "./scripts/build-ghostty-cli-helper.sh --universal" in build
 assert "for arch in arm64 x86_64" in build and '-verify_arch "$arch"' in build
+upload = steps["Upload universal Ghostty CLI helper"]["with"]
+download = next(step["with"] for step in jobs["build-sign-notarize"]["steps"]
+                if step["name"] == "Download universal Ghostty CLI helper")
+assert download["name"] == upload["name"] == "cmux-ghostty-cli-helper"
+assert not {"run-id", "github-token", "repository", "artifact-ids"} & download.keys()
 for job in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
     assert "build-ghostty-cli-helper" in jobs[job]["needs"]
 PY
