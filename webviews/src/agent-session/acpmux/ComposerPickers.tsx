@@ -86,6 +86,7 @@ import {
   includedOfferFor,
   includedOffers,
   includedPick,
+  resolveInferencePick,
   includedRowName,
   isLocalCmuxId,
   useCloudInference,
@@ -1010,6 +1011,7 @@ export function ComposerPickers({
         harness: target,
         model: pick.model,
         ...(pick.inferenceMode ? { inferenceMode: pick.inferenceMode } : {}),
+        ...(pick.useCredits ? { useCredits: pick.useCredits } : {}),
         ...(pick.effort ? { effort: pick.effort } : {}),
         ...(pick.fast ? { fast: true } : {}),
       });
@@ -1945,7 +1947,8 @@ export function ComposerPickers({
     entry: string | undefined,
     model: string | undefined,
     apply: () => void,
-    forcedInferenceMode?: IncludedOffer["inferenceMode"],
+    inferenceMode?: IncludedOffer["inferenceMode"],
+    useCredits?: true,
   ) => {
     const local =
       isLocalCmuxId(entry) &&
@@ -1959,22 +1962,9 @@ export function ComposerPickers({
         : entry && (onCloud || v2Chat)
           ? (includedPick(includedAll, entry, model).offer ?? includedOfferFor(includedAll, entry, model))
           : undefined;
-    // Setup and search can outlive the offer shown at the click. Never substitute another route
-    // for an explicit pick, or infer a paid route from a remembered model or provider alone.
-    if (offer?.creditsRequired && forcedInferenceMode !== "zdr") return;
-    if (
-      forcedInferenceMode &&
-      forcedInferenceMode !== offer?.inferenceMode &&
-      !(forcedInferenceMode === "zdr" && offer?.prepaidZdr)
-    )
-      return;
-    if (local && !offer) return;
-    // A dual offer is shared-data by default. The row's secondary action is the only path that turns
-    // its prepaid ZDR metadata into a pinned paid route.
-    const selectedOffer =
-      offer && forcedInferenceMode === "zdr" && offer.prepaidZdr
-        ? { ...offer, tier: "zdr" as const, inferenceMode: "zdr" as const, creditsRequired: true as const }
-        : offer;
+    const selectedOffer = resolveInferencePick(offer, inferenceMode, useCredits);
+    // A missing or changed inference offer must not fall through to an unqualified harness pick.
+    if (!selectedOffer && (offer || local || inferenceMode || useCredits)) return;
     const pick = () => {
       supersedeSetupPick();
       if (selectedOffer) cloudInference.pin(selectedOffer, local ? "local" : "cloud");
@@ -2012,6 +2002,7 @@ export function ComposerPickers({
         combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
       },
       picked.inferenceMode,
+      picked.useCredits,
     );
   const pickIncludedHarness =
     pickHarness &&
@@ -2053,8 +2044,8 @@ export function ComposerPickers({
           onPickerOpen={() => {
             if ((onThisMac && !onCloud) || (v2 && (onCloud || v2Chat))) void cloudInference.refreshIfOlder(15_000);
           }}
-          onLand={(pickedModel, _effort, inferenceMode) =>
-            applyPick(pickerHarness, pickedModel, () => land(pickedModel), inferenceMode)
+          onLand={(pickedModel, _effort, inferenceMode, useCredits) =>
+            applyPick(pickerHarness, pickedModel, () => land(pickedModel), inferenceMode, useCredits)
           }
           onEffort={(value) => {
             pending.current = undefined;

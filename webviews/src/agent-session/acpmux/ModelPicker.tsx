@@ -943,6 +943,7 @@ export function ModelPicker(given: ModelPickerProps) {
     effort?: string,
     fast?: boolean,
     inferenceMode?: ModelChoice["inferenceMode"],
+    useCredits?: true,
   ) => {
     if (pickerState(owner) !== undefined || !needsSetup(owner) || !onSetUpPick) return false;
     const login = loginFor(owner);
@@ -953,6 +954,7 @@ export function ModelPicker(given: ModelPickerProps) {
       ...(effort ? { effort } : {}),
       ...(fast ? { fast: true } : {}),
       ...(inferenceMode ? { inferenceMode } : {}),
+      ...(useCredits ? { useCredits } : {}),
       notInstalled: owner.notInstalled === true,
       ...(login ? { login } : {}),
     });
@@ -1546,12 +1548,12 @@ export function ModelPicker(given: ModelPickerProps) {
   /// The chat's level as `model` takes it: the same level, else the nearest listed, else the
   /// model's default; none if the model's levels are unknown.
   const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
-  const selectModel = (model: ModelChoice, forcedInferenceMode?: "free" | "free_zdr" | "zdr") => {
+  const selectModel = (model: ModelChoice, useCredits?: true) => {
     const owner = owners.get(model);
     if (
       model.unavailable ||
       model.defaultChoice ||
-      (model.creditsRequired && forcedInferenceMode !== "zdr") ||
+      (useCredits ? !(model.prepaidZdr || model.creditsRequired) : model.creditsRequired) ||
       !owner?.pickable ||
       cloudDisconnected(owner) ||
       blockedProbe(owner)
@@ -1561,7 +1563,7 @@ export function ModelPicker(given: ModelPickerProps) {
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
     const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
-    const inferenceMode = forcedInferenceMode ?? model.inferenceMode;
+    const inferenceMode = useCredits ? "zdr" : model.inferenceMode;
     const effort = searching
       ? landedEffort(model, parsed, harnessModes(owner).includes(parsed.mode ?? ""))
       : carries
@@ -1573,13 +1575,20 @@ export function ModelPicker(given: ModelPickerProps) {
         ? true
         : undefined;
     if (needsSetup(owner)) {
-      if (setUpPick(owner, model.id, effort, fast, inferenceMode)) close();
+      if (setUpPick(owner, model.id, effort, fast, inferenceMode, useCredits)) close();
       return;
     }
     toPrompt.current = true;
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (effort || fast || !owner.ids.includes(harness ?? ""))) {
-      onCombo({ harness: harnessId, model: model.id, effort, fast, ...(inferenceMode ? { inferenceMode } : {}) });
+      onCombo({
+        harness: harnessId,
+        model: model.id,
+        effort,
+        fast,
+        ...(inferenceMode ? { inferenceMode } : {}),
+        ...(useCredits ? { useCredits } : {}),
+      });
       close();
       return;
     }
@@ -1590,7 +1599,7 @@ export function ModelPicker(given: ModelPickerProps) {
       close();
       return;
     }
-    onLand(model.id, undefined, inferenceMode);
+    onLand(model.id, undefined, inferenceMode, useCredits);
     close();
   };
   /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
@@ -1964,7 +1973,7 @@ export function ModelPicker(given: ModelPickerProps) {
     const inferenceMode = useCredits ? "zdr" : model.inferenceMode;
     const here = owner.ids.includes(harness ?? "");
     if (blockedProbe(owner)) return false;
-    if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast, inferenceMode);
+    if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast, inferenceMode, useCredits);
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (model.effort || model.fast || !here)) {
       onCombo({
@@ -1973,11 +1982,12 @@ export function ModelPicker(given: ModelPickerProps) {
         effort: model.effort,
         fast: model.fast,
         ...(inferenceMode ? { inferenceMode } : {}),
+        ...(useCredits ? { useCredits } : {}),
       });
       return false;
     }
     if (here) {
-      onLand(model.id, undefined, inferenceMode);
+      onLand(model.id, undefined, inferenceMode, useCredits);
       return false;
     }
     // A started chat that can fork holds the harness for its next message; it never switches.
@@ -3100,7 +3110,7 @@ export function ModelPicker(given: ModelPickerProps) {
                             ? {
                                 paidAction: {
                                   label: `${t("cloudLimit.useCredits")} · ${t("cloudIncluded.settings.billingTagZdr")}`,
-                                  run: () => selectModel(model, "zdr"),
+                                  run: () => selectModel(model, true),
                                 },
                               }
                             : {})}

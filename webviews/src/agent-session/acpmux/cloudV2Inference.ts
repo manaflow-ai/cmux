@@ -177,6 +177,22 @@ export function includedPick(
   return { harness: offer.agent, model: offer.model, offer };
 }
 
+/** Revalidate the row after setup or a catalog refresh. Included ZDR and prepaid ZDR share a
+ * transport mode, so only the separate credits action can authorize the latter. */
+export function resolveInferencePick(
+  offer: IncludedOffer | undefined,
+  mode?: IncludedOffer["inferenceMode"],
+  useCredits?: true,
+): IncludedOffer | undefined {
+  if (!offer) return;
+  if (useCredits) {
+    if (mode !== "zdr" || !(offer.prepaidZdr || offer.creditsRequired)) return;
+    return { ...offer, tier: "zdr", inferenceMode: "zdr", creditsRequired: true };
+  }
+  if (offer.creditsRequired || (mode && mode !== offer.inferenceMode)) return;
+  return offer;
+}
+
 /// The row's second line: the plan covers it, and which data tier it runs in.
 export const includedNoteKey = (tier: "zdr" | "retained"): StringKey =>
   tier === "retained" ? "cloudIncluded.noteShared" : "cloudIncluded.noteZdr";
@@ -467,7 +483,7 @@ export function includedIsDefault(
   offer: IncludedOffer | undefined,
   picked: { harness: string; model?: string } | undefined,
 ): boolean {
-  return !!offer?.preselect && !picked;
+  return !!offer?.preselect && !offer.creditsRequired && !picked;
 }
 
 /// The bridge, as the pane reaches it (App.tsx gives it; a test gives a fake). `ask` sets `cloud_inference` to

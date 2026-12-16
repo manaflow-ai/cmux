@@ -52,7 +52,7 @@ export type ModelPickerProps = {
   searchWords?: SearchWords;
   /** Both the compact menu and the full picker may open from a shortcut. */
   onPickerOpen?(): void;
-  onLand(model: string, effort?: string, inferenceMode?: "free" | "free_zdr" | "zdr"): void;
+  onLand(model: string, effort?: string, inferenceMode?: "free" | "free_zdr" | "zdr", useCredits?: true): void;
   onEffort(value: string): void;
   fastMode?: {
     name: string;
@@ -123,6 +123,7 @@ export type ModelCombo = {
   effort?: string;
   fast?: boolean;
   inferenceMode?: "free" | "free_zdr" | "zdr";
+  useCredits?: true;
 };
 
 export type CatalogRefreshState = {

@@ -25,6 +25,7 @@ export type SetupPick = {
   fast?: boolean;
   /// Preserve the route chosen before installation. A model id alone cannot authorize credits.
   inferenceMode?: "free" | "free_zdr" | "zdr";
+  useCredits?: true;
 };
 
 /// Where the setup is: its CLI installing (`line`: the installer's last output line); acpmux

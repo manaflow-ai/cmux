@@ -14,6 +14,7 @@ import {
   includedOfferFor,
   includedOffers,
   includedPick,
+  resolveInferencePick,
   includedRowName,
   withIncludedEntries,
   type InferenceBridge,
@@ -796,6 +797,27 @@ test("a dual offer stays the free default while exposing prepaid ZDR metadata", 
     inferenceMode: "free",
     prepaidZdr: true,
   });
+});
+
+test("a change from included ZDR to prepaid ZDR during setup cannot authorize spending", () => {
+  const included = { ...includedOffer(tiers("zdr"))!, inferenceMode: "zdr" as const };
+  const prepaid = { ...included, creditsRequired: true };
+  const dual = { ...included, tier: "retained" as const, inferenceMode: "free" as const, prepaidZdr: true };
+  expect(resolveInferencePick(included, "zdr")).toBe(included);
+  expect(resolveInferencePick(prepaid, "zdr")).toBeUndefined();
+  expect(resolveInferencePick(prepaid)).toBeUndefined();
+  expect(includedIsDefault(prepaid, undefined)).toBe(false);
+  expect(resolveInferencePick(dual, "free")).toBe(dual);
+  expect(resolveInferencePick(dual, "zdr")).toBeUndefined();
+  expect(resolveInferencePick(dual, "zdr", true)).toMatchObject({
+    tier: "zdr",
+    inferenceMode: "zdr",
+    creditsRequired: true,
+  });
+  expect(resolveInferencePick(prepaid, "zdr", true)).toEqual(prepaid);
+  expect(resolveInferencePick(included, "zdr", true)).toBeUndefined();
+  expect(resolveInferencePick(undefined, "zdr", true)).toBeUndefined();
+  expect(resolveInferencePick(dual, "free", true)).toBeUndefined();
 });
 
 test("a prepaid-only row is never inferred or chosen by an unqualified provider pick", () => {
