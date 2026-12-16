@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49684833843",
+  "recorded_at": "2026-12-16T00:41:21Z",
+  "reason": "cmux-tui 3adf50dc0391 changes the image's cmux-tui (pinned a96cfbc6cec7)",
+  "dry_run": false,
+  "cmux_tui": "3adf50dc03916bcd5014f430b5d406cdd0c1811a",
+  "fixes": [],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-16T00:41:21Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/49684833843#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
