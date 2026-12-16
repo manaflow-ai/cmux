@@ -898,7 +898,11 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       node.style.overflowY = overflowY;
       node.style.height = shown;
       const next = Math.max(1, Math.round(taken / linePx));
-      if (scrollTop > 0 && node.scrollTop !== scrollTop) node.scrollTop = scrollTop;
+      if (next > EDITOR_MAX_LINES) {
+        if (scrollTop > 0 && node.scrollTop !== scrollTop) node.scrollTop = scrollTop;
+      } else if (node.scrollTop !== 0) {
+        node.scrollTop = 0;
+      }
       setLines((current) => (current === next ? current : next));
     };
     measure();

@@ -276,7 +276,7 @@ describe("AnnotationOverlay", () => {
     const initialTop = anchor.style.top;
     expect(anchor.dataset.side).toBe("above");
     expect(editor.style.getPropertyValue("--cv-annotation-rows")).toBe("1");
-    expect(field.hasAttribute("data-scrollable")).toBe(false);
+    expect(field.hasAttribute("data-overflowing")).toBe(false);
 
     let mockScrollHeight = 24;
     Object.defineProperty(field, "scrollHeight", { get: () => mockScrollHeight, configurable: true });
@@ -304,14 +304,14 @@ describe("AnnotationOverlay", () => {
     await typeText("1\n2\n3\n4\n5", 120, 24);
     expect(anchor.style.top).toBe(initialTop);
     expect(editor.style.getPropertyValue("--cv-annotation-rows")).toBe("4");
-    expect(field.hasAttribute("data-scrollable")).toBe(true);
+    expect(field.hasAttribute("data-overflowing")).toBe(true);
     expect(field.scrollTop).toBe(24);
 
     // 5 -> 1 line: shrinks cleanly back to 1 row, clears scrollTop and scrollable, bottom anchor still fixed.
     await typeText("one", 24, 24);
     expect(anchor.style.top).toBe(initialTop);
     expect(editor.style.getPropertyValue("--cv-annotation-rows")).toBe("1");
-    expect(field.hasAttribute("data-scrollable")).toBe(false);
+    expect(field.hasAttribute("data-overflowing")).toBe(false);
     expect(field.scrollTop).toBe(0);
   });
 
@@ -371,7 +371,7 @@ describe("AnnotationOverlay", () => {
     expect(css).not.toContain("outline: 1px solid white");
     expect(css).toContain("background: var(--cv-annotation-accent);");
     expect(css).toContain("color: var(--cv-annotation-on-accent);");
-    expect(css).toContain("0 0 0 2px var(--cv-annotation-marker-ring)");
+    expect(css).toContain("outline: 2px solid var(--cv-annotation-marker-ring);");
 
     const fieldBlock = css.match(/\.cv-annotation-editor__field\s*\{[^}]*\}/)?.[0] ?? "";
     expect(fieldBlock).toContain("white-space: pre-wrap;");
