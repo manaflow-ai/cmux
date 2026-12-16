@@ -176,15 +176,26 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     assert!(!local_card.contains("grows THIS machine"), "{local_card}");
 }
 
-/// Every harness gets the card on its own rules channel with this machine's real numbers:
-/// Claude in its system prompt, Codex as developer instructions, any other agent in its first
-/// message.
 #[test]
-fn every_harness_gets_the_card_with_this_machines_numbers() {
+fn only_local_session_cards_describe_visible_panes() {
+    for place in [Place::Local, Place::Cloud, Place::AutoCloud] {
+        let card = session_card(place);
+        assert!(card.len() < 300, "{place:?}: {card}");
+        assert!(card.contains("cmux chat"), "{card}");
+        assert_eq!(card.contains("panes"), place == Place::Local, "{card}");
+        if place != Place::Local {
+            assert!(card.contains("If enabled") && card.contains("headless"), "{card}");
+            assert!(card.contains("syncs back"), "{card}");
+            assert_eq!(card.contains("moves back"), place == Place::AutoCloud);
+        }
+    }
+}
+
+/// Every harness gets the session card on its own rules channel.
+#[test]
+fn every_harness_gets_the_session_card() {
     let home = tempfile::tempdir().unwrap();
     let want = session_card(Place::here(false));
-    assert!(want.len() < 300, "minimal 2-fact card must stay compact: {} bytes", want.len());
-    assert!(want.contains("cmux chat") && want.contains("panes"), "{want}");
     let mut cfg = crate::config::Config::default();
     let claude = profile(json!({"kind":"claude-stdio","argv":["claude"]}));
     let codex = profile(json!({"argv":["codex","app-server"],

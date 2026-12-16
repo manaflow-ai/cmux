@@ -244,6 +244,11 @@ KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
 # After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
 # waiting up to a whole 600 s tick with the slot behind.
+# A DEV build is served from a slot at most this many commits from its commit (WARM_SERVE_NEAR_COMMITS). keep-warm
+# builds the tip again after a build only when the slot is past it: inside it the slot is usable and a lease builds
+# the few commits that landed meanwhile. 2026-12-16: tip builds took 9-20 min, the tip moved 3, 8, 14, 16 commits
+# meanwhile, and each rebuild kept the slot busy and out of use. Leo, 2026-12-16: "these should all be warm and <1min!".
+CLAIM_NEAR_COMMITS = int(os.environ.get("WARM_SERVE_NEAR_COMMITS", "10"))
 KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
@@ -1078,7 +1083,9 @@ def lease_free(s: dict, now: float) -> bool:
 
 def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
     """Why lease found nothing, in the slots' own words (the same phases `status` prints)."""
-    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot]
+    # A host whose status probe failed (a timeout on a loaded Mac) has an error row and no slot rows: it is unread,
+    # never "not set up" (2026-12-16: three set-up slots were refused "no slot a set up" while their host was busy).
+    rows = [s for s in slots if not want_slot or s.get("slot") == want_slot or (not s.get("slot") and s.get("error"))]
     if not rows:
         return f"no slot {want_slot} set up on the asked host(s)" if want_slot else "no slot set up; `loop setup HOST`"
     parts = []
@@ -1087,6 +1094,8 @@ def no_free_error(slots: list[dict], want_slot: str | None, now: float) -> str:
         who = f"{s.get('host')}/{s.get('slot')}" if s.get("slot") else str(s.get("host"))
         if phase == "setup":
             parts.append(f"slot {who} is setting up ({detail}); retry in a minute or lease another slot")
+        elif phase == "none" and s.get("error"):
+            parts.append(f"{who} did not answer the status probe ({detail[-200:]}); its slots are unread, not unset")
         elif phase == "none":
             parts.append(f"{who}: {detail}")
         else:
@@ -1103,6 +1112,11 @@ def cmd_lease(args) -> int:
     slots = all_slots(hosts)
     now = time.time()
     free = [s for s in slots if lease_free(s, now) and (not args.slot or s.get("slot") == args.slot)]
+    # A named slot on a host whose probe did not answer is asked anyway: the host-side lease judges it by the slot's
+    # own record (ready, healthy, not leased) under the lease lock, and refuses with exit 4 if it is not free.
+    if args.host and args.slot and not any(s.get("slot") for s in slots if s.get("host") == args.host) \
+            and any(s.get("error") for s in slots if s.get("host") == args.host):
+        free.append({"host": args.host, "slot": args.slot, "unread": True})
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
@@ -3432,7 +3446,7 @@ def remote_apply(args) -> int:
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
         out.update(error=f"slot-{args.slot} is leased to {lease.get('holder')} until "
-                         f"{time.strftime('%H:%M:%S', time.localtime(lease.get('expires_at')))}; push with --lease ID",
+                         f"{time.strftime('%H:%M:%SZ', time.gmtime(lease.get('expires_at')))}; push with --lease ID",
                    lease=lease)
         print(json.dumps(out))
         return EXIT_LEASED
@@ -3463,6 +3477,14 @@ def remote_apply(args) -> int:
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
+    if yields(owner) and os.getpgid(0) != os.getpid():
+        # A build a lease may stop leads a process group of its own (as keep-warm's tick does), so busy_pgid names it
+        # and preempt_keep_warm can stop it: warm-slot's reset push (`push feat-cmux-next --owner keep-warm`) runs
+        # here over ssh, in sshd's group, and a lease was refused "busy" behind it (2026-12-16, two slots).
+        try:
+            os.setpgid(0, 0)
+        except OSError:
+            pass
     if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
@@ -3525,6 +3547,15 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
+            built = built_app_commit(state)
+            if rung != "rebuild" and built and built != state.get("built_sha") and not state.get("rolled_back"):
+                # The slot's record said built_sha while its app was another commit's build, so a push read rung
+                # "none" and reported applied while the app ran the old base (2026-12-16, a lease at 6446f6fa served
+                # app 5a62d4d4). The app's own CMUXCommit decides: rebuild.
+                out["stale_built_sha"] = {"recorded": state.get("built_sha"), "app": built}
+                log(f"slot-{args.slot}: the app is {built[:12]}'s build, not {str(state.get('built_sha'))[:12]}: "
+                    f"rebuilding")
+                rung = "rebuild"
             if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
@@ -4322,6 +4353,15 @@ def commits_behind_tip(p, state) -> int | None:
     return int(out) if out.isdigit() else None
 
 
+def keep_warm_build_again(behind, capacity: dict) -> bool:
+    """Whether keep-warm builds the tip again after a build that the tip moved past: only a slot more than
+    CLAIM_NEAR_COMMITS behind (inside it the slot is claimable and a lease builds the small diff), and not under
+    swap pressure or, within KEEP_WARM_STALE_COMMITS, on a busy Mac."""
+    if not behind or behind <= CLAIM_NEAR_COMMITS or (capacity.get("swap") or {}).get("pressured"):
+        return False
+    return not (behind <= KEEP_WARM_STALE_COMMITS and not capacity["cpu"]["startable"])
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -4464,9 +4504,7 @@ def remote_keep_warm(args) -> int:
             # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
             state = load_state(p)
             behind = commits_behind_tip(p, state)
-            again = host_capacity()
-            if not behind or (again.get("swap") or {}).get("pressured") or (
-                    behind <= KEEP_WARM_STALE_COMMITS and not again["cpu"]["startable"]):
+            if not keep_warm_build_again(behind, host_capacity()):
                 break
             log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
@@ -4735,6 +4773,19 @@ def shot(p, slot: str, out_png: str) -> dict:
     return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
 
 
+def built_app_commit(state: dict) -> str | None:
+    """The CMUXCommit of the slot's build product (state["app"]), or None when there is none to read."""
+    app = state.get("app")
+    if not app or not Path(str(app)).is_dir():
+        return None
+    res = run(["/usr/libexec/PlistBuddy", "-c", "Print :CMUXCommit", f"{app}/Contents/Info.plist"], check=False)
+    return (res.stdout or "").strip() or None
+
+
+# Rungs that patch the running app in place: its CMUXCommit stays the build's commit.
+LIVE_RUNGS = ("swift-live", "web-live", "swift-web-live", "rust-swap")
+
+
 def app_commit(p, slot: str) -> str | None:
     path = side(p, "path", side_name(slot), check=False).stdout.strip()
     if not path:
@@ -4920,15 +4971,44 @@ def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
     claimed: dict = {}
+    stop = threading.Event()
+    args.initial_beat = stop
+    beat = threading.Thread(target=keep_initial_lease, args=(slot_paths(args.slot), claimed, args.ttl, stop),
+                            name="initial-lease-beat", daemon=True)
+    beat.start()
     try:
         return _remote_lease(args, claimed)
     except Exception as e:  # noqa: BLE001 - failed setup must not strand its own claim
+        stop.set()
         p = slot_paths(args.slot)
         drop_initial_lease(p, claimed)
         print(json.dumps({"ok": False, "slot": args.slot,
                           "error": f"lease {args.id} failed; its claim was given back if still owned: "
                                    f"{type(e).__name__}: {e}"[-800:]}))
         return 1
+    finally:
+        stop.set()
+
+
+def keep_initial_lease(p, claimed: dict, ttl: float, stop: threading.Event) -> None:
+    """Hold the slot's own record of a lease alive while that lease's first build runs. The caller is blocked in
+    `lease` and cannot renew, so a TTL (warm-slot's 1200 s) shorter than the build let keep-warm lapse the claim and
+    the lease then failed "initial lease lost or expired" on a build that succeeded (2026-12-16: two slots, builds of
+    1320 s and 1246 s under a 1200 s TTL). Renews only the same claim (id, taken_at, holder) while it is still live,
+    and never after the lease's hand-over set STOP (checked under the lease lock, so a beat never follows it)."""
+    every = max(0.05, min(60.0, float(ttl) / 4))
+    while not stop.wait(every):
+        try:
+            with LeaseLock(p):
+                if stop.is_set():
+                    return
+                held = read_lease(p)
+                now = time.time()
+                if same_initial_lease(held, claimed) and (held.get("expires_at") or 0) > now:
+                    held["expires_at"] = max(held.get("expires_at") or 0, now + float(ttl))
+                    write_lease(p, held)
+        except (OSError, ValueError):
+            continue  # one missed beat; the next one renews
 
 
 def same_initial_lease(held: dict | None, claimed: dict) -> bool:
@@ -5041,6 +5121,19 @@ def _remote_lease(args, claimed: dict) -> int:
     out["first_pixel_remote_s"] = round(time.monotonic() - T, 2) if s["ok"] else None
     out["app_commit"] = app_commit(p, args.slot)
     out["shows_sha"] = out["app_commit"] == sha
+    if not out["shows_sha"] and applied.get("ok") and applied.get("rung") not in LIVE_RUNGS:
+        # Applied means the running app is the asked commit, read after the apply: a rebuild's app carries it, and
+        # rung "none" only when nothing a build reads changed between the app's commit and it.
+        try:
+            same = bool(out["app_commit"]) and applied.get("rung") == "none" and \
+                classify(changed_files(p, out["app_commit"], sha)) == "none"
+        except Exception:  # an app commit the checkout does not have: not shown to be the same
+            same = False
+        if not same:
+            applied["ok"] = False
+            applied["error"] = (f"the app runs {str(out['app_commit'])[:12]}, not the asked {sha[:12]} "
+                                f"(rung {applied.get('rung')})")
+            out["error"] = applied["error"]
     if not out["shows_sha"]:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
@@ -5063,8 +5156,13 @@ def _remote_lease(args, claimed: dict) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
+    if stop := getattr(args, "initial_beat", None):
+        stop.set()  # before the lock: a beat that takes the lock after this writes nothing
     with LeaseLock(p):
         held = require_initial_lease(p, claimed)
+        if out["ok"]:  # the TTL is the holder's time with the slot: it starts now, not when the build began
+            held["expires_at"] = max(held.get("expires_at") or 0, time.time() + float(args.ttl))
+            write_lease(p, held)
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
         # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
