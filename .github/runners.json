@@ -1041,15 +1041,6 @@
         },
         "pending": "Kept in the maintainers' notes."
       },
-      "ci-web.yml#webviews-typecheck": {
-        "routes": [
-          16,
-          32
-        ],
-        "target": 4,
-        "measured": {},
-        "pending": "Kept in the maintainers' notes."
-      },
       "cmux-actions.yml#check": {
         "size": 4,
         "failover": 8,

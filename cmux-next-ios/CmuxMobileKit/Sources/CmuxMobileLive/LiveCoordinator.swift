@@ -296,6 +296,8 @@ public final class LiveCoordinator {
     @ObservationIgnored private var pinnedTeamID: String?
     /// What this account last saw (restored at launch, saved as it changes).
     @ObservationIgnored private let snapshots: LiveSnapshotStore
+    /// Where each Mac's line keeps what it learned of its paging (the app's own; a test's its own).
+    @ObservationIgnored let pagesRecord: WorkspacePagesRecord
     @ObservationIgnored private var snapshot: LiveSnapshot?
     @ObservationIgnored private var snapshotSavePending = false
     /// The save a busy Mac's row changes wait for (`scheduleSnapshotSave(paced:)`), and when the last one ran.
@@ -356,6 +358,7 @@ public final class LiveCoordinator {
         feedStore: FeedStore = .shared,
         keys: PhoneKeys? = nil,
         snapshots: LiveSnapshotStore = .standard,
+        pagesRecord: WorkspacePagesRecord = .standard,
         secrets: any DeviceSecretStore = KeychainSecretStore(),
         readMarks: FeedReadMarks? = nil,
         pins: MacPins? = nil,
@@ -370,6 +373,7 @@ public final class LiveCoordinator {
         self.secrets = secrets
         ConnectTimeline.shared.mark("coordinator_start")
         self.snapshots = snapshots
+        self.pagesRecord = pagesRecord
         self.store = store
         self.api = api
         self.identity = identity
@@ -1006,7 +1010,7 @@ public final class LiveCoordinator {
         // Its Feed rows' open-tab record goes too: a Mac added again under this id starts from a whole tree.
         feedStore.forgetOpenTabs(macID: id)
         // So does what the phone learned of its daemon's paging: a Mac added again is asked afresh.
-        WorkspaceSync.forgetPages(macID: id)
+        WorkspaceSync.forgetPages(macID: id, in: pagesRecord)
         // Its banner, pairing prompt and Chief go with it (retarget may focus another Mac).
         if focusedMacID == id { setFocus(nil) }
         lastShown[id] = nil
@@ -1195,6 +1199,7 @@ public final class LiveCoordinator {
         if isBackgrounded { controller.send(.background) }
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
                                  deviceName: deviceName, feedStore: feedStore, feedOverride: feedOverride)
+        session.workspaces.pagesRecord = pagesRecord
         session.acpmux.transcriptCache = transcriptCache
         session.acpmux.pageCache = pageCache
         let macID = mac.id
@@ -1233,6 +1238,11 @@ public final class LiveCoordinator {
     /// Closes a Mac's link and forgets its session.
     private func closeSession(_ id: String) {
         guard let session = sessions.removeValue(forKey: id) else { return }
+        // Both marks clear with the session: its Mac goes (`forgetMac`), or every Mac's rows do
+        // (`closeAllSessions`: another team, sign-out, stop). A part on screen here is named.
+        if session.showsFirstRows || store.macListPartial.contains(id) {
+            log.notice("session closed on a part: mac=\(id, privacy: .public) rows=\(self.store.workspaces.filter { $0.macID == id }.count, privacy: .public) phase=\(String(describing: self.store.macDataPhase(id)), privacy: .public) line=\(session.workspaces.daemon != nil, privacy: .public) first_rows=\(session.showsFirstRows, privacy: .public) stopped=\(self.stopped, privacy: .public)")
+        }
         store.setMacListReading(false, macID: id)
         store.setMacListPartial(false, macID: id)
         let kept = session.terminals.filter { $0.session != nil }

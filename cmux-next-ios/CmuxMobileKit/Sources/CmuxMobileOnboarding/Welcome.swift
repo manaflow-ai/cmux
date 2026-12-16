@@ -357,7 +357,7 @@ private final class WelcomeIntroClock {
     }
 }
 
-/// The cmux chevron: the chevron layer of the app icon (`AppIcon.icon`), the
+/// The cmux chevron: the app icon's flat artwork (`design/cmux-icon-chevron.png`), the
 /// image the launch screen shows (`LaunchMark`, written by
 /// `scripts/generate-launch-mark.swift`), glow included. The image is
 /// `imageHeight` points tall with its solid chevron `imageChevronHeight` tall

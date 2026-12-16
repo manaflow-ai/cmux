@@ -367,8 +367,8 @@ public protocol AgentSessionSource: AnyObject {
     /// as ``AgentSessionEvent/firstPage(_:)`` (or as the last older page when it reaches the
     /// turns held). Sources that hold the whole history do nothing.
     func loadFirstPage()
-    /// Whether the source reads a first page (``loadFirstPage()``): Jump to top then shows it in
-    /// one step, and otherwise goes on through the older pages.
+    /// Whether the source reads a first page (``loadFirstPage()``). Jump to top no longer uses it:
+    /// it goes to the oldest turn this phone holds, never to turns still on the Mac.
     var readsFirstPage: Bool { get }
     /// The reader is on the first page and nears its end: read the turns after it, delivered as
     /// ``AgentSessionEvent/forwardPage(_:done:failed:)``.

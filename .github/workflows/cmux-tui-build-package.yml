@@ -675,7 +675,7 @@ jobs:
         # On a cmux-tui.yml dispatch, save only on an owned mini (GitHub store): a Blacksmith
         # save was not restored by later dispatch runs.
         with:
-          save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
+          save-on-dispatch: ${{ (runner.environment == 'self-hosted' && !startsWith(runner.name, 'blacksmith-')) }}
 
       # The tree's own pin (the checkout above may be an older ref), as web-bundle-key.py keys it: a
       # second checkout of the pins would be a third actions/checkout on this tree path, outside its retry.

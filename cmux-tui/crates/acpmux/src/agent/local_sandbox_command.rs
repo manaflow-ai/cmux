@@ -39,7 +39,7 @@ pub(super) fn apply(
 /// Prefix a launch with the local sandbox while preserving the exact environment the
 /// unwrapped command would receive. Reconstructing only `get_envs()` leaves a wrapper
 /// dependent on whatever ambient environment happens to be present when it starts.
-pub(super) fn wrap_local_sandbox_command(
+pub(crate) fn wrap_local_sandbox_command(
     cmd: Command,
     sandbox_program: &str,
     sandbox_args: Vec<String>,
