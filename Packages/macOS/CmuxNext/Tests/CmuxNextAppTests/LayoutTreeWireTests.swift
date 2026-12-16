@@ -13,7 +13,7 @@ struct LayoutTreeWireTests {
                                              a: .leaf("top"), b: .leaf("bottom")))
         let state = LayoutTreeWireState()
         let first = try #require(state.update(root: root, viewport: viewport, style: style, scale: 2))
-        let baseline = ScreenGeometry.compute(.splits(root), viewport: viewport, style: style, scale: 2)
+        let baseline = ScreenGeometry.compute(.splits(root), viewport: viewport.size, style: style, scale: 2)
         let initial = try #require(first.reply.applying(to: baseline, viewport: viewport.size, seeded: first.seeded))
         #expect(initial.panes == baseline.panes)
         #expect(initial.dividers == baseline.dividers)
@@ -21,7 +21,7 @@ struct LayoutTreeWireTests {
         let changedRoot = root.settingRatio(0.71, for: "right")
         let changed = try #require(state.update(root: changedRoot, viewport: viewport, style: style, scale: 2))
         let changedGeometry = try #require(changed.reply.applying(to: initial, viewport: viewport.size, seeded: changed.seeded))
-        let expectedChanged = ScreenGeometry.compute(.splits(changedRoot), viewport: viewport, style: style, scale: 2)
+        let expectedChanged = ScreenGeometry.compute(.splits(changedRoot), viewport: viewport.size, style: style, scale: 2)
         #expect(changedGeometry.panes == expectedChanged.panes)
         #expect(changedGeometry.dividers == expectedChanged.dividers)
 
