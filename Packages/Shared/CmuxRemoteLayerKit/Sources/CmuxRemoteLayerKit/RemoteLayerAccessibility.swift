@@ -143,7 +143,10 @@ struct RemoteLayerAXElement {
         return read(#selector(NSAccessibilityProtocol.accessibilityChildren)) as? [NSObject]
     }
 
-    /// Its label, else its title, else its placeholder.
+    /// Its label, else its title, else its placeholder. A button that shows a title beside an image is named by the
+    /// title when its label only describes the image: AppKit labels `NSButton(title: "Add Circle", image: circle)` with
+    /// the symbol's description ("Circle"), so the words a person sees were missing from the tree (the pane app
+    /// campaign's 10-appkit-port).
     var label: String {
         let candidates: [String?] = if let typed {
             [typed.accessibilityLabel(), typed.accessibilityTitle(), typed.accessibilityPlaceholderValue()]
@@ -151,7 +154,26 @@ struct RemoteLayerAXElement {
             [read(#selector(NSAccessibilityProtocol.accessibilityLabel)) as? String, read(#selector(NSAccessibilityProtocol.accessibilityTitle)) as? String,
              read(#selector(NSAccessibilityProtocol.accessibilityPlaceholderValue)) as? String]
         }
-        return candidates.compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        let label = candidates.compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        return Self.shownTitle(of: object, labelled: label) ?? label
+    }
+
+    /// The title a button shows beside its image, when `label` is only that image's description and the title has
+    /// words (a "←" title says less than a "Back" label, even one that matches the symbol's own description).
+    static func shownTitle(of object: NSObject, labelled label: String) -> String? {
+        let shown: (title: String, image: NSImage?, position: NSControl.ImagePosition)? = if let button = object as? NSButton {
+            (button.title, button.image, button.imagePosition)
+        } else if let cell = object as? NSButtonCell {
+            (cell.title, cell.image, cell.imagePosition)
+        } else {
+            nil
+        }
+        guard let shown, shown.title.rangeOfCharacter(from: .letters) != nil, shown.position != .imageOnly, label != shown.title,
+              let image = shown.image else {
+            return nil
+        }
+        let described = [image.accessibilityDescription, image.name()].compactMap { $0?.lowercased() }
+        return label.isEmpty || described.contains(label.lowercased()) ? shown.title : nil
     }
 
     var value: String {
