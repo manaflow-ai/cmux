@@ -417,7 +417,8 @@ fn another_tabs_process_or_token_cannot_make_a_record() {
     let harness = resume_harness("osc7577-cross-tab", None, None);
     let a = new_pane(&harness, "tab-a");
     let b = new_pane(&harness, "tab-b");
-    let b_pid = shell_value(&harness, b.surface, "pid", "$$");
+    let b_pid: u64 =
+        shell_value(&harness, b.surface, "pid", "$$").parse().expect("tab B's shell pid");
     let b_token = shell_value(&harness, b.surface, "tok", "$OSC7577_TOKEN");
     let evil = b64("evil");
     report(&harness, &a, "ok", &format!("pid={b_pid}:time=$(date +%s):argv={evil}"));
@@ -437,7 +438,7 @@ fn another_tabs_process_or_token_cannot_make_a_record() {
     });
     assert!(held.iter().all(|record| argv_of(record) != ["evil"]), "tab A took it: {held:?}");
     assert!(
-        held.iter().all(|record| record["owner_pid"].to_string() != b_pid),
+        held.iter().all(|record| record["owner_pid"].as_u64() != Some(b_pid)),
         "tab B's process owns a record of tab A: {held:?}"
     );
     assert!(records(&harness, &b.terminal_id).is_empty(), "tab B got a record from tab A");
