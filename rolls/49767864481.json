@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49767864481",
+  "recorded_at": "2026-12-16T10:03:53Z",
+  "reason": "cmux-tui 9f772e378888 changes the image's cmux-tui (pinned fb19d9c7f3d3)",
+  "dry_run": false,
+  "cmux_tui": "9f772e37888895fa3a7ab0420121b70fdc4b907d",
+  "fixes": [
+    {
+      "sha": "9f772e37888895fa3a7ab0420121b70fdc4b907d",
+      "mergedAt": "2026-12-16T01:00:17-08:00",
+      "subject": "fix(acpmux): drop Antigravity update_steps tool calls in todo_tools for harness parity (#85462)"
+    },
+    {
+      "sha": "149571d49d8311937bbbb3117f8a8c85e1d470bf",
+      "mergedAt": "2026-12-16T00:54:15-08:00",
+      "subject": "fix(acpmux): call as_std().get_args() in probe_early_options test (#85490)"
+    },
+    {
+      "sha": "fb8053c8f33cb2e9667b5104aa482bcbbf4be452",
+      "mergedAt": "2026-12-16T00:53:11-08:00",
+      "subject": "acpmux: skip closing recaps for short answers (#85446)"
+    },
+    {
+      "sha": "fc82cb3729d46c85c3b9831126e2378928c25324",
+      "mergedAt": "2026-12-16T00:53:04-08:00",
+      "subject": "ACPMux: Label default chat capabilities in the CLI (#85450)"
+    },
+    {
+      "sha": "b571c7317f09f3c5ae723e3b95a579fe4525e570",
+      "mergedAt": "2026-12-16T00:50:06-08:00",
+      "subject": "fix(acpmux): disable default cmux prompt steering across all agents and fix duplicate project instructions (#85422)"
+    },
+    {
+      "sha": "3a757c242caac98983d10dd53dbfa9f8534d4597",
+      "mergedAt": "2026-12-16T00:49:33-08:00",
+      "subject": "fix(acpmux): borrow id in is_builtin_login_route_id call in connections.rs (#85485)"
+    },
+    {
+      "sha": "4d283df006b0d4dbffa273807c96a47645396cf7",
+      "mergedAt": "2026-12-16T08:42:00Z",
+      "subject": "cmux-tui: help terminal agents distinguish hook failures from command failures (#85451)"
+    },
+    {
+      "sha": "5f8b9fa3ac727b735e359fe80ded4cd52c238f05",
+      "mergedAt": "2026-12-16T08:31:11Z",
+      "subject": "perf(acpmux): replace O(N^2) load_history::unsettled with O(N + K log K) time and strict O(K) space (#84060)"
+    },
+    {
+      "sha": "f7525f7f033917aaedf92fd9cd031c566546f20e",
+      "mergedAt": "2026-12-16T00:29:48-08:00",
+      "subject": "fix(antigravity): use agy for sign-in and support multiple isolated accounts (#85410)"
+    },
+    {
+      "sha": "b80f992c1769b0c7becefadcaeb2c11de87f357c",
+      "mergedAt": "2026-12-16T00:08:15-08:00",
+      "subject": "acpmux: hold stalled-turn watchdog while live subagents run (#85399)"
+    },
+    {
+      "sha": "817b53153e5aa65b1e1a0374361e1a97f0a7e400",
+      "mergedAt": "2026-12-16T00:07:36-08:00",
+      "subject": "acpmux: track Antigravity child subagent lifecycle across turns via transcript (#85409)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T10:03:53Z",
+    "snapshot_id": "sh-0dc1650411af4dfcb839226ba7a6d78c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49767864481): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f59853d2c638501dbdf5e6ace08f86216fd37994",
+    "image": "cloud-native-auto-9f772e37-49767864481-1",
+    "revision": "ci-49767864481-1",
+    "at": "2026-12-16T10:03:53Z"
+  },
+  "rolled_back": false
+}
