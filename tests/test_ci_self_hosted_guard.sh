@@ -1642,6 +1642,9 @@ PYTHON
   # the bare capability, generic fleet labels and main selector stay guarded.
   local next_trusted_selector="fromJSON(format('[\"{0}\", \"{1}\", \"glaeda-trusted-next-nightly\"]', vars.CI_NIGHTLY_NEXT_TRUSTED_POOL, vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER))"
   local next_repository_guard="github.repository == 'manaflow-ai/cmux' && "
+  # An RC dry build can check the repository again before the ordinary nightly selectors.
+  # Match just the run's Mac grant so every other label on the line is still scanned.
+  local rc_dry_grant="${next_repository_guard}github.run_attempt == 1 && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt)"
   # Explicit all-nightly reservation, enabled only after managed enrollment.
   # Never exempt a bare label, another track, or an unguarded variable.
   local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER"
@@ -1685,6 +1688,7 @@ PYTHON
       content="${content/"$rc_xl_builder_selector"/}"
       content="${content/"$next_trusted_selector"/}"
       content="${content/"$nightly_rc_intel_selector"/}"
+      content="${content/"$rc_dry_grant"/}"
       # Repository identity is a trust predicate, never a runner label.
       content="${content/"$next_repository_guard"/}"
       content="${content/"$nightly_main_trusted_selector"/}"

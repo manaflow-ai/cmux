@@ -317,7 +317,7 @@ def analyse(ref: str = REF, rc_dry: str = "", variants: str = "auto"):
             parts = path.split(".")
             if parts[0] == "github":
                 return {"ref": ref, "ref_name": ref[len("refs/heads/"):], "event_name": "workflow_dispatch",
-                        "repository": "manaflow-ai/cmux", "repository_owner": "manaflow-ai", "run_attempt": "1",
+                        "repository": "manaflow-ai/cmux", "repository_owner": "manaflow-ai", "run_attempt": 1, "run_id": "8101",
                         "event.schedule": ""}.get(".".join(parts[1:]), U)
             if parts[0] == "inputs" and len(parts) == 2:
                 return inputs.get(parts[1], "")

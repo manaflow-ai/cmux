@@ -36,20 +36,20 @@ text = re.sub(
 )
 open(p, "w").write(text)
 ' "$WORKFLOW_FILE"
-# #80049 leads every runs-on that can name a nightly-only label with the rc-dry/** clause (mac-std, publishes nothing);
-# tests/test_nightly_rc_dry_publishes_nothing.py owns that clause. Drop exactly it here, so the runner checks below
-# still match the rest of each expression whole.
-python3 -c '
+# The RC dry-run guard tests its routes separately. Strip only these exact prefixes so the checks below
+# still match the rest of each runner expression whole.
+python3 - "$WORKFLOW_FILE" <<'PYTHON'
 import sys
 p = sys.argv[1]
-clause = "(startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') || inputs.rc_dry == '"'"'intel'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
+clause = "(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || "
 text = open(p).read()
-decision = "(needs.decide.outputs.rc_dry_run == '"'"'true'"'"') && " + clause.split(" && ", 1)[1]
-control = clause.replace("rc-dry/'"'"') || ", "rc-dry/'"'"') || startsWith(github.ref, '"'"'refs/heads/rc/'"'"') || ", 1)
-for route in (clause, control, decision):
+decision = "(needs.decide.outputs.rc_dry_run == 'true') && " + clause.split(" && ", 1)[1]
+control = clause.replace("rc-dry/') || ", "rc-dry/') || startsWith(github.ref, 'refs/heads/rc/') || ", 1)
+build = decision.replace("'mac-std'", "(github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && format('cmux-{0}-{1}-mac', github.run_id, github.run_attempt) || 'mac-std')")
+for route in (clause, control, decision, build):
     text = text.replace("${{ " + route, "${{ ")
 open(p, "w").write(text)
-' "$WORKFLOW_FILE"
+PYTHON
 # The compilation-cache refreshers nightly.yml calls (its refresh-compilation-caches job), read the same way.
 CACHE_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-cache-expanded.XXXXXX")"
 python3 "$ROOT_DIR/tests/nightly_workflow_text.py" nightly-compilation-cache.yml > "$CACHE_FILE"
