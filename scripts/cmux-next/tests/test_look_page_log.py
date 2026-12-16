@@ -216,9 +216,9 @@ class ApplyWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append([Path(argv[0]).name, *argv[1:]])
-                if argv[1:2] == ["install"]:
-                    html = (Path(argv[2]) / plog.PANE / "index.html").read_text()
+                ran.append([Path(argv[1]).name, *argv[2:]])
+                if argv[2:3] == ["install"]:
+                    html = (Path(argv[3]) / plog.PANE / "index.html").read_text()
                     ran[-1].append("probe" if plog.PROBE_NAME in html else "no probe")
                 return subprocess.CompletedProcess(argv, 0, "", "")
 

@@ -1552,7 +1552,7 @@ class PublishedPullRequestWebTest(unittest.TestCase):
         ran = []
 
         def run(argv, **_kw):
-            ran.append(Path(argv[0]).name)
+            ran.append(Path(argv[1] if argv[0] == "bash" else argv[0]).name)
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         side = unittest.mock.Mock(env=lambda: {})
@@ -2013,7 +2013,7 @@ class KeptWebTest(unittest.TestCase):
             ran = []
 
             def run(argv, **_kw):
-                ran.append(Path(argv[0]).name)
+                ran.append(Path(argv[1] if argv[0] == "bash" else argv[0]).name)
                 return subprocess.CompletedProcess(argv, 0, "", "")
             with unittest.mock.patch.object(hv, "git", return_value=self.TREE), \
                     unittest.mock.patch.object(hv, "tree_web_key", return_value=self.KEY), \
@@ -2073,7 +2073,7 @@ class WebPrefetchTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": self.HEAD}, tree, self.side(), Path("/s"), settle=False,
                                 prefetch=prefetch)
         self.assertEqual(done["key"], self.KEY)
-        self.assertEqual(ran[0][:3], [str(hv.HERE / "web-overlay.sh"), "install", "/b"])
+        self.assertEqual(ran[0][:4], ["bash", str(hv.HERE / "web-overlay.sh"), "install", "/b"])
         self.assertTrue({"key", "fetch", "waited", "install"} <= set(done["steps_ms"]), done["steps_ms"])
 
     def test_no_published_pointer_hashes_without_reading_the_pointers_again(self):
@@ -2190,7 +2190,7 @@ class KeptDevServerTest(unittest.TestCase):
             done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
         self.assertEqual(done["port"], 5173)
         self.assertIn("reused", done)
-        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        served = [argv for argv in ran if argv[0] == "bash" and Path(argv[1]).name == "web-overlay.sh"]
         self.assertEqual(len(served), 1)
         self.assertEqual(served[0][-1], "5173")
         self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173, "dev_server_head": "a" * 40},
@@ -2319,7 +2319,7 @@ class GoldenCopyTest(unittest.TestCase):
         ran, slept = [], []
 
         def run(argv, **_kw):
-            ran.append(Path(argv[1] if argv[0] == sys.executable else argv[0]).name)
+            ran.append(Path(argv[1] if argv[0] in (sys.executable, "bash") else argv[0]).name)
             return subprocess.CompletedProcess(argv, 0, key + "\n" if argv[0] == sys.executable else "", "")
 
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache)}), \
@@ -2336,7 +2336,7 @@ class GoldenCopyTest(unittest.TestCase):
         # tree id the apply records for a repeat try. Not added by the kept dev server change.
         self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
-        self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
+        self.assertEqual(popen.call_args.args[0][:5], ["bash", str(hv.HERE / "web-overlay.sh"), "server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
         side.remember.assert_called_with(dev_server_starter_pid=4242)
 
