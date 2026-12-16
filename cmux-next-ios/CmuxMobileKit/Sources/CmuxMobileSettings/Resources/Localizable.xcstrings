@@ -1,6 +1,201 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Cancel": {
+      "comment": "Settings: cancel button in dialogs and sheets (devices, browser sign-ins, Chief calls).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cancel"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abbrechen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Annuler"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cancelar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消"}}
+      }
+    },
+    "Remove": {
+      "comment": "DevicesPage.swift: destructive button and swipe action that removes a device.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Remove"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Entfernen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إزالة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "제거"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "移除"}}
+      }
+    },
+    "OK": {
+      "comment": "Settings: button that dismisses an error alert.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "de": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Aceptar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "حسنًا"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "확인"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "好"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "好"}}
+      }
+    },
+    "Retry": {
+      "comment": "SettingsPages.swift: button beside a load error that loads again.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Retry"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erneut versuchen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Réessayer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reintentar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إعادة المحاولة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "再試行"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "다시 시도"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重试"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "重試"}}
+      }
+    },
+    "Camera access is off": {
+      "comment": "PairCodeScanner.swift: title of the empty state when cmux may not use the camera to scan the pairing code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Camera access is off"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Kamerazugriff ist deaktiviert"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "L’accès à l’appareil photo est désactivé"}},
+        "es": {"stringUnit": {"state": "translated", "value": "El acceso a la cámara está desactivado"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الوصول إلى الكاميرا متوقف"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "カメラへのアクセスがオフです"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "카메라 접근이 꺼져 있음"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "相机访问已关闭"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "相機取用權限已關閉"}}
+      }
+    },
+    "Open Settings": {
+      "comment": "PairCodeScanner.swift: button that opens the iOS Settings app to allow camera access.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open Settings"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Einstellungen öffnen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ouvrir Réglages"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Abrir Ajustes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "فتح الإعدادات"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "設定を開く"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "설정 열기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "打开设置"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "打開設定"}}
+      }
+    },
+    "Close": {
+      "comment": "TeamAppearanceEditor.swift, SettingsFeatureRows+PermissionsOnboarding.swift: toolbar button that closes the sheet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Close"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Schließen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Fermer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إغلاق"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "閉じる"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "닫기"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "关闭"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "關閉"}}
+      }
+    },
+    "Icon": {
+      "comment": "TeamAppearanceEditor.swift: picker that chooses how the team's icon is shown.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Icon"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Symbol"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Icône"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Icono"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الأيقونة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アイコン"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "아이콘"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "图标"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "圖像"}}
+      }
+    },
+    "Try Again": {
+      "comment": "TerminalSizingPages.swift: button beside a load error that loads again.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Try Again"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erneut versuchen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Réessayer"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reintentar"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إعادة المحاولة"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "もう一度試す"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "다시 시도"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "重试"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "再試一次"}}
+      }
+    },
+    "Done": {
+      "comment": "TerminalSizingPages.swift, MachineInviteSheet.swift: toolbar button that dismisses the sheet.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Done"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Fertig"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "es": {"stringUnit": {"state": "translated", "value": "OK"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "完成"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "完成"}}
+      }
+    },
+    "Remove All Sign-ins from Macs": {
+      "comment": "BrowserSettingsPage.swift: button that asks to remove every stored browser sign-in from all Macs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Remove All Sign-ins from Macs"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Alle Anmeldungen von Macs entfernen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer toutes les connexions depuis les Mac"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar todos los inicios de sesión desde los Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إزالة كل تسجيلات الدخول من أجهزة Mac"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Macからのサインインをすべて削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에서의 로그인 모두 제거"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除所有来自 Mac 的登录信息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "移除所有來自 Mac 的登入資訊"}}
+      }
+    },
+    "Remove All Sign-ins": {
+      "comment": "BrowserSettingsPage.swift: destructive button confirming the removal of every stored browser sign-in.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Remove All Sign-ins"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Alle Anmeldungen entfernen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer toutes les connexions"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar todos los inicios de sesión"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إزالة كل تسجيلات الدخول"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "すべてのサインインを削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "모든 로그인 제거"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除所有登录信息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "移除所有登入資訊"}}
+      }
+    },
+    "Remove Sign-ins": {
+      "comment": "BrowserSettingsPage.swift: button, and its destructive confirmation, that removes one Mac's stored browser sign-ins.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Remove Sign-ins"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Anmeldungen entfernen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Supprimer les connexions"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Eliminar inicios de sesión"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إزالة تسجيلات الدخول"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインインを削除"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그인 제거"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "移除登录信息"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "移除登入資訊"}}
+      }
+    },
     "mobile.diagnostics.share": {
       "extractionState": "manual",
       "localizations": {

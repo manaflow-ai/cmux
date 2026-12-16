@@ -1377,7 +1377,7 @@ struct ChatPlusMenu: View, Equatable {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Label(String(localized: "Permission Mode", bundle: .module), systemImage: "lock.shield")
+                        Label(String(localized: "mobile.agentChat.composer.permissionModeMenu", defaultValue: "Permission Mode", bundle: .module), systemImage: "lock.shield")
                     }
                 }
                 if !commands.isEmpty {

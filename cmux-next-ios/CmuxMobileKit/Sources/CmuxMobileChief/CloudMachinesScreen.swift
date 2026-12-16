@@ -382,18 +382,18 @@ struct CloudMachineDetail: View {
                 .navigationTitle(machine.title)
                 .alert("Rename Machine", isPresented: $renaming) {
                     TextField("Name", text: $newName)
-                    Button(String(localized: "Rename", bundle: .module)) { Task { await model.rename(machine, to: newName) } }
+                    Button(String(localized: "mobile.chief.cloudMachines.renameConfirm", defaultValue: "Rename", bundle: .module)) { Task { await model.rename(machine, to: newName) } }
                     Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 }
                 .alert("Take Snapshot", isPresented: $snapshotting) {
                     TextField("Name (optional)", text: $snapshotName)
-                    Button(String(localized: "Take Snapshot", bundle: .module)) { Task { await model.takeSnapshot(machine, name: snapshotName) } }
+                    Button(String(localized: "mobile.chief.cloudMachines.snapshotConfirm", defaultValue: "Take Snapshot", bundle: .module)) { Task { await model.takeSnapshot(machine, name: snapshotName) } }
                     Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 } message: {
                     Text("Saves the machine's disk so you can restore it as a new machine.", bundle: .module)
                 }
                 .confirmationDialog("Delete \(machine.title)?", isPresented: $deleting, titleVisibility: .visible) {
-                    Button(String(localized: "Delete Machine", bundle: .module), role: .destructive) {
+                    Button(String(localized: "mobile.chief.cloudMachines.deleteConfirm", defaultValue: "Delete Machine", bundle: .module), role: .destructive) {
                         dismiss()
                         Task { await model.delete(machine) }
                     }
@@ -403,7 +403,7 @@ struct CloudMachineDetail: View {
                     Text("Its disk and everything on it are gone for good.", bundle: .module)
                 }
                 .confirmationDialog("Archive and delete \(machine.title)?", isPresented: $archiving, titleVisibility: .visible) {
-                    Button(String(localized: "Archive and Delete", bundle: .module), role: .destructive) {
+                    Button(String(localized: "mobile.chief.cloudMachines.archiveConfirm", defaultValue: "Archive and Delete", bundle: .module), role: .destructive) {
                         dismiss()
                         Task { await model.archiveAndDelete(machine) }
                     }
