@@ -185,7 +185,7 @@ final class WorkspaceRowView: SidebarRowView {
         }
     }
     /// The hover controls (more, close, the chevron) show: under the pointer, or while their menu is open.
-    var revealsHoverControls: Bool { isHovered || showsMenu }
+    var hidesHoverControls = false; var revealsHoverControls: Bool { !hidesHoverControls && (isHovered || showsMenu) }
     /// nil: the App offers no pin; the pin button does not show. `onUnpin`: the leading pin's press, an Unpin only.
     var onPin: (() -> Void)?, isPinned: (() -> Bool?)?, onUnpin: (() -> Void)?
     /// Activates this workspace from an accessibility AXPress.
@@ -286,7 +286,7 @@ final class WorkspaceRowView: SidebarRowView {
         standingGroup = nil
         onClose = nil
         onMore = nil
-        showsMenu = false
+        showsMenu = false; hidesHoverControls = false
         (onPin, isPinned, onUnpin) = (nil, nil, nil)
         onSelect = nil
         onToggleTree = nil

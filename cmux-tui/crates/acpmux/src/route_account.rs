@@ -1,7 +1,7 @@
 //! A second account of a subscription CLI (Leo, 2026-10-19: "two Claude, two
 //! ChatGPT"). A direct-subscription route may name an account home: the CLI's
 //! own config folder for one login (`CLAUDE_CONFIG_DIR` for Claude Code,
-//! `CODEX_HOME` for Codex). A chat bound to the route runs its harness with
+//! `CODEX_HOME` for Codex, `GEMINI_HOME` for Antigravity). A chat bound to the route runs its harness with
 //! that folder, so it uses that login and no other; the CLI's own
 //! `claude auth login` / `codex login` with the same variable signs it in.
 //! No token is ever read or stored here: the folder is the CLI's.
@@ -87,6 +87,8 @@ pub(crate) fn login_command(
     let home = home.display().to_string();
     let safe = home.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c));
     let home = if safe { home } else { format!("'{}'", home.replace('\'', r"'\''")) };
+    // agy ignores the environment setting alone. The built-in terminal sign-in must
+    // use the same store as account/sign_in and the chat launch.
     if var == "GEMINI_HOME"
         && command.starts_with("agy acp")
         && !command.contains("--gemini-dir")
@@ -147,7 +149,7 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     }
     if !matches!(file.families.as_slice(), [family] if home_var(family).is_some()) {
         return Err(RouteError::BadParams(
-            "a route with accountHome serves one family: claude, codex, or antigravity".into(),
+            "a route with accountHome serves one family: claude, codex or antigravity".into(),
         ));
     }
     if !Path::new(home).is_absolute()

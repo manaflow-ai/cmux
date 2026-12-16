@@ -1254,6 +1254,43 @@ test("the inline accounts view lists active and other accounts, and Add account 
   expect(calls.open).toBe(true);
 });
 
+test("Antigravity keeps multiple signed-in Google accounts selectable in the picker", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Hydrogen", { efforts: [] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Hydrogen",
+    accounts: {
+      family: "antigravity",
+      builtins: { antigravity: { signedIn: true, email: "home@example.com" } },
+      accounts: [
+        {
+          id: "antigravity-work",
+          name: "work@example.com",
+          email: "work@example.com",
+          kind: "direct-subscription",
+          signedIn: true,
+        },
+      ],
+    },
+  });
+
+  await openCard();
+  const panel = accountsPanel()!;
+  const rows = [...panel.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  expect(rows.some((row) => row.textContent?.includes("home@example.com"))).toBe(true);
+  await click(rows.find((row) => row.textContent?.includes("work@example.com"))!);
+  await settle();
+  expect(calls.routes).toEqual(["antigravity-work"]);
+  expect(calls.defaults).toEqual(["antigravity:antigravity-work"]);
+  expect(accountsPanel()).toBeNull();
+});
+
 test("an account switch returns to the models view and keeps the menu open (#50998)", async () => {
   const calls = await openMenu();
   await click(profileFooter()!);

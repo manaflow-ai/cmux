@@ -241,9 +241,12 @@ pub(super) async fn state(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcEr
         installed.insert(family.to_owned(), Some(found.is_some()));
         if let Some(cli) = &found {
             stores.insert(family.to_owned(), cli.store(agent));
-            if matches!(agent, Agent::OpenCode) {
+            if agent == Agent::OpenCode
+                || (agent == Agent::Antigravity
+                    && !rows.iter().any(|row| field(row, "family") == Some(family)))
+            {
                 rows.push(json!({
-                    "id": family, "family": family, "name": own_name(agent),
+                    "id": own_login_id(family), "family": family, "name": own_name(agent),
                     "signedIn": own_sign_in(hub, cli, agent), "default": true,
                     "builtin": true, "accountKind": "own",
                 }));

@@ -159,17 +159,6 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
         entry.insert("plan".into(), json!(plan));
     }
     map.insert("claude".into(), Value::Object(entry));
-    let antigravity = super::accounts::antigravity_login(None);
-    let mut entry = serde_json::Map::new();
-    entry.insert("enabled".into(), json!(super::accounts::antigravity_login_enabled(bindings)));
-    entry.insert("signedIn".into(), json!(antigravity.signed_in));
-    if let Some(email) = antigravity.email {
-        entry.insert("email".into(), json!(email));
-    }
-    if let Some(plan) = antigravity.plan {
-        entry.insert("plan".into(), json!(plan));
-    }
-    map.insert("antigravity".into(), Value::Object(entry));
     Value::Object(map)
 }
 
@@ -259,15 +248,24 @@ pub(super) async fn handle(
                 // The CLIs' own sign-ins (Antigravity, ...) beside Claude's and Codex's: signed in,
                 // with the email Settings shows, so the picker never falls back to "CLI login".
                 if let Some(builtins) = reply.get_mut("builtins").and_then(Value::as_object_mut) {
+                    let bindings = routes::bindings(&state);
                     for (family, email) in super::connections::native_builtins(&config) {
                         let mut entry = serde_json::Map::new();
-                        entry.insert("enabled".into(), json!(true));
+                        let enabled = if family == "antigravity" {
+                            super::accounts::antigravity_login_enabled(&bindings)
+                        } else {
+                            true
+                        };
+                        entry.insert("enabled".into(), json!(enabled));
                         entry.insert("signedIn".into(), json!(true));
                         if let Some(email) = email {
                             entry.insert("email".into(), json!(email));
                         }
                         builtins.entry(family).or_insert(Value::Object(entry));
                     }
+                    // An added route can make the harness ready even after its native login is gone.
+                    // Do not infer another signed-in CLI account from that route's health.
+                    builtins.entry("antigravity").or_insert_with(|| json!({"signedIn": false}));
                 }
                 reply
             })
@@ -457,6 +455,5 @@ mod tests {
         assert_eq!(agy["email"], "agy-work@cmux.dev");
         assert_eq!(reply["builtins"]["codex"]["enabled"], false);
         assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
-        assert!(reply["builtins"]["antigravity"]["enabled"].is_boolean());
     }
 }

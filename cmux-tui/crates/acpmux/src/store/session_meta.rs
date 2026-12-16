@@ -978,7 +978,9 @@ impl SessionMeta {
         let (var, default, dir) = match self.family.as_deref() {
             Some("claude") => ("CLAUDE_CONFIG_DIR", ".claude", dir.as_path()),
             Some("codex") => ("CODEX_HOME", ".codex", dir.as_path()),
-            Some("antigravity") => ("GEMINI_HOME", ".gemini", dir.as_path()),
+            Some("antigravity") if dir.file_name().is_none_or(|n| n != "antigravity-cli") => {
+                ("GEMINI_HOME", ".gemini", dir.as_path())
+            }
             Some("opencode") if dir.file_name().is_some_and(|n| n == "opencode") => match dir.parent() {
                 Some(data) => ("XDG_DATA_HOME", ".local/share", data),
                 None => return,

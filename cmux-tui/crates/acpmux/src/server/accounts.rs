@@ -66,8 +66,9 @@ pub(super) async fn handle(
                 }
             };
             let filter = family.clone();
+            let config = hub.config.read().await.clone();
             let listed = tokio::task::spawn_blocking(move || {
-                list(dir.as_deref(), &state, &routes::bindings(&state))
+                with_native(&config, dir.as_deref(), &state)
                     .into_iter()
                     .filter(|a| {
                         filter
@@ -191,6 +192,30 @@ pub(super) fn is_default(
     }
 }
 
+pub(super) fn with_native(
+    config: &crate::config::Config,
+    dir: Option<&Path>,
+    state: &Path,
+) -> Vec<Value> {
+    use crate::agent_login::{Agent, google_account};
+    let bindings = routes::bindings(state);
+    let mut rows = list(dir, state, &bindings);
+    let agent = Agent::Antigravity;
+    if let Some(cli) = super::agent_login::cli_for(config, agent, None) {
+        let store = cli.store(agent);
+        if google_account::signed_in(&cli, agent, &store) {
+            let enabled = antigravity_login_enabled(&bindings);
+            rows.push(json!({
+                "id": ANTIGRAVITY_LOGIN_ID, "family": "antigravity", "name": "Antigravity",
+                "signedIn": true, "email": google_account::read(&cli, agent, &store).email,
+                "enabled": enabled, "builtin": true, "home": null,
+                "default": is_default(&bindings, "antigravity", ANTIGRAVITY_LOGIN_ID, enabled),
+            }));
+        }
+    }
+    rows
+}
+
 fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     if let Ok(builtin) = routes::find(dir, routes::CODEX_LOGIN_ROUTE_ID) {
@@ -258,14 +283,6 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
         "shadowOf": null, "signedIn": claude.signed_in, "plan": claude.plan,
         "email": claude.email, "org": claude.org, "orgId": claude.org_id,
         "keychainService": usage::claude_usage::keychain_service(None),
-        "enabled": true, "builtin": true,
-    }));
-    let antigravity = antigravity_login(None);
-    out.push(json!({
-        "id": ANTIGRAVITY_LOGIN_ID, "family": "antigravity", "name": "Antigravity login", "home": null,
-        "shadowOf": null, "signedIn": antigravity.signed_in, "plan": antigravity.plan,
-        "email": antigravity.email, "org": antigravity.org, "orgId": antigravity.org_id,
-        "keychainService": null,
         "enabled": true, "builtin": true,
     }));
     out
@@ -736,8 +753,7 @@ pub(crate) fn antigravity_login(folder: Option<&Path>) -> Login {
     let has_token = token_files
         .iter()
         .any(|path| std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0));
-    let signed_in =
-        has_token || crate::agent_login::signed_in_at(crate::agent_login::Agent::Antigravity, &store);
+    let signed_in = has_token;
     let email = if has_token {
         token_files.iter().find_map(|path| crate::agent_login::google_account::token_email(path))
     } else {

@@ -67,7 +67,10 @@ mod tests {
 
     #[test]
     fn label_normalizes_whitespace_and_controls() {
-        assert_eq!(label("  Git\0 hub \n preview  ", 64), Some("Git hub preview".into()));
+        assert_eq!(
+            label("  Git\0 hub \n preview  ", 64),
+            Some("Git hub preview".into())
+        );
         assert_eq!(label(" \t\n ", 64), None);
     }
 }

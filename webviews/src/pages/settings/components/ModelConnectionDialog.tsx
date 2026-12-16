@@ -714,12 +714,7 @@ function LocalSignInForm({
     if (busy || starting.current) return;
     if (googleInPlace) {
       setFailure(null);
-      accountSignIn.begin("antigravity", target ?? null, () => {
-        void store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS }).then((reply) => {
-          if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
-          else onClose();
-        });
-      });
+      accountSignIn.begin("antigravity", target ?? null, () => setFailure(userMessage(null, SETTINGS_SENTENCES)));
       return;
     }
     starting.current = true;
@@ -727,7 +722,7 @@ function LocalSignInForm({
     setWaiting(true);
     setFailure(null);
     try {
-      if (isGoogleSignIn(signIn)) {
+      if (isGoogleSignIn(signIn) && !target) {
         // agy's own Google sign-in in a terminal tab (acpmux `harness login`), never `reauth`: the
         // Accounts list knows no "antigravity", so that answered "Something went wrong" every time.
         const reply = await store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS });

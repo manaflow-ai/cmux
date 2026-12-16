@@ -8,9 +8,9 @@
 //!
 //! - `sign_in {account}` signs a listed account (`_acpmux/accounts`) in, in its own home;
 //!   `sign_in {family, name?}` adds another one of `codex`, `claude` or `github`;
-//!   `sign_in {family: "antigravity"}` runs Antigravity's own Google sign-in (`agy acp --login`,
-//!   its one login, no account home: the page shows a code the person pastes into
-//!   `sign_in.finish`). OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
+//!   `sign_in {family: "antigravity"}` adds an Antigravity account home and runs its own Google
+//!   sign-in (`agy acp --login`); the page shows a code the person pastes into
+//!   `sign_in.finish`. OpenCode signs in with a key only (`_acpmux/agent_login/api_key`), so a
 //!   start for it is `unsupported`. A Codex or
 //!   Claude add takes the id, name and home the Mac's Settings picks
 //!   (`SettingsHarnesses+Accounts.swift` `newAccount`: `<family>-<n>`, `ChatGPT <n>` /
@@ -30,15 +30,18 @@
 //!   `_acpmux/route/remove` does (built-ins refused); GitHub runs `gh auth logout`.
 //! - `sign_out {account}`: the CLI's own logout in the account's home (`codex logout`,
 //!   `claude auth logout`, as the Mac's Settings `accountSignOut`; built-in logins too), and
-//!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`).
+//!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`). A native sign-in of
+//!   Settings > Models (`grok-native-login`, `cursor-native-login`, `gemini-login`,
+//!   `muse-native-login`) runs `grok logout`, `cursor-agent logout`, `muse logout`, or takes
+//!   Gemini CLI's `oauth_creds.json` off (it has no logout), and its row leaves Models.
 //! - `readiness {families?}`: `{providers: [{family, state, ways, account?, label?}]}`, for
 //!   onboarding: `github`, `codex`, `claude` in that order (the first-run Agents step), or the
 //!   `families` asked for, in [`READINESS_FAMILIES`]' order, which adds `antigravity` and
 //!   `opencode` (Meet Chief's harness step); an unknown name is skipped. `state` is `notInstalled` (its CLI is not found, the check `sign_in` refuses
 //!   with), `signInRequired`, or `ready`: for Codex, Claude and GitHub a signed-in, enabled
 //!   account (`account` is the default one's id, else the first's, and `label` its email or
-//!   login); for Antigravity and OpenCode, which keep one login and list no accounts, their own
-//!   store as `agent_login` reads it (Antigravity's Google token or a Gemini key; OpenCode's
+//!   login); for OpenCode, which keeps one login and lists no accounts, its own store as
+//!   `agent_login` reads it (OpenCode's
 //!   `auth.json`), with no `account` or `label`. A store that cannot be read counts as not signed
 //!   in. Codex with no signed-in account is still `ready`, with `route` saying how, when it runs
 //!   through a route of its own (the sr2 wrapper, a `model_provider` with its credential:
@@ -430,9 +433,10 @@ fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
 
 /// The accounts list (`_acpmux/accounts` without GitHub's rows).
 async fn accounts(hub: &Hub) -> Result<Vec<Value>, RpcError> {
-    let (dir, state) = routes::places(&*hub.config.read().await);
+    let config = hub.config.read().await.clone();
+    let (dir, state) = routes::places(&config);
     tokio::task::spawn_blocking(move || {
-        super::accounts::list(dir.as_deref(), &state, &routes::bindings(&state))
+        super::accounts::with_native(&config, dir.as_deref(), &state)
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))
@@ -760,10 +764,16 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let config = hub.config.read().await.clone();
             let (dir, state) = routes::places(&config);
             let (id, file) = (add.id.clone(), add.file.clone());
+            let native_active = p.agent == Agent::Antigravity
+                && listed.iter().any(|row| {
+                    field(row, "id") == Some(super::accounts::ANTIGRAVITY_LOGIN_ID)
+                        && flag(row, "default")
+                });
             let family_for_bind = family.clone();
             let written = tokio::task::spawn_blocking(move || {
                 let res = routes::add(dir.as_deref(), &id, &file, false)?;
-                if !family_for_bind.is_empty()
+                if !native_active
+                    && !family_for_bind.is_empty()
                     && !super::accounts::has_usable_default(
                         dir.as_deref(),
                         &state,
@@ -823,6 +833,8 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                     super::accounts::enable_account(dir.as_deref(), &state, &account_id);
                 })
                 .await;
+            }
+            if p.account.is_some() {
                 super::connections::announce_later(hub);
             }
             p.account.clone()
@@ -891,7 +903,14 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             "{id} is the CLI's own login: sign it out in the CLI instead"
         ))
         .with_data(json!({"reason": reason::UNSUPPORTED}))),
-        Target::Listed { id, .. } => {
+        Target::Listed { id, family, home, .. } => {
+            if family == "antigravity" {
+                machine(hub).refuse_shared().map_err(error)?;
+                let store = home.ok_or_else(|| error(unknown(&id)))?;
+                let cli = cli(hub, Agent::Antigravity).await?;
+                login::sign_out_in(&cli, Agent::Antigravity, Some(&store)).await.map_err(error)?;
+                let _ = hub.login_changed(&family, &store, Some(&id)).await;
+            }
             let (dir, state) = routes::places(&*hub.config.read().await);
             let removing = id.clone();
             let (backup, was_default_families) = tokio::task::spawn_blocking(move || {
@@ -913,6 +932,9 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
 }
 
 async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
+    if let Some(native) = super::connections::native_sign_out(id) {
+        return sign_out_native(hub, id, native).await;
+    }
     let listed = accounts(hub).await?;
     match resolve(id, &listed).map_err(error)? {
         Target::Github { login } => {
@@ -921,6 +943,9 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         Target::Listed { id, family, home, .. } => {
             let agent = agent_of(&family).ok_or_else(|| error(unknown(&id)))?;
             let cli = cli(hub, agent).await?;
+            if agent == Agent::Antigravity {
+                machine(hub).refuse_shared().map_err(error)?;
+            }
             login::sign_out_in(&cli, agent, home.as_deref()).await.map_err(error)?;
             let store = home.unwrap_or_else(|| cli.store(agent));
             let route = listed
@@ -934,6 +959,41 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             super::connections::announce_later(hub);
         }
     }
+    Ok(json!({"account": id, "signedIn": false}))
+}
+
+/// A native sign-in's sign-out (`connections::native_sign_out`): Grok's and Cursor's own
+/// logout, Gemini CLI's sign-in file, `muse logout`. The CLI keeps that login for the whole
+/// machine, so a team machine refuses it as it refuses the sign-in. The row then leaves Models.
+async fn sign_out_native(
+    hub: &Arc<Hub>,
+    id: &str,
+    native: super::connections::NativeSignOut,
+) -> Result<Value, RpcError> {
+    use super::connections::NativeSignOut;
+    machine(hub).refuse_shared().map_err(error)?;
+    let family = match native {
+        NativeSignOut::Agent(agent) => {
+            let cli = cli(hub, agent).await?;
+            login::sign_out_in(&cli, agent, None).await.map_err(error)?;
+            if let Err(e) = hub.login_changed(agent.name(), &cli.store(agent), None).await {
+                tracing::warn!(agent = agent.name(), error = %e.message, "native sign-out: mark chats");
+            }
+            agent.name()
+        }
+        NativeSignOut::Muse => {
+            let cli = super::connections::muse_cli(&*hub.config.read().await).ok_or_else(|| {
+                error(LoginError::new(
+                    reason::CLI_MISSING,
+                    "Muse Code is not installed on this machine",
+                ))
+            })?;
+            login::run_logout(&cli, &["logout"], "Muse Code").await.map_err(error)?;
+            "muse"
+        }
+    };
+    fallback_default_after_sign_out(hub, family, id).await;
+    super::connections::announce_later(hub);
     Ok(json!({"account": id, "signedIn": false}))
 }
 
@@ -1115,6 +1175,7 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     for (family, agent) in families {
         let found = cli(hub, agent).await.ok();
         let own = match (&found, agent) {
+            (Some(cli), Agent::Antigravity) if own_sign_in(hub, cli, agent) => Some(true),
             (Some(cli), Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
             _ => None,
         };

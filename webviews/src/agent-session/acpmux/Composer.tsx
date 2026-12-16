@@ -3339,7 +3339,20 @@ function ComposerFrame({
       // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
       // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
-      if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
+      // Never enter shell mode when the draft already carries attachments, pending uploads, or annotations/quotes.
+      if (
+        !onShell ||
+        cloudStarting ||
+        state.composing ||
+        !state.empty ||
+        attachments.length > 0 ||
+        attachmentsRef.current.length > 0 ||
+        pending.length > 0 ||
+        pendingRef.current.length > 0 ||
+        annotationDraft.annotations.length > 0 ||
+        !data.startsWith("!")
+      )
+        return false;
       enterShell(data.slice(1));
       return true;
     };

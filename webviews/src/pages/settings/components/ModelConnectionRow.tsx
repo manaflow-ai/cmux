@@ -9,11 +9,11 @@ import { useSettingsSelector, useStore } from "../context";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import {
-  defaultAccountLabel,
   rememberAccountEmails,
   resolveAccountLabel,
   setAccountLabel,
   useAccountLabels,
+  stackAccountLabel,
 } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow, ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
@@ -39,6 +39,7 @@ import {
   modelEndpointBackend,
 } from "./modelConnections";
 import { connectionMethodLabel, type StackItem } from "./modelStacks";
+import { NATIVE_SIGN_OUT_IDS } from "./modelStackActions";
 
 export type RowAction =
   | {
@@ -72,6 +73,7 @@ export function ModelConnectionRow({
   onAction,
   onCloudChange,
   stackChild,
+  accountNumber,
   harnessAccount,
   members,
   mergedPlan,
@@ -112,6 +114,8 @@ export function ModelConnectionRow({
   onDisconnectMerged?(): void;
   /** The row's plan usage at rest (a stack child's account), drawn under its email. */
   usage?: AcpmuxUsageLimits | null;
+  /** The row's place in its stack, from 1: "Account N" names an account with no email. */
+  accountNumber?: number;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const nameId = useId();
@@ -180,8 +184,13 @@ export function ModelConnectionRow({
           ? "gemini"
           : undefined
       : undefined;
-  const reauthProvider =
-    connection.id === "claude-cloud-login" || legacyClaude
+  const localAgy =
+    !cloud &&
+    (connection.id === "antigravity-login" ||
+      (connection.kind === "subscription" && connection.families.includes("antigravity")));
+  const reauthProvider = localAgy
+    ? "antigravity"
+    : connection.id === "claude-cloud-login" || legacyClaude
       ? "claude"
       : connection.kind === "kimi-plan"
         ? kimiOtherBuild
@@ -199,9 +208,7 @@ export function ModelConnectionRow({
                   : "codex-login"
               : nativeReauthProvider;
   const reauthTarget =
-    (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" || connection.id === "antigravity-login"
-      ? connection.id
-      : undefined;
+    localAgy || (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
   const canDaemonRename =
     tools &&
@@ -221,7 +228,8 @@ export function ModelConnectionRow({
     ? true
     : cloud
       ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
-      : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
+      : ((localAgy || (nativeLogin && NATIVE_SIGN_OUT_IDS.has(connection.id))) && effectiveSignedIn) ||
+        (!nativeLogin && !builtin && (!endpoint || !!connection.endpoint));
   const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !effectiveEnabled;
   const status =
     !effectiveEnabled && connection.kind === "claude-token"
@@ -247,7 +255,13 @@ export function ModelConnectionRow({
     emailSuffix && connection.label.endsWith(emailSuffix)
       ? connection.label.slice(0, -emailSuffix.length)
       : connection.label;
-  const defaultLabel = defaultAccountLabel(connection.id, baseLabel, effectiveEmail);
+  const defaultLabel = stackAccountLabel(
+    connection.id,
+    baseLabel,
+    effectiveEmail,
+    stackChild ? accountNumber : undefined,
+    (n) => t("settingsWindow.models.account.numbered", String(n)),
+  );
   const label = resolveAccountLabel(connection.id, defaultLabel, accountLabels);
   const showEmail = Boolean(effectiveEmail && effectiveEmail.toLowerCase() !== label.toLowerCase());
   const details = [
@@ -280,9 +294,7 @@ export function ModelConnectionRow({
     (connection.id === "antigravity-cloud-login" || connection.id === "gemini-cloud-login") &&
     connection.signedIn;
   const showCodexDisconnect = !isMergedMulti && !cloud && connection.kind === "codex-login" && effectiveSignedIn;
-  const showAntigravityDisconnect =
-    !isMergedMulti && !cloud && connection.id === "antigravity-login" && effectiveSignedIn;
-  const showSignOut = showClaudeSignOut || showGoogleSignOut || showCodexDisconnect || showAntigravityDisconnect;
+  const showSignOut = showClaudeSignOut || showGoogleSignOut || showCodexDisconnect;
   const showRemoveBuiltin = !isMergedMulti && !cloud && builtin && !effectiveSignedIn;
   const hasMenu =
     !nativeLogin ||
@@ -306,33 +318,6 @@ export function ModelConnectionRow({
           action: ACCOUNT_ACTIONS.signOut,
           account: connection.id,
           provider: "codex",
-        });
-        await Promise.all([
-          store.refreshModels(),
-          store.runHarnesses({ action: "refresh" }).catch(() => ({ ok: false as const })),
-        ]);
-        if (reply.ok && !reply.value.reason) return;
-      }
-      await store.runHarnesses({ action: "accountSignOut", account: connection.id });
-      await store.refreshModels();
-    } finally {
-      setSigningOut(false);
-    }
-  };
-
-  const signOutAntigravity = async () => {
-    if (!showAntigravityDisconnect || rowBusy) return;
-    setSigningOut(true);
-    try {
-      rememberAccountEmails({
-        [connection.id]: null,
-        ...(harnessAccount ? { [harnessAccount.id]: null } : {}),
-      });
-      if (signIn.inPlace) {
-        const reply = await store.runAccountSignIn({
-          action: ACCOUNT_ACTIONS.signOut,
-          account: connection.id,
-          provider: "antigravity",
         });
         await Promise.all([
           store.refreshModels(),
@@ -745,16 +730,6 @@ export function ModelConnectionRow({
                   className="ui-menu-item-destructive"
                   data-value="signOut"
                   onSelect={() => void signOutCodex()}
-                >
-                  <Icon name="link.slash" />
-                  {t("settingsWindow.models.disconnect")}
-                </MenuItem>
-              )}
-              {showAntigravityDisconnect && (
-                <MenuItem
-                  className="ui-menu-item-destructive"
-                  data-value="signOutAntigravity"
-                  onSelect={() => void signOutAntigravity()}
                 >
                   <Icon name="link.slash" />
                   {t("settingsWindow.models.disconnect")}

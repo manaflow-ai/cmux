@@ -285,7 +285,9 @@ impl Agent {
         !matches!(self, Agent::Grok | Agent::Cursor | Agent::Github)
     }
 
-    /// Account-home env var for [`start_in`]; None for agents without one.
+    /// The variable that moves its store to another folder, for [`start_in`]'s account home:
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini,
+    /// Cursor and OpenCode have none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
@@ -293,6 +295,7 @@ impl Agent {
             Agent::Antigravity => Some("GEMINI_HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
+            // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
             Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
@@ -357,7 +360,7 @@ impl Cli {
             .filter(|v| !v.is_empty())
     }
 
-    fn home(&self) -> PathBuf {
+    pub(crate) fn home(&self) -> PathBuf {
         self.var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default()
     }
 
@@ -1666,10 +1669,10 @@ pub fn cancel(login_id: &str) -> bool {
 }
 
 /// The CLI's own logout (the Mac's Settings `signOutLine`): `codex logout`, `claude auth
-/// logout`. None for an agent this does not sign out.
+/// logout`, `grok logout`, `cursor-agent logout`. None for an agent this does not sign out.
 pub fn logout_args(agent: Agent) -> Option<&'static [&'static str]> {
     match agent {
-        Agent::Codex => Some(&["logout"]),
+        Agent::Codex | Agent::Grok | Agent::Cursor => Some(&["logout"]),
         Agent::Claude => Some(&["auth", "logout"]),
         _ => None,
     }
@@ -1681,8 +1684,11 @@ pub const LOGOUT_WAIT: Duration = Duration::from_secs(30);
 /// Signs `agent` out with its CLI's own logout, in `home` (its home variable set) or where the
 /// CLI keeps its login. A sign-in of `agent` running in that store stops first.
 pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result<(), LoginError> {
+    if agent == Agent::Gemini {
+        return antigravity::sign_out_gemini(cli, home);
+    }
     if agent == Agent::Antigravity {
-        return antigravity::sign_out_in(cli, home).await;
+        return antigravity::sign_out_in(cli, home);
     }
     let Some(args) = logout_args(agent) else {
         return Err(LoginError::new(reason::UNSUPPORTED, format!("{} has no sign-out here", agent.name())));
@@ -1702,15 +1708,21 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
     if let Some(id) = running {
         end(&id);
     }
+    run_logout(&cli, args, agent.name()).await
+}
+
+/// Runs `cli`'s logout `args` (no stdin, its env scrubbed as [`Cli::command`] does, killed with
+/// what it started after [`LOGOUT_WAIT`]); `name` names the CLI in the error.
+pub async fn run_logout(cli: &Cli, args: &[&str], name: &str) -> Result<(), LoginError> {
     let cmd = cli.command(args, &std::env::temp_dir());
     match crate::complete::run::run(cmd, None, LOGOUT_WAIT).await {
         Ok(out) if out.success => Ok(()),
-        Ok(_) => Err(LoginError::new(reason::FAILED, format!("{} logout failed", agent.name()))),
+        Ok(_) => Err(LoginError::new(reason::FAILED, format!("{name} logout failed"))),
         Err(crate::complete::run::RunError::Timeout) => {
-            Err(LoginError::new(reason::FAILED, format!("{} logout did not finish", agent.name())))
+            Err(LoginError::new(reason::FAILED, format!("{name} logout did not finish")))
         }
         Err(crate::complete::run::RunError::Spawn(e)) => {
-            Err(LoginError::new(reason::CLI_MISSING, format!("start {}: {e}", agent.name())))
+            Err(LoginError::new(reason::CLI_MISSING, format!("start {name}: {e}")))
         }
     }
 }
