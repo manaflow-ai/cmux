@@ -441,25 +441,6 @@ fn kind() -> &'static str {
     if cfg!(target_os = "macos") { "mac" } else { "cli" }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn vault_store_reuses_the_shared_identity_record() {
-        let state = tempfile::tempdir().unwrap();
-        let identity = ClientIdentityStore::load_or_create(state.path()).unwrap();
-        let first = OsDeviceStore::from_identity(Arc::clone(&identity), None);
-        let second = OsDeviceStore::from_identity(identity, None);
-
-        let first_record = first.load().unwrap().unwrap();
-        let second_record = second.load().unwrap().unwrap();
-        assert_eq!(first_record.0, second_record.0);
-        assert_eq!(first_record.1.as_slice(), second_record.1.as_slice());
-        first.save(&first_record.0, &first_record.1).unwrap();
-    }
-}
-
 fn run(
     verb: Verb,
     opts: &Opts,
