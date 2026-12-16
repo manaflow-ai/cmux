@@ -597,13 +597,18 @@ final class WorkspacesVolatilityRig: NSObject {
     }
 
     /// The main thread's busy time: each run-loop pass from waking to sleeping again (all work,
-    /// SwiftUI's passes and Core Animation's commits included, which no named step times).
+    /// SwiftUI's passes and Core Animation's commits included, which no named step times). It ends
+    /// in the last before-waiting observer, after the commit (order 2000000); before, it ended at
+    /// order 0 and left the commit out.
     private var busyObserver: CFRunLoopObserver?
     private var wokeAt: CFTimeInterval?
+    /// The commit's start: the before-waiting observer just ahead of Core Animation's.
+    private var preCommitObserver: CFRunLoopObserver?
+    private var commitStartedAt: CFTimeInterval?
 
     private func startBusyWatch() {
         let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
-        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, activity in
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, CFIndex.max) { [weak self] _, activity in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let now = CACurrentMediaTime()
@@ -621,6 +626,11 @@ final class WorkspacesVolatilityRig: NSObject {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         busyObserver = observer
+        let before = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.commitStartedAt = CACurrentMediaTime() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), before, .commonModes)
+        preCommitObserver = before
     }
 
     /// The frame waiting for its commit: the interval before it, the expected interval, its time.
@@ -638,6 +648,15 @@ final class WorkspacesVolatilityRig: NSObject {
     }
 
     private func measureCommitted() {
+        // Core Animation's commit: layout, display and the SwiftUI rows' drawing it runs.
+        if let started = commitStartedAt {
+            commitStartedAt = nil
+            let ms = (CACurrentMediaTime() - started) * 1000
+            record { ledger in
+                ledger.stepMs["ca.commit", default: 0] += ms
+                ledger.stepMaxMs["ca.commit"] = max(ledger.stepMaxMs["ca.commit"] ?? 0, ms)
+            }
+        }
         guard let frame = pendingMeasure, let list else { return }
         pendingMeasure = nil
         let rigStart = CACurrentMediaTime()
@@ -1076,6 +1095,7 @@ final class WorkspacesVolatilityRig: NSObject {
     private func finish(error: String?) {
         link?.invalidate()
         if let busyObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), busyObserver, .commonModes) }
+        if let preCommitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), preCommitObserver, .commonModes) }
         if let commitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
         stopFeed()
         ListApplyProbe.shared.codeDrivenScroll = false

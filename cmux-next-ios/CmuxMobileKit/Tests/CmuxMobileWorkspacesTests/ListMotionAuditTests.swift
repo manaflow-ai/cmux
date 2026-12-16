@@ -60,6 +60,20 @@ import Testing
         }
     }
 
+    /// Most rows on screen sliding down together (a row came above them) and three still rows
+    /// above them: the still rows are the list's motion, not the slide's median (burst-40 read
+    /// them as snapping 13.8 pt, then 5.5 pt, a slide's steps).
+    @Test func stillRowsAboveAGroupThatSlidesAreNoSnap() {
+        var audit = ListMotionAudit()
+        let still = rows([("a", 200), ("b", 260), ("c", 320)])
+        let sliding = ["d", "e", "f", "g", "h"]
+        for (i, shift) in [CGFloat(0), 2, 8, 21.8, 35.6, 46, 53, 58, 60, 61.3].enumerated() {
+            let moving = sliding.enumerated().map { Row(id: $1, top: 380 + CGFloat($0) * 60 + shift, height: 60, movesAnimated: true) }
+            let found = audit.add(frame(still + moving))
+            #expect(found.isEmpty, "frame \(i): \(found)")
+        }
+    }
+
     @Test func aRowThatAppearsMidScreenWithNoFadePops() {
         var audit = ListMotionAudit()
         _ = audit.add(frame(rows([("a", 200), ("b", 260), ("c", 320)])))

@@ -247,7 +247,11 @@ final class WorkspacesCollectionView: UICollectionView {
         // Through `didLayout` too: an offset it sets is still inside this pass.
         isLayingOut = true
         defer { isLayingOut = false }
+        #if DEBUG
+        ListApplyProbe.shared.phase("ws.layout") { super.layoutSubviews() }
+        #else
         super.layoutSubviews()
+        #endif
         didLayout?()
     }
 

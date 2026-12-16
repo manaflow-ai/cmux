@@ -116,7 +116,11 @@ public struct ListMotionAudit {
         var findings: [Finding] = []
         let now = Dictionary(frame.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let common = frame.rows.filter { last[$0.id] != nil }
-        let moves = common.map { $0.top - last[$0.id]!.top }
+        // The whole list's motion: the median of the rows with no motion of their own. Taken over
+        // every row, a frame where most rows slid by 13.8 pt made the still rows above them read
+        // as snapping 13.8 pt (burst-40, 2026-12-16); rows that slide are judged against the rest.
+        let still = common.filter { !$0.movesAnimated }
+        let moves = (still.isEmpty ? common : still).map { $0.top - last[$0.id]!.top }
         let median = Self.median(moves) ?? 0
         let reach = abs(median) + Self.edgeSlack
         var relative: [String: CGFloat] = [:]
