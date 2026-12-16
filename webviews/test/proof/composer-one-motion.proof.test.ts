@@ -169,7 +169,9 @@ await requireBrowserLane("composer-one-motion.proof.test.ts", async () => {
     await page.goto(
       `http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}${hash ? `&${hash}` : ""}`,
     );
-    await page.getByText("History paragraph 13.").waitFor();
+    // A cold dev server (the before arm is a fresh worktree) can take past 30 s to serve the first page: its dep
+    // optimizing pass. The recording starts after this, so a long wait costs nothing on screen.
+    await page.getByText("History paragraph 13.").waitFor({ timeout: 180_000 });
     // fixed-wait: the opened chat settles.
     await page.waitForTimeout(600);
     const field = page.locator(".acpmux-composer-box .ProseMirror").first();

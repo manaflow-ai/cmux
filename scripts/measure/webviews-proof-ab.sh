@@ -28,8 +28,9 @@ ln -s "$root/webviews/node_modules" "$base/webviews/node_modules"
 cd "$root/webviews"
 ./node_modules/.bin/playwright install chromium ffmpeg >/dev/null 2>&1 || ./node_modules/.bin/playwright install chromium
 status=0
+# The before arm is expected to show the bug (a judge that fails there is the point): the verdict is the after arm.
 (cd "$base/webviews" && CMUX_BROWSER_TESTS=1 CMUX_PROOF_OUT="$out/before" CMUX_PROOF_BUILD="$before_label" \
-  bun test "./$test_file") || status=1
+  bun test "./$test_file") || echo "webviews-proof-ab: the before arm failed (expected when it shows the bug)"
 CMUX_BROWSER_TESTS=1 CMUX_PROOF_OUT="$out/after" CMUX_PROOF_BUILD="$after_label" \
   bun test "./$test_file" || status=1
 ls -laR "$out"
