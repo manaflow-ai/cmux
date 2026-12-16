@@ -31,13 +31,22 @@ public enum WindowStepLayout {
     /// Runs `setFrame`, a live resize step of `window`, with the layout of the views that defer left to the display
     /// cycle; out of a live resize, inside another step, or with deferral off, only runs it.
     public static func step(_ window: NSWindow, _ setFrame: () -> Void) {
-        if stepping != nil, !isCurrent { endStep() }
-        guard isOn, stepping == nil, window.inLiveResize else { return setFrame() }
-        stepping = window
-        steppingEvent = NSApplication.shared.currentEvent
+        guard begin(window) else { return setFrame() }
         setFrame()
         endStep()
     }
+
+    /// Opens a step of `window` (false: none opens), after ending one whose event is gone.
+    static func begin(_ window: NSWindow) -> Bool {
+        if stepping != nil, !isCurrent { endStep() }
+        guard isOn, stepping == nil, window.inLiveResize else { return false }
+        stepping = window
+        steppingEvent = currentEvent()
+        return true
+    }
+
+    /// The event AppKit handles now (tests replace it).
+    static var currentEvent: () -> NSEvent? = { NSApplication.shared.currentEvent }
 
     /// True when `view` lays out inside its window's live resize step: it skips this layout and lays out again in the
     /// display cycle (``step(_:_:)``). Call at the top of `layout()`, after `super.layout()`.
@@ -47,7 +56,7 @@ public enum WindowStepLayout {
         return true
     }
 
-    private static var isCurrent: Bool { NSApplication.shared.currentEvent === steppingEvent }
+    private static var isCurrent: Bool { currentEvent() === steppingEvent }
 
     private static func endStep() {
         stepping = nil

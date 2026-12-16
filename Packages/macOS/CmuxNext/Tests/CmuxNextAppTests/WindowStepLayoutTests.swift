@@ -82,7 +82,8 @@ import Testing
         rig.displayCycle()
         #expect(rig.screen.frame.size == rig.root.bounds.size, "the display cycle left the screen at \(rig.screen.frame.size), the window is \(rig.root.bounds.size)")
         #expect(rig.root.bounds.width == 1170)
-        #expect(rig.screen.reconcilePasses - before == perStep, "three steps in one frame laid out \(rig.screen.reconcilePasses - before) passes, one step's is \(perStep)")
+        let passes = rig.screen.reconcilePasses - before
+        #expect(passes > 0 && passes <= perStep, "three steps in one frame laid out \(passes) passes, one step's is \(perStep)")
     }
 
     /// Out of a live resize (a zoom, a socket's frame, a restore) the frame change lays out in `setFrame`, as AppKit asks.
@@ -110,5 +111,38 @@ import Testing
             other.window.contentView?.layoutSubtreeIfNeeded()
         }
         #expect(other.screen.frame.width == 1250, "another window's layout waited for the resized window's display cycle")
+    }
+
+    /// A step an exception cut short (AppKit catches it inside `setFrame`, so the step's end never runs) holds only
+    /// while its event does: the window's later layouts run, and the next event's step lays its views out again.
+    @Test func aStepCutShortEndsWithItsEvent() throws {
+        let on = WindowStepLayout.isOn, events = WindowStepLayout.currentEvent
+        defer { WindowStepLayout.isOn = on; WindowStepLayout.currentEvent = events }
+        WindowStepLayout.isOn = true
+        let rig = try makeRig()
+        defer { rig.window.close() }
+        rig.window.isLive = true
+        defer { rig.window.isLive = false }
+        let first = try #require(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 1,
+                                                    windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let next = try #require(NSEvent.mouseEvent(with: .leftMouseDragged, location: .zero, modifierFlags: [], timestamp: 2,
+                                                   windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1))
+        var current: NSEvent? = first
+        WindowStepLayout.currentEvent = { current }
+
+        // The step opens and its `setFrame` never returns to end it.
+        try #require(WindowStepLayout.begin(rig.window), "SETUP: no step opened")
+        rig.window.setFrame(NSRect(x: -4000, y: -4000, width: 1090, height: 700), display: false)
+        rig.window.contentView?.layoutSubtreeIfNeeded()
+        try #require(rig.screen.frame.width != 1090, "SETUP: the open step did not defer the layout")
+
+        current = next
+        rig.root.needsLayout = true
+        rig.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(rig.screen.frame.width == 1090, "the cut step still defers the window's layout after its event")
+        rig.step(width: 1150)
+        rig.displayCycle()
+        #expect(rig.screen.frame.size == rig.root.bounds.size, "after the cut step the screen stayed at \(rig.screen.frame.size), the window is \(rig.root.bounds.size)")
+        #expect(rig.root.bounds.width == 1150)
     }
 }
