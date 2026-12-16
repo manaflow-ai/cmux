@@ -474,6 +474,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var dockBottomMargin: NSLayoutConstraint!
     /// The docked keyboard's top edge, which the bottom stack rides.
     private var keyboardDock: MobileKeyboardDock!
+    /// A pull down on the key bar or the composer takes the keyboard (`MobileComposerPull`).
+    private var composerPull: MobileComposerPull?
     /// Keyboard notifications for `keyboardDock`; the controller lives as
     /// long as its tab, so it hears every one from its creation on.
     private let keyboardTracker = MobileKeyboardFrameTracker()
@@ -745,6 +747,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // bottom the stack rests at the chrome's line instead.
         keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: false, keyboard: keyboardTracker)
         keyboardDock.trackInteractiveDismissal(of: scrollView)
+        // A pull down on the key bar or the composer takes the keyboard with the finger, as a pull
+        // on the terminal does (`MobileComposerPull`); before, it moved nothing.
+        let pull = MobileComposerPull(bar: bottomStack)
+        keyboardDock.trackInteractiveDismissal(of: pull.driver)
+        composerPull = pull
         let guide = keyboardDock.guide
         keyRowCollapsed = keyBarClip.heightAnchor.constraint(equalToConstant: 0)
         composerCollapsed = composer.view.heightAnchor.constraint(equalToConstant: 0)

@@ -152,6 +152,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Offset of the notified keyboard's top from the view's bottom (<= 0).
     private var notifiedKeyboardTop: NSLayoutConstraint?
     private var dragLink: CADisplayLink?
+    /// A pull down on the composer stack takes the keyboard with the finger (`MobileComposerPull`).
+    private var composerPull: MobileComposerPull?
     /// The keyboard layout guide did not move with a docked keyboard: seen
     /// on the iOS 27.0 simulator (24A434), where the guide stayed at the
     /// bottom edge for this transcript and for Chief's conversation while
@@ -533,11 +535,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 height,
                 dockGuide.bottomAnchor.constraint(equalTo: dock.bottomAnchor),
             ])
-            // A downward swipe on the composer takes the keyboard down too.
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(dockPanned(_:)))
-            pan.cancelsTouchesInView = false
-            pan.delegate = DockPanDelegate.shared
-            dock.addGestureRecognizer(pan)
+            // A pull down on the composer takes the keyboard with the finger, as a pull on the
+            // transcript does: UIKit's own interactive dismissal (`MobileComposerPull`). Before, a
+            // downward pan ended editing once it passed 14 pt, and the keyboard hid on its own curve
+            // from there while nothing followed the finger.
+            let pull = MobileComposerPull(bar: dock)
+            pull.onDragging = { [weak self] on in self?.followDraggedKeyboard(on) }
+            pull.pan.addTarget(self, action: #selector(composerPulled(_:)))
+            composerPull = pull
         case .external:
             let height = dockGuide.heightAnchor.constraint(equalToConstant: 96)
             dockHeightConstraint = height
@@ -725,12 +730,30 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// dismissal): it reached the stack, where UIKit hands the drag to the
     /// keyboard (`keyboardDismissPadding`).
     private var keyboardDragging: Bool {
+        if let pull = composerPull, pull.isPulling { return keyboardShownUnderFinger }
         guard scrollView.isTracking else { return false }
         let keyboardTop = Self.layoutGuideStalls
             ? view.bounds.maxY + (notifiedKeyboardTop?.constant ?? 0)
             : view.keyboardLayoutGuide.layoutFrame.minY
         guard keyboardTop < view.bounds.maxY - 1 else { return false }
         return scrollView.panGestureRecognizer.location(in: view).y >= dockGuide.layoutFrame.minY
+    }
+
+    /// A docked keyboard is up for a pull on the composer to take down.
+    private var keyboardShownUnderFinger: Bool {
+        let keyboardTop = Self.layoutGuideStalls
+            ? view.bounds.maxY + (notifiedKeyboardTop?.constant ?? 0)
+            : view.keyboardLayoutGuide.layoutFrame.minY
+        return keyboardTop < view.bounds.maxY - 1
+    }
+
+    /// Each step of a pull on the composer: the stack and the transcript follow the keyboard in this
+    /// pass, as a transcript drag's own scroll does.
+    @objc private func composerPulled(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .changed else { return }
+        draggedKeyboardFrame()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
     }
 
     /// Insets from the header and the stack; content shorter than the space
@@ -1718,7 +1741,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     fileprivate func draggedKeyboardFrame() {
-        guard scrollView.isTracking, let top = MobileKeyboardProbe().drawnTop(in: view.window) else { return }
+        guard scrollView.isTracking || composerPull?.isPulling == true,
+              let top = MobileKeyboardProbe().drawnTop(in: view.window) else { return }
         let local = view.convert(CGPoint(x: 0, y: top), from: nil).y
         let constant = min(local, view.bounds.maxY) - view.bounds.maxY
         guard let constraint = notifiedKeyboardTop, abs(constraint.constant - constant) > 0.01 else { return }
@@ -1742,17 +1766,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func endEditingFromTranscriptTap() {
         guard surface.composerFocused else { return }
         surface.composerFocused = false
-    }
-
-    @objc private func dockPanned(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .changed else { return }
-        let t = pan.translation(in: view)
-        if t.y > 14, t.y > abs(t.x) * 1.5 {
-            surface.composerFocused = false
-            view.endEditing(true)
-            pan.isEnabled = false
-            pan.isEnabled = true
-        }
     }
 
     // MARK: Scrolling
@@ -2727,12 +2740,6 @@ private final class TranscriptTapDelegate: NSObject, UIGestureRecognizerDelegate
         }
         return true
     }
-}
-
-/// Lets the composer's swipe-down recognizer run beside the text view's own.
-private final class DockPanDelegate: NSObject, UIGestureRecognizerDelegate {
-    @MainActor static let shared = DockPanDelegate()
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// SwiftUI wrapper for `ChatTranscriptController`.

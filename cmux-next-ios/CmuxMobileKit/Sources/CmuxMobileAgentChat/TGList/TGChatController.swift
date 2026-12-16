@@ -29,6 +29,8 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
     private let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
+    /// A pull down on the composer stack takes the keyboard with the finger (`MobileComposerPull`).
+    private var composerPull: MobileComposerPull?
     private var jumpHost: UIHostingController<AnyView>?
     private let dockGuide = UILayoutGuide()
     private let openArea = UILayoutGuide()
@@ -225,10 +227,9 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
                 height,
                 dockGuide.bottomAnchor.constraint(equalTo: dock.bottomAnchor),
             ])
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(dockPanned(_:)))
-            pan.cancelsTouchesInView = false
-            pan.delegate = self
-            dock.addGestureRecognizer(pan)
+            // A pull down on the composer takes the keyboard with the finger: UIKit's own interactive
+            // dismissal (`MobileComposerPull`), not an end-editing once the pan passed 14 pt.
+            composerPull = MobileComposerPull(bar: dock)
         case .external:
             let height = dockGuide.heightAnchor.constraint(equalToConstant: 96)
             dockHeightConstraint = height
@@ -440,17 +441,6 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
         surface.composerFocused = false
     }
 
-    @objc private func dockPanned(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .changed else { return }
-        let travel = pan.translation(in: view)
-        if travel.y > 14, travel.y > abs(travel.x) * 1.5 {
-            surface.composerFocused = false
-            view.endEditing(true)
-            pan.isEnabled = false
-            pan.isEnabled = true
-        }
-    }
-
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -480,6 +470,9 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
     }
 
     private var keyboardDragging: Bool {
+        if let pull = composerPull, pull.isPulling {
+            return view.keyboardLayoutGuide.layoutFrame.minY < view.bounds.maxY - 1
+        }
         guard list.isTracking else { return false }
         guard view.keyboardLayoutGuide.layoutFrame.minY < view.bounds.maxY - 1 else { return false }
         return list.panGestureRecognizer.location(in: view).y >= dockGuide.layoutFrame.minY

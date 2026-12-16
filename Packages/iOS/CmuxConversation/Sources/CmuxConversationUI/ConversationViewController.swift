@@ -310,6 +310,8 @@ public final class ConversationViewController: UIViewController {
     /// The docked keyboard's top edge (or the bottom safe-area edge): the
     /// composer's base line hangs from it (see `MobileKeyboardDock`).
     private(set) var keyboardDock: MobileKeyboardDock!
+    /// A pull down on the composer bar takes the keyboard with the finger (`MobileComposerPull`).
+    var composerPull: MobileComposerPull?
     /// Height of the docked keyboard when fully shown, from its notifications.
     var dockedKeyboardHeight: CGFloat = 0
     /// Top edge of the keyboard's latest end frame, in view coordinates.
@@ -785,9 +787,12 @@ public final class ConversationViewController: UIViewController {
 
     /// The finger's location while it drags the transcript over a shown
     /// keyboard (an interactive dismissal moves the keyboard with it).
+    /// A pull on the composer bar counts the same (`MobileComposerPull`).
     private var keyboardDragLocation: CGFloat? {
-        guard collectionView.isTracking, keyboardEndTop < view.bounds.maxY - view.safeAreaInsets.bottom - 0.5 else { return nil }
-        return collectionView.panGestureRecognizer.location(in: view).y
+        let pull = composerPull.flatMap { $0.isPulling ? $0.pan : nil }
+        guard pull != nil || collectionView.isTracking,
+              keyboardEndTop < view.bounds.maxY - view.safeAreaInsets.bottom - 0.5 else { return nil }
+        return (pull ?? collectionView.panGestureRecognizer).location(in: view).y
     }
 
     /// Applies the keyboard's position to the composer in the same layout
