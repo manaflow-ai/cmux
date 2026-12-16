@@ -826,6 +826,11 @@ export class SubagentFold {
     let changed = false;
     for (const agent of this.agents.values()) {
       if (agent.state !== "running") continue;
+      // An `acpmux run --parent` child is its own acpmux session on its own harness: this chat's
+      // harness going away, or the daemon losing this chat's turn (a restart, which continues the
+      // child in its own session), ends none of it, and its own `turn_ended` says when it ends
+      // (``reduceChild``). Marked lost, it read "stopped" in the hat while it ran on (cmux#85070).
+      if (agent.child && left.state === "disconnected") continue;
       if (left.turn && (!this.turn.has(agent.id) || agent.background)) continue;
       if (left.state === "completed" && !this.called.has(agent.id)) continue;
       agent.state = left.state;
