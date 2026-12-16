@@ -4328,7 +4328,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 9
         env: *gh-token-env
-        run: bash scripts/ci/nightly-steps/visual-gate-diff-previous.sh
+        run: bash scripts/cmux-next/visual-gate/diff-previous.sh
       - name: Keep the stills and the report
         id: upload-keep-the-stills-and-the-report
         continue-on-error: true

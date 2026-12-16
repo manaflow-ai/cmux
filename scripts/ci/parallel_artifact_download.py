@@ -53,6 +53,8 @@ PRODUCTS = {
     # nightly.yml's live code overlay (build-live-code-variant -> sign-live-code-variant): ~237 MB the single-stream
     # download stalled on for 20 min, then failed after 5 retries (run 46576744096).
     "live-code": ("overlay.tar.gz", "live-code"),
+    # nightly.yml sign-live-code-variant: the grafted ~550 MB variant the single stream read at under 0.4 MB/s.
+    "live-code-variant": ("live-code-variant.tar.gz", "live-code-variant"),
     # nightly.yml's grafted variant (prepare-live-code-variant -> sign-live-code-variant): ~550 MB a signing Mac
     # read over one stream at under 0.4 MB/s, so both the 8 and the 15 min download attempts timed out.
     "live-code-variant": ("live-code-variant.tar.gz", "live-code-variant"),
