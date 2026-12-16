@@ -66,9 +66,10 @@ import Testing
         #expect(shell.tab == .feed)
     }
 
+    /// The bar ends with the Search button, apart from the tabs, with the Feed shown or not.
     @Test func theTabBarHasNoFeedWhileHidden() {
-        #expect(RootTab.shown(feedEnabled: false) == [.chief, .workspaces, .settings])
-        #expect(RootTab.shown(feedEnabled: true) == [.chief, .workspaces, .feed, .settings])
+        #expect(RootTab.shown(feedEnabled: false) == [.chief, .workspaces, .settings, .search])
+        #expect(RootTab.shown(feedEnabled: true) == [.chief, .workspaces, .feed, .settings, .search])
     }
 
     @Test func aHiddenFeedIsNeverSelected() {
