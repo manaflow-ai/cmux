@@ -367,7 +367,7 @@ class DedicatedBuilder(unittest.TestCase):
     def test_notices_cache_keeps_origin_tag_stamps(self):
         """The notices' origin-tag stamps survive between jobs, so a warm nightly reads no github.com for a
         source tag it verified before (RFD 0265 drill, 2026-12-16); checkouts and stray files still go."""
-        runner = 'cmux15-glaeda-nightly-only-2'
+        runner = 'rc-builder-nightly-only-2'
         cache = self.home / state.STATE_ROOT / state.state_key(runner) / state.NOTICES_CACHE
         (cache / 'origin-tags').mkdir(parents=True)
         (cache / 'origin-tags/cmux-rbh-src-e03f9bf4b4b').write_text('e03f9bf4b4b4753351864ca5bb97e1c5c0adf074\n')
