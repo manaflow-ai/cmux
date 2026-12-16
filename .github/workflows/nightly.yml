@@ -2878,6 +2878,10 @@ jobs:
       matrix:
         variant: &same-variant-33 ${{ fromJSON(needs.decide.outputs.variants) }}
     continue-on-error: &same-continue-on-error-20 ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
+    outputs:
+      arm64: ${{ steps.rc-pin.outputs.arm64 }}
+      x86_64: ${{ steps.rc-pin.outputs.x86_64 }}
+      universal: ${{ steps.rc-pin.outputs.universal }}
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
@@ -3054,6 +3058,18 @@ jobs:
           if-no-files-found: error
           retention-days: 3  # retention-class: report
           overwrite: true
+
+      - name: Pin the RC prepared archive for a signer retry
+        id: rc-pin
+        continue-on-error: true
+        if: github.event_name == 'push' && needs.decide.outputs.track == 'rc' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.fast_build != 'true' && steps.upload-prepared-app-for-signing.outcome == 'success'
+        env:
+          ZIP_ID: ${{ steps.upload-prepared-app-for-signing.outputs.artifact-id }}
+          ZIP_DIGEST: ${{ steps.upload-prepared-app-for-signing.outputs.artifact-digest }}
+        shell: bash
+        run: |
+          digest="$(shasum -a 256 prepared-app-handoff/cmux-prepared-app.tar.gz | cut -d' ' -f1)"
+          echo "$NIGHTLY_VARIANT=$GITHUB_RUN_ID,$GITHUB_RUN_ATTEMPT,$GITHUB_SHA,$NIGHTLY_VARIANT,$digest,$ZIP_ID,$ZIP_DIGEST" >> "$GITHUB_OUTPUT"
 
   # Why: jobs/prepare-nightly-variant.md
   prepare-nightly-variant:
@@ -3306,7 +3322,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: &pool-spares-5 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           PREPARED_APP_ARTIFACT: *prepared-app-artifact
+          # A failed run can be prewarmed off the signer. Only a retry can reuse that upload.
+          RC_PREPARED_PIN: ${{ github.run_attempt > 1 && needs.decide.outputs.track == 'rc' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha == github.sha && needs.prepare-nightly-variant-primary.result == 'success' && needs.prepare-nightly-variant-primary.outputs[matrix.variant] || '' }}
         run: |
+          if [[ -n "$RC_PREPARED_PIN" ]] && env -u GH_TOKEN_SPARES python3 -IB .nightly-signing-control/scripts/rc_prepared_probe.py; then exit 0; fi
           s=.nightly-signing-control/scripts/ci/download-run-artifact.py; [ -f "$s" ] || s=scripts/ci/download-run-artifact.py
           python3 "$s" --name "$PREPARED_APP_ARTIFACT" --out prepared-app --connections 16
       - name: Download prepared app

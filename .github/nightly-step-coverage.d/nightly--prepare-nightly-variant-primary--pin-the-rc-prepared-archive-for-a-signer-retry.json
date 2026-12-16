@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant-primary",
+  "step": "Pin the RC prepared archive for a signer retry",
+  "plumbing": true,
+  "note": "tests/test_nightly_rc_resume_selector.py executes the producer and signer transfer steps together"
+}
