@@ -71,7 +71,10 @@ final class RemoteLayerCommitSend {
         let selector = NSSelectorFromString("addCommitHandler:forPhase:")
         let type: AnyClass = CATransaction.self
         guard let method = class_getClassMethod(type, selector) else { return false }
-        typealias Add = @convention(c) (AnyClass, Selector, @convention(block) () -> Void, UInt32) -> Void
+        // Escaping: Core Animation keeps the block until the commit. A parameter of a function type is non-escaping by
+        // default, and Swift traps when Core Animation keeps a non-escaping block past the call: the fences stream's
+        // block for after cmux's commit, passed that way, crashed cmux at the first live resize (2026-12-15, 7c1b80ee).
+        typealias Add = @convention(c) (AnyClass, Selector, @escaping @convention(block) () -> Void, UInt32) -> Void
         unsafeBitCast(method_getImplementation(method), to: Add.self)(type, selector, handler, phase)
         return true
     }

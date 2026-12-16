@@ -71,6 +71,22 @@ struct RemoteLayerCommitSendTests {
         commit()
     }
 
+    /// Core Animation keeps a commit handler until the transaction commits: the block must reach it as escaping (one
+    /// passed as non-escaping trapped the first live resize that used it, 2026-12-15). A closure literal, in each phase,
+    /// runs once when the real transaction commits.
+    @Test(arguments: [RemoteLayerCommitSend.preCommit, RemoteLayerCommitSend.postCommit])
+    func aClosureForTheCommitRunsOnceTheRealTransactionCommits(phase: UInt32) {
+        var ran = 0
+        CATransaction.begin()
+        #expect(RemoteLayerCommitSend.addCommitHandler(phase: phase) { ran += 1 })
+        #expect(ran == 0)
+        commit()
+        #expect(ran == 1)
+        CATransaction.begin()
+        commit()
+        #expect(ran == 1)
+    }
+
     /// A held size whose commit never came goes with the next step rather than waiting forever.
     @Test func aHeldSizeOlderThanItsCommitGoesWithTheNextStep() {
         let sent = Sent()
