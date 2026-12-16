@@ -5628,7 +5628,10 @@ npm test
 job = "mac"
 class = "named"
 land_gate = true
-timeout = 900
+# 2400, not 900: the step runs on a reset workspace, so a change that reaches CmuxNextApp builds it and its
+# dependencies cold. cmux#78485 (2026-12-15) built CmuxNextAgentPane in 220 s and then ran CmuxNextApp past 900 s on
+# a CI fleet Mac; another pull request's run also ran past 900 s the same day; the step's p90 is 1209 s.
+timeout = 2400
 title = "Swift typecheck (changed targets)"
 about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
 inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
