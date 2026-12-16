@@ -129,6 +129,44 @@ class Handoff(unittest.TestCase):
 
     def promote(self, write=True):
         return p.run(self.env, self.c, self, write, self.read)
+    def test_homebrew_publication(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "homebrew.json"
+            self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="2")
+            self.promote(False)
+            self.assertFalse(receipt.exists())
+            self.promote()
+            self.assertTrue(receipt.exists(), "successful publication left no Homebrew handoff")
+
+            import homebrew_publication as gate
+
+            run = dict(self.run_data, id=91, workflow_id=455842988, head_branch="main",
+                       head_sha="c"*40, path=".github/workflows/publish-prepared-release.yml", conclusion="success")
+            name = "homebrew-91-2"
+            self.archive(300, name, {"homebrew.json": receipt.read_bytes()})
+            meta = self.api["actions/artifacts/300"]
+            meta["workflow_run"].update(id=91, head_sha=run["head_sha"], head_branch="main")
+            page = {"artifacts": [meta]}
+            self.api["actions/runs/91/artifacts?name=" + name] = page
+            self.latest["assets"] = [dict(name=k, **v) for k, v in self.files.items()]
+            self.assertEqual(gate.verify(run, self.read), ("v2.0.1", pin(b"signed")["digest"][7:]))
+            for obj, key, bad in (
+                (run, "workflow_id", 1), (run, "event", "pull_request"), (run, "head_branch", "rc/2"),
+                (run, "conclusion", "failure"), (run, "path", p.PRODUCER),
+                (run, "head_repository", {"full_name": "fork/cmux", "id": 2}),
+                (meta["workflow_run"], "id", 92), (self.tag, "sha", "b"*40),
+                (self.latest, "tag_name", "v2.0.0"), (self.latest, "id", 20),
+                (self.latest, "draft", True), (self.latest, "prerelease", True),
+                (self.latest, "assets", self.latest["assets"][:-1]),
+                (self.latest["assets"][0], "digest", "sha256:" + "b"*64),
+            ):
+                with self.subTest(key=key), patch.dict(obj, {key: bad}), self.assertRaises(ValueError):
+                    gate.verify(run, self.read)
+            page["artifacts"] = []
+            self.assertIsNone(gate.verify(run, self.read))
+
 
     def test_fast_path_and_retry(self):
         self.lanes(["arm64", "x86_64", "universal"])
