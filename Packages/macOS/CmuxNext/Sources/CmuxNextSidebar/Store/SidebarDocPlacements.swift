@@ -55,7 +55,7 @@ final class SidebarDocPlacements {
 
     /// Whether intent `ops` may change whether a non-workspace item draws: false only when every op moves, pins,
     /// archives, adds or removes workspace items and nothing else. An op this does not know counts as may.
-    static func mayPlace(ops: Data, records: SidebarDocRecords) -> Bool {
+    nonisolated static func mayPlace(ops: Data, records: SidebarDocRecords) -> Bool {
         guard let list = try? JSONSerialization.jsonObject(with: ops) as? [[String: Any]] else { return true }
         return list.contains { op in
             guard let name = op["op"] as? String, workspaceOps.contains(name) else { return true }
@@ -71,13 +71,13 @@ final class SidebarDocPlacements {
         }
     }
 
-    private static let workspaceOps: Set<String> = [
+    private nonisolated static let workspaceOps: Set<String> = [
         "move", "pin", "unpin", "archive", "unarchive", "item.add", "item.put", "item.remove", "item.update",
     ]
 
     /// Whether batch `data` may change whether a non-workspace item draws: it writes a section, or an item that is
     /// (or was, in `records` before it applies) not a workspace. Undecodable counts as may.
-    static func mayPlace(batch data: Data, records: SidebarDocRecords) -> Bool {
+    nonisolated static func mayPlace(batch data: Data, records: SidebarDocRecords) -> Bool {
         guard let batch = try? JSONDecoder().decode(SidebarDocWire.Batch.self, from: data) else { return true }
         return batch.changes.contains { lossy in
             guard let change = lossy.value else { return true }

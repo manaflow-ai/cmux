@@ -53,6 +53,20 @@ fn settle_with_timers(h: &mut Harness, within: Duration) {
     }
 }
 
+/// What an upstream cut waits in the hung-start tests: far past `WAIT`, so a
+/// cut wait taken shows as its armed timer, never as elapsed time.
+const CUT_WAIT: Duration = Duration::from_secs(3600);
+
+/// No upstream cut wait was taken: no timer is armed a cut wait away.
+fn no_cut_wait(h: &Harness) {
+    let at = h.brain.next_timer();
+    assert!(
+        at.is_none_or(|at| at < Instant::now() + CUT_WAIT - WAIT),
+        "a hung start took an upstream cut wait: next timer in {:?}",
+        at.map(|at| at.saturating_duration_since(Instant::now()))
+    );
+}
+
 fn harness() -> Harness {
     let mut h = Harness::new(default_script());
     h.brain
@@ -244,21 +258,17 @@ fn a_start_acpmux_ended_as_hung_runs_again_and_answers() {
         .unwrap()
         .session_errors_once
         .push_back(HUNG.into());
-    // Upstream cuts wait 15 s each: a hung start must not take them.
-    h.brain
-        .set_upstream_resume_backoff(vec![Duration::from_secs(15)]);
+    // Upstream cuts wait an hour each: a hung start that took one leaves its
+    // timer armed, which `no_cut_wait` reads. No wall clock: the bound was
+    // `began.elapsed() < 5 s`, which a loaded fleet host broke by itself.
+    h.brain.set_upstream_resume_backoff(vec![CUT_WAIT]);
     h.connect();
     h.say("user_local", "surface the PRs that are ready for my review");
-    let began = Instant::now();
     settle_with_timers(&mut h, WAIT);
     // The retry turn is the ledger's (its due check), not a cut's.
     h.brain.fire_reply_checks_at(u64::MAX / 2);
     settle_with_timers(&mut h, WAIT);
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    no_cut_wait(&h);
     assert_no_raw_error(&h);
     for text in posted(&h) {
         assert!(!text.contains("did no work"), "{text}");
@@ -283,21 +293,15 @@ fn a_harness_that_hangs_on_every_try_is_said_in_plain_words() {
         .unwrap()
         .session_errors
         .insert("claude-sr".into(), HUNG.into());
-    h.brain
-        .set_upstream_resume_backoff(vec![Duration::from_secs(15)]);
+    h.brain.set_upstream_resume_backoff(vec![CUT_WAIT]);
     h.connect();
     h.say("user_local", "continue with this");
-    let began = Instant::now();
     settle_with_timers(&mut h, WAIT);
     for _ in 0..=optchat_chief::brain::MAX_REPLY_TRIES {
         h.brain.fire_reply_checks_at(u64::MAX / 2);
         settle_with_timers(&mut h, WAIT);
     }
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
-    );
+    no_cut_wait(&h);
     assert_no_raw_error(&h);
     let sent = posted(&h);
     for text in &sent {

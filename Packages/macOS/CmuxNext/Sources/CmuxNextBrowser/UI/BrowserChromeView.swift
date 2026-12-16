@@ -396,8 +396,8 @@ public final class BrowserChromeView: NSView {
         }
     }
 
-    @objc private func goBack() { addressBar.revert(); tab.goBack() }
-    @objc private func goForward() { addressBar.revert(); tab.goForward() }
+    @objc private func goBack() { if !openHistoryEntryInNewTab(offset: -1, event: NSApp.currentEvent) { addressBar.revert(); tab.goBack() } }
+    @objc private func goForward() { if !openHistoryEntryInNewTab(offset: 1, event: NSApp.currentEvent) { addressBar.revert(); tab.goForward() } }
     @objc private func reloadOrStop() { if showsStop { tab.stop() } else { addressBar.revert(); tab.reload() } }
 
     // MARK: Tab binding
@@ -436,6 +436,13 @@ public final class BrowserChromeView: NSView {
             self?.updateOcclusion()
         }
         linkStatusObservation = ObservationLoop { [weak self] in self?.renderLinkStatus() }
+        bindProgressLine()
+    }
+
+    /// The load progress line follows `tab` (`ProgressLineView.bind`): on attach, and when the same tab comes back
+    /// from a wait for a new tab.
+    func bindProgressLine() {
+        progressLine.bind(tab: tab, design: design) { [weak self] in self?.isAwaitingTab ?? true }
     }
 
     /// Permission prompts in the bar; JavaScript dialogs as cmux dialogs on this tab.
@@ -450,7 +457,8 @@ public final class BrowserChromeView: NSView {
     }
 
     func render() {
-        guard !isAwaitingTab else { return }; let state = tab.state
+        // The tab's state is read before the wait check, so the render loop stays armed through a wait for a new tab.
+        let state = tab.state; guard !isAwaitingTab else { return }
         backButton.isEnabled = state.canGoBack; forwardButton.isEnabled = state.canGoForward
         reloadButton.isEnabled = !hosted.rowField.isNewTabRow
 
@@ -461,8 +469,6 @@ public final class BrowserChromeView: NSView {
         }
         let shown = updateAddress(for: state)
         BrowserWakingAddress.syncTrailingControls(on: self, shown: shown)
-        // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
-        progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 
         pageStatus.render(state)
 

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 use crate::remote_runtime::warm_standby::{
     ATTEMPT_FLOOR, ATTEMPT_UNKNOWN_RTT, Armed, FAILED_ROUTE_COOLDOWN, MAX_AGE, REFRESH,
-    REFRESH_LEAD, WarmStandby, arm_standby, attempt_timeout, next_warm_route, standby_route,
-    take_standby, trusted_for,
+    REFRESH_LEAD, RouteDial, WarmStandby, arm_standby, attempt_timeout, next_warm_route,
+    standby_route, take_standby, trusted_for,
 };
 
 /// Route `index` answers after `delay` with `(index, dial number)`, or fails when `down`.
@@ -40,7 +40,7 @@ impl ReconnectRouteAttempt<(usize, usize)> for CountingDials {
         self.standby_hints
             .lock()
             .unwrap()
-            .push(request.routing.get(cmux_remote::provider::ROUTING_STANDBY).is_some());
+            .push(request.routing.contains_key(cmux_remote::provider::ROUTING_STANDBY));
         let serial = {
             let mut dials = self.dials.lock().unwrap();
             dials.push(index);
@@ -87,10 +87,7 @@ async fn arm_with_hold(
     arm_standby(
         standby,
         next,
-        routes,
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
+        dial(routes),
         attempt,
         |_: &(usize, usize)| true,
         |_| {
@@ -99,6 +96,16 @@ async fn arm_with_hold(
         },
     )
     .await
+}
+
+/// The dial every test standby and reconnect goes by.
+fn dial(routes: &[ResolvedRouteCandidate]) -> RouteDial<'_> {
+    RouteDial {
+        routes,
+        session: SESSION,
+        lane_policy: LanePolicy::Single,
+        auth: AuthKind::Enrolled,
+    }
 }
 
 async fn reconnect(
@@ -110,11 +117,8 @@ async fn reconnect(
     next_warm_route(
         standby,
         next,
-        routes,
+        dial(routes),
         Some(RouteRace::after(None)),
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
         attempt,
         |_: &(usize, usize)| true,
     )
@@ -255,11 +259,8 @@ async fn a_closed_standby_is_never_used() {
     let (group, stale) = next_warm_route(
         &standby,
         &next,
-        &routes,
+        dial(&routes),
         Some(RouteRace::after(None)),
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
         &attempt,
         closed,
     )
@@ -270,19 +271,10 @@ async fn a_closed_standby_is_never_used() {
 
     // The keeper's look re-arms over a closed one at once, however young it is.
     arm(&standby, &next, &routes, &attempt).await.unwrap();
-    let rearmed = arm_standby(
-        &standby,
-        &next,
-        &routes,
-        SESSION,
-        LanePolicy::Single,
-        AuthKind::Enrolled,
-        &attempt,
-        closed,
-        |_| std::future::ready(None),
-    )
-    .await
-    .unwrap();
+    let rearmed =
+        arm_standby(&standby, &next, dial(&routes), &attempt, closed, |_| std::future::ready(None))
+            .await
+            .unwrap();
     assert!(matches!(rearmed, Armed::Dialed { retired: Some(_) }));
 }
 

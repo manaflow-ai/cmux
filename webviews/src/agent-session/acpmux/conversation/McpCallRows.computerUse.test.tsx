@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxActivity } from "../model";
-import { COMPUTER_USE_TILE } from "../toolMentions";
+import { COMPUTER_USE_TILE } from "../toolMentionTiles";
 import { toolLabel } from "../toolPaths";
 import { McpCallRow, McpCallRows } from "./McpCallRows";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";

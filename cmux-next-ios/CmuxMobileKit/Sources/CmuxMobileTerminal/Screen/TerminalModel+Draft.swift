@@ -7,7 +7,7 @@ extension TerminalModel {
     /// What the tab's draft is on disk: the composer's text, or else a send made while the Mac
     /// was unreachable that has not reached it yet (it comes back if it never does).
     public var draftToKeep: String {
-        composerText.isEmpty ? (heldComposerSend?.text ?? "") : composerText
+        return composerText.isEmpty ? (heldComposerSend?.text ?? "") : composerText
     }
 
     /// A send held for the Mac went to it another way (a new tab's typed keys handed to the

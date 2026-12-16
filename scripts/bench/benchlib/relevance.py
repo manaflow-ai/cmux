@@ -23,12 +23,15 @@ whole-table scan, kept as the oracle the property test compares against.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import posixpath
 import random
 import re
+import shutil
 import statistics
 import subprocess
+import tempfile
 import time
 import tomllib
 from dataclasses import dataclass, field
@@ -426,6 +429,19 @@ def runs_for(plan_: dict) -> list[dict]:
     return list(out.values())
 
 
+_BUN_FOOTER = re.compile(r"^Bun v\d+\.\d+")
+
+
+def _error_tail(text: str, limit: int = 300) -> str:
+    """Last meaningful error lines of a failing bench's output, skipping runtime version footers like `Bun v1.4.4 (Linux x64)`."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    while len(lines) > 1 and _BUN_FOOTER.match(lines[-1]):
+        lines.pop()
+    if not lines:
+        return ""
+    return " | ".join(lines[-2:])[:limit]
+
+
 def _measure(cmd: str, timeout: float, root: Path) -> tuple[str, float | None, str, str]:
     """One run of a bench command: (status, seconds, how it was measured, detail)."""
     t = time.perf_counter()
@@ -436,11 +452,11 @@ def _measure(cmd: str, timeout: float, root: Path) -> tuple[str, float | None, s
     except OSError as err:
         return MISSING, None, "", str(err)
     wall = time.perf_counter() - t
-    tail = (res.stderr or res.stdout).strip().splitlines()[-1:] or [""]
+    tail = _error_tail(res.stderr or res.stdout)
     if res.returncode == 127 or "No such file or directory" in res.stderr and res.returncode != 0:
-        return MISSING, None, "", tail[0][:200]
+        return MISSING, None, "", tail
     if res.returncode != 0:
-        return ERROR, None, "", f"exit {res.returncode}: {tail[0][:200]}"
+        return ERROR, None, "", f"exit {res.returncode}: {tail}"
     found = MEASURED.findall(res.stdout)
     return OK, (float(found[-1]) if found else wall), ("bench" if found else "wall"), ""
 
@@ -467,26 +483,104 @@ def run_one(run: dict, timeout: float, root: Path = ROOT, repeats: int = 1) -> d
 
 
 def run_benches(plan_: dict, timeout: float = 120, root: Path = ROOT, repeats: int = 1,
-                baseline_docs: dict | None = None, base_root: Path | None = None) -> list[dict]:
+                baseline_docs: dict | None = None, base_root=None) -> list[dict]:
     """Every bench the plan's areas name. With baseline_docs (baselines.fetch), each result also carries its
     baseline and the 3-repeat verdict; only a REGRESSED verdict changes an OK status.
 
-    A bench with no baseline for this machine class and a base_root (the pull request's base, checked out on this
-    same runner) runs there too, `repeats` times, and its median is the baseline: verdict BASE_REGRESSED or
-    within-baseline, with baseline_source "base". That compare is a notice, never a red (fail open: no recorded
-    baseline means the check warns and passes)."""
+    A bench REGRESSED against its nightly baseline, or with no baseline for this machine class, also runs at
+    base_root (the pull request's base, checked out on this same runner) `repeats` times. The nightly value comes
+    from another host and never makes a red by itself: the verdict is the same-runner compare
+    (baselines.slower_than_base: every head repeat over the base's median plus its noise band).
+      - over the nightly baseline, slower than base beyond the band: REGRESSED, the only red;
+      - over the nightly baseline, within the band: RUNNER_SLOW, a notice (cmux#81588: a TOML-only change was red at
+        0.39-0.50 s against 0.22 s while its base measured 0.33-0.54 s on the same host);
+      - over the nightly baseline, base not measured (no base_root, no worktree, the base run failed):
+        BASE_UNMEASURED, a warning that names why;
+      - no nightly baseline: BASE_REGRESSED (a notice) or within-baseline, with baseline_source "base".
+    Each compared result carries base_s, base_repeats_s and base_limit_s, and the report prints them beside the
+    head's repeats and the nightly value. base_root is a Path, or a callable that makes one on first use (None when
+    it cannot), so a run with every bench inside its baseline checks out no base."""
     results = [run_one(r, timeout, root, repeats) for r in runs_for(plan_)]
     if baseline_docs is None:
         return results
     from . import baselines
+    made: list = []
+
+    def base_dir() -> Path | None:
+        if not callable(base_root):
+            return base_root
+        if not made:
+            made.append(base_root())
+        return made[0]
+
+    def at_base(r: dict) -> list[float] | None:
+        """The base's repeats on this runner, or None with r["base_detail"] saying why there are none."""
+        if base_root is None:
+            r["base_detail"] = "no base to compare with on this runner (no --base-ref)"
+            return None
+        where = base_dir()
+        if where is None:
+            r["base_detail"] = "the base could not be checked out on this runner (base commit missing?)"
+            return None
+        base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, where, repeats)
+        reps = base.get("repeats_s") or []
+        if base["status"] != OK or len(reps) < baselines.REPEATS:
+            r["base_detail"] = f"base run {base['status']} {base.get('detail', '')}".strip()
+            return None
+        r.update(base_s=round(statistics.median(reps), 4), base_repeats_s=reps,
+                 base_limit_s=round(baselines.noise_limit(r["repeats_s"], reps), 4))
+        return reps
+
     for r in results:
         value, area = baselines.lookup(baseline_docs, r["areas"], r["cmd"])
         measured = r["status"] in (OK, OVER)
         verdict = baselines.judge(r.get("repeats_s") or [], value) if measured else baselines.NO_MEASURE
         r.update(baseline_s=value, baseline_area=area or None, verdict=verdict,
                  baseline_source="nightly" if value is not None else None)
-        if verdict == baselines.NO_BASELINE and base_root is not None and measured:
-            base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, base_root, repeats)
+        if verdict == baselines.REGRESSED and r["status"] == OK:
+            reps = at_base(r)
+            if reps is None:
+                verdict = baselines.BASE_UNMEASURED
+            elif not baselines.slower_than_base(r["repeats_s"], reps):
+                verdict = baselines.RUNNER_SLOW
+            r.update(verdict=verdict)
+        elif verdict == baselines.NO_BASELINE and base_root is not None and measured:
+            reps = at_base(r)
+            if reps is not None:
+                verdict = baselines.BASE_REGRESSED if baselines.slower_than_base(r["repeats_s"], reps) else baselines.PASSED
+                r.update(baseline_s=r["base_s"], baseline_source="base", verdict=verdict)
+        if verdict == baselines.REGRESSED and r["status"] == OK:
+            r["status"] = REGRESSED
+    return results
+    from . import baselines
+    made: list = []
+
+    def base_dir() -> Path | None:
+        if not callable(base_root):
+            return base_root
+        if not made:
+            made.append(base_root())
+        return made[0]
+
+    for r in results:
+        value, area = baselines.lookup(baseline_docs, r["areas"], r["cmd"])
+        measured = r["status"] in (OK, OVER)
+        verdict = baselines.judge(r.get("repeats_s") or [], value) if measured else baselines.NO_MEASURE
+        r.update(baseline_s=value, baseline_area=area or None, verdict=verdict,
+                 baseline_source="nightly" if value is not None else None)
+        if verdict == baselines.REGRESSED and base_root is not None and r["status"] == OK and base_dir() is not None:
+            base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, base_dir(), repeats)
+            reps = base.get("repeats_s") or []
+            if base["status"] == OK and len(reps) >= baselines.REPEATS:
+                at_base = round(statistics.median(reps), 4)
+                r.update(base_s=at_base, base_repeats_s=reps)
+                if baselines.judge(r["repeats_s"], at_base) == baselines.PASSED:
+                    verdict = baselines.RUNNER_SLOW
+                    r.update(verdict=verdict)
+            else:
+                r.update(base_detail=f"base run {base['status']} {base.get('detail', '')}".strip())
+        if verdict == baselines.NO_BASELINE and base_root is not None and measured and base_dir() is not None:
+            base = run_one({"cmd": r["cmd"], "areas": r["areas"], "budget_s": None}, timeout, base_dir(), repeats)
             reps = base.get("repeats_s") or []
             if base["status"] == OK and len(reps) >= baselines.REPEATS:
                 value = round(statistics.median(reps), 4)
@@ -747,12 +841,71 @@ TOOLING_TREES = ("scripts", "schemas", "docs", "tests", "webviews", "web", "back
                  "Native", "ci", "persisted-formats", "Packages")
 
 
+# The files whose presence and content decide a unit's kind and command (a crate, a package root, a node package).
+MANIFESTS = ("Cargo.toml", "Package.swift", "go.mod", "package.json")
+
+
+@contextlib.contextmanager
+def layout_root(root: Path, files: list[str]):
+    """A root where every folder of FILES exists and every manifest of FILES reads as it is tracked.
+
+    A sparse checkout (every `wt` lane) leaves most folders off the disk; generating units from the disk there
+    turned each crate, Swift module and package root that was not checked out into nothing, and `for-paths --write`
+    deleted those units from the map (about 4,000 lines). When a tracked manifest is missing from ROOT's disk, this
+    builds a scratch tree: every folder of FILES, and each manifest from the disk when it is there, else its blob
+    from the git index. A full checkout is used as it is. Detector:
+    tests/test_bench_relevance_map.py test_write_in_a_sparse_checkout_keeps_every_unit."""
+    want = [f for f in files if f.rsplit("/", 1)[-1] in MANIFESTS]
+    missing = [f for f in want if not (root / f).is_file()]
+    if not missing:
+        yield root
+        return
+    try:
+        staged = subprocess.run(["git", "ls-files", "-s", "-z", "--", *[f":(literal){f}" for f in missing]],
+                                cwd=root, capture_output=True, check=True).stdout.decode()
+    except (OSError, subprocess.CalledProcessError) as err:
+        raise MapError(f"relevance map: {len(missing)} manifests are not on disk (a sparse checkout?) and the git "
+                       f"index cannot be read ({err}); refusing to generate units from a partial tree") from None
+    blobs = {}
+    for entry in staged.split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            blobs[path] = meta.split()[1]
+    lost = [f for f in missing if f not in blobs]
+    if lost:
+        raise MapError(f"relevance map: {len(lost)} manifests are neither on disk nor in the git index "
+                       f"({lost[:3]}); refusing to generate units from a partial tree")
+    batch = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+                           input="".join(blobs[f] + "\n" for f in missing).encode()).stdout
+    with tempfile.TemporaryDirectory(prefix="relevance-layout-") as tmp:
+        view = Path(tmp)
+        for f in files:
+            if "/" in f:
+                (view / f.rsplit("/", 1)[0]).mkdir(parents=True, exist_ok=True)
+        pos = 0
+        for f in missing:
+            header_end = batch.index(b"\n", pos)
+            size = int(batch[pos:header_end].split()[2])
+            (view / f).write_bytes(batch[header_end + 1:header_end + 1 + size])
+            pos = header_end + 1 + size + 1
+        for f in want:
+            if f not in missing:
+                shutil.copyfile(root / f, view / f)
+        yield view
+
+
 def generate_units(root: Path = ROOT, files: list[str] | None = None) -> list[dict]:
     """One unit per testable folder of the repo layout, with the command that tests just that folder.
 
     A Rust crate's unit also runs the tests of the crates that depend on it directly, so a unit follows the
-    import graph, not only the folder."""
+    import graph, not only the folder. The layout is the tracked one (git ls-files and the index), not the disk's,
+    so a sparse checkout writes the same units as a full one (layout_root)."""
     files = files if files is not None else _tracked(root)
+    with layout_root(root, files) as view:
+        return _generate_units(view, files)
+
+
+def _generate_units(root: Path, files: list[str]) -> list[dict]:
     dirs: set[str] = set()
     for f in files:
         parts = f.split("/")

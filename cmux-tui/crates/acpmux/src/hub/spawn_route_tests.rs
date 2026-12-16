@@ -1013,7 +1013,7 @@ async fn set_chat_route_rejects_disabled_routes() {
     let err = hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap_err();
     assert_eq!(err.data.unwrap()["reason"], "route.invalid");
     assert!(err.message.contains("turned off"), "{}", err.message);
-    assert!(routes::bindings(&state).chats.get(&session.id).is_none());
+    assert!(!routes::bindings(&state).chats.contains_key(&session.id));
 
     // Re-enabling the route allows binding the chat to it.
     disabled_file.disabled = false;
