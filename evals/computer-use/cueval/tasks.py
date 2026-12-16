@@ -533,7 +533,8 @@ class TaskEnv:
             attempt(f"fixture {index} terminate", terminate, p)
         for index, p in enumerate(self.procs):
             attempt(f"fixture {index} reap", reap, p)
-        for index, app in enumerate(self.apps):
+        # Last opened first: a later window of an app the first start launched is closed before that app quits.
+        for index, app in reversed(list(enumerate(self.apps))):
             attempt(f"app {index} cleanup", penv.stop_app, app)
         if errors:
             raise RuntimeError("fixture cleanup incomplete: " + "; ".join(errors))

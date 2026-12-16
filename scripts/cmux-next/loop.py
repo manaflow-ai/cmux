@@ -86,6 +86,7 @@ import json
 import os
 import re
 import shlex
+import platform
 import shutil
 import signal
 import stat
@@ -3473,6 +3474,11 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
+    # A new lease's setup behind the same holder's earlier lease's setup, still running (its client gave up, or the
+    # lease was released and taken again): the holder waits for its own setup, never a refusal "slot busy (lease
+    # NAME's setup)" (2026-12-16, a fleet Mac). Another holder's setup keeps the immediate refusal.
+    own_setup = (bool(lease) and str(owner).startswith("lease ") and bool(load_state(p).get("busy"))
+                 and load_state(p).get("owner") == owner)
     # A person's push outranks keep-warm's background rewarm, as a lease does: stop that build (its incremental
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
@@ -3487,7 +3493,7 @@ def remote_apply(args) -> int:
             pass
     if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
-    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
+    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push or own_setup else (30 if out.get("preempted") else 0),
               slot=args.slot):
         try:
             # The wait for the slot's lock and the fetch, each its own phase: a push that waited 882 s for the
@@ -4668,6 +4674,37 @@ def product_missing(state: dict) -> str | None:
     return str(app) if state.get("ready") and app and not Path(str(app)).exists() else None
 
 
+MIN_PYTHON = (3, 10)
+
+
+def build_tools_unmet(which=shutil.which, run=subprocess.run, system: str | None = None) -> list[str]:
+    """What the slot's build needs on this Mac and it lacks: python3 >= 3.10 (the wire-types plugins) and, on a Mac,
+    a working Xcode. 2026-12-16: a slot read free, then failed after 7 minutes of cargo work on Python 3.9."""
+    unmet = []
+    py = which("python3")
+    if not py:
+        unmet.append("no python3 on PATH (the build's wire-types plugins need 3.10+)")
+    else:
+        try:
+            got = run([py, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True, text=True,
+                      timeout=20)
+            ver = tuple(int(x) for x in got.stdout.strip().split(".")[:2])
+            if got.returncode or ver < MIN_PYTHON:
+                unmet.append(f"python3 is {'.'.join(map(str, ver)) if got.returncode == 0 else 'unreadable'}; the "
+                             f"build's wire-types plugins need {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+ ({py})")
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            unmet.append(f"python3 does not answer ({type(e).__name__}) at {py}")
+    if (system or platform.system()) == "Darwin":
+        try:
+            got = run(["xcodebuild", "-version"], capture_output=True, text=True, timeout=30)
+            if got.returncode:
+                unmet.append(f"xcodebuild -version exits {got.returncode}: "
+                             f"{(got.stderr or got.stdout).strip()[-120:]}")
+        except (OSError, subprocess.SubprocessError) as e:
+            unmet.append(f"xcodebuild does not run ({type(e).__name__})")
+    return unmet
+
+
 def slot_unmet(p, state: dict) -> list[str]:
     """What a lease of this slot needs and this Mac lacks. A ready slot with any reads `unhealthy` in status, never
     free, and `lease` refuses it before taking the lease or building (exit 4: the caller tries the next slot)."""
@@ -4683,6 +4720,7 @@ def slot_unmet(p, state: dict) -> list[str]:
     hung = windowserver_unmet()
     if hung:
         unmet.append(hung)
+    unmet.extend(build_tools_unmet())
     return unmet
 
 
