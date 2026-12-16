@@ -221,6 +221,9 @@ class WebLintPrePushTests(unittest.TestCase):
                 data = path.read_bytes()
                 if old in data:
                     path.write_bytes(data.replace(old, new))
+        # The copy has new inodes and ctimes, so every index entry reads as maybe modified until git looks again:
+        # `sparse-checkout set` then left .gitignore in place ("not up to date") and the sparse test saw a full tree.
+        self.git("update-index", "-q", "--refresh")
         return True
 
     def stub_lint_tools(self):
