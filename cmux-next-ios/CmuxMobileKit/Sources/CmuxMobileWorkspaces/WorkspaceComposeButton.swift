@@ -184,12 +184,9 @@ struct WorkspaceComposeButton: View, Equatable {
                 .blur(radius: open ? 0 : 10)
                 .opacity(open ? 1 : 0)
                 .allowsHitTesting(open)
-                // Closed, the rows (scaled to 0.4, transparent, behind the button) leave the
-                // accessibility tree. Hiding the container alone left its buttons in it: VoiceOver and
-                // the UI test still reached "New Terminal Workspace" over the list's last rows. Ignoring
-                // the children while closed folds them into this one hidden element.
-                .accessibilityElement(children: open ? .contain : .ignore)
                 .accessibilityHidden(!open)
+                // Each row hides its own button while closed (ComposePanelOpenKey).
+                .environment(\.composePanelOpen, open)
             pill(panelWidth: panelWidth)
                 .padding(open ? Self.pillInset : 0)
                 // Its own accessibility container, so the pill keeps its own frame: without it, the
@@ -603,6 +600,19 @@ private enum ComposeSection: Hashable {
 }
 
 /// One of the panel's options: Slack's row, an icon tile, a title and a line on what it does.
+/// Whether the New Workspace panel is open, for its rows: a closed panel's rows (transparent, scaled
+/// to 0.4 behind the + button) hide their own buttons from accessibility. Hiding their container did
+/// not reach them: the glass panel hosts them apart, and the fleet UI test still found "New Terminal
+/// Workspace" over the list with the panel closed.
+private struct ComposePanelOpenKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    fileprivate var composePanelOpen: Bool {
+        get { self[ComposePanelOpenKey.self] }
+        set { self[ComposePanelOpenKey.self] = newValue }
+    }
+}
+
 private struct ComposeOptionButton: View {
     let symbol: String
     let title: String
@@ -610,12 +620,14 @@ private struct ComposeOptionButton: View {
     /// A harness (`claude`, `codex`): the row draws its brand mark instead of `symbol`.
     var agent: String? = nil
     let action: () -> Void
+    @Environment(\.composePanelOpen) private var panelOpen
 
     var body: some View {
         Button(action: action) {
             ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil, agent: agent)
         }
         .buttonStyle(ComposeOptionStyle())
+        .accessibilityHidden(!panelOpen)
     }
 }
 
@@ -627,6 +639,7 @@ private struct ComposeDisclosureRow: View {
     let detail: String
     let isExpanded: Bool
     let toggle: () -> Void
+    @Environment(\.composePanelOpen) private var panelOpen
 
     var body: some View {
         Button(action: toggle) {
@@ -635,6 +648,7 @@ private struct ComposeDisclosureRow: View {
         .buttonStyle(ComposeOptionStyle())
         .accessibilityValue(isExpanded ? ComposeText.expanded : ComposeText.collapsed)
         .accessibilityHint(isExpanded ? ComposeText.hidesChoices : ComposeText.showsChoices)
+        .accessibilityHidden(!panelOpen)
     }
 }
 
@@ -649,6 +663,7 @@ private struct ComposeOptionLabel: View {
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.composePanelOpen) private var panelOpen
     /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
     @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
     /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
@@ -867,6 +882,7 @@ private struct ComposeChildButton: View {
             .contentShape(.rect)
         }
         .buttonStyle(ComposeOptionStyle())
+        .accessibilityHidden(!panelOpen)
     }
 }
 
