@@ -152,7 +152,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                     .accessibilityIdentifier("settings.terminal")
                     NavigationLink(value: SettingsRoute.browser) {
-                        tileLabel("Browser", SettingsSearchIndex.browser, value: settings.browserOpenDefault.shortTitle)
+                        tileLabel("Browser", SettingsSearchIndex.browser,
+                                  value: settings.browserOpenDefault == .phone && CmuxMobileDevice.isPad
+                                    ? String(localized: "On iPad") : settings.browserOpenDefault.shortTitle)
                     }
                     .accessibilityIdentifier("settings.browser.row")
                     NavigationLink(value: SettingsRoute.composer) {
@@ -210,7 +212,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     .accessibilityIdentifier("settings.about")
                 }
                 Section {
-                    SignOutRow(auth: auth, tiled: true)
+                    SignOutRow(auth: auth)
                 } footer: {
                     VersionFooter().id("bottom")
                 }
@@ -237,6 +239,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
+            .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle(MobileNavigationText.settings)
             .navigationBarTitleDisplayMode(.inline)

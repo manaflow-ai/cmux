@@ -79,6 +79,10 @@ public struct DaemonTree: Sendable {
     /// This session's registry id (`registry_id`): the session of the Mac's
     /// personal rows and layout refs.
     public var registryID: String?
+    /// The run of the Mac's daemon this list is from (`generation`): new each time the daemon
+    /// starts, when it numbers its surfaces again. A surface number is only good in its run
+    /// (`attach-surface`'s `expected_generation`).
+    public var generation: String?
     /// Workspaces the daemon flags pinned (the legacy `pinned` flag).
     public var legacyPinned: Set<String> = []
     /// The groups of this Mac's sidebar section in its order, each with its place, a group with
@@ -193,6 +197,7 @@ public struct DaemonTree: Sendable {
         let data = object["data"] as? [String: Any] ?? object
         revision = data["workspace_revision"] as? Int
         registryID = data["registry_id"] as? String
+        generation = data["generation"] as? String
         var legacyPinned: Set<String> = []
         var agentTabs: [String: AgentBinding] = [:]
         var surfaces: [String: Int] = [:]

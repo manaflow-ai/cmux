@@ -1104,7 +1104,7 @@ final class ShellModel {
         switch state {
         case .waiting(let mac)?: .waitingForPairing(on: mac, identity: identity)
         case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
-        case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
+        case .denied(let mac)?: .failed("\(mac) did not allow this \(CmuxMobileDevice.name)", identity: identity)
         case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
         // Held: the Mac decides by itself; the link's own loading state shows.
         case .idle?, .held?, .paired?, nil: nil
@@ -1148,7 +1148,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this iPhone only")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this \(CmuxMobileDevice.name) only")
             }
         }
     }
