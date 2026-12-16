@@ -178,6 +178,8 @@ class StandaloneCopy(unittest.TestCase):
             self.assertEqual(out["unmet"], [])
             self.assertIn("unattended Mac", out["refusal"] or "")
 
+    # ioreg exists only on a Mac; status reads the console user through it, so the probe is stubbed to run anywhere.
+    @mock.patch.object(loop, "on_console_user", lambda: "")
     def test_missing_prerequisites_read_unhealthy_and_lease_refuses(self):
         with tempfile.TemporaryDirectory() as raw:
             old_home = os.environ.get("HOME")
@@ -351,6 +353,8 @@ class UnreachableHost(unittest.TestCase):
         def run(argv, *a, **kw):
             host = argv[argv.index("ssh") + 1 + len(loop.SSH_OPTS)] if "ssh" in argv else ""
             if host in down:
+                if kw.get("text"):
+                    return loop.subprocess.CompletedProcess(argv, 255, "", "ssh: connect to host: Operation timed out")
                 return loop.subprocess.CompletedProcess(argv, 255, b"", b"ssh: connect to host: Operation timed out")
             if kw.get("text"):
                 return loop.subprocess.CompletedProcess(argv, 0, json.dumps({"slots": [{"slot": "a", "ready": True}],
