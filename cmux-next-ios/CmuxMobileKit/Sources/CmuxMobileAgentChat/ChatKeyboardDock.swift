@@ -2532,6 +2532,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             "cardTop=\(f(card?.minY))", "cardBottom=\(f(card?.maxY))",
             "contentBottom=\(f(contentHeight > 0 ? contentBottom : nil))",
             "emptyMid=\(f(empty?.midY))",
+            // What centers the new-chat prompt (NewChatOpenShiftUITests): the open area in the
+            // window (model values), the header's bottom, the external stack's measured rest, the
+            // page's left edge as drawn (a push slides it) and the prompt's alpha.
+            "open=\(f(window.map { view.convert(openArea.layoutFrame, to: $0).minY })),\(f(window.map { view.convert(openArea.layoutFrame, to: $0).maxY }))",
+            "header=\(f(headerBottom))", "rest=\(f(externalRest))", "pageX=\(f(pres(view)?.minX))",
+            "emptyAlpha=\(f(surfaceIsEmpty ? emptyHost.view.alpha : nil))",
+            "ctl=\(UInt(bitPattern: ObjectIdentifier(self).hashValue))",
             "nav=\(f(navBar?.minY)),\(f(navBar?.maxY))",
             "tracking=\(scrollView.isTracking ? 1 : 0)",
             "offset=\(f(scrollBoundsY))",
