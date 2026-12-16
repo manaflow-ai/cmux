@@ -47,6 +47,28 @@ fn the_op_names_the_bound_machine_and_carries_what_it_uses() {
     assert_eq!(r.params["size"], "lg");
     assert_eq!(r.params["apply"], "now");
     assert_eq!(r.params["in_use"], json!({"memory_mb": 3000, "disk_mb": 9000}));
+    assert_eq!(r.params["intent"]["from_epoch"], 0);
+    assert!(r.params["intent"]["key"].as_str().unwrap().starts_with("machine-resize-0-"));
+}
+
+#[test]
+fn a_resize_intent_is_stable_for_retries_and_fenced_by_epoch() {
+    let a = ask(json!({"size": "S", "for": "save money", "apply": "now"}));
+    let first = intent_for(&a, "vm_mine", 41);
+    let retry = intent_for(&a, "vm_mine", 41);
+    let next_epoch = intent_for(&a, "vm_mine", 42);
+    assert_eq!(first, retry);
+    assert_ne!(first.key, next_epoch.key);
+    assert_eq!(first.from_epoch, 41);
+
+    let with_usage = request_with_epoch(
+        &a,
+        "vm_mine",
+        Some(Usage { mem_used_mb: 3000, disk_used_mb: 9000 }),
+        41,
+    );
+    let without_usage = request_with_epoch(&a, "vm_mine", None, 41);
+    assert_eq!(with_usage.params["intent"], without_usage.params["intent"]);
 }
 
 #[test]
