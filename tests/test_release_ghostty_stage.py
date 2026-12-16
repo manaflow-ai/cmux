@@ -110,13 +110,17 @@ class ReleaseGhosttyStage(unittest.TestCase):
         self.assertNotIn("restore-keys", release["Restore the exact RC helper"]["with"])
         build = release["Build universal Ghostty CLI helper"]
         Path("scripts").mkdir()
-        for name, body in [("scripts/build-ghostty-cli-helper.sh", 'test "$CMUX_SKIP_ZIG_BUILD" = 0 && test "$CMUX_DISABLE_GHOSTTY_HELPER_CACHE" = 1 || exit 1; echo build; touch "$3"'),
-                           ("lipo", 'echo "$3"')]:
+        fake_build = ('test "$CMUX_SKIP_ZIG_BUILD" = 0 || exit 1\n'
+                      'test "$CMUX_DISABLE_GHOSTTY_HELPER_CACHE" = 1 || exit 1\n'
+                      'echo build; touch "$3"')
+        for name, body in [("scripts/build-ghostty-cli-helper.sh", fake_build), ("lipo", 'echo "$3"')]:
             Path(name).write_text("#!/bin/sh\n" + body + "\n")
             Path(name).chmod(0o755)
         for hit in ("true", "false", ""):
-            result = subprocess.check_output(["bash", "-c", build["run"].replace("${{ steps.rc-verify.outputs.hit }}", hit)], text=True,
-                                             env={**os.environ, "CMUX_SKIP_ZIG_BUILD": "1", "CMUX_DISABLE_GHOSTTY_HELPER_CACHE": "0", "PATH": f"{Path.cwd()}:{os.environ['PATH']}"})
+            run = build["run"].replace("${{ steps.rc-verify.outputs.hit }}", hit)
+            env = dict(os.environ, CMUX_SKIP_ZIG_BUILD="1", CMUX_DISABLE_GHOSTTY_HELPER_CACHE="0",
+                       PATH=f"{Path.cwd()}:{os.environ['PATH']}")
+            result = subprocess.check_output(["bash", "-c", run], text=True, env=env)
             self.assertEqual(result.splitlines(), ([] if hit == "true" else ["build"]) + ["arm64", "x86_64"])
 
 

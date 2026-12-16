@@ -39,6 +39,11 @@ def inputs():
             or command("git", "-C", "ghostty", "status", "--porcelain")):
         raise ValueError("wrong checkout or dirty Ghostty tree")
     zig = Path(os.environ["CMUX_ZIG"])
+    # install-zig-ci.sh may export a wrapper. Its hash identifies the wrapper
+    # alone, so only accept a direct 64-bit Mach-O compiler (symlinks resolve).
+    compiler = zig.read_bytes()
+    if not compiler.startswith(bytes.fromhex("cffaedfe")):
+        raise ValueError("no direct native Zig compiler")
     version = command(str(zig), "version")
     if (not version or version != command("bash", "scripts/ghostty-zig-version.sh")
             or os.environ.get("ZIG_REQUIRED", version) != version):
@@ -47,7 +52,7 @@ def inputs():
     files = ("scripts/cmux-next/release_ghostty_stage.py",
              "scripts/build-ghostty-cli-helper.sh", "scripts/ghostty-zig-version.sh",
              "scripts/install-zig-ci.sh", "scripts/cmux-next/zig-fetch-all.sh")
-    return dict(schema=1, ref=ref, ghostty=link, zig=version, zig_sha256=digest(zig.read_bytes()),
+    return dict(schema=1, ref=ref, ghostty=link, zig=version, zig_sha256=digest(compiler),
                 recipe={path: digest(Path(path).read_bytes()) for path in files},
                 archs="arm64 x86_64", flags="--universal", format="unstripped",
                 sdk=command("xcrun", "--sdk", "macosx", "--show-sdk-version"),
