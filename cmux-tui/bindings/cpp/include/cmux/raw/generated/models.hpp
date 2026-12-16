@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "632d5cf8541732698ba417c21ce5dd1d79685f188343c3178e76c922684a7ea1";
+inline constexpr std::string_view kProtocolIrSha256 = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -5624,7 +5624,7 @@ struct SendRequest {
     Field<SendExpectAgent> expect_agent{};
     Field<std::string> expect_foreground{};
     Field<std::uint64_t> flow{};
-    Field<std::string> key{};
+    Field<std::string> input_id{};
     std::optional<bool> paste{};
     std::optional<bool> submit{};
     Field<Id> surface{};
@@ -5634,6 +5634,7 @@ struct SendRequest {
 };
 
 struct SendResult {
+    std::optional<bool> duplicate{};
     std::optional<bool> queued{};
     friend bool operator==(const SendResult&, const SendResult&) = default;
 };
