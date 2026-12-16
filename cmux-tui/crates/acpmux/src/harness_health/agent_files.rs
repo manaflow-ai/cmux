@@ -299,7 +299,18 @@ pub(crate) fn auth_fingerprint(
     family: &str,
     env: &BTreeMap<String, String>,
 ) -> Option<AuthFingerprint> {
-    let paths = auth_file_paths(family, env);
+    let mut paths = auth_file_paths(family, env);
+    if family == "antigravity"
+        && let Some(scoped) = env.get("GEMINI_HOME").filter(|v| !v.is_empty())
+    {
+        let store = Path::new(scoped);
+        if crate::agent_login::antigravity_keychain::present(store) {
+            paths.push(
+                crate::agent_login::antigravity_home::private_home_of(store)
+                    .join("Library/Keychains/login.keychain-db"),
+            );
+        }
+    }
     if paths.is_empty() {
         return None;
     }
@@ -607,6 +618,20 @@ pub(crate) fn file_auth(
             .into_iter()
             .find(|file| non_empty(file))
             .map(holds)
+            .or_else(|| {
+                let scoped = env.get("GEMINI_HOME").is_some_and(|v| !v.is_empty());
+                (scoped && crate::agent_login::antigravity_keychain::present(&gemini_dir)).then(
+                    || {
+                        (
+                            Auth::SignedIn,
+                            Some(format!(
+                                "Antigravity account signed in via private keychain for {}",
+                                gemini_dir.display()
+                            )),
+                        )
+                    },
+                )
+            })
         }),
         // Signed out when none of its sign-ins is there: `dsh --profile acp` with no key still
         // lists `deepseek-v4-flash` (dsh 0.3.0-rc.2, scratch HOME 2026-12-14), so the picker

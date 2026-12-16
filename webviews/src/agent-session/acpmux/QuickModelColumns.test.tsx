@@ -1890,19 +1890,19 @@ test("a harness this Mac does not have leads its list with its note and Install 
 
 // Add account on a one-login harness stays inline inside the model picker (no modal, no Settings jump).
 test("Add account on a one-login harness renders inline in the picker and runs terminal login on submit", async () => {
-  const antigravity: QuickFamily = {
-    id: "agy",
-    name: "Antigravity",
-    accountFamily: "antigravity",
-    models: [model("agy", "Hydrogen", { efforts: [] })],
+  const cursor: QuickFamily = {
+    id: "cursor",
+    name: "Cursor",
+    accountFamily: "cursor",
+    models: [model("cursor", "Cursor Fast", { efforts: [] })],
     more: [],
   };
-  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+  const calls = await openMenu([cursor, claude], "medium", undefined, {
     family: "claude",
-    current: "agy-Hydrogen",
+    current: "cursor-Cursor Fast",
     terminalLogIn: true,
   });
-  await click(tab("Antigravity"));
+  await click(tab("Cursor"));
   await click(profileFooter()!);
   const add = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add")!;
   const opened = watchLinks();
@@ -1912,7 +1912,7 @@ test("Add account on a one-login harness renders inline in the picker and runs t
   expect(opened).toEqual([]);
   expect(document.querySelector('[role="dialog"].acpmux-add-account')).toBeNull();
   await click(inlineAdd!.querySelector<HTMLButtonElement>('button[type="submit"]')!);
-  expect(calls.terminalLogins).toEqual(["antigravity"]);
+  expect(calls.terminalLogins).toEqual(["cursor"]);
   expect(calls.added).toEqual([]);
 });
 
@@ -2928,4 +2928,78 @@ test("running model keeps its catalog reasoning levels when the session has not 
   )!;
   await click(highRow);
   expect(calls.efforts).toEqual(["high"]);
+});
+
+test("antigravity account row never crosses streams with a stale session sign-in email", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["low", "medium", "high"] })],
+    more: [],
+  };
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    signIn: "other-account@example.com",
+    accounts: {
+      family: "antigravity",
+      scope: "chat",
+      builtins: {
+        antigravity: { signedIn: true, email: "primary-account@example.com" },
+      },
+      accounts: [],
+    },
+  });
+  await openCard();
+  const currentRow = accountsPanel()!.querySelector<HTMLElement>("[data-current]")!;
+  expect(currentRow.querySelector(".acpmux-cols-name")?.textContent).toBe("primary-account@example.com");
+  expect(currentRow.querySelector(".acpmux-cols-acct-sub")).toBeNull();
+  expect(currentRow.textContent).not.toContain("other-account@example.com");
+});
+
+test("antigravity multi-account view renders two distinct accounts plus Add account without crossing streams", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["low", "medium", "high"] })],
+    more: [],
+  };
+  await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    signIn: "second-account@example.com",
+    accounts: {
+      family: "antigravity",
+      active: "antigravity-2",
+      scope: "chat",
+      builtins: {
+        antigravity: { signedIn: true, email: "first-account@example.com" },
+      },
+      accounts: [
+        {
+          id: "antigravity-2",
+          name: "Antigravity 2",
+          kind: "direct-subscription",
+          email: "second-account@example.com",
+        },
+      ],
+    },
+  });
+  await openCard();
+  const rows = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")];
+  const names = rows.map((row) => row.querySelector(".acpmux-cols-name")?.textContent);
+  expect([...names].sort()).toEqual(["first-account@example.com", "second-account@example.com"]);
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe(
+    "second-account@example.com",
+  );
+  for (const row of rows) {
+    expect(row.querySelector(".acpmux-cols-acct-sub")).toBeNull();
+  }
+  const addButton = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-add");
+  expect(addButton).not.toBeNull();
+  expect(addButton?.querySelector(".acpmux-cols-name")?.textContent).toBe("Add another Antigravity account");
 });
