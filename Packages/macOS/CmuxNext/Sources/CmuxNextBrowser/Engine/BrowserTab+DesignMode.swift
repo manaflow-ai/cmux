@@ -43,14 +43,15 @@ extension BrowserTab {
     /// Takes the pick at `selector` off the page (its outline and pin) and renumbers the rest:
     /// a chat let go of its card.
     public func removeDesignModePick(_ selector: String) async {
-        _ = try? await evaluate("globalThis.__cmuxDesignMode?.removeSelection(\(jsString(selector))); true",
+        let selector = await jsString(selector)
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.removeSelection(\(selector)); true",
                                 world: .isolated, gesture: .cmux)
     }
 
     /// Gives each pick's marker the agent chat's number for it (`selector: number`), so the page's
     /// markers and the chat's annotations chip count alike.
     public func setDesignModePinNumbers(_ numbers: [String: Int]) async {
-        let json = DesignModeJSON.text(numbers, sorted: true, fallback: "{}")
+        let json = await jsonObjectText(numbers)
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.setPinNumbers(\(json)); true",
                                 world: .isolated, gesture: .cmux)
     }
@@ -62,7 +63,7 @@ extension BrowserTab {
 
     /// Tells the page its `send_all` was delivered (`ok`): the picks at `selectors` (the ones sent) leave it.
     public func finishDesignModeSend(_ ok: Bool, selectors: [String]) async {
-        let list = DesignModeJSON.text(selectors, fallback: "[]")
+        let list = await jsonObjectText(selectors, fallback: "[]")
         _ = try? await evaluate("globalThis.__cmuxDesignMode?.sendFinished(\(ok), \(list)); true", world: .isolated, gesture: .cmux)
     }
 
@@ -76,9 +77,9 @@ extension BrowserTab {
     /// (`sending`, `sent`, `answered` or `failed`) and the agent's `reply`; a nil `state` takes the
     /// thread card away.
     public func setDesignModeThread(_ selector: String, state: String?, reply: String?) async {
-        let value: [String: Any] = state.map { ["state": $0, "reply": reply ?? ""] } ?? [:]
-        let json = state == nil ? "null" : DesignModeJSON.text(value, fallback: "{}")
-        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setThread(\(jsString(selector)), \(json)); true",
+        let json = if let state { await jsonObjectText(["state": state, "reply": reply ?? ""]) } else { "null" }
+        let selector = await jsString(selector)
+        _ = try? await evaluate("globalThis.__cmuxDesignMode?.setThread(\(selector), \(json)); true",
                                 world: .isolated, gesture: .cmux)
     }
 
@@ -87,9 +88,9 @@ extension BrowserTab {
     /// `state` and `reply`, and the page reports it as it reports any pick.
     /// - Returns: False when no element has that selector now, or design mode is off.
     public func restoreDesignModeThread(_ selector: String, comment: String, state: String, reply: String?) async -> Bool {
-        let value: [String: Any] = ["state": state, "reply": reply ?? ""]
-        let script = "globalThis.__cmuxDesignMode?.restoreThread(\(jsString(selector)), \(jsString(comment)), "
-            + DesignModeJSON.text(value, fallback: "{}") + ") === true"
+        let json = await jsonObjectText(["state": state, "reply": reply ?? ""])
+        let selector = await jsString(selector), comment = await jsString(comment)
+        let script = "globalThis.__cmuxDesignMode?.restoreThread(\(selector), \(comment), \(json)) === true"
         return (try? await evaluate(script, world: .isolated, gesture: .cmux)) == .bool(true)
     }
 
@@ -97,23 +98,25 @@ extension BrowserTab {
     /// `draft` into it when given, then adds the pick when `commit` is true.
     /// - Returns: False when the tab is closed, the page refused the script, or design mode is off.
     public func driveDesignMode(draft: String?, commit: Bool) async -> Bool {
-        let calls = (draft.map { ["api.draft(\(jsString($0)));"] } ?? []) + (commit ? ["api.commit();"] : [])
+        var calls: [String] = []
+        if let draft { calls.append("api.draft(\(await jsString(draft)));") }
+        if commit { calls.append("api.commit();") }
         let script = "(() => { const api = globalThis.__cmuxDesignMode; if (!api) return false; "
             + calls.joined() + " return true; })()"
         return (try? await evaluate(script, world: .isolated, gesture: .cmux)) == .bool(true)
     }
 }
 
-/// `text` as a JavaScript string literal (JSON's quoting, which JavaScript reads the same way).
-private nonisolated func jsString(_ text: String) -> String {
-    String(DesignModeJSON.text([text], fallback: "[\"\"]").dropFirst().dropLast())
+/// `text` as a JavaScript string literal (JSON's quoting, which JavaScript reads the same way),
+/// quoted off the main actor: a pick's selector or a comment the person typed has no fixed bound.
+@concurrent private nonisolated func jsString(_ text: String) async -> String {
+    let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
+    return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
 }
 
-/// The JSON design mode hands the page (a pick's numbers, a thread's state, a selector list), kept out of
-/// main-actor code.
-private nonisolated enum DesignModeJSON {
-    static func text(_ object: Any, sorted: Bool = false, fallback: String) -> String {
-        (try? JSONSerialization.data(withJSONObject: object, options: sorted ? [.sortedKeys] : []))
-            .map { String(decoding: $0, as: UTF8.self) } ?? fallback
-    }
+/// `object` as JSON text with sorted keys (`{}` when it cannot be written), encoded off the main
+/// actor: pin numbers grow with the picks, a thread's reply with the agent's answer.
+@concurrent private nonisolated func jsonObjectText(_ object: some Sendable, fallback: String = "{}") async -> String {
+    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data(fallback.utf8)
+    return String(decoding: data, as: UTF8.self)
 }
