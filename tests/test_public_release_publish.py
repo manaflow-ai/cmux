@@ -149,6 +149,37 @@ class Handoff(unittest.TestCase):
         self.promote()
         self.assertFalse(self.writes)
 
+    def test_retry_after_publish_patch_rechecks_release_by_tag(self):
+        reviewed = p.REVIEWED_PRODUCERS["13683780ef08a5ef31401c602c97c69723236c03"]
+        for path, sha in reviewed.items():
+            self.api[f"contents/{path}?ref={self.c['source']}"] = {"sha": sha}
+        previous = self.c["previous"].copy()
+        request = self.request
+
+        def lose_response(method, url, body=None):
+            result = request(method, url, body)
+            if method == "PATCH" and not self.release["draft"]:
+                raise TimeoutError("lost publish response")
+            return result
+
+        with patch.object(self, "request", lose_response), self.assertRaisesRegex(TimeoutError, "lost publish"):
+            self.promote()
+        self.assertFalse(self.release["draft"])
+        self.writes.clear()
+
+        def stale_tag(method, url, body=None):
+            if url.endswith("/releases/tags/v2.0.1"):
+                return dict(self.release, id=18)
+            return request(method, url, body)
+
+        with patch.object(self, "request", stale_tag), self.assertRaisesRegex(RuntimeError, "release 18"):
+            self.promote()
+        self.publish.assert_not_called()
+        self.promote()
+        self.assertFalse(self.writes)
+        self.publish.assert_called_once()
+        self.assertEqual(self.publish.call_args.args[1:], (previous, "v2.0.1", "118"))
+
     def test_latest_requires_universal_for_sparkle_281(self):
         self.lanes(["arm64", "x86_64"])
         with self.assertRaisesRegex(ValueError, "universal"):
