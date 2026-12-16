@@ -357,6 +357,7 @@ private fun WorkspaceTabHost(
                 WorkspaceTabToolbar(
                     workspace, selected, index, ::back, ::select, ::menu,
                     toggleList = toggleList,
+                    drawerOpen = menuId != null,
                     onDock = { dock.hover(it?.id) },
                     onHistory = { historyOpen = true },
                     onOverview = { navigate(TabPage.Overview) },

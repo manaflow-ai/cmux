@@ -8,6 +8,27 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Message mutation limits match CmuxConversationCore.ConversationStore. */
+internal const val chiefEditWindowMs: Long = 15 * 60 * 1000L
+internal const val chiefUndoSendWindowMs: Long = 2 * 60 * 1000L
+internal const val chiefMaxEdits: Int = 5
+
+/** A message may be edited only while it is the sender's plain text row. */
+internal fun chiefCanEdit(row: ChiefBubble, nowMs: Long): Boolean {
+    val age = row.createdAtMs?.let { nowMs - it } ?: return false
+    return row.mine && row.seq != null && !row.retracted &&
+        row.attachment == null && row.files.isEmpty() && !row.hasPoll && !row.isNotice &&
+        row.editCount < chiefMaxEdits && age >= 0L && age < chiefEditWindowMs
+}
+
+/** Undo Send is sender-only, excludes notices, and is valid for two minutes.
+ * Pending rows have no server sequence and are handled by the outbox path. */
+internal fun chiefCanUnsend(row: ChiefBubble, nowMs: Long): Boolean {
+    val age = row.createdAtMs?.let { nowMs - it } ?: return false
+    return row.mine && row.seq != null && !row.retracted && !row.isNotice &&
+        age >= 0L && age < chiefUndoSendWindowMs
+}
+
 internal data class ChiefBubble(
     val id: String,
     val body: String,
@@ -30,6 +51,12 @@ internal data class ChiefBubble(
     val originalParts: JSONArray? = null,
     // Demo-only dated receipt. Live receipts come from the Rust read cursor.
     val readAt: String? = null,
+    // Wire metadata used to enforce the same edit and Undo Send windows as iOS.
+    val createdAtMs: Long? = null,
+    val editedAtMs: Long? = null,
+    val editCount: Int = 0,
+    val hasPoll: Boolean = false,
+    val isNotice: Boolean = false,
 )
 
 internal data class ChiefSkill(val name: String, val detail: String)
@@ -139,11 +166,17 @@ internal fun chiefBubble(row: JSONObject, peerId: String = "agent_mux"): ChiefBu
     val id = row.text("id") ?: return null
     val author = row.text("author") ?: return null
     val seq = (row.opt("seq") as? Number)?.toLong() ?: return null
-    val time = row.text("created_at")?.let { runCatching { chiefTime(Instant.parse(it)) }.getOrNull() }.orEmpty()
+    val createdAtMs = row.text("created_at")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+    val time = createdAtMs?.let { runCatching { chiefTime(Instant.ofEpochMilli(it)) }.getOrNull() }.orEmpty()
+    val editCount = row.optInt("edit_count", 0).coerceAtLeast(0)
+    val editedAtMs = row.text("edited_at")?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+    val isNotice = row.optBoolean("notice", false) || row.optBoolean("is_notice", false) || row.optString("kind") == "notice"
     if (!row.isNull("retracted_at")) return ChiefBubble(id, "Message unsent", author == "user_local", time,
-        seq = seq, clientId = row.text("client_msg_id"), retracted = true)
+        seq = seq, clientId = row.text("client_msg_id"), retracted = true, createdAtMs = createdAtMs,
+        editedAtMs = editedAtMs, editCount = editCount, isNotice = isNotice)
     val allParts = row.optJSONArray("parts")
     val parts = allParts.chiefObjects()
+    val hasPoll = parts.any { it.optString("type") == "poll" }
     val questions = if (author == peerId && parts.size == allParts?.length()) {
         parts.mapIndexedNotNull(::chiefQuestion)
     } else emptyList()
@@ -178,6 +211,8 @@ internal fun chiefBubble(row: JSONObject, peerId: String = "agent_mux"): ChiefBu
             it.text("tapback")?.takeIf(chiefTapbacks::containsKey) ?: it.text("emoji")
         },
         files = parts.filter { it.optString("type") == "attachment" && it.text("hash") != null },
+        createdAtMs = createdAtMs, editedAtMs = editedAtMs, editCount = editCount,
+        hasPoll = hasPoll, isNotice = isNotice,
     )
 }
 
@@ -245,7 +280,7 @@ internal object ChiefSamples {
         ChiefSkill("review", "Review the changes"),
         ChiefSkill("explain", "Explain this code"),
     ))
-    fun thread(scene: String): List<ChiefBubble> = buildList {
+    fun thread(scene: String): List<ChiefBubble> = buildList<ChiefBubble> {
         if (scene in setOf("chief-empty", "chief-loading", "chief-error", "chief-offline")) return@buildList
         add(ChiefBubble("previous", "The latest build is ready. All the tests passed.", time = "5:49 AM"))
         add(ChiefBubble("previous-question", "nice, anything waiting on me?", true, "5:50 AM"))
@@ -253,7 +288,7 @@ internal object ChiefSamples {
         add(ChiefBubble("request", "Can you start a Claude session on the cmux-next-ios workspace to build the workspaces tab?", true, "5:53 AM", "Today 5:53 AM"))
         add(ChiefBubble("started", "Started Claude in cmux-next-ios on cmux mini 2 with your note as the first prompt. I'll tell you when it needs you.", time = "5:53 AM"))
         add(ChiefBubble("finished", "Claude finished the TabsKit integration. It opened 3 files and ran the build: **BUILD SUCCEEDED**.", time = "5:54 AM"))
-        add(ChiefBubble("thanks", "🙌 thanks", true, "5:54 AM"))
+        add(ChiefBubble("thanks", "🙌 thanks", true, "5:54 AM", seq = 7))
         add(ChiefBubble("approval", "**Heads up:** Claude in cmux is asking to run `cargo test -p cmux-mobile-link`. Want me to allow it?", time = "5:55 AM"))
         if (scene == "chief-typing") {
             add(ChiefBubble("status", "Status?", mine = true, time = "5:56 AM", stamp = "Today 5:56 AM", seq = 9))
@@ -286,5 +321,11 @@ internal object ChiefSamples {
             "chief-failed" -> add(ChiefBubble("failed", "Can you try the build again?", true, delivery = "Not Delivered", retry = true))
             else -> Unit
         }
+    }.map { row ->
+        // The review backend timestamps its rows. Give demo-only fixtures the same
+        // bounded metadata so mutation menus exercise the exact permission checks.
+        if (row.mine && row.seq != null && row.createdAtMs == null) {
+            row.copy(createdAtMs = System.currentTimeMillis() - 60_000L)
+        } else row
     }
 }

@@ -513,6 +513,12 @@ class SceneCaptureTest {
                 compose.onAllNodesWithTag("browser.meter", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
         }
+        if (!afterInteraction && scene == "feed-permission" && variant == "default") {
+            compose.waitUntil(30_000) {
+                compose.onAllNodesWithTag("math.display", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithTag("math.loading", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+        }
         val animationMs = when {
             scene.startsWith("welcome") -> 2600L
             scene == "finale" -> 1550L

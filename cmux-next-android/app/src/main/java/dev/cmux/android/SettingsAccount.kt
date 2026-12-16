@@ -949,6 +949,12 @@ internal data class DemoBillingState(
     val waiting get() = scene == DemoBillingScene.Pending || scene == DemoBillingScene.AwaitingServer
     val boughtInApp get() = plan != "Free" && !blocked
     val message get() = if (scene == DemoBillingScene.Completed) "You’re on $plan now." else scene.message
+    // Onboarding shows purchase progress and failures, but a restore that
+    // finds no plan leaves the page unchanged. Settings shows both outcomes.
+    val setupMessage get() = when (scene) {
+        DemoBillingScene.Restoring, DemoBillingScene.NoPurchases, DemoBillingScene.RestoreError -> null
+        else -> message
+    }
     fun isCurrent(offer: DemoOffer, annual: Boolean) =
         boughtInApp && offer.plan == plan && (activeYearly == null || activeYearly == annual)
     fun canBuy(offer: DemoOffer, annual: Boolean) = offers && !busy && !waiting && !isCurrent(offer, annual)
@@ -992,16 +998,10 @@ private fun DemoPlans(scene: String?, next: (() -> Unit)? = null) {
     var annual by rememberSaveable(scene) { mutableStateOf(scene != "monthly" && scene != "max-monthly") }
     var tier by rememberSaveable(scene) { mutableStateOf(if (scene == "max" || scene == "max-monthly") "Max" else "Pro") }
     var confirming by rememberSaveable { mutableStateOf<String?>(null) }
-    var restoreResult by rememberSaveable { mutableStateOf<String?>(null) }
     var details by rememberSaveable { mutableStateOf<String?>(null) }
     fun restore() {
         if (state.busy || !state.loaded) return
-        val result = state.restore()
-        if (setup || state == result) {
-            restoreResult = if (result.scene == DemoBillingScene.Restored) result.message
-                else "No active subscription was found."
-        }
-        state = result
+        state = state.restore()
     }
     if (setup) {
         if (state.skipSetup) {
@@ -1051,7 +1051,6 @@ private fun DemoPlans(scene: String?, next: (() -> Unit)? = null) {
             confirmButton = { TextButton(onClick = { details = null }) { Text("Done") } },
         )
     }
-    ErrorNotice(restoreResult) { restoreResult = null }
 }
 
 @Composable
@@ -1295,7 +1294,7 @@ private fun SetupPlansBody(
                         }
                         Text(offer.features.joinToString(" · "), Modifier.testTag("setup.plans.features"),
                             color = colors.onSurfaceVariant, fontSize = 14.sp)
-                        state.message?.let { BillingStatus(it, state.busy, "setup.plans.status") }
+                        state.setupMessage?.let { BillingStatus(it, state.busy, "setup.plans.status") }
                     }
                     state.scene == DemoBillingScene.OffersFailed -> BillingStatus(
                         "Plans didn’t load. Tap Not now to start on Free. You can pick a plan later in Settings.",

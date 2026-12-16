@@ -11,7 +11,8 @@ import java.io.IOException
 
 /** Uses the same page geometry and demonstration data as MockArtifactSource.renderReport. */
 internal fun writeDemoTransportReport(file: File) {
-    PdfDocument().use { document ->
+    val document = PdfDocument()
+    try {
         val page = document.startPage(PdfDocument.PageInfo.Builder(612, 792, 1).create())
         try {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -35,6 +36,8 @@ internal fun writeDemoTransportReport(file: File) {
             document.finishPage(page)
         }
         file.outputStream().use { document.writeTo(it) }
+    } finally {
+        document.close()
     }
 }
 

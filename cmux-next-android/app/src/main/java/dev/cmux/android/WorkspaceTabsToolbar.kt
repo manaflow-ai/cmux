@@ -15,6 +15,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
@@ -80,6 +81,7 @@ internal fun WorkspaceTabToolbar(
     onDock: (WsTab?) -> Unit = {},
     onOverview: () -> Unit,
     onNew: () -> Unit,
+    drawerOpen: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val prefs = LocalPrefs.current
@@ -91,7 +93,15 @@ internal fun WorkspaceTabToolbar(
     var travel by remember(selected.id) { mutableFloatStateOf(0f) }
     var hovering by remember(selected.id) { mutableStateOf<Int?>(null) }
     Row(
-        Modifier.fillMaxWidth().background(colors.background).padding(horizontal = 10.dp, vertical = 6.dp)
+        // Keep the page and terminal grid at the same size. The open drawer
+        // owns navigation, including after resuming the activity. Do not place
+        // its underlying controls, so they cannot draw or receive input.
+        Modifier.fillMaxWidth().background(colors.background).layout { measurable, constraints ->
+            val bar = measurable.measure(constraints)
+            layout(bar.width, bar.height) {
+                if (!drawerOpen) bar.placeRelative(0, 0)
+            }
+        }.padding(horizontal = 10.dp, vertical = 6.dp)
             .testTag("workspace.tabs.toolbar"),
         verticalAlignment = Alignment.CenterVertically,
     ) {

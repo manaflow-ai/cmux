@@ -17,6 +17,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -34,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Preserve short bold spans in the same wrapping metrics as ordinary bubbles. */
-private fun chiefText(body: String) = buildAnnotatedString {
+internal fun chiefText(body: String) = buildAnnotatedString {
     val spans = Regex("\\*\\*(.+?)\\*\\*")
     var cursor = 0
     for (match in spans.findAll(body)) {
@@ -50,6 +54,7 @@ private fun chiefText(body: String) = buildAnnotatedString {
 internal fun ChiefMessageRow(
     row: ChiefBubble, session: ChiefSession, quote: String?, accent: Color, zoom: Float,
     offset: Float, showRead: Boolean, reply: () -> Unit, options: () -> Unit,
+    actionAnchor: ((Rect) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val chiefColors = LocalChiefColors.current
@@ -58,6 +63,10 @@ internal fun ChiefMessageRow(
     val shade = chiefColors.bubble(row.mine, fallbackShade)
     val messageText = chiefColors.text(row.mine, shade, if (row.mine) Color.White else colors.onBackground)
     val dragReply by rememberUpdatedState(reply)
+    // Only the lifted message needs window coordinates. Avoid observing every scroll.
+    val anchor = if (actionAnchor == null) Modifier else Modifier.onGloballyPositioned {
+        actionAnchor(Rect(it.positionOnScreen(), it.size.toSize()))
+    }
     var replyOffset by remember(row.id) { mutableFloatStateOf(0f) }
     val view = LocalView.current
     val acceptsReply = !row.retracted && (session.demo || row.seq != null)
@@ -149,15 +158,14 @@ internal fun ChiefMessageRow(
                 if (quote != null) Text(quote, Modifier.graphicsLayer { translationX = -displacement.dp.toPx() }.widthIn(max = width).padding(horizontal = 8.dp, vertical = 4.dp),
                     color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (row.body.isNotEmpty()) Box(
-                    Modifier.widthIn(max = width).testTag("chief.message.${row.id}")
+                    Modifier.widthIn(max = width).then(anchor).testTag("chief.message.${row.id}")
                         .then(swipe)
                         .combinedClickable(onClick = {}, onLongClick = options,
-                            onDoubleClick = { if (!row.retracted) session.react(row, "love") }, onLongClickLabel = "Message actions")
+                            onLongClickLabel = "Message actions")
                         .semantics {
                             val owner = if (row.mine) "You" else "Chief"
                             contentDescription = buildString {
                                 append(owner).append(": ").append(row.body)
-                                if (row.tapback != null) append(". Reaction ").append(row.tapback)
                                 if (row.time.isNotBlank()) append(". ").append(row.time)
                                 if (row.delivery != null) append(". ").append(row.delivery)
                             }
@@ -184,23 +192,22 @@ internal fun ChiefMessageRow(
                     }
                 }
                 if (row.attachment != null) Box(
-                    swipe.combinedClickable(onClick = {}, onLongClick = options,
-                        onDoubleClick = { if (!row.retracted) session.react(row, "love") },
-                        onLongClickLabel = "Message actions")
+                    swipe.then(if (row.body.isEmpty()) anchor else Modifier)
+                        .combinedClickable(onClick = {}, onLongClick = options,
+                            onLongClickLabel = "Message actions")
                         .testTag("chief.message.${row.id}.media")
                         .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
                 ) { ChiefMediaPreview(row.attachment, onClear = null) }
                 if (!row.mine) ChiefMacRecordings(session, row.body)
-                row.files.forEach { file ->
+                row.files.forEachIndexed { index, file ->
                     Box(
-                        swipe.combinedClickable(onClick = {}, onLongClick = options,
-                            onDoubleClick = { if (!row.retracted) session.react(row, "love") },
-                            onLongClickLabel = "Message actions")
+                        swipe.then(if (index == 0 && row.body.isEmpty() && row.attachment == null) anchor else Modifier)
+                            .combinedClickable(onClick = {}, onLongClick = options,
+                                onLongClickLabel = "Message actions")
                             .testTag("chief.message.${row.id}.file")
                             .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
                     ) { ChiefRemoteAttachment(session, file) }
                 }
-                row.tapback?.let { Text(it, Modifier.padding(top = 3.dp), fontSize = 17.sp) }
                 if (showRead) Text(
                     buildAnnotatedString {
                         withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("Read") }

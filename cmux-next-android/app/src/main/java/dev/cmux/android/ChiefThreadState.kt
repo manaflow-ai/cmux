@@ -39,7 +39,10 @@ internal class ChiefThreadState(
     var settings by info
     var more by menu
     var reply by mutableStateOf(if (demo && scene == "chief-reply") session.rows.lastOrNull() else null)
-    var actions by mutableStateOf(if (demo && scene == "chief-actions") session.rows.lastOrNull() else null)
+    var actions by mutableStateOf(
+        if (demo && scene == "chief-actions") session.rows.firstOrNull { it.id == "question" } else null
+    )
+    var actionBounds by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
     var picking by mutableStateOf(false)
     var pickingFile by mutableStateOf(false)
     var plus by mutableStateOf(false)

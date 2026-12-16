@@ -32,7 +32,8 @@ internal fun ChiefThreadSheets(
     val retryConfirm = ui.retryFor != null && ui.retryFor == session.rows.lastOrNull()?.id
     if (ui.consent || retryConfirm) ChiefConsentDialog(ui, retryConfirm, submit)
     ui.actions?.let { row ->
-        ChiefActions(session, row, reply = { ui.answer(row) }, dismiss = { ui.actions = null }, open = open,
+        ChiefActions(session, row, ui.actionBounds, ui.paint, ui.zoom,
+            reply = { ui.answer(row) }, dismiss = { ui.actions = null; ui.actionBounds = null }, open = open,
             quote = { selection ->
                 val value = chiefQuote(selection, ui.draft.text)
                 ui.draft = TextFieldValue(value, TextRange(value.length))

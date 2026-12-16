@@ -55,6 +55,15 @@ class FeedTimelineUiTest {
         }
     }
 
+    @Test fun feedEquationsReachASynchronizedWebViewPaint() = launch("feed-permission") {
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("math.display", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithTag("math.display", useUnmergedTree = true)[0].assertIsDisplayed()
+        compose.onNodeWithText("Allow once").assertIsDisplayed()
+    }
+
     @Test fun failedRefreshKeepsPostsWhenRetrying() = launch("feed-error") {
         compose.onNodeWithText("Not connected to your Mac.").assertIsDisplayed()
         compose.onNodeWithTag("feed.row.f-question").assertIsDisplayed()

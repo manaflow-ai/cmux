@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -20,7 +21,7 @@ class WorkspaceTabsDeviceTest {
 
     // The standalone Agent fixture intentionally omits the workspace toolbar.
     // "tabs" opens the same Agent thread inside a workspace with its real chip.
-    private fun launch(scene: String, appearance: String, quick: String, body: () -> Unit) {
+    private fun launch(scene: String, appearance: String, quick: String, body: (ActivityScenario<MainActivity>) -> Unit) {
         check(BuildConfig.DEBUG)
         val tab = prefs.getString("tab", null)
         val horizontal = prefs.takeIf { it.contains("horizontalTabs") }?.getBoolean("horizontalTabs", true)
@@ -36,9 +37,9 @@ class WorkspaceTabsDeviceTest {
                 putExtra("screen", scene)
                 putExtra("appearance", appearance)
             }
-            ActivityScenario.launch<MainActivity>(intent).use {
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
                 ui.waitUntilAtLeastOneExists(hasTestTag("workspace.tabs.active"), 15_000)
-                body()
+                body(scenario)
             }
         } finally {
             val editor = prefs.edit().putString("tab", tab)
@@ -61,6 +62,31 @@ class WorkspaceTabsDeviceTest {
                 ui.onNodeWithText("New Tab Group…").performScrollTo().assertIsDisplayed()
             }
         }
+    }
+
+    @Test fun drawerStaysAboveHostControlsAcrossResume() = launch("terminal", "dark", "dock") { scenario ->
+        val chip = ui.onNodeWithTag("workspace.tabs.active")
+        val overview = ui.onNodeWithContentDescription("Tab overview")
+        val back = ui.onNodeWithContentDescription("Back")
+        val before = chip.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        back.assertIsDisplayed()
+        overview.assertIsDisplayed()
+        chip.performClick()
+        fun verifyDrawer() {
+            ui.waitUntil(10_000) { ui.onNodeWithText("Command Palette…").isDisplayed() }
+            overview.assertIsNotDisplayed()
+            back.assertIsNotDisplayed()
+            chip.assertIsNotDisplayed()
+        }
+        verifyDrawer()
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        verifyDrawer()
+        androidx.test.espresso.Espresso.pressBack()
+        ui.waitUntil(10_000) { chip.isDisplayed() }
+        overview.assertIsDisplayed()
+        back.assertIsDisplayed()
+        org.junit.Assert.assertEquals(before, chip.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test fun drawerCanPinAndRenameThenPaletteFindsHiddenActions() {

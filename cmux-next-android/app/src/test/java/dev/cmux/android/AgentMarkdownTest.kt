@@ -66,6 +66,10 @@ class AgentMarkdownTest {
         assertTrue(html.contains("default-src 'none'"))
         assertTrue(html.contains("trust:false"))
         assertTrue(html.contains("#123456"))
+        val data = encodedEquationPage(html)
+        assertFalse(data.contains('#'))
+        assertFalse(data.contains('%'))
+        assertEquals(html, java.util.Base64.getDecoder().decode(data).decodeToString())
     }
 
     @Test fun displayMathRendersCommonLatexAndKeepsScriptsStyled() {

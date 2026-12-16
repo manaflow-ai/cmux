@@ -149,6 +149,27 @@ class SettingsAccountTest {
         assertEquals("Free", DemoBillingState(DemoBillingScene.Team).plan)
     }
 
+    @Test fun restoreWithoutASubscriptionLeavesSetupQuietAndReportsTheResultInSettings() {
+        val restored = DemoBillingState(DemoBillingScene.Free).restore()
+        assertEquals(DemoBillingScene.NoPurchases, restored.scene)
+        assertTrue(restored.offers)
+        assertFalse(restored.busy)
+        assertEquals(null, restored.setupMessage)
+        assertEquals("No active subscription was found.", restored.message)
+        assertTrue(DemoBillingState(DemoBillingScene.LoadFailed).skipSetup)
+        assertEquals(null, DemoBillingState(DemoBillingScene.RestoreError).setupMessage)
+    }
+
+    @Test fun pendingAndServerWaitStatesPreventASecondPurchase() {
+        for (scene in listOf(DemoBillingScene.Pending, DemoBillingScene.AwaitingServer)) {
+            val state = DemoBillingState(scene)
+            assertTrue(state.waiting)
+            assertTrue(state.setupMessage.orEmpty().isNotBlank())
+            assertFalse(state.canBuy(demoOffers.first(), false))
+            assertEquals(state, state.purchase(demoOffers.first(), false))
+        }
+    }
+
     @Test fun fullRenewalAmountIsPrimaryAndEquivalentUsesTwelveMonths() {
         assertEquals(listOf("11.99", "59.99", "239.99"), demoOffers.map { it.equivalent })
         for (offer in demoOffers) {

@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -48,6 +50,32 @@ internal fun terminalComposerInput(draft: String, paths: List<String>, alternate
     }
     val submit = terminalDraft(draft, emptyList()).isNotEmpty()
     return TerminalSend(body.toByteArray(), submit, typeWithReturn = submit && alternate && paths.isEmpty() && '\n' !in body)
+}
+
+internal data class TerminalSendLook(
+    val label: String,
+    val enabled: Boolean,
+    val waitDescription: String?,
+    val sendFailed: Boolean,
+)
+
+/** Upload progress belongs to the chips. A failed transfer leaves the arrow plain.
+ * Only a failed send with attachments gets the separate error glyph. */
+internal fun terminalSendLook(
+    bareReturn: Boolean, ready: Boolean, phases: List<FeedArtifactPhase>, sendFailed: Boolean,
+): TerminalSendLook {
+    val waiting = phases.any { it != FeedArtifactPhase.READY }
+    val active = phases.any { it == FeedArtifactPhase.WAITING || it == FeedArtifactPhase.PREPARING || it == FeedArtifactPhase.UPLOADING }
+    return TerminalSendLook(
+        label = if (sendFailed) "Send failed" else if (bareReturn) "Return" else "Send",
+        enabled = ready && !waiting,
+        waitDescription = when {
+            !waiting -> null
+            active -> "Waiting for attachments to upload"
+            else -> "An attachment didn't upload"
+        },
+        sendFailed = sendFailed,
+    )
 }
 
 @Composable
@@ -82,18 +110,27 @@ internal fun TerminalComposer(
     val paths = if (demo) uploads.entries.map { "/demo/" + it.name } else uploads.paths
     val pending = remember(draft, paths, alternate) { terminalComposerInput(draft, paths, alternate) }
     val bareReturn = pending != null && draft.isEmpty() && attachments.isEmpty()
-    val canSend = enabled && !sending && !uploads.blocksSend && pending != null &&
-        (attachments.isEmpty() || filesAllowed && paths.size == attachments.size)
+    var sendFailed by remember(draft, attachments) { mutableStateOf(false) }
+    val look = terminalSendLook(
+        bareReturn,
+        ready = enabled && !sending && pending != null &&
+            (attachments.isEmpty() || filesAllowed && paths.size == attachments.size),
+        phases = uploads.entries.map { it.phase },
+        sendFailed = sendFailed,
+    )
+    val canSend = look.enabled
 
     fun submit() {
         if (!canSend || pending == null) return
         sending = true
+        sendFailed = false
         send(pending.copy(acknowledge = { ack ->
             sending = false
             if (ack) {
                 attachments = emptyList()
                 draft = ""
             } else {
+                sendFailed = attachments.isNotEmpty()
                 notice("No confirmation from the Mac. Check the terminal before sending again.")
             }
         }))
@@ -170,11 +207,23 @@ internal fun TerminalComposer(
             IconButton(
                 onClick = ::submit, enabled = canSend,
                 modifier = Modifier.size(29.dp).clip(CircleShape).testTag("terminal-send")
-                    .background(if (canSend) MaterialTheme.colorScheme.primary else palette.muted.copy(alpha = .17f)),
+                    .semantics { look.waitDescription?.let { stateDescription = it } }
+                    .background(when {
+                        look.sendFailed -> MaterialTheme.colorScheme.error
+                        canSend -> MaterialTheme.colorScheme.primary
+                        else -> palette.muted.copy(alpha = .17f)
+                    }),
             ) {
                 if (sending) CmuxSpinner(Modifier.size(15.dp))
-                else Icon(if (bareReturn) Icons.Default.KeyboardReturn else Icons.Default.ArrowUpward,
-                    if (bareReturn) "Return" else "Send", Modifier.size(21.dp), tint = if (canSend) Color.White else palette.muted)
+                else Icon(
+                    when {
+                        look.sendFailed -> Icons.Default.PriorityHigh
+                        bareReturn -> Icons.Default.KeyboardReturn
+                        else -> Icons.Default.ArrowUpward
+                    },
+                    look.label, Modifier.size(21.dp),
+                    tint = if (look.sendFailed || canSend) Color.White else palette.muted,
+                )
             }
         }
     }

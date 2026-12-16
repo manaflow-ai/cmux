@@ -280,6 +280,7 @@ Production comparisons must also show that the gate hides their entry points.
 | `composer-tall-glass-rim` | GE-09 | `AgentComposerDeviceTest#tallDraftKeepsSameBorderAndFill ChiefComposerDeviceTest#composerTallGlassRimSurvivesMultilineDraft` |
 | `connection-section-order` | SE-06 | `SettingsDeviceTest#connectionSectionOrder` |
 | `disk-read-off-main` | RU-07 | `TelemetryResourcesTest#diskReadRunsOffTheMainThreadAndReportsOnlyCapacity` |
+| `drawer-over-host-bar` | WS-07 | `WorkspaceTabsDeviceTest#drawerStaysAboveHostControlsAcrossResume` |
 | `feed-new-pill-lands-at-top` | FE-03 | `FeedTimelineUiTest#newPillKeepsReaderInPlaceAndJumpsToLatest` |
 | `feed-reader-stays` | FE-01 | `FeedTimelineUiTest#arrivalsPreserveVisibleReader` |
 | `feed-reply-above-keyboard` | FE-03 | `FeedTimelineUiTest#replyRevealsAboveKeyboardAndSendsThroughRustAction` |

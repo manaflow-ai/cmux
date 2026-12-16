@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalComposerTest {
+    @Test fun uploadKeepsTheSendArrowDisabledUntilAllFilesAreReady() {
+        val ready = FeedArtifactPhase.READY
+        for (phase in FeedArtifactPhase.entries) {
+            val look = terminalSendLook(false, true, listOf(ready, phase), false)
+            assertEquals("Send", look.label)
+            assertFalse(look.sendFailed)
+            assertEquals(phase == ready, look.enabled)
+            val hint = when (phase) {
+                FeedArtifactPhase.READY -> null
+                FeedArtifactPhase.FAILED, FeedArtifactPhase.CANCELLED -> "An attachment didn't upload"
+                else -> "Waiting for attachments to upload"
+            }
+            assertEquals(hint, look.waitDescription)
+        }
+        val mixed = listOf(FeedArtifactPhase.FAILED, FeedArtifactPhase.UPLOADING)
+        assertEquals("Waiting for attachments to upload", terminalSendLook(false, true, mixed, false).waitDescription)
+    }
+
+    @Test fun emptyReturnAndUnacknowledgedSendHaveDistinctStates() {
+        assertEquals(TerminalSendLook("Send", false, null, false), terminalSendLook(false, false, emptyList(), false))
+        assertEquals(TerminalSendLook("Return", true, null, false), terminalSendLook(true, true, emptyList(), false))
+        val failed = terminalSendLook(false, true, listOf(FeedArtifactPhase.READY), true)
+        assertEquals(TerminalSendLook("Send failed", true, null, true), failed)
+    }
+
     @Test fun selectionPreservesIndentationButCleansGridPadding() {
         assertEquals("  foo\n\n\tbar", cleanTerminalSelection("  foo   \r\n    \n\tbar \n    \n\n"))
         assertEquals("abc\t", cleanTerminalSelection("abc\t "))

@@ -102,7 +102,10 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(report["android_call_sites"], expected)
         self.assertEqual(report["android_call_site_count"], sum(map(len, expected.values())))
         self.assertGreaterEqual(len(expected), 60)
-        self.assertGreaterEqual(report["android_call_site_count"], 167)
+        # Removing a button also removes its call site. Require repeated uses
+        # while the independent scan above checks every current path and line.
+        self.assertGreater(report["android_call_site_count"], len(expected))
+        self.assertTrue(any(len({site["file"] for site in uses}) > 1 for uses in expected.values()))
         self.assertIn(
             "ios_chief_mobile_chief_aiconsent_title",
             report["android_call_sites"],

@@ -166,7 +166,14 @@ private fun ChiefThreadList(
                 ChiefMessageRow(
                     row, session, quote, ui.accent, ui.zoom, offset,
                     showRead = chiefShouldShowRead(row, newest, session.peerRead),
-                    reply = { ui.answer(row) }, options = { ui.actions = row },
+                    reply = { ui.answer(row) },
+                    options = {
+                        if (!row.retracted) {
+                            ui.actionBounds = null
+                            ui.actions = row
+                        }
+                    },
+                    actionAnchor = if (ui.actions?.id == row.id) { rect -> ui.actionBounds = rect } else null,
                 )
             }
         }

@@ -163,6 +163,45 @@ class ChiefGestureDeviceTest {
         }
     }
 
+    @Test fun messageActionsHideChiefReactionsInBothGesturePaths() {
+        for (appearance in listOf("light", "dark")) launch(appearance = appearance) {
+            val bubble = ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true)
+            bubble.performTouchInput { longClick() }
+            ui.onNodeWithContentDescription("Reply to message").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Copy message").assertIsDisplayed()
+            ui.onAllNodesWithText("Tapback").assertCountEquals(0)
+            for (glyph in listOf("❤️", "👍", "👎", "😂", "‼️", "❓")) {
+                ui.onNodeWithContentDescription("Tapback $glyph").assertDoesNotExist()
+            }
+            androidx.test.espresso.Espresso.pressBack()
+            ui.onNodeWithTag("chief.messageActions").assertDoesNotExist()
+            bubble.performTouchInput { doubleClick() }
+            ui.onNodeWithTag("chief.messageActions").assertDoesNotExist()
+            ui.onAllNodesWithText("❤️").assertCountEquals(0)
+            ui.onNodeWithContentDescription("Reaction", substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test fun selectKeepsTheMessageAndOffersReplyWithSelection() = launch {
+        ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true).performTouchInput { longClick() }
+        ui.onNodeWithText("Select").performScrollTo().performClick()
+        ui.onNodeWithTag("chief.selectedText").assertIsDisplayed()
+        ui.onNodeWithText("Reply with Selection").assertIsEnabled().performClick()
+        ui.onNodeWithTag("chief.messageActions").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Cancel reply").assertIsDisplayed()
+    }
+
+    @Test fun editOfARecentSentMessageUpdatesOnlyThatBubble() = launch {
+        val sent = ui.onNodeWithTag("chief.message.thanks", useUnmergedTree = true)
+        sent.performTouchInput { longClick() }
+        ui.onNodeWithText("Undo Send").assertExists()
+        ui.onNodeWithText("Edit").performScrollTo().performClick()
+        ui.onNodeWithTag("chief.editText").performTextReplacement("Thank you for the update")
+        ui.onNodeWithContentDescription("Save edit").performClick()
+        sent.assert(hasContentDescription("Thank you for the update", substring = true))
+        ui.onNodeWithTag("chief.message.approval", useUnmergedTree = true).assertIsDisplayed()
+    }
+
     @Test fun failedSendRendersOnlyItsOwnBadgeAndRetryRemovesIt() = launch("chief-failed") {
         ui.onAllNodesWithText("Not Delivered").assertCountEquals(1)
         ui.onNodeWithText("Try Again").performClick()

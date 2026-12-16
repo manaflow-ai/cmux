@@ -8,6 +8,7 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.cmux_mobile_link_ffi.ChiefOrder
 import uniffi.cmux_mobile_link_ffi.OutboxPlan
@@ -506,7 +507,9 @@ internal class ChiefSession(
             notice = "This message won’t fit in the outbox. Keep it here until there’s room."
             return false
         }
-        val pending = draft.pending()
+        val pending = if (demo && draft.retryParts == null) {
+            draft.pending().copy(seq = (rows.mapNotNull { it.seq }.maxOrNull() ?: 0L) + 1L, createdAtMs = now().toLong())
+        } else draft.pending()
         rows = rows + pending
         if (canSend) state = ChiefState.READY
         if (demo) {
@@ -665,39 +668,50 @@ internal class ChiefSession(
         }
     }
 
+    private val editingRows = mutableSetOf<String>()
+    /** Whether the current server copy can be edited from a menu. */
+    fun canEdit(row: ChiefBubble): Boolean = chiefCanEdit(row, now().toLong())
 
-    private val reacting = mutableSetOf<String>()
-    fun react(row: ChiefBubble, name: String) {
+    /** Only confirmed messages have a two-minute Undo Send window. */
+    fun canUnsend(row: ChiefBubble): Boolean =
+        chiefCanUnsend(row, now().toLong())
+
+    /** Validate the current server copy again before sending an edit. */
+    fun edit(row: ChiefBubble, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || clean == row.body || clean.toByteArray().size > 256 * 1024) return
         val current = rows.firstOrNull { it.id == row.id } ?: return
-        if (current.retracted) return
-        val next = name.takeUnless { it == current.myReaction }
+        if (current.body != row.body || current.editCount != row.editCount || !canEdit(current) || !editingRows.add(current.id)) return
         if (demo) {
-            rows = rows.map {
-                if (it.id == row.id) it.copy(myReaction = next, tapback = next?.let { key -> chiefTapbacks[key] ?: key }) else it
+            rows = rows.map { item ->
+                if (item.id == current.id) item.copy(body = clean, editedAtMs = now().toLong(), editCount = item.editCount + 1)
+                else item
             }
+            editingRows.remove(current.id)
             return
         }
-        if (current.seq == null || !canSend || !reacting.add(current.id)) return
         action {
             try {
-                suspend fun change(kind: String, reaction: String) {
-                    val value = JSONObject().put(if (reaction in chiefTapbacks) "tapback" else "emoji", reaction)
-                    val response = mutate(JSONObject().put("kind", kind).put("message_id", current.id)
-                        .put("part_index", 0).put("reaction", value))
-                    val changed = projected(response.getJSONObject("change").getJSONObject("message"))
-                    check(changed != null && changed.id == current.id)
-                    merge(listOf(changed))
-                }
-                current.myReaction?.let { change("reaction.remove", it) }
-                if (next != null) change("reaction.add", next)
+                val latest = rows.firstOrNull { it.id == current.id }
+                if (latest != current || !canEdit(current)) return@action
+                val parts = JSONArray().put(JSONObject().put("type", "text").put("text", clean))
+                val result = mutate(JSONObject().put("kind", "message.edit")
+                    .put("message_id", current.id).put("parts", parts))
+                val updated = result.optJSONObject("change")?.optJSONObject("message")?.let(::projected)
+                check(updated != null && updated.id == current.id && updated.mine &&
+                    !updated.retracted && updated.body == clean)
+                merge(listOf(updated))
             } finally {
-                reacting.remove(current.id)
+                editingRows.remove(current.id)
             }
         }
     }
 
     fun retract(row: ChiefBubble) {
-        if (!row.mine || row.retracted) return
+        if (!row.mine || row.retracted || rows.none { it.id == row.id && it.seq == row.seq && !it.retracted }) return
+        // Keep the existing local removal path for a pending outbox row. A
+        // server row must pass the same two-minute permission as iOS.
+        if (row.seq != null && !canUnsend(row)) return
         if (demo || row.seq == null) {
             if (demo) {
                 demoReply?.cancel()

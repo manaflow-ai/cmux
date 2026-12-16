@@ -6,11 +6,15 @@ import android.graphics.Color as AndroidColor
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -77,6 +81,11 @@ internal fun equationDocument(assets: String, source: String, rgb: Int, fontSize
     """.trimIndent()
 }
 
+// A raw data URL would interpret CSS fragments (#formula), percent escapes and
+// the embedded script as URL syntax. Encode the complete document as UTF-8.
+internal fun encodedEquationPage(html: String): String =
+    Base64.getEncoder().encodeToString(html.encodeToByteArray())
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -> Unit) {
@@ -89,12 +98,13 @@ internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -
     key(source, ink, size) {
         var document by remember { mutableStateOf<String?>(null) }
         var measuredHeight by remember { mutableIntStateOf(0) }
+        var painted by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             try {
                 document = withContext(Dispatchers.IO) {
-                    equationDocument(EquationAssets.read(context), source, ink.toArgb(), size)
+                    encodedEquationPage(equationDocument(EquationAssets.read(context), source, ink.toArgb(), size))
                 }
-                if (withTimeoutOrNull(5_000) { snapshotFlow { measuredHeight }.first { it != 0 } } == null) measuredHeight = -1
+                if (withTimeoutOrNull(12_000) { snapshotFlow { painted || measuredHeight < 0 }.first { it } } == null) measuredHeight = -1
             } catch (_: IOException) {
                 measuredHeight = -1
             }
@@ -103,47 +113,61 @@ internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -
         if (measuredHeight < 0 || html == null) {
             fallback()
         } else {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().height((if (measuredHeight == 0) 32 else measuredHeight).dp)
-                    .semantics { contentDescription = source },
-                factory = { host ->
-                    object : WebView(host) {
-                        override fun onTouchEvent(event: MotionEvent): Boolean = false
-                    }.apply {
-                        setBackgroundColor(AndroidColor.TRANSPARENT)
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        isFocusable = false
-                        isClickable = false
-                        isLongClickable = false
-                        isVerticalScrollBarEnabled = false
-                        isHorizontalScrollBarEnabled = false
-                        settings.apply {
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            blockNetworkLoads = true
-                            domStorageEnabled = false
-                            setSupportZoom(false)
-                            javaScriptEnabled = true
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                                WebResourceResponse("text/plain", "utf-8", null)
-                        }
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onReceivedTitle(view: WebView, title: String?) {
-                                if (title == "fallback") measuredHeight = -1
-                                if (title?.startsWith("height-") == true) {
-                                    measuredHeight = title.removePrefix("height-").toIntOrNull()?.takeIf { it in 1..4096 } ?: -1
+            Box(Modifier.fillMaxWidth()) {
+                if (!painted) fallback()
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().height((if (measuredHeight == 0) 32 else measuredHeight).dp)
+                        .alpha(if (painted) 1f else 0f)
+                        .testTag(if (painted) "math.display" else "math.loading")
+                        .semantics { if (painted) contentDescription = source },
+                    factory = { host ->
+                        object : WebView(host) {
+                            override fun onTouchEvent(event: MotionEvent): Boolean = false
+                        }.apply {
+                            setBackgroundColor(AndroidColor.TRANSPARENT)
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                            isFocusable = false
+                            isClickable = false
+                            isLongClickable = false
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+                            settings.apply {
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                blockNetworkLoads = true
+                                domStorageEnabled = false
+                                setSupportZoom(false)
+                                javaScriptEnabled = true
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (request.isForMainFrame) measuredHeight = -1
+                                }
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                                    WebResourceResponse("text/plain", "utf-8", null)
+                            }
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onReceivedTitle(view: WebView, title: String?) {
+                                    if (measuredHeight < 0) return
+                                    if (title == "fallback") measuredHeight = -1
+                                    if (title?.startsWith("height-") == true) {
+                                        measuredHeight = title.removePrefix("height-").toIntOrNull()?.takeIf { it in 1..4096 } ?: -1
+                                        if (measuredHeight > 0 && !painted) {
+                                            view.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
+                                                override fun onComplete(requestId: Long) { painted = measuredHeight > 0 }
+                                            })
+                                        }
+                                    }
                                 }
                             }
+                            loadData(html, "text/html", "base64")
                         }
-                        loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                    }
-                },
-                onRelease = { it.stopLoading(); it.webChromeClient = null; it.destroy() },
-                update = {},
-            )
+                    },
+                    onRelease = { it.stopLoading(); it.webChromeClient = null; it.destroy() },
+                    update = {},
+                )
+            }
         }
     }
 }
