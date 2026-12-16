@@ -258,15 +258,17 @@ def _pids(proc_name: str) -> set[int]:
     return {int(x) for x in r.stdout.split()}
 
 
-def start_app(app: str, arg, work: str) -> dict:
-    """Open an app; returns a handle that stop_app uses to close only what this call opened."""
+def start_app(app: str, arg, work: str, own: set[str] | frozenset = frozenset()) -> dict:
+    """Open an app; returns a handle that stop_app uses to close only what this call opened. OWN: the
+    windows this trial already opened (an earlier web fixture's browser window), which are not foreign."""
     if platform_name() == "macos":
         bundle, proc, app_id = MAC_APPS[app]
         before = _pids(proc)
         wins = mac_window_ids(app_id)
-        if app == "browser" and wins:
+        foreign = wins - {str(w) for w in own}
+        if app == "browser" and foreign:
             # a URL opened in a browser with windows becomes a tab in someone else's window
-            raise RuntimeError(f"{bundle} has windows this harness did not open ({sorted(wins)}); close them or wait")
+            raise RuntimeError(f"{bundle} has windows this harness did not open ({sorted(foreign)}); close them or wait")
         subprocess.run(app_command(app, arg, already_running=bool(before)), cwd=work,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         return {"app": app, "bundle": bundle, "proc": proc, "app_id": app_id, "pids_before": before,
