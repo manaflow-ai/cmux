@@ -613,8 +613,10 @@ PY
   # Shallow release checkouts normally lack the original producer.
   local key_script="$SCRIPT_DIR/ci/cmux_tui_tree_key.py"
   if ! actual="$(python3 "$key_script" --version v2 "$producer" 2>/dev/null)"; then
+    local depth=()  # --depth only in an already-shallow checkout, so a full clone stays full
+    [[ "$(git -C "$SCRIPT_DIR/.." rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
     git -C "$SCRIPT_DIR/.." fetch -q --no-tags --no-write-fetch-head --no-recurse-submodules \
-      --depth=1 --filter=blob:none origin "$producer" >&2
+      ${depth[@]+"${depth[@]}"} --filter=blob:none origin "$producer" >&2
     actual="$(python3 "$key_script" --version v2 "$producer")"
   fi
   [[ "$actual" == "$RELEASE_TREE_KEY" ]] || {
