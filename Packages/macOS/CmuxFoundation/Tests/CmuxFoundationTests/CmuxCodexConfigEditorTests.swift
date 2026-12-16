@@ -66,7 +66,8 @@ struct CmuxCodexConfigEditorTests {
         let ownedHeader = """
         [hooks.state."/tmp/cmux-hooks:pre_tool_use:0:0"]
         """
-        let config = [
+        let installedFeatures = "[features]\n\(Self.featureBegin)\nhooks = true\n\(Self.featureEnd)\n\n"
+        let config = (reinstall ? "" : installedFeatures) + [
             ownedHeader,
             "# Keep this comment too",
             "trusted_hash = \"sha256:stale\" # Remove this inline comment",
@@ -88,6 +89,7 @@ struct CmuxCodexConfigEditorTests {
         #expect(!result.contains("# This is value content"))
         #expect(Self.occurrences(of: ownedHeader, in: result) == (reinstall ? 1 : 0))
         #expect(result.contains("sha256:test-hook") == reinstall)
+        #expect(result.contains("[features]") == reinstall)
     }
 
     @Test("Uninstall removes the hooks feature setting and its markers")
