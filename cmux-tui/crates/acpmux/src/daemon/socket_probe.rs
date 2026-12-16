@@ -76,6 +76,18 @@ pub(crate) async fn probe(socket: &Path, delay: Duration) -> Probe {
     }
 }
 
+/// Spawns [`watch`] on `scope` only when the listener was handed over from a previous daemon.
+pub(super) fn spawn_if_handed(
+    scope: &cmux_scope::Scope,
+    socket: PathBuf,
+    handed: bool,
+) -> Option<super::AbortOnDrop> {
+    handed.then(|| {
+        let task = scope.spawn_until_cancelled("socket probe", watch(socket));
+        super::AbortOnDrop(task.abort_handle())
+    })
+}
+
 /// Probe this daemon's handed-over `socket` every [`PROBE_EVERY`] until it answers a slow sender
 /// once (proving the handed-over listener is healthy) or drops two probes in a row (removing its
 /// entry so the home watch binds a fresh listener).

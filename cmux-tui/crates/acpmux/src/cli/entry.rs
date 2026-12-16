@@ -352,29 +352,11 @@ fn runtime_workers(args: &[OsString]) -> Option<usize> {
     (bridge_mcp || STDIO_MCP_SERVERS.iter().any(|name| command == name)).then_some(MCP_WORKERS)
 }
 
-/// Each runtime worker's stack: 8 MiB in debug builds (the daemon's request futures such as
-/// `dispatch_request` are large unoptimized and overflowed 2 MiB in `tests/durable_agents.rs`),
-/// and 2 MiB in release builds where async state machines are optimized.
+/// Worker stack: 8 MiB in debug builds (large unoptimized request futures), 2 MiB in release.
 #[cfg(debug_assertions)]
 pub const WORKER_STACK_BYTES: usize = 8 << 20;
 #[cfg(not(debug_assertions))]
 pub const WORKER_STACK_BYTES: usize = 2 << 20;
-
-/// Worker threads for `daemon run`: capped at 2–4 by default so an idle daemon does not keep a
-/// Tokio worker thread per CPU core alive; overridable via `ACPMUX_WORKERS`.
-fn daemon_workers() -> usize {
-    daemon_workers_from(
-        std::env::var("ACPMUX_WORKERS").ok().as_deref(),
-        std::thread::available_parallelism().ok().map(std::num::NonZeroUsize::get),
-    )
-}
-
-fn daemon_workers_from(override_val: Option<&str>, parallelism: Option<usize>) -> usize {
-    if let Some(n) = override_val.and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n > 0) {
-        return n;
-    }
-    parallelism.map(|n| n.clamp(2, 4)).unwrap_or(2)
-}
 
 #[cfg(test)]
 fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
@@ -397,8 +379,7 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
             crate::gauges::runtime_unparked();
         });
     }
-    let workers = workers.or_else(|| daemon.then(daemon_workers));
-    if let Some(workers) = workers {
+    if let Some(workers) = workers.or_else(|| daemon.then(crate::cli::one_shot::daemon_workers)) {
         builder.worker_threads(workers);
     }
     builder.enable_all().build()

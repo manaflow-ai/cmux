@@ -77,6 +77,14 @@ pub(crate) struct SwapPlan {
     pub(crate) moved: Vec<(String, String, Vec<String>)>,
 }
 
+/// Wakes the parked `mcp-swap-sweep` task when a live session is added.
+static LIVE_SESSION_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Signals `mcp-swap-sweep` that at least one live session now exists.
+pub(super) fn notify_live_session() {
+    LIVE_SESSION_WAKE.notify_waiters();
+}
+
 impl Hub {
     /// Every [`SWEEP_EVERY`] while live chats exist, move live Claude Code chats onto their user
     /// servers' new registrations. Parks with no timer when no live chats exist.
@@ -88,8 +96,7 @@ impl Hub {
                 let Some(hub) = hub.upgrade() else { return };
                 if hub.live_session_handles().is_empty() {
                     seen.clear();
-                    let wake = hub.live_session_wake.clone();
-                    let notified = wake.notified();
+                    let notified = LIVE_SESSION_WAKE.notified();
                     tokio::pin!(notified);
                     notified.as_mut().enable();
                     if hub.live_session_handles().is_empty() {

@@ -460,7 +460,8 @@ impl Hub {
         if status == SessionStatus::Closed {
             live.remove(&session.id);
         } else if live.insert(session.id.clone()) {
-            self.live_session_wake.notify_one();
+            #[cfg(unix)]
+            super::mcp_swap::notify_live_session();
         }
         if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
         {
