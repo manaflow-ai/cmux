@@ -1,0 +1,17 @@
+{
+  "id": "browser-localhost-port-reserved",
+  "title": "A localhost port stays owned by the Mac whose tab opened it while that tab visits another page",
+  "source": [
+    "aziz:2026-12-15"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/NativeBrowserTabTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs+Saving.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/LocalhostForwarder.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/NativeBrowserTabTests.swift"
+  ]
+}
