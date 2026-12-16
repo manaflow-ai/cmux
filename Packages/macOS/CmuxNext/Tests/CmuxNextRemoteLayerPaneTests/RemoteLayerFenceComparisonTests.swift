@@ -200,6 +200,71 @@ struct RemoteLayerFenceComparisonTests {
         inbox.take(through: 4).forEach { RemoteLayerFenceInbox.release($0.port) }
     }
 
+    @Test func cmuxsOwnDeadlineIsTheVsyncItsCommitMakesLessTheMargin() {
+        let ms: UInt64 = 1_000_000, period: UInt64 = 16_666_667, vsync: UInt64 = 1_000 * 1_000 * ms
+        // A commit early in the frame makes the next vsync.
+        #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 5 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + period - 3 * ms)
+        // One within the margin of it cannot: the one after, not a deadline already past.
+        #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 14 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + 2 * period - 3 * ms)
+        // The vsync it was given can be frames old.
+        #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 40 * ms, vsync: vsync, period: period, margin: 0.003) == vsync + 3 * period - 3 * ms)
+        #expect(RemoteLayerPaneFences.vsyncAfterCommit(vsync + 5 * ms, vsync: vsync, period: 0, margin: 0.003) == vsync + 5 * ms)
+    }
+
+    @Test func withAHostMarginCmuxLetsItsCommitGoAtTheVsyncItMakesWhenAFenceStillHoldsIt() async throws {
+        let (inbox, outbox) = try RemoteLayerPaneFencesTests.helperEnd()
+        let clock = ManualClock()
+        let commits = Commits()
+        let answers = RemoteLayerFenceAnswers()
+        let fences = RemoteLayerPaneFences(sink: outbox, answers: answers, clock: clock, afterCommit: commits.add)
+        fences.hostMargin = 0.003
+        let context = ThreadedContext()
+        let period: UInt64 = 16_666_667
+        let stamp = RemoteLayerFenceStamp(asked: 0, vsync: DispatchTime.now().uptimeNanoseconds, period: period, live: true)
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), stamp: stamp) == 1)
+        try await clock.waitForSleeper()
+        let backstop = clock.sleeperCount
+        commits.commit()
+        // One wait, to the vsync the commit makes less the margin: within a frame (the backstop's is 50 ms away).
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop + 1 }
+        let wait = clock.now.duration(to: clock.sleeperDeadlines.min()!)
+        #expect(wait > .zero && wait <= .nanoseconds(Int64(period)))
+        clock.advance(by: wait)
+        try await RemoteLayerPaneSessionTests.until { answers.invalidated == 1 }
+        #expect(context.invalidated.withLock { $0 } == 1)
+        answers.answered(1, released: true)
+        // A fence the helper answered by then holds nothing: cmux does not let go of anything.
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), stamp: stamp) == 2)
+        commits.commit()
+        answers.answered(2)
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop + 1 }
+        clock.advance(by: .nanoseconds(Int64(period)))
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount <= backstop }
+        #expect(answers.invalidated == 1)
+        // Without the screen's vsyncs there is no such deadline (and no hold): nothing waits after the commit.
+        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), stamp: .init()) == 3)
+        let waiting = clock.sleeperCount
+        commits.commit()
+        #expect(clock.sleeperCount == waiting)
+        inbox.take(through: 3).forEach { RemoteLayerFenceInbox.release($0.port) }
+    }
+
+    @Test func extraFramesGiveTheHelperThatManyMoreFramesToDraw() throws {
+        let (inbox, _) = try RemoteLayerPaneFencesTests.helperEnd()
+        let resizing = RemoteLayerPaneResizing(clock: ManualClock())
+        _ = resizing.started()
+        resizing.ready(fenceInbox: inbox.name, peer: getpid())
+        resizing.tracing = true
+        resizing.extraFrames = 2
+        let deadline = RemoteLayerPaneFencesTests.deadline()
+        let stamp = RemoteLayerFenceStamp(asked: 0, vsync: 1, period: 16_666_667, live: false)
+        #expect(resizing.fence(from: StandInContext(), deadline: deadline, stamp: stamp) == 1)
+        let rows = try #require(resizing.report["fence_trace"] as? [[Int]])
+        #expect(rows.first?[3] == Int(deadline + 2 * 16_666_667))
+        inbox.take(through: 1).forEach { RemoteLayerFenceInbox.release($0.port) }
+        resizing.end()
+    }
+
     @Test func aMarginMovesTheDeadlineThatFarBeforeTheVsync() {
         let second: UInt64 = 1_000_000_000
         let deadline = RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 1.0 / 60, margin: 0.004)

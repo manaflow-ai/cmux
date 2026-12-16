@@ -175,6 +175,10 @@ final class RemoteLayerPaneFences {
     /// thread: `-[CAContext invalidateFences]`), so the next frame's drawing, which waits on the main thread for a held
     /// commit, never waits longer (`debug.remote_layer resize {hold_ms}` in DEV builds; nil: only the helper's deadline).
     var hold: Duration?
+    /// Instead of `hold`: cmux lets its commit go itself at the vsync that commit makes, less this margin (seconds) for
+    /// the window server to composite it (`debug.remote_layer resize {host_margin_ms}` in DEV builds), so a fence never
+    /// shows cmux's frame at a later vsync than it would have without one, whatever deadline the helper had.
+    var hostMargin: Double?
     private let clock: any Clock<Duration>
     private let afterCommit: @MainActor (@escaping @MainActor () -> Void) -> Bool
 
@@ -226,8 +230,15 @@ final class RemoteLayerPaneFences {
                 self.trace[index].cmuxCommitted = DispatchTime.now().uptimeNanoseconds
             }
         }
-        if let hold, let invalidate = source.anyThreadInvalidation {
-            holdAfterCommit(number, for: hold, invalidate: invalidate)
+        if let invalidate = source.anyThreadInvalidation {
+            if let hostMargin, stamp.period > 0 {
+                let (vsync, period) = (stamp.vsync, stamp.period)
+                holdAfterCommit(number, invalidate: invalidate) { committed in
+                    .nanoseconds(Int64(Self.vsyncAfterCommit(committed, vsync: vsync, period: period, margin: hostMargin) - committed))
+                }
+            } else if let hold {
+                holdAfterCommit(number, invalidate: invalidate) { _ in hold }
+            }
         }
         sent = number
         // Answered ones go, but the newest few stay for ``resized(_:)``'s timing of the one a commit carried.
@@ -242,9 +253,12 @@ final class RemoteLayerPaneFences {
     /// cmux lets the commit go itself, from off the main thread (the main thread may be waiting for that very commit).
     /// A hold of zero lets the commit go right after it went, on the main thread (a fence then makes the helper's picture
     /// atomic with cmux's only when the helper's commit reached the window server before cmux's).
-    private func holdAfterCommit(_ number: UInt64, for hold: Duration, invalidate: @escaping @Sendable () -> Void) {
+    /// `holdFor` gives the hold for a commit that went at the uptime it is given (nanoseconds).
+    private func holdAfterCommit(_ number: UInt64, invalidate: @escaping @Sendable () -> Void,
+                                 holdFor: @escaping @MainActor (UInt64) -> Duration) {
         let answers = answers, clock = clock
         _ = afterCommit {
+            let hold = holdFor(DispatchTime.now().uptimeNanoseconds)
             guard hold > .zero else {
                 guard !answers.isAnswered(number) else { return }
                 invalidate()
@@ -299,6 +313,16 @@ final class RemoteLayerPaneFences {
             guard let self, self.quietGeneration == generation else { return }
             self.settled = true
         }
+    }
+
+    /// For a commit of cmux's that went at `committed` (uptime nanoseconds): the first vsync it can make, less `margin`
+    /// seconds for the window server to composite it, on the grid of vsyncs `period` apart from `vsync` (nanoseconds).
+    nonisolated static func vsyncAfterCommit(_ committed: UInt64, vsync: UInt64, period: UInt64, margin: Double) -> UInt64 {
+        let margin = UInt64(max(margin, 0) * 1e9)
+        guard period > 0 else { return committed }
+        var next = vsync
+        if committed &+ margin >= next { next += ((committed &+ margin - next) / period + 1) * period }
+        return next - margin
     }
 
     /// The deadline for a fence sent at `now` (uptime nanoseconds): the first vsync of the pane's screen that cmux's

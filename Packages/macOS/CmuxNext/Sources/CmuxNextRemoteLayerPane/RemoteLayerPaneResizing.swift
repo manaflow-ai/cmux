@@ -29,6 +29,13 @@ final class RemoteLayerPaneResizing {
     var hold: Duration? {
         didSet { fences?.hold = hold }
     }
+    /// cmux lets its own commit go at the vsync it makes, less this margin (`host_margin_ms`, ``RemoteLayerPaneFences/hostMargin``).
+    var hostMargin: Double? {
+        didSet { fences?.hostMargin = hostMargin }
+    }
+    /// Frames added to the helper's deadline (`extra_frames`): with `hostMargin` cmux lets its commit go itself, so a
+    /// helper may try for longer without holding cmux's frame past its vsync.
+    var extraFrames = 0
     var adaptive = false
     var tracing = false {
         didSet { fences?.tracing = tracing }
@@ -66,6 +73,7 @@ final class RemoteLayerPaneResizing {
         }
         fences?.tracing = tracing
         fences?.hold = hold
+        fences?.hostMargin = hostMargin
     }
 
     /// Instead of the screen's next vsync, a fixed time from sending for the helper to draw each size in step
@@ -94,6 +102,7 @@ final class RemoteLayerPaneResizing {
             let (seconds, attoseconds) = budget.components
             deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(seconds, 0)) * 1_000_000_000 + UInt64(max(attoseconds, 0) / 1_000_000_000)
         }
+        deadline += UInt64(max(extraFrames, 0)) * stamp.period
         if adaptive, !keepsUp {
             adaptiveSkips += 1
             if let size {
@@ -151,7 +160,7 @@ final class RemoteLayerPaneResizing {
                 "helper_lag_ms": ["p50": percentile(0.5), "p95": percentile(0.95), "max": percentile(1), "count": lag.count],
                 "shared_fence": sharedFences != nil, "fence_margin_ms": (margin ?? 0) * 1000, "adaptive": adaptive, "adaptive_skips": adaptiveSkips,
                 "in_time": inTime, "fence_hold_ms": hold.map { Double($0.components.seconds) * 1000 + Double($0.components.attoseconds) / 1e15 } ?? 0,
-                "host_invalidations": answers.invalidated, "fence_create_count": fences?.made ?? 0,
+                "host_invalidations": answers.invalidated, "fence_host_margin_ms": (hostMargin ?? 0) * 1000, "fence_extra_frames": extraFrames, "fence_create_count": fences?.made ?? 0,
                 "fence_create_ns": Int(truncatingIfNeeded: fences?.makeNanos ?? 0), "fence_send_ns": Int(truncatingIfNeeded: fences?.sendNanos ?? 0),
                 "fences_shared": sharedFences?.copies ?? 0, "fence_trace": tracing ? (fences?.traceRows ?? []) : []]
     }
