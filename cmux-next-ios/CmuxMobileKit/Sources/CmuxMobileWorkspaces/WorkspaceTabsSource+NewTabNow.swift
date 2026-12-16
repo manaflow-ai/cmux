@@ -306,6 +306,8 @@ extension WorkspaceTabsSource {
                 }
             }
             tabsLog.notice("newtab-probe end")
+            // On stdout too: the bench reads `devicectl --console`, which shows no os_log lines.
+            print("newtab-probe end")
         }
     }
 

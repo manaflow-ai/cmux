@@ -22,7 +22,7 @@ BUDGETS = ROOT / "scripts/cmux-next/ios-tab-launch-budgets.json"
 
 def agent(launch: str, *, bound: int, send: int, read: int) -> list[str]:
     return [
-        f"launch-trace {launch} agent begin +0",
+        f"launch-trace {launch} agent pick +0",
         f"launch-trace {launch} agent visible +40",
         f"launch-trace {launch} agent mac_created +{bound - 30}",
         f"launch-trace {launch} agent bound +{bound}",
@@ -34,7 +34,7 @@ def agent(launch: str, *, bound: int, send: int, read: int) -> list[str]:
 
 def terminal(launch: str, *, output: int) -> list[str]:
     return [
-        f"launch-trace {launch} terminal begin +0",
+        f"launch-trace {launch} terminal pick +0",
         f"launch-trace {launch} terminal visible +30",
         f"launch-trace {launch} terminal bound +{output - 50}",
         f"launch-trace {launch} terminal terminal_output +{output}",
@@ -43,7 +43,7 @@ def terminal(launch: str, *, output: int) -> list[str]:
 
 def browser(launch: str, *, bound: int) -> list[str]:
     return [
-        f"launch-trace {launch} browser begin +0",
+        f"launch-trace {launch} browser pick +0",
         f"launch-trace {launch} browser visible +20",
         f"launch-trace {launch} browser bound +{bound}",
     ]
@@ -79,10 +79,18 @@ class TabLaunchBenchBudgetTest(unittest.TestCase):
         self.assertIn("agent send_to_agent_read", done.stdout + done.stderr)
 
     def test_a_launch_that_never_binds_fails(self) -> None:
-        lines = ["launch-trace t1 terminal begin +0", "launch-trace t1 terminal visible +30"]
+        lines = ["launch-trace t1 terminal pick +0", "launch-trace t1 terminal visible +30"]
         done = self.run_bench(lines)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("never reached", done.stdout + done.stderr)
+
+    def test_one_launch_that_never_reads_fails(self) -> None:
+        # Two launches read in time; the third never does: the median alone would pass.
+        lines = [*agent("a1", bound=600, send=2000, read=3800), *agent("a2", bound=600, send=2000, read=3900),
+                 *agent("a3", bound=600, send=2000, read=0)[:-1]]
+        done = self.run_bench(lines)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("1 of 3 launches never reached it", done.stdout + done.stderr)
 
     def test_no_launch_is_no_data(self) -> None:
         done = self.run_bench(["nothing traced"])

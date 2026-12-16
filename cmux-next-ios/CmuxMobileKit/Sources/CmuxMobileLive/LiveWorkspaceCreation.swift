@@ -581,9 +581,17 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
                 let cwd = workspace.tabs.lazy.compactMap { self.sync.tree?.directories[$0.id] }.first
                 // Its agent starts warming now, beside the tab's create: by the first Send it is up.
                 prewarmAgent(start, cwd: cwd)
-                reply = try await client.request("new-conversation-tab", params: ["pane": pane, "agent_session": agent])
+                do {
+                    reply = try await client.request("new-conversation-tab", params: ["pane": pane, "agent_session": agent])
+                } catch {
+                    releasePrewarm(start, cwd: cwd)
+                    throw error
+                }
                 if let surface = ((try? WorkspaceSync.check(reply))?["data"] as? [String: Any])?["surface"] as? Int {
                     pendingTabStarts[DaemonTree.tabID(surface: surface)] = (start, cwd)
+                } else {
+                    // No tab to start the chat in: nothing will take the warm agent.
+                    releasePrewarm(start, cwd: cwd)
                 }
             case .agent(let start):
                 let (harness, session) = try await startAgentSession(start, in: workspace)
@@ -628,8 +636,12 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Full access off, the pool off, a folder it may not warm in) starts the chat cold as before.
     func prewarmAgent(_ start: AgentChatStart, cwd: String?) {
         guard let cwd = Self.absoluteFolder(cwd), let acpmux else { return }
-        let params = Self.prewarmParams(start, cwd: cwd)
         Task { @MainActor in
+            // The folder as the start will name it: the daemon's start replaces it with
+            // `acp.trust.get`'s `cwd` (links resolved), and the pool matches folders exactly, so a
+            // folder reached through a link (`/tmp`, a linked project) warmed under its shell path
+            // would never be taken.
+            let params = Self.prewarmParams(start, cwd: await acpmux.resolvedFolder(cwd) ?? cwd)
             let answer: String
             do {
                 let reply = try await acpmux.request("_acpmux/prewarm", .object(params), timeout: .seconds(10))
@@ -645,10 +657,12 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// page does (`NewChatPrewarm.abandon`): the warm agent ends unless another chat wants it.
     func releasePrewarm(_ start: AgentChatStart, cwd: String?) {
         guard let cwd = Self.absoluteFolder(cwd), let acpmux else { return }
-        var params = Self.prewarmParams(start, cwd: cwd)
-        params["immediate"] = nil
-        params["release"] = .bool(true)
-        Task { @MainActor in _ = try? await acpmux.request("_acpmux/prewarm", .object(params), timeout: .seconds(10)) }
+        Task { @MainActor in
+            var params = Self.prewarmParams(start, cwd: await acpmux.resolvedFolder(cwd) ?? cwd)
+            params["immediate"] = nil
+            params["release"] = .bool(true)
+            _ = try? await acpmux.request("_acpmux/prewarm", .object(params), timeout: .seconds(10))
+        }
     }
 
     /// ``prewarmAgent(_:cwd:)``'s request: what the daemon's start will name, so the warm agent's

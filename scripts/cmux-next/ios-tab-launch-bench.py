@@ -28,7 +28,9 @@ import signal
 import statistics
 import subprocess
 import sys
+import threading
 import time
+from queue import Empty, Queue
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -96,6 +98,10 @@ def over_budget(summary: dict[str, dict], budgets: dict) -> list[str]:
             got = measured["spans"].get(span)
             if got is None:
                 failures.append(f"{kind} {span}: never reached (budget {budget} ms)")
+            elif len(got["runs"]) < measured["runs"]:
+                # A median over the launches that got there hides one that never did.
+                missing = measured["runs"] - len(got["runs"])
+                failures.append(f"{kind} {span}: {missing} of {measured['runs']} launches never reached it (budget {budget} ms)")
             elif got["median"] > budget:
                 failures.append(f"{kind} {span}: median {got['median']} ms over budget {budget} ms (runs {got['runs']})")
     return failures
@@ -136,17 +142,34 @@ def run_device(udid: str, bundle: str, env: dict[str, str], out: Path, video: bo
         devicectl("device", "process", "launch", "--device", udid, "--terminate-existing", "--console",
                   "--environment-variables", json.dumps(env), bundle, "-cmux-strip-probe"),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=environ)
-    deadline = time.monotonic() + timeout
-    with log_path.open("w") as log:
+    # The console is read on a thread so the deadline holds while the app prints nothing.
+    queue: Queue = Queue()
+
+    def pump() -> None:
         assert launch.stdout is not None
         for line in launch.stdout:
+            queue.put(line)
+        queue.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    deadline = time.monotonic() + timeout
+    with log_path.open("w") as log:
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                line = queue.get(timeout=left)
+            except Empty:
+                break
+            if line is None:
+                break
             log.write(line)
             log.flush()
             lines.append(line)
             if "launch-trace" in line or "newtab-probe done" in line:
                 print(f"[{udid[:8]}] {line.rstrip()}", flush=True)
-            if END in line or time.monotonic() > deadline:
+            if END in line:
                 break
+        else:
+            print(f"[{udid[:8]}] timed out after {timeout:.0f} s", file=sys.stderr)
     launch.send_signal(signal.SIGINT)
     try:
         launch.wait(timeout=10)
