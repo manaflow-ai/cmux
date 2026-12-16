@@ -1990,6 +1990,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
     }
 }
 
+#[path = "extra_echo.rs"]
+mod echo;
+use echo::echo_line;
+
 #[path = "extra_text.rs"]
 mod text;
 use text::{
@@ -1999,23 +2003,6 @@ use text::{
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "extra_tests.rs"]
 mod tests;
-
-/// `machine echo`'s one line: `NAME: N round trips, p50 X ms, p95 Y ms, p99 Z ms (open W ms, PATHS)`.
-fn echo_line(v: &Value) -> String {
-    let f = |k: &str| v[k].as_f64().map_or("?".to_owned(), |n| format!("{n:.1}"));
-    let paths: Vec<&str> =
-        v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    format!(
-        "{}: {} round trips, p50 {} ms, p95 {} ms, p99 {} ms (open {} ms, {})",
-        v["machine"].as_str().unwrap_or("?"),
-        v["count"],
-        f("p50Ms"),
-        f("p95Ms"),
-        f("p99Ms"),
-        f("openMs"),
-        if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
-    )
-}
 
 /// The `restart_harness` request for chat `id`. A chat on another machine (`HOST/ID`) is named by
 /// `sessionId`, the key the daemon forwards by (`peer_forward::session_key`), so its owner restarts
