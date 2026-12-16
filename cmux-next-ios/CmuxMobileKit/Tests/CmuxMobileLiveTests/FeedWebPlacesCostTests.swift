@@ -35,7 +35,7 @@ extension FeedWebEngineBoundTests {
         // A screen down, so blocks above and below are near: the renderer lends its whole cap.
         scroller.setContentOffset(CGPoint(x: 0, y: 874), animated: false)
         await Self.wait(seconds: 15, in: window, progress: {
-            AnyHashable([mine.allObjects.filter(\.isShowing).count, Self.blocks(in: scroller, window).onScreen.filter(\.isPainted).count,
+            AnyHashable([Self.renderer.census.created, mine.allObjects.filter(\.isShowing).count, Self.blocks(in: scroller, window).onScreen.filter(\.isPainted).count,
                          places.heldCount])
         }) {
             Self.webHosts(in: scroller).forEach(mine.add)

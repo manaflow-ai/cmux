@@ -84,7 +84,7 @@ import UIKit
     /// spend it.
     ///
     /// With `progress`, `seconds` bounds a wait that makes none: the budget starts over whenever the value it
-    /// returns changes (a web view made, a drawing shown), so a loaded runner that is slow but moving is not given
+    /// returns changes (the census counts a web view created, a drawing shown), so a loaded runner that is slow but moving is not given
     /// up on, and one that stopped is (after `seconds`, or ten times it at most in all).
     static func wait(seconds: Double, in window: UIWindow? = nil, progress: (() -> AnyHashable)? = nil,
                      until done: () -> Bool) async {

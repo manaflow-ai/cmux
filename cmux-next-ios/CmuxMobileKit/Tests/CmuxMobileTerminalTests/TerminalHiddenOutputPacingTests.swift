@@ -128,8 +128,12 @@ import UIKit
         // The last hidden batch lands: awaited as the event (queue empty, no batch with Ghostty), not as a
         // time a loaded runner can overrun with the batch still in flight, which would leave the reveal's
         // pump to wait for it.
-        try await Self.waitUntil(60) { rig.screen.outputPendingBytes == 0 && !rig.screen.outputFeedInFlight }
-        try #require(rig.screen.outputPendingBytes == 0 && !rig.screen.outputFeedInFlight, "the hidden feed never drained")
+        let lastHidden = "log \(written - 1) "
+        try await Self.waitUntil(60) {
+            rig.screen.outputPendingBytes == 0 && rig.screen.surface.screenText()?.contains(lastHidden) == true
+        }
+        try #require(rig.screen.outputPendingBytes == 0 && rig.screen.surface.screenText()?.contains(lastHidden) == true,
+                     "the hidden feed never drained")
         rig.session.write(Self.lines("last", from: 0, count: 1))
         #expect(rig.screen.outputPendingBytes > 0, "the write before the reveal waits while hidden")
         rig.show()
