@@ -131,7 +131,7 @@ jobs:
       contents: read
       actions: read
       id-token: write
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     continue-on-error: true
     # A shard holds its share of the base reds at each file's limit; past 40 minutes the unrun files replay in each
     # pull request as before.

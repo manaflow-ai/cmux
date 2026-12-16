@@ -48,6 +48,11 @@
 # engines the arena assembles (arms=, cu_fast=, cu_rewrite=), with no model and no route: reps=
 # rounds of every op against Calculator.
 #
+# suite=pull stops after the image stage: it fetches the pinned Lume and pulls the pinned image into this
+# worker's Lume home when the checked base is missing (vm.json image.pull_s; 0 when the base was already
+# there), then exits 0 with no VM booted. A lane host that runs suite=cueval pre-pulls with it off the
+# eval's clock (cmux-infra tools/cu_eval_daily.py prepull): a cold pull took 4692 s on 2026-12-16.
+#
 # suite=cueval base_url=... runs the CU hill-climb suite (evals/computer-use, its macOS prereg: 20 tasks
 # x reps=3 trials, arm cmux-cu, claude opus) against the newest NEXT Nightly installed in the guest
 # (cu-driver-eval/cueval-guest.sh); arena_tasks=a,b or another reps= runs it unregistered. The
@@ -83,7 +88,7 @@ for arg in "$@"; do
     *) echo "cu-driver-bench.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
-[[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency or cueval" >&2; exit 2; }
+[[ "$suite" == probe || "$suite" == input-ab || "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite" == latency || "$suite" == cueval || "$suite" == pull ]] || { echo "cu-driver-bench.sh: suite= is probe, input-ab, route, bench-v2, arena, latency, cueval or pull" >&2; exit 2; }
 [[ "$arms" =~ ^[a-z0-9.,-]*$ && "$arena_tasks" =~ ^[a-z0-9,-]*$ && "$harness" =~ ^[a-z0-9.,:-]*$ ]] || { echo "cu-driver-bench.sh: arms=, arena_tasks= and harness= are comma lists" >&2; exit 2; }
 for sha in "$cu_fast" "$cu_rewrite" "$chief_desktop" "$cu_cli"; do [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "cu-driver-bench.sh: an engine commit is a full sha" >&2; exit 2; }; done
 [[ -z "$cu_cli" || "$suite" == cueval ]] || { echo "cu-driver-bench.sh: cu_cli= is for suite=cueval" >&2; exit 2; }
@@ -137,12 +142,19 @@ EOF
 }
 
 if [[ -n "$base_url" ]]; then
-  # First, before the VM: this worker must reach the route itself. Any HTTP answer will do.
-  route_http=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$base_url/" 2>/dev/null)
+  # First, before the VM: this worker must reach the route itself. Any HTTP answer will do. Three tries of
+  # 10 s: a relayed network path took 3.7 s for its first answer (2026-12-15), and one 5 s try called
+  # that reachable route unreachable and ended the pass with exit 4.
+  route_http=""
+  for _ in 1 2 3; do
+    route_http=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$base_url/" 2>/dev/null)
+    [[ -n "$route_http" && "$route_http" != 000 ]] && break
+    sleep 5
+  done
   facts=$(python3 -I -c 'import json, sys; print(json.dumps({"route": {"host_http": sys.argv[1]}}))' "${route_http:-000}")
   note "route from this worker: HTTP ${route_http:-000}"
   if [[ -z "$route_http" || "$route_http" == 000 ]]; then
-    finish "this worker does not reach the model route (no HTTP answer in 5 s)"
+    finish "this worker does not reach the model route (no HTTP answer in three tries of 10 s)"
     exit 4
   fi
 fi
@@ -187,26 +199,31 @@ image_name=$(pin image name)
 image_tag=$(pin image tag)
 image_digest=$(pin image digest)
 base="cu-bench-base-${image_tag//./-}"
-# The tag must still name the pinned digest; a moved tag is refused, never pulled.
-token=$(curl -fsSL "https://ghcr.io/token?scope=repository:$image_name:pull" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])') ||
-  { finish "could not get a ghcr.io pull token for $image_name"; exit 4; }
-accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json"
-accept+=",application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json"
-live=$(curl -fsSI -H "Authorization: Bearer $token" -H "Accept: $accept" \
-  "https://ghcr.io/v2/$image_name/manifests/$image_tag" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
-if [[ "$live" != "$image_digest" ]]; then
-  finish "ghcr.io/$image_name:$image_tag is ${live:-unreadable}, not the pinned $image_digest"
-  exit 4
-fi
 # A pull that was cut short leaves a base Lume still calls provisioning: delete it and pull again.
-base_status=$(lume get "$base" -f json 2>/dev/null | python3 -I -c '
+base_status_now() {
+  lume get "$base" -f json 2>>"$out/lume-get.log" | python3 -I -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
 except ValueError:
     data = None
 row = data[0] if isinstance(data, list) and data else data
-print(row.get("status", "") if isinstance(row, dict) else "")' 2>/dev/null)
+print(row.get("status", "") if isinstance(row, dict) else "")' 2>/dev/null
+}
+base_status=$(base_status_now)
+# An empty answer means "pull" only when the base is not on disk. One `lume get` that answered nothing
+# while the base's folder was there started a 23 GB pull over a good base (2026-12-15), and the base
+# was gone. A base on disk that Lume will not read after three tries stops the run instead.
+for _ in 1 2; do
+  [[ -z "$base_status" && -d "$lume_home/.lume/$base" ]] || break
+  sleep 5
+  base_status=$(base_status_now)
+done
+if [[ -z "$base_status" && -d "$lume_home/.lume/$base" ]]; then
+  tail -5 "$out/lume-get.log" 2>/dev/null
+  finish "lume get does not read the base $base on disk (lume-get.log); it was not pulled again"
+  exit 4
+fi
 # A base counts only with the digest file this script writes after checking what Lume pulled.
 base_digest_file="$lume_home/$base.digest"
 if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_file" 2>/dev/null)" != "$image_digest" ) ]]; then
@@ -214,15 +231,54 @@ if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_f
   lume delete "$base" --force >/dev/null 2>&1 || true
   base_status=""
 fi
+pull_s=0
 if [[ -z "$base_status" ]]; then
+  # The tag must still name the pinned digest; a moved tag is refused, never pulled. Only a pull asks
+  # ghcr.io: a base with its checked digest file already holds the pin, and a run that asked anyway was
+  # blocked by one failed TLS connect on 2026-12-16 with the base on disk.
+  token=$(curl -fsSL --retry 3 --retry-all-errors "https://ghcr.io/token?scope=repository:$image_name:pull" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["token"])') ||
+    { finish "could not get a ghcr.io pull token for $image_name"; exit 4; }
+  accept="application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json"
+  accept+=",application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json"
+  live=$(curl -fsSI --retry 3 --retry-all-errors -H "Authorization: Bearer $token" -H "Accept: $accept" \
+    "https://ghcr.io/v2/$image_name/manifests/$image_tag" | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+  if [[ "$live" != "$image_digest" ]]; then
+    finish "ghcr.io/$image_name:$image_tag is ${live:-unreadable}, not the pinned $image_digest"
+    exit 4
+  fi
   rm -f "$base_digest_file"
   rm -rf "$lume_home/tmp/"* # a cut-short pull's scratch; this folder is only this script's
   started=$(date +%s)
   # Lume pulls by tag only, and the tag can move after the check above. With --verbose it logs the
   # Docker-Content-Digest of the manifest it fetched (manifest_id=sha256_HEX, Lume 0.6.1) and checks
   # each layer against that manifest, so the logged digest is what the base holds.
-  lume pull --verbose "${image_name#*/}:$image_tag" "$base" --organization "${image_name%%/*}" >"$out/pull.log" 2>&1 ||
-    { tail -20 "$out/pull.log"; finish "lume pull failed (pull.log)"; exit 4; }
+  # A cold pull is long (4692 s on 2026-12-16) and logged only to pull.log, so the run log said nothing past
+  # STAGE image for an hour and a watcher could not tell a pull from a hang. Lume's own counter ("290/300 done |
+  # 19.4 GB/21.5 GB | 1h 34m") goes to the run log every 5 min, and a pull whose bytes stop moving for
+  # pull_stall_s (900 by default) is stopped with a verdict instead of waiting on silence.
+  # Lume's own command, not the lume() function: $! is then Lume's pid (env execs it), so the kill below stops it.
+  "${lume_env[@]}" pull --verbose "${image_name#*/}:$image_tag" "$base" --organization "${image_name%%/*}" >"$out/pull.log" 2>&1 &
+  pull_pid=$!
+  pull_stall_s="${CU_DRIVER_BENCH_PULL_STALL_S:-900}"
+  pull_done="" pull_moved=$started pull_said=$started pull_stalled=""
+  while kill -0 "$pull_pid" 2>/dev/null; do
+    sleep 15
+    progress=$(tr '\r' '\n' <"$out/pull.log" | sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' | grep -E '^[0-9]+/[0-9]+ done \|' | tail -1)
+    now=$(date +%s)
+    # The bytes part only ("290/300 done | 19.4 GB/21.5 GB"): the elapsed time at the end always changes.
+    if [[ -n "$progress" && "${progress% |*}" != "$pull_done" ]]; then pull_done="${progress% |*}" pull_moved=$now; fi
+    if (( now - pull_said >= 300 )); then note "pull: ${progress:-no progress line yet} ($(( now - started )) s)"; pull_said=$now; fi
+    if (( now - pull_moved >= pull_stall_s )); then pull_stalled=1; kill "$pull_pid" 2>/dev/null; break; fi
+  done
+  wait "$pull_pid"
+  pull_status=$?
+  if [[ -n "$pull_stalled" ]]; then
+    tail -20 "$out/pull.log"
+    lume delete "$base" --force >/dev/null 2>&1 || true
+    finish "lume pull moved no bytes for $pull_stall_s s (last: ${pull_done:-none}; pull.log); stopped and the base deleted"
+    exit 4
+  fi
+  (( pull_status == 0 )) || { tail -20 "$out/pull.log"; finish "lume pull failed (pull.log)"; exit 4; }
   pulled=$(sed -n 's/.*DEBUG: Pulling image .*manifest_id=\(sha256_[0-9a-f]*\).*/\1/p' "$out/pull.log" | head -1)
   if [[ "${pulled/sha256_/sha256:}" != "$image_digest" ]]; then
     lume delete "$base" --force >/dev/null 2>&1 || true
@@ -230,7 +286,17 @@ if [[ -z "$base_status" ]]; then
     exit 4
   fi
   echo "$image_digest" >"$base_digest_file"
-  note "pulled $image_digest in $(( $(date +%s) - started )) s"
+  pull_s=$(( $(date +%s) - started ))
+  note "pulled $image_digest in $pull_s s"
+  # The pull is setup, not the run: budget_s counts from here, so a cold pull (4692 s on 2026-12-16)
+  # never eats the trials' time.
+  started_at=$(( started_at + pull_s ))
+fi
+if [[ "$suite" == pull ]]; then
+  facts=$(python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); d["image"] = {"digest": sys.argv[2], "pull_s": int(sys.argv[3])}; print(json.dumps(d))' "$facts" "$image_digest" "$pull_s")
+  note "base $base holds $image_digest (pull_s $pull_s)"
+  finish
+  exit 0
 fi
 
 note "STAGE boot"
@@ -298,8 +364,14 @@ printf "git=%s\n" "$(git --version 2>&1 | head -1)"
 printf "free=%s\n" "$(df -h / | tail -1 | awk "{print \$4}")"
 printf "console_user=%s\n" "$(stat -f %Su /dev/console)"
 '
-probe_status=0
-lume ssh "$vm" -t 120 "$probe" >"$out/guest.txt" 2>"$out/guest.err" || probe_status=$?
+# The image logs lume in on its own, a little after ssh answers: a probe that ran first saw root at the
+# login window and blocked a full run (2026-12-16). Probe again, up to 120 s, until the session is up.
+for attempt in $(seq 1 12); do
+  probe_status=0
+  lume ssh "$vm" -t 120 "$probe" >"$out/guest.txt" 2>"$out/guest.err" || probe_status=$?
+  [[ $probe_status != 0 ]] || grep -q '^console_user=lume$' "$out/guest.txt" && break
+  (( attempt < 12 )) && sleep 10
+done
 cat "$out/guest.txt"
 facts=$(python3 -I - "$out/guest.txt" "$(sw_vers -productVersion)" "$(scutil --get ComputerName 2>/dev/null || hostname)" "$image_name:$image_tag" "$image_digest" "$lume_sum" "$(git rev-parse HEAD)" "$facts" <<'EOF'
 import json, sys
@@ -399,17 +471,20 @@ if [[ "$suite" == route || "$suite" == bench-v2 || "$suite" == arena || "$suite"
     guest 'sudo -n mkdir -p "/Library/Application Support/ClaudeCode" && sudo -n tee "/Library/Application Support/ClaudeCode/managed-settings.json" >/dev/null' ||
     { finish "could not write the guest's managed Claude Code settings"; exit 4; }
   # One call as the bench makes them (its claude_env(): an allowlist environment, project settings
-  # only), bounded at 150 s. A 529 or an overloaded answer is the route's load, not the guest's.
+  # only), bounded at 150 s. A 529 or an overloaded answer is the route's load, not the guest's. So is
+  # "Your account can't receive replies": the route picks one of its pooled accounts per call, and one
+  # flagged account stopped a cueval run at this probe on 2026-12-16 while four probes a minute apart
+  # all answered OK. Both are retried; only an answer the retries never get stops the run.
   retries=0 answered=0 started=$(date +%s)
   for wait_s in 15 30 60 0; do
     guest_n 'cd /tmp && env -i HOME="$HOME" USER="$USER" LANG=en_US.UTF-8 PATH=/opt/homebrew/bin:/usr/bin:/bin \
       perl -e "\$t=shift; defined(\$p=fork) or die qq(fork \$!); if(!\$p){setpgrp; exec @ARGV or die qq(exec \$ARGV[0]: \$!)} \$SIG{\$_}=sub{kill KILL=>-\$p,\$p; exit 142} for qw(ALRM INT TERM HUP); alarm \$t; waitpid \$p,0; exit(\$?&127 ? 128+(\$?&127) : \$?>>8)" 150 /opt/homebrew/bin/claude -p --model claude-haiku-4-5 --setting-sources project \
       --strict-mcp-config --tools "" --no-session-persistence --max-turns 1 "Reply with the word OK."' >"$out/route-probe.txt" 2>&1
     if grep -qiw ok "$out/route-probe.txt" && ! grep -qiE 'error|529|overloaded' "$out/route-probe.txt"; then answered=1; break; fi
-    grep -qiE '529|overloaded' "$out/route-probe.txt" || break
+    grep -qiE "529|overloaded|account can.t receive replies" "$out/route-probe.txt" || break
     (( wait_s > 0 )) || break
     retries=$(( retries + 1 ))
-    note "the route is overloaded; retry $retries in $wait_s s"
+    note "the route is overloaded or gave a refused account ($(grep -oiE "529|overloaded|account can.t receive replies" "$out/route-probe.txt" | head -1)); retry $retries in $wait_s s"
     sleep "$wait_s"
   done
   setfact route retries "$retries"

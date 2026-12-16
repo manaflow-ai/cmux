@@ -3,6 +3,10 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
+/// A launcher that picks Claude's provider itself (here a fake, as `claude-sr` or `claude-cr`):
+/// the machine's own login cannot be applied to it, so that choice is refused; a team route choice
+/// (every Claude Cloud start names one) leaves it on the provider it picks, with no team pair and
+/// no team marker (`hub/spawn.rs` `claude_wrapper`, `spawn_claude_cloud_tests.rs`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn explicit_claude_auth_refuses_a_launcher_that_can_pick_another_provider() {
     let mut daemon = Daemon::new("claude-auth", "approve-all");
@@ -24,15 +28,28 @@ async fn explicit_claude_auth_refuses_a_launcher_that_can_pick_another_provider(
     .unwrap();
     daemon.start();
     let mut rpc = daemon.rpc().await;
-    for meta in [json!({"claudeTeamRoute": true}), json!({"claudeMachineLogin": true})] {
-        let refused = rpc
-            .reply(
-                "session/new",
-                json!({"cwd": daemon.home, "mcpServers": [], "_meta": {"acpmux": meta}}),
-            )
-            .await;
-        assert_eq!(refused["error"]["data"]["reason"], "route.unavailable");
-        assert!(refused.get("result").is_none());
+    let refused = rpc
+        .reply(
+            "session/new",
+            json!({"cwd": daemon.home, "mcpServers": [],
+                "_meta": {"acpmux": {"claudeMachineLogin": true}}}),
+        )
+        .await;
+    assert_eq!(refused["error"]["data"]["reason"], "route.unavailable");
+    assert_eq!(refused["error"]["data"]["gate"], "claude.login.not_claude_launch");
+    assert!(refused.get("result").is_none());
+
+    let started = rpc
+        .call(
+            "session/new",
+            json!({"cwd": daemon.home, "mcpServers": [],
+                "_meta": {"acpmux": {"claudeTeamRoute": true}}}),
+        )
+        .await;
+    let session = started["sessionId"].as_str().unwrap();
+    assert_eq!(agent_env(&daemon, session, "CMUX_CLAUDE_AUTH").await, "own");
+    for key in ["ACPMUX_CLAUDE_TEAM_REQUIRED", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"] {
+        assert_eq!(agent_env(&daemon, session, key).await, "", "{key}");
     }
 }
 

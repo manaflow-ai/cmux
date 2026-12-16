@@ -493,7 +493,7 @@ export const RowFrame = React.memo(function RowFrame({
       // indexed height while the browser skips it (settledRowSkip.ts); with both off its style is
       // exactly `{top, marginTop}`.
       data-shelved={shelved > 0 ? "true" : undefined}
-      data-date-edge={row.kind === DATE && gapBelow <= 0 ? "top" : undefined}
+      data-date-edge={row.kind === DATE && top <= 0 && gapBelow <= 0 ? "top" : undefined}
       style={
         row.kind === SINCE_DIVIDER
           ? ({
@@ -544,4 +544,4 @@ const speaker = (kind: string, t: Translate) =>
 
 /// The thread's top padding (styles.css `.acpmux-thread`): rows draw this far below their places
 /// (each row's `top` adds it), so the transcript ends this far past their total height.
-export const THREAD_TOP = 16;
+export const THREAD_TOP = 32;
