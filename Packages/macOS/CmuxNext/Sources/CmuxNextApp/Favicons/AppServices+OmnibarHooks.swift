@@ -23,16 +23,16 @@ extension AppServices {
         display.manageSearchEngines = { [weak self] in
             try? self?.settingsWindow.show(section: .browser, setting: BrowserOmnibarSetting.searchEnginePath.joined(separator: "."))
         }
-        // A row's site icon (Leo 2026-12-12: "we need to probably be having more favicons in our browser search results"):
-        // the one known for its site (the favicon cache, the origin's kept icon), else, when `fetching`, the store's own
-        // fetch as this tab fetches icons (its failure memory included), awaited. Never fetched for the typed address.
+        // A row's site icon (Leo 2026-12-12: "we need to probably be having more favicons in our browser search results"),
+        // one read for every row kind (`TabFaviconStore.settledFace`): the one known for its site (the favicon cache, the
+        // origin's kept icon, its disk read awaited), else, when `fetching`, the store's own fetch as this tab fetches
+        // icons (its failure memory included), awaited. Never fetched for the typed address.
         entry.state.rowFavicon = { [weak self, weak entry] url, fetching in
             guard let self, let entry, let origin = BookmarkURL.faviconKey(for: url) else { return nil }
-            let address = siteFaviconAddress(origin: origin), profile = browserProfiles.engineProfile(forTab: entry.key)
-            let face = { self.favicons.face(for: address, profile: profile, tab: entry.tab, origin: origin,
-                                            persist: !self.cache.browserTabs.isIncognitoTab(entry.key), fetching: fetching) }
-            if face() == nil { await favicons.pendingFetch(address, profile: profile)?.value }
-            return face().map { NSImage(cgImage: $0.cgImage, size: .zero) }
+            let image = await favicons.settledFace(for: siteFaviconAddress(origin: origin), profile: browserProfiles.engineProfile(forTab: entry.key),
+                                                   tab: entry.tab, origin: origin, persist: !cache.browserTabs.isIncognitoTab(entry.key),
+                                                   fetching: fetching)
+            return image.map { NSImage(cgImage: $0.cgImage, size: .zero) }
         }
     }
 }
