@@ -44,12 +44,8 @@ const SAVE_AFTER_MS = 2_000;
 const KNOWN_REPOSITORY = "manaflow-ai/cmux";
 /** gr_observe's chat for app-wide only (Rust `u32::MAX`). */
 const NO_CHAT = 0xffff_ffff;
-/** Bounds on the in-memory reference scan cache: entry count, total UTF-16 key characters
- *  (~4 MiB max), and per-entry key size so streaming deltas and large pastes cannot pin
- *  hundreds of megabytes in a long-lived renderer. */
-export const MAX_SCANNED_ENTRIES = 4_096;
-export const MAX_SCANNED_CHARS = 2_000_000;
-export const MAX_SCANNED_ENTRY_CHARS = 65_536;
+/** The most reply texts whose references are kept (a long chat's replies, each scanned once). */
+const MAX_SCANNED = 20_000;
 
 let wasm: Exports | undefined;
 const encoder = new TextEncoder();
@@ -58,10 +54,8 @@ const decoder = new TextDecoder();
 let chats = new Map<string, number>();
 /** Each repository's name by its id, read once. */
 let names: string[] = [];
-/** Each reply text's references in LRU order (oldest first), while the store knows the same
- *  repositories (`scannedWith`). */
+/** Each reply text's references, while the store knows the same repositories (`scannedWith`). */
 let scanned = new Map<string, ScannedReference[]>();
-let scannedChars = 0;
 let scannedWith = -1;
 
 function instance(): Exports {
@@ -212,45 +206,30 @@ export function scanReferences(text: string): ScannedReference[] {
   if (!text.includes("#")) return [];
   const exports = instance();
   const known = exports.gr_repo_count();
-  if (known !== scannedWith) {
+  if (known !== scannedWith || scanned.size > MAX_SCANNED) {
     scanned = new Map();
-    scannedChars = 0;
     scannedWith = known;
   }
   const kept = scanned.get(text);
-  if (kept) {
-    scanned.delete(text);
-    scanned.set(text, kept);
-    return kept;
-  }
+  if (kept) return kept;
   const count = withUnits(
     text.length,
     (into) => put(into, 0, text),
     (ptr, len) => exports.gr_scan(ptr, len),
   );
   const out: ScannedReference[] = [];
-  if (count > 0) {
-    const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 6);
-    for (let at = 0; at < fields.length; at += 6) {
-      const repo = fields[at + 5]!;
-      out.push({
-        start: fields[at]!,
-        end: fields[at + 1]!,
-        number: fields[at + 2]! + fields[at + 3]! * 0x1_0000_0000,
-        bare: fields[at + 4] === 1,
-        ...(repo ? { repository: repoName(repo - 1) } : {}),
-      });
-    }
+  const fields = new Uint32Array(exports.memory.buffer, exports.gr_out32_ptr(), count * 6);
+  for (let at = 0; at < fields.length; at += 6) {
+    const repo = fields[at + 5]!;
+    out.push({
+      start: fields[at]!,
+      end: fields[at + 1]!,
+      number: fields[at + 2]! + fields[at + 3]! * 0x1_0000_0000,
+      bare: fields[at + 4] === 1,
+      ...(repo ? { repository: repoName(repo - 1) } : {}),
+    });
   }
-  if (text.length <= MAX_SCANNED_ENTRY_CHARS) {
-    scanned.set(text, out);
-    scannedChars += text.length;
-    while (scanned.size > MAX_SCANNED_ENTRIES || (scannedChars > MAX_SCANNED_CHARS && scanned.size > 1)) {
-      const oldest = scanned.keys().next().value!;
-      scanned.delete(oldest);
-      scannedChars -= oldest.length;
-    }
-  }
+  scanned.set(text, out);
   return out;
 }
 
@@ -269,7 +248,6 @@ export function resetGithubRefs(): void {
   chats = new Map();
   names = [];
   scanned = new Map();
-  scannedChars = 0;
   scannedWith = -1;
   if (saveTimer !== undefined) clearTimeout(saveTimer);
   saveTimer = undefined;
@@ -278,10 +256,4 @@ export function resetGithubRefs(): void {
 /** Forgets the scanned texts, so the next scan reads each again (benches). */
 export function forgetScans(): void {
   scanned = new Map();
-  scannedChars = 0;
-}
-
-/** Current occupancy of the scan cache (entries and total UTF-16 key characters), for tests. */
-export function scannedCacheStats(): { entries: number; chars: number } {
-  return { entries: scanned.size, chars: scannedChars };
 }

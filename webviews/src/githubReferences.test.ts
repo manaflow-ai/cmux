@@ -9,14 +9,6 @@ import {
   mentionedRepository,
   rememberRepositories,
 } from "./githubReferences";
-import {
-  forgetScans,
-  MAX_SCANNED_CHARS,
-  MAX_SCANNED_ENTRIES,
-  MAX_SCANNED_ENTRY_CHARS,
-  scanReferences,
-  scannedCacheStats,
-} from "./githubRefsStore";
 
 const REPO = "manaflow-ai/cmux";
 
@@ -211,111 +203,5 @@ describe("a repository named before the number", () => {
 
   test("mentionedRepository reads OWNER/REPO #N", () => {
     expect(mentionedRepository("landed as acme/widgets-app #9")).toBe("acme/widgets-app");
-  });
-});
-
-describe("scanReferences bounded LRU cache", () => {
-  test("caps total UTF-16 characters under streaming-delta growth without cliff-clearing", () => {
-    forgetRepositories();
-    try {
-      const hot = "hot reply mentioning manaflow-ai/cmux#42";
-      const hotFirst = scanReferences(hot);
-      // Simulate a streaming reply growing by 160 chars per delta across 400 deltas (~12.8M cumulative chars).
-      let streaming = "Streaming update on #100: ";
-      const chunk = "a".repeat(160);
-      for (let i = 0; i < 400; i += 1) {
-        streaming += chunk;
-        const refs = scanReferences(streaming);
-        expect(refs.length).toBe(1);
-        expect(refs[0]?.number).toBe(100);
-        // Touch the hot entry periodically so LRU retains it across evictions.
-        if (i % 25 === 0) expect(scanReferences(hot)).toBe(hotFirst);
-        const stats = scannedCacheStats();
-        expect(stats.entries).toBeLessThanOrEqual(MAX_SCANNED_ENTRIES);
-        expect(stats.chars).toBeLessThanOrEqual(MAX_SCANNED_CHARS);
-      }
-      // Hot entry survived LRU eviction (same cached array reference) and cache is still warm, not cliff-cleared.
-      expect(scanReferences(hot)).toBe(hotFirst);
-      expect(scannedCacheStats().entries).toBeGreaterThan(10);
-    } finally {
-      forgetRepositories();
-    }
-  });
-
-  test("caps total entry count at MAX_SCANNED_ENTRIES", () => {
-    forgetRepositories();
-    try {
-      const total = MAX_SCANNED_ENTRIES + 250;
-      for (let i = 1; i <= total; i += 1) {
-        const refs = scanReferences(`fix #${i}`);
-        expect(refs[0]?.number).toBe(i);
-      }
-      const stats = scannedCacheStats();
-      expect(stats.entries).toBe(MAX_SCANNED_ENTRIES);
-      expect(stats.chars).toBeLessThanOrEqual(MAX_SCANNED_CHARS);
-    } finally {
-      forgetRepositories();
-    }
-  });
-
-  test("bypasses cache for oversized strings without evicting the working set", () => {
-    forgetRepositories();
-    try {
-      const hot = "keep me cached #7";
-      const hotRefs = scanReferences(hot);
-      const before = scannedCacheStats();
-
-      const huge = `${"x".repeat(MAX_SCANNED_ENTRY_CHARS + 128)} see manaflow-ai/cmux#999`;
-      const hugeRefs = scanReferences(huge);
-      expect(hugeRefs.length).toBe(1);
-      expect(hugeRefs[0]?.number).toBe(999);
-      expect(hugeRefs[0]?.repository).toBe("manaflow-ai/cmux");
-
-      expect(scannedCacheStats()).toEqual(before);
-      expect(scanReferences(hot)).toBe(hotRefs);
-    } finally {
-      forgetRepositories();
-    }
-  });
-
-  test("matches uncached scans across randomized inputs and repository additions", () => {
-    forgetRepositories();
-    try {
-      let seed = 0x51a7_c0de;
-      const next = () => {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-        return seed;
-      };
-      const samples: string[] = [];
-      for (let i = 0; i < 160; i += 1) {
-        const kind = next() % 6;
-        const n = (next() % 50_000) + 1;
-        const padLen = (next() % 12) * 512;
-        const pad = "p".repeat(padLen);
-        if (kind === 0) samples.push(`${pad} #${n} and #${n + 1}`);
-        else if (kind === 1) samples.push(`${pad} acme/tools#${n}`);
-        else if (kind === 2) samples.push(`${pad} tools #${n}`);
-        else if (kind === 3) samples.push(`${pad} ## heading without refs`);
-        else if (kind === 4) samples.push(`${"z".repeat(MAX_SCANNED_ENTRY_CHARS + 32)} #${n}`);
-        else samples.push(`plain text without hash ${i}`);
-      }
-      for (let step = 0; step < 300; step += 1) {
-        if (step === 150) {
-          rememberRepositories(["acme/tools"]);
-        }
-        const text = samples[next() % samples.length]!;
-        const cached = scanReferences(text);
-        const stats = scannedCacheStats();
-        expect(stats.entries).toBeLessThanOrEqual(MAX_SCANNED_ENTRIES);
-        expect(stats.chars).toBeLessThanOrEqual(MAX_SCANNED_CHARS);
-
-        // Compare against a fresh uncached scan on the same repository state.
-        forgetScans();
-        const fresh = scanReferences(text);
-        expect(cached).toEqual(fresh);
-      }
-    } finally {
-      forgetRepositories();
-    }
   });
 });
