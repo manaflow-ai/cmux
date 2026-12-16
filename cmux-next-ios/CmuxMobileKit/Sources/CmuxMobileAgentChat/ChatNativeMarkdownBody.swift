@@ -24,30 +24,70 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     @MainActor static func draws(_ text: String) -> Bool {
         guard text.utf8.count > minBytes else { return false }
         if let known = supported[text] { return known }
-        let draws = MarkdownDocument(parsing: text).blocks.allSatisfy { block in
+        let draws = parses(text)
+        remember(text, draws: draws)
+        return draws
+    }
+    @MainActor private static var supported: [String: Bool] = [:]
+
+    /// `draws`' answer, worked out on any thread.
+    nonisolated private static func parses(_ text: String) -> Bool {
+        MarkdownDocument(parsing: text).blocks.allSatisfy { block in
             switch block.kind {
             case .code, .table, .math: false
             default: !block.kind.needsWebRenderer
             }
         }
+    }
+
+    @MainActor private static func remember(_ text: String, draws: Bool) {
         if supported.count > 64 { supported.removeAll() }
         supported[text] = draws
-        return draws
     }
-    @MainActor private static var supported: [String: Bool] = [:]
+
+    /// Works out off the main thread whether `text` draws here and its layout at `width`, so the frame that
+    /// first shows it (a folded notice opened: 8 KB of command output) only places labels. Its parse and
+    /// layout were 20 to 30 ms of that frame, beside the transcript's own work for the tap.
+    @MainActor static func warm(_ text: String, width: CGFloat, category: UIContentSizeCategory) {
+        guard text.utf8.count > minBytes, width > 0, supported[text] != false else { return }
+        let key = Key(text: text, width: (width * 3).rounded(), category: category.rawValue)
+        guard layouts[key] == nil, warming.insert(key).inserted else { return }
+        Task { @MainActor in
+            let made = await Task.detached(priority: .utility) { () -> NativeMarkdownLayout? in
+                guard parses(text) else { return nil }
+                return makeLayout(text, width: width, category: category)
+            }.value
+            warming.remove(key)
+            remember(text, draws: made != nil)
+            if let made, layouts[key] == nil { keep(made, key) }
+        }
+    }
+    @MainActor private static var warming: Set<Key> = []
 
     /// Layouts by text, width and text size: SwiftUI asks for the size more than once per pass, and a row
     /// measured off screen draws the same layout when it scrolls in.
     @MainActor static func layout(_ text: String, width: CGFloat, category: UIContentSizeCategory) -> NativeMarkdownLayout {
         let key = Key(text: text, width: (width * 3).rounded(), category: category.rawValue)
         if let layout = layouts[key] { return layout }
-        // Lines 5 pt apart, as the chat's SwiftUI `InlineText` sets them (not the Feed's 1.6 line height).
-        let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: NativeTextStyles(category: category), lineSpacing: 5)
-        if layouts.count > 48 { layouts.removeAll() }
-        layouts[key] = layout
+        let layout = makeLayout(text, width: width, category: category)
+        keep(layout, key)
         return layout
     }
-    private struct Key: Hashable { var text: String; var width: CGFloat; var category: String }
+
+    /// Lines 5 pt apart, as the chat's SwiftUI `InlineText` sets them (not the Feed's 1.6 line height).
+    nonisolated private static func makeLayout(_ text: String, width: CGFloat, category: UIContentSizeCategory) -> NativeMarkdownLayout {
+        NativeMarkdownLayout.make(markdown: text, width: width, styles: NativeTextStyles(category: category), lineSpacing: 5)
+    }
+
+    @MainActor private static func keep(_ layout: NativeMarkdownLayout, _ key: Key) {
+        if layouts.count > 48 { layouts.removeAll() }
+        layouts[key] = layout
+    }
+    /// Whether `text` has a layout kept at `width` (tests).
+    @MainActor static func isLaidOut(_ text: String, width: CGFloat, category: UIContentSizeCategory) -> Bool {
+        layouts[Key(text: text, width: (width * 3).rounded(), category: category.rawValue)] != nil
+    }
+    private struct Key: Hashable, Sendable { var text: String; var width: CGFloat; var category: String }
     @MainActor private static var layouts: [Key: NativeMarkdownLayout] = [:]
 
     func makeUIView(context: Context) -> ChatNativeMarkdownBodyView {
