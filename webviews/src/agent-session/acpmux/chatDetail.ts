@@ -96,11 +96,8 @@ export function isGeminiThoughtSession(session?: ThoughtSession): boolean {
   if (!session) return false;
   const mark = providerMark(session.model);
   if (mark !== undefined) return mark === "gemini";
-  return isGeminiThoughtBrand(agentBrand(session.family)) || isGeminiThoughtBrand(agentBrand(session.harness));
+  return agentBrand(session.family) === "gemini" || agentBrand(session.harness) === "gemini";
 }
-
-/// Antigravity runs Gemini models but has had its own mark since #81247, so its brand counts too.
-const isGeminiThoughtBrand = (brand: string | undefined): boolean => brand === "gemini" || brand === "antigravity";
 
 /// Whether a chat at this level draws the model's thoughts (`detailParts`). Normal keeps thoughts
 /// for Gemini / Antigravity sessions so streaming thinking is not repeatedly removed as tool calls
