@@ -877,7 +877,8 @@ def check_xcstrings(repo: Path, scripts_root: Path, changed: list[str]) -> dict[
 
     linter = scripts_root / "scripts" / "lint-xcstrings.py"
     if not diagnostics and linter.is_file():
-        code, out, err = _run([sys.executable, "-I", str(linter), *files], cwd=repo, timeout=10.0)
+        linter_args = [arg for rel in files for arg in ("--catalog", rel)]
+        code, out, err = _run([sys.executable, "-I", str(linter), *linter_args], cwd=repo, timeout=10.0)
         if code != 0:
             msg = next((ln.strip() for ln in (out + "\n" + err).splitlines() if ln.strip()), "lint-xcstrings.py failed")
             diagnostics.append({
@@ -944,8 +945,8 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
     if base:
         argv.extend(["--base-sha", base])
-    # The validator walks every test and workflow and attributes unregistered tests through git history; on
-    # hosted runners that took over 30 s after #84913, turning valid registries into NEEDS_FIX "timed out".
+    # The validator walks every test and workflow and attributes unregistered tests through git history. On
+    # hosted runners that can take longer than 30 seconds, turning valid registries into timeout failures.
     code, out, err = _run(argv, cwd=repo, timeout=180.0)
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}

@@ -162,7 +162,7 @@ export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[
 /// An installed harness acpmux listed before its model probe answered (only its "default"
 /// placeholder, no refusal): any harness, not only Grok (Muse Code's tab read "No models yet" while
 /// acpmux already had its six models). The Chief picks its own model and never lists one.
-function awaitsProbe(row: HarnessCatalog[number]): boolean {
+export function awaitsProbe(row: HarnessCatalog[number]): boolean {
   return (
     row.pickable !== false &&
     !row.unavailable &&

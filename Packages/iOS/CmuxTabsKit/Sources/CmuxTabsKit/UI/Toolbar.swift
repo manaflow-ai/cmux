@@ -119,7 +119,7 @@ struct ToolbarLayout: Equatable {
 
     /// The top bar's row: just under the status bar (20 pt where a screen reports none).
     static func topBarY(metrics m: TabsKitTheme.Metrics, safeTop: CGFloat) -> CGFloat {
-        max(safeTop, 20) + m.topBarGap
+        max(safeTop, m.minimumTopInset) + m.topBarGap
     }
 
     /// Where a top row's first control starts (`TabsKitTheme.Metrics.topLeading`).
@@ -161,6 +161,7 @@ struct ToolbarLayout: Equatable {
 struct TabsToolbar: View {
     @Bindable var chrome: ChromeState
     var tab: TabsKitTab?
+    var bandScheme: ColorScheme?
     var size: CGSize
     var safeTop: CGFloat = 0
     var safeBottom: CGFloat
@@ -222,19 +223,6 @@ struct TabsToolbar: View {
     /// (editing keeps its Cancel, which closes the field).
     private var hostOwnsSides: Bool { theme.metrics.hostBar && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
-    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
-    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
-    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
-    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
-    /// read as an artificial grey strip over a black chat).
-    private var bandScheme: ColorScheme? {
-        guard showsStrip, let color = tab?.pageColor else { return nil }
-        // Resolved for the screen's own appearance: `UITraitCollection.current` is not dark while
-        // SwiftUI draws, so an adaptive color (the chat's background) read as its light value and
-        // turned the bar light in dark mode: the neighbors' titles went black on black.
-        let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        return TabsKitStatusBarStyle(over: UIColor(color).resolvedColor(with: trait)) == .lightContent ? .dark : .light
-    }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
     private var pageControls: PageHistoryControls {
@@ -288,7 +276,8 @@ struct TabsToolbar: View {
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
-                              frame: frame, centerX: safeLeading + bandWidth / 2,
+                              frame: frame, centerX: layout.stripCenterX(idiom: UIDevice.current.userInterfaceIdiom,
+                                                                       bandCenter: safeLeading + bandWidth / 2),
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
@@ -300,6 +289,18 @@ struct TabsToolbar: View {
                               follow: strip.follow)
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
+            }
+            if showsStrip, hostOwnsSides, let ids = m.stripButtonIDs {
+                // Match the 44-point inline row. The split sidebar already
+                // covers the leading gutter when it is visible.
+                let circle = CGRect(x: 0, y: 0, width: 44, height: 44)
+                let inset: CGFloat = 10
+                exitCircle(circle)
+                    .accessibilityIdentifier(ids.exit)
+                    .position(x: layout.back.minX - (m.leadingInsetCovered ? 0 : inset) + circle.midX, y: row.midY)
+                rightButton(circle)
+                    .accessibilityIdentifier(ids.tabs)
+                    .position(x: layout.right.maxX + inset - circle.midX, y: row.midY)
             }
             if !hostOwnsSides {
                 backSlot(layout.back)
@@ -882,6 +883,11 @@ struct ToolbarStrip {
 }
 
 extension ToolbarLayout {
+    /// The leading window controls can leave the iPad strip with asymmetric margins.
+    func stripCenterX(idiom: UIUserInterfaceIdiom, bandCenter: CGFloat) -> CGFloat {
+        idiom == .pad ? (back.maxX + right.minX) / 2 : bandCenter
+    }
+
     /// The paged strip's frame: between Back and Tabs, as Conductor's (a chip is gone by the
     /// side buttons' edge).
     func stripFrame(metrics m: TabsKitTheme.Metrics) -> CGRect {

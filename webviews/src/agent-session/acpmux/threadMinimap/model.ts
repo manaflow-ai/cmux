@@ -162,7 +162,7 @@ export const EDGE_MARGIN = 8;
 /// A jump lands the prompt row's top (sent images, else bubble) this far below the viewport top.
 export const LANDING_OFFSET = 35;
 /// The transcript thread's top padding (.acpmux-thread): row tops start this far down.
-export const THREAD_PADDING_TOP = 16;
+export const THREAD_PADDING_TOP = 32;
 /// A bookmark jump's smooth scroll (Codex's Chromium curve, fitted) and a Previous/Next Turn step's.
 /// A rail click lands at once (ThreadMinimap.tsx `jump`).
 export const JUMP_CURVE = [0.35, 0.05, 0, 1] as const;
