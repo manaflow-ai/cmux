@@ -10,10 +10,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 import textwrap
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-web-bundle-publish.yml"
@@ -168,7 +171,7 @@ class WebOTAPublicationContractTests(unittest.TestCase):
         step = next(s for s in jobs["publish"]["steps"] if s.get("name") == "Sign and upload the pointer")
         for name in ("inputs.pr", "inputs.ref"):
             self.assertIn(f"!{name}", step["if"], name)
-        deployment = str(jobs["publish"]["environment"]["deployment"])
+        deployment = str(workflow_jobs.environment_spec(jobs["publish"])["deployment"])
         for name in ("inputs.pr", "inputs.ref"):
             self.assertIn(f"!{name} &&", deployment, name)
 

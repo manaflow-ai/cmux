@@ -16,7 +16,10 @@ import re
 import unittest
 from pathlib import Path
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -31,13 +34,12 @@ def minutes(job):
 
 
 def light_jobs():
-    jobs = yaml.safe_load(NIGHTLY.read_text())["jobs"]
-    for name, job in jobs.items():
-        if "uses" in job or "secrets." in yaml.dump(job):
+    for name, job in workflow_jobs.jobs(NIGHTLY).items():
+        if "uses" in job or workflow_jobs.holds_secret(job):
             continue
         m = minutes(job)
         if m is not None and m <= LIGHT_MINUTES:
-            yield name, str(job.get("runs-on", ""))
+            yield name, workflow_jobs.runs_on(job)
 
 
 class LightNightlyJobsAreNotXl(unittest.TestCase):
@@ -49,14 +51,14 @@ class LightNightlyJobsAreNotXl(unittest.TestCase):
         self.assertEqual(bad, [], "light Nightly jobs on an xl label; give them *nightly-control-runner")
 
     def test_the_named_light_jobs_take_the_light_label(self):
-        jobs = yaml.safe_load(NIGHTLY.read_text())["jobs"]
+        jobs = workflow_jobs.jobs(NIGHTLY)
         for name in (
             "supersede-queued-nightly-next",
             "macos-matrix-due",
             "macos-matrix-retry-route",
             "macos-matrix-nightly",
         ):
-            self.assertIn("CI_NIGHTLY_ONLY_RUNNER", str(jobs[name]["runs-on"]), name)
+            self.assertIn("CI_NIGHTLY_ONLY_RUNNER", workflow_jobs.runs_on(jobs[name]), name)
 
 
 if __name__ == "__main__":

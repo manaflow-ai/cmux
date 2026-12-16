@@ -24,6 +24,8 @@ LAY = ".github/actions/ci-infra-lay"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 from pr_test_lanes import UNKNOWN, Expression, evaluate, load_yaml  # noqa: E402
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 
 
 def render(raw: object, context: dict[str, object]) -> str:
@@ -62,7 +64,7 @@ class SwiftLinuxPackagesCheckout(unittest.TestCase):
         self.assertIn("shared", groups)
         for group in groups:
             context = {"matrix.group": group, "env.REACHED": "1",
-                       "env.SHARED_SPARSE_CHECKOUT": job["env"]["SHARED_SPARSE_CHECKOUT"],
+                       "env.SHARED_SPARSE_CHECKOUT": workflow_jobs.effective_env(self.doc, job)["SHARED_SPARSE_CHECKOUT"],
                        "steps.checkout.outcome": "success", "steps.checkout-shared.outcome": "success"}
             got = patterns(first_checkout(job, context), context)
             with self.subTest(group=group):

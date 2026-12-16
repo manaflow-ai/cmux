@@ -26,6 +26,8 @@ WORKFLOW = ROOT / ".github/workflows/ci-web.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import webviews_test_history as history  # noqa: E402
 import one_linux_label  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 # Leo, 2026-12-06: Linux CI is owned first and overflows through vars.CI_OVERFLOW_LINUX (#75392, #76204). cmux-infra#3491
 # put the switch in CANONICAL; this repository's pinned copy follows at the next ci-infra pin bump, so the routed
 # form is built from the copy's own parts and holds before and after it.
@@ -98,15 +100,14 @@ class ShardSize(unittest.TestCase):
     SETUP = 8 * 60
 
     def setUp(self):
-        import yaml
-        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = workflow_jobs.jobs(WORKFLOW)
         self.shard = self.jobs["react-apps-check-shard"]
         self.test_step = next(s for s in self.shard["steps"] if s["name"] == "Test webviews")
 
     def test_the_webview_jobs_take_the_one_linux_label(self):
         # Leo, 2026-11-20: no workflow sizes its CI; every own-branch run takes cmux-linux, a fork GitHub-hosted Ubuntu.
         for name in WEBVIEW_JOBS:
-            runs_on = self.jobs[name]["runs-on"]
+            runs_on = workflow_jobs.single_runs_on(self.jobs[name])
             self.assertNotIn("linux_16", runs_on, name)
             # The React shards take the one label, behind the overflow switch (#75392); a Freestyle react runner is the
             # scheduler relabeling, not a variable.
@@ -122,7 +123,7 @@ class ShardSize(unittest.TestCase):
         """Run 44990794651's batch shards read linux_4 (a workflow_dispatch is neither a push nor a pull request) and
         ran 39-71 min of tests each on 4 vCPU, about 722 runner-minutes a run; they read the owned gate runner, and
         since scripts/ci/one_linux_label.py every same-repository run takes the one owned Linux label, cmux-linux."""
-        runs_on = self.shard["runs-on"]
+        runs_on = workflow_jobs.single_runs_on(self.shard)
         for mode in ("batch", "probe", ""):
             dispatch = event("workflow_dispatch", **{"github.event.inputs.mode": mode,
                                                     "vars.CI_LINUX_GATE_OWNED_RUNNER": "glaeda-linux-gate"})
@@ -130,7 +131,7 @@ class ShardSize(unittest.TestCase):
 
     def test_each_runner_gets_minutes_for_its_share_of_the_work(self):
         for label, context in EVENTS.items():
-            runner = evaluate(self.shard["runs-on"], context)
+            runner = evaluate(workflow_jobs.single_runs_on(self.shard), context)
             minutes = evaluate(self.shard["timeout-minutes"], context)
             vcpu = VCPU[runner]
             need = self.TESTS_AT_16 * max(1, 16 / vcpu) + self.SETUP
@@ -139,7 +140,7 @@ class ShardSize(unittest.TestCase):
         # While the pool holds 2 vCPU, a shard runs 1 file at a time and gets the minutes for that.
         small = {"linux_4": "blacksmith-2vcpu-ubuntu-2404"}
         for label in ("push", "same-repository pull request"):
-            runner = evaluate(self.shard["runs-on"], EVENTS[label], small)
+            runner = evaluate(workflow_jobs.single_runs_on(self.shard), EVENTS[label], small)
             minutes = evaluate(self.shard["timeout-minutes"], EVENTS[label], small)
             need = self.TESTS_AT_16 * 16 / VCPU[runner] + self.SETUP
             self.assertGreaterEqual(minutes * 60, need * 1.25, f"{label} on {runner}: {minutes} min")

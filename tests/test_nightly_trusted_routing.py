@@ -36,8 +36,6 @@ def secret_names(job):
 def holds_secret(job):
     return bool(secret_names(job)) or environment_spec(job) is not None
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).parent))
 try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
     from fork_runner_routing import parse_expression  # noqa: E402
@@ -204,7 +202,7 @@ def audited_cells(job, name=''):
     as written, so every check still reads that text; None for any other matrix nothing resolves."""
     cells = workflow_jobs.runs_on_cells(job)
     if cells is None and name and workflow_jobs.audited_matrix('nightly.yml', name):
-        return [str(job.get('runs-on'))]
+        return [workflow_jobs.runs_on(job)]
     return cells
 
 
@@ -361,7 +359,7 @@ def tail_control_route(job, name):
     if name == 'close-nightly-failure-issue':
         assert job['uses'] == './.github/workflows/nightly-close-failure-issue.yml'
         callee = workflow_jobs.document((ROOT / '.github/workflows/nightly-close-failure-issue.yml').read_text())
-        assert callee['jobs'][name]['runs-on'] == '${{ inputs.runner_label }}'
+        assert workflow_jobs.single_runs_on(callee['jobs'][name]) == '${{ inputs.runner_label }}'
         return job['with']['runner_label']
     return runs_on_text(job, name)
 
@@ -377,23 +375,23 @@ class EarlyWebviewProof(unittest.TestCase):
         self.early = DOC["jobs"]["early-nightly-webviews"]
         self.presign = DOC["jobs"]["nightly-next-one-presign"]
         self.steps = {s.get("id"): s for s in self.early["steps"]}
-        self.job = dict(name=self.early["name"], head_sha=self.sha, run_id=123, run_attempt=1,
+        self.run_record = dict(name=self.early["name"], head_sha=self.sha, run_id=123, run_attempt=1,
                         status="completed", conclusion="success", steps=[
                             dict(name=self.steps[key]["name"], status="completed", conclusion="success")
                             for key in ("checks", "clean-proof")])
 
     def test_same_attempt_only_after_success(self):
         accepts = self.proof["accepts"]
-        self.assertTrue(accepts([self.job], 123, self.sha))
+        self.assertTrue(accepts([self.run_record], 123, self.sha))
         for field, value in (("head_sha", "b" * 40), ("run_id", 124), ("run_attempt", 2),
                              ("status", "in_progress"), ("conclusion", "cancelled"),
                              ("conclusion", "failure"), ("steps", [])):
-            self.assertFalse(accepts([{**self.job, field: value}], 123, self.sha), field)
+            self.assertFalse(accepts([{**self.run_record, field: value}], 123, self.sha), field)
         for i in range(2):
-            job = copy.deepcopy(self.job)
-            job["steps"][i]["conclusion"] = "skipped"
-            self.assertFalse(accepts([job], 123, self.sha))
-        for jobs in ([], [self.job, self.job], [None], [{}]):
+            record = copy.deepcopy(self.run_record)
+            record["steps"][i]["conclusion"] = "skipped"
+            self.assertFalse(accepts([record], 123, self.sha))
+        for jobs in ([], [self.run_record, self.run_record], [None], [{}]):
             self.assertFalse(accepts(jobs, 123, self.sha))
 
     def test_only_the_push_source_and_clean_report_qualify(self):
@@ -428,7 +426,7 @@ class EarlyWebviewProof(unittest.TestCase):
                 self.assertEqual(read.call_count, 3)
                 for total in (2, 1):
                     read.reset_mock()
-                    page = json.dumps({"total_count": total, "jobs": [self.job]})
+                    page = json.dumps({"total_count": total, "jobs": [self.run_record]})
                     read.side_effect = [self.sha, node, "1.4.4", "", page]
                     self.assertEqual(check("reuse", env), total == 1)
                     self.assertEqual(report.exists(), total == 1)
@@ -1003,7 +1001,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # nightly-only pool (#78425 moved them there; this PR put them back). The keyless BinaryDelta prebuild
         # (build-nightly-deltas) stays on the pool. Forks take hosted macOS.
         for job in ('nightly-next-deltas', 'generate-nightly-deltas'):
-            route = parse_expression(DOC['jobs'][job]['runs-on'][3:-2].strip())
+            route = parse_expression(workflow_jobs.single_runs_on(DOC['jobs'][job])[3:-2].strip())
             for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
                 for owner in ('manaflow-ai', 'fork'):
                     with self.subTest(job=job, owner=owner, mini=mini):
@@ -1089,8 +1087,8 @@ class NightlyTrustedRouting(unittest.TestCase):
             nightly.unlink()
             handoff = DOC['jobs']['nightly-handoff-gate']
             nightly = workflows / Path(handoff['uses']).name
-            job = yaml.safe_load((ROOT / handoff['uses']).read_text())['jobs']['nightly-handoff-gate']
-            route = job['runs-on']
+            job = workflow_jobs.jobs(ROOT / handoff['uses'])['nightly-handoff-gate']
+            route = workflow_jobs.single_runs_on(job)
             self.assertEqual(check(route), 0)
             self.assertNotEqual(check(route.replace(OWN_LABEL, 'cmux')), 0)
             self.assertNotEqual(check(route.replace('inputs.runner_label', "'self-hosted'")), 0)
@@ -1292,11 +1290,10 @@ class ManualSourceAdmission(unittest.TestCase):
 class ClassicHandoff(unittest.TestCase):
     def test_only_next_push_uses_the_nightly_linux_pool(self):
         caller = DOC['jobs']['nightly-handoff-gate']
-        workflow = yaml.safe_load((ROOT / caller['uses']).read_text(encoding='utf-8'))
-        job = workflow['jobs']['nightly-handoff-gate']
+        job = workflow_jobs.jobs(ROOT / caller['uses'])['nightly-handoff-gate']
         self.assertNotIn('if', job)
         self.assertEqual(caller['if'], DOC['jobs']['decide']['if'])
-        route = parse_expression(job['runs-on'].removeprefix('${{').removesuffix('}}').strip())
+        route = parse_expression(workflow_jobs.single_runs_on(job).removeprefix('${{').removesuffix('}}').strip())
         for repo, event, branch, expected in (
             ('manaflow-ai/cmux', 'push', 'nightly-next', OWN_LABEL),
             ('manaflow-ai/cmux', 'push', 'main', 'caller'),
@@ -1367,7 +1364,7 @@ class SourceAdmission(unittest.TestCase):
     def test_admission_uses_the_publication_control_runner(self):
         job = DOC['jobs'][self.job_name]
         self.assertEqual(job['permissions'], {'contents': 'read'})
-        self.assertEqual(job['environment'], {'name': 'release-next', 'deployment': False})
+        self.assertEqual(environment_spec(job), {'name': 'release-next', 'deployment': False})
         self.assertEqual(job['needs'], ['decide', 'resolve-nightly-cmux-tui-client'])
         selector = parse_expression(runs_on_text(job, self.job_name).removeprefix('${{').removesuffix('}}'))
         for owner, expected in (('manaflow-ai', CMUX_LINUX), ('fork', 'ubuntu-24.04')):

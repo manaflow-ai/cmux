@@ -20,6 +20,8 @@ spec = importlib.util.spec_from_file_location("whats_new_clips", SCRIPT)
 clips = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = clips
 spec.loader.exec_module(clips)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 SPEC = {
     "caption": "Right-click a workspace and archive it.",
@@ -1412,7 +1414,7 @@ class WorkflowTests(unittest.TestCase):
         # It lays ci-stable itself (.github/actions/ci-infra-lay) and needs only plan.
         self.assertEqual(sorted(set([needs] if isinstance(needs, str) else needs)), ["plan"])
         # A thin gateway client: a packed controller slot since #78954 (RFD 0030), never a whole gateway Mac.
-        self.assertEqual(jobs["record"]["runs-on"],
+        self.assertEqual(workflow_jobs.single_runs_on(jobs["record"]),
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }}")
         run = next(s for s in jobs["record"]["steps"] if s.get("id") == "record")["run"]
         self.assertTrue(run.startswith("set +e\n"))
@@ -1440,7 +1442,7 @@ class WorkflowTests(unittest.TestCase):
                              (jobs["record"]["timeout-minutes"] - 20) * 60)
         self.assertIn('"$client" cancel', run)
         publish = jobs["publish"]
-        self.assertEqual((publish["needs"], publish["environment"]), ("record", "pr-media"))
+        self.assertEqual((publish["needs"], workflow_jobs.environment_spec(publish)), ("record", {"name": "pr-media"}))
         self.assertIn("publish-auto", next(s for s in publish["steps"] if s.get("name") == "Publish the clips")["with"]["command"])
 
     def test_the_plan_takes_one_app_at_a_time(self):

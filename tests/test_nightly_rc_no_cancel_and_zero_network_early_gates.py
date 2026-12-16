@@ -27,6 +27,10 @@ from pathlib import Path
 
 import yaml
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github/workflows/nightly.yml"
 PR_CANCEL = ROOT / ".github/workflows/ci-pr-superseded-cancel.yml"
@@ -41,7 +45,8 @@ def load_nightly() -> dict:
 def handoff_job(doc: dict) -> dict:
     caller = doc["jobs"]["nightly-handoff-gate"]
     assert caller["uses"] == "./.github/workflows/nightly-classic-handoff.yml", caller
-    assert caller["permissions"] == {} and "secrets" not in caller, caller
+    passes = workflow_jobs.resolve(caller, "nightly-handoff-gate", "nightly.yml")
+    assert caller["permissions"] == {} and not passes.passed_secrets and not passes.inherits_secrets, caller
     callee = yaml.safe_load((ROOT / caller["uses"][2:]).read_text(encoding="utf-8"))
     trigger = callee.get("on", callee.get(True))
     assert set(trigger) == {"workflow_call"}, trigger
@@ -50,10 +55,10 @@ def handoff_job(doc: dict) -> dict:
     assert all(spec == {"type": "string", "required": True} for spec in inputs.values()), inputs
     for key, flag in (("nightly_build_only", "build_only"), ("nightly_seed_only", "seed_only"), ("nightly_fast", "fast")):
         assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
-    assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
+    assert caller["with"]["runner_label"] == workflow_jobs.single_runs_on(doc["jobs"]["pick-nightly-build-runner"]), caller
     job = callee["jobs"]["nightly-handoff-gate"]
     assert job["permissions"] == {}, job
-    assert job["runs-on"].endswith(" || inputs.runner_label }}"), job
+    assert workflow_jobs.single_runs_on(job).endswith(" || inputs.runner_label }}"), job
     return job
 
 

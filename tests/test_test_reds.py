@@ -2338,7 +2338,8 @@ def checkout_log(*lines, then=()):
 class CheckoutInfra(unittest.TestCase):
     """A red in actions/checkout from the network or a reused workspace is infra (a re-run), never the PR's own."""
 
-    job = {"conclusion": "failure", "steps": [
+    # a GitHub REST API job record (name, conclusion, steps), not a workflow job
+    run_record = {"conclusion": "failure", "steps": [
         {"name": "Set up job", "conclusion": "success", "status": "completed"},
         {"name": "Run actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955", "conclusion": "failure",
          "status": "completed"},
@@ -2349,35 +2350,35 @@ class CheckoutInfra(unittest.TestCase):
                "##[error]The process '/usr/bin/git' failed with exit code 128"]
 
     def test_the_stalled_blob_fetch_of_job_139514965769_is_infra(self):
-        why = reds.checkout_infra(self.job, checkout_log(*self.stalled))
+        why = reds.checkout_infra(self.run_record, checkout_log(*self.stalled))
         self.assertIn("checkout step", why)
         self.assertIn("promisor remote", why)
-        self.assertEqual(reds.lost_runner(self.job, (), checkout_log(*self.stalled)), why)
+        self.assertEqual(reds.lost_runner(self.run_record, (), checkout_log(*self.stalled)), why)
 
     def test_a_checkout_left_by_a_reused_workspace_is_infra(self):
         for line in ("fatal: not a git repository (or any of the parent directories): .git",
                      "fatal: Unable to create '/home/runner/_work/cmux/cmux/.git/index.lock': File exists.",
                      "##[error]error: Entry 'a.txt' not uptodate. Cannot merge."):
-            self.assertTrue(reds.checkout_infra(self.job, checkout_log(line, "##[error]exit code 128")), line)
+            self.assertTrue(reds.checkout_infra(self.run_record, checkout_log(line, "##[error]exit code 128")), line)
 
     def test_a_ref_or_path_the_commit_named_stays_the_prs(self):
         for line in ("fatal: remote error: upload-pack: not our ref 0123456789abcdef0123456789abcdef01234567",
                      "error: invalid path 'a:b'", "fatal: couldn't find remote ref refs/heads/gone"):
-            self.assertIsNone(reds.checkout_infra(self.job, checkout_log(line, *self.stalled)), line)
+            self.assertIsNone(reds.checkout_infra(self.run_record, checkout_log(line, *self.stalled)), line)
 
     def test_a_later_steps_red_after_a_noisy_checkout_stays_the_prs(self):
-        job = dict(self.job, steps=[dict(self.job["steps"][1], conclusion="success"),
-                                    {"name": "Detect CI change areas", "conclusion": "failure"}])
+        record = dict(self.run_record, steps=[dict(self.run_record["steps"][1], conclusion="success"),
+                                              {"name": "Detect CI change areas", "conclusion": "failure"}])
         log = checkout_log("warning: Path 'a' not uptodate; will not remove from working tree.",
                            then=["##[group]Run scripts/ci/detect-change-areas.sh", "##[endgroup]",
                                  "fatal: could not fetch 4320dcc5 from promisor remote", "##[error]exit code 128"])
-        self.assertIsNone(reds.checkout_infra(job, log))
+        self.assertIsNone(reds.checkout_infra(record, log))
         # the failed step named alone is not a checkout either
         self.assertIsNone(reds.checkout_infra({"conclusion": "failure"}, log))
 
     def test_a_passing_job_or_no_log_is_no_verdict_here(self):
-        self.assertIsNone(reds.checkout_infra(dict(self.job, conclusion="success"), checkout_log(*self.stalled)))
-        self.assertIsNone(reds.checkout_infra(self.job, None))
+        self.assertIsNone(reds.checkout_infra(dict(self.run_record, conclusion="success"), checkout_log(*self.stalled)))
+        self.assertIsNone(reds.checkout_infra(self.run_record, None))
 
 
 class EscapesEndAtTheirFirstTerminator(unittest.TestCase):

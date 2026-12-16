@@ -14,6 +14,9 @@ import unittest
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_DIR = ROOT / "scripts" / "cmux-next"
 WORKFLOW = ROOT / ".github" / "workflows" / "pr-format-autofix.yml"
@@ -191,8 +194,9 @@ class WorkflowSecurityContractTests(unittest.TestCase):
         self.assertIn("timeout-minutes", fmt_job)
         self.assertIn("timeout-minutes", push_job)
         self.assertIn("github.event_name == 'workflow_dispatch'", push_job["if"])
-        self.assertEqual(push_job["environment"]["name"], "cmux-pr-autofix")
-        self.assertFalse(push_job["environment"]["deployment"])
+        environment = workflow_jobs.environment_spec(push_job)
+        self.assertEqual(environment["name"], "cmux-pr-autofix")
+        self.assertFalse(environment["deployment"])
         self.assertNotIn("issues/${{", text)
         self.assertNotIn("pr comment", text)
 
