@@ -650,6 +650,9 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
     wait_ledger(&harness, "resumable", "a typed resume line", |line| {
         line["event"] == "resume" && line["outcome"] == "typed" && line["kind"] == "program"
     });
+    // A crash can respawn the pane twice (the shell's exit, then the host's
+    // loss), each with a new surface: send to the one the pane has now.
+    let surface = new_surface_of(&harness, &pane.terminal_id);
     request(&harness.socket, serde_json::json!({"cmd":"send","surface":surface,"text":"\u{3}"}));
     wait_ledger(&harness, "resumable", "a resume_exit line", |line| {
         line["event"] == "resume_exit" && line["ran_ms"].as_u64().is_some()
@@ -982,7 +985,6 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
 
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
-    let surface = new_surface_of(&harness, &pane.terminal_id);
     // The resumed Neovim reports again, for its own new pid and the same
     // session file.
     let held =
@@ -999,6 +1001,7 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
     // Ask the resumed Neovim itself which files it has open. Its full-screen
     // UI covers the restore banner, and the restored screen still shows the
     // old Neovim's text, so the screen alone proves nothing.
+    let surface = new_surface_of(&harness, &pane.terminal_id);
     send_line(
         &harness.socket,
         surface,
@@ -1020,6 +1023,7 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
     }
 
     // A quit the person asks for clears the record and removes the session.
+    let surface = new_surface_of(&harness, &pane.terminal_id);
     send_line(&harness.socket, surface, "\u{1b}:qa!");
     wait_records(&harness, &pane.terminal_id, "the quit kept the record", <[_]>::is_empty);
     assert!(!session.exists(), "the quit kept the session file");
