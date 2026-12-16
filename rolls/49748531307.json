@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49748531307",
+  "recorded_at": "2026-12-16T08:11:42Z",
+  "reason": "cmux-tui 17a32446da04 changes the image's cmux-tui (pinned bb270b548616)",
+  "dry_run": false,
+  "cmux_tui": "17a32446da04df888d44700beda2ba2e6eccb4c9",
+  "fixes": [
+    {
+      "sha": "17a32446da04df888d44700beda2ba2e6eccb4c9",
+      "mergedAt": "2026-12-16T07:37:15Z",
+      "subject": "cmux-tui-core: surface rings read their slots with get, not indexing (#85250)"
+    },
+    {
+      "sha": "28f24a74dd51595e4e4d692b3ba8f0bf90dfaa49",
+      "mergedAt": "2026-12-15T23:27:43-08:00",
+      "subject": "Show accounts and setup for model picker harnesses in Settings (#85262)"
+    },
+    {
+      "sha": "c79f868e74c8271a6b66b88842dfbaa9162713f4",
+      "mergedAt": "2026-12-16T07:27:29Z",
+      "subject": "cmux-computer-use: clear the base clippy reds under --all-targets (#85381)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T08:11:42Z",
+    "snapshot_id": "sh-7b59bb9abecd457aa36637051606396d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49748531307): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aba62034a424be51407f9706308547490e3112b5",
+    "image": "cloud-native-auto-17a32446-49748531307-1",
+    "revision": "ci-49748531307-1",
+    "at": "2026-12-16T08:11:42Z"
+  },
+  "rolled_back": false
+}
