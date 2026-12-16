@@ -7,8 +7,10 @@
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 use std::time::{Duration, Instant};
+
+use cmux_process::{Command, Stdio};
 
 /// The default sparse-bundle cap from RFD 0294.
 pub const DEFAULT_CAP_GIB: u64 = 64;
@@ -140,20 +142,10 @@ impl Runner {
     }
 }
 
-#[cfg(unix)]
 fn run_bounded(spec: &CommandSpec, timeout: Duration) -> Result<Output, Error> {
-    use std::os::unix::process::CommandExt;
     let mut command = Command::new(OsStr::new(&spec.program));
     command.args(&spec.args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // SAFETY: setpgid only changes the child before exec and does not touch Rust state.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setpgid(0, 0) == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    command.process_group(0);
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     loop {
@@ -170,31 +162,11 @@ fn run_bounded(spec: &CommandSpec, timeout: Duration) -> Result<Output, Error> {
             };
         }
         if Instant::now() >= deadline {
-            // The child is our process group leader. Killing the group also
-            // takes down a disk utility helper it may have spawned.
-            // SAFETY: the pid came from our child and the negative pid names its group.
-            unsafe {
-                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
-            }
-            let _ = child.wait();
+            // Dropping an owned group leader ends and reaps its whole process group.
+            drop(child);
             return Err(Error::TimedOut(spec.clone()));
         }
         std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-#[cfg(not(unix))]
-fn run_bounded(spec: &CommandSpec, timeout: Duration) -> Result<Output, Error> {
-    let _ = timeout;
-    let output = Command::new(&spec.program).args(&spec.args).output()?;
-    if output.status.success() {
-        Ok(output)
-    } else {
-        Err(Error::Failed {
-            command: spec.clone(),
-            status: output.status.code(),
-            output: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        })
     }
 }
 
