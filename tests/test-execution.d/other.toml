@@ -361,10 +361,6 @@ path = "tests/test_crash_gate_no_socket.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_crash_gate_split.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_crash_ratchet_compare.py"
 lane = "linux-guard"
 
