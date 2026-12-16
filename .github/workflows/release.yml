@@ -117,18 +117,46 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # Shallow: the helper only needs ghostty's HEAD. A full fetch of every
-          # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
-          # Pin the helper source to the release event, even for a branch dispatch.
+          # Shallow, without recursive submodules upfront: checking the content-addressed
+          # resident universal helper needs only the superproject gitlink SHA and build scripts.
+          # On a miss, the fallback step below initializes the ghostty submodule before Zig runs.
           ref: ${{ github.sha }}
           persist-credentials: false
-          submodules: recursive
+          submodules: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+
+      - name: Reuse resident universal Ghostty CLI helper
+        id: resident-helper
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/ci/resident_release_helpers.py ]; then
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p ghostty-cli-helper
+          python3 -I scripts/ci/nightly_ghostty_helper_reuse.py \
+            --build-sha "$GITHUB_SHA" \
+            --archs "arm64 x86_64" \
+            --out ghostty-cli-helper \
+            --resident-only \
+            --resident-format unstripped
+
+      - name: Initialize Ghostty submodule (on resident helper miss)
+        if: steps.resident-helper.outputs.hit != 'true'
+        run: git submodule update --init --depth 1 ghostty
 
       - name: Install zig
+        if: steps.resident-helper.outputs.hit != 'true'
         run: ./scripts/install-zig-ci.sh
 
       - name: Cache Zig packages
-        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ steps.resident-helper.outputs.hit != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/zig
@@ -136,7 +164,7 @@ jobs:
           restore-keys: zig-packages-
 
       - name: Cache Zig packages (restore only off base branches)
-        if: ${{ !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ steps.resident-helper.outputs.hit != 'true' && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/zig
@@ -145,7 +173,7 @@ jobs:
 
       - name: Verify the RC helper inputs, attestation and slices
         id: rc-verify
-        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
+        if: steps.resident-helper.outputs.hit != 'true' && inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -159,13 +187,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ghostty-cli-helper
-          if [[ '${{ steps.rc-verify.outputs.hit }}' != true ]]; then
+          if [[ '${{ steps.resident-helper.outputs.hit }}' != true && '${{ steps.rc-verify.outputs.hit }}' != true ]]; then
             CMUX_SKIP_ZIG_BUILD=0 CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 \
               ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
           fi
-          # One arch per -verify_arch call: the cv2 VM images ship llvm-lipo, even as /usr/bin/lipo, and it
-          # reads a second arch as a second input ("-verify_arch requires exactly one input file", runs
-          # 48169577968 and 48193442812). Apple lipo takes the same one-arch form.
+          # One arch per -verify_arch call: llvm-lipo reads a second arch as a second input
+          # ("-verify_arch requires exactly one input file"). Apple lipo takes the same one-arch form.
           for arch in arm64 x86_64; do
             lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
           done
