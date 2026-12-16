@@ -112,15 +112,19 @@ import SwiftUI
             center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.keyboardUp = true }
             },
-            center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in
+        ]
+        // Down as soon as it starts to go (`openHold` covers its fall), or once it is gone: a hide missed
+        // would leave every still undrawn.
+        for name in [UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification] {
+            keyboardWatch.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, self.keyboardUp else { return }
                     self.keyboardUp = false
                     self.holdOff(Self.openHold)
                     self.wake()
                 }
-            },
-        ]
+            })
+        }
     }
 
     isolated deinit {
