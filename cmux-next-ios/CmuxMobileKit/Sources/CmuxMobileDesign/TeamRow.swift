@@ -37,7 +37,7 @@ public struct SidebarTeamRow: View {
 
     /// What VoiceOver reads after the team's name: "1 of 2 Macs online",
     /// "0 of 1 Mac online", "No Macs", in the reader's language.
-    public static func presenceValue(online: Int, total: Int) -> String {
+    public nonisolated static func presenceValue(online: Int, total: Int) -> String {
         guard total > 0 else { return MacPresenceDots.noMacs }
         return String(localized: "mobile.teams.macsOnline \(online) \(total)", bundle: .module)
     }
@@ -77,7 +77,7 @@ public struct MacPresenceDots: View {
     let dots: [Bool]
     let overflow: Int
 
-    static var noMacs: String {
+    nonisolated static var noMacs: String {
         String(localized: "mobile.teams.noMacs", defaultValue: "No Macs", bundle: .module)
     }
 
