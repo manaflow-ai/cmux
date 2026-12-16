@@ -2155,6 +2155,15 @@ public final class ConversationViewController: UIViewController {
         // A status-bar tap's scroll ends at the top of what is loaded: the page above is read
         // meanwhile, and lands when the scroll is over (`endScrollToTop`).
         if isScrollingToTop { return store.prefetchOlder() }
+        // A page that is in the store but not in the rows yet (measured off the main thread, or held
+        // until the scroll is over) leaves the distance from the top stale: the rows still end where
+        // they ended before it, so the reader reads as at the top and every scroll tick asked for the
+        // page above that one too. Taps on the status bar in quick succession read 29 to 72 pages that
+        // way for one burst, from the phone's history with no wait, past the window's cap, and held the
+        // main thread for seconds (Aziz, 2026-12-16: "i still experience the crash when double jumping
+        // to top in super successive fashion"). The page's own landing asks again from where it put the
+        // reader (`rebuild`).
+        if liveGate.isMeasuring || liveGate.isHoldingPage { return }
         let fromTop = (targetOffsetY ?? collectionView.contentOffset.y) + collectionView.adjustedContentInset.top
         switch ConversationHistoryPrefetch.decision(distanceFromTop: fromTop, viewport: collectionView.bounds.height) {
         // A trim that waits has the next frames: the page is asked for after it.
