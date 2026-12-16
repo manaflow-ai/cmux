@@ -1,11 +1,12 @@
 {
   "id": "workspace-kept-pages",
-  "title": "The last two workspaces' pages stay built between pushes, so opening an agent chat again pushes the page it was left with instead of building every tab's view in one frame (no frame over 100 ms on a warm open, the chat bench's open pass): still the system's push, so the list's bar morphs into Back and Tabs, Back and a back swipe from the left edge go to the list, a cancelled swipe leaves the page as it was, and the page comes back with its composer draft",
+  "title": "The last two workspaces stay warm between pushes, so opening an agent chat again pushes with the workspace's source and its chats' transcripts as they were left (the chat bench's open pass: warm open's worst frame 141-153 ms to 114-133 ms): still the system's push, so the list's bar morphs into Back and Tabs, Back and a back swipe from the left edge go to the list, a cancelled swipe leaves the page as it was, and the page comes back with its composer draft",
   "source": [
     "aziz:2026-12-16-zero-hitch-chat-open"
   ],
   "kit": [
-    "CmuxMobileWorkspacesTests/KeptPagesTests"
+    "CmuxMobileWorkspacesTests/KeptPagesTests",
+    "CmuxMobileAgentChatTests/ChatTranscriptKeeperTests"
   ],
   "ui": [
     "WorkspaceKeptPageUITests",
@@ -17,6 +18,8 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/KeptPage.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
-    "cmux-next-ios/UITests/WorkspaceKeptPageUITests.swift"
+    "cmux-next-ios/UITests/WorkspaceKeptPageUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift"
   ]
 }
