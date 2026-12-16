@@ -1523,3 +1523,34 @@ fn a_chats_server_never_inherits_the_daemons_tool_list() {
     let env = server_env(daemon, &own);
     assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
 }
+
+#[tokio::test]
+async fn an_earlier_port_busy_at_start_is_recovered_once_free() {
+    let home = tempfile::tempdir().unwrap();
+    let stranded = free_port().await;
+    keep_record(home.path(), stranded, &[]);
+    let holder = TcpListener::bind(("127.0.0.1", stranded)).await.expect("holds earlier port");
+    let g = gateway_waiting(home.path(), Duration::ZERO).await;
+    assert_ne!(g.port(), stranded);
+    assert!(g.recovered_ports().is_empty(), "still busy at startup");
+    let _ep = g.register("s-late-recover", launch(home.path())).unwrap();
+    drop(holder);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if g.recovered_ports().contains(&stranded) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "earlier port {stranded} was never recovered after release: {:?}",
+            g.recovered_ports()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let ans = rpc_at(&g, stranded, "s-late-recover", init(1)).await;
+    assert_eq!(
+        ans.get("id"),
+        Some(&json!(1)),
+        "recovered earlier port should answer initialize: {ans}"
+    );
+}
