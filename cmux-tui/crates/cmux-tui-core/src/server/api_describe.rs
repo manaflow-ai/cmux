@@ -15,9 +15,6 @@ use super::api_list::{API_ENVELOPE, resource_catalog, sdk_schema};
 
 const JSON_SCHEMA: &str = "https://json-schema.org/draft/2020-12/schema";
 
-/// The capability advertised by `identify` for both API description commands.
-pub const API_DESCRIBE_CAPABILITY: &str = super::describe_api::API_DESCRIBE_CAPABILITY;
-
 fn field(value: &Value, key: &str) -> Value {
     value.get(key).cloned().unwrap_or(Value::Null)
 }
@@ -479,7 +476,7 @@ fn mux_events_schema(converter: &mut SdkConverter<'_>, stream: &Value) -> Value 
     } else {
         json!({"oneOf": variants})
     });
-    json!({"kind": field(stream, "kind"), "item": item.clone(), "stream_item": item, "x-cmux-open": true, "event_names": event_names, "mode_field": field(stream, "mode_field"), "ordering": field(stream, "ordering")})
+    json!({"kind": field(stream, "kind"), "item": item, "stream_item": item, "x-cmux-open": true, "event_names": event_names, "mode_field": field(stream, "mode_field"), "ordering": field(stream, "ordering")})
 }
 
 fn mux_description(method: &str, command: &Value, schema: &Value) -> Value {

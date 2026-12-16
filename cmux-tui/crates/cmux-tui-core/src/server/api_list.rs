@@ -43,11 +43,11 @@ pub(in crate::server) fn api_llms() -> anyhow::Result<Value> {
         .clone())
 }
 
-fn sdk_schema() -> Value {
+pub(super) fn sdk_schema() -> Value {
     serde_json::from_str(&crate::packed_catalogs::SDK_SCHEMA.inflate()).unwrap_or(Value::Null)
 }
 
-fn resource_catalog() -> Value {
+pub(super) fn resource_catalog() -> Value {
     serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap_or(Value::Null)
 }
 

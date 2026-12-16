@@ -1073,13 +1073,7 @@ enum Command {
         #[serde(default)]
         hand_listener_to: Option<PathBuf>,
     },
-    Ping,
-    DescribeApi,
-    ApiDescribe {
-        method: String,
-    },
-    ApiList,
-    ApiLlms,
+    Ping, DescribeApi, ApiDescribe { method: String }, ApiList, ApiLlms,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,
