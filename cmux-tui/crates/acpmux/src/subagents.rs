@@ -1191,22 +1191,17 @@ fn truncate_last_message(text: &str) -> String {
     }
 }
 
-#[path = "subagent_expiry.rs"]
-pub mod expiry;
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "subagents_codex_tests.rs"]
-mod codex_tests;
-
+#[path = "subagents_antigravity.rs"]
+mod antigravity;
+#[path = "subagents_antigravity_workflow.rs"]
+mod antigravity_workflow;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagents_background_tests.rs"]
 mod background_tests;
-
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "subagents_codex_tests.rs"]
+mod codex_tests;
+#[path = "subagent_expiry.rs"]
+pub mod expiry;
 #[path = "subagents_opencode.rs"]
 mod opencode;
-
-#[path = "subagents_antigravity.rs"]
-mod antigravity;
-
-#[path = "subagents_antigravity_workflow.rs"]
-mod antigravity_workflow;
