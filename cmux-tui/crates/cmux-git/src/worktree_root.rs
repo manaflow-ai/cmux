@@ -12,6 +12,8 @@
 //! worktree through the link. Anything other than a plain folder or an
 //! absent path (a link someone made, a file) is left as it is.
 
+use cmux_home_rules::chief_home::home::chief_root;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -20,9 +22,17 @@ pub const NOINDEX_NAME: &str = "worktrees.noindex";
 /// The mountpoint used by the app's capped worktree volume.
 pub const VOLUME_MOUNT_NAME: &str = "worktrees.volume";
 
+fn cmux_directory(home: &Path) -> PathBuf {
+    let user_home = home.to_string_lossy();
+    chief_root(&BTreeMap::new(), &user_home)
+        .rsplit_once('/')
+        .map(|(parent, _)| PathBuf::from(parent))
+        .unwrap_or_else(|| home.to_path_buf())
+}
+
 /// `home/.cmux/worktrees`, without touching it: where [`worktree_root`] makes its worktrees.
 pub fn worktree_root_path(home: &Path) -> PathBuf {
-    home.join(".cmux").join("worktrees")
+    cmux_directory(home).join("worktrees")
 }
 
 /// `home/.cmux/worktrees`, after making it the link to
@@ -41,7 +51,7 @@ pub fn worktree_root(home: &Path) -> io::Result<PathBuf> {
 /// Returns the mounted volume root when the daemon attached one at startup.
 /// A missing or failed mount deliberately falls back to the home-volume path.
 pub fn mounted_volume_path(home: &Path) -> Option<PathBuf> {
-    let path = home.join(".cmux").join(VOLUME_MOUNT_NAME);
+    let path = cmux_directory(home).join(VOLUME_MOUNT_NAME);
     path.is_dir().then_some(path)
 }
 

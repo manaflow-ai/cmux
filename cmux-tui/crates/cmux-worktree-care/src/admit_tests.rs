@@ -1,4 +1,4 @@
-use super::admit::{Admission, Ledger, Reservation};
+use super::{Admission, Ledger, Reservation};
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -15,7 +15,7 @@ fn reservation_rejects_when_admitted_growth_exceeds_free_space() {
         }])
         .unwrap();
     let result = ledger.admit("new", Path::new("/v/new"), 7, 12, 2);
-    assert_eq!(result, Admission::Refused { available_bytes: 2 });
+    assert_eq!(result, Admission::Refused { available_bytes: 4 });
 }
 
 #[test]

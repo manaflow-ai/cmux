@@ -3977,6 +3977,7 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "cmux-worktree-care",
  "crossbeam-channel",
  "fancy-regex 0.16.2",
  "flate2",
