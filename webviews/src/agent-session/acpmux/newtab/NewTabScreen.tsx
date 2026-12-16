@@ -1708,7 +1708,7 @@ export function NewTabScreen(props: Props) {
   })();
   const chrome = useComposerChrome();
   // Chat composer's footer look (composerSettings.ts plainFooter); the New Tab row draws the same chips (composerLocation.css).
-  const { plainFooter, spellChecking, attachmentView } = useComposerSettings();
+  const { plainFooter, spellChecking, attachmentView, showDictation } = useComposerSettings();
   // Labels step down with composer width, as in chat (composerRowFit.ts).
   const foot = useRef<HTMLDivElement>(null);
   const chatBox = props.chips !== undefined;
@@ -2288,10 +2288,11 @@ export function NewTabScreen(props: Props) {
       noFolder: t(emptyFolderLabel),
       localMachine: t("composer.thisMac"),
       cloudMachine: t("composer.cloud"),
+      showDictation,
       ...(Object.keys(modelLabels).length > 0 ? { modelLabels } : {}),
       ...(Object.keys(harnessLabels).length > 0 ? { harnessLabels } : {}),
     });
-  }, [defaultPlaceholder, snapshot.catalog, t]);
+  }, [defaultPlaceholder, showDictation, snapshot.catalog, t]);
   // A dictation awaiting words shows it in the empty field, italic (dictation.css).
   const dictating = props.dictating === true;
   // `app.keyStyle`. The prompt keeps its typing (Emacs' Ctrl-N/P are already listStep's arrows); Vim's Esc (Emacs' Ctrl-G) on open suggestions gives them the keyboard (j/k, gg/G, l/Return step and run; / returns to the prompt). Keys the rows take never reach `typeAnywhere` (prevented; listbox owns them).

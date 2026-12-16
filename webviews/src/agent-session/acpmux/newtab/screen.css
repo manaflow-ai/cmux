@@ -2040,8 +2040,14 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
   color: var(--uc-dim, var(--cmux-text-tertiary));
   font-weight: 400;
 }
-:where(#nt-boot .nt-boot-plus) {
+:where(#nt-boot .nt-boot-plus, #nt-boot .nt-boot-mic) {
   pointer-events: none;
+}
+:where(#nt-boot .nt-boot-model-icon) {
+  display: inline-flex;
+  width: var(--acpmux-chip-glyph, 14px);
+  height: var(--acpmux-chip-glyph, 14px);
+  flex: none;
 }
 :where(#nt-boot[data-bare] .nt-above) {
   opacity: 0;
