@@ -359,6 +359,9 @@ def run(env, c, client, write, read=get):
                                       name=None, target_commitish=None, body_file=None, generate_notes=False,
                                       prerelease="false", make_latest="true")
             finalizer.publish(client, args)
+        else:
+            # The previous run may have stopped after the publish PATCH but before tag readback.
+            finalizer.verify_published_tag(client, rid, c["tag"], "false")
         finalized = time.monotonic()
         require(not target(client, c, read)["draft"], "draft still private")
         require(not missing_assets(client.assets(rid), assets), "published assets changed")
