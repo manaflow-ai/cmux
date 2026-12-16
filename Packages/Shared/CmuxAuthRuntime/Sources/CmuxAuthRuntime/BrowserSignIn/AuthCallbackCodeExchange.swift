@@ -6,9 +6,6 @@ import CryptoKit
 import Crypto
 #endif
 public import Foundation
-#if canImport(Security)
-import Security
-#endif
 
 /// Redeems the one-time code a hosted sign-in hands back in
 /// `<scheme>://auth-callback?code=…` for the session tokens. The code is useless
@@ -225,14 +222,8 @@ struct HostBrowserPKCE: Sendable, Equatable {
 
     /// A fresh verifier from the system CSPRNG; nil only if it fails.
     static func make() -> HostBrowserPKCE? {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        #if canImport(Security)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
-        #else
-        // SystemRandomNumberGenerator reads getrandom(2) on Linux: a CSPRNG.
-        var generator = SystemRandomNumberGenerator()
-        for index in bytes.indices { bytes[index] = generator.next() }
-        #endif
+        // SystemRandomNumberGenerator is a CSPRNG on every platform (arc4random_buf on Darwin, getrandom(2) on Linux).
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max) }
         return HostBrowserPKCE(verifier: base64URL(Data(bytes)))
     }
 
