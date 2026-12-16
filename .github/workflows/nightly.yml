@@ -260,8 +260,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ci=scripts/ci # fetched, not run here: the job has no checkout yet
-          files=("$ci/nightly_runner_preflight.py" .github/scripts/nightly/nightly_state_machine.py "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
+          ci=scripts/ci # created here, then filled by ci-infra/stable: the job has no checkout yet
+          files=(scripts/ci-infra-local-overlay .github/scripts/nightly/nightly_state_machine.py .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
+          mkdir -p "$GITHUB_WORKSPACE/$ci"
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           linux=/var/lib/cmux-git/cmux.git
           if [ -e "$linux/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; then
@@ -285,8 +286,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 1
           sparse-checkout: |
-            /scripts/ci/nightly_runner_preflight.py
-            /scripts/ci/deadline_http.py
+            /scripts/ci-infra-local-overlay
             /.gitmodules
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
@@ -306,7 +306,7 @@ jobs:
             pick-nightly-build-runner:refs/heads/nightly-next|pick-nightly-build-runner:refs/heads/rc/*|pick-nightly-next-signer:*|nightly-next-one:*) cd .publish-tooling ;;
             pick-nightly-build-runner:*) exit 0 ;; # no checkout on this ref
           esac
-          bash -e scripts/ci/nightly-steps/use-local-cmux-infra.sh
+          bash -e scripts/ci-infra-local-overlay
       - name: Validate Xcode 27.2 verification inputs
         if: inputs.verify_xcode_27_2
         env:
@@ -448,7 +448,8 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ github.sha }}
-          sparse: |
+          sparse: &decision-files |
+            /scripts/ci-infra-local-overlay
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
@@ -473,22 +474,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 1
-          sparse-checkout: |
-            /scripts/ci-infra-local-overlay
-            /scripts/ci/nightly-publication-marker.py
-            /scripts/ci/app_input_digest.py
-            /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
-            /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
-            /scripts/ci/nightly-steps/net-retry.sh
-            /scripts/ci/nightly-steps/decide.cjs
-            /scripts/ci/git_fetch_retry.py
-            /scripts/ci/nightly_version.py
-            /scripts/cmux-next/safe_storage_keys.py
-            /scripts/ci/timeout.sh
-            /.node-version
-            /.node-version-22
-            /.gitmodules
-            /scripts/ci/
+          sparse-checkout: *decision-files
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts-local
       - name: Validate pinned RC preparation
