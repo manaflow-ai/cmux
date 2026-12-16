@@ -740,13 +740,12 @@ class SyntheticLoad:
     def stop(self) -> dict:
         load = round(os.getloadavg()[0], 2)
         for proc in self.procs:
-            # Its own group, made by start_new_session: killed whatever the leader's state, so a child of an exited
-            # leader goes too. ProcessLookupError means the group is empty.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            proc.wait(timeout=10)
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)  # its own group, made by start_new_session
+                except OSError:
+                    pass
+                proc.wait(timeout=10)
         self.procs = []
         (self.root / "load.bin").unlink(missing_ok=True)
         if self in SyntheticLoad.running:
