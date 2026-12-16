@@ -33,7 +33,7 @@ import Testing
         defer { content.reset() }
         content.frameStore = nil
         content.accountUserIDProvider = { "acct-placeholder" }
-        content.uploaderProvider = { _, _ in { _, name, _ in "/tmp/\(name)" } }
+        content.uploaderProvider = { _, _ in { _, name in "/tmp/\(name)" } }
         var workspace = try #require(AppStore.mock().workspaces.first { !$0.macID.isEmpty })
         workspace.tabs = [WorkspaceTab(id: "term-0", kind: .terminal, title: "zsh")]
         let tab = workspace.tabs[0]

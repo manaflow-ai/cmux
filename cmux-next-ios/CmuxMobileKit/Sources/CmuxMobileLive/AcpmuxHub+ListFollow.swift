@@ -47,12 +47,6 @@ struct AcpmuxListCursor: Equatable, Sendable {
     var seq: Double
 
     /// A list or follow reply's position; nil from an acpmux that stamps none.
-    /// A position kept from an earlier run (``AcpmuxListDisk``).
-    init(epoch: String, seq: Double) {
-        self.epoch = epoch
-        self.seq = seq
-    }
-
     init?(_ reply: JSONValue) {
         guard let epoch = reply["listEpoch"]?.stringValue, !epoch.isEmpty,
               let seq = reply["listSeq"]?.numberValue, seq >= 0, seq == seq.rounded() else { return nil }

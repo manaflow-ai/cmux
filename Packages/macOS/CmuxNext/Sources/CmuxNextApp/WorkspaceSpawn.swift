@@ -65,9 +65,7 @@ struct WorkspaceSpawner {
             SidebarMapping.nextWorkspaceName(in: daemon.store, reserved: PendingWorkspaceRows.shared.reservedNames(on: machine) { services.workspace(id: $0) != nil })
         }
         let named = renamed(name)
-        // The right Dock reserves its key before creation. A provisional row would flash and
-        // wait forever for a sidebar entry that the Dock deliberately omits.
-        if let windowID, let name, windows.controller(for: windowID)?.dockState.pending[key.rawValue]?.isSidebarPanel != true {
+        if let windowID, let name {
             let opensPage = WorkspaceCreation.opensPage(spawn, on: daemon, tabs: services.agentTabs)
             SidebarNewRowTimer.shared.began(key.rawValue)
             PendingWorkspaceRows.shared.add(creating: key.rawValue, window: windowID, machine: machine, name: name, opensPage: opensPage, slot: spawn.slot, byDefault: row)

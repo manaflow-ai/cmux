@@ -43,6 +43,7 @@
 ;; Agent instruction files are never written: later local agents read them.
 (deny file-write*
   (regex #"/\.git$")
+  (regex #"/\.git(/.*)?/(config(\.worktree)?|hooks(/.*)?|commondir|gitdir)$")
   (regex #"/\.(claude|codex|vscode|zed|idea|husky|githooks)(/|$)")
   (regex #"/(\.mcp\.json|\.envrc|\.pre-commit-config\.yaml|lefthook\.yml|\.tool-versions)$")
   (regex #"/\.?mise(\.local)?\.toml$")
@@ -58,10 +59,6 @@
 ;; repository, with its own config and hooks: no HEAD outside a .git.
 (deny file-write* (regex #"/HEAD$"))
 (allow file-write* (regex #"/\.git/(.+/)?HEAD$"))
-;; The HEAD exception above must not reopen Git's configuration or hooks,
-;; including the lock/worktree variants and nested submodule repositories.
-(deny file-write*
-  (regex #"/\.git(/.*)?/(config(\.[^/]*)?|hooks(/.*)?|commondir|gitdir)$"))
 
 ;; Claude Code's transcripts for this session folder only, never its
 ;; memory (other projects' transcripts and memory are local agents' input).

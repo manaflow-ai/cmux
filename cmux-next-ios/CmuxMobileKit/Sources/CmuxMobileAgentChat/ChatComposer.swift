@@ -70,7 +70,6 @@ struct ChatComposer: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var ranOfflineSendDemo = false
-    @State private var ranUploadDemo = false
     #endif
     /// Set by a tap on the collapsed capsule: the text field only exists
     /// when expanded, so focus can only move into it after it is built.
@@ -127,8 +126,6 @@ struct ChatComposer: View {
             }
             .ignoresSafeArea()
         }
-        // Each attachment starts its upload as it is added; a removed one stops (``AttachmentUploads``).
-        .onChange(of: attachments.map(\.id), initial: true) { _, _ in syncUploads() }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await loadPhotos(items) }
@@ -149,18 +146,6 @@ struct ChatComposer: View {
             ranOfflineSendDemo = true
             text = "Run the tests and summarize the results."
             send(steer: false)
-        }
-        // `CMUX_MOBILE_DEMO_ATTACH` (captures of the upload chips): the plan's attachments, added
-        // one after another as a person picking them would, each uploading as it lands.
-        .task {
-            guard !ranUploadDemo, let plan = DemoUploadPlan.fromEnvironment() else { return }
-            ranUploadDemo = true
-            try? await Task.sleep(for: .seconds(1))
-            if let draft = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_ATTACH_TEXT"] { text = draft }
-            for index in plan.kinds.indices {
-                attachments.append(Self.demoAttachment(plan, index))
-                try? await Task.sleep(for: .milliseconds(250))
-            }
         }
         // `-cmux-mobile-composer-demo send-transition` (the What's New clip of T18's send motion):
         // a draft typed and deleted a letter at a time, so the send arrow comes and goes by itself.
@@ -713,7 +698,7 @@ struct ChatComposer: View {
         Toggle(title, isOn: Binding(get: { checked }, set: { on in if on { action() } }))
     }
 
-    private enum PrimaryState { case empty, send, stop, queue, waiting }
+    private enum PrimaryState { case empty, send, stop, queue }
 
     /// What the row's trailing controls are: the send button shown or not, and voice beside it.
     /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
@@ -723,14 +708,9 @@ struct ChatComposer: View {
 
     private var primaryState: PrimaryState {
         // Held through the gap between back-to-back turns: Stop does not come and go with each.
-        if store.isRunningSteady { return hasContent && !uploadsHoldSend ? .queue : .stop }
-        if uploadsHoldSend { return .waiting }
+        if store.isRunningSteady { return hasContent ? .queue : .stop }
         return hasContent ? .send : .empty
     }
-
-    /// An attachment is not on the Mac yet (on its way, failed or cancelled): Send waits, as
-    /// ChatGPT's does, so a message never goes without its files.
-    private var uploadsHoldSend: Bool { !attachments.isEmpty && store.uploads.blocksSend }
 
     /// Voice mode on this chat: the agent's words read aloud, the user's
     /// speech sent as prompts. On while it runs here; a tap ends it.
@@ -763,20 +743,17 @@ struct ChatComposer: View {
             // A message steers a running turn, as the Mac's Return does. It asks even before the
             // phone hears the turn start; acpmux steers only into a running turn, else runs it next.
             case .send, .queue: send(steer: true)
-            case .empty, .waiting: break
+            case .empty: break
             }
         } label: {
             // ChatGPT's send: a 13 x 15 pt arrow of 1.7 pt strokes on a 32 pt filled circle.
-            // Waiting for uploads: the arrow stays, dimmed on the plain fill (ChatGPT's), so
-            // nothing moves when the last upload lands and it lights up.
-            let idle = state == .empty || state == .waiting
             Image(systemName: state == .stop ? "stop.fill" : "arrow.up")
                 .font(.system(size: state == .stop ? ChatComposerMetrics.stopSize : ChatComposerMetrics.arrowSize,
                               weight: state == .stop ? .semibold : .medium))
-                .foregroundStyle(idle ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
+                .foregroundStyle(state == .empty ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
-                .cmuxMobilePressBackground(idle ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
+                .cmuxMobilePressBackground(state == .empty ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
                 // The circle as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
                 .chatSendTransitionMark(ChatSendTransitionMark.sendButton)
                 .overlay {
@@ -789,7 +766,7 @@ struct ChatComposer: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
-        .disabled(state == .empty || state == .waiting)
+        .disabled(state == .empty)
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: state)
         .contextMenu {
             if state == .queue {
@@ -800,16 +777,13 @@ struct ChatComposer: View {
             }
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
-        .accessibilityIdentifier("agentChat.composer.send")
-        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
-                                                 : Text("An attachment didn't upload")) : Text(""))
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
     private func sendFromKeyboard() {
         switch primaryState {
         case .send, .queue: send(steer: true)
-        case .stop, .empty, .waiting: break
+        case .stop, .empty: break
         }
     }
 
@@ -833,17 +807,9 @@ struct ChatComposer: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let origin = fieldProbe.textOrigin()
         let opensTurn = !store.isRunningSteady && store.turns.last?.status != .running
-        // Uploads hold the send (the button is off meanwhile); a hardware Return can't slip past.
-        guard !uploadsHoldSend else { return }
         let hadAttachments = !attachments.isEmpty
         let sentBefore = store.lastSent?.serial
-        // Each file the composer uploaded goes as its link on the Mac, not uploaded again.
-        let sending = attachments.map { attachment in
-            var attachment = attachment
-            if let path = store.uploads.path(attachment.id) { attachment.macPath = path }
-            return attachment
-        }
-        store.send(prompt: text, attachments: sending, steer: steer, denyingPermission: denyingPermission)
+        store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
         text = ""
         attachments = []
         sendCount += 1
@@ -889,9 +855,9 @@ struct ChatComposer: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(attachments) { attachment in
-                    AttachmentThumb(attachment: attachment, upload: store.uploads.phase(attachment.id), open: {
+                    AttachmentThumb(attachment: attachment, open: {
                         preview = FilePreviewRequest(files: attachments.map(\.localFile), startingAt: attachment.id)
-                    }, cancel: { store.uploads.cancel(attachment.id) }, retry: { store.uploads.retry(attachment.id) }) {
+                    }) {
                         attachments.removeAll { $0.id == attachment.id }
                     }
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -980,103 +946,28 @@ struct ChatComposer: View {
         }
     }
 
-    /// Starts the upload of each attachment just added (an image, a PDF that goes inline, or a
-    /// file already on the Mac is ready at once), and stops the upload of each one removed.
-    private func syncUploads() {
-        let uploads = store.uploads
-        uploads.keep(only: Set(attachments.map(\.id)))
-        for attachment in attachments where uploads.phase(attachment.id) == nil {
-            if uploads.uploader != nil, attachment.uploadsWhenAdded, let payload = attachment.uploadPayload {
-                uploads.add(id: attachment.id, payload: payload, name: attachment.name)
-            } else {
-                uploads.markReady(attachment.id, path: attachment.macPath)
-            }
-        }
-    }
-
-    /// Each picked item shows at once as a waiting chip while Photos hands over its bytes (an
-    /// iCloud original downloads first), then a video uploads and a photo is ready.
     private func loadPhotos(_ items: [PhotosPickerItem]) async {
-        photoItems = []
-        let placeholders = items.map { item in
-            let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-            return (item, AgentAttachment(kind: isMovie ? .file : .image, name: isMovie ? "Video" : "Photo"), isMovie)
-        }
-        for (_, placeholder, _) in placeholders {
-            store.uploads.prepare(id: placeholder.id)
-            attachments.append(placeholder)
-        }
-        // Each read on its own: a large iCloud video does not hold back the photos after it.
-        for (item, placeholder, isMovie) in placeholders {
-            Task { @MainActor in
-                if isMovie {
-                    await loadMovie(item, into: placeholder.id)
-                } else {
-                    await loadPhoto(item, into: placeholder.id)
+        for item in items {
+            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+                    store.clientError = String(localized: "Couldn't read the video.")
+                    continue
                 }
+                let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+                let attachment = AgentAttachment(kind: .file, name: movie.url.lastPathComponent, fileURL: movie.url, byteCount: size)
+                attachments.append(attachment)
+                readVideo(attachment)
+                continue
             }
-        }
-    }
-
-    private func loadMovie(_ item: PhotosPickerItem, into id: String) async {
-        guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-            dropPlaceholder(id, error: String(localized: "Couldn't read the video."))
-            return
-        }
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
-        let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-        attachments[index].name = movie.url.lastPathComponent
-        attachments[index].fileURL = movie.url
-        attachments[index].byteCount = size
-        let attachment = attachments[index]
-        if store.uploads.uploader != nil, let payload = attachment.uploadPayload {
-            store.uploads.start(id: id, payload: payload, name: attachment.name)
-        } else {
-            store.uploads.markReady(id)
-        }
-        readVideo(attachment)
-    }
-
-    private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
-        guard var data = try? await item.loadTransferable(type: Data.self) else {
-            dropPlaceholder(id, error: String(localized: "Couldn't read the photo."))
-            return
-        }
-        // HEIC and other formats agents do not accept go over as JPEG.
-        if AgentAttachment(kind: .image, name: "Photo", data: data).imageMIMEType == nil,
-           let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
-            data = jpeg
-        }
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
-        attachments[index].data = data
-        // A photo goes inside the message: read is ready.
-        store.uploads.markReady(id)
-    }
-
-    #if DEBUG
-    static func demoAttachment(_ plan: DemoUploadPlan, _ index: Int) -> AgentAttachment {
-        let name = plan.name(index)
-        switch plan.kinds[index] {
-        case .image:
-            let hues: [UIColor] = [.systemOrange, .systemTeal, .systemPurple, .systemGreen]
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 168, height: 168)).image { context in
-                hues[index % hues.count].setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 168, height: 168))
-                UIColor.white.withAlphaComponent(0.35).setFill()
-                context.cgContext.fillEllipse(in: CGRect(x: 40, y: 40, width: 88, height: 88))
+            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+            var attachment = AgentAttachment(kind: .image, name: "Photo", data: data)
+            // HEIC and other formats agents do not accept go over as JPEG.
+            if attachment.imageMIMEType == nil, let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
+                attachment.data = jpeg
             }
-            return AgentAttachment(kind: .image, name: name, data: image.pngData())
-        case .video, .file:
-            let url = plan.file(name)
-            return AgentAttachment(kind: .file, name: name, fileURL: url, byteCount: plan.bytes)
+            attachments.append(attachment)
         }
-    }
-    #endif
-
-    private func dropPlaceholder(_ id: String, error: String) {
-        attachments.removeAll { $0.id == id }
-        store.uploads.remove(id)
-        store.clientError = error
+        photoItems = []
     }
 }
 
@@ -1249,56 +1140,25 @@ struct QueuedPromptsView: View {
 /// opens it (`open`) full screen.
 struct AttachmentThumb: View {
     let attachment: AgentAttachment
-    /// Its upload to the Mac (``AttachmentUploads``): drawn over the thumbnail. nil: a sent
-    /// attachment, or one that needs no upload.
-    var upload: AttachmentUploadPhase?
     /// Opens the attachment's preview.
     var open: (() -> Void)?
-    var cancel: () -> Void = {}
-    var retry: () -> Void = {}
     /// nil: a sent attachment (no remove badge).
     var remove: (() -> Void)?
-
-    init(attachment: AgentAttachment, upload: AttachmentUploadPhase? = nil, open: (() -> Void)? = nil,
-         cancel: @escaping () -> Void = {}, retry: @escaping () -> Void = {}, remove: (() -> Void)? = nil) {
-        self.attachment = attachment
-        self.upload = upload
-        self.open = open
-        self.cancel = cancel
-        self.retry = retry
-        self.remove = remove
-    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
                 if attachment.kind == .image, let data = attachment.data, let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: 56, height: 56)
-                        .attachmentUpload(upload, cancel: cancel, retry: retry)
                 } else if attachment.kind == .image {
                     LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
                         .overlay { Image(systemName: "photo").foregroundStyle(.white) }
                         .frame(width: 56, height: 56)
-                        .attachmentUpload(upload, cancel: cancel, retry: retry)
                 } else {
                     HStack(spacing: 8) {
-                        // The ring sits over the icon, in a square the chip always had room for.
-                        Image(systemName: AgentVideo.isVideoName(attachment.name) || attachment.name == "Video" ? "film"
-                              : attachment.isPDF ? "doc.richtext" : "doc.text")
+                        Image(systemName: AgentVideo.isVideoName(attachment.name) ? "film" : attachment.isPDF ? "doc.richtext" : "doc.text")
                             .font(.title3)
-                            .frame(width: 32, height: 32)
-                            .attachmentUpload(upload, cornerRadius: 8, blursContent: false, cancel: cancel, retry: retry)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(attachment.name).font(.footnote).lineLimit(1)
-                            // One line in every phase: the chip's size never changes.
-                            Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
-                                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
-                                .lineLimit(1)
-                                .contentTransition(.numericText())
-                        }
-                        .frame(maxWidth: 110, alignment: .leading)
+                        Text(attachment.name).font(.footnote).lineLimit(2).frame(maxWidth: 110, alignment: .leading)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 56)
@@ -1308,11 +1168,10 @@ struct AttachmentThumb: View {
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
             .contentShape(.rect(cornerRadius: 12, style: .continuous))
             .onTapGesture { open?() }
-            .accessibilityElement(children: .contain)
+            .accessibilityElement(children: .combine)
             .accessibilityLabel(Text(attachment.kind == .image ? "Image, \(attachment.name)" : attachment.name))
             .accessibilityAddTraits(open == nil ? [] : .isButton)
             .accessibilityHint(open == nil ? "" : "Opens a preview")
-            .attachmentUploadAccessibility(upload, cancel: cancel, retry: retry)
             .accessibilityIdentifier("attachment.thumb")
             if let remove {
                 Button(action: remove) {

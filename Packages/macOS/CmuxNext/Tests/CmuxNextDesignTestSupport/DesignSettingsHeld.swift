@@ -18,7 +18,8 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
 
     @concurrent public func provideScope(for test: Test, testCase: Test.Case?,
                                          performing function: @concurrent @Sendable () async throws -> Void) async throws {
-        try await SwitchSlot.designSettings.held(capture: { Snapshot.take() }, restore: { $0.restore() }) { before in
+        let before = await MainActor.run { Snapshot.take() }
+        try await SwitchSlot.designSettings.held(restore: { before.restore() }) {
             do { try await function() } catch {
                 throw error
             }

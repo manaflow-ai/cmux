@@ -11,11 +11,6 @@ import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
-type TestResizeObserver = {
-  observed: Set<Element>;
-  trigger(entries: ResizeObserverEntry[]): void;
-};
-
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
   pretendToBeVisual: true,
@@ -40,28 +35,16 @@ const replacements: Record<string, unknown> = {
     disconnect() {}
   },
   ResizeObserver: class {
-    private cb: (entries?: ResizeObserverEntry[]) => void;
-    observed = new Set<Element>();
-    constructor(cb: (entries?: ResizeObserverEntry[]) => void) {
-      const callback = (entries: ResizeObserverEntry[] = []) => cb(entries);
-      this.cb = callback;
-      resizeCallbacks.push(callback);
-      resizeObservers.add(this);
+    private cb: () => void;
+    constructor(cb: () => void) {
+      this.cb = cb;
+      resizeCallbacks.push(cb);
     }
-    observe(node: Element) {
-      this.observed.add(node);
-    }
-    unobserve(node: Element) {
-      this.observed.delete(node);
-    }
+    observe() {}
+    unobserve() {}
     disconnect() {
       const idx = resizeCallbacks.indexOf(this.cb);
       if (idx >= 0) resizeCallbacks.splice(idx, 1);
-      resizeObservers.delete(this);
-      this.observed.clear();
-    }
-    trigger(entries: ResizeObserverEntry[]) {
-      this.cb(entries);
     }
   },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -73,15 +56,10 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-Object.defineProperty(dom.window, "ResizeObserver", {
-  configurable: true,
-  value: replacements.ResizeObserver,
-});
 
 let viewportHeight = 600;
 let viewportWidth = 760;
-const resizeCallbacks: Array<(entries?: ResizeObserverEntry[]) => void> = [];
-const resizeObservers = new Set<TestResizeObserver>();
+const resizeCallbacks: (() => void)[] = [];
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", {
   configurable: true,
   get: () => viewportWidth,
@@ -99,26 +77,9 @@ afterEach(() => {
   viewportHeight = 600;
   viewportWidth = 760;
   resizeCallbacks.length = 0;
-  resizeObservers.clear();
   setComposerSettings({ scrollToBottomOnSend: true });
   setChatDisplay({ [SEND_SCROLLS_TO_TOP_KEY]: false });
 });
-
-const fireRowResize = async (node: HTMLElement, height: number) => {
-  Object.defineProperty(node, "getBoundingClientRect", {
-    configurable: true,
-    value: () => new dom.window.DOMRect(0, 0, viewportWidth, height),
-  });
-  const entry = {
-    target: node,
-    borderBoxSize: [{ blockSize: height, inlineSize: viewportWidth }],
-  } as unknown as ResizeObserverEntry;
-  await act(async () => {
-    for (const observer of [...resizeObservers]) {
-      if (observer.observed.has(node)) observer.trigger([entry]);
-    }
-  });
-};
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -426,52 +387,6 @@ test("sent turn keeps Thinking connected right under Working for and streaming r
     expect(liveAfterY).toBeGreaterThan(liveY);
     expect(liveAfter.style.top).toBe("0px");
     expect(liveAfter.style.transform).toMatch(/^translateY\(-?\d+(?:\.\d+)?px\)$/);
-  } finally {
-    await act(async () => root.unmount());
-  }
-});
-
-test("mounted Working for shrink moves Thinking without leaving a gap", async () => {
-  const base = turnsOf(12);
-  let rows = turnView([...base, row("user-13", "user", "A prompt with a shorter rendered body")], new Set(), {
-    working: true,
-  });
-  const root = createRoot(dom.window.document.getElementById("root")!);
-  const placedY = (node: HTMLElement) => {
-    const match = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(node.style.transform);
-    return (
-      (Number.parseFloat(node.style.top) || 0) +
-      (Number.parseFloat(node.style.marginTop) || 0) +
-      (match ? Number.parseFloat(match[1]!) : 0)
-    );
-  };
-  try {
-    await act(async () =>
-      root.render(
-        <VirtualTranscript
-          streams
-          working
-          sessionId="mounted-working-shrink"
-          rows={rows}
-          sends={1}
-          onToggleActivity={() => {}}
-          expanded={new Set()}
-        />,
-      ),
-    );
-
-    const worked = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
-    const live = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
-    const before = placedY(live) - placedY(worked);
-    expect(before).toBeGreaterThan(0);
-
-    await fireRowResize(worked, 20);
-
-    const workedAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="worked-user-13"]')!;
-    const liveAfter = dom.window.document.querySelector<HTMLElement>('[data-row-id="thinking-live"]')!;
-    const after = placedY(liveAfter) - placedY(workedAfter);
-    expect(after).toBeLessThan(before);
-    expect(after).toBeLessThanOrEqual(100);
   } finally {
     await act(async () => root.unmount());
   }

@@ -70,27 +70,4 @@ grep -q "was fetched, but build-acpmux.sh cannot use it" "$TMP/err" || fail "unt
 grep -q "architectures x86_64" "$TMP/err" || fail "untaken fetch lost build-acpmux's reason: $(cat "$TMP/err")"
 ! grep -q "could not be fetched" "$TMP/err" || fail "untaken fetch blamed the fetch: $(cat "$TMP/err")"
 
-# --published-first (a launch measurement's build, nightly-fresh-launch.sh build_dmg): on a build host the tree's
-# published acpmux before Cargo. Regression: fleet job 1bc54f2e57ae7323f3e3f556 (cmux#84621's force-quit A/B,
-# 2026-12-15) compiled base 5fcc4814's acpmux for 2,800 s on the capture Mac although its tree was published, and the
-# side's 4,800 s build budget ran out before a round ran.
-pf() { (cd "$TMP" && "$TMP/resolve-acpmux.sh" --published-first --repo "$repo" 2>"$TMP/err") }
-reset; touch "$repo/state/allow" "$repo/state/published"
-[[ "$(pf)" == /cache/tree/acpmux ]] || fail "published first, build host: $(cat "$TMP/err")"
-[[ "$(cat "$repo/state/log")" == "fetch wait=0" ]] || fail "published first ran Cargo on a published tree: $(cat "$repo/state/log")"
-# Nothing published: one look, then Cargo, as before.
-reset; touch "$repo/state/allow"
-[[ "$(pf)" == /cache/built/acpmux ]] || fail "published first, unpublished tree: $(cat "$TMP/err")"
-[[ "$(cat "$repo/state/log")" == $'fetch wait=0\ncargo' ]] || fail "published first, unpublished log: $(cat "$repo/state/log")"
-# Fetched but untaken on a build host: Cargo builds what this build needs.
-reset; touch "$repo/state/allow" "$repo/state/published" "$repo/state/not-taken"
-[[ "$(pf)" == /cache/built/acpmux ]] || fail "published first, untaken fetch: $(cat "$TMP/err")"
-# No build host, nothing published: the same failure as without the flag.
-reset
-if out="$(pf)"; then fail "published first resolved nothing to '$out'"; fi
-grep -q "no published acpmux of its cmux-tui tree" "$TMP/err" || fail "published first failure: $(cat "$TMP/err")"
-# The measurement build asks for it.
-grep -q -- '"$resolve" --published-first --repo' "$ROOT/scripts/measure/nightly-fresh-launch.sh" \
-  || fail "nightly-fresh-launch.sh build_dmg does not ask resolve-acpmux.sh for --published-first"
-
 echo "resolve-acpmux.test.sh: ok"

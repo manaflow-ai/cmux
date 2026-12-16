@@ -3,7 +3,6 @@ public import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
-import CmuxMobileTransport
 import Foundation
 import Observation
 
@@ -223,9 +222,6 @@ public struct QueuedPrompt: Hashable, Sendable, Identifiable {
 @Observable
 public final class AgentChatStore {
     public let source: any AgentSessionSource
-    /// The composer's attachments' uploads to the Mac, started as each is added: one per chat,
-    /// so a draft's uploads go on while its composer is rebuilt (collapsed, the keyboard down).
-    public let uploads = AttachmentUploads()
     public private(set) var summary: AgentSessionSummary
     public private(set) var turns: [AgentTurn] = []
     public private(set) var queue: [QueuedPrompt] = []
@@ -477,7 +473,6 @@ public final class AgentChatStore {
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
                 linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
-        uploads.uploader = source.attachmentUploader
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
