@@ -56,10 +56,16 @@ def _file_digest(path: str) -> str:
 
 def fixture_files(task: dict, platform: str | None) -> list[str]:
     """The fixture programs a task starts (platform_env.start_fixture's choice)."""
-    names = set()
+    names, extra = set(), []
     for s in task.get("setup", []):
         kind = s.get("fixture")
-        if kind == "upload":
+        if kind == "site":
+            # the server and every page of the site: a changed page reruns only the tasks that serve it
+            from .tasks import site_root
+            names.add("web_site.py")
+            root = site_root(task, s["site"])
+            extra += sorted(os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs)
+        elif kind == "upload":
             names.add("web_upload.py")
         elif kind in ("catalog", "prefs") or (kind == "form" and platform == "macos"):
             names.add("web_app.py")
@@ -67,7 +73,7 @@ def fixture_files(task: dict, platform: str | None) -> list[str]:
             names.add("web_form.py")
         elif kind:
             names.add("fixture_app.py")
-    return [os.path.join(ROOT, "fixtures", n) for n in sorted(names)]
+    return [os.path.join(ROOT, "fixtures", n) for n in sorted(names)] + extra
 
 
 def driver_id(arm: dict) -> str:
@@ -206,3 +212,32 @@ def record(ledger: dict, rows: list[dict], hashes: dict[str, str], rev: str | No
             "wall_s": round(sum(walls), 2), "tokens": sum(toks) if toks else None,
             "run_id": rs[-1].get("run_id"), "model": rs[-1].get("model"), "at": at, "rev": rev}
     return ledger
+
+
+def record_results(results_path: str, ledger_path: str, run_id: str | None = None, rev: str | None = None,
+                   max_turns_cap: int | None = None) -> tuple[str | None, int]:
+    """Fold one run of RESULTS_PATH (results.jsonl) into the ledger at LEDGER_PATH and save it.
+
+    For trials an agent did outside `cueval run`: an agent that does each task itself writes the rows, so the
+    runner never records them and none of those cases would ever carry or retire. Each case's hash is
+    taken with the row's own agent, model and platform, so `cueval plan --agent AGENT --incremental LEDGER`
+    carries the same cases next time. RUN_ID defaults to the newest run in the file; skipped rows (a trial
+    that could not run here) are not verdicts and are left out. Returns (the run folded, cases recorded)."""
+    from . import arms as armsmod
+    from . import tasks as tasksmod
+    with open(results_path) as f:
+        rows = [r for r in map(json.loads, filter(str.strip, f)) if r.get("tier", "agent") == "agent"]
+    run_id = run_id or (rows[-1].get("run_id") if rows else None)
+    mine = [r for r in rows if r.get("run_id") == run_id and "skipped" not in r and r.get("arm") and r.get("task")]
+    tasks = {t["id"]: t for t in tasksmod.load_tasks(split="all")}
+    hashes: dict[str, str] = {}
+    for r in mine:
+        k = key(r["arm"], r["task"])
+        if k in hashes or r["task"] not in tasks:
+            continue
+        plat = r.get("platform")
+        hashes[k] = case_hash(tasks[r["task"]], armsmod.load_arm(r["arm"]), str(r.get("agent")),
+                              str(r.get("model")), None if plat == "fake" else plat, max_turns_cap)
+    ledger = record(load(ledger_path), mine, hashes, rev=rev)
+    save(ledger_path, ledger)
+    return run_id, len(hashes)

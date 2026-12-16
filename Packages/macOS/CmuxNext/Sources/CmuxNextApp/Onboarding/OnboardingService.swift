@@ -58,7 +58,15 @@ final class OnboardingService {
     private var projectScanTask: Task<Void, Never>?
     /// Follows `browser.import.enabled` (``BrowserImportGate``).
     private var importSettingFollow: Task<Void, Never>?; private var cookieBannerFollow: Task<Void, Never>?
-    private(set) lazy var cookieSyncGate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+    // Made on first use, not a `lazy var`: the Linux Swift 6.3.3 compile (warm DEV slots, the Linux build pool) rejects the
+    // lazy initializer ("default argument cannot be both main actor-isolated and actor-isolated").
+    private var madeCookieSyncGate: OnboardingCookieSyncGate?
+    var cookieSyncGate: OnboardingCookieSyncGate {
+        if let gate = madeCookieSyncGate { return gate }
+        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+        madeCookieSyncGate = gate
+        return gate
+    }
 
     /// How `workspace.importClassic` reaches a classic SSH workspace's host:
     /// the daemon for that destination. Nil connects through `SSHService`

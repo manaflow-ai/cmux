@@ -96,3 +96,7 @@ swift-type	CmuxNextTerminal/TerminalSurfaceView	1032	0
 rust-file	cmux-tui/crates/cmux-tui-hooks/src/lib.rs	3941	139
 swift-type	CmuxNextPalette/PaletteController	1196	0
 swift-type	CmuxNextPalette/PaletteModel	1956	0
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts/journal.rs	1022	31
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts_tests.rs	1616	59
+rust-file	cmux-tui/crates/acpmux/src/store.rs	2367	204
+rust-file	cmux-tui/crates/acpmux/src/store/journal_store.rs	1488	111
