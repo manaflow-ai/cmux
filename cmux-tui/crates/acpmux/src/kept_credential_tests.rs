@@ -85,3 +85,20 @@ fn a_test_credential_never_forgotten_is_not_left_in_the_user_keyring() {
     forget(&session);
     assert!(left.is_empty(), "a test's kept credential is a key of the user keyring: {left:?}");
 }
+
+/// A test keyring dropped (a test's scratch folder gone, its process exiting) drops every
+/// credential kept in it: none of them stays for `TIMEOUT_S`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_dropped_test_keyring_drops_its_credentials() {
+    let ring = format!("drop-test-{}", uuid::Uuid::now_v7());
+    let desc = description(&format!("kept-drop-test-{}", uuid::Uuid::now_v7()));
+    if sys::add(Some(&ring), &desc, &payload(&credential())).is_err() {
+        eprintln!("no user keyring in this sandbox: keep refused, nothing is kept");
+        return;
+    }
+    assert!(sys::read(Some(&ring), &desc).unwrap().is_some());
+    forget_test_keyring(&ring);
+    assert_eq!(sys::read(Some(&ring), &desc).unwrap(), None);
+    assert!(user_keyring_keys(&test_ring_description(&ring)).is_empty());
+}
