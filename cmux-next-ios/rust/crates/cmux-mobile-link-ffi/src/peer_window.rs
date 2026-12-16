@@ -5,7 +5,7 @@
 //! never a spinner with no end. Swift reads the `version` service's reply and hands the
 //! fields over; these are the rules.
 //! Leo, 2026-11-29: "ok well we need to add better gracefulness for all our various version
-//! changes like how rex laid out their designs and shit".
+//! changes following the compatibility designs from rex".
 
 /// The oldest link protocol this phone runs well: 2 put control frames ahead of data, made any
 /// frame count as life, stopped the reader stalling on one full channel and added `version`.

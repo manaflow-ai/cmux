@@ -115,7 +115,7 @@ final class MacSession {
     var showsFirstRows = false
     /// The Mac's host predates the `version` service (link protocol 1).
     var outdated = false
-    /// "Update available" or "Reconnecting" from the last `version` probe (`MacPeerWindow`, off by default).
+    /// "Update available" or "Reconnecting" from the last `version` probe.
     var peerWindowLine: String?
 
     struct WeakTerminal {
