@@ -73,6 +73,33 @@ exit "${FAKE_STATUS:-0}"
         mock = self.root / "native.cjs"
         mock.write_text("""
 const fs = require('node:fs');
+const path = require('node:path');
+if (process.env.EXDEV_TEMP_ROOT) {
+  const tempRoot = path.resolve(process.env.EXDEV_TEMP_ROOT) + path.sep;
+  const origRename = fs.renameSync.bind(fs);
+  fs.renameSync = (src, dst) => {
+    const s = path.resolve(String(src));
+    const d = path.resolve(String(dst));
+    const inTemp = p => p.startsWith(tempRoot);
+    if (inTemp(s) !== inTemp(d)) {
+      fs.appendFileSync('exdev-events', s + ' -> ' + d + '\\n');
+      const err = new Error('EXDEV: cross-device link not permitted');
+      err.code = 'EXDEV';
+      throw err;
+    }
+    return origRename(src, dst);
+  };
+  if (process.env.FAIL_CP === '1') {
+    const origCp = fs.cpSync.bind(fs);
+    fs.cpSync = (src, dst, opts) => {
+      fs.mkdirSync(dst, { recursive: true });
+      fs.writeFileSync(path.join(dst, 'partial.tmp'), 'partial');
+      const err = new Error('ENOSPC: simulated copy failure');
+      err.code = 'ENOSPC';
+      throw err;
+    };
+  }
+}
 require('node:child_process').execFileSync = (exe, args, options) => {
   if (options.env.CHECKPOINT_KEY) throw Error('key in child environment');
   fs.appendFileSync('calls', [exe, ...args].join(' ') + '\\n');
@@ -154,6 +181,36 @@ require('node:child_process').execFileSync = (exe, args, options) => {
         self.interrupt()
         self.recover(ok=True)
         self.assertEqual((self.retry / "cef-runtime" / name).read_bytes(), BYTES)
+
+    def test_exdev_restore_replaces_existing_remote_daemon_assets(self):
+        self.interrupt()
+        retry_temp = self.root / "retry-temp"
+        retry_temp.mkdir()
+        shutil.move(str(self.download), str(retry_temp / "nightly-checkpoint-2"))
+        stale = self.retry / "remote-daemon-assets"
+        stale.mkdir()
+        (stale / "stale-unrestored.bin").write_bytes(b"stale")
+        self.recover(ok=True, RUNNER_TEMP=str(retry_temp), EXDEV_TEMP_ROOT=str(retry_temp))
+        self.assertTrue((self.retry / "exdev-events").exists())
+        self.assertFalse((self.retry / "remote-daemon-assets/stale-unrestored.bin").exists())
+        manifest = "remote-daemon-assets/cmuxd-remote-manifest-" + BUILD + ".json"
+        self.assertEqual((self.retry / manifest).read_bytes(), BYTES + manifest.encode())
+        self.assertEqual(list(self.retry.glob("remote-daemon-assets.restore-*")), [])
+        self.assertEqual((self.retry / "outputs").read_text(), "restored=true\n")
+        for name in [self.release, self.immutable]:
+            self.assertEqual((self.retry / name).read_bytes(), BYTES)
+
+    def test_exdev_copy_failure_preserves_existing_remote_daemon_assets(self):
+        self.interrupt()
+        retry_temp = self.root / "retry-temp-fail"
+        retry_temp.mkdir()
+        shutil.move(str(self.download), str(retry_temp / "nightly-checkpoint-2"))
+        stale = self.retry / "remote-daemon-assets"
+        stale.mkdir()
+        (stale / "stale-unrestored.bin").write_bytes(b"keep-me")
+        self.recover(ok=False, RUNNER_TEMP=str(retry_temp), EXDEV_TEMP_ROOT=str(retry_temp), FAIL_CP="1")
+        self.assertEqual((self.retry / "remote-daemon-assets/stale-unrestored.bin").read_bytes(), b"keep-me")
+        self.assertEqual(list(self.retry.glob("remote-daemon-assets.restore-*")), [])
 
     def test_corrupt_and_missing_bytes_are_never_installed(self):
         self.interrupt()
