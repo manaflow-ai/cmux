@@ -123,9 +123,11 @@ test("included models collapse to one provider row (Particle) with the cmux logo
   expect(mark?.getAttribute("data-agent")).toBe("cmux");
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
   expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
-  expect(toggle(rendered).getAttribute("aria-describedby")).toBe(element.querySelector("[data-included-zdr-note]")?.id);
+  const note = element.querySelector("[data-included-zdr-note]")!;
+  expect(note.id).not.toBe("");
+  expect(toggle(rendered).getAttribute("aria-describedby")).toBe(note.id);
   // What turning it off gives is the backend's number, whatever it is.
-  expect(element.querySelector("[data-included-zdr-note]")?.textContent).toContain("7.5× more included usage");
+  expect(note.textContent).toContain("7.5× more included usage");
   expect(element.querySelector("[data-included-team]")).toBeNull();
   page!.unmount();
   // No multiple from the backend: none is said.
