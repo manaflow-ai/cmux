@@ -244,6 +244,9 @@ runs:
             return [c for c in components if not any(h == c or h.startswith(f"{c}-") for h in have)]
 
         def export_selected_tools():
+            rustup = shutil.which("rustup")
+            if rustup is None:
+                raise SystemExit("rustup disappeared after the pinned toolchain setup")
             cargo = tool_path("cargo")
             with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
                 print(pathlib.Path(cargo).parent, file=path_file)
@@ -252,6 +255,7 @@ runs:
             with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as path_file:
                 print(pathlib.Path(rustdoc).parent, file=path_file)
             with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
+                print(f"CMUX_TUI_RUSTUP={rustup}", file=env_file)
                 print(f"CMUX_TUI_RUSTDOC={rustdoc}", file=env_file)
 
         # A complete baked-in toolchain needs no staging directory, lock, or default change.
