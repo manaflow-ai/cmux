@@ -633,6 +633,10 @@ path = "tests/test_nightly_web_node_restore.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_web_bundles_r2_fastpath.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_web_restore.py"
 lane = "linux-guard"
 
