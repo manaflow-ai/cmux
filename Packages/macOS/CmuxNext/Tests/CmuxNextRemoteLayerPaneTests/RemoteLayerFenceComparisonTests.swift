@@ -173,13 +173,15 @@ struct RemoteLayerFenceComparisonTests {
         let context = ThreadedContext()
         #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline()) == 1)
         #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline()) == 2)
-        // Nothing waits on the hold before cmux's commit is out (the backstop's deadline is the one sleeper).
+        // Nothing waits on the hold before cmux's commit is out (the backstop's deadline is the one sleeper), and
+        // one hold covers the commit, whatever number of its fences.
         try await clock.waitForSleeper()
         let backstop = clock.sleeperCount
+        #expect(commits.handlers.count == 1)
         commits.commit()
-        // Fence 1 answered in time, fence 2 not: only fence 2's hold lets the commit go.
+        // Fence 1 answered in time, fence 2 not: the hold lets the commit go.
         answers.answered(1)
-        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop + 2 }
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop + 1 }
         clock.advance(by: .milliseconds(4))
         try await RemoteLayerPaneSessionTests.until { answers.invalidated == 1 }
         #expect(context.invalidated.withLock { $0 } == 1)
@@ -217,11 +219,11 @@ struct RemoteLayerFenceComparisonTests {
         let commits = Commits()
         let answers = RemoteLayerFenceAnswers()
         let fences = RemoteLayerPaneFences(sink: outbox, answers: answers, clock: clock, afterCommit: commits.add)
-        fences.hostMargin = 0.003
         let context = ThreadedContext()
         let period: UInt64 = 16_666_667
         let stamp = RemoteLayerFenceStamp(asked: 0, vsync: DispatchTime.now().uptimeNanoseconds, period: period, live: true)
-        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), stamp: stamp) == 1)
+        let deadline = RemoteLayerPaneFencesTests.deadline
+        #expect(fences.fence(from: context, deadline: deadline(), stamp: stamp, hostMargin: 0.003) == 1)
         try await clock.waitForSleeper()
         let backstop = clock.sleeperCount
         commits.commit()
@@ -234,7 +236,7 @@ struct RemoteLayerFenceComparisonTests {
         #expect(context.invalidated.withLock { $0 } == 1)
         answers.answered(1, released: true)
         // A fence the helper answered by then holds nothing: cmux does not let go of anything.
-        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), stamp: stamp) == 2)
+        #expect(fences.fence(from: context, deadline: deadline(), stamp: stamp, hostMargin: 0.003) == 2)
         commits.commit()
         answers.answered(2)
         try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == backstop + 1 }
@@ -242,10 +244,45 @@ struct RemoteLayerFenceComparisonTests {
         try await RemoteLayerPaneSessionTests.until { clock.sleeperCount <= backstop }
         #expect(answers.invalidated == 1)
         // Without the screen's vsyncs there is no such deadline (and no hold): nothing waits after the commit.
-        #expect(fences.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), stamp: .init()) == 3)
+        #expect(fences.fence(from: context, deadline: deadline(), stamp: .init(), hostMargin: 0.003) == 3)
         let waiting = clock.sleeperCount
         commits.commit()
         #expect(clock.sleeperCount == waiting)
+        inbox.take(through: 3).forEach { RemoteLayerFenceInbox.release($0.port) }
+    }
+
+    /// The default in a live resize: cmux's real commit (Core Animation's post-commit handler) gets one wait, to the vsync
+    /// that commit makes less the margin, then lets the commit go if a fence still holds it; a split moved has only the
+    /// helper's deadline.
+    @Test func aLiveResizesFencesHoldCmuxsRealCommitNoLaterThanTheVsyncItMakes() async throws {
+        let (inbox, _) = try RemoteLayerPaneFencesTests.helperEnd()
+        let clock = ManualClock()
+        let resizing = RemoteLayerPaneResizing(clock: clock)
+        _ = resizing.started()
+        resizing.ready(fenceInbox: inbox.name, peer: getpid())
+        #expect(resizing.hostMargin == RemoteLayerPaneResizing.liveResizeHostMargin)
+        let context = ThreadedContext()
+        let period: UInt64 = 16_666_667
+        let stamp = RemoteLayerFenceStamp(asked: 0, vsync: DispatchTime.now().uptimeNanoseconds, period: period, live: true)
+        CATransaction.begin()
+        #expect(resizing.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), liveResize: true, stamp: stamp) == 1)
+        #expect(resizing.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), liveResize: true, stamp: stamp) == 2)
+        CATransaction.commit()
+        // The backstop's deadline (50 ms) and the commit's own (within a frame).
+        try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == 2 }
+        let wait = clock.now.duration(to: clock.sleeperDeadlines.min()!)
+        #expect(wait > .zero && wait <= .nanoseconds(Int64(period)))
+        clock.advance(by: wait)
+        try await RemoteLayerPaneSessionTests.until { context.invalidated.withLock { $0 } == 1 }
+        #expect(resizing.report["host_invalidations"] as? Int == 1)
+        // A split moved: no wait of cmux's own beyond the backstop's.
+        CATransaction.begin()
+        #expect(resizing.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), liveResize: false, stamp: stamp) == 3)
+        CATransaction.commit()
+        #expect(clock.sleeperCount == 1)
+        clock.advance(by: .nanoseconds(Int64(period)))
+        #expect(context.invalidated.withLock { $0 } == 1)
+        resizing.end()
         inbox.take(through: 3).forEach { RemoteLayerFenceInbox.release($0.port) }
     }
 

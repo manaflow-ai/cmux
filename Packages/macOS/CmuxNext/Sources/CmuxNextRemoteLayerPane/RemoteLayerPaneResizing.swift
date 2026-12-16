@@ -8,12 +8,14 @@ import Dispatch
 final class RemoteLayerPaneResizing {
     /// Off only for a comparison (`debug.remote_layer {op: "resize"}` in DEV builds): new sizes go without fences.
     var inStep = true
-    /// A window live resize (the person dragging the window's edge) goes without fences: each of the window's frames
-    /// would wait for every helper pane's commit, the slowest of them: with eight panes (and no frame nudges) the drag
-    /// missed 31% of its frames with fences, 16% without, 7% with the helpers stopped (2026-12-13, cmux21). A
-    /// helper's picture then follows the pane's size by a frame, its top left in place, the canvas's background beyond
-    /// it. True only for a comparison (`debug.remote_layer {op: "resize", live_fences}` in DEV builds).
-    var fencesInLiveResize = false
+    /// A window live resize (the person dragging the window's edge) fences each new size too, as a split moved does, and
+    /// cmux lets its own commit go at the vsync it makes (``hostMargin``). Fences with only the helper's deadline cost
+    /// the drag frames: eight sample panes missed 47-59% of the drag's refreshes on screen with them, 33-39% without,
+    /// while cmux's own frames were as late either way (37-39% of display-link frames missed): the window server showed
+    /// a commit a fence held at a later vsync. Made and sent but let go before cmux's commit, fences cost nothing
+    /// (28-36% missed; 2026-12-15, cmux21, Debug build). False only for a comparison
+    /// (`debug.remote_layer {op: "resize", live_fences}` in DEV builds).
+    var fencesInLiveResize = true
     /// New sizes sent without a fence because the window was in a live resize (`remoteLayer.state`).
     private(set) var liveResizeSizes = 0
     private var answers = RemoteLayerFenceAnswers()
@@ -29,10 +31,13 @@ final class RemoteLayerPaneResizing {
     var hold: Duration? {
         didSet { fences?.hold = hold }
     }
-    /// cmux lets its own commit go at the vsync it makes, less this margin (`host_margin_ms`, ``RemoteLayerPaneFences/hostMargin``).
-    var hostMargin: Double? {
-        didSet { fences?.hostMargin = hostMargin }
-    }
+    /// In a live resize, a fence still out at the vsync cmux's commit makes, less this margin (seconds) for the window
+    /// server to composite the frame, no longer holds it: cmux lets the commit go itself (off the main thread), so a fence
+    /// never shows cmux's frame at a later vsync than it would have without one, whatever deadline the helper had (a
+    /// resize step's commit can go frames after its size was sent: steps chain per commit). A helper that drew the size
+    /// by then shows in step. Nil: only the helper's deadline (`debug.remote_layer resize {host_margin_ms: 0}`).
+    var hostMargin: Double? = RemoteLayerPaneResizing.liveResizeHostMargin
+    static let liveResizeHostMargin = 0.003
     /// Frames added to the helper's deadline (`extra_frames`): with `hostMargin` cmux lets its commit go itself, so a
     /// helper may try for longer without holding cmux's frame past its vsync.
     var extraFrames = 0
@@ -73,7 +78,6 @@ final class RemoteLayerPaneResizing {
         }
         fences?.tracing = tracing
         fences?.hold = hold
-        fences?.hostMargin = hostMargin
     }
 
     /// Instead of the screen's next vsync, a fixed time from sending for the helper to draw each size in step
@@ -86,8 +90,8 @@ final class RemoteLayerPaneResizing {
     }
 
     /// The fence for a new pane size, made from `source` (the pane's window context), for the helper to draw by
-    /// `deadline` (``RemoteLayerPaneFences/vsyncDeadline(now:last:period:)``); nil when it goes without one, as in a
-    /// live resize of the window (`liveResize`).
+    /// `deadline` (``RemoteLayerPaneFences/vsyncDeadline(now:last:period:)``); nil when it goes without one. In a live
+    /// resize of the window (`liveResize`) cmux lets its commit go itself at its vsync (``hostMargin``).
     /// `size` is the new size (the `adaptive` comparison remembers the deadline of one it sends without a fence);
     /// `stamp` goes in the fence trace.
     func fence(from source: @autoclosure () -> (any RemoteLayerFenceSource)?, deadline: UInt64, liveResize: Bool = false,
@@ -112,7 +116,7 @@ final class RemoteLayerPaneResizing {
             return nil
         }
         guard let source = source() else { return nil }
-        return fences.fence(from: source, deadline: deadline, stamp: stamp, shared: sharedFences)
+        return fences.fence(from: source, deadline: deadline, stamp: stamp, shared: sharedFences, hostMargin: liveResize ? hostMargin : nil)
     }
 
     /// The helper drew its two newest sizes by their deadlines, or has drawn none yet: `adaptive` fences its next size.

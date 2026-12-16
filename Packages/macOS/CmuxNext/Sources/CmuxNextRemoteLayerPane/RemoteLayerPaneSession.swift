@@ -252,7 +252,7 @@ public final class RemoteLayerPaneSession {
 
     /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
     /// `source` (the pane's window context), to draw by `deadline`: the window's frame with that size then shows
-    /// together with the helper's picture of it (``RemoteLayerPaneFences``); not in a window's `liveResize`.
+    /// together with the helper's picture of it (``RemoteLayerPaneFences``), in a window's `liveResize` no later than its vsync.
     func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, liveResize: Bool = false, stamp: RemoteLayerFenceStamp = .init(), fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
         pictures.forget()
         guard helloSent, let channel else { return sendHelloIfReady() }

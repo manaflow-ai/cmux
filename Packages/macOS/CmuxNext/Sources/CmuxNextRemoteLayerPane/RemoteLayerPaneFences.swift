@@ -175,10 +175,9 @@ final class RemoteLayerPaneFences {
     /// thread: `-[CAContext invalidateFences]`), so the next frame's drawing, which waits on the main thread for a held
     /// commit, never waits longer (`debug.remote_layer resize {hold_ms}` in DEV builds; nil: only the helper's deadline).
     var hold: Duration?
-    /// Instead of `hold`: cmux lets its commit go itself at the vsync that commit makes, less this margin (seconds) for
-    /// the window server to composite it (`debug.remote_layer resize {host_margin_ms}` in DEV builds), so a fence never
-    /// shows cmux's frame at a later vsync than it would have without one, whatever deadline the helper had.
-    var hostMargin: Double?
+    /// The first fence of cmux's commit under way that a hold covers (its after-commit handler is set): one hold per
+    /// commit, whichever number of resize steps it carries.
+    private var holdFirst: UInt64?
     private let clock: any Clock<Duration>
     private let afterCommit: @MainActor (@escaping @MainActor () -> Void) -> Bool
 
@@ -199,8 +198,10 @@ final class RemoteLayerPaneFences {
     /// Nil when this size goes without one (the helper missed one, or the window has no context).
     /// `stamp` says when the size was known and which vsync the deadline was taken from (the DEV trace); `shared` makes
     /// one fence per commit of the window for every pane in it (a DEV comparison, ``RemoteLayerSharedFences``).
+    /// `hostMargin` (seconds): cmux lets its commit go itself at the vsync that commit makes, less this margin for the
+    /// window server to composite it, when this fence still holds it then (``RemoteLayerPaneResizing/hostMargin``).
     func fence(from source: any RemoteLayerFenceSource, deadline: UInt64, stamp: RemoteLayerFenceStamp = .init(),
-               shared: RemoteLayerSharedFences? = nil) -> UInt64? {
+               shared: RemoteLayerSharedFences? = nil, hostMargin: Double? = nil) -> UInt64? {
         if let missed {
             guard settled, answers.isAnswered(missed) else {
                 waitForQuiet()
@@ -230,17 +231,17 @@ final class RemoteLayerPaneFences {
                 self.trace[index].cmuxCommitted = DispatchTime.now().uptimeNanoseconds
             }
         }
-        if let invalidate = source.anyThreadInvalidation {
+        sent = number
+        if holdFirst == nil, let invalidate = source.anyThreadInvalidation {
             if let hostMargin, stamp.period > 0 {
                 let (vsync, period) = (stamp.vsync, stamp.period)
-                holdAfterCommit(number, invalidate: invalidate) { committed in
+                holdAfterCommit(from: number, invalidate: invalidate) { committed in
                     .nanoseconds(Int64(Self.vsyncAfterCommit(committed, vsync: vsync, period: period, margin: hostMargin) - committed))
                 }
             } else if let hold {
-                holdAfterCommit(number, invalidate: invalidate) { _ in hold }
+                holdAfterCommit(from: number, invalidate: invalidate) { _ in hold }
             }
         }
-        sent = number
         // Answered ones go, but the newest few stay for ``resized(_:)``'s timing of the one a commit carried.
         if sentAt.count > 64 { sentAt = sentAt.filter { !answers.isAnswered($0.key) || $0.key + 8 > number } }
         sentAt[number] = now
@@ -249,30 +250,33 @@ final class RemoteLayerPaneFences {
         return number
     }
 
-    /// Once cmux's commit that waits on fence `number` is out, the fence may hold it `hold` more; still unanswered then,
-    /// cmux lets the commit go itself, from off the main thread (the main thread may be waiting for that very commit).
-    /// A hold of zero lets the commit go right after it went, on the main thread (a fence then makes the helper's picture
-    /// atomic with cmux's only when the helper's commit reached the window server before cmux's).
-    /// `holdFor` gives the hold for a commit that went at the uptime it is given (nanoseconds).
-    private func holdAfterCommit(_ number: UInt64, invalidate: @escaping @Sendable () -> Void,
+    /// Once cmux's commit that waits on fences `first` through the newest made before it is out, they may hold it
+    /// `holdFor(commit time)` more; one still unanswered then and cmux lets the commit go itself, from off the main
+    /// thread (`-[CAContext invalidateFences]`). A hold of zero lets it go right after it went, on the main thread (a fence
+    /// then makes the helper's picture atomic with cmux's only when the helper's commit reached the window server first).
+    private func holdAfterCommit(from first: UInt64, invalidate: @escaping @Sendable () -> Void,
                                  holdFor: @escaping @MainActor (UInt64) -> Duration) {
         let answers = answers, clock = clock
-        _ = afterCommit {
+        let armed = afterCommit { [weak self] in
+            guard let self else { return }
+            self.holdFirst = nil
+            let numbers = first...self.sent
             let hold = holdFor(DispatchTime.now().uptimeNanoseconds)
             guard hold > .zero else {
-                guard !answers.isAnswered(number) else { return }
+                guard numbers.contains(where: { !answers.isAnswered($0) }) else { return }
                 invalidate()
                 answers.invalidatedByHost()
                 return
             }
             Task.detached {
-                // wakeup-allow: one-shot deadline of one resize commit (a DEV comparison), a few ms
+                // wakeup-allow: one-shot deadline of one resize commit of the pane, within a frame
                 do { try await clock.sleep(for: hold, tolerance: .microseconds(100)) } catch { return }
-                guard !answers.isAnswered(number) else { return }
+                guard numbers.contains(where: { !answers.isAnswered($0) }) else { return }
                 invalidate()
                 answers.invalidatedByHost()
             }
         }
+        if armed { holdFirst = first }
     }
 
     private func time(_ number: UInt64) {
