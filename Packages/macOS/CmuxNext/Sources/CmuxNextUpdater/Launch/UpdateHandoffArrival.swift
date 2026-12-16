@@ -59,6 +59,14 @@ public final class UpdateHandoffArrival {
 
     /// Takes the single-instance claim once the old copy exited (set by `main`: ``SingleInstanceGuard/claimAfterHandoff()``).
     public var claim: (() -> Void)?
+    /// Records a hand-off event as a launch mark (set by `main`: `DebugTimings.markLaunch`, once per name), so
+    /// update-handoff-bench.py counts the rounds that had one: ``shownTimeoutMark``, ``stillMismatchMark`` and the
+    /// browser still's (`BrowserHandoffStill.noStillMark`, `.backstopMark`).
+    public var onLaunchMark: (@MainActor (String) -> Void)?
+    /// The windows showed at the wait's cap (or when the old copy left) before every pane drew.
+    public static let shownTimeoutMark = "handoff.shown_timeout"
+    /// A pane's launch still was not its pane's size or scale, so the swap would jump.
+    public static let stillMismatchMark = "handoff.still_mismatch"
 
     private init(oldPID: pid_t, activates: Bool) {
         self.oldPID = oldPID
@@ -176,6 +184,7 @@ public final class UpdateHandoffArrival {
         let (area, still) = (sizes[0], sizes[1]), s = Int(scale)
         if abs(area.width - still.width) > 2 || abs(area.height - still.height) > 2 {
             Self.log("still size mismatch \(pane) still=\(Int(still.width))x\(Int(still.height))@\(s) pane=\(Int(area.width))x\(Int(area.height))@\(s)")
+            onLaunchMark?(Self.stillMismatchMark)
         }
         return true
     }
@@ -217,6 +226,7 @@ public final class UpdateHandoffArrival {
         let ms = UpdateHandoffRules.milliseconds(ContinuousClock.now - unhidden)
         if case let .showOnTimeout(pending) = verdict {
             Self.log("shown on timeout (\(pending.joined(separator: ", "))) after \(ms) ms")
+            onLaunchMark?(Self.shownTimeoutMark)
         } else {
             Self.log("shown after \(UpdateHandoffRules.milliseconds(ContinuousClock.now - started)) ms (every pane drew \(ms) ms after unhide)")
         }

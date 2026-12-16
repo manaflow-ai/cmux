@@ -255,8 +255,8 @@ extension UpdateHandoffArrival {
         switch pane.currentTabKey.flatMap(pane.existingContent(for:)) {
         case .browser(let entry)?:
             guard let chrome = entry.chrome else { return ("browser", false, false) }
-            let still = BrowserHandoffStill.draws(in: chrome, key: entry.key, pictures: services.cache.pageFrames,
-                                                  name: "browser \(pane.paneKey)", asked: &askedStills, log: Self.log)
+            let still = BrowserHandoffStill.draws(in: chrome, key: entry.key, pictures: services.cache.pageFrames, name: "browser \(pane.paneKey)",
+                                                  asked: &askedStills, mark: { [weak self] in self?.onLaunchMark?($0) }, log: Self.log)
             return ("browser", BrowserHandoffStill.pagePainted(chrome), still)
         case .terminal(let entry)?: return ("terminal", entry.session.diagnostics.isPresentable, false)
         case .conversation(let host)?: return ("home", !host.transcript.holdsFirstRun, false)

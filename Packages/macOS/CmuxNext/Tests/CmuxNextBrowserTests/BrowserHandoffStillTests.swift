@@ -100,9 +100,24 @@ import Testing
     @Test func aPageThatNeverPaintsLosesItsStillAtTheBackstop() async throws {
         let (chrome, window) = pane()
         defer { window.close() }
-        #expect(BrowserHandoffStill.show(try fitting(chrome), in: chrome, limit: .milliseconds(150)))
+        var backstops = 0
+        #expect(BrowserHandoffStill.show(try fitting(chrome), in: chrome, limit: .milliseconds(150)) { backstops += 1 })
         #expect(BrowserHandoffStill.shown(in: chrome) != nil)
         try await wait { BrowserHandoffStill.shown(in: chrome) == nil }
+        #expect(backstops == 1, "the backstop is reported (a launch mark and a log line), once")
+    }
+
+    /// A page that paints in time takes its still down with no backstop report.
+    @Test func aPageThatPaintsReportsNoBackstop() async throws {
+        let (chrome, window) = pane()
+        defer { window.close() }
+        var backstops = 0
+        #expect(BrowserHandoffStill.show(try fitting(chrome), in: chrome, limit: .milliseconds(300)) { backstops += 1 })
+        let engine = MockBrowserEngine()
+        chrome.tab = engine.makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
+        try await wait { BrowserHandoffStill.shown(in: chrome) == nil }
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(backstops == 0)
     }
 
     /// (4) A picture of another size or scale is not shown, and the mismatch is logged with both sizes.
@@ -117,16 +132,19 @@ import Testing
         #expect(BrowserHandoffStill.shown(in: chrome) == nil)
         let (frames, folder) = try await store(wrong, key: "tab_b")
         defer { try? FileManager.default.removeItem(at: folder) }
-        var asked: Set<String> = [], logged: [String] = []
-        _ = BrowserHandoffStill.draws(in: chrome, key: "tab_b", pictures: frames, name: "browser p2", asked: &asked) { logged.append($0) }
+        var asked: Set<String> = [], logged: [String] = [], marked: [String] = []
+        _ = BrowserHandoffStill.draws(in: chrome, key: "tab_b", pictures: frames, name: "browser p2", asked: &asked,
+                                      mark: { marked.append($0) }) { logged.append($0) }
         try await wait { !logged.isEmpty }
         #expect(logged.count == 1)
         #expect(logged[0].hasPrefix("still size mismatch browser p2 still=\(wrong.width)x\(wrong.height)px pane="), "\(logged)")
         #expect(BrowserHandoffStill.shown(in: chrome) == nil)
         // No saved picture at all is logged too.
-        _ = BrowserHandoffStill.draws(in: chrome, key: "tab_none", pictures: frames, name: "browser p3", asked: &asked) { logged.append($0) }
+        _ = BrowserHandoffStill.draws(in: chrome, key: "tab_none", pictures: frames, name: "browser p3", asked: &asked,
+                                      mark: { marked.append($0) }) { logged.append($0) }
         try await wait { logged.count == 2 }
         #expect(logged[1] == "no still for browser p3")
+        #expect(marked == [BrowserHandoffStill.mismatchMark, BrowserHandoffStill.noStillMark], "each is a launch mark the bench counts")
     }
 
     @Test func fitsWithinTwoPointsAtTheScale() throws {

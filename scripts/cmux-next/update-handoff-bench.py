@@ -41,6 +41,10 @@ PAGE_AREA = (0.235, 0.195, 0.975, 0.9)
 # An empty pane is one even color there: the darkest and lightest pixels within this much (a page, a desktop, a
 # composer each span over 100).
 BLANK_SPREAD = 40
+# The new copy's launch marks for each hand-off event the summary counts by round (UpdateHandoffArrival,
+# BrowserHandoffStill): shown at the wait's cap, a still of the wrong size or scale, no saved still, the still's backstop.
+HANDOFF_EVENT_MARKS = {"shown_timeout": "handoff.shown_timeout", "still_mismatch": "handoff.still_mismatch",
+                       "no_still": "handoff.no_still", "still_backstop": "handoff.still_backstop"}
 FFPROBE = next((p for p in ("/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe") if os.path.exists(p)), None)
 
 
@@ -337,6 +341,13 @@ def main():
         medians[arm]["rounds_blank_measured"] = len(read)
         medians[arm]["rounds_with_blank_pane"] = sum(1 for v in read if v > 0) if len(read) == len(mine) else None
         medians[arm]["blank_pane_ms_median_when_blank"] = statistics.median([v for v in read if v > 0]) if any(v > 0 for v in read) else 0
+        # The new copy's hand-off events (UpdateHandoffArrival.onLaunchMark): null unless every round's marks were read.
+        marked = [r for r in mine if isinstance(r.get("new_copy_marks_ms"), dict)]
+        medians[arm]["rounds_marks_read"] = len(marked)
+        for key, mark in HANDOFF_EVENT_MARKS.items():
+            hit = [r["round"] for r in marked if mark in r["new_copy_marks_ms"]]
+            medians[arm][f"rounds_with_{key}"] = len(hit) if len(marked) == len(mine) else None
+            medians[arm][f"rounds_with_{key}_list"] = hit
         medians[arm]["rounds_browser_in_front"] = sum(1 for r in mine if (r.get("scene") or {}).get("browser"))
         # Per scene, counting only the rounds whose scene was in front.
         for want in ("browser", "home"):

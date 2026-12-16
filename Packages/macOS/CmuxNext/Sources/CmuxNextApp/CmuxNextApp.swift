@@ -47,7 +47,7 @@ public struct CmuxNextApp {
         let claim = SingleInstanceGuard.current.resolve(); if case .handOff(let activates) = claim { FileHandle.standardError.write(Data(launchLines.map { $0 + "\n" }.joined().utf8)); SingleInstanceGuard.handOff(activates: activates) } // concurrency-allow: a copy that hands off opens no window and exits: its launch lines on this thread, as before
         if claim == .launchBeside { CEFSecondCopy.refuseStart() }
         // An update hand-off's new copy (RFD 0082 path 1): the old copy holds the claim, Chromium's profile and the control socket until it exits.
-        if case .arrive(let old) = claim { let arrival = UpdateHandoffArrival.begin(oldPID: old, activates: ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] != "1"); arrival.claim = { SingleInstanceGuard.current.claimAfterHandoff() }; CEFSecondCopy.waitForProfile(Task { await UpdateHandoffArrival.untilOldExited() }) }
+        if case .arrive(let old) = claim { let arrival = UpdateHandoffArrival.begin(oldPID: old, activates: ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] != "1"); arrival.claim = { SingleInstanceGuard.current.claimAfterHandoff() }; arrival.onLaunchMark = { DebugTimings.markLaunch($0) }; CEFSecondCopy.waitForProfile(Task { await UpdateHandoffArrival.untilOldExited() }) }
         DebugTimings.markLaunch("main.setup_done") // main_start to here: malloc zone, signals, environment, SingleInstanceGuard
         // Pure launch work (action catalog, string tables) overlaps AppKit's start.
         LaunchWarmup.start(); AcpmuxEnvironment.startBuildHomeAdoption() // the old homes' adoption, before anything awaits it

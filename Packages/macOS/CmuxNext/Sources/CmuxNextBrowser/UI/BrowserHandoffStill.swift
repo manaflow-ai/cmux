@@ -12,6 +12,14 @@ public final class BrowserHandoffStill: NSView {
     private weak var chrome: BrowserChromeView?
     private var frames: FrameClient?
     private let limit = DemandTimer(owner: "browser.handoff-still")
+    /// Runs when the backstop took the still down before the page painted (``show(_:in:limit:onBackstop:)``).
+    private var onBackstop: (@MainActor () -> Void)?
+
+    /// Launch-mark names of the still's events (`UpdateHandoffArrival.onLaunchMark`): no saved picture of the page,
+    /// a picture of another size or scale than the page area, and the backstop taking it down before the page painted.
+    public static let noStillMark = "handoff.no_still"
+    public static let mismatchMark = "handoff.still_mismatch"
+    public static let backstopMark = "handoff.still_backstop"
 
     private init(image: CGImage, chrome: BrowserChromeView) {
         self.image = image
@@ -37,24 +45,27 @@ public final class BrowserHandoffStill: NSView {
 
     /// An update hand-off draws this pane: asks `pictures` once for the page's last picture (the old copy saved it before it
     /// opened this copy) and shows it until the page paints. `asked`, its owner's, holds the pages asked for already; `log`
-    /// names a missing or mismatched picture. True while one shows.
+    /// names a missing or mismatched picture and a backstop, `mark` records each as a launch mark. True while one shows.
     package static func draws(in chrome: BrowserChromeView, key: String, pictures: BrowserPageFrames?, name: String,
-                              asked: inout Set<String>, log: @escaping @MainActor (String) -> Void) -> Bool {
+                              asked: inout Set<String>, mark: @escaping @MainActor (String) -> Void = { _ in },
+                              log: @escaping @MainActor (String) -> Void) -> Bool {
         if shown(in: chrome) != nil { return true }
         guard !pagePainted(chrome), asked.insert(key).inserted else { return false }
         Task { [weak chrome] in
-            guard let image = await pictures?.lastPicture(key) else { return log("no still for \(name)") }
+            guard let image = await pictures?.lastPicture(key) else { mark(noStillMark); return log("no still for \(name)") }
             guard let chrome else { return }
-            if let mismatch = mismatch(image, in: chrome) { return log("still size mismatch \(name) \(mismatch)") }
-            show(image, in: chrome)
+            if let mismatch = mismatch(image, in: chrome) { mark(mismatchMark); return log("still size mismatch \(name) \(mismatch)") }
+            show(image, in: chrome) { mark(backstopMark); log("still backstop \(name): the page did not paint in time") }
         }
         return false
     }
 
-    /// Shows `image` over `chrome`'s page area until the page paints, at most `limit`. False when the page painted already or
-    /// the picture is not the area's size: a picture of another size would show the page scaled or cut (cmux#57419).
+    /// Shows `image` over `chrome`'s page area until the page paints, at most `limit` (then `onBackstop` runs). False when the
+    /// page painted already or the picture is not the area's size: a picture of another size would show the page scaled or
+    /// cut (cmux#57419).
     @discardableResult
-    public static func show(_ image: CGImage, in chrome: BrowserChromeView, limit: Duration = .seconds(15)) -> Bool {
+    public static func show(_ image: CGImage, in chrome: BrowserChromeView, limit: Duration = .seconds(15),
+                            onBackstop: (@MainActor () -> Void)? = nil) -> Bool {
         guard shown(in: chrome) == nil, !pagePainted(chrome), mismatch(image, in: chrome) == nil else { return false }
         let still = BrowserHandoffStill(image: image, chrome: chrome)
         still.autoresizingMask = [.width, .height]
@@ -66,7 +77,12 @@ public final class BrowserHandoffStill: NSView {
         let frames = FrameClient(owner: "browser.handoff-still", isAnimation: false, on: .app) { [weak still] _ in still?.follow() ?? false }
         still.frames = frames
         frames.activate()
-        still.limit.schedule(after: limit, reason: "handoff still backstop") { @MainActor [weak still] in still?.clear() }
+        still.onBackstop = onBackstop
+        still.limit.schedule(after: limit, reason: "handoff still backstop") { @MainActor [weak still] in
+            guard let still else { return }
+            still.onBackstop?()
+            still.clear()
+        }
         return true
     }
 
