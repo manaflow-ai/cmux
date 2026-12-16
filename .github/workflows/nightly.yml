@@ -3340,7 +3340,7 @@ jobs:
     continue-on-error: *same-continue-on-error-20
     env:
       CMUX_SIGNER_INPUTS_ADMITTED: "false"
-      CMUX_CI_XCODE_APP: &xcode-26 ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
+      CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: &required-sdk-major ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_VARIANT: ${{ matrix.variant }}
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
@@ -7054,13 +7054,13 @@ jobs:
         timeout-minutes: 8
         uses: *a-download
         with:
-          name: &signed-checkpoint-name nightly-sealed-arm64-${{ github.run_id }}-1
-          path: &signed-checkpoint-dir ${{ runner.temp }}/nightly-checkpoint-${{ github.run_attempt }}
+          name: nightly-sealed-arm64-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/nightly-checkpoint-${{ github.run_attempt }}
       - name: Authenticate the notarized Nightly checkpoint
         id: checkpoint
         if: steps.checkpoint-download.outcome == 'success' && !env.LEFT_SLOT
         timeout-minutes: 10
-        env: &signed-checkpoint-env
+        env:
           CHECKPOINT_KEY: ${{ secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
           BUILD_SHA: *build-sha
           PREBUILD_SHA256: *builder-digest
