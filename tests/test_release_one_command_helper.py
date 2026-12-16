@@ -81,8 +81,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"ref": "refs/tags/v2.0.0", "object": {"type": "commit", "sha": OTHER_SHA}}]
             if path == "git/refs/tags/v2.0.0" and method == "DELETE":
                 return 0, {}
-            if path == "git/ref/heads/rc/v2.0.0" and method == "GET":
-                return 0, {"ref": "refs/heads/rc/v2.0.0", "object": {"type": "commit", "sha": SHA}}
             if path == "releases" and method == "POST":
                 self.assertEqual(payload["tag_name"], "v2.0.0")
                 self.assertEqual(payload["target_commitish"], SHA)
@@ -126,8 +124,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"id": 444, "tag_name": "v2.0.0", "draft": True, "target_commitish": OTHER_SHA}]
             if path == "git/matching-refs/tags/v2.0.0":
                 return 0, []
-            if path == "git/ref/heads/rc/v2.0.0":
-                return 0, {"ref": "refs/heads/rc/v2.0.0", "object": {"type": "commit", "sha": SHA}}
             raise AssertionError(f"unexpected api {method} {path}")
 
         plan = cli.plan_prepare(
@@ -150,8 +146,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"id": 444, "tag_name": "v2.0.0", "draft": True, "target_commitish": SHA}]
             if path == "git/matching-refs/tags/v2.0.0":
                 return 0, [{"ref": "refs/tags/v2.0.0", "object": {"type": "commit", "sha": OTHER_SHA}}]
-            if path == "git/ref/heads/rc/v2.0.0":
-                return 0, {"object": {"type": "commit", "sha": OTHER_SHA}}
             self.fail(path)
 
         for execute in (False, True):
@@ -173,8 +167,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, [{"id": 444, "tag_name": "v2.0.0", "draft": True, "target_commitish": SHA}]
             if path == "git/matching-refs/tags/v2.0.0":
                 return 0, []
-            if path == "git/ref/heads/rc/v2.0.0":
-                return 0, {"object": {"type": "commit", "sha": SHA}}
             self.fail(path)
 
         plan = cli.plan_prepare(tag="v2.0.0", from_ref=SHA, variants="all",
@@ -193,8 +185,6 @@ class CmuxReleasePrepareTests(unittest.TestCase):
                 return 0, []
             if path == "git/matching-refs/tags/v2.0.1" and method == "GET":
                 return 0, []
-            if path == "git/ref/heads/rc/v2.0.1" and method == "GET":
-                return 0, {"ref": "refs/heads/rc/v2.0.1", "object": {"type": "commit", "sha": SHA}}
             if path == "releases" and method == "POST":
                 return 0, {"id": 929292}
             raise AssertionError(f"unexpected api {method} {path}")
@@ -249,7 +239,7 @@ class CmuxReleaseCheckAndPublishTests(unittest.TestCase):
             "event": "workflow_dispatch",
             "workflow_id": 227907677,
             "path": ".github/workflows/release.yml",
-            "head_branch": "rc/v2.0.0",
+            "head_branch": "feat-cmux-next",
             "head_sha": SHA,
             "head_repository": {"id": 1144115288},
         }
