@@ -3153,6 +3153,7 @@ jobs:
             /scripts/ci/run_with_timeout.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/ensure-setup-node.sh
+            /.gitmodules
       - name: Check out the kit scripts
         if: steps.mirror.outputs.served != 'true'
         uses: *a-checkout
@@ -7317,12 +7318,14 @@ jobs:
       id-token: write
     steps:
       - uses: *a-checkout
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/
+            /.gitmodules
             /scripts/ci/deadline_http.py
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/timeout.sh
