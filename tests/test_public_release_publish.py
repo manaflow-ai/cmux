@@ -256,7 +256,7 @@ class Handoff(unittest.TestCase):
         cases = [
             (sha, p.BLOBS[".github/scripts/public_release_prepare.py"]) for sha in p.TAG_BRIDGE_PRODUCERS
         ] + [
-            (p.ZERO_REST_PREPARE_PRODUCER[p.PRODUCER], p.PREPARE_ZERO_REST),
+            (sha, p.PREPARE_ZERO_REST) for sha in p.ZERO_REST_PREPARE_PRODUCERS
         ]
         for workflow_sha, prepare_sha in cases:
             workflow["sha"] = workflow_sha
@@ -284,10 +284,16 @@ class Handoff(unittest.TestCase):
                     self.promote(True)
                     self.assertFalse(self.writes)
 
-        # Tampered tag-bridge selector is rejected for every reviewed workflow blob.
+        # Tampered tag-bridge selector or mismatched prepare script is rejected.
         workflow["sha"] = p.TAG_BRIDGE_PRODUCERS[-1]
         self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
         self.api[selector] = {"sha": "f" * 40}
+        with self.assertRaisesRegex(ValueError, "unreviewed producer"):
+            self.promote(False)
+
+        workflow["sha"] = p.ZERO_REST_PREPARE_PRODUCERS[-1]
+        self.api[selector] = {"sha": p.TAG_BRIDGE_SELECTOR}
+        self.api[preparer] = {"sha": p.BLOBS[".github/scripts/public_release_prepare.py"]}
         with self.assertRaisesRegex(ValueError, "unreviewed producer"):
             self.promote(False)
 
