@@ -278,7 +278,7 @@ public final class NativeBrowserTabs {
             let current = entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
             return (reserved || current) && (models[other]?.problem == nil || reserved)
         }
-        if owner && shownThere {
+        if shownThere {
             return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first."))
         }
         return .forwarded
