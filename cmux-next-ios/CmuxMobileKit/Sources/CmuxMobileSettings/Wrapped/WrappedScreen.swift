@@ -120,8 +120,8 @@ struct WrappedCloseButton: View {
     }
 }
 
-/// The cards as a story: progress segments on top, tap right for the next card and left for the
-/// previous, touch and hold to pause. Cards advance on their own unless VoiceOver runs; the last card
+/// The cards as a story: progress segments on top, tap right (or swipe left) for the next card and tap
+/// left (or swipe right) for the previous, touch and hold to pause. Cards advance on their own unless VoiceOver runs; the last card
 /// (the share card) stays.
 struct WrappedStory: View {
     let year: WrappedYear
@@ -167,9 +167,12 @@ struct WrappedStory: View {
                         .contentShape(Rectangle())
                         .id(card)
                         .transition(cardTransition)
+                        // Left third back, the rest forward; on the share card (its own buttons) only back.
                         .gesture(SpatialTapGesture().onEnded { tap in
-                            if tap.location.x < proxy.size.width * 0.3 { previous() } else { next() }
-                        }, isEnabled: card != .summary)
+                            if tap.location.x < proxy.size.width * 0.3 { previous() } else if card != .summary { next() }
+                        })
+                        // A sideways swipe pages too, on every card: right goes back, left forward.
+                        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded(swiped))
                         .onLongPressGesture(minimumDuration: 0.25, maximumDistance: 12, perform: {}, onPressingChanged: { pressing in
                             setHeld(pressing)
                         })
@@ -220,6 +223,7 @@ struct WrappedStory: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(wl("Card \(index + 1) of \(cards.count)")))
+            .accessibilityIdentifier("wrapped.progress")
             HStack(spacing: 8) {
                 Spacer()
                 if card != .summary {
@@ -251,6 +255,13 @@ struct WrappedStory: View {
         forward = true
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.5)) { index += 1 }
         restartClock()
+    }
+
+    /// A mostly sideways drag past 60 pt pages; a vertical one is the card's scroll.
+    private func swiped(_ drag: DragGesture.Value) {
+        let dx = drag.translation.width, dy = drag.translation.height
+        guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
+        if dx > 0 { previous() } else { next() }
     }
 
     private func previous() {

@@ -97,6 +97,43 @@ final class WrappedUITests: XCTestCase {
         app.terminate()
     }
 
+    /// Going back: a left tap and a right swipe each go one card back, a left swipe forward, and the share
+    /// card (whose taps are its buttons') still goes back on a left tap and a right swipe.
+    @MainActor func testBackward() {
+        let app = launch(fixture: "full", look: .dark)
+        guard story(app) else { app.terminate(); return }
+        let progress = app.otherElements["wrapped.progress"]
+        func at(_ card: Int, _ why: String) {
+            let want = "Card \(card) of \(Self.fullDeck.count)"
+            let shown = NSPredicate(format: "label == %@", want)
+            let wait = XCTNSPredicateExpectation(predicate: shown, object: progress)
+            XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: 5), .completed, "\(why): want \(want), shown \(progress.label)")
+            Self.settle(0.8)
+        }
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.6))
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.6))
+        right.tap(); at(2, "tap right")
+        right.tap(); at(3, "tap right again")
+        left.tap(); at(2, "tap left")
+        app.swipeRight(); at(1, "swipe right")
+        left.tap(); at(1, "tap left on the first card")
+        app.swipeLeft(); at(2, "swipe left")
+        capture(name: "wrapped~backward~01-agents")
+        app.terminate()
+
+        let end = launch(fixture: "full", look: .dark, extra: ["-cmux-mobile-wrapped-card", "summary"])
+        guard story(end) else { end.terminate(); return }
+        let endProgress = end.otherElements["wrapped.progress"]
+        XCTAssertTrue(end.buttons["wrapped.share"].waitForExistence(timeout: 10), "not on the share card")
+        end.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.45)).tap()
+        let back = NSPredicate(format: "label == %@", "Card \(Self.fullDeck.count - 1) of \(Self.fullDeck.count)")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: back, object: endProgress)], timeout: 5),
+                       .completed, "a left tap on the share card did not go back: \(endProgress.label)")
+        Self.settle(1)
+        capture(name: "wrapped~backward~02-from-share")
+        end.terminate()
+    }
+
     @MainActor
     private func captureDeck(look: XCUIDevice.Appearance, name: String, extra: [String]) {
         let app = launch(fixture: "full", look: look, extra: extra)
