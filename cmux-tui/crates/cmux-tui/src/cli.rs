@@ -31,6 +31,8 @@ mod agents;
 #[cfg(unix)]
 mod agents_doctor;
 #[cfg(unix)]
+mod api_registry;
+#[cfg(unix)]
 mod api_tokens;
 #[cfg(unix)]
 mod app;
@@ -975,6 +977,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
     // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
     if let Some(code) = agent_card_cmd::run_if_requested(args) {
+        return code;
+    }
+    #[cfg(unix)]
+    if let Some(code) = api_registry::run_if_requested(args) {
         return code;
     }
     // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
