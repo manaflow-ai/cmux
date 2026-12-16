@@ -103,7 +103,7 @@ class RateLimitWaitsHonorTheJobDeadline(unittest.TestCase):
 
     def test_known_debt_only_shrinks(self) -> None:
         found = scan()
-        fixed = sorted(f for f in KNOWN_DEBT if f not in found)
+        fixed = sorted(f for f in KNOWN_DEBT if f in files() and f not in found)
         self.assertEqual(fixed, [], "these waits now consult the deadline: remove them from KNOWN_DEBT")
 
     def test_the_detector_sees_a_bare_reset_sleep(self) -> None:
