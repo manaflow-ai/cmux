@@ -188,7 +188,6 @@ mod ext;
 mod extra_help;
 mod federation;
 mod fix_command;
-// GitHub reads signed in with the person's own login, else git's transport (cli/github_read.rs).
 #[cfg(unix)]
 mod frontend_browser;
 pub(crate) mod github_read;
@@ -1542,8 +1541,7 @@ pub(super) fn listed_scope(help: &str, scope: &str) -> bool {
     })
 }
 
-/// A `cmux-tui` scope named through `cmux`, which refuses it by name
-/// instead of calling it unknown.
+/// A `cmux-tui` scope named through `cmux`, which refuses it by name instead of calling it unknown.
 fn not_in_cmux(scope: &str) -> UsageError {
     UsageError::new(
         crate::localization::catalog().local_server.scope_not_in_cmux.replace("{scope}", scope),
