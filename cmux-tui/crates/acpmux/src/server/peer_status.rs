@@ -119,6 +119,11 @@ pub(crate) async fn host_health_with(
     if let Some(problems) = super::machine_health::problems().await {
         v.set("problems", problems);
     }
+    // Ready warm lane slots by repo (`placement/lane_slots.rs`): the router sends a lane of a
+    // repo to a host holding one. None while `wt` keeps no fresh file here.
+    if let Some(slots) = crate::placement::lane_slots::read_now().await {
+        v.set("laneSlots", slots);
+    }
     // The harnesses whose sign-in is broken here (`placement::sign_in`): placement skips this
     // machine for a new lane of one of them. A Claude session started here from another machine
     // would also fail at create with no sign-in (`claude_cloud_auth::remote_sign_in_missing`):

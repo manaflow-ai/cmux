@@ -962,6 +962,10 @@ pub enum Command {
     /// archives.
     #[command(subcommand, aliases = aliases::WORKTREE)]
     Worktree(crate::cli::worktree::WorktreeCmd),
+    /// Warm lane slots: `plan`, the router's target of ready checkouts for a host (RFD 0220).
+    /// Plumbing for `wt slots fill`, so hidden from help.
+    #[command(subcommand, hide = true)]
+    Slots(crate::cli::slots::SlotsCmd),
     /// Keep this machine's disk under budget: status, clean, why, tick (the headless pass a
     /// timer runs), install-timer. `cmux care ...` is the same.
     #[command(subcommand)]

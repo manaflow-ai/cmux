@@ -55,6 +55,16 @@ fn a_peer_row_keeps_what_its_host_cannot_sign_in() {
     assert!(v.get("junk").is_none());
 }
 
+/// A peer's row keeps its ready warm lane slots, bounded, which the pick's locality reads
+/// (`placement::place_ranked`); a row without them has none.
+#[test]
+fn a_peer_row_keeps_its_ready_lane_slots_bounded() {
+    let v = trim(serde_json::json!({"cpus": 4, "laneSlots": {"cmux": 2, "Bad Name": 1}}));
+    assert_eq!(v["laneSlots"], serde_json::json!({"cmux": 2}));
+    assert!(trim(serde_json::json!({"cpus": 4})).get("laneSlots").is_none());
+    assert!(trim(serde_json::json!({"laneSlots": "cmux"})).get("laneSlots").is_none());
+}
+
 /// The hub heartbeat carries `signIn` too: a hub-listed lane host with no sign-in for a remote
 /// start is left out of a Claude pick (2026-11-29, fleet-arm helpers on two lane hosts).
 #[test]

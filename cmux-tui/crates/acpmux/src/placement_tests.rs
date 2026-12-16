@@ -1247,3 +1247,69 @@ fn lane_tools_missing_reads_declared_derived_and_unused() {
     assert!(lane_tools_missing(None, "bare").is_empty());
     assert!(lane_tools_missing(Some(&registry()), "small").is_empty());
 }
+
+/// `health` with `laneSlots` as a host's reading carries them (`lane_slots.rs`).
+fn with_slots(mut h: Value, slots: Value) -> Value {
+    h["laneSlots"] = slots;
+    h
+}
+
+#[test]
+fn a_lane_goes_to_a_host_with_a_ready_slot_of_its_repo_ahead_of_more_room() {
+    // big has more room; small holds a ready cmux slot. A cmux lane goes to small, where its
+    // `wt new` takes the ready checkout (13.5 s against 59.7 s); any other lane still goes by room.
+    let cands = [
+        c("big", with_slots(health(60.0, 32, 2.0, 400.0, 0), json!({"cmux": 0, "cmux-infra": 1}))),
+        c("small", with_slots(health(16.0, 8, 0.2, 200.0, 0), json!({"cmux": 2}))),
+    ];
+    let reg = registry();
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, Some("manaflow-ai/cmux"));
+    assert_eq!(v["pick"], "small", "{v:#}");
+    assert_eq!(v["repo"], "cmux", "{v:#}");
+    assert_eq!(v["laneSlots"], 2, "{v:#}");
+    assert!(v["why"].as_str().unwrap().ends_with(", 2 ready cmux lane slots"), "{v:#}");
+    assert_eq!(host(&v, "big")["laneSlots"], 0, "{v:#}");
+    // No repo asked: slots weigh nothing, and the most room wins as before.
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, None);
+    assert_eq!(v["pick"], "big", "{v:#}");
+    assert!(v["repo"].is_null() && host(&v, "small")["laneSlots"].is_null(), "{v:#}");
+    assert_eq!(place(&cands, Some(&reg), Work::Agent)["pick"], "big");
+    // A cmux-infra lane: big holds its slot.
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, Some("infra"));
+    assert_eq!(v["pick"], "big", "{v:#}");
+    assert!(v["why"].as_str().unwrap().ends_with(", 1 ready cmux-infra lane slot"), "{v:#}");
+}
+
+#[test]
+fn a_slot_never_beats_the_lane_cap_and_unknown_slots_count_as_none() {
+    let reg = registry();
+    // small has a slot but is at its cap of 12 with no headroom; big is under its cap.
+    let full = with_slots(health(16.0, 8, 0.2, 200.0, 12), json!({"cmux": 3}));
+    let cands = [c("big", health(60.0, 32, 2.0, 400.0, 0)), c("small", full)];
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, Some("cmux"));
+    assert_eq!(v["pick"], "big", "{v:#}");
+    // A host whose reading has no laneSlots (an older build, a stale file) is unknown: no slot.
+    let cands =
+        [c("big", health(60.0, 32, 2.0, 400.0, 0)), c("small", health(16.0, 8, 0.2, 200.0, 0))];
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, Some("cmux"));
+    assert_eq!(v["pick"], "big", "{v:#}");
+    assert!(host(&v, "big")["laneSlots"].is_null(), "{v:#}");
+    // A slot on a host passed over for its budget does not bring it back.
+    let mut over = with_slots(health(30.0, 15, 1.0, 300.0, 0), json!({"cmux": 1}));
+    over["pressure"] = json!({"ok": false, "over": ["cpu"], "cores": 15});
+    let cands = [c("desk", over), c("small", health(16.0, 8, 0.2, 200.0, 0))];
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, Some("cmux"));
+    assert_eq!(v["pick"], "small", "{v:#}");
+    assert!(host(&v, "desk")["laneSlots"].is_null(), "{v:#}");
+}
+
+#[test]
+fn between_two_hosts_with_slots_the_room_count_decides() {
+    let reg = registry();
+    let cands = [
+        c("small", with_slots(health(16.0, 8, 0.2, 200.0, 0), json!({"cmux": 4}))),
+        c("big", with_slots(health(60.0, 32, 2.0, 400.0, 0), json!({"cmux": 1}))),
+    ];
+    let v = place_ranked(&cands, &[], Some(&reg), Work::Agent, Some("cmux"));
+    assert_eq!(v["pick"], "big", "{v:#}");
+}

@@ -137,6 +137,7 @@ pub mod cmux_forward;
 #[cfg(all(test, acpmux_tests_cli))]
 mod skill_coverage_tests;
 pub use crate::ssh_join;
+pub mod slots;
 pub mod stdio;
 pub mod task;
 pub mod task_wait;
