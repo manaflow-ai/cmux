@@ -49,3 +49,23 @@ fn spring_arrival_preserves_invalid_tuning_fallback_and_cap() {
     }
     assert_eq!(spring_arrival(SpringParameters::new(100., 1.5)), 5.);
 }
+
+// Timing only (ignored by default): cargo test --release -p cmux-motion --test spring_arrival -- --ignored --nocapture
+#[test]
+#[ignore]
+fn time_spring_arrival_across_supported_tunings() {
+    let started = std::time::Instant::now();
+    let mut sum = 0.;
+    for r in 1..=200 {
+        for d in 0..=50 {
+            sum += spring_arrival(SpringParameters::new(
+                f64::from(r) * 0.01,
+                1. + f64::from(d) * 0.01,
+            ));
+        }
+    }
+    println!(
+        "spring_arrival timing: 10,200 tunings in {:.1} ms (sum {sum:.3})",
+        started.elapsed().as_secs_f64() * 1e3
+    );
+}
