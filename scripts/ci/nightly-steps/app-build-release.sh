@@ -304,7 +304,8 @@ fi
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
   local settings=()
-  local caching=YES
+  # The host root builds without the cache: a replayed job is never in the driver's record (app-host-build-root.sh).
+  local caching="${host_root_compilation_cache:-YES}"
   if [[ "$disable_fleet_cache" == 2 ]]; then
     caching=NO
   elif [[ "$disable_fleet_cache" != 1 ]]; then

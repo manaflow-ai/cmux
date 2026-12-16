@@ -32,23 +32,26 @@ derived_data=build-universal
 # compare the contents of a file whose time changed with the hash in its build record, so only edited files and the
 # files that depend on them compile. The flag joins the build's one OTHER_SWIFT_FLAGS (a second one on the command
 # line would replace the first).
-# Hashing alone did not stop it (cmux-infra#9669): one nightly Mac built c89108b8 then 7ebfdf92, no app Swift file changed,
-# the same swiftc arguments, and all 10,945 files still compiled, each a compilation cache replay (xcodebuild 351 s).
-# -driver-show-incremental prints the driver's reason for each file it schedules ("remark: Incremental
-# compilation: ..."), which names what resets it; one or two nightlies of remarks, then the fix that reads them.
+#
+# The compilation cache is off in the host root (host_root_compilation_cache, read by app-build-release.sh). The
+# driver records a job Xcode replayed from the cache as never run, so the next build schedules that file again
+# ("Scheduling noncascading build", -driver-show-incremental, cmux-infra#9700), replays it again, and so on: every
+# build compiled every file, 10,934-10,948 SwiftCompile tasks (2026-12-16). The files the cache missed and the
+# compiler really built were the only ones the next build skipped: the 1,264 CmuxNextApp files of job 153859333847
+# were all misses, and job 153873915068 on the same root skipped all 1,264 and rebuilt the 17 CMUXAuthCore files that
+# 153859333847 had replayed. Without the cache, the kept DerivedData and the driver's own record decide, and a build
+# compiles only what changed and what depends on it. The fallback DerivedData (no kept root) keeps the cache.
 nightly_host_root_swift_file_hashing() {
-  local flag i
+  local flag=-enable-incremental-file-hashing i
   declare -p notary_test_flags >/dev/null 2>&1 && (( ${#notary_test_flags[@]} > 0 )) || return 0
-  for flag in -enable-incremental-file-hashing -driver-show-incremental; do
-    for i in "${!notary_test_flags[@]}"; do
-      if [[ "${notary_test_flags[i]}" == OTHER_SWIFT_FLAGS=* ]]; then
-        [[ " ${notary_test_flags[i]} " == *" $flag "* ]] || notary_test_flags[i]+=" $flag"
-        continue 2
-      fi
-    done
-    # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
-    notary_test_flags=("OTHER_SWIFT_FLAGS=\$(inherited) $flag" "${notary_test_flags[@]}")
+  for i in "${!notary_test_flags[@]}"; do
+    if [[ "${notary_test_flags[i]}" == OTHER_SWIFT_FLAGS=* ]]; then
+      [[ " ${notary_test_flags[i]} " == *" $flag "* ]] || notary_test_flags[i]+=" $flag"
+      return 0
+    fi
   done
+  # shellcheck disable=SC2016 # $(inherited) is an Xcode build setting, not a shell expansion
+  notary_test_flags=("OTHER_SWIFT_FLAGS=\$(inherited) $flag" "${notary_test_flags[@]}")
 }
 # Fixed reasons only. The earlier slot prepare does not identify the host tree used for Release.
 host_fallback=not_enabled
@@ -91,6 +94,8 @@ nightly_host_root_take() {
     # Each slot's checkout has its own file times: compare contents (release-compile-fleet-cas.sh).
     export XCBUILD_FILE_SYSTEM_MODE=checksum-only
     nightly_host_root_swift_file_hashing
+    # shellcheck disable=SC2034 # read by app-build-release.sh
+    host_root_compilation_cache=NO
     if [[ "${CMUX_NEXT_ACPMUX_BIN:-}" == "$workspace/"* ]]; then
       export CMUX_NEXT_ACPMUX_BIN="$build_root/${CMUX_NEXT_ACPMUX_BIN#"$workspace/"}"
     fi

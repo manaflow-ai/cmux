@@ -610,7 +610,8 @@ class HostBuildRoot(unittest.TestCase):
             'set -euo pipefail\n'
             + (f'notary_test_flags=({" ".join(shlex.quote(f) for f in flags)})\n' if flags is not None else '')
             + 'source scripts/ci/nightly-steps/app-host-build-root.sh\n'
-            + ("printf 'flag=%s\\n' \"${notary_test_flags[@]}\"\n" if flags is not None else '')
+            + ("printf 'flag=%s\\n' \"${notary_test_flags[@]}\"; echo \"cache=${host_root_compilation_cache:-YES}\"\n"
+               if flags is not None else '')
             + 'echo "root=$host_root"\n'
             'kept=no; [[ -f "$derived_data/Build/Intermediates.noindex/a.o" ]] && kept=yes\n'
             'echo "kept=$kept"\n'
@@ -655,12 +656,13 @@ class HostBuildRoot(unittest.TestCase):
     def test_the_host_root_has_swift_compare_file_contents_not_times(self):
         """Each slot's checkout has its own file times and swift-driver compares times: every nightly compiled every
         Swift file on a kept DerivedData (runs 49876653763 and 49880672575, 504-536 s). The host root's build hashes
-        contents, in the one OTHER_SWIFT_FLAGS."""
+        contents, in the one OTHER_SWIFT_FLAGS, and builds without the compilation cache, whose replays the driver
+        never records as built. A slot in its own tree keeps the cache."""
         out = self.build('1', flags=['OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A', 'build'])
-        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A -enable-incremental-file-hashing -driver-show-incremental\nflag=build\n', out)
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -DCMUX_A -enable-incremental-file-hashing\nflag=build\ncache=NO\n', out)
         self.commit({'Sources/a.swift': 'let a = 2\n'})
         out = self.build('2', flags=['build'])
-        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing -driver-show-incremental\nflag=build\n', out)
+        self.assertIn('flag=OTHER_SWIFT_FLAGS=$(inherited) -enable-incremental-file-hashing\nflag=build\ncache=NO\n', out)
         # A slot that cannot take the root builds in its own tree with its settings as they were.
         busy = self.root / 'busy'
         busy.mkdir()
@@ -670,7 +672,7 @@ class HostBuildRoot(unittest.TestCase):
             out = self.build('1', flags=['build'], hold=busy)
         self.assertIn('flag=build\n', out)
         self.assertNotIn('file-hashing', out)
-        self.assertNotIn('show-incremental', out)
+        self.assertIn('cache=YES\n', out)
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
