@@ -193,14 +193,30 @@ image_tag=$(pin image tag)
 image_digest=$(pin image digest)
 base="cu-bench-base-${image_tag//./-}"
 # A pull that was cut short leaves a base Lume still calls provisioning: delete it and pull again.
-base_status=$(lume get "$base" -f json 2>/dev/null | python3 -I -c '
+base_status_now() {
+  lume get "$base" -f json 2>>"$out/lume-get.log" | python3 -I -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
 except ValueError:
     data = None
 row = data[0] if isinstance(data, list) and data else data
-print(row.get("status", "") if isinstance(row, dict) else "")' 2>/dev/null)
+print(row.get("status", "") if isinstance(row, dict) else "")' 2>/dev/null
+}
+base_status=$(base_status_now)
+# An empty answer means "pull" only when the base is not on disk. One `lume get` that answered nothing
+# while the base's folder was there started a 23 GB pull over a good base (2026-12-15), and the base
+# was gone. A base on disk that Lume will not read after three tries stops the run instead.
+for _ in 1 2; do
+  [[ -z "$base_status" && -d "$lume_home/.lume/$base" ]] || break
+  sleep 5
+  base_status=$(base_status_now)
+done
+if [[ -z "$base_status" && -d "$lume_home/.lume/$base" ]]; then
+  tail -5 "$out/lume-get.log" 2>/dev/null
+  finish "lume get does not read the base $base on disk (lume-get.log); it was not pulled again"
+  exit 4
+fi
 # A base counts only with the digest file this script writes after checking what Lume pulled.
 base_digest_file="$lume_home/$base.digest"
 if [[ -n "$base_status" && ( "$base_status" != stopped || "$(cat "$base_digest_file" 2>/dev/null)" != "$image_digest" ) ]]; then
