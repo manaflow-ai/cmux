@@ -728,10 +728,16 @@ public final class NativeMarkdownView: UIView {
         fillLabels(all: false)
     }
 
-    /// How far past what the window shows a label gets its text before it scrolls in: a few frames of a fast
-    /// fling. The link sets those that come within it each frame, so a frame draws about what the scroll
-    /// brought in, not a screen or more of text at once.
-    static let fillMargin: CGFloat = 320
+    /// How far past what the window shows a label gets its text before it scrolls in, either way. The link
+    /// sets those that come within it each frame, so a frame draws about what the scroll brought in, not a
+    /// screen or more of text at once.
+    static let fillMargin: CGFloat = 480
+    /// Ahead of a moving view (the side its text comes in from), the band reaches this many frames of its
+    /// last frame's motion, when that is farther than `fillMargin`: a fast fling (10,000 pt/s, 83 pt a
+    /// frame at 120 Hz) brings no label in before its text was set.
+    static let fillFramesAhead: CGFloat = 12
+    /// Where this view was in its window at the last fill (its motion since).
+    private var lastWindowY: CGFloat?
 
     /// Sets the text of the waiting labels near what the window shows (`fillMargin` above and below it), and with
     /// `tick` one more, the nearest; the rest wait for the display link, a frame at a time. `all`: every one now
@@ -744,7 +750,10 @@ public final class NativeMarkdownView: UIView {
             return
         }
         let shown = visibleRect()
-        let near = shown.map { $0.insetBy(dx: 0, dy: -Self.fillMargin) }
+        let windowY = window.map { convert(bounds.origin, to: $0).y }
+        let moved = windowY.flatMap { now in lastWindowY.map { now - $0 } } ?? 0
+        lastWindowY = windowY
+        let near = shown.map { Self.band(shown: $0, moved: moved) }
         for index in unfilled.keys.sorted() where all || near.map({ labels[index].frame.intersects($0) }) == true {
             labels[index].attributedText = unfilled.removeValue(forKey: index)
         }
@@ -755,7 +764,36 @@ public final class NativeMarkdownView: UIView {
             }
         }
         if unfilled.isEmpty { stopFilling() } else if fillLink == nil, window != nil { startFilling() }
+        #if DEBUG
+        if Self.onBlank != nil, !unfilled.isEmpty { Self.waiting.add(self) }
+        #endif
     }
+
+    /// The labels to fill around `shown` (this view's coordinates) for a view that moved `moved` points down
+    /// its window since the last frame: `fillMargin` either side, and ahead of the motion (below when it
+    /// moves up) `fillFramesAhead` frames of it.
+    public static func band(shown: CGRect, moved: CGFloat) -> CGRect {
+        let ahead = max(fillMargin, abs(moved) * fillFramesAhead)
+        let above = moved > 0 ? ahead : fillMargin
+        let below = moved < 0 ? ahead : fillMargin
+        return CGRect(x: shown.minX, y: shown.minY - above, width: shown.width, height: shown.height + above + below)
+    }
+
+    #if DEBUG
+    /// Called before each commit with how many labels the window shows without their text (the chat bench
+    /// counts them; nil: not looked for).
+    public static var onBlank: ((Int) -> Void)? {
+        didSet { if onBlank != nil { BlankWatch.start() } }
+    }
+    /// The views with labels waiting, for `onBlank`.
+    fileprivate static var waiting = NSHashTable<NativeMarkdownView>.weakObjects()
+
+    /// Labels the window shows that have no text yet.
+    fileprivate var blankShown: Int {
+        guard let shown = visibleRect(), shown.height > 0 else { return 0 }
+        return unfilled.keys.filter { labels[$0].frame.intersects(shown) }.count
+    }
+    #endif
 
     /// The part of this view the window shows, in its own coordinates (a zero-height line at the nearer edge
     /// when it is off screen; nil when it is in no window).
@@ -794,6 +832,38 @@ public final class NativeMarkdownView: UIView {
         if !unfilled.isEmpty { fill(all: false, tick: false) }
     }
 }
+
+#if DEBUG
+/// Counts, just before each Core Animation commit (after every display link of the frame), the labels the
+/// window shows without their text (`NativeMarkdownView.onBlank`).
+@MainActor
+private enum BlankWatch {
+    static var observer: CFRunLoopObserver?
+
+    static func start() {
+        guard observer == nil else { return }
+        // Core Animation commits at order 2,000,000 of the main run loop's before-waiting observers.
+        let made = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_999) { _, _ in
+            MainActor.assumeIsolated { check() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
+        observer = made
+    }
+
+    static func check() {
+        guard let onBlank = NativeMarkdownView.onBlank else { return }
+        var blank = 0
+        for view in NativeMarkdownView.waiting.allObjects {
+            if view.unfilledLabels == 0 || view.window == nil {
+                NativeMarkdownView.waiting.remove(view)
+                continue
+            }
+            blank += view.blankShown
+        }
+        if blank > 0 { onBlank(blank) }
+    }
+}
+#endif
 
 /// `NativeMarkdownView`'s display link target, held weakly so the link never keeps the view.
 private final class NativeLabelFillTarget: NSObject {
