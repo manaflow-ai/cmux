@@ -29,12 +29,35 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_steps  # noqa: E402
 
 WRAPPER = ROOT / "scripts/ci/new_red_only.sh"
-ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
+
+
+def without_gate_env(env):
+    """env less every variable scripts/ci/new_red_only.sh reads or hands its command, and CI_STEP_DEADLINE, which
+    ci_steps.py hands the gate. A test run inside the gate's base pass or its run-it-again-alone pass inherits them,
+    and the gate fixtures it spawns then take that pass's branch: cmux#85529 (job 153349555317) recorded
+    ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too."""
+    gate = (Path(__file__).resolve().parents[1] / "scripts/ci/new_red_only.sh").read_text()
+    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
+             *re.findall(r'\b([A-Z][A-Z0-9_]*)="\$', gate)}
+    return {key: value for key, value in env.items()
+            if key not in names and not re.match(r"(?:CMUX_)?NEW_RED_ONLY_", key)}
+
+
+ENV = {**without_gate_env(os.environ), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
        "GIT_COMMITTER_EMAIL": "t@x", "ROUTER_ONLY": ""}
 
 
 def git(cwd, *args):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=ENV)
+
+
+class GateEnvTest(unittest.TestCase):
+    def test_every_variable_the_gate_passes_is_dropped(self):
+        passed = {"CMUX_NEW_RED_ONLY_HEAD_OUT": "h", "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "r", "CMUX_GUARDS_HEAD_SHA": "s",
+                  "CMUX_NEW_RED_ONLY_RESUME": "0", "NEW_RED_ONLY_RECHECK": "0", "NEW_RED_ONLY_MARGIN_S": "0",
+                  "NEW_RED_ONLY_EXIT_ONLY": "x", "NEW_RED_ONLY_BASE_TIER": "1", "CI_STEP_DEADLINE": "1"}
+        self.assertEqual(without_gate_env({**passed, "PATH": "/bin"}), {"PATH": "/bin"})
+        self.assertFalse(set(passed) & set(ENV))
 
 
 class WrapperTest(unittest.TestCase):

@@ -3,6 +3,7 @@
 import contextlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,18 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import focused_tests  # noqa: E402
 
 STEP_INPUTS = "ci/test-reads.txt"
+
+
+def without_gate_env(env):
+    """env less every variable scripts/ci/new_red_only.sh reads or hands its command, and CI_STEP_DEADLINE, which
+    ci_steps.py hands the gate. A test run inside the gate's base pass or its run-it-again-alone pass inherits them,
+    and the gate fixtures it spawns then take that pass's branch: cmux#85529 (job 153349555317) recorded
+    ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too."""
+    gate = (Path(__file__).resolve().parents[1] / "scripts/ci/new_red_only.sh").read_text()
+    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
+             *re.findall(r'\b([A-Z][A-Z0-9_]*)="\$', gate)}
+    return {key: value for key, value in env.items()
+            if key not in names and not re.match(r"(?:CMUX_)?NEW_RED_ONLY_", key)}
 
 
 def _workflows_checking_out(name: str) -> list[str]:
@@ -771,8 +784,7 @@ class ReplayOutputTests(unittest.TestCase):
             paths = root / "changed.txt"
             paths.write_text("workflow.yml\n")
             child_env = {
-                name: value for name, value in os.environ.items()
-                if name not in (step.HEAD_OUT_ENV, step.SHARD_ENV)
+                name: value for name, value in without_gate_env(os.environ).items() if name != step.SHARD_ENV
             }
             result = subprocess.run(
                 [sys.executable, "-E", str(launcher), "--paths-file", str(paths)],

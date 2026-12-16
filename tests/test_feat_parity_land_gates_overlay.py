@@ -8,6 +8,7 @@ apt-retry.sh: 63 test files red that ci-stable passes. After: the overlaid files
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,20 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "feat-parity-check.sh"
+
+
+def without_gate_env(env):
+    """env less every variable scripts/ci/new_red_only.sh reads or hands its command, and CI_STEP_DEADLINE, which
+    ci_steps.py hands the gate. A test run inside the gate's base pass or its run-it-again-alone pass inherits them,
+    and the gate fixtures it spawns then take that pass's branch: cmux#85529 (job 153349555317) recorded
+    ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too."""
+    gate = (Path(__file__).resolve().parents[1] / "scripts/ci/new_red_only.sh").read_text()
+    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
+             *re.findall(r'\b([A-Z][A-Z0-9_]*)="\$', gate)}
+    return {key: value for key, value in env.items()
+            if key not in names and not re.match(r"(?:CMUX_)?NEW_RED_ONLY_", key)}
+
+
 REPLAY_STEPS_TEMPLATE = """import subprocess
 import sys
 TABLE = "t"
@@ -63,7 +78,7 @@ class LandGatesCarryTheOverlay(unittest.TestCase):
         git(self.work, "commit", "-qm", "the pull request")
 
     def gates(self):
-        env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="")
+        env = dict(without_gate_env(os.environ), CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="")
         env.pop("CMUX_CI_STABLE_ROOT", None)
         return subprocess.run(["bash", str(SCRIPT), "land-gates", self.base], cwd=self.work, env=env,
                               capture_output=True, text=True, timeout=120)
@@ -108,7 +123,7 @@ raise SystemExit(1)
             git(self.work, "add", "tests")
         git(self.work, "commit", "-qm", "candidate guard")
 
-        env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="true", CMUX_CI_STABLE_ROOT=str(root))
+        env = dict(without_gate_env(os.environ), CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="true", CMUX_CI_STABLE_ROOT=str(root))
         got = subprocess.run(["bash", str(scripts / SCRIPT.name), "land-gates", base], cwd=self.work, env=env,
                              capture_output=True, text=True, timeout=120)
         self.assertEqual((tests / "guard.py").read_text(), guard_source("current"))
