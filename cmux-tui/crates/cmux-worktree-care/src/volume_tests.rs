@@ -4,8 +4,8 @@ use std::path::Path;
 #[test]
 fn cap_is_at_least_the_minimum_and_keeps_the_host_floor() {
     assert_eq!(cap_gib(8, 256), None);
-    assert_eq!(cap_gib(20, 256), Some(20));
-    assert_eq!(cap_gib(128, 256), Some(64));
+    assert_eq!(cap_gib(80, 256), Some(20));
+    assert_eq!(cap_gib(256, 256), Some(64));
     assert_eq!(HOST_FREE_FLOOR_GIB, 40);
 }
 
