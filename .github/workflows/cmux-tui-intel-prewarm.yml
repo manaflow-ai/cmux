@@ -44,6 +44,8 @@ jobs:
            (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) }}
     runs-on: cmux-need-xl
     timeout-minutes: 15
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "600"
     environment:
       name: ci-routing-agent
       deployment: false
