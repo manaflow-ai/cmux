@@ -134,13 +134,14 @@ extension SidebarListViewComponents {
         return true
     }
 
-    /// An open empty group's insertion position is its header's drop target, too. Keep this
-    /// visual state tied to the live drag; at rest the header has no empty-state decoration.
+    /// An open empty group's insertion position is its header's drop target, too, and so is a slot among a group's
+    /// members the carried rows would join it at (`dragJoins`): the header says the slot is in the group, where a slot
+    /// after the group leaves it plain. Keep this visual state tied to the live drag; at rest the header has no
+    /// empty-state decoration.
     func highlightsDropGroup(_ id: GroupID) -> Bool {
         if drag?.target == .intoGroup(id) || external?.proposal == .intoGroup(id) { return true }
-        guard case let .position(position)? = drag?.target, position.group == id,
-              groups[id]?.members.isEmpty == true else { return false }
-        return true
+        guard case let .position(position)? = drag?.target, position.group == id else { return false }
+        return groups[id]?.members.isEmpty == true || dragJoins(id)
     }
 
     /// Sets each realized row's selection, multi-selection and drop-target fill from the model and the live drag, as

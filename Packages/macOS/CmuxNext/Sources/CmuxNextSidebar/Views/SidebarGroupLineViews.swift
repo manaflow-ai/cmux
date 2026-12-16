@@ -162,6 +162,7 @@ final class SidebarGroupLineViews {
         view.color = line.color
         view.background = line.background
         view.strength = SidebarGroupLine.opacity(level: line.level)
+        view.dropStretch = line.dropStretch
     }
 
     /// A rail runs in its lane beside its members' pill edge (`SidebarStyle.groupRailOffset`), clear of every fill, and
@@ -206,6 +207,9 @@ final class GroupLineView: NSView {
     var isBlock = false {
         didSet { if isBlock != oldValue { needsDisplay = true; needsLayout = true } }
     }
+    /// The stretch beside a held drag's slot in the group, in the view's own y, and the drop's tint over it (`paintDropStretch`).
+    var dropStretch: ClosedRange<CGFloat>? { didSet { if dropStretch != oldValue { needsDisplay = true } } }
+    let dropMark = CALayer()
     /// The lit block's light (`SidebarNoColorGroupLook.lit`).
     private let light = CAGradientLayer()
     /// The block's specular rim (`SurfaceRole.group`, `SidebarNoColorGroupLook.glass`).
@@ -219,6 +223,7 @@ final class GroupLineView: NSView {
         // A new color shows at once, with its header's: an implicit fade lagged it a quarter second behind the bar.
         railShape.actions = ["fillColor": NSNull()]
         layer?.addSublayer(railShape)
+        layer?.addSublayer(dropMark)
         light.isHidden = true
         light.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull(), "hidden": NSNull()]
         layer?.addSublayer(light)
@@ -247,6 +252,7 @@ final class GroupLineView: NSView {
 
     override func updateLayer() {
         let look = observedLook()
+        paintDropStretch()
         // Sections (`sidebar.groupHeader.background`): a plain heading over its members, no line and no block.
         if !background.drawsMembersMark { return paintNothing() }
         if background.drawsCard, isBlock { return paintCard(look) }
@@ -386,25 +392,9 @@ final class GroupLineView: NSView {
         let height = max(bounds.height, railShape.frame.height, Self.shapeCoverageHeight)
         railShape.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
         railShape.path = SidebarGroupLineShape.body(width: bounds.width, height: height)
-    }
-
-    /// Reads `sidebar.groupHeader`, `sidebar.groupPalette` (and the Wallpaper palette's color), `sidebar.noColorGroup` and
-    /// `sidebar.groupGlass` and repaints once when either changes; one
-    /// observation at a time.
-    private func observedLook() -> (style: SidebarGroupHeaderStyle, palette: GroupPalette, noColor: SidebarNoColorGroupLook, glass: SidebarGroupGlass) {
-        let read = {
-            _ = (SidebarTunables.groupChromeShapeOn, DesignSettings.shared.groupWallpaperTint)
-            return (SidebarGroupHeaderStyle.tunable.value, DesignSettings.shared.sidebarSections.groupPalette, SidebarNoColorGroupLook.tunable.value,
-                    SidebarGroupGlass.tunable.value)
-        }
-        if let paletteTracking, !paletteTracking.registration.isEnded { return read() }
-        let (look, registration) = CancellableTracking.track(read) { [weak self] in
-            Task { @MainActor [weak self] in self?.needsDisplay = true }
-        }
-        paletteTracking = registration.held
-        return look
+        placeDropStretch()
     }
 
     /// The one registration of the look: armed again by the paint after it fired, cancelled when the line is released.
-    private var paletteTracking: CancellableTracking.Held?
+    var paletteTracking: CancellableTracking.Held?
 }
