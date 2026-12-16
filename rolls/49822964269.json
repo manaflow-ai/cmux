@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49822964269",
+  "recorded_at": "2026-12-16T15:00:46Z",
+  "reason": "cmux-tui edc33293b4f8 changes the image's cmux-tui (pinned e7a3d3842cf0)",
+  "dry_run": false,
+  "cmux_tui": "edc33293b4f8fae5f737580335ed9d7dc7d54364",
+  "fixes": [
+    {
+      "sha": "9c51af4c9e126eeb6a215860b19db9dfa0180f7f",
+      "mergedAt": "2026-12-16T06:20:25-08:00",
+      "subject": "fix(acpmux): omit specialized catalog sub-line variants from unprobed fallback and filter hidden codex visibility (#85668)"
+    },
+    {
+      "sha": "014268bccc607f2dfb57ae275f804eca060ed29f",
+      "mergedAt": "2026-12-16T14:16:44Z",
+      "subject": "acpmux: a NIGHTLY update keeps each chat's checked pack (no whole re-pack per update) (#76497)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T15:00:46Z",
+    "snapshot_id": "sh-67973c4a047440aeb58263cb4ad9d1c6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49822964269): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b818bec123c46455e3425b351188a82d6c0450dd",
+    "image": "cloud-native-auto-edc33293-49822964269-1",
+    "revision": "ci-49822964269-1",
+    "at": "2026-12-16T15:00:46Z"
+  },
+  "rolled_back": false
+}
