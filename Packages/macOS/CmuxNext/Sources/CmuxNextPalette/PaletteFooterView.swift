@@ -198,14 +198,16 @@ final class PaletteFooterView: NSView {
         }
         let labelX = pageIcon.isHidden ? padding - PaletteText.textInset(pageLabel) : pageIcon.frame.maxX + Metrics.space3
         let height = PaletteText.height(pageLabel)
-        pageLabel.frame = pixelAligned(NSRect(x: labelX, y: PaletteText.capCenteredY(pageLabel, height: height, midY: midY),
-                                              width: max(0, leftEnd - labelX), height: height))
+        let labelWidth = max(0, leftEnd - labelX)
+        pageLabel.frame = pixelAligned(NSRect(x: labelX, y: PaletteText.capCenteredY(pageLabel, width: labelWidth, height: height, midY: midY),
+                                              width: labelWidth, height: height))
         if !crumbs.isEmpty { layoutCrumbs(from: labelX, to: leftEnd) }
         if !hints.isEmpty {
             let hintsX = padding - PaletteText.textInset(hintsLabel)
             let hintsHeight = PaletteText.height(hintsLabel)
-            hintsLabel.frame = pixelAligned(NSRect(x: hintsX, y: PaletteText.capCenteredY(hintsLabel, height: hintsHeight, midY: midY),
-                                                   width: max(0, leftEnd - hintsX), height: hintsHeight))
+            let hintsWidth = max(0, leftEnd - hintsX)
+            hintsLabel.frame = pixelAligned(NSRect(x: hintsX, y: PaletteText.capCenteredY(hintsLabel, width: hintsWidth, height: hintsHeight, midY: midY),
+                                                   width: hintsWidth, height: hintsHeight))
         }
     }
 
@@ -256,8 +258,9 @@ final class PaletteFooterView: NSView {
             crumb.button.isHidden = index < first
             guard index >= first else { continue }
             let height = PaletteText.height(crumb.label)
-            let y = PaletteText.capCenteredY(crumb.label, height: height, midY: bounds.midY)
-            crumb.button.frame = pixelAligned(NSRect(x: left, y: y, width: widths[index], height: height))
+            let width = widths[index]
+            let y = PaletteText.capCenteredY(crumb.label, width: width, height: height, midY: bounds.midY)
+            crumb.button.frame = pixelAligned(NSRect(x: left, y: y, width: width, height: height))
             crumb.label.frame = crumb.button.bounds
             left += widths[index]
         }
@@ -280,7 +283,7 @@ final class PaletteFooterView: NSView {
         let width = leading + textWidth + wordsToKeys + keySize.width + trailing
         button.frame = pixelAligned(NSRect(x: right - width, y: midY - height / 2, width: width, height: height))
         let bottom = button.frame.minY
-        let labelY = PaletteText.capCenteredY(label, height: labelSize.height, midY: midY)
+        let labelY = PaletteText.capCenteredY(label, width: labelSize.width, height: labelSize.height, midY: midY)
         label.frame = button.pixelAligned(NSRect(x: leading - inset, y: labelY - bottom, width: labelSize.width, height: labelSize.height))
         keys.frame = button.pixelAligned(NSRect(x: leading + textWidth + wordsToKeys, y: midY - keySize.height / 2 - bottom,
                                                 width: keySize.width, height: keySize.height))

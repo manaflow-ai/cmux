@@ -319,9 +319,13 @@ enum PaletteText {
     /// differ, and by a different amount at each size, so the footer's 13 pt "Run Command" sat lower
     /// than its 11 pt "Search" and "Actions" (#48512). The baseline comes from the field itself
     /// (`firstBaselineOffsetFromTop`, at `height`), so it holds for any font the label draws in.
-    static func capCenteredY(_ field: NSTextField, height: CGFloat, midY: CGFloat) -> CGFloat {
+    static func capCenteredY(_ field: NSTextField, width: CGFloat, height: CGFloat, midY: CGFloat) -> CGFloat {
         guard let font = field.font else { return midY - height / 2 }
-        if field.frame.height != height { field.setFrameSize(NSSize(width: field.frame.width, height: height)) }
+        // AppKit's baseline can depend on the cell's width even for a one-line truncating label. Set the
+        // final size before reading it, otherwise a zero-width placeholder gives the footer a stale origin.
+        if field.frame.size != NSSize(width: width, height: height) {
+            field.setFrameSize(NSSize(width: width, height: height))
+        }
         return midY - font.capHeight / 2 - (height - field.firstBaselineOffsetFromTop)
     }
 
