@@ -63,6 +63,11 @@ struct WorkspaceComposeButton: View, Equatable {
     @State private var expanded: ComposeSection?
     /// The options' natural height at the panel's width, measured: the panel grows to it.
     @State private var optionsHeight: CGFloat = 0
+    /// The rows exist only while the panel is open or closing. Closed, they were still in the view
+    /// tree (transparent, scaled to 0.4 behind the +), and VoiceOver found "New Terminal Workspace"
+    /// over the list: inside the glass, neither the container's nor each row's accessibilityHidden
+    /// reached them (two fleet runs). Unmounted, there is nothing to find.
+    @State private var optionsMounted = false
     @State private var openingFolder = false
     @State private var folderText = ""
     @State private var folderRefusal: String?
@@ -176,7 +181,13 @@ struct WorkspaceComposeButton: View, Equatable {
         let panelHeight = shownOptionsHeight + Self.pillHeight + 2 * Self.pillInset
         let shape = RoundedRectangle(cornerRadius: open ? Self.panelRadius : Self.size / 2, style: .continuous)
         return ZStack(alignment: .bottomTrailing) {
-            optionsList(scrolls: optionsHeight > optionsRoom, height: shownOptionsHeight)
+            Group {
+                if optionsMounted {
+                    optionsList(scrolls: optionsHeight > optionsRoom, height: shownOptionsHeight)
+                } else {
+                    Color.clear.frame(height: shownOptionsHeight)
+                }
+            }
                 .frame(width: panelWidth)
                 .padding(.bottom, Self.pillHeight + 2 * Self.pillInset)
                 .frame(width: panelWidth, height: panelHeight, alignment: .bottom)
@@ -197,6 +208,23 @@ struct WorkspaceComposeButton: View, Equatable {
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
         .glassEffect(.regular.interactive(!open), in: shape)
+        // The rows' height, measured outside the glass from a hidden copy (hidden is out of the
+        // accessibility tree here), so the first open grows straight to it.
+        .background(alignment: .bottomTrailing) {
+            optionsStack
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: panelWidth)
+                .hidden()
+                .allowsHitTesting(false)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    // A row opening in place grows the panel with it; a closed measure lands at once.
+                    if isOpen {
+                        withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
+                    } else {
+                        optionsHeight = height
+                    }
+                }
+        }
         // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
         // lost its own, and the tap fell to the workspace row under it.
         .contentShape(shape)
@@ -261,14 +289,6 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
         let options = optionsStack
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                // A row opening in place grows the panel with it; the first measure (closed) lands at once.
-                if isOpen {
-                    withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
-                } else {
-                    optionsHeight = height
-                }
-            }
         if scrolls {
             ScrollViewReader { reader in
                 ScrollView { options }
@@ -467,9 +487,13 @@ struct WorkspaceComposeButton: View, Equatable {
         withAnimation(ComposeFades.fill(open).unlessReduceMotion) { fades.filled = open }
         withAnimation(ComposeFades.words(open).unlessReduceMotion) { fades.words = open }
         withAnimation(ComposeFades.swap(open).unlessReduceMotion) { fades.swapped = open }
+        if open { optionsMounted = true }
         withAnimation((open ? Self.openAnimation : Self.closeAnimation).unlessReduceMotion) {
             isOpen = open
             if !open { expanded = nil }
+        } completion: {
+            // Closed for good (not reopened mid-close): the rows leave the tree.
+            if !isOpen { optionsMounted = false }
         }
     }
 
