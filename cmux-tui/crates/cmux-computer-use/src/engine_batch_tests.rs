@@ -971,6 +971,29 @@ fn a_malformed_step_runs_nothing() {
     assert!(d.events().is_empty());
 }
 
+/// These payloads can be validated without accessing the target window.
+/// Even a valid earlier step must remain unexecuted when a later one is malformed.
+#[test]
+fn malformed_key_and_drag_payloads_fail_batch_preflight() {
+    let d = desktop_with(doc(false, "", "Save"));
+    let e = rig(d.clone());
+    for bad in [
+        json!({"action": "press_key"}),
+        json!({"action": "press_key", "keys": null}),
+        json!({"action": "press_key", "keys": "   "}),
+        json!({"action": "press_key", "keys": "unknown-modifier+a"}),
+        json!({"action": "drag", "from_x": 10, "from_y": 20, "to_x": 30}),
+        json!({"action": "drag", "from_x": "10", "from_y": 20, "to_x": 30, "to_y": 40}),
+        json!({"action": "drag", "from_x": 10, "from_y": 20, "to_x": null, "to_y": 40}),
+    ] {
+        let out = batch(&e, json!([{"action": "press_key", "keys": "Return"}, bad]));
+        assert_eq!(out.body["completed"], 0, "{bad}: {}", out.body);
+        assert_eq!(step(&out, 0)["status"], "not_run", "{bad}: {}", out.body);
+        assert_eq!(step(&out, 1)["code"], "invalid_arguments", "{bad}: {}", out.body);
+        assert!(d.events().is_empty(), "{:?}", d.events());
+    }
+}
+
 #[test]
 fn a_plain_wait_accepts_milliseconds_or_seconds() {
     let d = desktop_with(doc(false, "", "Save"));

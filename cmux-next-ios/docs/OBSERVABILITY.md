@@ -7,13 +7,16 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   **Sentry**. MetricKit feeds the metrics Sentry does not see (exit reasons, CPU and disk-write exceptions, the OS's
   own daily aggregates) into Axiom; its crash and hang reports are ignored.
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
-- **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
-  Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
-  per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report, and derives an approximate location (country, region, city) from it that it keeps with the report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy, `docs/privacy.md` and the App Store label (Coarse Location) say so. Axiom deletes the records 30 days after they arrive (dataset retention, set 2026-12-08). The service decides the audience from the verified
-  token; the phone never claims it. The App Store default is on (`TelemetryPreference.appStoreDefaultOn`, Aziz,
-  2026-12-08): a new install shares until the person turns the switch off, and an install that never chose starts
-  sharing with the update that carries this. The privacy policy, `docs/privacy.md`, PrivacyInfo.xcprivacy and the App
-  Store Connect label must say so before a build with it ships.
+- **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution), Share diagnostics
+  defaults to off for new installations and upgrades without a saved choice. An explicit choice survives an update
+  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
+  Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
+  Here, `TestFlight` in a build configuration means cmux INTERNAL.
+- **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
+  team accounts. Each usage or diagnostic record carries a random installation ID, even before sign-in. Axiom
+  deletes records after 30 days. The service uses the upload address for rate limiting and excludes it from those
+  records. Sentry crash reports carry a separate app-on-device hash. Sentry may retain the connection address and
+  derives country, region and city from it. See [the privacy inventory](../../docs/privacy.md#telemetry).
 
 ## Principles
 
@@ -59,8 +62,8 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 
 - `fields` encode exactly as `TelemetryRecord.Field` does: a bare number or flag, `{"code": "..."}`, `{"histogram": {...}}`.
 - Authentication: the Stack bearer when signed in (the service derives the audience and attaches the account for the
-  team only). A signed-out or pre-sign-in phone (a crash before sign-in) may send a small anonymous batch, rate
-  limited per install id and per IP; the backend PR chooses the proof (App Attest is in `CmuxAppAttest`).
+  team only). A signed-out or pre-sign-in phone (a crash before sign-in) may send a small batch without an account token,
+  rate limited per install ID and IP address. The installation ID still links records across launches.
 - Response: `202 {accepted, rejected:[{id,reason}]}`. A refused record is not retried; `429`/`5xx` are, with the
   outbox backoff (5 s, 30 s, 2 min, 10 min, then 30 min). `/v1/health` advertises `telemetry-v1` and a
   `telemetry` object `{enabled, sample_every}` that is the remote kill switch and sample-rate dial.
@@ -426,7 +429,7 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   jobs read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
@@ -436,10 +439,15 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   `SENTRY_PROJECT` are set and `sentry-cli` is on the PATH; otherwise it logs "skipped". A failed upload warns and does not
   fail the build. By hand: `sentry-cli debug-files upload --org ORG --project PROJECT <archive>/dSYMs`. The token lives in
   1Password and the workflow secret, never in the repository.
-- **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
-  no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
-  the same three types before a build with `appStoreDefaultOn` on ships (App Store reports are on until the person
-  turns Share diagnostics off).
+- **Privacy:** Match the App Store Connect label to [the app manifest](../App/PrivacyInfo.xcprivacy). The
+  diagnostics and usage disclosures below are all linked to the user. None are used for tracking.
+  The SDK also supplies its own manifest.
+
+| Data type | App Functionality | Analytics |
+|---|---|---|
+| Crash Data, Performance Data, Other Diagnostic Data | Yes | No |
+| Product Interaction | No | Yes |
+| User ID, Device ID, Coarse Location | Yes | Yes |
 
 ## Resources
 

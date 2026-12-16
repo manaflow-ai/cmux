@@ -585,7 +585,8 @@ fn a_capacity_wait_never_runs_out_and_is_capped() {
 /// A capacity outage, an account's rate limit and a refused connection (the gateway down) are
 /// waited out (Leo, 2026-11-24: "didn't we build auto retries for this? why do they fail
 /// instead of waiting it out?"); any other connection error keeps its configured attempts, and
-/// `[]` keeps every loop off.
+/// An explicit empty wait list keeps finite retries off while capacity and 429 outages retain
+/// their durable built-in backoff.
 #[test]
 fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let delays = DEFAULT_DELAYS_MS.to_vec();
@@ -609,8 +610,23 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let signed_out = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required";
     assert!(super::waits_it_out(RetryReason::Transport, signed_out, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
+    // A gateway's own 5xx is an outage that ends when the gateway answers again: waited out, not
+    // used up (2026-12-14: two Codex lanes used up every attempt on this 502 and sat failed).
+    for gateway in [
+        "unexpected status 502 Bad Gateway: upstream request failed, url: http://gw.invalid/v1/responses",
+        "API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Internal server error\"}}",
+        "unexpected status 504 Gateway Timeout",
+    ] {
+        assert_eq!(
+            crate::turn_errors::resume_cause(gateway, gateway).and_then(RetryReason::from_cause),
+            Some(RetryReason::Transport),
+            "{gateway}"
+        );
+        assert!(super::waits_it_out(RetryReason::Transport, gateway, &delays), "{gateway}");
+        assert!(!super::waits_it_out(RetryReason::Transport, gateway, &[]), "{gateway}");
+    }
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
-    assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));
+    assert!(super::waits_it_out(RetryReason::RateLimit, "", &[]));
     assert!(!super::waits_it_out(RetryReason::Transport, refused, &[]));
     assert_eq!(
         crate::turn_errors::resume_cause(refused, refused).and_then(RetryReason::from_cause),
@@ -629,6 +645,34 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     ] {
         let cause = crate::turn_errors::resume_cause(error, error);
         assert_eq!(cause.and_then(RetryReason::from_cause), Some(reason), "{error}");
+    }
+}
+
+/// Repeated provider capacity and Codex 429 failures never reach the exhausted path, even when
+/// finite waits are disabled. This is the regression for lanes that died after a capacity pause or
+/// after `exceeded retry limit, last status: 429 Too Many Requests`.
+#[test]
+fn capacity_and_429_storms_stay_parked_with_empty_delays() {
+    let cases = [
+        (
+            "Selected model is at capacity. Please try a different model.",
+            RetryReason::Capacity,
+        ),
+        (
+            "exceeded retry limit, last status: 429 Too Many Requests",
+            RetryReason::RateLimit,
+        ),
+    ];
+    for (error, reason) in cases {
+        assert_eq!(
+            crate::turn_errors::resume_cause(error, error).and_then(RetryReason::from_cause),
+            Some(reason),
+            "{error}"
+        );
+        for attempt in 0..64 {
+            assert!(super::waits_it_out(reason, error, &[]), "attempt {attempt}: {error}");
+            assert!(super::capacity_wait(attempt, &[], "storm") > 0, "attempt {attempt}: {error}");
+        }
     }
 }
 

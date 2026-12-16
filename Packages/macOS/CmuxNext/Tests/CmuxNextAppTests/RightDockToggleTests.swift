@@ -1,5 +1,7 @@
+import CmuxNextAppCore
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -189,6 +191,11 @@ struct RightDockToggleTests {
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.frame()
 
+            func listed() -> Set<String> {
+                SidebarRowSection.listed(["k0", "k1"], in: SidebarBridge.passSections(f.services, window: f.state).0)
+            }
+            #expect(listed() == ["k0", "k1"])
+
             // First toggle begins creation; second toggle while in flight does not start a duplicate create.
             #expect(f.controller.frameBeginDockCreation(at: .right) == true)
             #expect(f.controller.frameBeginDockCreation(at: .right) == false)
@@ -197,6 +204,20 @@ struct RightDockToggleTests {
             #expect(f.state.docks.dock(at: .right)?.workspace == "k0")
             #expect(f.state.docks.dock(at: .right)?.hidden == true, "second toggle during create should land hidden")
             #expect(f.shown == ["k1"])
+            #expect(listed() == ["k1"])
+            _ = f.controller.toggleDock(.right, cwd: nil)
+            f.frame()
+            #expect(f.shown == ["k0", "k1"])
+            #expect(listed() == ["k1"])
+
+            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state, order: 0))
+            let saved = try JSONEncoder().encode(record)
+            f.state.docks = WindowDocks(record: try JSONDecoder().decode(WindowRecord.self, from: saved))
+            #expect(listed() == ["k1"])
+            #expect(f.controller.undockWorkspace("k0", show: false))
+            #expect(listed() == ["k0", "k1"])
+            f.controller.dockWorkspace("k0", at: .right)
+            #expect(listed() == ["k0", "k1"], "manually docked workspaces keep their rows")
         }
     }
 

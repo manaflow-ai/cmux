@@ -56,6 +56,29 @@ class HeavySuites(unittest.TestCase):
         self.assertNotIn(("SomeTests", "PlainTests"), found)
         self.assertNotIn(("SomeTests", "FooBench"), found)
 
+    def test_frame_helpers_do_not_leak_between_test_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for directory in ("AppTests", "BrowserTests", "TestSupport"):
+                (root / directory).mkdir()
+            unrelated = root / "AppTests" / "Bench.swift"
+            unrelated.write_text("private final class FlippedView { func drawFrame() {} }\n")
+            (root / "TestSupport" / "Shared.swift").write_text("class SharedBench { func drawFrame() {} }\n")
+            (root / "BrowserTests" / "Views.swift").write_text(
+                "struct PlainTests { private class FlippedView {}\n    @Test func view() { FlippedView() } }\n")
+            (root / "BrowserTests" / "Bench.swift").write_text(
+                "struct SharedTests { @Test func bench() { SharedBench() } }\n")
+            expected = [("BrowserTests", "SharedTests")]
+            self.assertEqual([suite for suite in heavy.heavy_suites(root) if suite[0] == "BrowserTests"], expected)
+            read_text = Path.read_text
+
+            def check_read(path, *args, **kwargs):
+                self.assertNotEqual(path, unrelated)
+                return read_text(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "read_text", check_read):
+                self.assertEqual(heavy.heavy_suites(root, "BrowserTests"), expected)
+
     def test_a_nested_helper_type_is_not_read_as_a_suite(self) -> None:
         # run 40705037968 filtered on CmuxNextAppTests.Harness, a class nested in a suite: 0 tests ran.
         with tempfile.TemporaryDirectory() as tmp:

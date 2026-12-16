@@ -10,11 +10,12 @@
 // (header/tabRow.ts), the panel starts at that row's foot.
 //
 // The page is the pane's dev entry with its browser host, talking JSON-RPC to a stand-in acpmux
-// (support/papercutChat.ts). Real Chromium and WebKit (the app's engine); CI fails the file when it
-// cannot launch them (requireBrowserLane). Locally:
+// (support/papercutChat.ts). Real WebKit (the app's engine) alone: the checks are where the panel
+// and its toggle sit and what a click there hits, layout a Chromium run only repeated. CI fails the
+// file when it cannot launch WebKit (requireBrowserLane). Locally:
 // CMUX_BROWSER_TESTS=1 bun test test/session-info-overlay-toggle.test.ts
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chromium, webkit, type Browser, type BrowserType, type Locator, type Page } from "playwright";
+import { webkit, type Browser, type BrowserType, type Locator, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { sessionInfoPushAlways, papercutPane } from "./support/papercutChat";
 import { SESSION_INFO, SESSION_INFO_TOGGLE } from "../src/agent-session/acpmux/session-info/sessionInfoSelectors";
@@ -24,10 +25,7 @@ await requireBrowserLane("session-info-overlay-toggle.test.ts", async () => {
   // Each engine launches once and stays up for the file: a probe launch closed before a second
   // launch left the second's first page never opening on a loaded Linux host.
   const browsers = new Map<string, Browser>();
-  for (const [name, engine] of [
-    ["chromium", chromium],
-    ["webkit", webkit],
-  ] as [string, BrowserType][]) {
+  for (const [name, engine] of [["webkit", webkit]] as [string, BrowserType][]) {
     try {
       browsers.set(name, await engine.launch({ headless: true }));
     } catch {

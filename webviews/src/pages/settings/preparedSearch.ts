@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useStableCallback } from "../../agent-session/acpmux/stableCallback";
 import { whenPageShown } from "../shared/paintGate";
 import { searchTextPreparation } from "./search";
-import { valueOfRows, type SettingsState } from "./store";
+import { valueOfRows, type SettingsState, type SettingsStore } from "./store";
 import { locale } from "./strings";
 
 /** Rows prepared per slice: a few tenths of a millisecond, so a key never waits long behind one. */
@@ -47,11 +47,7 @@ export function searchPreparationRunning(): boolean {
  * it (SettingsApp). A write ends in a new revision, whose pass formats every value again in idle time;
  * a key in the moment before that pass ends formats them itself, as every first key did before.
  */
-export function usePreparedSearch(
-  { loaded, rows, revision }: Pick<SettingsState, "loaded" | "rows" | "revision">,
-  devBuild: boolean,
-  onPrepared?: () => void,
-): boolean {
+export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPrepared?: () => void): boolean {
   const [ready, setReady] = useState(false);
   // One identity, so a new callback each render restarts nothing.
   const prepared = useStableCallback(() => {
@@ -61,57 +57,81 @@ export function usePreparedSearch(
   const activeLocale = locale();
   useEffect(() => {
     const view = globalThis.window;
-    // Before the first read the rows are defaults; their text would be built again for the read's.
-    if (!view || !loaded) return;
-    const step = searchTextPreparation({
-      valueOf: (key) => valueOfRows(rows, key),
-      devBuild,
-      scope: "user",
-      revision,
-    });
+    if (!view) return;
     let cancel: () => void = () => {};
-    running += 1;
-    let open = true;
+    let open = false;
+    let lastLoaded = false;
+    let lastRows: SettingsState["rows"] | null = null;
+    let lastRevision = -1;
+
     const end = () => {
       if (open) running -= 1;
       open = false;
     };
-    const idle = typeof view.requestIdleCallback === "function";
-    // After a callback that timed out (a page that is never idle), the slices go on in timer tasks: one
-    // slice per idle timeout would take minutes, and a write would start it over.
-    const schedule = (delay: number, timer = !idle) => {
-      if (!timer) {
-        const id = view.requestIdleCallback(
-          (deadline) => {
-            // A timed-out callback still does one slice.
-            let more = step(ROWS_PER_SLICE);
-            while (more && !deadline.didTimeout && deadline.timeRemaining() > IDLE_RESERVE_MS)
-              more = step(ROWS_PER_SLICE);
-            if (more) schedule(0, deadline.didTimeout);
+
+    const stopPass = () => {
+      cancel();
+      cancel = () => {};
+      end();
+    };
+
+    const startPass = (state: SettingsState) => {
+      const { loaded, rows, revision } = state;
+      if (loaded === lastLoaded && rows === lastRows && revision === lastRevision) return;
+      lastLoaded = loaded;
+      lastRows = rows;
+      lastRevision = revision;
+      stopPass();
+      // Before the first read the rows are defaults; their text would be built again for the read's.
+      if (!loaded) return;
+      const step = searchTextPreparation({
+        valueOf: (key) => valueOfRows(rows, key),
+        devBuild,
+        scope: "user",
+        revision,
+      });
+      running += 1;
+      open = true;
+      const idle = typeof view.requestIdleCallback === "function";
+      // After a callback that timed out (a page that is never idle), the slices go on in timer tasks: one
+      // slice per idle timeout would take minutes, and a write would start it over.
+      const schedule = (delay: number, timer = !idle) => {
+        if (!timer) {
+          const id = view.requestIdleCallback(
+            (deadline) => {
+              // A timed-out callback still does one slice.
+              let more = step(ROWS_PER_SLICE);
+              while (more && !deadline.didTimeout && deadline.timeRemaining() > IDLE_RESERVE_MS)
+                more = step(ROWS_PER_SLICE);
+              if (more) schedule(0, deadline.didTimeout);
+              else {
+                end();
+                prepared();
+              }
+            },
+            { timeout: IDLE_TIMEOUT_MS },
+          );
+          cancel = () => view.cancelIdleCallback(id);
+        } else {
+          const id = view.setTimeout(() => {
+            if (step(ROWS_PER_SLICE)) schedule(0, true);
             else {
               end();
               prepared();
             }
-          },
-          { timeout: IDLE_TIMEOUT_MS },
-        );
-        cancel = () => view.cancelIdleCallback(id);
-      } else {
-        const id = view.setTimeout(() => {
-          if (step(ROWS_PER_SLICE)) schedule(0, true);
-          else {
-            end();
-            prepared();
-          }
-        }, delay);
-        cancel = () => view.clearTimeout(id);
-      }
+          }, delay);
+          cancel = () => view.clearTimeout(id);
+        }
+      };
+      schedule(preparedSearchOptions.restMs);
     };
-    schedule(preparedSearchOptions.restMs);
+
+    startPass(store.getSnapshot());
+    const unsubscribe = store.subscribe(() => startPass(store.getSnapshot()));
     return () => {
-      cancel();
-      end();
+      unsubscribe();
+      stopPass();
     };
-  }, [loaded, rows, revision, devBuild, activeLocale, prepared]);
+  }, [store, devBuild, activeLocale, prepared]);
   return ready;
 }

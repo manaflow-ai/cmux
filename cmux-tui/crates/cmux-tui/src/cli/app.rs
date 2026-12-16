@@ -39,12 +39,14 @@ pub(super) mod call;
 mod chat_memory;
 mod chat_perf;
 mod classic;
+mod close_outcome;
 mod events;
 mod fallback_socket;
 mod group_create;
 mod health;
 mod helper;
 mod human_reply;
+mod inner;
 mod join;
 mod keybinding;
 mod launch_times;
@@ -52,6 +54,7 @@ mod live;
 mod mac_screen_replay;
 mod machine_ports;
 mod move_wait;
+mod navigate_load;
 mod nightly;
 mod open;
 mod open_link;
@@ -221,6 +224,8 @@ pub(super) enum AppCommand {
     Nightly(nightly::Command),
     /// Edit the web UI live (app/live.rs).
     Live(live::Command),
+    /// `cmux app inner` / `cmux app cmuxception` (app/inner.rs): the agent's own offscreen DEV app.
+    Inner(inner::Command),
     Try(try_cmd::Command), // `cmux app try <PR|branch|sha>|undo|status` (app/try_cmd.rs)
     /// Build as a try line (try_cmd/share.rs).
     Share(try_cmd::ShareCommand),
@@ -350,6 +355,10 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("helper", Some(verb)) if helper::VERBS.contains(&verb) => helper::parse(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
+        ("app", Some("inner" | "cmuxception")) => AppCommand::Inner(inner::parse(
+            rest.get(1..).unwrap_or_default(),
+            std::env::var("CMUX_TAG").ok().as_deref(),
+        )?),
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
         // `app versions NAME` is a published app's versions (`cmux_apps`); with no NAME
         // (`app versions [--limit N]`) it is the nightly builds. Both spellings are in `app --help`.
@@ -997,6 +1006,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
                 live::routed(command, global.socket.as_deref(), global.session.as_deref());
             return Ran::Done(live::run(global, &command));
         }
+        AppCommand::Inner(command) => return Ran::Done(inner::run(global, command)),
         AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, command)),
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, parsed)),
@@ -1174,6 +1184,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 live::routed(&command, global.socket.as_deref(), global.session.as_deref());
             return Ran::Done(live::run(global, &command));
         }
+        AppCommand::Inner(command) => return Ran::Done(inner::run(global, &command)),
         AppCommand::Try(command) => return Ran::Done(try_cmd::run(global, &command)),
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, &command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, &parsed)),
@@ -1292,6 +1303,11 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 super::mac_screen_view::with_opened(&mut value, row);
             }
             warn_unstable_handles(method, &value, global.output);
+            if navigate_load::navigates(method) {
+                let tab = params.get("tab").or_else(|| value.get("tab")).and_then(Value::as_str);
+                let tab = tab.map(str::to_owned);
+                navigate_load::settle(global, stream, tab.as_deref(), &mut value);
+            }
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
                 && let Some(line) = human_reply::line(method, &params, &value, global)
@@ -1321,12 +1337,29 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 skew::annotate(stream, method, &mut error);
             }
             settings::explain_refusal(method, &params, &mut error);
+            // A close with no outcome: whether the tab is gone is the outcome (close_outcome.rs).
+            let after = if !refused_before_running(&error)
+                && error_code(&error) != Some("not_found")
+                && close_outcome::closes_a_tab(method, &params)
+            {
+                close_outcome::read(global, &params)
+            } else {
+                close_outcome::AfterClose::Unknown
+            };
+            if after == close_outcome::AfterClose::Closed {
+                report.succeeded();
+                let answer = close_outcome::closed_answer(&params);
+                return Ran::Done(super::wire::print_local_success(&answer, global.output));
+            }
             if refused_before_running(&error) {
                 report.succeeded();
             } else {
                 report.annotate(&mut error, global.output);
             }
             let code = super::wire::print_local_error(&error, global.output, 1);
+            if after == close_outcome::AfterClose::Open && output_shows_notes(global.output) {
+                eprintln!("{}", close_outcome::still_open_note(&params));
+            }
             report.finish(global.output);
             Ran::Done(code)
         }

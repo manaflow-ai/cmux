@@ -475,6 +475,10 @@ path = "tests/test_ci_gallery_health_merge_ref.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_gallery_mark_stale_quota.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_gateway_jobs_on_linux.py"
 lane = "linux-guard"
 
@@ -798,6 +802,10 @@ path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_live_code_seed_bounds_its_disk.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_local_action_on_disk.py"
 lane = "linux-guard"
 
@@ -883,6 +891,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_next_macos_cascade.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_owned_job_wait_rescue.py"
 lane = "linux-guard"
 
 [[test]]
@@ -982,6 +994,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_holds_no_secret.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_overflow_jobs_bring_their_tools.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1111,6 +1127,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_piece_swap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pool_build_path_scope.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1666,6 +1686,14 @@ path = "tests/test_ci_step_table.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_steps_own_copy_loads.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_swift_isolation_typecheck.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_swift_packages_linux_cache.py"
 lane = "linux-guard"
 
@@ -1759,6 +1787,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_clippy_cold_resave.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_disk.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1995,4 +2027,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_public_release_preparation.py"
 lane = "linux-guard"

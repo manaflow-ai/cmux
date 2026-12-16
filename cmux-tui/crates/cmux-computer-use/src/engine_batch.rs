@@ -356,6 +356,21 @@ impl Plan {
                 "{name:?} cannot run in a batch (it runs click, type_text, press_key, scroll, drag, set_value, perform_action, wait and wait_for)"
             ));
         }
+        // These arguments are independent of the live desktop. Reject malformed
+        // payloads before any earlier step can change the window.
+        match name {
+            "press_key" => {
+                KeyCombo::parse(args_str(action, "keys").ok_or("keys is required")?)?;
+            }
+            "drag" => {
+                for key in ["from_x", "from_y", "to_x", "to_y"] {
+                    if args_f64(action, key).is_none() {
+                        return Err(format!("{key} is required and must be a finite number"));
+                    }
+                }
+            }
+            _ => {}
+        }
         if matches!(name, "wait" | "wait_for") && map.contains_key("require") {
             return Err(format!("require is for acting steps; {name} has its own condition"));
         }

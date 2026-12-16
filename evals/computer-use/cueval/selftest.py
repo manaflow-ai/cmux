@@ -221,6 +221,19 @@ def main(out_dir: str | None = None) -> int:
     import unittest
     route_tests = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingMetricsTests)
     expect(unittest.TextTestRunner(verbosity=0).run(route_tests).wasSuccessful(), "direct route counters")
+    from .pairing_test import PairingTests
+    pair_tests = unittest.defaultTestLoader.loadTestsFromTestCase(PairingTests)
+    expect(unittest.TextTestRunner(verbosity=0).run(pair_tests).wasSuccessful(), "matched trial coverage")
+    pair_base = {"agent": "codex", "model": "fixture", "platform": "linux",
+                 "prereg": "digest", "task": "form", "split": "dev", "trial": 0}
+    pair_rows = [dict(pair_base, arm="cmux-cu", run_id="complete", success=True),
+                 dict(pair_base, arm="cua-driver-0.38.0", run_id="complete", success=False),
+                 dict(pair_base, arm="cmux-cu", run_id="incomplete", success=True)]
+    comparison = report._matched_report(pair_rows, ["cmux-cu", "cua-driver-0.38.0"])
+    expect(any("<td>complete</td>" in line and "+100 pts" in line for line in comparison)
+           and any("<td>incomplete</td>" in line and "<td>–</td><td>–</td>" in line
+                   for line in comparison),
+           "report keeps complete and incomplete runs separate")
     codex_look = {"type": "item.completed", "item": {"type": "mcp_tool_call",
                   "server": "cmux", "tool": "cu_screenshot", "arguments": {"window_id": "1"},
                   "result": {"content": [{"type": "text", "text": '{"unchanged":true}'}]}, "status": "completed"}}
@@ -322,6 +335,14 @@ def main(out_dir: str | None = None) -> int:
     clean = tooltier.run("fake", os.path.join(out, "tool-clean"), fake=True, settle=0.05)
     for r in clean:
         expect(r["ok"], f"tool tier clean: {r['case']} ({r['detail'][:80]})")
+
+    # Multi-agent tier: two fake servers share one desktop; each scenario fails
+    # when both agents share a session (no leases) and passes with leases.
+    from . import multi_agent
+    proven, rows = multi_agent.run("fake", os.path.join(out, "multi-agent"), fake=True, settle=0.05)
+    expect(proven, "multi-agent: " + "; ".join(
+        f"{r['scenario']}/{r['leases']} ok={r['ok']} interference={r.get('interference')} {r.get('detail', '')[:80]}"
+        for r in rows))
 
     # Tool tier: each fault is caught by the case that must catch it.
     faults = {"leak_keys": "person_undisturbed", "leak_click": "person_undisturbed",

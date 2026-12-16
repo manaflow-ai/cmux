@@ -152,8 +152,9 @@ impl TweenValue {
     /// false (a running tween is not restarted). A new target restarts the
     /// whole `duration` from the current value, with no velocity carried;
     /// a duration that is not positive and finite applies it at once.
+    /// Non-finite targets are ignored, preserving any in-flight tween.
     pub fn retarget(&mut self, target: f64, duration: f64) -> bool {
-        if target == self.target || target.is_nan() {
+        if target == self.target || !target.is_finite() {
             return false;
         }
         self.from = self.value;

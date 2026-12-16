@@ -637,6 +637,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_disk.py
 
+      - name: Validate cmux-tui clippy disk headroom
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_clippy_disk.py
+
       - name: Validate rust-workspaces memory-capped cargo jobs
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_jobs.py
@@ -820,6 +824,10 @@ jobs:
           python3 tests/test_nightly_overlay_step_finds_its_script.py
           python3 tests/test_nightly_split_builder_lease.py
 
+      - name: The built-in uBlock fetch retries a dropped download
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: bash scripts/cmux-next/tests/fetch-ublock-retry.test.sh
+
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_shim_cpp_linux.py
@@ -868,6 +876,8 @@ jobs:
         run: |
           python3 tests/test_ci_canonical_build_root.py
           python3 tests/test_ci_cache_restore_receipt.py
+          python3 tests/test_nightly_web_restore.py
+          python3 tests/test_nightly_web_node_restore.py
 
       - name: Validate seeded macOS checkout
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1523,6 +1533,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_affected_jobs.py
 
+      - name: Validate Swift isolation target discovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_swift_isolation_typecheck.py
+
       - name: Validate the portable SwiftPM rolling cache keys
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_swift_packages_linux_cache.py
@@ -1696,6 +1710,10 @@ jobs:
       - name: Validate the cmux-next macOS cascade onto free Blacksmith slots
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_next_macos_cascade.py
+
+      - name: Validate owned job waits have a same-tree rescue route
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_job_wait_rescue.py
 
       - name: Validate that no job runs on a GitHub-hosted Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2442,8 +2460,10 @@ jobs:
           python3 tests/test_ci_base_verdict_cadence.py
           python3 tests/test_ci_bwrap_jobs_ask_userns.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
+          python3 tests/test_ci_live_code_seed_bounds_its_disk.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_compile_ts_runner_fits.py
+          python3 tests/test_ci_pool_build_path_scope.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_decide_skip_unchanged_app.py
@@ -2456,6 +2476,7 @@ jobs:
           python3 tests/test_ci_local_action_on_disk.py
           python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_jobs_lay_before_ci_copy.py
+          python3 tests/test_ci_steps_own_copy_loads.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
@@ -2464,6 +2485,7 @@ jobs:
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_no_retired_gcp_labels.py
           python3 tests/test_ci_overflow_holds_no_secret.py
+          python3 tests/test_ci_overflow_jobs_bring_their_tools.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
@@ -2513,6 +2535,7 @@ jobs:
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
           python3 tests/test_nightly_direct_lan_seed_order.py
           python3 tests/test_nightly_failure_report_app_token.py
+          python3 tests/test_nightly_handoff_upload_concurrency.py
           python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
@@ -2536,6 +2559,7 @@ jobs:
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
+          python3 tests/test_react_apps_shard_fail_fast.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
@@ -2556,6 +2580,7 @@ jobs:
           status=0
           python3 tests/test_app_token_admin_mints.py || status=1
           python3 tests/test_ci_changed_tests_lay_copied_tests.py || status=1
+          python3 tests/test_cmux_next_daemon_test_products.py || status=1
           python3 tests/test_ci_compile_ts_runner_fits.py || status=1
           python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
           python3 tests/test_ci_netem_route_owned.py || status=1
@@ -2718,6 +2743,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_quota_hold_gate.py
 
+      - name: Validate the gallery mark-stale step treats a spent API quota as neutral
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_gallery_mark_stale_quota.py
+
       - name: Validate the PR size check and its exclusion allowlist
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_size.py
@@ -2725,6 +2754,10 @@ jobs:
       - name: Validate pr-checks skips advisory steps only on base-only updates
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_pr_checks_base_only.py
+
+      - name: Validate optional feed links in PR comments
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_pr_review_link.py
 
       - name: Validate the advisory UI review section check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3038,7 +3071,9 @@ jobs:
 
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
-        run: python3 tests/test_compose_stable_appcast.py
+        run: |
+          python3 tests/test_compose_stable_appcast.py
+          python3 -IB tests/test_ci_public_release_preparation.py
 
       - name: Validate Homebrew cask macOS dependency syntax
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
@@ -3156,6 +3191,10 @@ jobs:
       - name: Validate an iOS live pair heals a gone Mac app and a stale rig keychain record
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_live_pair_selfheal.py
+
+      - name: Validate an iOS live checkout that fails stops pair-up and the receipt names the built commit
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_live_checkout_stops.py
 
       - name: Validate iOS live phones are iPhone 17 Pros on the newest runtime and pair tap/tree reach them
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -3747,6 +3786,10 @@ jobs:
       - name: Validate the nightly Ghostty CLI helper cache key
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_ghostty_helper_cache.py
+
+      - name: Validate the inline Nightly helper lookup budget
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_inline_helper_lookup_budget.py
 
       - name: Validate the nightly OptChat Chief cache repair
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

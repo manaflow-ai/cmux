@@ -286,6 +286,59 @@ class ScreenShareNetemCliTests(unittest.TestCase):
         ])
         self.assertEqual(netem.drop_gate(records[:2], 5_000), [])
 
+    def _gate_record(self, **kw):
+        return dict(dict(attempt=1, row="drop-10s", drop_s=10, connect_ms=5,
+                         recovered_after_drop=True, recovery_ms=900), **kw)
+
+    def test_gate_missing_or_invalid_recovery_timing(self):
+        for value in (None, float("nan"), float("inf"), -1, True, "900"):
+            with self.subTest(value=value):
+                self.assertEqual(netem.drop_gate([self._gate_record(recovery_ms=value)], 1000),
+                                 ["attempt 1 (drop-10s): missing or invalid recovery timing"])
+        rec = self._gate_record()
+        del rec["recovery_ms"]
+        self.assertEqual(netem.drop_gate([rec], 1000),
+                         ["attempt 1 (drop-10s): missing or invalid recovery timing"])
+
+    def test_gate_invalid_connection_timing(self):
+        for value in (None, float("nan"), float("inf"), -1, True, "5"):
+            with self.subTest(value=value):
+                self.assertEqual(netem.drop_gate([self._gate_record(connect_ms=value)], 1000),
+                                 ["attempt 1 (drop-10s): missing or invalid connection timing"])
+
+    def test_gate_invalid_bound(self):
+        for bound in (None, float("nan"), float("inf"), -1, True, "1000"):
+            with self.subTest(bound=bound):
+                with self.assertRaises(ValueError):
+                    netem.drop_gate([self._gate_record()], bound)
+
+    def test_gate_zero_and_equal_bound(self):
+        self.assertEqual(netem.drop_gate([self._gate_record(connect_ms=0, recovery_ms=0),
+                                         self._gate_record(recovery_ms=1000)], 1000), [])
+        self.assertEqual(netem.drop_gate([self._gate_record(recovery_ms=1001)], 1000),
+                         ["attempt 1 (drop-10s): recovered in 1001 ms, over 1000 ms"])
+
+    def test_gate_preserves_failure_order_and_ignores_baseline(self):
+        records = [self._gate_record(row="baseline", drop_s=None, connect_ms=None),
+                   self._gate_record(recovered_after_drop=False, recovery_ms=None, host_ended="closed"),
+                   self._gate_record(attempt=2, row="switch", drop_s=None, recovery_ms=None)]
+        self.assertEqual(netem.drop_gate(records, 1000),
+                         ["attempt 1 (drop-10s): did not recover: closed",
+                          "attempt 2 (switch): missing or invalid recovery timing"])
+
+    def test_gate_cli_rejects_invalid_bound_before_setup(self):
+        for bound in ("nan", "inf", "-1"):
+            with self.subTest(bound=bound):
+                with unittest.mock.patch("sys.argv", ["netem", "rd", "--blip-at", "3",
+                                                      "--gate-recovery-ms", bound]), \
+                        unittest.mock.patch.object(netem, "setup") as setup, \
+                        unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                    with self.assertRaises(SystemExit) as exit_:
+                        netem.main()
+                self.assertEqual(exit_.exception.code, 2)
+                self.assertIn("must be finite and nonnegative", err.getvalue())
+                setup.assert_not_called()
+
     def test_stage_join_indexes_input_history_once(self):
         class CountedRecord(dict):
             reads = 0

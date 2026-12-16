@@ -2125,8 +2125,8 @@ enum Command {
         #[serde(flatten)]
         mutation: MutationRequest,
     },
-    /// Every personal record of the home session (`profiles-v1`).
-    ListPersonal,
+    /// Every personal record of the home session (`profiles-v1`); `unchanged` for the `known` one.
+    ListPersonal(personal::ListPersonalParams),
     /// Browser profile records (`browser-profiles-v1`, server/browser_profiles.rs).
     CreateBrowserProfile(browser_profiles::CreateParams),
     UpdateBrowserProfile(browser_profiles::UpdateParams),

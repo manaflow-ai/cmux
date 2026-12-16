@@ -48,6 +48,8 @@ mod apps_place;
 #[cfg(unix)]
 mod apps_run;
 #[cfg(unix)]
+mod artifact;
+#[cfg(unix)]
 mod attention;
 #[cfg(unix)]
 mod auth_handoff;
@@ -1239,6 +1241,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| community::run_if_requested(args))
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
+        .or_else(|| artifact::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
         .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))

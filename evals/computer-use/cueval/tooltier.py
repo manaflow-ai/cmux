@@ -211,26 +211,37 @@ def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.5) -> l
     arm = armsmod.load_arm("fake" if fake else arm_id)
     os.makedirs(out_dir, exist_ok=True)
     env = TaskEnv(TOOL_TASK, os.path.join(out_dir, "work"), trial=0, seed=0, fake=fake)
-    env.reset(start_processes=not fake)
-    srv_env = armsmod.apply_policy(arm, TOOL_TASK, fake=False)
-    if fake:
-        srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps({"windows": [
-            {"kind": s["fixture"], "title": s.get("title") or {"settings": "Eval Settings", "person": "Person"}[s["fixture"]],
-             "state": env.states[s["name"]], "app_id": s.get("wm_class") or "CuEvalFixture"}
-            for s in TOOL_TASK["setup"]]})
-        srv_env.update(os.environ.get("CUEVAL_FAKE_FAULTS") and {"CUEVAL_FAKE_FAULTS": os.environ["CUEVAL_FAKE_FAULTS"]} or {})
-    client = McpClient(armsmod.server_command(arm), env=srv_env, stderr_path=os.path.join(out_dir, "server.stderr"))
+    client = None
     results = []
+
+    def failure(case: str, error: BaseException, started: float) -> None:
+        results.append({"tier": "tool", "arm": arm["id"], "case": case, "ok": False,
+                        "detail": f"{type(error).__name__}: {error}",
+                        "wall_s": round(time.monotonic() - started, 3),
+                        "server": client.server_info if client is not None else {}})
+
+    stage = "fixture_setup"
+    t0 = time.monotonic()
     try:
-        try:
-            client.initialize()
-            client.list_tools()
-            if fake:
-                env._wait_for_states()
-        except Exception as e:
-            results.append({"tier": "tool", "arm": arm["id"], "case": "server_starts", "ok": False,
-                            "detail": f"{type(e).__name__}: {e}", "wall_s": 0, "server": {}})
-            return results
+        env.reset(start_processes=not fake)
+        stage = "policy_setup"
+        t0 = time.monotonic()
+        srv_env = armsmod.apply_policy(arm, TOOL_TASK, fake=False)
+        if fake:
+            srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps({"windows": [
+                {"kind": s["fixture"], "title": s.get("title") or {"settings": "Eval Settings", "person": "Person"}[s["fixture"]],
+                 "state": env.states[s["name"]], "app_id": s.get("wm_class") or "CuEvalFixture"}
+                for s in TOOL_TASK["setup"]]})
+            srv_env.update(os.environ.get("CUEVAL_FAKE_FAULTS") and {"CUEVAL_FAKE_FAULTS": os.environ["CUEVAL_FAKE_FAULTS"]} or {})
+        stage = "server_starts"
+        t0 = time.monotonic()
+        client = McpClient(armsmod.server_command(arm), env=srv_env, stderr_path=os.path.join(out_dir, "server.stderr"))
+        client.initialize()
+        client.list_tools()
+        if fake:
+            env._wait_for_states()
+        stage = "tool_tier"
+        t0 = time.monotonic()
         ctx = Ctx(env, armsmod.adapter_for(arm, client), arm["adapter"], settle)
         for case in _cases():
             t0 = time.monotonic()
@@ -241,9 +252,20 @@ def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.5) -> l
             results.append({"tier": "tool", "arm": arm["id"], "case": case.name, "ok": bool(ok),
                             "detail": detail, "wall_s": round(time.monotonic() - t0, 3),
                             "server": client.server_info})
+    except (Exception, SystemExit) as e:
+        failure(stage, e, t0)
     finally:
-        client.close()
-        env.teardown()
+        # Cleanup failures are failed cases, not a reason to skip the remaining
+        # cleanup or discard the observations we already recorded.
+        cleanups = [("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)]
+        if client is not None:
+            cleanups.insert(0, ("server_cleanup", client.close))
+        for stage, cleanup in cleanups:
+            t0 = time.monotonic()
+            try:
+                cleanup()
+            except (Exception, SystemExit) as e:
+                failure(stage, e, t0)
         with open(os.path.join(out_dir, "tool-tier.jsonl"), "a") as f:
             for r in results:
                 f.write(json.dumps(r) + "\n")
