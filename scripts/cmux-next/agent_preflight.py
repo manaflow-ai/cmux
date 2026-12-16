@@ -543,6 +543,7 @@ def check_profanity(
         "--diff", base,
         "--head", head,
         "--commits", f"{base}..{head}",
+        "--first-parent",
         "--json",
     ]
     if pr_title:
