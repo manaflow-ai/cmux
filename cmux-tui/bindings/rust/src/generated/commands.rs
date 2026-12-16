@@ -43,6 +43,15 @@ pub struct AddTabsToTabGroupRequest {
 pub type AddTabsToTabGroupResult = T::TabGroupOutcome;
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiDescribeRequest {
+    pub method: String,
+}
+
+#[rustfmt::skip]
+pub type ApiDescribeResult = T::JsonValue;
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ApiListRequest {
 }
@@ -4670,6 +4679,10 @@ impl CmuxClient {
 
     pub fn add_tabs_to_tab_group(&mut self, request: AddTabsToTabGroupRequest) -> Result<AddTabsToTabGroupResult> {
         self.execute(&ADD_TABS_TO_TAB_GROUP_METADATA, &request)
+    }
+
+    pub fn api_describe(&mut self, request: ApiDescribeRequest) -> Result<ApiDescribeResult> {
+        self.execute(&API_DESCRIBE_METADATA, &request)
     }
 
     pub fn api_list(&mut self, request: ApiListRequest) -> Result<ApiListResult> {

@@ -250,6 +250,33 @@ func (value *AddTabsToTabGroupOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// APIDescribeRequest is the exact api-describe wire payload.
+type APIDescribeRequest struct {
+	Method string `json:"method"`
+}
+
+func (value *APIDescribeRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APIDescribeRequest: expected object")
+	}
+	var fields struct {
+		Method *string `json:"method"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APIDescribeRequest: %w", err)
+	}
+	type wire APIDescribeRequest
+	var decoded wire
+	if fields.Method == nil {
+		return fmt.Errorf("decode APIDescribeRequest: required field method is missing or null")
+	}
+	decoded.Method = *fields.Method
+	*value = APIDescribeRequest(decoded)
+	return nil
+}
+
+type APIDescribeResult = JSONValue
+
 // APIListRequest is the exact api-list wire payload.
 type APIListRequest struct {
 }
@@ -38465,6 +38492,13 @@ func (c *Client) AddTabsToTabGroup(ctx context.Context, request AddTabsToTabGrou
 		return result, err
 	}
 	err = c.requestGenerated(ctx, commandMetadata["add-tabs-to-tab-group"], "add-tabs-to-tab-group", params, &result)
+	return result, err
+}
+
+// APIDescribe sends api-describe. Protocol v12; authority control.
+func (c *Client) APIDescribe(ctx context.Context, method string) (APIDescribeResult, error) {
+	var result APIDescribeResult
+	err := c.requestGenerated(ctx, commandMetadata["api-describe"], "api-describe", map[string]any{"method": method}, &result)
 	return result, err
 }
 

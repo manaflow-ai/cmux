@@ -29,6 +29,11 @@ public abstract class GeneratedCmuxClient {
         return TabGroupOutcome.fromWire(result);
     }
 
+    public final Object apiDescribe(ApiDescribeRequest request) throws CmuxException {
+        Object result = execute(Commands.API_DESCRIBE, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final Object apiList() throws CmuxException {
         Object result = execute(Commands.API_LIST, Map.of());
         return Wire.immutableJson(result);

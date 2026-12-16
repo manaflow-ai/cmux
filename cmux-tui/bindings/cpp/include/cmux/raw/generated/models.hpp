@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "0aeed5b07d21a9c7fdbecd136c3a101b06c9b8f03313646bbc61d642a2a4eec8";
+inline constexpr std::string_view kProtocolIrSha256 = "04b7124c25e508bb149df8fb0188452ad3c1d58fb44f9a9345a2df5f230a67ad";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -291,6 +291,7 @@ struct ZoomPaneResult;
 struct AckTabNotificationsRequest;
 struct AddScreensToScreenGroupRequest;
 struct AddTabsToTabGroupRequest;
+struct ApiDescribeRequest;
 struct ApiListRequest;
 struct ApiLlmsRequest;
 struct ApplyLayoutRequest;
@@ -978,6 +979,11 @@ struct AgentSessionSource {
     Field<std::string> host_name{};
     Field<std::string> session{};
     friend bool operator==(const AgentSessionSource&, const AgentSessionSource&) = default;
+};
+
+struct ApiDescribeRequest {
+    std::string method{};
+    friend bool operator==(const ApiDescribeRequest&, const ApiDescribeRequest&) = default;
 };
 
 struct ApiListRequest {
@@ -8766,6 +8772,12 @@ template <>
 struct Codec<AddTabsToTabGroupRequest> {
     static Result<Json> encode(const AddTabsToTabGroupRequest& value);
     static Result<AddTabsToTabGroupRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiDescribeRequest> {
+    static Result<Json> encode(const ApiDescribeRequest& value);
+    static Result<ApiDescribeRequest> decode(const Json& value);
 };
 
 template <>

@@ -13,6 +13,7 @@ public final class Commands {
     public static final CommandMetadata ACK_TAB_NOTIFICATIONS = new CommandMetadata("ack-tab-notifications", Authority.CONTROL, 12, "notification-ack-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata ADD_SCREENS_TO_SCREEN_GROUP = new CommandMetadata("add-screens-to-screen-group", Authority.CONTROL, 12, "screen-groups-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata ADD_TABS_TO_TAB_GROUP = new CommandMetadata("add-tabs-to-tab-group", Authority.CONTROL, 12, "tab-groups-v1", StreamKind.NONE, Map.of(), Map.of());
+    public static final CommandMetadata API_DESCRIBE = new CommandMetadata("api-describe", Authority.CONTROL, 12, "api-describe-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata API_LIST = new CommandMetadata("api-list", Authority.CONTROL, 12, "api-list-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata API_LLMS = new CommandMetadata("api-llms", Authority.CONTROL, 12, "api-list-v1", StreamKind.NONE, Map.of(), Map.of());
     public static final CommandMetadata APPLY_LAYOUT = new CommandMetadata("apply-layout", Authority.CONTROL, 6, null, StreamKind.NONE, Map.of(), Map.of());
@@ -338,6 +339,7 @@ public final class Commands {
         values.put("ack-tab-notifications", ACK_TAB_NOTIFICATIONS);
         values.put("add-screens-to-screen-group", ADD_SCREENS_TO_SCREEN_GROUP);
         values.put("add-tabs-to-tab-group", ADD_TABS_TO_TAB_GROUP);
+        values.put("api-describe", API_DESCRIBE);
         values.put("api-list", API_LIST);
         values.put("api-llms", API_LLMS);
         values.put("apply-layout", APPLY_LAYOUT);

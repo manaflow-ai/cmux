@@ -414,6 +414,7 @@
       "ack-tab-notifications",
       "add-screens-to-screen-group",
       "add-tabs-to-tab-group",
+      "api-describe",
       "api-list",
       "api-llms",
       "apply-layout",

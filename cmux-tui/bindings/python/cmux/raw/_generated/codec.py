@@ -248,6 +248,7 @@ MODEL_BY_PATH = {
     'commands/ack-tab-notifications/request': models.AckTabNotificationsRequest,
     'commands/add-screens-to-screen-group/request': models.AddScreensToScreenGroupRequest,
     'commands/add-tabs-to-tab-group/request': models.AddTabsToTabGroupRequest,
+    'commands/api-describe/request': models.ApiDescribeRequest,
     'commands/api-list/request': models.ApiListRequest,
     'commands/api-llms/request': models.ApiLlmsRequest,
     'commands/apply-layout/request': models.ApplyLayoutRequest,

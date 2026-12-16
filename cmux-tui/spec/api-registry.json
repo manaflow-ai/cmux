@@ -11,18 +11,17 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 321,
+        "commands": 322,
         "events": 102
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:a8a1bfffae9306fb",
-      "gap": "api-list answers every method and event with its since, capability and authority, and api-llms the same as text; not per-method schemas (api.describe {method}) yet",
+      "digest": "fnv1a64:4db08c3c477b1acd",
       "id": "mux",
       "lists": {
         "commands": "/commands",
         "events": "/events"
       },
-      "served_by": "describe-api, api-list, api-llms (section mux; capabilities api-describe-v1, api-list-v1)",
+      "served_by": "api-describe, describe-api, api-list, api-llms (section mux; capabilities api-describe-v1, api-list-v1)",
       "spec": "cmux-tui/spec/sdk-schema.json",
       "transport": "unix socket, JSON lines (private mux protocol)"
     },
@@ -34,13 +33,12 @@
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
       "digest": "fnv1a64:b8cb74a4807ed0e7",
-      "gap": "api-list answers every operation with its class, and api-llms the same as text; not per-operation schemas yet",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
         "operations": "/operations"
       },
-      "served_by": "describe-api, api-list, api-llms on the daemon socket (section resource-api-v2)",
+      "served_by": "api-describe, describe-api, api-list, api-llms on the daemon socket (section resource-api-v2)",
       "spec": "cmux-tui/spec/resource-operations-v2.json",
       "transport": "unix socket, cmux.protocol/2 envelopes"
     },

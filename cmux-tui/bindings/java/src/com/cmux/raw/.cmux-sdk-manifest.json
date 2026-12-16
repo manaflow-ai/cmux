@@ -96,6 +96,11 @@
       "size": 938
     },
     {
+      "path": "ApiDescribeRequest.java",
+      "sha256": "6caa5670a1c6935da16be2aa2266f8a892316bd12333a388a628ae27dd137e3b",
+      "size": 2014
+    },
+    {
       "path": "ApiListRequest.java",
       "sha256": "e5fa9a79b869cc8fd5f56b876785ff8d373bfb8dbbafd0ede42c041a6dd02bc4",
       "size": 1314
@@ -832,8 +837,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "ac7b9dd51fcffb2d1255e741f2e674fd5e3daa9275778a2e6b202533e0c64be8",
-      "size": 89228
+      "sha256": "02a0e8e0db86c3566de81a09888e77568ad31d8cfcbf4a655e094aea4a2c4101",
+      "size": 89449
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1567,8 +1572,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "178211353a2d6b827999d91a6b0c396b271e68656952f0d19a71bbdcedd23954",
-      "size": 76179
+      "sha256": "7521205e1412020e842b7230d696826e8d99940cc9e0d1a9483756293794ddab",
+      "size": 76390
     },
     {
       "path": "GetBlobRequest.java",
@@ -2387,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "e71a1e1b1fc364e7d47682e891ddb86f57375f2600e497f1b815eecf69ebfd8b",
+      "sha256": "17036a24215e82726e37b824211900283cfc7416e4a379535c4c42b56b860c22",
       "size": 8753
     },
     {
@@ -3992,7 +3997,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "0aeed5b07d21a9c7fdbecd136c3a101b06c9b8f03313646bbc61d642a2a4eec8",
+  "ir_sha256": "04b7124c25e508bb149df8fb0188452ad3c1d58fb44f9a9345a2df5f230a67ad",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

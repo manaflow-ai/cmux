@@ -54230,6 +54230,12 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field surfaces decoded successfully")
 		}
 	})
+	t.Run("APIDescribeRequest.Method", func(t *testing.T) {
+		var decoded APIDescribeRequest
+		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
+			t.Fatal("missing required field method decoded successfully")
+		}
+	})
 	t.Run("ApplyLayoutRequest.Layout", func(t *testing.T) {
 		var decoded ApplyLayoutRequest
 		if err := json.Unmarshal([]byte("{}"), &decoded); err == nil {
@@ -63593,6 +63599,12 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field surfaces accepted null")
 		}
 	})
+	t.Run("APIDescribeRequest.Method", func(t *testing.T) {
+		var decoded APIDescribeRequest
+		if err := json.Unmarshal([]byte("{\"method\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field method accepted null")
+		}
+	})
 	t.Run("ApplyLayoutRequest.Layout", func(t *testing.T) {
 		var decoded ApplyLayoutRequest
 		if err := json.Unmarshal([]byte("{\"layout\":null}"), &decoded); err == nil {
@@ -70451,8 +70463,8 @@ const (
 	generatedOptionalNullableFieldCount    = 1369
 	generatedRequiredNullableFieldCount    = 179
 	generatedOptionalNonnullableFieldCount = 433
-	generatedRequiredFieldCount            = 1676
-	generatedRequiredNonnullableFieldCount = 1497
+	generatedRequiredFieldCount            = 1677
+	generatedRequiredNonnullableFieldCount = 1498
 	generatedConstrainedFieldCount         = 142
 	generatedEncodedConstrainedFieldCount  = 142
 )

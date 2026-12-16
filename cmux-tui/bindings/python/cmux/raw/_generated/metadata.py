@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '0aeed5b07d21a9c7fdbecd136c3a101b06c9b8f03313646bbc61d642a2a4eec8'
+IR_SHA256 = '04b7124c25e508bb149df8fb0188452ad3c1d58fb44f9a9345a2df5f230a67ad'
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,17 @@ COMMANDS = {
             'group': CommandFieldMetadata(None, None),
             'surfaces': CommandFieldMetadata(None, None),
             'transaction': CommandFieldMetadata(None, None),
+        },
+    ),
+    'api-describe': CommandMetadata(
+        'api-describe',
+        'control',
+        12,
+        'api-describe-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'method': CommandFieldMetadata(None, None),
         },
     ),
     'api-list': CommandMetadata(
