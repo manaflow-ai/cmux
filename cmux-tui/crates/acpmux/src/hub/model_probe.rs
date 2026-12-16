@@ -176,7 +176,9 @@ impl Hub {
             efforts.entry(model).or_insert(levels);
         }
         let mut fast = super::meta_fast::catalog_fast(models);
-        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
+        walked_fast.into_iter().for_each(|(m, h)| {
+            fast.entry(m).or_insert(h);
+        });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -722,6 +724,8 @@ impl Hub {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
             let (walked, walked_fast) = efforts::collect(&probed_family, walks, &child, &res).await;
+            // Whether this run's answer ended its episode as its list landed.
+            let mut answered = false;
             // The config read ends before the announcement, which reads it again.
             let remembered = {
                 let cfg = self.config.read().await;
@@ -734,7 +738,7 @@ impl Hub {
                         )
                     }))
                 .then(|| {
-                    self.remember_models_from_walked(
+                    let report = self.remember_models_from_walked(
                         name,
                         res.get("configOptions").filter(|v| !v.is_null()),
                         res.get("models").filter(|v| !v.is_null()),
@@ -742,7 +746,17 @@ impl Hub {
                         walked_fast,
                         Some((binary, auth)),
                         written,
-                    )
+                    );
+                    // The run's refusal ends in the step its list lands, with no await between:
+                    // a reader that saw the list never reads the refusal it answered.
+                    answered = generation.is_some_and(|generation| {
+                        self.probe_answered_for_generation(
+                            name,
+                            super::probe_retry::ProbeKind::Acp,
+                            generation,
+                        )
+                    });
+                    report
                 })
             };
             // The answer's modes and option definitions: a new chat's choices before any chat of
@@ -761,6 +775,9 @@ impl Hub {
             if let Some(report) = &remembered {
                 self.keep_probed_models(name, profile, report.changed() || choices == Some(true))
                     .await;
+            }
+            if answered {
+                self.announce_harnesses().await;
             }
             let reported_models = remembered.map_or(0, |report| report.reported);
             let kept_models = self.model_lists.acp(name).map_or(0, |list| list.len());
@@ -990,10 +1007,10 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[path = "model_probe_efforts.rs"]
-mod efforts;
 #[path = "probe_early_options.rs"]
 mod early_options;
+#[path = "model_probe_efforts.rs"]
+mod efforts;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
