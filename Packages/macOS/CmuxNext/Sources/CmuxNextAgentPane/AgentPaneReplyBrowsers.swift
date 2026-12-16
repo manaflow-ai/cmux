@@ -123,4 +123,11 @@ public extension AgentPaneBrowserApps {
     }
 
     func app(_ id: String) -> URL? { apps[id] }
+
+    /// This app's own icon as a `data:` URL, for the menu's first item (cmux's browser pane): the
+    /// running build's icon, so NIGHTLY shows NIGHTLY's. The source caches it like every other icon.
+    func ownIcon(from source: any AgentPaneBrowserApps) -> String? {
+        guard let own = ownBundle?.standardizedFileURL, let png = source.iconPNG(of: own) else { return nil }
+        return "data:image/png;base64," + png.base64EncodedString()
+    }
 }

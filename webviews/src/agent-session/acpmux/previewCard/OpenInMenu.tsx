@@ -13,6 +13,16 @@ import { callChipHost } from "../chips/host";
 
 export type Browser = { id: string; name: string; icon?: string };
 
+/// cmux's own app icon for the first row (`browser.list`'s `cmuxIcon`, the running build's icon; Leo
+/// 2026-12-16: "cmux browser" should just have the app icon). Kept for the page's life, so every open
+/// after the first draws it at once; `null` once a host answered without one (a globe then).
+let cmuxIcon: string | null | undefined;
+
+/** Tests start from nothing. */
+export function resetOpenInMenuIcon(): void {
+  cmuxIcon = undefined;
+}
+
 /// `onOpenInPane` opens the URL in cmux's browser pane (the card's existing path). `onOpenChange`
 /// hears the menu open and close (a link's hover card stays up while its menu is open). `chevron`
 /// draws the trigger as the chevron half of a split Open button (the hover card's, Leo 2026-11-07:
@@ -30,12 +40,17 @@ export function OpenInMenu({
 }) {
   const t = useT();
   const [browsers, setBrowsers] = useState<Browser[] | undefined>();
+  const [ownIcon, setOwnIcon] = useState(cmuxIcon);
   const onOpenChange = (open: boolean) => {
     heard?.(open);
     // The list is asked for on every open: the host's ids from an older list stop working.
     if (open)
       void callChipHost("browser.list", {}).then((reply) => {
-        const list = (reply as { browsers?: Browser[] } | undefined)?.browsers;
+        const answer = reply as { browsers?: Browser[]; cmuxIcon?: unknown } | undefined;
+        const list = answer?.browsers;
+        const icon = answer?.cmuxIcon;
+        cmuxIcon = typeof icon === "string" && icon.startsWith("data:image/") ? icon : (cmuxIcon ?? null);
+        setOwnIcon(cmuxIcon);
         setBrowsers(Array.isArray(list) ? list.filter((entry) => typeof entry.id === "string") : []);
       });
   };
@@ -50,7 +65,14 @@ export function OpenInMenu({
       </MenuButton>
       <MenuPopup align="end" className="acpmux-quick-menu">
         <MenuItem className="acpmux-quick-item" onSelect={() => onOpenInPane(url)}>
-          <Globe size={16} className="acpmux-open-in__icon" />
+          {ownIcon ? (
+            <img className="acpmux-open-in__icon" src={ownIcon} alt="" width={16} height={16} />
+          ) : ownIcon === null ? (
+            <Globe size={16} className="acpmux-open-in__icon" />
+          ) : (
+            // The first open, before the host answers: the slot, never a globe that turns into cmux.
+            <span className="acpmux-open-in__icon acpmux-open-in__icon--pending" aria-hidden="true" />
+          )}
           {t("preview.cmuxBrowser")}
         </MenuItem>
         {browsers?.map((browser) => (
