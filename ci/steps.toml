@@ -5324,6 +5324,17 @@ fail) echo "::error title=fleet pool::iOS simulator tests failed on the fleet po
 *)
 [[ "$mode" == on ]] && echo "::notice title=fleet pool::no verdict from the fleet pool (${pool#* }); this Mac runs the simulator tests"
 mac_start=$(date +%s)
+# The pool step's build-for-testing uses this derived data too, and its step timeout kills the step, not that
+# xcodebuild: run 49703949636 (#85114) timed out at 05:48:56 and this xcodebuild 31 s later failed on "build.db ...
+# database is locked". Stop what still holds build.db (TERM, then KILL after 30 s) before building into it.
+db="${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}/Build/Intermediates.noindex/XCBuildData/build.db"
+for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  held="$(/usr/sbin/lsof -t "$db" "$db-wal" "$db-shm" 2>/dev/null | sort -u | tr '\n' ' ')"
+  [[ -n "${held// /}" ]] || break
+  echo "::warning title=ios-kit::pids $held still hold $db (a build its step's timeout cut short); stopping them"
+  if (( try < 7 )); then kill -TERM $held 2>/dev/null; else kill -KILL $held 2>/dev/null; fi
+  sleep 5
+done
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
 rm -rf "$bundle"
