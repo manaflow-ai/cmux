@@ -60,6 +60,7 @@ import argparse
 import base64
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import json
 import math
@@ -691,6 +692,13 @@ class MediaBranch:
         if (self.dir / "HEAD").is_file():
             self.git("config", "remote.origin.url", self.url)
             return
+        # A clone dir with no HEAD is never usable. The caller holds the lock, so remove the
+        # half-made cache and clone again before renaming the staging clone into place.
+        if self.dir.exists() or self.dir.is_symlink():
+            if self.dir.is_dir() and not self.dir.is_symlink():
+                shutil.rmtree(self.dir, ignore_errors=True)
+            else:
+                self.dir.unlink(missing_ok=True)
         staging = self.dir.with_name(f"{self.dir.name}.new-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
         self.git("init", "-q", "--bare", str(staging), cwd=self.dir.parent)
@@ -1057,6 +1065,12 @@ def with_fallback(repo: str, branch: str, store: MediaBranch | None, by_git, by_
         raise kind(f"{failed}; the GitHub API fallback failed too: {error}") from None
 
 
+def git_blob_sha(path: Path) -> str:
+    """The git blob id of PATH's bytes, what existing_shas reports for the same content on the branch."""
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
 def existing_shas(repo: str, branch: str, paths: list[str], store: MediaBranch | None = None) -> dict[str, str | None]:
     """existing_sha of each of PATHS; through the API, one query for all of them."""
     for path in paths:
@@ -1143,8 +1157,11 @@ def convert(upload: Upload, into: Path, fps: int | None, width: int, runner=None
             for argv in gif_passes(upload.local, palette, destination, attempt_fps, attempt_width):
                 done = run(argv, capture_output=True, text=True, env=tool_env())
                 if done.returncode != 0:
-                    raise MediaError(f"ffmpeg failed on {upload.local.name}: "
-                                     f"{(done.stderr or done.stdout).strip()}")
+                    # A killed ffmpeg prints nothing: say how it ended (2026-12-02, cmux#72893's look: "ffmpeg
+                    # failed on hv-...-video.mp4: " and no more, the one-graph palette's memory before #73305).
+                    said = (done.stderr or done.stdout or "").strip()
+                    how = f"killed by signal {-done.returncode}" if done.returncode < 0 else f"exit {done.returncode}"
+                    raise MediaError(f"ffmpeg failed on {upload.local.name} ({how})" + (f": {said}" if said else ""))
             if not destination.exists() or destination.stat().st_size == 0:
                 raise MediaError(f"ffmpeg wrote no gif for {upload.local.name}")
             if destination.stat().st_size <= limit:
@@ -1225,16 +1242,35 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             # through used to leave the earlier ones on the branch with no
             # Markdown naming them.
             ready: list[tuple[Upload, Path]] = []
-            for upload in uploads:
-                path = convert(upload, Path(scratch), args.gif_fps, args.gif_width, runner=runner) \
-                    if upload.source_name else upload.local
+            for upload in list(uploads):
+                if upload.source_name:
+                    # A gif is a preview of an mp4 that is uploaded too: one that cannot be made is dropped with a
+                    # warning, never the batch. cmux#72893's look lost its six shots and its video to one failed
+                    # gif, and its comment said "No shots were published" (Leo: "the screenshots/gifs (lack of
+                    # gifs?) dont make sense", 2026-12-03).
+                    try:
+                        path = convert(upload, Path(scratch), args.gif_fps, args.gif_width, runner=runner)
+                    except MediaError as error:
+                        warnings.append(f"no gif for {upload.source_name}, the mp4 goes up alone: {error}")
+                        uploads.remove(upload)
+                        continue
+                else:
+                    path = upload.local
                 warnings.extend(check_size(path, upload.kind))
                 ready.append((upload, path))
             # Exactly what will be uploaded, gifs included, before any of it is.
             check_privacy([(remote_path(args.pr, upload.name), path) for upload, path in ready], args.repo)
 
             found = existing_shas(args.repo, args.branch, [remote_path(args.pr, upload.name) for upload, _ in ready])
-            replacing = {target: sha for target, sha in found.items() if sha}
+            # A file already there byte for byte (the same git blob) is skipped, not refused: a retry after a push
+            # that stalled or died part way finishes the rest instead of asking for --force (cmux#77100's gallery,
+            # 2026-12-10: a stalled run left 5 of 8 shots, and the retry refused all 8).
+            same = {remote_path(args.pr, upload.name) for upload, path in ready
+                    if found.get(remote_path(args.pr, upload.name)) == git_blob_sha(path)}
+            for target in sorted(same):
+                print(f"already on {args.branch}, unchanged: {target}")
+            ready = [(upload, path) for upload, path in ready if remote_path(args.pr, upload.name) not in same]
+            replacing = {target: sha for target, sha in found.items() if sha and target not in same}
             if replacing and not args.force:
                 listed = ", ".join(sorted(replacing))
                 raise MediaError(
@@ -1249,8 +1285,9 @@ def main(argv: list[str] | None = None, runner=None) -> int:
             targets = {remote_path(args.pr, upload.name): path for upload, path in ready}
             # Without --force every target must still be free when the commit is built (and rebuilt after a
             # lost race), not only when it was checked above; --force replaces whatever is there then.
-            put_files(args.repo, args.branch, targets, f"PR {args.pr} media {names}", checked=True,
-                      expect=None if args.force else dict.fromkeys(targets))
+            if targets:
+                put_files(args.repo, args.branch, targets, f"PR {args.pr} media {names}", checked=True,
+                          expect=None if args.force else dict.fromkeys(targets))
             for upload, _ in ready:
                 print(f"uploaded {remote_path(args.pr, upload.name)}")
 

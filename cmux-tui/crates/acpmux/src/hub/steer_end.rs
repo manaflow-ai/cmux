@@ -13,6 +13,143 @@
 
 use super::*;
 
+/// The ACP agents (by `initialize`'s `agentInfo.name`) that steer a running turn when another
+/// `session/prompt` arrives but do not say so with `_meta.steering.supported`. One list for every
+/// harness, so a mid-turn message reaches the running turn wherever the agent can take it (Leo,
+/// 2026-12-16: "we need them for ALL agents honestly"). Each was checked live with a prompt sent
+/// five seconds into a turn running `sleep 8` (2026-12-16):
+///
+/// - `agy acp` ("Antigravity ACP Server" 1.5.32): resolves the earlier prompt at once with
+///   `end_turn`, keeps the running tools and subagents, reads the new prompt in the same turn and
+///   answers it when the combined turn ends.
+/// - `opencode acp` ("OpenCode" 1.19.6): stores the new prompt, reads it at the running turn's
+///   next step and answers both prompts with the same `end_turn` when the turn ends.
+///
+/// Not here: Claude Code (acpmux's own adapter says `steering.supported`), codex-acp (says it
+/// too), and Gemini CLI ("gemini-cli"), whose ACP server aborts the running prompt when a new one
+/// arrives, so a message sent mid-turn waits in acpmux's queue for the next turn.
+const STEERS_UNADVERTISED: [&str; 2] = ["Antigravity ACP Server", "OpenCode"];
+
+/// Whether the agent of `agentInfo` `info` steers without saying so ([`STEERS_UNADVERTISED`]).
+pub(super) fn steers_unadvertised(info: Option<&Value>) -> bool {
+    info.and_then(|i| i.get("name"))
+        .and_then(Value::as_str)
+        .is_some_and(|name| STEERS_UNADVERTISED.contains(&name))
+}
+
+/// Whether the agent of `agentInfo` `info` answers a turn's earlier prompt `end_turn` as soon as a
+/// steer arrives while the turn runs on (`agy acp`): that answer is a handoff, not the turn's end
+/// (`HandoffSlot`). OpenCode and codex-acp answer every prompt when the turn really ends.
+fn answers_earlier_prompt_early(info: Option<&Value>) -> bool {
+    info.and_then(|i| i.get("name")).and_then(Value::as_str) == Some("Antigravity ACP Server")
+}
+
+/// Whether an ACP `initialize` result's agent steers mid-turn: it says so with
+/// `_meta.steering.supported`, or is one of [`STEERS_UNADVERTISED`].
+pub(super) fn init_supports_steering(init: &Value) -> bool {
+    init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false)
+        || steers_unadvertised(init.get("agentInfo"))
+}
+
+const NO_HANDOFF_SEQ: u64 = u64::MAX;
+
+enum HandoffOutcome {
+    Normal,
+    WaitForNewer,
+    PublishFinal(Value),
+    PublishFallback(Value),
+}
+
+struct HandoffSlot<'a> {
+    session: &'a Session,
+    turn_id: &'a str,
+    seq: std::sync::atomic::AtomicU64,
+}
+
+impl<'a> HandoffSlot<'a> {
+    fn new(session: &'a Session, turn_id: &'a str) -> Self {
+        Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ) }
+    }
+
+    fn enter(&self, steer: bool) {
+        let mut now =
+            self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let g = if !steer {
+            now.handoff.turn_id.clear();
+            now.handoff.turn_id.push_str(self.turn_id);
+            now.handoff.next_gen = 1;
+            now.handoff.live.clear();
+            now.handoff.live.insert(0);
+            now.handoff.fallback = None;
+            0
+        } else if now.handoff.turn_id == self.turn_id {
+            let g = now.handoff.next_gen;
+            now.handoff.next_gen = g.saturating_add(1);
+            now.handoff.live.insert(g);
+            g
+        } else {
+            return;
+        };
+        self.seq.store(g, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn finish(&self, answer: &Result<Value, RpcError>) -> HandoffOutcome {
+        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
+        if g == NO_HANDOFF_SEQ {
+            return HandoffOutcome::Normal;
+        }
+        let mut now =
+            self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if now.handoff.turn_id != self.turn_id {
+            return HandoffOutcome::Normal;
+        }
+        now.handoff.live.remove(&g);
+        let has_newer = now.handoff.live.iter().any(|&other| other > g);
+        if has_newer
+            && let Ok(value) = answer
+            && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+        {
+            now.handoff.fallback = Some(value.clone());
+            return HandoffOutcome::WaitForNewer;
+        }
+        if !has_newer && now.handoff.live.is_empty() {
+            if let Ok(value) = answer
+                && ends_turn(value)
+                && now.handoff.fallback.take().is_some()
+            {
+                return HandoffOutcome::PublishFinal(value.clone());
+            }
+            if answer.is_err()
+                && let Some(fallback) = now.handoff.fallback.take()
+            {
+                return HandoffOutcome::PublishFallback(fallback);
+            }
+        }
+        HandoffOutcome::Normal
+    }
+}
+
+impl Drop for HandoffSlot<'_> {
+    fn drop(&mut self) {
+        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
+        if g == NO_HANDOFF_SEQ {
+            return;
+        }
+        let fallback = {
+            let mut now =
+                self.session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if now.handoff.turn_id != self.turn_id {
+                return;
+            }
+            now.handoff.live.remove(&g);
+            if now.handoff.live.is_empty() { now.handoff.fallback.take() } else { None }
+        };
+        if let Some(fallback) = fallback {
+            self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
+        }
+    }
+}
+
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
@@ -72,7 +209,7 @@ pub(super) fn is_stopped_steer_refused(result: &Result<Value, RpcError>) -> bool
 pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     session: &Session,
     child: &ChildAgent,
-    params: Value,
+    mut params: Value,
     turn_id: &str,
     steer: bool,
     bound: bool,
@@ -82,6 +219,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     on_sent: F,
 ) -> Result<Value, RpcError> {
     let mut ended = session.steer_end.subscribe();
+    let handoff_steer = child.translator.is_none()
+        && session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref()));
+    let handoff_slot = HandoffSlot::new(session, turn_id);
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.
     // Once delivery begins it may already have reached a translator, so do not retry it.
@@ -94,7 +234,8 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     let published = std::sync::atomic::AtomicBool::new(false);
     let settled = |answer: Value| {
         let sent = delivery_started.load(std::sync::atomic::Ordering::SeqCst);
-        if steer && !sent && answer["stopReason"] != "cancelled" {
+        if steer && !sent && answer.get("stopReason").and_then(|v| v.as_str()) != Some("cancelled")
+        {
             Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
         } else if steer && (!sent || forced(&answer)) {
             // A Stop ended the turn before the agent answered this steer: never written, or
@@ -152,6 +293,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
+        if handoff_steer {
+            handoff_slot.enter(steer);
+        }
+        // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
+        // as the person's (`cut_cause.rs`).
+        super::cut_cause::add_note(session, &mut params);
         let callback = move || {
             // Tests only: the prompt is written and its `on_sent` has not run yet.
             #[cfg(test)]
@@ -177,14 +324,45 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     loop {
         tokio::select! {
             answer = &mut request => {
-                if steer
-                    && !published.load(std::sync::atomic::Ordering::SeqCst)
-                    && let Ok(value) = &answer
-                    && ends_turn(value)
-                {
-                    session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+                match handoff_slot.finish(&answer) {
+                    HandoffOutcome::WaitForNewer => {
+                        // Antigravity (`agy acp`) answered this earlier prompt immediately to hand
+                        // the running turn to a newer mid-turn steer. Wait until that steer ends
+                        // the turn (or a Stop settles it) instead of closing the turn early.
+                        loop {
+                            if let Some((turn, final_answer)) = ended.borrow_and_update().clone()
+                                && settles(&turn)
+                            {
+                                return settled(final_answer);
+                            }
+                            if ended.changed().await.is_err() {
+                                return answer;
+                            }
+                        }
+                    }
+                    HandoffOutcome::PublishFinal(value) => {
+                        if !published.load(std::sync::atomic::Ordering::SeqCst) {
+                            session.steer_end.send_replace(Some((turn_id.to_owned(), value)));
+                        }
+                        return answer;
+                    }
+                    HandoffOutcome::PublishFallback(fallback) => {
+                        if !published.load(std::sync::atomic::Ordering::SeqCst) {
+                            session.steer_end.send_replace(Some((turn_id.to_owned(), fallback)));
+                        }
+                        return answer;
+                    }
+                    HandoffOutcome::Normal => {
+                        if steer
+                            && !published.load(std::sync::atomic::Ordering::SeqCst)
+                            && let Ok(value) = &answer
+                            && ends_turn(value)
+                        {
+                            session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
+                        }
+                        return answer;
+                    }
                 }
-                return answer;
             }
             changed = ended.changed() => {
                 if changed.is_err() {
@@ -247,7 +425,8 @@ impl Hub {
         // With what a run of it checks again, as a turn's prompt records it (`turns.rs`): a restart
         // that finds it unread runs it next under the same rules (`unread_steer.rs`).
         let mut msg = json!({"text": text, "steer": true, "client": client, "promptId": prompt_id, "turnId": turn_id,
-                             "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate});
+                             "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate,
+                             "phoneAsApp": self.phone_record(control, opts.full_access_device.as_deref())});
         // Into this turn or nowhere: a restart that finds it unread does not run it next
         // (`unread_steer.rs`).
         if opts.steer_only {
@@ -287,14 +466,27 @@ impl Hub {
         }
         let mut params = json!({"sessionId": agent_sid, "prompt": wire_blocks});
         // Its promptId names it to a withdraw (`queue_edit.rs` `withdraw`).
-        params["_meta"] = json!({"steer": true, "promptId": prompt_id});
+        if let Some(o) = params.as_object_mut() {
+            o.insert(("_meta").to_string(), json!({"steer": true, "promptId": prompt_id}));
+        }
         // Until the agent answers it, Send now can stop the agent's step for it
         // (`queue_edit.rs`); a queued prompt sent now stops it right away.
+        // The person's own words: a stop of the agent's step for them is the person's
+        // (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an agent's or acpmux's
+        // message).
+        let persons_words =
+            super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
+                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
+        // The person's Send now on this queued prompt (`queue_edit.rs` marks it in `steer_now.step`).
+        let clicked;
         let step_now = {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let author = crate::author::of_provenance(opts.provenance.as_ref());
             now.waiting.insert(prompt_id.clone(), author.map(str::to_owned));
+            if persons_words {
+                now.persons.insert(prompt_id.clone());
+            }
             // The turn it starts if its agent reads it after this one ended (`carried_turn.rs`).
             // A family message's continuation speaks for its sender (`turns.rs`).
             let from = opts
@@ -316,18 +508,22 @@ impl Hub {
                     trigger: crate::prompt_provenance::is_trigger(opts.provenance.as_ref()),
                     asked: opts.provenance.clone(),
                 },
-                device: opts.full_access_device.clone().filter(|_| control == Control::Web),
+                // A Web steer's machine, or the phone served as the app (`Hub::turn_device`):
+                // a turn it starts once read late holds to that phone's Full access.
+                device: self.turn_device(control, opts.full_access_device.as_deref()),
             };
             now.sent.insert(prompt_id.clone(), sent);
-            now.step.remove(&prompt_id) || opts.steer_now
+            clicked = now.step.remove(&prompt_id);
+            clicked || opts.steer_now
         };
         if step_now {
-            params["_meta"]["steerNow"] = json!(true);
+            if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
+                o.insert(("steerNow").to_string(), json!(true));
+            }
             // The person's own words stop the step: no line after them may say no one asked
             // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
             // agent's or acpmux's message sent now).
-            if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
-                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
+            if persons_words
                 && let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
             {
                 meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
@@ -348,7 +544,9 @@ impl Hub {
             && !crate::prompt_uploads::any(&blocks)
             && !super::digest::inbox_digest::is_digest(opts.provenance.as_ref())
         {
-            params["_meta"]["batch"] = json!({"from": from});
+            if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
+                o.insert(("batch").to_string(), json!({"from": from}));
+            }
         } else if !step_now
             && super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
             && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
@@ -400,7 +598,10 @@ impl Hub {
             if agent_message && super::cancel::is_stopping(session, turn_id) {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
-            } else if trigger || session.turn().is_some_and(|t| t.trigger) {
+            } else if trigger
+                || session.turn().is_some_and(|t| t.trigger)
+                || (agent_message && session.rate_hold.limited())
+            {
                 true
             } else if inbox_notice {
                 super::inbox::notice_held(session)
@@ -431,22 +632,18 @@ impl Hub {
             Some(&held as &(dyn Fn() -> bool + Send + Sync)),
             || {
                 written.notify_one();
-                // A question it carries is answered by this turn (`question_replies.rs`).
-                self.question_reply_in_turn(session, &prompt_id, turn_id);
                 if inbox_notice {
                     self.inbox_prompt_written(session, &prompt_id);
-                }
-                // A blocker that sits unread behind a step that never ends stops the step
-                // (`urgent_steer.rs`).
-                if inbox_notice && super::urgent_steer::carries_blocker(opts.provenance.as_ref()) {
-                    self.watch_urgent_steer(session, &prompt_id, turn_id);
                 }
             },
         );
         // The person's message does not wait behind a long foreground call: once it is written,
         // the call goes to the background until the agent reads the message
-        // (`auto_background.rs`).
-        let answer = if super::auto_background::persons_message(
+        // (`auto_background.rs`). Sent now, it waits for none: a foreground subagent the step's
+        // stop would end goes to the background at once.
+        let answer = if clicked {
+            self.answer_moving_work_now(session, &child, &written, answer).await
+        } else if super::auto_background::persons_message(
             opts.provenance.as_ref(),
             opts.agent.as_deref(),
         ) {
@@ -492,6 +689,7 @@ impl Hub {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             now.waiting.remove(&prompt_id);
+            now.persons.remove(&prompt_id);
             now.sent.remove(&prompt_id);
             // No steer waits on an older carried turn any more (`carried_turn.rs`).
             if now.waiting.is_empty() {

@@ -7,10 +7,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use cmux_tui_core::packed_catalogs::ACTION_SURFACES;
-use serde_json::Value;
-
 use super::OutputMode;
+use super::app_action_help::catalog;
 
 /// EX_USAGE: the words named an action, but not as a verb.
 pub(super) const EXIT_CODE: i32 = 64;
@@ -18,15 +16,10 @@ pub(super) const EXIT_CODE: i32 = 64;
 fn non_verbs() -> &'static HashMap<String, String> {
     static NON_VERBS: OnceLock<HashMap<String, String>> = OnceLock::new();
     NON_VERBS.get_or_init(|| {
-        let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
-        doc["actions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|action| action["cli"] != "offered")
-            .filter_map(|action| {
-                Some((action["cli_name"].as_str()?.to_owned(), action["id"].as_str()?.to_owned()))
-            })
+        catalog()
+            .iter()
+            .filter(|action| !action.offered)
+            .filter_map(|action| Some((action.cli_name.clone()?, action.id.clone()?)))
             .collect()
     })
 }
@@ -78,18 +71,10 @@ pub(super) fn flag_name(key: &str) -> String {
 pub(super) fn action_arguments(action: &str) -> Option<&'static Vec<String>> {
     static ARGS: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     ARGS.get_or_init(|| {
-        let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
         let mut map = HashMap::new();
-        for action in doc.get("actions").and_then(Value::as_array).into_iter().flatten() {
-            let names: Vec<String> = action
-                .get("args")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|arg| arg.get("name").and_then(Value::as_str).map(str::to_owned))
-                .collect();
-            for key in ["id", "cli_name"].into_iter().filter_map(|key| action.get(key)?.as_str()) {
-                map.insert(key.to_owned(), names.clone());
+        for action in catalog() {
+            for key in [&action.id, &action.cli_name].into_iter().filter_map(Option::as_ref) {
+                map.insert(key.clone(), action.arguments.clone());
             }
         }
         map
@@ -110,7 +95,7 @@ pub(super) fn positional_action(words: &[String]) -> Option<(String, Vec<String>
         return None;
     }
     (1..words.len()).rev().find_map(|n| {
-        let name = words[..n].join(" ");
+        let name = words.get(..n)?.join(" ");
         if !offered_app_action(&name) {
             return None;
         }
@@ -136,7 +121,7 @@ pub(super) fn extra_values(words: &[String]) -> Option<String> {
         return None;
     }
     (1..words.len()).rev().find_map(|n| {
-        let name = words[..n].join(" ");
+        let name = words.get(..n)?.join(" ");
         if !offered_app_action(&name) {
             return None;
         }
@@ -155,19 +140,12 @@ pub(super) fn extra_values(words: &[String]) -> Option<String> {
 }
 
 /// The required argument names of the offered action with CLI name `name`, in schema order.
-fn required_arguments(name: &str) -> Vec<String> {
-    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
-    doc.get("actions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|action| action.get("cli_name").and_then(Value::as_str) == Some(name))
-        .and_then(|action| action.get("args").and_then(Value::as_array))
-        .into_iter()
-        .flatten()
-        .filter(|arg| arg.get("required").and_then(Value::as_bool) == Some(true))
-        .filter_map(|arg| arg.get("name").and_then(Value::as_str).map(str::to_owned))
-        .collect()
+fn required_arguments(name: &str) -> &'static [String] {
+    catalog()
+        .iter()
+        .find(|action| action.cli_name.as_deref() == Some(name))
+        .map(|action| action.required.as_slice())
+        .unwrap_or_default()
 }
 
 /// Whether the catalog has an app action that the CLI offers as `cmux <name>`.
@@ -175,15 +153,10 @@ pub(super) fn offered_app_action(name: &str) -> bool {
     static OFFERED: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
     OFFERED
         .get_or_init(|| {
-            let doc: Value =
-                serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
-            doc.get("actions")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|action| action.get("cli").and_then(Value::as_str) == Some("offered"))
-                .filter_map(|action| action.get("cli_name").and_then(Value::as_str))
-                .map(str::to_owned)
+            catalog()
+                .iter()
+                .filter(|action| action.offered)
+                .filter_map(|action| action.cli_name.clone())
                 .collect()
         })
         .contains(name)
@@ -216,14 +189,9 @@ pub(super) fn builtin_first_word(word: &str) -> bool {
     static FIRST: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
     FIRST
         .get_or_init(|| {
-            let doc: Value =
-                serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
-            let mut words: std::collections::HashSet<String> = doc
-                .get("actions")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|action| action["cli_name"].as_str()?.split(' ').next())
+            let mut words: std::collections::HashSet<String> = catalog()
+                .iter()
+                .filter_map(|action| action.cli_name.as_deref()?.split(' ').next())
                 .map(str::to_owned)
                 .collect();
             words.extend(["share", "agent"].map(str::to_owned));

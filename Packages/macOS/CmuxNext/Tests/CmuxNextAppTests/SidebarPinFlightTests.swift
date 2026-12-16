@@ -55,7 +55,11 @@ struct SidebarPinFlightTests {
             infos[Self.cpuItem.id] = info
         })
         let flight = try #require(h.list.landing, "Pin started no flight")
-        #expect(flight.flightStart?.origin == from.origin, "the card did not start on the row: \(String(describing: flight.flightStart)) vs \(from)")
+        // The card spans the list's width on the row's line (`cardFrame`, #73048): only the name and pin move across it.
+        #expect(flight.flightStart?.minY == from.minY && flight.flightStart?.height == from.height,
+                "the card did not start on the row: \(String(describing: flight.flightStart)) vs \(from)")
+        #expect(flight.flightStart?.minX == h.list.bounds.minX && flight.flightStart?.width == h.list.bounds.width,
+                "the card does not span the list: \(String(describing: flight.flightStart))")
         let pinned = try h.item(Self.cpuItem.id)
         #expect(pinned.alphaValue == 0, "the pinned row shows under the flying card")
         // The card pictured the new tile with its own inks, not the defaults it has before its first display (Lucas
@@ -127,5 +131,80 @@ struct SidebarPinFlightTests {
         #expect(h.list.pinFlights.until == nil, "closing a pinned workspace held the reload for a Pin's other half")
         h.finishFlights()
         h.expectEveryRowAtRest("after a pinned workspace closed")
+    }
+
+    /// The machine list as one group of the loose workspaces; `slackPinned`: slack pinned inside it, first.
+    static func grouped(slackPinned: Bool) -> (inout [SidebarNode]) -> Void {
+        { nodes in
+            var members = Harness.loose.map { SidebarWorkspace(id: $0, title: $0.rawValue) }
+            if slackPinned, let index = members.firstIndex(where: { $0.id == Harness.loose[1] }) {
+                var slack = members.remove(at: index)
+                slack.isPinnedInGroup = true
+                members.insert(slack, at: 0)
+            }
+            nodes = [.group(SidebarGroup(id: GroupID("g-pin-flight"), name: "group", workspaces: members))]
+        }
+    }
+
+    /// A pin inside a group flies as a pin to Pinned does (Lucas 2026-12-11: "we also need the same animation that normal
+    /// workspaces have"): the row's card goes from its slot to its new place in the group, and the row, drawn the new
+    /// way (with or without its leading pin), stays hidden under the card until it lands. Unpin flies back.
+    @Test(arguments: [true, false])
+    func aPinInsideAGroupFliesTheRowToItsNewPlace(_ pins: Bool) throws {
+        defer { Motion.reduceMotionOverride = nil }
+        let h = Harness()
+        defer { h.close() }
+        guard Motion.canAnimate(in: h.list) else { return }
+        let slack = Harness.loose[1]
+        try Self.show(h, rows: Self.grouped(slackPinned: !pins), pins: { _, _ in })
+        h.finishFlights()
+        h.settle()
+        let from = try Self.rowFrame(h, slack)
+        try Self.show(h, rows: Self.grouped(slackPinned: pins), pins: { _, _ in })
+        let flight = try #require(h.list.landing, "\(pins ? "Pin" : "Unpin") inside a group started no flight")
+        #expect(flight.pinFlight?.inGroup == true && flight.pinFlight?.pins == pins, "the flight is not the group's \(pins ? "Pin" : "Unpin")")
+        #expect(flight.flightStart?.minY == from.minY && flight.flightStart?.height == from.height,
+                "the card did not start on the row: \(String(describing: flight.flightStart)) vs \(from)")
+        let row = try #require(h.list.rowViews[.workspace(slack)] as? WorkspaceRowView, "the list no longer draws the row")
+        #expect(row.alphaValue == 0, "the row shows under the flying card")
+        #expect(row.pinMark.isHidden == !pins, "the row under the card is not drawn \(pins ? "pinned" : "unpinned")")
+        h.finishFlights()
+        #expect(h.list.rowViews[.workspace(slack)]?.alphaValue == 1, "the row stays hidden after the card landed")
+        h.expectEveryRowAtRest("after \(pins ? "Pin" : "Unpin") inside a group")
+    }
+
+    /// A Pin or Unpin inside a group that moves no row reaches the list as a row patch, with no reload
+    /// (`SidebarModel.writesRowsInPlace`, `patchRows`): it flies all the same, its card standing on the row and landing
+    /// on it drawn the new way (Lucas 2026-12-11: "it still has no animation").
+    @Test(arguments: [true, false])
+    func aPinInsideAGroupInItsOwnPlaceFliesToo(_ pins: Bool) throws {
+        defer { Motion.reduceMotionOverride = nil }
+        let h = Harness()
+        defer { h.close() }
+        guard Motion.canAnimate(in: h.list) else { return }
+        let slack = Harness.loose[1]
+        try Self.show(h, rows: Self.grouped(slackPinned: false), pins: { _, _ in })
+        h.finishFlights()
+        h.settle()
+        if !pins {
+            var pinned = try #require(h.list.model.workspace(slack))
+            pinned.isPinnedInGroup = true
+            #expect(h.list.model.patchWorkspaces([pinned]), "the setup pin moved rows")
+            h.finishFlights()
+            h.settle()
+        }
+        var ws = try #require(h.list.model.workspace(slack))
+        ws.isPinnedInGroup = pins
+        h.list.model.noteUserIntent()
+        #expect(h.list.model.patchWorkspaces([ws]), "the \(pins ? "Pin" : "Unpin") in place reloaded the list instead of patching the row")
+        let flight = try #require(h.list.landing, "\(pins ? "Pin" : "Unpin") in place started no flight")
+        #expect(flight.pinFlight?.inGroup == true && flight.pinFlight?.pins == pins, "the flight is not the group's \(pins ? "Pin" : "Unpin")")
+        #expect(flight.landsOnModel, "the card did not land on the patched row")
+        let row = try #require(h.list.rowViews[.workspace(slack)] as? WorkspaceRowView, "the list no longer draws the row")
+        #expect(row.alphaValue == 0, "the row shows under the card")
+        #expect(row.pinMark.isHidden == !pins, "the row under the card is not drawn \(pins ? "pinned" : "unpinned")")
+        h.finishFlights()
+        #expect(h.list.rowViews[.workspace(slack)]?.alphaValue == 1, "the row stays hidden after the card landed")
+        h.expectEveryRowAtRest("after \(pins ? "Pin" : "Unpin") in place inside a group")
     }
 }

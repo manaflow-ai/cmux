@@ -21,7 +21,7 @@ struct PanesScreen: View {
         content
             .navigationTitle("Panes")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .navigationBarOwned(.visible)
             .toolbar { toolbar }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }
@@ -80,7 +80,7 @@ struct PanesScreen: View {
                         Section {
                             let tabs = source.tabs(of: pane)
                             if tabs.isEmpty {
-                                Text("No tabs the iPhone shows").foregroundStyle(theme.colors.label2.color)
+                                Text("No tabs the \(CmuxMobileDevice.name) shows").foregroundStyle(theme.colors.label2.color)
                             }
                             ForEach(tabs) { tab in row(tab, in: pane, layout: layout) }
                         } header: {
@@ -206,7 +206,7 @@ struct PanesScreen: View {
             dismiss()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: Self.symbol(tab.kind))
+                Image(symbol: (tab.kind == .agent || tab.kind == .terminal ? WorkspaceTab.agentMark(tab.harness) : nil) ?? Self.symbol(tab.kind))
                     .frame(width: 24)
                     .foregroundStyle(theme.colors.label2.color)
                 VStack(alignment: .leading, spacing: 2) {
@@ -326,7 +326,7 @@ struct PanesScreen: View {
                 }
             } else if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .onTapGesture { source.clearNotice() }

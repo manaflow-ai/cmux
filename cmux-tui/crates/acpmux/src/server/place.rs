@@ -324,6 +324,7 @@ fn split_peers_with(
     let failures = crate::placement::reach::Failures::load();
     let now = crate::store::now_ms();
     let peer = |row: &Value| Candidate::peer_at(row, now, &failures);
+    let registry = crate::placement::load_registry();
     for row in rows {
         if outdated_ok && crate::placement::only_outdated(&row) {
             if let Some(c) = peer(&row) {
@@ -336,6 +337,13 @@ fn split_peers_with(
             None => peers.extend(peer(&row)),
             Some(why) => {
                 if let Some(name) = row.get("name").and_then(Value::as_str) {
+                    // A hands-off or held machine says so first: "not connected" alone reads as a
+                    // fault to fix, and hides the hold that refuses it when it is up
+                    // (`placement::registry_held`: `agent_sessions: false`, a hold, a reservation).
+                    let why = match crate::placement::registry_held(registry.as_ref(), name) {
+                        Some(held) => format!("{held} ({why})"),
+                        None => why,
+                    };
                     down.push((name.to_owned(), why));
                 }
             }
@@ -498,6 +506,12 @@ pub(super) async fn place_chat(params: &Value) -> Value {
         HereBudget { level, over: verdict.over }
     });
     with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
+}
+
+/// Compatibility helper for callers that still pass the removed Labs gate.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn auto_targets_gated(params: &Value, _labs: bool) -> Value {
+    params.clone()
 }
 
 /// `reply` with fork placement's `fork` (`fork_place.rs`) when `cloud.autoCloud` is on: a chat

@@ -18,7 +18,8 @@ need one, take the first row that covers the change:
 | Your edits to the daemon's Rust (`cmux-tui/`, acpmux) | `cmux live start --rust --build-host HOST` |
 | Someone's pull request | `scripts/cmux-next/try-pr.sh N`: its web UI is served and a daemon PR's daemon is swapped in, in a side copy of the app (`--here` for the person's own app); it requests a dev build only when the PR needs one, and says why |
 | A merged commit, before the nightly | `scripts/cmux-next/hot-apply.py apply SHA` (its web and daemon parts) |
-| Swift edits inside function bodies | a live code build (`cmux live start --swift`, docs/cmux-next/live-code.md) |
+| Swift edits inside function bodies | a tagged DEV build is live from launch (`./scripts/reload.sh --tag T --launch`, then save); any other build: `cmux live start --swift` (docs/cmux-next/live-code.md) |
+| Swift and web edits together, in a tagged DEV build | `./scripts/reload.sh --tag T --launch`: the app launches on this checkout's webviews dev server (on by default, `scripts/cmux-next/dev-live-web.sh`), so later saves under `webviews/` show in it in about a second; reload again only for Swift. It never points the person's own app anywhere |
 
 Only a change none of these takes (a new stored property or type in existing Swift, a resource, a
 manifest, Rust the app links through FFI) needs the dev build. `scripts/cmux-next/live_apply.py
@@ -62,8 +63,13 @@ daemon for the build, keeping every terminal (same shell process, same screen) a
 ```bash
 cmux live start --rust --build-host HOST   # build over ssh on HOST; never build on the person's Mac
 cmux live status                           # the last swap: which save, each step's seconds
-cmux live stop --rust                      # stop watching; the daemon keeps the last build
+cmux live stop --rust                      # stop watching and restore an app-owned daemon
 ```
+
+Plain `cmux live stop` stops only the web dev server. `cmux live stop --rust` stops the Rust
+watcher and restores the app's own terminal daemon; standalone daemons and acpmux retain their last
+swapped builds. A build can still be settling after stop returns: `cmux live status --rust` shows
+whether the watcher remains active. If restoring the app's daemon fails, retry `cmux live stop --rust`.
 
 The build host must build for the daemon's platform (a Mac build box for the app's daemon on a
 Mac). A one-line edit in cmux-tui-core takes tens of seconds, nearly all of it compiling

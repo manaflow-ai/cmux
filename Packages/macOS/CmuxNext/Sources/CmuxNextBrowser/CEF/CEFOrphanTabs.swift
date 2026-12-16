@@ -146,12 +146,16 @@ final class CEFOrphanTabs {
     /// Keeps `event` of `browser` for its tab when that browser waits for adoption; false
     /// for any other browser (the spare page, a browser no one will adopt).
     func keepEarly(_ event: CEFShimEvent, browser: Int32) -> Bool {
-        guard event.isDisplayEvent, var events = earlyEvents[browser] else { return false }
+        guard event.isDisplayEvent || event.isNavigationReroute, var events = earlyEvents[browser] else { return false }
         if events.count == Self.maximumEarlyEvents { events.removeFirst() }
         events.append(event)
         earlyEvents[browser] = events
         return true
     }
+
+    /// The spare page `browser` loads a tab's address before that tab takes it (`CEFSpareWindow.loadAhead`): its
+    /// display events are kept for the tab from now on, as an adopted tab's are.
+    func keepEarlyEvents(of browser: Int32) { earlyEvents[browser] = [] }
 
     /// The events `browser` had before its tab took it, in order; it keeps none after.
     func takeEarlyEvents(_ browser: Int32) -> [CEFShimEvent] {
@@ -174,9 +178,20 @@ final class CEFOrphanTabs {
         let hosts = runtime.hosts
         guard let shim = runtime.shim, runtime.forkAPIVersion >= 3,
               let host = preferred.flatMap({ $0.isLive ? $0 : nil }) ?? runtime.lastShownHost ?? hosts.values.first(where: { $0.isLive }),
-              let anchor = host.anchorBrowser,
-              shim.tabMoveToWindow(browser, anchor, -1) == 1 else {
+              let anchor = host.anchorBrowser else {
             runtime.logger.error("CEF browser \(browser) in a window cmux does not host; closing it")
+            runtime.shim?.close(browser)
+            return
+        }
+        // This browser has no CEFTab yet. Seed the destination ground before
+        // moving its already-running WebContents, so Chromium cannot expose its
+        // default white backing between the move and adoptChromiumTab.
+        _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: host.hostView))
+        if runtime.forkAPIVersion >= CEFTab.seeThroughForkAPI {
+            _ = shim.tabSetTransparentBackground(browser, 1)
+        }
+        guard shim.tabMoveToWindow(browser, anchor, -1) == 1 else {
+            runtime.logger.error("CEF browser \(browser) could not move into its cmux pane")
             runtime.shim?.close(browser)
             return
         }

@@ -337,26 +337,22 @@ fn tool_servers(
     tools: crate::agent_tools::AgentTools,
     env: &std::collections::BTreeMap<String, String>,
     codex: Option<crate::agent_tools::CodexLaunch<'_>>,
+    family: Option<&str>,
 ) -> String {
-    // The answer a session of this shape starts under, whether or not a `cmux` server resolves
-    // (no cmux CLI here): a spare's harness env and its person's entry carry it.
-    let answer = match env.get(crate::agent_tools::TOOLS_ANSWER_ENV).map(String::as_str) {
+    use crate::agent_tools::{CMUX_SERVER, TOOLS_ANSWER_ENV};
+    let answer = match env.get(TOOLS_ANSWER_ENV).map(String::as_str) {
         _ if crate::agent_tools::cut_off(env) => "off",
         Some("on") => "on",
         Some(_) => "off",
         None if tools.cmux_for_agents => "on",
         None => "off",
     };
-    let tools = tools.scoped(env);
-    let tools = match codex {
-        Some(launch) => tools.without_cmux_beside_an_http_entry(launch, env),
-        None => tools,
-    };
+    let mut tools = tools.scoped(env).for_family(family);
+    if let Some(launch) = codex {
+        tools = tools.without_cmux_beside_an_http_entry(launch, env);
+    }
     let mut names: Vec<String> = tools.servers.iter().map(|s| s.name.clone()).collect();
     names.push(format!("answer:{answer}"));
-    // The person's own `cmux` entry as Codex answers for this launch (none, stdio with its command
-    // and args, HTTP, no answer), and the answer its env keys carry: a spare started before either
-    // changed is never served.
     if let Some(launch) = codex {
         let entry = crate::agent_tools::persons_cmux_entry(launch, env);
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -364,14 +360,13 @@ fn tool_servers(
         names.push(format!("cmux-entry:{:016x}", std::hash::Hasher::finish(&h)));
         let listed = serde_json::Value::Array(names.iter().map(|n| json!({"name": n})).collect());
         if let Some(sent) = crate::agent_tools::person_entry_env(&listed, launch, env, "") {
-            let answer = sent
-                .get(crate::agent_tools::CMUX_SERVER)
-                .and_then(|server| server.get("env"))
-                .and_then(|env| env.get(crate::agent_tools::TOOLS_ANSWER_ENV))
+            let entry_ans = sent
+                .get(CMUX_SERVER)
+                .and_then(|s| s.get("env"))
+                .and_then(|e| e.get(TOOLS_ANSWER_ENV))
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            names.push(format!("cmux-entry-env:{answer}"));
+                .unwrap_or_default();
+            names.push(format!("cmux-entry-env:{entry_ans}"));
         }
     }
     names.join(",")
@@ -441,7 +436,7 @@ pub(super) fn key_env(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::collections::BTreeMap<&str, &str> {
     env.iter()
-        .filter(|(k, _)| k.as_str() != crate::sr2_priority::PERSON_ENV)
+        .filter(|(k, _)| !crate::session_env::POOL_KEY_IGNORES.contains(&k.as_str()))
         // The session manifest's markers are the session's, not its launch's (`session_manifest.rs`).
         .filter(|(k, _)| {
             k.as_str() != crate::session_manifest::RECORDED_ENV
@@ -465,6 +460,10 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // policy and rules gate every harness's edits, not only the ones
             // it chooses to ask about.
             "fs": {"readTextFile": true, "writeTextFile": true},
+            // Structured form questions (`elicitation/create`, e.g.
+            // Antigravity's `ask_question`) ask the person through a blocking
+            // question card (`hub/elicitation.rs`).
+            "elicitation": {"form": {}},
             // Subagents arrive as their own sessions (ACP draft #1992),
             // attributed by `crate::subagents`.
             "subagents": {},
@@ -474,7 +473,7 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // the draft `subagents` field above at initialize. Without it, Codex
             // reports subagents only as "Start subagent" tool calls and their
             // own turns never arrive. Remove once codex-acp keeps `subagents`.
-            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}}
+            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}, "parameterizedModelPicker": true}
         },
         "clientInfo": {"name": "acpmux", "version": VERSION}
     })
@@ -556,6 +555,7 @@ impl Hub {
         // runtime.
         let answer = crate::agent_tools::CodexAnswer::default();
         let codex = crate::agent_tools::is_codex(draft, Some(profile));
+        let family = crate::agent_tools::harness_family(draft, Some(&spawn));
         if codex {
             crate::agent_tools::warm_codex_answer(&draft.cwd, &spawn.argv, &spawn.env, &answer)
                 .await;
@@ -584,10 +584,12 @@ impl Hub {
                     argv: &spawn.argv,
                     answer: Some(&answer),
                 }),
+                family.as_deref(),
             ),
             model,
             effort,
             binding: credential.and_then(|c| c.connection()).map(str::to_owned),
+            session_rules: crate::context_inventory::new_session_rules(draft, &spawn),
         };
         Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
     }
@@ -682,6 +684,8 @@ impl Hub {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
             session: None,
+            by: None,
+            via: None,
         });
         self.pool_spec_for(&draft, &r.profile, &r.defaults.env, shape.credential.as_ref()).await
     }
@@ -1118,7 +1122,7 @@ impl Hub {
             // A credentialed start (cmux#45953) never ends another key's entry: only one
             // warmed with its own credential is its, and the folder's spare stays.
             // A Claude auth choice is the same: its entry is the hint's, never the plain spare.
-            let plain = credential.is_none() && meta.session_env.is_empty();
+            let plain = credential.is_none() && crate::session_env::bare(&meta.session_env);
             let (took, harness_epoch) = self.pool_take_with_epoch(&spec.key, plain);
             match took {
                 Take::Ready(mut p) => {
@@ -1309,6 +1313,8 @@ impl Hub {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
         }
+        // Its record is in the hosts directory now (`host_view.rs`).
+        self.hosts_changed(None);
         self.forget_adopted_caller(&session.id, &p.record.incarnation);
         self.record_preview_format(session, p.preview);
         let tap = self.session_tap(session);
@@ -1350,8 +1356,7 @@ impl Hub {
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
         let init = &p.init;
-        let steering =
-            init.pointer("/_meta/steering/supported").and_then(Value::as_bool).unwrap_or(false);
+        let steering = super::steer_end::init_supports_steering(init);
         session.steering.store(steering, Ordering::SeqCst);
         {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
@@ -1363,25 +1368,27 @@ impl Hub {
         self.note_asks_claim(session).await;
         if p.claude {
             let state = child.claude_state().await.unwrap_or_default();
-            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            m.set_agent_session_id(state.session_id, "claude");
-            // The pooled process started a fresh conversation: unstored
-            // until its first turn ends.
-            m.claude_unstored = true;
-            m.claude_unstored_work = false;
-            m.claude_profile = Some(m.harness.clone());
-            drop(m);
+            {
+                let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                m.set_agent_session_id(state.session_id, "claude");
+                // The pooled process started a fresh conversation: unstored
+                // until its first turn ends.
+                m.claude_unstored = true;
+                m.claude_unstored_work = false;
+                m.claude_profile = Some(m.harness.clone());
+            }
+            self.note_claude_store(session).await;
             self.write_mode_state(
                 session,
                 [ModeWrite::Modes(state.modes), ModeWrite::ConfigOptions(state.config_options)],
             );
         } else if let Some(res) = &p.new_result {
             let sid = res.get("sessionId").and_then(Value::as_str).map(str::to_owned);
-            session
-                .meta
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_agent_session_id(sid, "non-claude");
+            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            // Its `session/new` carried the rules this chat captured (the key matched).
+            m.cmux_rules_session = sid.clone().filter(|_| p.key.session_rules.is_some());
+            m.set_agent_session_id(sid, "non-claude");
+            drop(m);
             self.absorb_session_response(session, res);
         }
         self.append(session, "mux", "pool_taken", json!({"rssBytes": p.rss}));

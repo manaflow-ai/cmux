@@ -35,6 +35,8 @@ extension CEFSparePageSuites {
             #expect(runtime.tabsByBrowser[page] === link)
             #expect(SpareSpy.moved.map(\.browser) == [page], "the spare page moves into the pane's window")
             #expect(SpareSpy.moved.map(\.anchor) == [10])
+            #expect(SpareSpy.backgroundsBeforeMove.contains(page),
+                    "the spare page receives its pane background before the move can expose a frame")
             #expect(SpareSpy.activated == [page], "made Chromium's active tab once")
             #expect(host.lastActivated == page, "its activation echo is this host's own")
             #expect(host.hostView.layerHosting.browser == page, "layer hosting follows the shown page")
@@ -153,8 +155,8 @@ extension CEFSparePageSuites {
             host.createDeferred()
 
             #expect(link.browserID == page)
-            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "move \(page)", "activate \(page)", "load \(page)"],
-                    "thawed, then moved, shown and loaded in the take's turn")
+            #expect(SpareSpy.log == ["thaw \(page)\(suffix)", "load \(page)", "move \(page)", "activate \(page)"],
+                    "thawed and loaded when the pane showed the tab, then moved and shown by the take")
             #expect(host.hostView.layerHosting.browser == page, "shown in the same turn")
         }
 

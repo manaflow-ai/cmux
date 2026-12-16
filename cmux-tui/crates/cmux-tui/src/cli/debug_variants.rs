@@ -149,7 +149,12 @@ impl Failure {
 /// `debug.tunables` with `params`; its `{"error"}` answer (an unknown key, a value that does not
 /// fit) is a failure too.
 fn tunables(stream: &mut UnixStream, mut params: Value) -> Result<Value, Failure> {
-    params["origin"] = json!(action_origin());
+    if !params.is_object() {
+        params = json!({});
+    }
+    if let Some(fields) = params.as_object_mut() {
+        fields.insert("origin".to_owned(), json!(action_origin()));
+    }
     match exchange(stream, "debug.tunables", params, READ_TIMEOUT) {
         Ok(Ok(value)) => match value.get("error").and_then(Value::as_str) {
             Some(error) => Err(Failure::new("variants.refused", error, 1)),
@@ -218,7 +223,7 @@ fn set(
         ));
     }
     let after = tunables(json!({"action": "set", "key": key(name), "value": variant}))?;
-    let was = before["value"].as_str().unwrap_or("?");
+    let was = before.get("value").and_then(Value::as_str).unwrap_or("?");
     Ok((after.clone(), format!("{name}: {was} -> {variant}\n{}", row_text(&after))))
 }
 

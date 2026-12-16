@@ -16,6 +16,9 @@ public enum TerminalSessionEvent: Sendable, Equatable {
     /// Keys typed while the terminal was unreachable were dropped, not sent
     /// late (a command must never run long after it was typed).
     case inputNotSent(bytes: Int)
+    /// Keys the person typed reached the Mac's terminal (its `send` was
+    /// answered without an error). Never said for the terminal's own replies.
+    case inputSent(bytes: Int)
     /// The Mac's terminal has this grid from here on in the byte stream
     /// (`vt-state`, `resized`): the bytes after it are drawn for it, so the
     /// screen resizes its mirror (columns) and places it (rows) at exactly
@@ -84,8 +87,8 @@ public enum TerminalConnectionState: Sendable, Equatable {
         }
     }
 
-    /// The quiet line by the composer once an outage has lasted
-    /// `QuietStatusGate.threshold` (nil: attached). Plain words, never a
+    /// The quiet line in the page's top toast once an outage has lasted
+    /// `LinkNoticeGrace.delay` (nil: attached). Plain words, never a
     /// transport error ("daemon channel closed").
     public var quietLine: String? {
         func named(_ mac: String?) -> String { mac.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac" }
@@ -95,6 +98,15 @@ public enum TerminalConnectionState: Sendable, Equatable {
         case .offline: return label
         case .failed: return "Can't reach this terminal"
         case .attached: return nil
+        }
+    }
+
+    /// Whether the link is on its way (connecting or reconnecting), not given up or offline: the
+    /// quiet line's spinner shows only then.
+    public var isReaching: Bool {
+        switch self {
+        case .connecting, .reattaching: true
+        case .offline, .failed, .attached: false
         }
     }
 
@@ -138,6 +150,24 @@ public enum TerminalConnectionState: Sendable, Equatable {
 
     /// Said once keys typed during an outage were dropped (``TerminalSessionEvent/inputNotSent(bytes:)``).
     public static let inputNotSentNotice = "Keys typed while your Mac was unreachable were not sent."
+
+    /// The composer notice once keys typed into this terminal reached the Mac
+    /// (``TerminalSessionEvent/inputSent(bytes:)``): "keys were not sent" goes,
+    /// since the terminal answers again, but not before it was on screen for
+    /// ``inputNotSentNoticeHold`` (`shownFor`: how long it has been). It outlives
+    /// the link's return on purpose (the lost keys are still news then). A
+    /// notice about the composer's own send stays for the composer to clear.
+    public static func noticeAfterInputSent(_ notice: String?, shownFor: TimeInterval) -> String? {
+        notice == inputNotSentNotice && shownFor >= inputNotSentNoticeHold ? nil : notice
+    }
+
+    /// How long "keys were not sent" stays whatever arrives (seconds). The next key that reached
+    /// the Mac used to take it down at once: someone still typing lost a key and could never read
+    /// that it happened (pair run L2, 2026-12-13: 1 of 50 keys dropped at a daemon restart, the
+    /// notice gone with the following key). A loss nobody can read is a silent one. It still goes
+    /// by itself after this when keys arrive (Aziz, 2026-12-12: it sat over a terminal that had
+    /// been working for 6 minutes), and at once when the person dismisses it.
+    public static let inputNotSentNoticeHold: TimeInterval = 8
     /// Said when the composer's message did not reach the Mac's terminal (its text is back in the composer).
     public static let composerSendNotSentNotice = "Your message was not sent."
 }
@@ -216,11 +246,20 @@ public protocol TerminalSession: AnyObject {
     /// it asked (a mirror reset and a longer replay follow).
     @discardableResult
     func loadOlderHistory() -> Bool
+    /// The same, from a screen that holds `rows` rows of history above the terminal's screen:
+    /// the fetch brings rows older than those, however many the terminal wrote since the
+    /// screen attached (rows counted from the terminal's end alone brought fewer older rows
+    /// the longer it streamed, and none at 2,000 new rows).
+    @discardableResult
+    func loadOlderHistory(holding rows: Int) -> Bool
     /// Before the first attach: the screen will put a reader back on a row
     /// `rows` rows above the end (a tab back from the warm set,
     /// ``TerminalScrollPlace``), so a session that attaches with the latest
     /// screen first asks for at least that much history at once. Others ignore it.
     func requestHistoryRows(_ rows: Int)
+    /// When this session last took a key to send (``TerminalOutputBurst/now()``), so the
+    /// screen can show the key's echo without the burst hold. Nil: it does not say.
+    var lastKeyAt: TimeInterval? { get }
 }
 
 extension TerminalSession {
@@ -253,9 +292,14 @@ extension TerminalSession {
     @discardableResult
     public func loadOlderHistory() -> Bool { false }
 
+    @discardableResult
+    public func loadOlderHistory(holding rows: Int) -> Bool { loadOlderHistory() }
+
     public func requestHistoryRows(_ rows: Int) {}
 
     public var hostGridOwnerName: String? { nil }
+
+    public var lastKeyAt: TimeInterval? { nil }
 }
 
 /// Follows DEC private modes 47, 1047 and 1049 in a byte stream, across chunk

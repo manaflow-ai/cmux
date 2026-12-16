@@ -12,7 +12,7 @@ fn hub(sessions: &Path) -> Arc<Hub> {
 }
 
 fn hub_with(sessions: &Path, segment: u64) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -147,8 +147,15 @@ async fn a_growing_log_has_its_pack_sealed_unasked_and_no_append_waits_for_it() 
     let first = sealed_by_worker(&hub, id, 2).await;
     assert!(first.segments.iter().take(2).all(|s| s.raw >= 4 << 20));
 
-    // Past a third mark: extended from the sealed end.
+    // Past a third mark: extended from the sealed end. The turn is held across the growth, as
+    // in (c): the mark's seal runs once every record is stored. Unheld, it can run at the mark
+    // itself, packing only the records stored by then (the module docs: "one whose append is
+    // under way waits for the next seal"), and its third segment fills only at the next mark,
+    // 4 MiB on, which this log never reaches ("2 sealed of 3" under CI load).
+    let held = PackTurn::take(id);
     grow(&hub, &session, &sessions, (12 << 20) + (1 << 20), &mut text);
+    assert_eq!(sealed(&manifest(&hub, id)), 2, "nothing more sealed while the turn is held");
+    drop(held);
     sealed_by_worker(&hub, id, 3).await;
     // Once more by hand, so the pack covers every record appended.
     let last = hub.seal_pack(id).unwrap().unwrap();
@@ -227,6 +234,37 @@ fn a_failed_seal_is_followed_by_a_whole_pack() {
     let again = hub.seal_pack(id).unwrap().unwrap();
     assert!(!again.extended, "the seal after a failed one is whole");
     assert_eq!(again.stats.kept_segments, 2, "{:?}", again.stats);
+}
+
+/// Each seal encodes the open tail, and the next seal names new chunks in their place (a longer
+/// tail, or a sealed segment). Nothing removed the tails a manifest stopped naming, so a chat's
+/// `history-pack` grew by a tail per 4 MiB of log: a long coordinator chat's pack held about
+/// twice what its manifest named, and its store stayed over its store budget. After every seal
+/// the store holds only what the manifest names (past the sweep's grace, zero under test).
+#[test]
+fn seals_leave_no_chunk_the_manifest_does_not_name() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("sessions");
+    let hub = hub(&sessions);
+    let id = "pack-grows-sweep";
+    let session = chat(&hub, id);
+    let mut text = Text(0x51_7cc1_b727_220a);
+    for mib in [1u64, 2, 3, 5, 6, 7, 9, 10] {
+        grow(&hub, &session, &sessions, mib << 20, &mut text);
+        hub.seal_pack(id).unwrap().unwrap();
+        let store = hub.pack_store(id).unwrap();
+        let named: std::collections::BTreeSet<pack::Id> =
+            manifest(&hub, id).unwrap().chunk_ids().unwrap().into_iter().collect();
+        let held: std::collections::BTreeSet<pack::Id> = store.ids().unwrap().into_iter().collect();
+        let unnamed = held.difference(&named).count();
+        assert_eq!(unnamed, 0, "at {mib} MiB: {} chunks held, {} named", held.len(), named.len());
+        assert!(named.is_subset(&held), "at {mib} MiB a named chunk is gone");
+    }
+    // Every record still reads back from the swept pack.
+    let want = export_lines(&hub, &session, root.path());
+    let mut back = Vec::new();
+    pack::Pack::open(&hub.pack_store(id).unwrap(), id).unwrap().cat(&mut back).unwrap();
+    assert!(back == want, "the swept pack does not read back as the export's lines");
 }
 
 /// The duress number (`--ignored`, prints): each append's time through the hub on a chat whose

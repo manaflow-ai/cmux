@@ -140,7 +140,7 @@ pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
 /// "ls"); `agents ls|list …` is `agent ls …`, the engine's session list (`acpmux ls`).
 /// `session ls` stays the mux daemon's, and `sessions …` is the agent session ledger
 /// (sessions_cli.rs, docs/program-resume.md).
-pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
+pub(crate) fn list_spellings(raw_args: &mut [String]) -> bool {
     let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
     let word = |i: usize| raw_args.get(i).map(String::as_str);
     let (head, next) = (word(at), word(at + 1));
@@ -709,7 +709,9 @@ where
             return Err(refused(&refusal));
         }
         let listed = (reads.cloud_machines)()?;
-        return if on == "cloud" { cloud_vm(&listed) } else { my_vm(&listed) }.map(Route::Cloud);
+        let auto_cloud = acpmux::placement::auto_cloud_on();
+        return if on == "cloud" { cloud_vm(&listed, auto_cloud) } else { my_vm(&listed) }
+            .map(Route::Cloud);
     }
     if let Some(vm) = on.strip_prefix("vm:") {
         if vm == "new" {

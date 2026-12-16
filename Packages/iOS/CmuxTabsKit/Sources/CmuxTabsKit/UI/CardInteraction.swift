@@ -43,6 +43,15 @@ struct CardInteraction: UIViewRepresentable {
     var onPan: (CardSwipePhase) -> Void
     var onDragStart: () -> Void
     var onDragEnd: () -> Void
+    /// iPad uses the gesture surface as the accessibility element. An accessibility
+    /// representation of the scaled page includes content clipped behind the sidebar.
+    var accessibility: CardAccessibility? = nil
+
+    struct CardAccessibility {
+        let label: String
+        let selected: Bool?
+        let close: (() -> Void)?
+    }
 
     func makeUIView(context: Context) -> CardInteractionView {
         let v = CardInteractionView()
@@ -67,6 +76,7 @@ struct CardInteraction: UIViewRepresentable {
     func updateUIView(_ v: CardInteractionView, context: Context) {
         context.coordinator.owner = self
         v.passThrough = passThrough
+        if let accessibility { v.exposeCard(accessibility, activate: onTap) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -137,7 +147,7 @@ struct CardInteraction: UIViewRepresentable {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: { _ in
                 let groups = sections.map { group in
                     UIMenu(options: .displayInline, children: group.map { e in
-                        UIAction(title: e.title, image: UIImage(systemName: e.symbol),
+                        UIAction(title: e.title, image: TabsKitSymbol.image(e.symbol),
                                  attributes: e.destructive ? .destructive : []) { _ in e.action() }
                     })
                 }
@@ -212,15 +222,15 @@ struct CardInteraction: UIViewRepresentable {
 
         /// The dragged card: the card drawn into an image. A hosting view that
         /// is in no window has drawn nothing yet when UIKit lifts it, so the
-        /// card turned into a blank rectangle under the finger.
+        /// card turned into a blank rectangle under the finger. Drawn as the
+        /// card shows (`TabsKitStill`), not by `ImageRenderer`, which drew a
+        /// chat's menu button as a yellow prohibited sign.
         func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem,
                              session: any UIDragSession) -> UITargetedDragPreview? {
-            guard let owner, let v = view, let window = v.window else { return nil }
+            guard let owner, let v = view, v.window != nil else { return nil }
             let r = cardRect(in: v)
-            let renderer = ImageRenderer(content: owner.preview(1).frame(width: r.width, height: r.height))
-            renderer.scale = window.screen.scale
-            renderer.isOpaque = false
-            guard let image = renderer.uiImage else {
+            guard let image = TabsKitStill.image(owner.preview(1), layout: r.size, scale: v.traitCollection.displayScale,
+                                                 opaque: false, style: v.traitCollection.userInterfaceStyle) else {
                 guard let t = targeted() else { return nil }
                 return UITargetedDragPreview(view: t.view, parameters: UIDragPreviewParameters(), target: t.target)
             }
@@ -259,6 +269,34 @@ struct CardInteraction: UIViewRepresentable {
 
 final class CardInteractionView: UIView {
     var passThrough: CGRect?
+    private var activate: (() -> Void)?
+
+    func exposeCard(_ card: CardInteraction.CardAccessibility, activate: @escaping () -> Void) {
+        self.activate = activate
+        isAccessibilityElement = true
+        accessibilityLabel = card.label
+        accessibilityTraits = card.selected == true ? [.button, .selected] : .button
+        var actions: [UIAccessibilityCustomAction] = []
+        if card.selected == nil {
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "Open")) { _ in
+                activate()
+                return true
+            })
+        }
+        if let close = card.close {
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "Close")) { _ in
+                close()
+                return true
+            })
+        }
+        accessibilityCustomActions = actions
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let activate else { return super.accessibilityActivate() }
+        activate()
+        return true
+    }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let r = passThrough, r.contains(point) { return nil }

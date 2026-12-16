@@ -2,6 +2,7 @@
 import CmuxMobileBilling
 import CmuxMobileBillingUI
 import CmuxMobileDesign
+import CmuxSpinner
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -192,7 +193,7 @@ struct OnboardingPlansPage: View {
 
     private var loadingRow: some View {
         HStack(spacing: 10) {
-            ProgressView()
+            CmuxSpinner(.inline)
             Text("Loading plans")
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
@@ -308,7 +309,7 @@ struct OnboardingPlansPage: View {
         case .awaitingServer: "Purchase complete. Your plan updates as soon as cmux confirms it. You don't need to buy again."
         case .failed(let failure):
             failure == .purchasesNotAllowed
-                ? "Purchases aren't allowed on this iPhone. You can start on Free."
+                ? "Purchases aren't allowed on this \(CmuxMobileDevice.name). You can start on Free."
                 // retry-prompt-ok: buying again re-sends a paid request, the person's choice.
                 : "The purchase didn't go through. Try again, or start on Free."
         }

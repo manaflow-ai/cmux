@@ -3475,12 +3475,14 @@ func (KeybindingsChangedEvent) isSubscribeEvent() {}
 
 // LayoutChangedEvent is emitted by protocol v6.
 type LayoutChangedEvent struct {
-	ActivePane  *ID          `json:"active_pane,omitempty"`
-	Layout      *Layout      `json:"layout,omitempty"`
-	Screen      ID           `json:"screen"`
-	Transaction *string      `json:"transaction,omitempty"`
-	Workspace   *ID          `json:"workspace,omitempty"`
-	ZoomedPane  Presence[ID] `json:"-"`
+	ActivePane *ID     `json:"active_pane,omitempty"`
+	Layout     *Layout `json:"layout,omitempty"`
+	// Monotonic layout revision of the screen after this layout change.
+	LayoutRevision *uint64      `json:"layout_revision,omitempty"`
+	Screen         ID           `json:"screen"`
+	Transaction    *string      `json:"transaction,omitempty"`
+	Workspace      *ID          `json:"workspace,omitempty"`
+	ZoomedPane     Presence[ID] `json:"-"`
 }
 
 func (value LayoutChangedEvent) MarshalJSON() ([]byte, error) {
@@ -3513,12 +3515,13 @@ func (value *LayoutChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode LayoutChangedEvent: expected object")
 	}
 	var fields struct {
-		ActivePane  optionalNonNullJSON[ID]     `json:"active_pane"`
-		Layout      optionalNonNullJSON[Layout] `json:"layout"`
-		Screen      *ID                         `json:"screen"`
-		Transaction optionalNonNullJSON[string] `json:"transaction"`
-		Workspace   optionalNonNullJSON[ID]     `json:"workspace"`
-		ZoomedPane  Presence[ID]                `json:"zoomed_pane"`
+		ActivePane     optionalNonNullJSON[ID]     `json:"active_pane"`
+		Layout         optionalNonNullJSON[Layout] `json:"layout"`
+		LayoutRevision optionalNonNullJSON[uint64] `json:"layout_revision"`
+		Screen         *ID                         `json:"screen"`
+		Transaction    optionalNonNullJSON[string] `json:"transaction"`
+		Workspace      optionalNonNullJSON[ID]     `json:"workspace"`
+		ZoomedPane     Presence[ID]                `json:"zoomed_pane"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode LayoutChangedEvent: %w", err)
@@ -3536,6 +3539,12 @@ func (value *LayoutChangedEvent) UnmarshalJSON(data []byte) error {
 	}
 	if fields.Layout.set {
 		decoded.Layout = &fields.Layout.value
+	}
+	if fields.LayoutRevision.null {
+		return fmt.Errorf("decode LayoutChangedEvent: non-nullable field layout_revision is null")
+	}
+	if fields.LayoutRevision.set {
+		decoded.LayoutRevision = &fields.LayoutRevision.value
 	}
 	if fields.Screen == nil {
 		return fmt.Errorf("decode LayoutChangedEvent: required field screen is missing or null")
@@ -4112,7 +4121,10 @@ func (ParticipantAvatarChangedEvent) isSubscribeEvent() {}
 
 // PersonalChangedEvent is emitted by protocol v12.
 type PersonalChangedEvent struct {
-	PersonalRevision uint64 `json:"personal_revision"`
+	PersonalRevision uint64     `json:"personal_revision"`
+	Pins             *JSONValue `json:"pins,omitempty"`
+	PreviousRevision *uint64    `json:"previous_revision,omitempty"`
+	Workspaces       *JSONValue `json:"workspaces,omitempty"`
 }
 
 func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
@@ -4120,7 +4132,10 @@ func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode PersonalChangedEvent: expected object")
 	}
 	var fields struct {
-		PersonalRevision *uint64 `json:"personal_revision"`
+		PersonalRevision *uint64                        `json:"personal_revision"`
+		Pins             optionalNonNullJSON[JSONValue] `json:"pins"`
+		PreviousRevision optionalNonNullJSON[uint64]    `json:"previous_revision"`
+		Workspaces       optionalNonNullJSON[JSONValue] `json:"workspaces"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode PersonalChangedEvent: %w", err)
@@ -4131,6 +4146,24 @@ func (value *PersonalChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode PersonalChangedEvent: required field personal_revision is missing or null")
 	}
 	decoded.PersonalRevision = *fields.PersonalRevision
+	if fields.Pins.null {
+		return fmt.Errorf("decode PersonalChangedEvent: non-nullable field pins is null")
+	}
+	if fields.Pins.set {
+		decoded.Pins = &fields.Pins.value
+	}
+	if fields.PreviousRevision.null {
+		return fmt.Errorf("decode PersonalChangedEvent: non-nullable field previous_revision is null")
+	}
+	if fields.PreviousRevision.set {
+		decoded.PreviousRevision = &fields.PreviousRevision.value
+	}
+	if fields.Workspaces.null {
+		return fmt.Errorf("decode PersonalChangedEvent: non-nullable field workspaces is null")
+	}
+	if fields.Workspaces.set {
+		decoded.Workspaces = &fields.Workspaces.value
+	}
 	*value = PersonalChangedEvent(decoded)
 	return nil
 }
@@ -4553,10 +4586,12 @@ func (ScreenAddedEvent) isSubscribeEvent() {}
 
 // ScreenChangedEvent is emitted by protocol v12.
 type ScreenChangedEvent struct {
-	Entity    Screen           `json:"entity"`
-	Index     Presence[uint64] `json:"-"`
-	Screen    ID               `json:"screen"`
-	Workspace ID               `json:"workspace"`
+	Entity Screen           `json:"entity"`
+	Index  Presence[uint64] `json:"-"`
+	Screen ID               `json:"screen"`
+	// The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one.
+	Transaction Presence[string] `json:"-"`
+	Workspace   ID               `json:"workspace"`
 }
 
 func (value ScreenChangedEvent) MarshalJSON() ([]byte, error) {
@@ -4581,6 +4616,18 @@ func (value ScreenChangedEvent) MarshalJSON() ([]byte, error) {
 		}
 		object["index"] = encodedField
 	}
+	if value.Transaction.IsAbsent() {
+		delete(object, "transaction")
+	} else if value.Transaction.IsNull() {
+		object["transaction"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Transaction.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ScreenChangedEvent.Transaction: %w", err)
+		}
+		object["transaction"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -4589,10 +4636,11 @@ func (value *ScreenChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ScreenChangedEvent: expected object")
 	}
 	var fields struct {
-		Entity    *Screen          `json:"entity"`
-		Index     Presence[uint64] `json:"index"`
-		Screen    *ID              `json:"screen"`
-		Workspace *ID              `json:"workspace"`
+		Entity      *Screen          `json:"entity"`
+		Index       Presence[uint64] `json:"index"`
+		Screen      *ID              `json:"screen"`
+		Transaction Presence[string] `json:"transaction"`
+		Workspace   *ID              `json:"workspace"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ScreenChangedEvent: %w", err)
@@ -4608,6 +4656,7 @@ func (value *ScreenChangedEvent) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ScreenChangedEvent: required field screen is missing or null")
 	}
 	decoded.Screen = *fields.Screen
+	decoded.Transaction = fields.Transaction
 	if fields.Workspace == nil {
 		return fmt.Errorf("decode ScreenChangedEvent: required field workspace is missing or null")
 	}
@@ -4978,6 +5027,47 @@ func (value *SettingsChangedEvent) UnmarshalJSON(data []byte) error {
 func (SettingsChangedEvent) EventName() string { return "settings-changed" }
 func (SettingsChangedEvent) isDeltaEvent()     {}
 func (SettingsChangedEvent) isSubscribeEvent() {}
+
+// SidebarDocChangedEvent is emitted by protocol v12.
+type SidebarDocChangedEvent struct {
+	Changes          []JSONValue `json:"changes"`
+	PreviousRevision string      `json:"previous_revision"`
+	Revision         string      `json:"revision"`
+}
+
+func (value *SidebarDocChangedEvent) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SidebarDocChangedEvent: expected object")
+	}
+	var fields struct {
+		Changes          *[]JSONValue `json:"changes"`
+		PreviousRevision *string      `json:"previous_revision"`
+		Revision         *string      `json:"revision"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: %w", err)
+	}
+	type wire SidebarDocChangedEvent
+	var decoded wire
+	if fields.Changes == nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: required field changes is missing or null")
+	}
+	decoded.Changes = *fields.Changes
+	if fields.PreviousRevision == nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: required field previous_revision is missing or null")
+	}
+	decoded.PreviousRevision = *fields.PreviousRevision
+	if fields.Revision == nil {
+		return fmt.Errorf("decode SidebarDocChangedEvent: required field revision is missing or null")
+	}
+	decoded.Revision = *fields.Revision
+	*value = SidebarDocChangedEvent(decoded)
+	return nil
+}
+
+func (SidebarDocChangedEvent) EventName() string { return "sidebar-doc-changed" }
+func (SidebarDocChangedEvent) isDeltaEvent()     {}
+func (SidebarDocChangedEvent) isSubscribeEvent() {}
 
 // SizeStateEvent is emitted by protocol v12.
 type SizeStateEvent struct {
@@ -6978,6 +7068,11 @@ func parseEvent(raw map[string]any) Event {
 		}
 	case "settings-changed":
 		var event SettingsChangedEvent
+		if decodeEvent(raw, &event) {
+			return event
+		}
+	case "sidebar-doc-changed":
+		var event SidebarDocChangedEvent
 		if decodeEvent(raw, &event) {
 			return event
 		}

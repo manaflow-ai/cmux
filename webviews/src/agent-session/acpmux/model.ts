@@ -3,8 +3,19 @@ import type { ApprovedPlan } from "./approvedPlan";
 import { experimentArm } from "../../experiments/experiment";
 import type { PromptHeads } from "./promptHeads";
 import { nextStepCardHeight, permissionCardHeight } from "./permissions/cardHeight";
-import { ensureMeasureContext, notePreparedText } from "./measureContext";
-export { notePreparedText, PREPARED_TEXT_CHARS } from "./measureContext";
+/// Pure-JS estimated text entry (replaces OffscreenCanvas/pretext measurement; real DOM heights are
+/// measured by TanStack Virtual's `measureElement`).
+export type PreparedText = { readonly text: string };
+/// Kept for compatibility with tests that verify bounded text estimation bookkeeping.
+export const PREPARED_TEXT_CHARS = 250_000;
+let preparedTextChars = 0;
+export function notePreparedText(length: number, clear?: () => void): boolean {
+  preparedTextChars += length;
+  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
+  preparedTextChars = 0;
+  clear?.();
+  return true;
+}
 import type { SentFrom } from "./conversation/sentFromHarness";
 import type { PeerLinkDetail } from "./linkState";
 import type { ComposerStatus } from "./composerStatusModel";
@@ -51,7 +62,7 @@ import type { AgentQuestion } from "./question/model";
 import type { NextStepAsk } from "./conversation/nextStepAsk";
 import { webSources } from "./conversation/webSourceList";
 import { isRunPart } from "./conversation/runPartId";
-import { keptPrefix } from "./conversation/prefixFlatMap";
+import { keptPrefix, keptSuffix } from "./conversation/prefixFlatMap";
 import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
 import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
@@ -64,8 +75,8 @@ import type { SlashCommand } from "./slashCommands";
 import type { SummaryCheckpoint } from "./changes/turnCheckpointSource";
 import type { IncomingMessage, IncomingPrompt } from "./conversation/incomingMessage";
 import type { InboxNotice } from "./conversation/inboxNotice";
+import type { HookRun } from "./conversation/hookRun";
 import { MEMORY_OFFER, memoryCardState, type MemoryOffer } from "./conversation/memoryInbox";
-import { COACH_LINE_PX, coachLines, PROMPT_COACH, type PromptCoach } from "./conversation/promptCoach";
 import { PRESET_APPROVAL, type PresetApproval } from "./conversation/presetApproval";
 import type { TurnCopyPart } from "./conversation/turnCopy";
 import type { LiveWait } from "./conversation/liveWait";
@@ -385,6 +396,8 @@ export type PromptDelivery = {
 export type QueuedPrompt = {
   id: string;
   prompt: string;
+  /// Only the queue listing's one-line preview has arrived for this prompt.
+  previewOnly?: true;
   next?: boolean;
   sending?: boolean;
   images?: QueuedPromptImage[];
@@ -432,6 +445,8 @@ export type QueuedPrompt = {
 /// `width`/`height` are its natural size when recorded, so the thumbnail is shaped before loading.
 export type PromptImage = {
   id: string;
+  /// Stable composer attachment identity preserved across acpmux echo so the <img> node does not remount.
+  attachmentId?: string;
   mimeType: string;
   name?: string;
   width?: number;
@@ -525,6 +540,10 @@ export type ClaimCheck = {
 /// The chat a fork came from, for the "Forked from" row (direct.ts `forked`): its session and title
 /// (conversation/ForkedFromLine.tsx links it).
 export type ForkedFrom = { parentId: string; chat: string };
+/// One side of a model switch: the harness and, when known, the model it ran.
+export type ModelSwitchSide = { harness: string; model?: string };
+/// A switch onto another harness's model (a fork onto it: `forked` with `harness` and `fromHarness`).
+export type ModelSwitch = { from: ModelSwitchSide; to: ModelSwitchSide };
 
 /// The person's own prompt (here or on another device), not another agent's message, task result or
 /// bookkeeping: what prompt recall and the scroll rail keep.
@@ -546,6 +565,9 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
+  /// A model switch's line in place of "Forked from": from which model to which
+  /// (conversation/ModelSwitchLine.tsx).
+  modelSwitch?: ModelSwitch;
   /// A fork's parent harness id (`forked.fromHarness`, else the listed parent's harness), so
   /// copied historical failures above the divider still attribute to it.
   forkFromHarness?: string;
@@ -584,8 +606,6 @@ export type AcpmuxRow = {
   planBuild?: PlanBuild;
   /// A memory inbox row's offer (conversation/memoryInbox.ts): facts for the instructions file.
   memory?: MemoryOffer;
-  /// A prompt coach row's rewrite of the chat's first prompt (conversation/promptCoach.ts).
-  coach?: PromptCoach;
   /// A no-prompt preset's approval card (conversation/presetApproval.ts): the preset an agent tried to
   /// start a chat on another machine from, and the person's answer.
   presetApproval?: PresetApproval;
@@ -606,6 +626,8 @@ export type AcpmuxRow = {
   backgroundRun?: AcpmuxBackgroundRun;
   /// A policy note's policy and why the chat's harness cannot keep it.
   policyUnenforced?: AcpmuxPolicyUnenforced;
+  /// A hook run's record (acpmux `hook_run`, conversation/hookRun.ts), drawn at Verbose only.
+  hookRun?: HookRun;
   /// An agent pair row's pause (conversation/AgentPairNote.tsx).
   agentPair?: AcpmuxAgentPair;
   /// A session start row's agent, version, model, route and folder.
@@ -770,6 +792,10 @@ export type AcpmuxRow = {
   frame?: string;
   /// The live turn's latest row, whose last thought may still stream (conversation/turns.ts).
   live?: boolean;
+  /// An ended turn's row drawn as its live turn drew it until it is off screen
+  /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
+  /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
+  turnEndKept?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -906,6 +932,12 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
+  /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+  /// `person` (the person's Stop or Esc), `requested` (another agent or client), `message` (its agent
+  /// was interrupted to read a message and went on in the next turn), `moved`, `quit`, `restart`,
+  /// `agent` (its harness ended it). The fold says "You stopped after" only for `person`
+  /// (conversation/turns.ts `turnTimeKey`).
+  stopCause?: string;
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;
@@ -920,8 +952,9 @@ export type AcpmuxRow = {
   /// again, so a Retry failing as fast as the first (a gateway outage) is not read as a dead click
   /// (cmux#34369).
   failedAgain?: true;
-  /// A failed turn a later turn finished after (conversation/turns.ts `markRecovered`): the chat went on
-  /// (Continue, fork, new message), so its error card no longer draws (cmux#48434).
+  /// A failed turn the chat went on past (conversation/turns.ts `markRecovered`): a later turn finished,
+  /// or the agent answered in one (Continue, acpmux's continuation, fork, new message), so its error
+  /// card or capacity wait no longer draws (cmux#48434; Lawrence, 2026-12-07).
   recovered?: true;
   /// The latest stopped turn with no successor: the empty composer can offer Resume. Eligibility
   /// metadata only; no footer control or height.
@@ -1161,9 +1194,6 @@ export type ExternalAccess = {
 
 export type AcpmuxPermission = {
   externalAccess?: ExternalAccess;
-  /// A risky step on a Cloud machine (acpmux fork_risky.rs, `cloud.autoCloud`): "Fork first" forks the
-  /// machine under `clientKey` before the step; the copy stays as the checkpoint.
-  forkOffer?: { machine: string; reason: string; clientKey: string };
   permissionId: string;
   groupId?: string;
   turnId?: string;
@@ -1220,6 +1250,10 @@ export type AcpmuxCatalogModel = {
   contextWindow?: number;
   /** The catalog release an alias stands for (picker catalog alias rows). */
   release?: string;
+  /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
+  included?: string;
+  /** That note in full, its tooltip ("Included with your plan · zero data retention"). */
+  includedTitle?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
@@ -1380,8 +1414,9 @@ export type AcpmuxSnapshot = {
   /// Who else has a shared chat open and who types (multiplayer/participants.ts).
   presence?: ChatPresence;
   /// A Fork Conversation acpmux hasn't answered, since when (Unix ms): the line above the composer with
-  /// Cancel (ForkPendingLine.tsx).
-  forkPending?: { since: number };
+  /// Cancel (ForkPendingLine.tsx). `switching`: a switch onto another harness's model
+  /// (`forkTo`), which the line names as a switch, not a fork.
+  forkPending?: { since: number; switching?: true };
   /// Present only with an acpmux workflow event; Labs surface hidden otherwise.
   workflow?: AcpmuxWorkflowWire;
   /** Peer names the acpmux daemon advertises, including peers without chats. */
@@ -1462,6 +1497,8 @@ export type AcpmuxSnapshot = {
     /// Plan the person approved, kept while the agent builds it (acpmux `approvedPlan`,
     /// approvedPlan.ts). Unset until a plan approval is allowed.
     approvedPlan?: ApprovedPlan;
+    /// A Cloud v2 chat's thread as its bridge last said it (cloudV2.ts `cloudV2Meta`); unset for every other chat.
+    cloudV2?: import("./cloudV2").CloudV2Meta;
     harness?: string;
     /// Harness family acpmux files the session under (`codex`, `opencode`, ...), if stated.
     family?: string;
@@ -1502,6 +1539,10 @@ export type AcpmuxSnapshot = {
     /// Watched Claude/Codex desktop session acpmux delivers replies into (`bridgedWatch`): replies
     /// go to the app, taking nothing over.
     bridged?: boolean;
+    /// A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, so the
+    /// chat takes no reply until it takes the conversation back (Switch to Chat, a reply, or the terminal's
+    /// agent ending).
+    held?: boolean;
     /// Chat handed to a cmux terminal (`terminalWatch`): both are live views of one session, so
     /// the chat takes prompts (into the terminal's harness) with no View Only banner.
     terminal?: boolean;
@@ -1522,6 +1563,7 @@ export type AcpmuxSnapshot = {
       hint: string;
     };
     enforcement?: Enforcement;
+    openCodeAccess?: boolean;
     modes?: {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;
@@ -1543,8 +1585,9 @@ export type AcpmuxSnapshot = {
   /** First request past its progress threshold while the socket stayed open. */
   daemonWaitingSince?: number;
   /// Origin acpmux names in `initialize` (`_meta.acpmux.origin`): `remote` gets Web rules (no
-  /// Codex/opencode, remoteEditing.ts); `unknown` is an older acpmux. Unset in fixtures.
-  origin?: "local" | "remote" | "peer" | "unknown";
+  /// Codex/opencode, remoteEditing.ts). `pending` awaits initialize. `unknown` is a reply without a usable origin.
+  /// Unset in fixtures.
+  origin?: "local" | "remote" | "peer" | "pending" | "unknown";
   /// Connection takes the folder trust answer despite being `remote`: the app's wire to another
   /// machine lists `acp.trust.set` (cx-1bhjj); acpmux never does, so remote browsers can't answer.
   answersTrust?: boolean;
@@ -1680,6 +1723,15 @@ export type AcpmuxSnapshot = {
     unavailable?: string;
     /** `unavailable` is only a failed model probe (timeout, rate limit): the harness may run. */
     probeFailed?: boolean;
+    /** `unavailable` is a confirmed chat-start refusal (sign-in, auth: `probeErrorConfirmed`): no
+     * stored catalog turns it into checking; only acpmux's answer clears it. */
+    refusalConfirmed?: true;
+    /** `unavailable` is the agent's own sign-in, which its login clears (`probeSignIn`,
+     * recovery::probe_wants_sign_in): the picker offers that login, whatever the refusal's words. */
+    signInRefusal?: true;
+    /** acpmux is retrying a failed model probe (`probeChecking`, hub/probe_retry.rs): unknown, never
+     * unavailable. The picker says Checking… */
+    checking?: true;
     /** `_acpmux/harnesses` named no default harness (default_harness.rs): New Tab starts on no agent until
      * one is picked. */
     noDefault?: true;
@@ -1738,6 +1790,12 @@ export type AcpmuxSnapshot = {
    * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
    */
   noOlderTurns?: boolean;
+  /**
+   * True when older history pages in as whole-turn windows (the daemon offers `turn-window-v1`, direct.ts
+   * `pagesByTurnWindow`): the room above the rows covers the next window only, not the whole chat. Absent with
+   * an older daemon, which keeps the `beforeSeq` page and the whole-chat scrollbar.
+   */
+  turnWindowHistory?: boolean;
   /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`
@@ -1858,12 +1916,19 @@ export type ConversationLayout = {
 /// lines, 12px code on 20px lines.
 /// A reply or prompt is measured in its own text (look's `reply.*`, `userMessage.font*`; ChatMetrics
 /// `reply`, `prompt`), as conversation.css rebinds them in `.cv-reply` and `.cv-user__bubble`.
+let cachedMetricsBase: ChatMetrics | undefined;
+let cachedReplyMetrics: ChatMetrics | undefined;
+let cachedPromptMetrics: ChatMetrics | undefined;
 const metrics = (): ChatMetrics => {
   const base = currentChatMetrics();
   if (measuringPart === null) return base;
+  if (base !== cachedMetricsBase) {
+    cachedMetricsBase = base;
+    cachedReplyMetrics = { ...base, lineHeight: base.reply.lineHeight };
+    cachedPromptMetrics = { ...base, measureFont: base.prompt.measureFont, lineHeight: base.prompt.lineHeight };
+  }
   // A reply's prose measures in `replyMeasureFont` (proseFont); its line is the reply's own.
-  if (measuringPart === "reply") return { ...base, lineHeight: base.reply.lineHeight };
-  return { ...base, measureFont: base.prompt.measureFont, lineHeight: base.prompt.lineHeight };
+  return measuringPart === "reply" ? cachedReplyMetrics! : cachedPromptMetrics!;
 };
 /// Which part's row is being measured: the agent's reply (font set apart by a pack or look, chatDisplay.ts
 /// `replyMeasureFont`, `.cv-reply`) or the person's prompt; layoutConversation sets it per row.
@@ -1888,6 +1953,9 @@ const META_ROW_PT = gridLength("transcript-action-control");
 const metaRow = () => META_ROW_PT * chromeScale;
 /// A reply footer's line: its 32 buttons (transcriptGrid.ts `TRANSCRIPT_FOOTER_CONTROL`).
 const footerRow = () => TRANSCRIPT_FOOTER_CONTROL * chromeScale;
+/// A prompt's response annotations chip row over its bubble (UserBubble.tsx, annotations.css): the
+/// 32 chip and its 8 gap.
+const annotationChipRow = () => 40 * chromeScale;
 /// Connect GitHub card above a footer: its line and button, in the failure card's padding.
 const GITHUB_CONNECT_CARD = 56;
 const MESSAGE_GAP = 0;
@@ -2109,13 +2177,41 @@ function noteHeight(text: string | undefined, width: number): number {
 /// chat (`sessionId`) and a thought's id (`thought`, TurnRows.tsx `${rowId}:thought:<n>`). Without them a step is
 /// estimated closed.
 type StepState = { sessionId?: string; thought?: string };
+
+/// The chat's transcript view (transcriptView.ts) as its rows open by: Normal, Thinking (thoughts open, and the runs
+/// and groups that hold one) or Verbose (every run, group and call's output open too). Read once per layout
+/// (`layoutConversation`), as the scale is.
+let chatView: TranscriptView = "normal";
+/// Whether line `key` draws open, as `useTranscriptDisclosure` reads it (transcriptDisclosureModel.ts): the reader's
+/// choices are kept per view (`<chat>#<view>` outside Normal), and `verboseOpen` lines open by default in Verbose. The
+/// estimate read Normal's choices and defaults in every view, so at Verbose each run drawn open (its 228 px scroll
+/// box) was estimated as its closed line, and every such row grew by that much as it mounted above the reader
+/// scrolling up: the offset had to follow each one (Leo, 2026-12-10, of Lucas's screen: "a lot of tool calls in the
+/// transcript e.g. from gemini and scrolling up will cause hitches up and down a little bit ... the tool calling not
+/// being calculated correctly").
+function lineOpen(
+  sessionId: string | undefined,
+  key: string,
+  defaultOpen: boolean,
+  verboseOpen: boolean,
+  links?: Parameters<typeof disclosureOpen>[3],
+): boolean {
+  const session = sessionId && chatView !== "normal" ? `${sessionId}#${chatView}` : sessionId;
+  return disclosureOpen(session, key, defaultOpen || (verboseOpen && chatView === "verbose"), links);
+}
+
 function activityStepHeight(item: AcpmuxActivity, width: number, state: StepState = {}): number {
   const tool = item.tool;
   if (!tool) {
     if (item.kind === "note") return noteHeight(item.text, width);
-    // A done thought is one tool line (ThoughtRow.tsx, StepThought), plus its text once opened.
+    // A done thought is one tool line (ThoughtRow.tsx, StepThought), plus its text once opened: the reader's choice,
+    // kept per view, else open in Thinking and Verbose (ThoughtRow.tsx `open`).
     if (isThought(item)) {
-      const open = state.thought !== undefined && thoughtChoices.get(state.thought) === true;
+      const open =
+        state.thought !== undefined &&
+        (chatView === "normal"
+          ? thoughtChoices.get(state.thought) === true
+          : thoughtChoices.get(`${chatView}:${state.thought}`) !== false);
       return toolRowHeight() + (open ? openThoughtBody(item.text, width) : 0);
     }
     return callRow();
@@ -2157,10 +2253,10 @@ function activityStepHeight(item: AcpmuxActivity, width: number, state: StepStat
     case "move":
     case "fileChange":
     case "search":
-      return toolRowHeight();
+      return toolRowHeight() + openCallBody(tool, state.sessionId);
     // A web call's sources chip draws a 24px line 4px below it (WebSources.tsx).
     case "fetch":
-      return toolRowHeight() + (webSources(tool).length ? 28 : 0);
+      return toolRowHeight() + (webSources(tool).length ? 28 : 0) + openCallBody(tool, state.sessionId);
     default:
       return callRow();
   }
@@ -2227,8 +2323,20 @@ function noticeHeight(text: string, width: number): number {
 /// PREVIEW_LINES before the box scrolls; a long output's Show all (toolOutputModel.ts `outputTail`, ShellBlock.tsx
 /// `OutputMore`) is 4px over a 16px line, same height shown or not. Closed: nothing.
 const SHELL_LINE = 18;
+/// An opened call that is not a shell (ToolRow.tsx, its row disclosure; Verbose opens every one): the fold's gap over
+/// its output, or its diff, on 18px lines up to PREVIEW_LINES before the box scrolls, in a card with 12px padding.
+/// Closed, or with nothing to show: nothing. Before, an opened read, search, fetch or edit was its line alone, so a
+/// Verbose run of them (each drawn open) was estimated a few hundred px short.
+function openCallBody(tool: NonNullable<AcpmuxActivity["tool"]>, sessionId?: string): number {
+  const text = tool.diffs?.length
+    ? tool.diffs.map((diff) => `${diff.oldText ?? ""}${diff.newText ?? ""}`).join("")
+    : (tool.output ?? "");
+  if (!text.trim() || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
+  const lines = Math.min(PREVIEW_LINES, text.replace(/\n$/, "").split("\n").length);
+  return (gridLength("base") + 4 + 8) * chromeScale + 12 + lines * SHELL_LINE + 12;
+}
 function openShellBody(tool: NonNullable<AcpmuxActivity["tool"]>, width: number, sessionId?: string): number {
-  if (!tool.command || !disclosureOpen(sessionId, callDisclosureKey(tool.id))) return 0;
+  if (!tool.command || !lineOpen(sessionId, callDisclosureKey(tool.id), false, true)) return 0;
   // A monospace cell is about 0.6 of the 12px font; the card's sides take 12px padding.
   const perLine = Math.max(20, Math.floor((width - 24) / 7.2));
   const command = tool.command
@@ -2255,7 +2363,7 @@ function openSendBody(
   if (!sends) return 0;
   let height = 0;
   for (const send of sends) {
-    if (!send.text?.trim() || !disclosureOpen(sessionId, sendDisclosureKey(tool.id, send.index))) continue;
+    if (!send.text?.trim() || !lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false)) continue;
     if (openedPrepared.size > 256) openedPrepared.clear();
     height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
   }
@@ -2293,7 +2401,9 @@ function foldedRunSteps(
     const start = stretchStart(row, stretch);
     const runKey = runDisclosureKey(stretch, row.id);
     if (stretch.fold) {
-      const open = disclosureOpen(sessionId, runKey, start.lineOpen, {
+      // ToolRun.tsx: Thinking opens a run that holds a thought; Verbose, every run.
+      const holdsThought = chatView === "thinking" && stretch.items.some(isThought);
+      const open = lineOpen(sessionId, runKey, start.lineOpen || holdsThought, true, {
         ...runLinks(stretch, row.id),
         members: callDisclosureKeys(stretch.items),
       });
@@ -2309,11 +2419,18 @@ function foldedRunSteps(
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
-            inherits: edits ? undefined : [runKey],
-            closedBy: edits ? undefined : [runKey],
-            members: callDisclosureKeys("items" in group ? group.items : [group.item]),
-          });
+          lineOpen(
+            sessionId,
+            key,
+            (!edits && !start.groupsClosed) ||
+              (chatView === "thinking" && "items" in group && group.items.some(isThought)),
+            true,
+            {
+              inherits: edits ? undefined : [runKey],
+              closedBy: edits ? undefined : [runKey],
+              members: callDisclosureKeys("items" in group ? group.items : [group.item]),
+            },
+          );
         const before = thoughts[stretch.from + offset];
         const last = live && index === stretches.length - 1 && offset === stretch.groups.length - 1;
         return sum + foldedGroupHeight(group, width, !open, sessionId, row.id, before, last);
@@ -2658,11 +2775,96 @@ class EstimateTokenizer extends Tokenizer {
   }
 }
 
+const sharedEstimateLexerOptions = { gfm: true, breaks: true, tokenizer: new EstimateTokenizer() };
+
+/// True when `source` is guaranteed to lex as a single plain paragraph token with identical `raw` and
+/// `measuredText` under GFM + `breaks: true` (no newlines, block markers, inline syntax, entities, or
+/// autolinks). Streaming prose tails spend most of `layoutConversation` re-lexing the open paragraph;
+/// bypassing `marked.lexer` for plain single-line tails keeps estimates identical at O(tail) char scan.
+function isPlainSingleParagraph(source: string): boolean {
+  const len = source.length;
+  if (len === 0) return false;
+  let firstNonSpace = -1;
+  for (let i = 0; i < len; i += 1) {
+    const c = source.charCodeAt(i);
+    if (c < 32 || c === 127 || c === 160) return false;
+    if (c >= 0x2000 && (c <= 0x200b || c === 0x2028 || c === 0x2029 || c === 0x3000 || c === 0xfeff)) return false;
+    if (c !== 32 && firstNonSpace === -1) {
+      firstNonSpace = i;
+      if (i >= 4) return false;
+      // Leading block markers: # > - * + = ~ ` < | ! or digit (ordered list).
+      if (
+        c === 35 ||
+        c === 62 ||
+        c === 45 ||
+        c === 42 ||
+        c === 43 ||
+        c === 61 ||
+        c === 126 ||
+        c === 96 ||
+        c === 60 ||
+        c === 124 ||
+        c === 33 ||
+        (c >= 48 && c <= 57)
+      ) {
+        return false;
+      }
+    }
+    // Intraword `_` between ASCII word characters cannot trigger GFM emphasis (`a_b_c`).
+    if (c === 95) {
+      const prev = i > 0 ? source.charCodeAt(i - 1) : 0;
+      const next = i + 1 < len ? source.charCodeAt(i + 1) : 0;
+      const prevWord = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122);
+      const nextWord = (next >= 48 && next <= 57) || (next >= 65 && next <= 90) || (next >= 97 && next <= 122);
+      if (!prevWord || !nextWord) return false;
+      continue;
+    }
+    // Inline / autolink / entity markers: ` * ~ [ ] < > \ & ! : @ |
+    if (
+      c === 96 ||
+      c === 42 ||
+      c === 126 ||
+      c === 91 ||
+      c === 93 ||
+      c === 60 ||
+      c === 62 ||
+      c === 92 ||
+      c === 38 ||
+      c === 33 ||
+      c === 58 ||
+      c === 64 ||
+      c === 124
+    ) {
+      return false;
+    }
+    // GFM `www.` autolink (case-insensitive).
+    if (
+      (c === 119 || c === 87) &&
+      i + 3 < len &&
+      (source.charCodeAt(i + 1) === 119 || source.charCodeAt(i + 1) === 87) &&
+      (source.charCodeAt(i + 2) === 119 || source.charCodeAt(i + 2) === 87) &&
+      source.charCodeAt(i + 3) === 46
+    ) {
+      return false;
+    }
+  }
+  return firstNonSpace !== -1;
+}
+
 export function markdownBlocks(source: string): Token[] {
+  if (!source) return [];
+  if (isPlainSingleParagraph(source)) {
+    return [
+      {
+        type: "paragraph",
+        raw: source,
+        text: source,
+        tokens: [{ type: "text", raw: source, text: source, escaped: false }],
+      } as Token,
+    ];
+  }
   try {
-    return lexer(source, { gfm: true, breaks: true, tokenizer: new EstimateTokenizer() }).filter(
-      (token) => token.type !== "space",
-    );
+    return lexer(source, sharedEstimateLexerOptions).filter((token) => token.type !== "space");
   } catch {
     return [{ type: "text", raw: source, text: source } as Token];
   }
@@ -2896,9 +3098,13 @@ const isIncomingRunLine = (kind: string | undefined) => isIncomingLine(kind) || 
 /// (rows/SessionStartRow.tsx), or a run whose every call is hidden.
 const drawsNothing = (row: AcpmuxRow) =>
   row.incoming?.kind === "hidden" || row.kind === "sessionStart" || hidesEveryCall(row);
+// Edge styling skips zero-height overlays while layout carry keeps them in its row sequence. This
+// separation preserves cold-open anchors and keeps footer, reply-room, status, and step edges stable.
+const drawsNothingForEdges = (row: AcpmuxRow) =>
+  drawsNothing(row) || row.kind === DATE || (row.kind === SINCE_DIVIDER && !row.since?.recap);
 /// The row after `index` that draws something.
 export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothing(rows[next]!)) return rows[next];
+  for (let next = index + 1; next < rows.length; next += 1) if (!drawsNothingForEdges(rows[next]!)) return rows[next];
   return undefined;
 }
 /// Rows a mounted row's frame props are read from (step joins, footer and status edges, reply room):
@@ -2906,14 +3112,14 @@ export function nextDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxR
 /// when nothing follows, so an appended row changes the window too.
 export function rowPropsWindow(rows: readonly AcpmuxRow[], index: number): { first: number; last: number } {
   let first = index - 2;
-  while (first > 0 && drawsNothing(rows[first]!)) first -= 1;
+  while (first > 0 && drawsNothingForEdges(rows[first]!)) first -= 1;
   let last = index + 1;
-  while (last < rows.length && drawsNothing(rows[last]!)) last += 1;
+  while (last < rows.length && drawsNothingForEdges(rows[last]!)) last += 1;
   return { first: Math.max(0, first), last };
 }
 /// The drawn row above `index` (`statusEdge` reads it).
 export function prevDrawnRow(rows: readonly AcpmuxRow[], index: number): AcpmuxRow | undefined {
-  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothing(rows[prev]!)) return rows[prev];
+  for (let prev = index - 1; prev >= 0; prev -= 1) if (!drawsNothingForEdges(rows[prev]!)) return rows[prev];
   return undefined;
 }
 /// The chat's last footer ends at the message gap, not the turn gap: no band over the composer
@@ -2947,11 +3153,11 @@ export function finalFooterId(rows: readonly AcpmuxRow[]): string | undefined {
 }
 /// turns.ts isEmptyFooter, which this module cannot import.
 const isBlankFooter = (row: AcpmuxRow) =>
-  row.status !== "failed" &&
-  row.status !== "error" &&
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
-  !((row.turnCopy?.length ?? 0) > 0);
+  ((row.recovered === true && (row.status === "failed" || row.status === "error")) ||
+    (row.status !== "failed" && row.status !== "error" && !((row.turnCopy?.length ?? 0) > 0)));
 const isTurnWork = (row: AcpmuxRow) =>
   row.kind === "assistant" ||
   row.kind === "activity" ||
@@ -3132,8 +3338,9 @@ function fallbackRowHeight(
   // "Worked for" box (WorkingFor.tsx).
   if (row.kind === WORKED || row.kind === WORKING) return finish(toolRowHeight() + WORKED_GAP_PT * chromeScale);
   if (row.kind === WORKING || row.kind === THINKING) return finish(metaRow());
-  // The 20px date line with 8px above it.
-  if (row.kind === DATE) return finish(20);
+  // The date line takes no height (conversation/DateLine.tsx: it lies centered in the gap above
+  // its turn, like SINCE_DIVIDER), so appearing or going never layout-shifts the transcript.
+  if (row.kind === DATE) return finish(0);
   // A machine / Cloud handoff divider (`conversation/MovedDivider.tsx`): one 20px centered rule.
   if (row.kind === "moved") return finish(20);
   // A tagged ask's card (conversation/NextStepCard.tsx), the same waiting or answered
@@ -3192,13 +3399,6 @@ function fallbackRowHeight(
         (card.error ? 22 : 0),
     );
   }
-  // A prompt coach card (conversation/PromptCoachCard.tsx): 12px padding, 24px label line, 8px,
-  // rewrite block 16px padding and 20px lines (max eight, then scrolls), 12px padding.
-  // Off in Settings, it draws nothing.
-  if (row.kind === PROMPT_COACH && row.coach)
-    return finish(
-      promptCoachEnabled() ? 12 + 24 + 8 + 16 + coachLines(row.coach.rewrite, width) * COACH_LINE_PX + 12 : 0,
-    );
   // A preset approval card (conversation/PresetApprovalCard.tsx): open, 8px padding around the
   // question, description, starts and warning (20px lines, English lengths), an error line, and a
   // 32px button foot, 1px edges, 8px row margins; closed, one 24px note.
@@ -3354,22 +3554,24 @@ function textHeight(
   used?.add(key);
   let measured = prepared.get(key);
   if (measured === undefined) {
-    try {
-      ensureMeasureContext();
-      measured = prepare(text, measureFont, { whiteSpace: "pre-wrap" });
-      notePreparedText(text.length);
-    } catch {
-      measured = null;
-    }
+    measured = { text };
+    notePreparedText(text.length);
   }
   // Refresh recency on every hit: live block revisions stay, older streaming tails get evicted by trimPreparedCache.
   prepared.delete(key);
   prepared.set(key, measured);
-  if (measured) return layout(measured, width, lineHeight).height;
-  const perLine = Math.max(24, Math.floor(width / FALLBACK_CHAR_WIDTH));
-  return (
-    text.split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / perLine)), 0) * lineHeight
-  );
+  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const perLine = Math.max(12, Math.floor(Math.max(1, width) / Math.max(4, charWidth)));
+  let lines = 0;
+  let start = 0;
+  for (let i = 0; i <= text.length; i += 1) {
+    if (i === text.length || text.charCodeAt(i) === 10) {
+      const len = i - start;
+      lines += Math.max(1, Math.ceil(len / perLine));
+      start = i + 1;
+    }
+  }
+  return lines * lineHeight;
 }
 
 /// Each item's text at the list's indent; nested lists a further indent in.
@@ -3457,23 +3659,44 @@ function blockHeight(
   }
 }
 
+function prefixMatches(text: string, previous: string, length: number): boolean {
+  if (length === 0) return true;
+  if (text.length < length || previous.length < length) return false;
+  if (text.charCodeAt(length - 1) !== previous.charCodeAt(length - 1)) return false;
+  if (text.length >= previous.length && text.startsWith(previous)) return true;
+  for (let i = 0; i < length; i += 1) {
+    if (text.charCodeAt(i) !== previous.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 /// Lexes `text` into `entry`, reusing blocks before the last safe boundary when `text` grew.
 function lexIncrementally(entry: PreparedRow, text: string): void {
-  if (!text.startsWith(entry.text.slice(0, entry.closedEnd))) {
+  if (!prefixMatches(text, entry.text, entry.closedEnd)) {
     entry.closedBlocks = [];
+    entry.blocks = [];
     entry.closedEnd = 0;
   }
   entry.lexedLength = 0;
   const boundary = lastBlockBoundary(text, entry.closedEnd);
   if (boundary > entry.closedEnd) {
     const chunk = text.slice(entry.closedEnd, boundary);
-    entry.closedBlocks = [...entry.closedBlocks, ...markdownBlocks(chunk)];
+    const added = markdownBlocks(chunk);
+    const closedBefore = entry.closedBlocks.length;
+    entry.blocks.length = closedBefore;
+    for (let i = 0; i < added.length; i += 1) {
+      const token = added[i]!;
+      entry.closedBlocks.push(token);
+      entry.blocks.push(token);
+    }
     entry.lexedLength += chunk.length;
     entry.closedEnd = boundary;
   }
-  const tail = text.slice(entry.closedEnd);
+  const tail = entry.closedEnd === 0 ? text : text.slice(entry.closedEnd);
   entry.lexedLength += tail.length;
-  entry.blocks = [...entry.closedBlocks, ...markdownBlocks(tail)];
+  const tailBlocks = markdownBlocks(tail);
+  entry.blocks.length = entry.closedBlocks.length;
+  for (let i = 0; i < tailBlocks.length; i += 1) entry.blocks.push(tailBlocks[i]!);
   entry.text = text;
 }
 
@@ -3523,6 +3746,14 @@ function measuredRowHeight(
       : height + TURN_GAP - (row.kind === "activity" || isLineRow(row) ? TOOL_RUN_BOTTOM : MESSAGE_GAP);
   // A task's result is one 26px line, however long its prompt (offer/SuggestedTasks.tsx).
   if (row.received) return finish(metaRow());
+  // A prompt sent with response annotations draws its words alone, under the annotations' chip.
+  if (row.kind === "user" && row.text && parseAnnotatedPrompt(row.text)) {
+    const words = withoutAnnotationsRow(row);
+    return (
+      measuredRowHeight(words, width, cache, beforeFooter, lastTurn, sessionId, continuation, actions) +
+      annotationChipRow()
+    );
+  }
   // A turn's footer carries its answer's text for Copy (conversation/turns.ts); it draws one line.
   if (row.kind === "turnSummary") {
     if (isOverlayFooter(row)) return 0;
@@ -3702,7 +3933,7 @@ function measuredRowHeight(
   const usedPrepared = new Set<string>();
   let keptPrepared: Set<string> | undefined;
   // A long prompt shut on its fold draws its first lines and Show more (collapsedPromptHeight), so if its head is past the fold, only the head is lexed and measured.
-  // Measured whole, a draft of thousands of lines laid out every line in the send's task, delaying the composer's collapse (Leo, 2026-11-22: "THE FUCSKING COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG").
+  // Measured whole, a draft of thousands of lines laid out every line in the send's task, delaying the composer's collapse (Leo, 2026-11-22: "The fucsking collapsing of the composer / it takes too long").
   // A head not past the fold (very wide bubble) measures the whole text.
   const foldLimit = COLLAPSED_PROMPT_LINES * metrics().lineHeight + 1;
   const shutLong =
@@ -3810,32 +4041,6 @@ export const INLINE_FILE_CHIP = {
 export const SENT_UI_PICK_CHIP = { height: 48, marginY: 4 };
 const SENT_UI_PICK_BOX = SENT_UI_PICK_CHIP.height + 2 * SENT_UI_PICK_CHIP.marginY;
 
-/// `text` prepared for a line walk, kept in the row's prepared map with its text heights.
-function preparedLines(
-  text: string,
-  prepared: PreparedRow["prepared"],
-  used: Set<string>,
-): PreparedTextWithSegments | null {
-  const font = proseFont();
-  const key = `lines\n${font}\n${text}`;
-  used.add(key);
-  let measured = prepared.get(key) as PreparedTextWithSegments | null | undefined;
-  if (measured === undefined) {
-    try {
-      ensureMeasureContext();
-      measured = prepareWithSegments(text, font, {
-        whiteSpace: "pre-wrap",
-      });
-      notePreparedText(text.length);
-    } catch {
-      measured = null;
-    }
-  }
-  prepared.delete(key);
-  prepared.set(key, measured);
-  return measured;
-}
-
 /// One line of `text` (no line break) laid from `x` in a line `width` wide, as the bubble's `pre-wrap` flows (`.cv-user__inline-content`): whether it starts a new line (first word doesn't fit), how many more lines it ends after, and the width its last line takes.
 function flowRun(
   text: string,
@@ -3844,41 +4049,25 @@ function flowRun(
   prepared: PreparedRow["prepared"],
   used: Set<string>,
 ): { wraps: boolean; breaks: number; end: number } {
-  const lines = preparedLines(text, prepared, used);
-  if (!lines) {
-    const word = text.match(/^\s*\S*/)![0].length * FALLBACK_CHAR_WIDTH;
-    const wraps = x > 0 && x + word > width;
-    const total = (wraps ? 0 : x) + text.length * FALLBACK_CHAR_WIDTH;
-    const breaks = Math.max(0, Math.ceil(total / width) - 1);
-    return { wraps, breaks, end: total - breaks * width };
-  }
-  let cursor: LayoutCursor = { segmentIndex: 0, graphemeIndex: 0 };
-  let first = x > 0 ? layoutNextLineRange(lines, cursor, Math.max(1, width - x)) : null;
-  // A word cut by the line's remainder goes whole to the next line, as the browser breaks before it (an attachment is a break opportunity).
-  const wraps =
-    first !== null &&
-    first.end.graphemeIndex > 0 &&
-    lines.segments.slice(0, first.end.segmentIndex).every((segment) => !segment.trim());
-  if (wraps) first = null;
-  let end = x;
-  let breaks = 0;
-  let started = first !== null;
-  if (first) {
-    end = x + first.width;
-    cursor = first.end;
-  }
-  for (let next = layoutNextLineRange(lines, cursor, width); next; next = layoutNextLineRange(lines, next.end, width)) {
-    if (started) breaks += 1;
-    started = true;
-    end = next.width;
-  }
-  return { wraps, breaks, end };
+  const font = proseFont();
+  const key = `lines\n${font}\n${text}`;
+  used.add(key);
+  if (!prepared.has(key)) prepared.set(key, { text });
+  const charWidth = FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
+  const word = text.match(/^\s*\S*/)![0].length * charWidth;
+  const wraps = x > 0 && x + word > width;
+  const total = (wraps ? 0 : x) + text.length * charWidth;
+  const breaks = Math.max(0, Math.ceil(total / Math.max(1, width)) - 1);
+  return { wraps, breaks, end: total - breaks * Math.max(1, width) };
 }
 
 /// A text's width on one line (a file chip's name).
 function lineWidth(text: string, prepared: PreparedRow["prepared"], used: Set<string>): number {
-  const lines = preparedLines(text, prepared, used);
-  return lines ? measureNaturalWidth(lines) : text.length * FALLBACK_CHAR_WIDTH;
+  const font = proseFont();
+  const key = `lines\n${font}\n${text}`;
+  used.add(key);
+  if (!prepared.has(key)) prepared.set(key, { text });
+  return text.length * FALLBACK_CHAR_WIDTH * (metrics().lineHeight / 21);
 }
 
 /// A prompt drawn in parts' order (InlinePromptContent.tsx), laid out as its CSS flows (`.cv-user__inline-content`, `pre-wrap`): one body of lines with attachments as inline blocks, each line as tall as its tallest; Markdown parts and another agent's "Pasted from" paste are blocks. A huge part is only its head; a text file is its chip alone. `parts` are bubbleParts.ts `bubbleParts`.
@@ -4190,6 +4379,22 @@ export class LayoutBuffers {
   }
 }
 
+type LayoutTailMeta = {
+  readonly rowCount: number;
+  readonly lastDrawnIndex: number;
+  readonly prevDrawnOfLastIndex: number;
+  readonly lastContentIndex: number;
+  readonly beforeLastContentIndex: number;
+  readonly hasFooterAfter: boolean;
+  readonly drawnTracked: boolean;
+};
+
+/// Bounded per-layout tail indices keyed weakly by `ConversationLayout` (GC'd with the layout).
+/// Turns incremental tail-delta setup (`drawn`, `prevDrawn`, `previousContent`, `beforeContent`,
+/// and `footerAfter`) from repeated backward scans over hidden/zero-height runs into O(1) lookups.
+const layoutTailMeta = new WeakMap<ConversationLayout, LayoutTailMeta>();
+const layoutOpenRevs = new WeakMap<ConversationLayout, number>();
+
 /** DOM-free row geometry; only visible rows paint React elements. */
 export function layoutConversation(
   rows: readonly AcpmuxRow[],
@@ -4220,6 +4425,7 @@ export function layoutConversation(
   const scale = gridScale();
   chromeScale = scale;
   lineRowPt = transcriptLineRow();
+  chatView = transcriptViewOf(viewChat(sessionId));
   // Gaps also take the transcript look's density and row spacing (1 at cmux).
   const gapFactor = transcriptGapScale();
   const gapScale = scale * gapFactor;
@@ -4227,26 +4433,79 @@ export function layoutConversation(
   // Kept rows keep their gaps only at the scale they were placed at.
   const keeps =
     previous !== undefined && (previous.layout.scale ?? 1) === scale && (previous.layout.gapScale ?? 1) === gapFactor;
+  const prevMeta = keeps ? layoutTailMeta.get(previous.layout) : undefined;
+  const validPrevMeta =
+    keeps && prevMeta !== undefined && prevMeta.rowCount === previous.rows.length ? prevMeta : undefined;
+  let rawStart = 0;
+  let rawDrawn = -1;
+  let keptDrawnIndex = -1;
+  let keptPrevDrawnIndex = -1;
   if (keeps) {
     // Other pane passes ask the same pair too: walk once, or skip where the rows' maker said how many it kept (prefixFlatMap.ts `noteKeptPrefix`).
     start = keptPrefix(previous.rows, rows);
+    rawStart = start;
     // A row after the kept ones can change the last drawing kept row's height (footer after a reply, prompt after a footer, past rows that draw nothing): place it again.
-    let drawn = start - 1;
-    while (drawn >= 0 && drawsNothing(rows[drawn]!)) drawn -= 1;
-    if (
-      drawn >= 0 &&
-      rowEdge(rows[drawn]!, nextDrawnRow(rows, drawn), prevDrawnRow(rows, drawn)) !==
-        rowEdge(rows[drawn]!, nextDrawnRow(previous.rows, drawn), prevDrawnRow(previous.rows, drawn))
-    )
-      start = drawn;
+    let drawn: number;
+    if (validPrevMeta?.drawnTracked && start > validPrevMeta.lastDrawnIndex) {
+      drawn = validPrevMeta.lastDrawnIndex;
+    } else if (validPrevMeta?.drawnTracked && start === validPrevMeta.lastDrawnIndex) {
+      drawn = validPrevMeta.prevDrawnOfLastIndex;
+    } else {
+      drawn = start - 1;
+      while (drawn >= 0 && drawsNothingForEdges(rows[drawn]!)) drawn -= 1;
+    }
+    rawDrawn = drawn;
+    let prevOfDrawnIndex = -1;
+    if (drawn >= 0) {
+      if (validPrevMeta?.drawnTracked && drawn === validPrevMeta.lastDrawnIndex) {
+        prevOfDrawnIndex = validPrevMeta.prevDrawnOfLastIndex;
+      } else {
+        let p = drawn - 1;
+        while (p >= 0 && drawsNothingForEdges(rows[p]!)) p -= 1;
+        prevOfDrawnIndex = p;
+      }
+      const prevOfDrawn = prevOfDrawnIndex >= 0 ? rows[prevOfDrawnIndex] : undefined;
+      // Rows in (drawn, start) all draw nothing for edges, so the next drawn row in `rows` starts at `start`.
+      let nextAfterDrawn: AcpmuxRow | undefined;
+      for (let i = start; i < rows.length; i += 1) {
+        if (!drawsNothingForEdges(rows[i]!)) {
+          nextAfterDrawn = rows[i];
+          break;
+        }
+      }
+      const prevNextAfterDrawn =
+        validPrevMeta?.drawnTracked && drawn === validPrevMeta.lastDrawnIndex
+          ? undefined
+          : nextDrawnRow(previous.rows, drawn);
+      if (
+        rowEdge(rows[drawn]!, nextAfterDrawn, prevOfDrawn) !== rowEdge(rows[drawn]!, prevNextAfterDrawn, prevOfDrawn)
+      ) {
+        start = drawn;
+        keptDrawnIndex = prevOfDrawnIndex;
+        keptPrevDrawnIndex = -1;
+      } else {
+        keptDrawnIndex = drawn;
+        keptPrevDrawnIndex = prevOfDrawnIndex;
+      }
+    }
   }
   // Rows before `start` keep the last layout's places. With `buffers`, arrays are reused and only changed entries copied: a delta to the last row writes O(1) and allocates nothing.
   // The rows this layout may take from the transcript's last one unvisited (layoutCarry.ts): at a new
   // width (`near.all`) or in a live resize's frame, each row away from the view that the last layout
   // placed at its one remembered height. The visit below could only answer that height again.
   const carry = buffers?.carry;
+  const carryMatchesPrevious = keeps && carry !== undefined && previous.rows === carry.rows;
   const carryLimit = carry
-    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${pageLooks()}`, disclosureRevision(), drawsNothing)
+    ? carry.begin(
+        known,
+        rows,
+        sessionId,
+        `${scale}|${gapFactor}|${pageLooks()}`,
+        disclosureRevision(),
+        drawsNothing,
+        carryMatchesPrevious ? rawStart : undefined,
+        carryMatchesPrevious ? rawDrawn : undefined,
+      )
     : 0;
   const carried = carry?.at;
   const carryWindow = resizing ?? (near?.all ? near : undefined);
@@ -4275,14 +4534,52 @@ export function layoutConversation(
   let top = start > 0 ? tops[start - 1]! + heights[start - 1]! : 0;
   // Kept rows may hold a remembered height of their own.
   let remembered = start > 0 && previous?.layout.remembered === true;
-  let previousContent = start - 1;
-  while (previousContent >= 0 && heights[previousContent] === 0) previousContent -= 1;
-  let beforeContent = previousContent - 1;
-  while (beforeContent >= 0 && heights[beforeContent] === 0) beforeContent -= 1;
+  let previousContent: number;
+  let beforeContent: number;
+  if (validPrevMeta && start > validPrevMeta.lastContentIndex) {
+    previousContent = validPrevMeta.lastContentIndex;
+    beforeContent = validPrevMeta.beforeLastContentIndex;
+  } else if (validPrevMeta && start === validPrevMeta.lastContentIndex) {
+    previousContent = validPrevMeta.beforeLastContentIndex;
+    beforeContent = previousContent - 1;
+    while (beforeContent >= 0 && heights[beforeContent] === 0) beforeContent -= 1;
+  } else {
+    previousContent = start - 1;
+    while (previousContent >= 0 && heights[previousContent] === 0) previousContent -= 1;
+    beforeContent = previousContent - 1;
+    while (beforeContent >= 0 && heights[beforeContent] === 0) beforeContent -= 1;
+  }
+  let hasFooterAfter = false;
+  if (start > 0 && previousContent < start - 1) {
+    if (validPrevMeta && previousContent === validPrevMeta.lastContentIndex) {
+      if (!validPrevMeta.hasFooterAfter) {
+        hasFooterAfter = false;
+      } else if (start >= validPrevMeta.rowCount) {
+        hasFooterAfter = true;
+      } else {
+        for (let i = start - 1; i > previousContent; i -= 1) {
+          if (marks[i] === MARK_FOOTER) {
+            hasFooterAfter = true;
+            break;
+          }
+        }
+      }
+    } else {
+      for (let i = start - 1; i > previousContent; i -= 1) {
+        if (marks[i] === MARK_FOOTER) {
+          hasFooterAfter = true;
+          break;
+        }
+      }
+    }
+  }
   // Hidden bookkeeping can span many rows. Carry the next drawn row through the pass; searching per hidden row makes it quadratic.
   let nextDrawn = start;
   // The drawn row above the current one, carried for the same reason.
-  let prevDrawn = prevDrawnRow(rows, start);
+  let prevDrawn = keeps ? (keptDrawnIndex >= 0 ? rows[keptDrawnIndex] : undefined) : prevDrawnRow(rows, start);
+  let lastDrawnIndex = keeps ? keptDrawnIndex : -1;
+  let prevDrawnOfLastIndex = keeps ? keptPrevDrawnIndex : -1;
+  let drawnTracked = true;
   // First row measured whole in a cold open (`roughAbove`); earlier rows are rough.
   let roughBefore = 0;
   let rough = false;
@@ -4301,7 +4598,124 @@ export function layoutConversation(
   let carryBefore = beforeContent;
   let carriedRows = 0;
   let afterCarried = false;
+  // Older-page prepend suffix reuse: when `start === 0` (`keptPrefix === 0`), `keeps` holds (same
+  // width, scale, gapScale), no live resize/rough pass is active, and `keptSuffix` reports a
+  // retained tail of `previous.rows` with unchanged disclosure revision, we only lay out the
+  // prepended prefix plus the 2-content-row join seam, then bulk-copy the retained suffix arrays
+  // and shift their `tops` by a constant delta (O(prepended) instead of O(N_total)).
+  let suffixDelta = 0;
+  let suffixJoinMin = -1;
+  let suffixContentSeen = 0;
+  let suffixDrawnSeen = 0;
+  let prevCarryAt: Float64Array | undefined;
+  if (
+    keeps &&
+    start === 0 &&
+    !resizing &&
+    !near &&
+    roughAbove === undefined &&
+    previous!.layout.marks !== undefined &&
+    previous!.layout.gaps !== undefined &&
+    !previous!.layout.rough &&
+    !previous!.layout.remembered
+  ) {
+    const suffixLen = keptSuffix(previous!.rows, rows);
+    const delta = rows.length - previous!.rows.length;
+    if (suffixLen > 4 && delta > 0) {
+      const prevOpenRev = layoutOpenRevs.get(previous!.layout);
+      if (prevOpenRev === disclosureRevision()) {
+        suffixDelta = delta;
+        suffixJoinMin = rows.length - suffixLen;
+        if (carried && carry?.layout === previous!.layout && carry.rows === previous!.rows) {
+          prevCarryAt = carried.slice(0, previous!.rows.length);
+        }
+      }
+    }
+  }
   for (let index = start; index < rows.length; index += 1) {
+    if (
+      suffixJoinMin >= 0 &&
+      index >= suffixJoinMin &&
+      suffixContentSeen >= 2 &&
+      suffixDrawnSeen >= 1 &&
+      !afterCarried
+    ) {
+      const prevIndex = index - suffixDelta;
+      const prevLay = previous!.layout;
+      const prevMarks = prevLay.marks!;
+      const prevGaps = prevLay.gaps!;
+      const prevHeights = prevLay.heights;
+      const prevTops = prevLay.tops;
+      const prevContentIdx = previousContent - suffixDelta;
+      const prevBeforeIdx = beforeContent >= 0 ? beforeContent - suffixDelta : -1;
+      if (
+        prevContentIdx >= 0 &&
+        rows[previousContent] === previous!.rows[prevContentIdx] &&
+        marks[previousContent] === prevMarks[prevContentIdx] &&
+        (beforeContent < 0 ||
+          (prevBeforeIdx >= 0 &&
+            rows[beforeContent] === previous!.rows[prevBeforeIdx] &&
+            marks[beforeContent] === prevMarks[prevBeforeIdx]))
+      ) {
+        let seamMatches = true;
+        let prevHasFooter = false;
+        for (let k = prevContentIdx + 1; k < prevIndex; k += 1) {
+          if (prevHeights[k]! > 0) {
+            seamMatches = false;
+            break;
+          }
+          if (prevMarks[k] === MARK_FOOTER) prevHasFooter = true;
+        }
+        if (seamMatches && prevHasFooter === hasFooterAfter) {
+          const prevCount = previous!.rows.length;
+          heights.set(prevHeights.subarray(prevIndex, prevCount), index);
+          gaps.set(prevGaps.subarray(prevIndex, prevCount), index);
+          marks.set(prevMarks.subarray(prevIndex, prevCount), index);
+          if (carried) {
+            if (prevCarryAt) carried.set(prevCarryAt.subarray(prevIndex, prevCount), index);
+            else carried.fill(0, index, rows.length);
+          }
+          const topShift = top - (prevTops[prevIndex]! - prevGaps[prevIndex]!);
+          for (let j = index; j < rows.length; j += 1) {
+            tops[j] = prevTops[j - suffixDelta]! + topShift;
+          }
+          top = prevLay.totalHeight + topShift;
+          carriedRows += rows.length - index;
+          if (validPrevMeta) {
+            if (validPrevMeta.lastContentIndex >= prevIndex) {
+              previousContent = validPrevMeta.lastContentIndex + suffixDelta;
+              beforeContent =
+                validPrevMeta.beforeLastContentIndex >= 0 ? validPrevMeta.beforeLastContentIndex + suffixDelta : -1;
+              hasFooterAfter = validPrevMeta.hasFooterAfter;
+            }
+            if (validPrevMeta.drawnTracked && validPrevMeta.lastDrawnIndex >= prevIndex) {
+              lastDrawnIndex = validPrevMeta.lastDrawnIndex + suffixDelta;
+              prevDrawnOfLastIndex =
+                validPrevMeta.prevDrawnOfLastIndex >= 0 ? validPrevMeta.prevDrawnOfLastIndex + suffixDelta : -1;
+            } else {
+              drawnTracked = false;
+            }
+          } else {
+            let pc = rows.length - 1;
+            let hf = false;
+            while (pc >= index && heights[pc] === 0) {
+              if (marks[pc] === MARK_FOOTER) hf = true;
+              pc -= 1;
+            }
+            if (pc >= index) {
+              previousContent = pc;
+              hasFooterAfter = hf;
+              let bc = pc - 1;
+              while (bc >= 0 && heights[bc] === 0) bc -= 1;
+              beforeContent = bc;
+            }
+            drawnTracked = false;
+          }
+          messages.adoptShifted(previous!.layout, suffixDelta, rows.length);
+          break;
+        }
+      }
+    }
     const row = rows[index]!;
     if (
       carryFrom !== undefined &&
@@ -4320,12 +4734,16 @@ export function layoutConversation(
         top += gaps[index]!;
         carryBefore = beforeContent = previousContent;
         carryContent = previousContent = index;
+        hasFooterAfter = false;
+      } else if (marks[index] === MARK_FOOTER) {
+        hasFooterAfter = true;
       }
       tops[index] = top;
       heights[index] = height;
       top += height;
       carriedRows += 1;
       afterCarried = true;
+      drawnTracked = false;
       continue;
     }
     if (afterCarried) {
@@ -4345,10 +4763,15 @@ export function layoutConversation(
     );
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
-      while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
+      while (nextDrawn < rows.length && drawsNothingForEdges(rows[nextDrawn]!)) nextDrawn += 1;
     }
     const prev = prevDrawn;
-    if (!drawsNothing(row)) prevDrawn = row;
+    if (!drawsNothingForEdges(row)) {
+      prevDrawn = row;
+      prevDrawnOfLastIndex = lastDrawnIndex;
+      lastDrawnIndex = index;
+      if (suffixJoinMin >= 0 && index >= suffixJoinMin) suffixDrawnSeen += 1;
+    }
     const edge = rowEdge(row, rows[nextDrawn], prev);
     const kept = known?.get(row);
     // The row's open state (rowOpenState.ts), read only when a remembered estimate could place it: an estimate from another open state is redone, from the stores the DOM opens from.
@@ -4443,6 +4866,10 @@ export function layoutConversation(
       top += gaps[index]!;
       beforeContent = previousContent;
       previousContent = index;
+      hasFooterAfter = false;
+      if (suffixJoinMin >= 0 && index >= suffixJoinMin) suffixContentSeen += 1;
+    } else if (marks[index] === MARK_FOOTER) {
+      hasFooterAfter = true;
     }
     tops[index] = top;
     heights[index] = height;
@@ -4455,14 +4882,24 @@ export function layoutConversation(
     heights,
     gaps,
     marks,
-    tailGap: tailGap(marks[previousContent] ?? 0, marks[beforeContent] ?? 0, footerAfter(marks, heights)) * scale,
-    restBand: restBand(footerAfter(marks, heights)) * scale,
+    tailGap: tailGap(marks[previousContent] ?? 0, marks[beforeContent] ?? 0, hasFooterAfter) * scale,
+    restBand: restBand(hasFooterAfter) * scale,
     scale,
     ...(gapFactor !== 1 ? { gapScale: gapFactor } : {}),
     totalHeight: top,
     ...(remembered ? { remembered: true as const } : {}),
     ...(rough ? { rough: true as const } : {}),
   };
+  layoutOpenRevs.set(layout, disclosureRevision());
+  layoutTailMeta.set(layout, {
+    rowCount: rows.length,
+    lastDrawnIndex,
+    prevDrawnOfLastIndex,
+    lastContentIndex: previousContent,
+    beforeLastContentIndex: beforeContent,
+    hasFooterAfter,
+    drawnTracked,
+  });
   trimPreparedRows(cache);
   messages.finish(rows, layout);
   buffers?.wrote(layout);
@@ -4779,7 +5216,7 @@ export function scrollLeadRanges(
   trail = 0,
 ): RowRange[] {
   const lead = Math.min(Math.abs(delta) * steps, maxLead);
-  // A scroll moving over a view a frame never shows the rows between views: a jump, however far the cap reaches. Flings of 1,500 to 3,000 px a frame built up to 4 views of lead, about 3x the rows any frame drew, and the next layout read paid their restyle (Leo, 2026-11-16: "as in i scroll up and it loads the shit").
+  // A scroll moving over a view a frame never shows the rows between views: a jump, however far the cap reaches. Flings of 1,500 to 3,000 px a frame built up to 4 views of lead, about 3x the rows any frame drew, and the next layout read paid their restyle (Leo, 2026-11-16: "as in i scroll up and it loads the stuff").
   const jumping = Math.abs(delta) > Math.min(maxLead, viewportHeight);
   if (!jumping && Math.abs(delta) * steps <= maxLead) {
     const behind = delta === 0 ? 0 : trail;
@@ -4809,16 +5246,6 @@ export function scrollLeadRanges(
     );
   return mergeRowRanges(ranges);
 }
-import {
-  layout,
-  layoutNextLineRange,
-  measureNaturalWidth,
-  prepare,
-  prepareWithSegments,
-  type LayoutCursor,
-  type PreparedText,
-  type PreparedTextWithSegments,
-} from "@chenglou/pretext";
 import { lexer, Tokenizer, type Token, type Tokens } from "marked";
 import { runStretches, staysInSight, stretchStart, toolGroups, type ToolGroup } from "./conversation/toolGroups";
 import {
@@ -4826,7 +5253,9 @@ import {
   callDisclosureKeys,
   disclosureOpen,
   sendDisclosureKey,
+  viewChat,
 } from "./conversation/transcriptDisclosureModel";
+import { transcriptViewOf, type TranscriptView } from "./conversation/transcriptView";
 import { groupDisclosureKey, runDisclosureKey, runLinks, thoughtIds } from "./conversation/turnRowsModel";
 import { thoughtChoices } from "./conversation/thoughtChoices";
 import { PREVIEW_LINES } from "./conversation/blockPartsModel";
@@ -4851,7 +5280,7 @@ import {
 } from "./conversation/turns";
 import type { Walkthrough } from "./conversation/walkthroughModel";
 import type { AcpmuxSessionEntry } from "./sessionList";
-import { agentName } from "./agents";
+import { agentName, chatAgentName } from "./agents";
 import { type Translate, translate, currentLanguage } from "./i18n";
 import { recapHeight } from "./conversation/recapPoints";
 import { lastBlockBoundary } from "./conversation/incrementalMarkdown";
@@ -4865,7 +5294,6 @@ import {
   currentChatMetrics,
   type ChatMetrics,
   drawnFontSize,
-  promptCoachEnabled,
   transcriptGapScale,
 } from "./chatDisplay";
 import { EDIT_DIFF_LANE, editDiffBox } from "./conversation/editDiffBox";
@@ -4884,10 +5312,11 @@ import { receivedLook } from "./conversation/receivedLook";
 import { MESSAGE_PREVIEW_LINE_PT, messageLineLook } from "./conversation/messageLineLook";
 import { ROW_METRIC } from "./rowMetric";
 import { replyHeight } from "./replyHeight";
+import { parseAnnotatedPrompt, withoutAnnotationsRow } from "./annotations/annotationModel";
 import { isDiagram, isUnlabeledLang } from "./conversation/codeShape";
 import type { SurgeHold } from "./conversation/surgeHold";
 
-/// Pane's fallback accessible name and problem-only header status. A retrying handshake (`connecting:`) says nothing here: retries are quiet, and a lasting failure is the line above the composer (HostError.tsx HostUnavailableLine), never a header Reconnecting (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD"). `hostRecovering`: the pane is re-asking the host after its daemon went away, so a dropped socket is quiet too.
+/// Pane's fallback accessible name and problem-only header status. A retrying handshake (`connecting:`) says nothing here: retries are quiet, and a lasting failure is the line above the composer (HostError.tsx HostUnavailableLine), never a header Reconnecting (Leo, 2026-10-29: "Stop showing nonsense on load"). `hostRecovering`: the pane is re-asking the host after its daemon went away, so a dropped socket is quiet too.
 export function paneHeader(
   snapshot: AcpmuxSnapshot,
   t: Translate = translate,
@@ -4895,7 +5324,10 @@ export function paneHeader(
 ): { title: string; status: string; detail?: string } {
   const harness = snapshot.summary?.harness;
   const title = harness
-    ? agentName(harness, snapshot.catalog?.find((entry) => entry.id === harness)?.name)
+    ? chatAgentName(
+        { harness, model: snapshot.summary?.model },
+        snapshot.catalog?.find((entry) => entry.id === harness)?.name,
+      )
     : t("header.agentChat");
   // Initial connecting, retrying and normal turn events are quiet.
   const connection = snapshot.connection;

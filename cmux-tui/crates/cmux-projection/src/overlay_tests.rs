@@ -1888,3 +1888,46 @@ fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
     assert_eq!((status.working_set.files, status.working_set.bytes), (1, 9));
     assert_eq!(status.ignored_bytes, 26);
 }
+
+#[test]
+fn a_folder_made_over_a_deleted_lower_file_moves_like_any_new_folder() {
+    // Found by tests/overlay_stress.rs: mkdir of a name the Mac has as a file clears its
+    // whiteout, so the manifest's file showed through `lower()` and the move answered EXDEV.
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake);
+    let root = overlay.root();
+    overlay.unlink(root, "README.md").unwrap();
+    overlay.mkdir(root, "README.md", 0o755, me()).unwrap();
+    overlay.rename(root, "README.md", root, "docs", 0).unwrap();
+    assert_eq!(overlay.lookup(root, "README.md"), Err(ENOENT));
+    assert_eq!(overlay.lookup(root, "docs").unwrap().kind, Type::Dir);
+    // And back over a deleted lower file, then an exchange with another new folder.
+    overlay.unlink(root, "big.bin").unwrap();
+    overlay.rename(root, "docs", root, "big.bin", 0).unwrap();
+    overlay.mkdir(root, "other", 0o755, me()).unwrap();
+    overlay.rename(root, "big.bin", root, "other", RENAME_EXCHANGE).unwrap();
+}
+
+#[test]
+fn a_new_file_never_inherits_the_number_of_a_deleted_one_whose_disk_number_it_reuses() {
+    // Found by tests/overlay_stress.rs: the disk hands a freed file's inode number to the next
+    // new file, and a stale number-by-disk-inode entry then gave the new file the deleted
+    // file's number, whose name was gone: every read of it answered ENOENT. Churn until reuse.
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake);
+    let root = overlay.root();
+    for round in 0..400 {
+        let name = format!("f{round}");
+        let (made, handle) = overlay.create(root, &name, 0o644, me()).unwrap();
+        overlay.write_handle(handle, made.ino, 0, name.as_bytes()).unwrap();
+        overlay.release(handle);
+        // Number it by a listing, as a `ls` does, then delete and make the next.
+        overlay.readdir_plus(root).unwrap();
+        let again = overlay.lookup(root, &name).unwrap();
+        assert_eq!(overlay.read(again.ino, 0, 64).unwrap(), name.as_bytes(), "round {round}");
+        overlay.unlink(root, &name).unwrap();
+        // The stale case: the number of the deleted name asked for after it went.
+        let ghost = overlay.getattr(again.ino);
+        assert!(ghost.is_err(), "round {round}: a deleted file still answers");
+    }
+}

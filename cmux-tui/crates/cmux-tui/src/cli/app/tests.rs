@@ -713,7 +713,20 @@ fn app_requests_wait_for_the_app_to_catch_up_with_the_daemon() {
 fn liveness_probes_do_not_wait_for_the_daemon() {
     assert_eq!(with_read_barrier("system.ping", json!({})), json!({}));
     assert_eq!(with_read_barrier("system.capabilities", json!({})), json!({}));
-    assert_eq!(with_read_barrier("system.identify", json!({})), json!({ "after": "sync" }));
+}
+
+/// `system.identify` reads the daemon's state only for a caller (`caller`, `beside`): one with
+/// no caller answers from the app alone, so a daemon still starting cannot hold it. The signed
+/// canary's `app identify` (no caller) sat 20 s on the barrier while the app's daemon came up
+/// (nightly-next-canary, 2026-12-10: 13 of 21 runs).
+#[test]
+fn identify_waits_for_the_daemon_only_for_a_caller() {
+    assert_eq!(with_read_barrier("system.identify", json!({})), json!({}));
+    let caller = json!({ "caller": { "terminal_id": "term_1" } });
+    assert_eq!(
+        with_read_barrier("system.identify", caller),
+        json!({ "caller": { "terminal_id": "term_1" }, "after": "sync" })
+    );
 }
 
 /// The action catalog and the agent dialogs read nothing a `cmux` call writes
@@ -1224,6 +1237,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::DebugCall { .. }
         | AppCommand::Screenshot { .. }
         | AppCommand::Right { .. }
+        | AppCommand::PasskeyWait { .. }
         | AppCommand::Renderers { .. }
         | AppCommand::RendererProfile { .. }
         | AppCommand::ChatPerf { .. }
@@ -1235,6 +1249,7 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::Health(_)
         | AppCommand::MachinePorts(_)
         | AppCommand::Live(_)
+        | AppCommand::Inner(_)
         | AppCommand::Try(_)
         | AppCommand::Share(_)
         | AppCommand::Published(_)
@@ -1243,10 +1258,9 @@ fn only_a_confirmed_settings_write_waits_without_a_deadline() {
         | AppCommand::WebPieces(_)
         | AppCommand::Phone { .. }
         | AppCommand::WebCas(_)
-        | AppCommand::PerfDoctor(_)
-        | AppCommand::Version => {
-            panic!("expected a call")
-        }
+        | AppCommand::Ui(_)
+        | AppCommand::Perf(_)
+        | AppCommand::Version => panic!("expected a call"),
     };
     assert_eq!(timeout(&["settings", "set", "a.b", "1", "--confirm"]), None);
     assert_eq!(timeout(&["settings", "reset", "a.b", "--confirm"]), None);
@@ -1854,6 +1868,14 @@ fn page_verbs_send_the_caller() {
     assert!(!takes_caller("settings.get"));
 }
 
+/// `cmux browser right <verb>` names its caller, so the app answers the column
+/// right of the agent's own chat in its own workspace, never Home's beside the
+/// Chief (https://github.com/manaflow-ai/cmux/issues/74419).
+#[test]
+fn browser_right_sends_the_caller() {
+    assert!(takes_caller("browser.page.right"));
+}
+
 #[path = "right_tests.rs"]
 mod right;
 
@@ -2220,7 +2242,7 @@ fn starve_only_this_process() -> usize {
     // SAFETY: a zeroed cpu_set_t is an empty set; the calls read and write only `set`, for this thread (0).
     unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();
-        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) == 0 {
+        if libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) == 0 {
             let allowed: Vec<usize> =
                 (0..libc::CPU_SETSIZE as usize).filter(|&cpu| libc::CPU_ISSET(cpu, &set)).collect();
             if allowed.len() > 2 {
@@ -2228,7 +2250,7 @@ fn starve_only_this_process() -> usize {
                 for &cpu in &allowed[..2] {
                     libc::CPU_SET(cpu, &mut two);
                 }
-                if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &two) == 0 {
+                if libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &two) == 0 {
                     return 2;
                 }
             }
@@ -2584,4 +2606,19 @@ fn apps_install_tells_a_terminal_it_waits_for_the_person() {
     assert_eq!(person_wait_notice("apps install", &command, false), None);
     let list = run_action("apps reload", &[], ActionName::Cli).expect("apps reload parses");
     assert_eq!(person_wait_notice("apps reload", &list, true), None);
+}
+
+#[test]
+fn a_close_without_an_outcome_reads_whether_the_tab_is_gone() {
+    use super::close_outcome::{AfterClose, classify, closes_a_tab};
+    assert!(closes_a_tab("browser.page.close", &serde_json::json!({"tab": "tab_1"})));
+    assert!(!closes_a_tab("browser.page.close", &serde_json::json!({})));
+    assert!(!closes_a_tab("browser.page.navigate", &serde_json::json!({"tab": "tab_1"})));
+    assert_eq!(classify(&Ok(Ok(serde_json::json!({"tab": "tab_1"})))), AfterClose::Open);
+    assert_eq!(classify(&Ok(Err(serde_json::json!({"code": "not_found"})))), AfterClose::Closed);
+    assert_eq!(classify(&Ok(Err(serde_json::json!({"code": "timeout"})))), AfterClose::Unknown);
+    assert_eq!(
+        classify(&Err(serde_json::json!({"code": "transport.failed"}))),
+        AfterClose::Unknown
+    );
 }

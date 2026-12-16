@@ -383,6 +383,10 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
     orphaned to launchd by an earlier run (ppid 1). For a caller that launched the app with no ACPMUX_HOME of its own:
     the guesses from the bundle id under the account's ~/.acpmux and from lsof names found nothing in 90 s beside a
     daemon that was up, because the app ran with a scratch HOME (graceful-swap-fleet, step 842906877aee, 2026-11-30).
+    Among live daemons, the one the app launched (`--ready-fd`, its readiness pipe) comes before any other: Chief runs
+    its own acpmux daemon of the same bundle (a bare `daemon run`, a live parent too), and `agent.harness.add` reaches
+    only the app's. Picked by process-table order, the CLI asked Chief's for `acp new` and every chat was refused with
+    `unknown harness "bench-memory-fake"`, so memory-agents opened 1 of 10 chats (step 5da3bd7b1d70, 2026-12-03).
     `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
     if read_env is None:
         def read_env(pid):
@@ -397,12 +401,48 @@ def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
         except (OSError, subprocess.TimeoutExpired):
             continue
         if sock and not sock.endswith(".mcp.sock"):
-            found.append((ppid == 1, sock))
+            found.append(((ppid == 1, " --ready-fd" not in cmd), sock))
     ordered = []
-    for _orphan, sock in sorted(found, key=lambda row: row[0]):
+    for _rank, sock in sorted(found, key=lambda row: row[0]):
         if sock not in ordered:
             ordered.append(sock)
     return ordered
+
+
+UNKNOWN_HARNESS = "unknown harness"
+
+
+def bundle_daemon_socket_candidates(bundle: str, rows=None, read_env=None, lsof=None) -> list:
+    """Every socket of the bundle's acpmux daemons: the ACPMUX_SOCKET each names (bundle_daemon_sockets' order), then
+    the sockets lsof shows each daemon listening on, for a daemon whose environment names none. `rows`, `read_env`
+    and `lsof` (pid -> `lsof -U -Fn` output) stand in for the process table, `ps -E` and lsof in tests."""
+    rows = process_table() if rows is None else rows
+    if lsof is None:
+        def lsof(pid):
+            return subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
+                                  timeout=30).stdout
+    found = bundle_daemon_sockets(bundle, rows=rows, read_env=read_env)
+    for pid, _ppid, cmd in rows:
+        if in_bundle(cmd, bundle) is None or " daemon run" not in cmd:
+            continue
+        try:
+            listed = lsof(pid)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        found += [p for p in daemon_socket_paths(listed) if p not in found]
+    return found
+
+
+def first_daemon_with_harness(candidates: list, current: str | None, try_new, env_for):
+    """(session id, env) from the first socket in `candidates` other than `current` where `try_new(socket)` makes a
+    session, else (None, None) (pure apart from its callbacks)."""
+    for sock in candidates:
+        if sock == current:
+            continue
+        session = try_new(sock)
+        if session is not None:
+            return session, env_for(sock)
+    return None, None
 
 
 def _socket_answers(path: str) -> bool:
@@ -581,8 +621,9 @@ def exe_path(pid: int) -> str | None:
 def bundle_processes(table, bundle: str, exe_of=exe_path) -> dict[int, tuple[str, str]]:
     """{pid: (kind, command)} for every process of the bundle in `table` ((pid, ppid, command) rows):
     a command that starts with the bundle path; else an executable inside the bundle (a bare argv[0]),
-    named by that path; else a bare-named cmux-tui or holder process whose `--owner ...@<pid>` or
-    parent is one of these (repeated, so a host of the holder counts too)."""
+    named by that path; else a bare-named cmux-tui or holder process whose `--owner ...@<pid>` (a
+    host's; a holder's mark has no pid) or parent is one of these (repeated, so a host of the holder
+    counts too)."""
     found: dict[int, tuple[str, str]] = {}
     bare = []
     for pid, ppid, cmd in table:
@@ -856,7 +897,7 @@ class FsUsage:
                 while rest and (self.ELAPSED_RE.match(rest[-1]) or rest[-1] in ("W", "R")):
                     rest.pop()
                 where = " ".join(p for p in rest if not p.startswith("/dev/disk")) or "?"
-                if call.startswith("WrData") or call.startswith("WrMeta"):
+                if call.startswith(("WrData", "WrMeta", "PgOut")):  # PgOut: a mapped file's dirty pages written back
                     key = (proc, call.split("[")[0], where)
                     device[key] = device.get(key, 0) + n
                 elif call in self.WRITE_CALLS:
@@ -869,7 +910,12 @@ class FsUsage:
             rows = sorted(table.items(), key=lambda item: -item[1])[:top]
             return [{"process": p, "call": c, "path": w, "bytes": b, "mb_per_h": round(b * per_hour, 2)}
                     for (p, c, w), b in rows]
-        return {"traced": True, "device": ranked(device), "syscalls": ranked(calls),
+        device_rows, syscall_rows = ranked(device), ranked(calls)
+        if not device_rows and not syscall_rows:
+            return {"traced": False, "reason": "fs_usage produced no parseable write events",
+                    "exit_code": self.proc.returncode, "device": [], "syscalls": [],
+                    "device_mb_per_h": 0.0, "syscall_mb_per_h": 0.0}
+        return {"traced": True, "device": device_rows, "syscalls": syscall_rows,
                 "device_mb_per_h": round(sum(device.values()) * per_hour, 2),
                 "syscall_mb_per_h": round(sum(calls.values()) * per_hour, 2)}
 
@@ -888,7 +934,11 @@ def store_roots(bundle: str) -> list[str]:
     roots += [os.path.join(home, ".acpmux"), os.path.join(home, ".cmux")]
     # The account's per-user cache and temp folders too: Metal's shader cache and the app's caches sit there,
     # keyed by bundle id, outside every home (a 107 MB/h launch-window app write moved no file under the rest).
-    for parent in [os.path.join(home, "Library/Application Support"), os.path.join(home, "Library/Caches"),
+    # HTTPStorages, WebKit, Saved Application State and Logs hold bundle-id folders the system writes for the app (URL
+    # cookies, the window restore state, os_log spill): an e4d6c700 settled window wrote 0.3 MB with no file moved
+    # under the rest.
+    for parent in [*(os.path.join(home, "Library", name) for name in (
+                       "Application Support", "Caches", "HTTPStorages", "WebKit", "Saved Application State", "Logs")),
                    *darwin_user_dirs()]:
         try:
             roots += [os.path.join(parent, name) for name in os.listdir(parent) if "cmux" in name.lower()]
@@ -1554,6 +1604,7 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
+        self.bundle, self.home = bundle, home
         self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
 
     @staticmethod
@@ -1640,16 +1691,36 @@ class FakeChats:
     def workspace_ids(self) -> set[str]:
         return workspace_ids(self.app)
 
-    def new_session(self, index: int) -> str | None:
-        """A new acpmux session on the fake agent, its first turn answered; returns its id."""
+    def _acp_new(self, index: int, env: dict):
         made = subprocess.run([self.app.cli_path, "acp", "new", "--json", "-d", "-m", FAKE_AGENT_ID,
                                f"memory bench chat {index}" + (f"\n\n{CHAT_PROMPT}" if CHAT_PROMPT else "")],
-                              capture_output=True, text=True, timeout=120, env=self.env)
+                              capture_output=True, text=True, timeout=120, env=env)
         try:
-            return json.loads(made.stdout)["sessionId"]
+            return json.loads(made.stdout)["sessionId"], ""
         except (ValueError, KeyError):
-            print(f"   acp new: {(made.stdout + made.stderr).strip()[:300]}", file=sys.stderr)
-            return None
+            return None, (made.stdout + made.stderr).strip()
+
+    def new_session(self, index: int) -> str | None:
+        """A new acpmux session on the fake agent, its first turn answered; returns its id.
+
+        The socket acpmux_socket picked can be a daemon the harness was never added to: Chief runs its own acpmux
+        daemon of the bundle, and when the app's daemon shows no ACPMUX_SOCKET in its environment the ranking in
+        bundle_daemon_sockets never sees it, so every `acp new` was refused `unknown harness "bench-memory-fake"`
+        again after #73877 (step 398a06921f80, 2026-12-04). On that refusal each other daemon socket of the bundle is
+        tried, and the first that knows the harness is kept for the rest of the run."""
+        session, said = self._acp_new(index, self.env)
+        if session is None and UNKNOWN_HARNESS in said:
+            current = self.env.get("ACPMUX_SOCKET")
+            session, env = first_daemon_with_harness(
+                bundle_daemon_socket_candidates(self.bundle), current,
+                lambda sock: self._acp_new(index, acpmux_cli_env(sock, home=self.home))[0],
+                lambda sock: acpmux_cli_env(sock, home=self.home))
+            if session is not None:
+                print(f"   acp new: {current} has no {FAKE_AGENT_ID}; using {env['ACPMUX_SOCKET']}", file=sys.stderr)
+                self.env = env
+        if session is None:
+            print(f"   acp new: {said[:300]}", file=sys.stderr)
+        return session
 
     def open(self, index: int) -> str | None:
         """A new workspace on a new answered chat; returns the workspace id."""
@@ -2958,6 +3029,9 @@ def main():
                              "last open (settled-launch, settled-N; 0: no such sample)")
     parser.add_argument("--measure", type=float, default=0,
                         help="seconds of idle CPU and wakeup measurement after each settle (0: memory only)")
+    parser.add_argument("--settled-measure", type=float, default=0, metavar="SECONDS",
+                        help="the --settled-at samples' own window (0: --measure). A settled idle disk reading needs a "
+                             "long one: a single 64 KiB flush in a 30 s window reads 7.9 MB/h")
     parser.add_argument("--churn-minutes", type=float, default=0)
     parser.add_argument("--sample-minutes", type=float, default=5)
     parser.add_argument("--url", default="https://example.com")
@@ -3154,7 +3228,7 @@ def main():
 
     agent_report = {}
 
-    def settle_and_sample(label, diff_tab=None, settle=None):
+    def settle_and_sample(label, diff_tab=None, settle=None, window=None):
         if args.agent_report and not agent_report:
             agent_report.update(report_agent_state(app_pid, bundle, args.agent_report))
             report["agent_report"] = agent_report
@@ -3170,7 +3244,7 @@ def main():
                 print(f"bench-memory: {label}: the Chief did not start within {args.chief_up:g} s; this window is "
                       f"launch state A, not the Chief-up state --chief-up asked for", file=sys.stderr, flush=True)
         chief_before = wait_chief_steady(app_pid, bundle, args.chief_steady) if args.chief_steady > 0 else None
-        measure, scroller = args.measure, None
+        measure, scroller = (args.measure if window is None else window), None
         if diff_tab is not None:
             # What the page says now decides the window: its timer is 4 s with the focus and 30 s without it.
             facts = cells.require_visible(cells.page_facts(app))
@@ -3270,7 +3344,8 @@ def main():
         """The --settled-at sample: `label`, --settled-at seconds after `since` (time.monotonic())."""
         if args.settled_at <= 0:
             return None
-        return settle_and_sample(label, settle=max(0.0, since + args.settled_at - time.monotonic()))
+        return settle_and_sample(label, settle=max(0.0, since + args.settled_at - time.monotonic()),
+                                 window=args.settled_measure or None)
 
     global PAGES
     if args.axis and args.axis.startswith("page-"):

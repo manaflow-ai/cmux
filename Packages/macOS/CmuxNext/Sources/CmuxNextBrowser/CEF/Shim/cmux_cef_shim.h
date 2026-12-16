@@ -318,6 +318,14 @@ CMUX_SHIM_EXPORT void cmux_shim_set_locales_dir(const char* dir);
 // Chromium near the real keychain. Call after cmux_shim_load, before
 // cmux_shim_initialize.
 CMUX_SHIM_EXPORT int cmux_shim_set_keychain_item(const char* service, const char* account);
+// Fork API 44 (CMUX-2534): macOS Secure Enclave keychain access group for DBSC
+// unexportable keys ("<team id>.<bundle id>"). Call before cmux_shim_initialize.
+// Returns 1 when accepted by the fork, 0 when unsupported or called too late.
+CMUX_SHIM_EXPORT int cmux_shim_set_unexportable_key_access_group(const char* group);
+// Fork API 44 (CMUX-2534): returns 1 if Chromium's unexportable key provider
+// (Secure Enclave on macOS) is supported for DBSC, 0 if unavailable, -1 if
+// unsupported by the fork or called off the UI thread.
+CMUX_SHIM_EXPORT int cmux_shim_dbsc_is_supported(void);
 // Page background before the first paint and for documents without one
 // (CefSettings.background_color and CefBrowserSettings.background_color),
 // as opaque 0xAARRGGBB; 0 keeps Chromium's default. Browsers created after
@@ -845,8 +853,12 @@ CMUX_SHIM_EXPORT int cmux_shim_profile_fetch(int browser_id, int reply, const ch
 // creating the context when no tab opened it yet. json = [{"url","name",
 // "value","domain","path","secure","httponly","same_site" (cef_cookie_same_site_t),
 // "has_expires","expires","creation","last_access" (decimal strings,
-// microseconds since 1601)}]. REPLY with `reply` and browser 0 follows once
-// every cookie was handled: a = written, s1 = {"written","rejected"}.
+// microseconds since 1601), plus optional CHIPS fields
+// "partition_top_level_site" (string) and "has_cross_site_ancestor" (bool)
+// stored via fork API 44 cmux_set_partitioned_cookie (rejected fail-closed
+// when API 44 is absent so CHIPS cookies are never unpartitioned)}]. REPLY with
+// `reply` and browser 0 follows once every cookie was handled: a = written,
+// s1 = {"written","rejected"}.
 // Returns 0 when nothing was started (bad path or JSON).
 CMUX_SHIM_EXPORT int cmux_shim_import_cookies(const char* profile_cache_path, int reply, const char* json);
 // Clear Browsing Data: deletes the cookies of profile_cache_path (a

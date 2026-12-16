@@ -246,6 +246,57 @@ checkout_clear "$MEASURE/../cmux-one"
 rm -rf "$MEASURE"; ln -s "$victim" "$MEASURE"
 checkout_clear "$MEASURE"
 [[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the measurement DerivedData cleared $victim (exit $status)"
+# A warm DEV slot: its checkout (~/Projects/cmux-warm/slot-a) clears its own dd-live and dd-debug in
+# ~/Library/Caches/cmux-warm/slot-a, never another slot's, another folder of its cache, or a link named like one;
+# a checkout of the same name outside ~/Projects/cmux-warm clears none.
+WH="$RT/warm-home"; WCO="$WH/Projects/cmux-warm/slot-a"; WDD="$WH/Library/Caches/cmux-warm/slot-a"
+mkdir -p "$WCO/scripts/cmux-next" "$WDD/dd-live/Build" "$WDD/dd-live/SourcePackages" "$WDD/dd-debug/Build" \
+  "$WDD/app/Build" "$WH/Library/Caches/cmux-warm/slot-b/dd-live/Build" "$RT/elsewhere/slot-a/scripts/cmux-next"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$WCO/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$RT/elsewhere/slot-a/scripts/cmux-next/"
+warm_clear() {
+  status=0
+  env -i PATH=/usr/bin:/bin HOME="$WH" /bin/bash "$1/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$2" >"$TMP/out" 2>&1 || status=$?
+}
+warm_clear "$WCO" "$WDD/dd-live"
+[[ $status -eq 0 ]] || fail "the warm slot's own dd-live was refused (exit $status: $(cat "$TMP/out"))"
+[[ ! -e "$WDD/dd-live/Build" && -d "$WDD/dd-live/SourcePackages" ]] || fail "the warm slot's dd-live was not cleared to its packages"
+warm_clear "$WCO" "$WDD/dd-debug"
+[[ $status -eq 0 && ! -e "$WDD/dd-debug/Build" ]] || fail "the warm slot's own dd-debug was not cleared (exit $status)"
+warm_clear "$WCO" "$WDD/app"
+[[ $status -eq 2 && -d "$WDD/app/Build" ]] || fail "another folder of the warm slot's cache was cleared (exit $status)"
+warm_clear "$WCO" "$WH/Library/Caches/cmux-warm/slot-b/dd-live"
+[[ $status -eq 2 && -d "$WH/Library/Caches/cmux-warm/slot-b/dd-live/Build" ]] || fail "another warm slot's dd-live was cleared (exit $status)"
+mkdir -p "$WDD/dd-live/Build"
+warm_clear "$RT/elsewhere/slot-a" "$WDD/dd-live"
+[[ $status -eq 2 && -d "$WDD/dd-live/Build" ]] || fail "a slot-a checkout outside ~/Projects/cmux-warm cleared the warm dd-live (exit $status)"
+rm -rf "$WDD/dd-debug"; ln -s "$victim" "$WDD/dd-debug"
+warm_clear "$WCO" "$WDD/dd-debug"
+[[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like the warm slot's dd-debug cleared $victim (exit $status)"
+# An ios-live slot: its test checkout (SLOT/test-src) clears one folder of its own slot's SLOT/test-dd,
+# never test-dd itself, a folder below one, another slot's, or a link named like one.
+SLOT="$RT/slots/1"; mkdir -p "$SLOT/test-src/scripts/cmux-next" "$SLOT/test-dd/dd-ui/Build" "$SLOT/test-dd/dd-ui/SourcePackages" \
+  "$SLOT/test-dd/dd/Build/x" "$RT/slots/2/test-dd/dd-ui/Build" "$SLOT/checkout/scripts/cmux-next"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$SLOT/test-src/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$SLOT/checkout/scripts/cmux-next/"
+slot_clear() {
+  status=0
+  env -i PATH=/usr/bin:/bin /bin/bash "$1/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$2" >"$TMP/out" 2>&1 || status=$?
+}
+slot_clear "$SLOT/test-src" "$SLOT/test-dd/dd-ui"
+[[ $status -eq 0 ]] || fail "the slot's own test DerivedData was refused (exit $status)"
+[[ ! -e "$SLOT/test-dd/dd-ui/Build" && -d "$SLOT/test-dd/dd-ui/SourcePackages" ]] || fail "the slot's dd-ui was not cleared to its packages"
+slot_clear "$SLOT/test-src" "$SLOT/test-dd"
+[[ $status -eq 2 && -d "$SLOT/test-dd/dd/Build" ]] || fail "the slot's whole test-dd was cleared (exit $status)"
+slot_clear "$SLOT/test-src" "$SLOT/test-dd/dd/Build"
+[[ $status -eq 2 && -d "$SLOT/test-dd/dd/Build/x" ]] || fail "a folder below one of test-dd's was cleared (exit $status)"
+slot_clear "$SLOT/test-src" "$RT/slots/2/test-dd/dd-ui"
+[[ $status -eq 2 && -d "$RT/slots/2/test-dd/dd-ui/Build" ]] || fail "another slot's DerivedData was cleared (exit $status)"
+slot_clear "$SLOT/checkout" "$SLOT/test-dd/dd"
+[[ $status -eq 2 && -d "$SLOT/test-dd/dd/Build" ]] || fail "a checkout not named test-src cleared the slot's test-dd (exit $status)"
+rm -rf "$SLOT/test-dd/dd"; ln -s "$victim" "$SLOT/test-dd/dd"
+slot_clear "$SLOT/test-src" "$SLOT/test-dd/dd"
+[[ $status -eq 2 && -d "$victim/Build" ]] || fail "a link named like a slot DerivedData cleared $victim (exit $status)"
 # An empty path and / are refused. These two run with a stand-in rm that only records its call, so a broken
 # guard removes nothing.
 mkdir -p "$TMP/norm"

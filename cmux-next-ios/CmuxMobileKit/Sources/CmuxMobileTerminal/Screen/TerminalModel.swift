@@ -30,6 +30,14 @@ public final class TerminalModel {
     /// The terminal theme the surface shows now (its card paints the same background); nil until
     /// a Mac ever sent one.
     public internal(set) var hostTheme: CmuxMobileTerminalTheme?
+    /// The page's background: the theme it shows, else its Mac's known theme, else the phone's
+    /// terminal default. The card and the top bar's band paint it too.
+    public var pageBackground: UIColor { Self.pageBackground(macID: hostMacID, shown: hostTheme) }
+
+    /// A terminal of `macID`'s page background, with no model (a tab not opened yet).
+    public static func pageBackground(macID: String?, shown: CmuxMobileTerminalTheme? = nil) -> UIColor {
+        (shown ?? CmuxMobileTerminalThemes.shared.theme(for: macID))?.backgroundColor ?? CmuxMobileGhosttyApp.background
+    }
     /// Alternate screen: the program owns scrolling; the frame pins to the composer.
     public internal(set) var isTUI = false
     public internal(set) var keyboardVisible = false
@@ -39,15 +47,31 @@ public final class TerminalModel {
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
-    /// Says when a dropped connection may show its line (after 10 s).
+    /// Says when a dropped connection with nothing to tap may show its line: the shared quiet bound
+    /// (``QuietStatusGate/threshold``, 10 s).
     @ObservationIgnored public let quietStatus: QuietStatusGate
-    /// The one quiet status line by the composer: nil while attached and for
-    /// the first ``QuietStatusGate/threshold`` of an outage (the page keeps
-    /// showing its last frame meanwhile), then what is going on. Retry sits
-    /// beside it (``reconnect``).
+    /// Says when a dropped connection with Retry (``reconnect``) may show its line: the link's grace
+    /// (``LinkNoticeGrace/delay``, 3.5 s), as the Workspaces toast does (Aziz, 2026-12-04: the top
+    /// toast "only after a grace period of about 3–4 s").
+    @ObservationIgnored public let linkGrace: QuietStatusGate
+    /// The one quiet status line, in the page's top toast (``pageNotice``): nil while attached and
+    /// until the outage has lasted its gate (``linkGrace`` with Retry, which its host always gives
+    /// it; else ``quietStatus``: a state the person can do nothing about waits the shared bound).
+    /// The page keeps showing its last frame meanwhile. Retry sits beside it (``reconnect``).
     public var connectionLine: String? {
-        quietStatus.isShown ? connectionState.quietLine : nil
+        if shellEnded { return Self.processExitedLine }
+        return (reconnect == nil ? quietStatus : linkGrace).isShown ? connectionState.quietLine : nil
     }
+    /// The Mac's live list says this terminal's shell ended: the line says so at once, in the
+    /// Mac's words (its status line, `terminal.link.exited`), and nothing covers the screen.
+    public var shellEnded = false
+    /// The Mac's Restart Shell Here beside that line (nil: this phone cannot edit tabs).
+    /// Not observed: it changes with ``shellEnded``, which redraws the line.
+    @ObservationIgnored public var restartShell: (@MainActor () async -> Void)?
+    /// The Mac's status line for a shell that ended (`terminal.link.exited`).
+    public static let processExitedLine = "Process exited"
+    /// The Mac's restart button title (`terminal.restart.button`).
+    public static let restartShellTitle = "Restart Shell Here"
     var sticky = TerminalStickyModifiers()
 
     // Composer
@@ -71,18 +95,33 @@ public final class TerminalModel {
     var showFileImporter = false {
         didSet { updateCovered() }
     }
+    /// The composer's camera, full screen over the page.
+    var showCamera = false {
+        didSet { updateCovered() }
+    }
     /// Sends one attachment to the Mac and returns its path there (the
-    /// link's `upload` service). Nil hides the attachment menu: without a
-    /// Mac to receive them there is nothing honest to attach.
-    public var uploader: (@MainActor (_ payload: LinkUpload.Payload, _ name: String) async throws -> String)?
-    /// The composer shows its `+` menu: a Mac can receive attachments, or
-    /// the DEBUG mock stands in for one so layout captures match live (SPEC M4).
+    /// link's `upload` service), reporting the bytes the link took. Nil until the page has a Mac
+    /// to send to: an attachment added then fails at once, and goes when this is set.
+    public var uploader: AttachmentUploads.Uploader? {
+        didSet {
+            uploads.uploader = uploader
+            if uploader != nil { retryUploadsWaitingForAMac() }
+        }
+    }
+    /// The composer's attachments' uploads, started as each is added (ChatGPT's composer): each
+    /// chip draws its own, and Send waits until every one is on the Mac.
+    public let uploads = AttachmentUploads()
+    /// The composer shows its `+` menu: on every terminal of a Mac, from the
+    /// page's first frame, connected or not (the composer is whole in every
+    /// state of the link; a `+` that came with the live session moved the
+    /// field on every launch). Only the App Review demo's scripted shell,
+    /// which has no Mac behind it, has none; the DEBUG mock stands in for a
+    /// Mac so layout captures match live (SPEC M4).
     var attachmentsAvailable: Bool {
-        if uploader != nil { return true }
         #if DEBUG
-        return session is MockTerminalSession
+        return true
         #else
-        return false
+        return !(session is MockTerminalSession)
         #endif
     }
     #if DEBUG
@@ -92,21 +131,22 @@ public final class TerminalModel {
     /// The terminal surface is first responder (keys go straight to the PTY).
     var surfaceFocused = false
     /// The terminal or its composer has focus.
-    var inputFocused: Bool { surfaceFocused || composerFocused }
+    var inputFocused: Bool { surfaceFocused || composerFocused || findFocused }
     /// The composer is shown (classic cmux iOS: open by default, closed with
     /// the compose key for this page's life).
     public internal(set) var composerPresented = true
     /// Hide Toolbar took the key row and the composer away until the next terminal tap.
     public internal(set) var chromeHidden = false
-    /// Attachments are being sent; the composer waits.
-    public internal(set) var isUploading = false
-    /// Why the last send with attachments failed (shown over the composer).
+    /// Attachments are on their way to the Mac; Send waits for them.
+    public var isUploading: Bool { uploads.isUploading }
+    /// Some attachment is not on the Mac yet (on its way, failed or cancelled): Send waits.
+    public var attachmentsBlockSend: Bool { !attachments.isEmpty && uploads.blocksSend }
+    /// Why the last send with attachments failed (said in the page's top toast, ``pageNotice``).
     public internal(set) var attachmentError: String?
     /// The composer's text was not sent (the Mac is unreachable), or keys
-    /// typed meanwhile were dropped: shown over the composer until the
+    /// typed meanwhile were dropped: said in the page's top toast (``pageNotice``) until the
     /// person sends again or edits (termfix-r13 D5, T-INPUT-17).
     public internal(set) var composerNotice: String?
-    @ObservationIgnored private var uploadTask: Task<Void, Never>?
 
     // Artifacts
     public internal(set) var artifacts: [TerminalArtifact] = []
@@ -145,6 +185,9 @@ public final class TerminalModel {
 
     /// The page drew output since its card snapshot (`TerminalCardLiveRefresh`).
     public var cardIsBehind: Bool { lastDrawnOutput > cardSnapshotAt }
+    /// The card was taken in the last 0.3 s and the page drew nothing since (the grid's zoom took it
+    /// as the page left): the page's leave takes no second one.
+    var cardIsFresh: Bool { !cardIsBehind && CACurrentMediaTime() - cardSnapshotAt < 0.3 }
 
     /// The page is in a window, so its presented frame can be copied for the card.
     public var canCaptureCard: Bool { controller?.viewIfLoaded?.window != nil }
@@ -180,14 +223,17 @@ public final class TerminalModel {
     weak var controller: TerminalViewController?
 
     public init(session: any TerminalSession, artifactSource: any ArtifactSource, title: String = "zsh",
-                quietStatus: QuietStatusGate = QuietStatusGate()) {
+                quietStatus: QuietStatusGate = QuietStatusGate(),
+                linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.quietStatus = quietStatus
+        self.linkGrace = linkGrace
         self.session = session
         self.artifactSource = artifactSource
         self.title = title
         self.programName = session.programName
         self.connectionState = session.connectionState
         quietStatus.update(down: !session.connectionState.isAttached)
+        linkGrace.update(down: !session.connectionState.isAttached)
         joystickEngine.send = { [weak self] direction in self?.joystick(direction) }
         collector = TerminalArtifactCollector { [weak self] list in self?.artifacts = list }
         sizeClaimer = TerminalSizeClaimer(clock: ContinuousClock()) { [weak self] claims in
@@ -205,8 +251,11 @@ public final class TerminalModel {
     /// The page is on screen, settled and taking input (true), or not: off
     /// screen, behind another tab, zoomed out to the grid, mid-swipe.
     public func setPageShown(_ shown: Bool) {
+        pageShown = shown
         sizeClaimer.set(pageShown: shown)
     }
+    /// The page is on screen, settled and taking input (``setPageShown(_:)``).
+    @ObservationIgnored public private(set) var pageShown = false
 
     /// The app is in the foreground (false: background, locked).
     public func setAppActive(_ active: Bool) {
@@ -214,10 +263,34 @@ public final class TerminalModel {
         sizeClaimer.set(appActive: active)
     }
 
-    /// A sheet of the page's own covers it (Files and Links, the photo
-    /// picker, the file importer).
+    /// The system's UI is over the app in the foreground (the app switcher,
+    /// Control Center, Notification Center, a system alert, Face ID) or the
+    /// app lock covers it: the person is not looking at the terminal.
+    public func setAppObscured(_ obscured: Bool) {
+        sizeClaimer.set(obscured: obscured)
+    }
+
+    /// A live page beside the active one (a warm neighbour of the horizontal
+    /// tabs): one never shown gives up the claim a new session starts with
+    /// at once, so a tab nobody opened never resizes the Mac's pane.
+    public func setPageNeighbour(_ neighbour: Bool) {
+        sizeClaimer.set(neighbour: neighbour)
+    }
+
+    /// Something of the workspace covers the settled page: the terminal's
+    /// own chat face, or a sheet that takes the screen (the command palette,
+    /// New Agent Chat With…, Screen Sharing, Move and Group).
+    public func setCoveredByWorkspace(_ covered: Bool) {
+        guard coveredByWorkspace != covered else { return }
+        coveredByWorkspace = covered
+        updateCovered()
+    }
+    @ObservationIgnored private var coveredByWorkspace = false
+
+    /// Something covers the page: a sheet of its own (Files and Links, the
+    /// photo picker, the file importer, the camera) or of its workspace.
     private func updateCovered() {
-        sizeClaimer?.set(covered: showArtifacts || showPhotoPicker || showFileImporter)
+        sizeClaimer?.set(covered: showArtifacts || showPhotoPicker || showFileImporter || showCamera || coveredByWorkspace)
     }
 
     /// The Mac's output after an attach is drawn: a held last frame (a cold
@@ -299,10 +372,17 @@ public final class TerminalModel {
         if connection != connectionState {
             connectionState = connection
             quietStatus.update(down: !connection.isAttached)
+            linkGrace.update(down: !connection.isAttached)
         }
         // Attached again: a held composer send went out (or was dropped, which says so
         // first); a later drop must never put already-sent text back.
         if connection.isAttached { heldComposerSend = nil }
+        // A new tab's keys typed before its Mac made it go once the terminal is attached.
+        if connection.isAttached, !inputForAttach.isEmpty {
+            let typed = inputForAttach
+            inputForAttach = Data()
+            session.send(typed)
+        }
         switch event {
         case .output:
             // The bytes are scanned once per display frame (`scanOutput`).
@@ -322,6 +402,8 @@ public final class TerminalModel {
             break
         case .inputNotSent:
             composerNotice = TerminalConnectionState.inputNotSentNotice
+            inputNotSentNoticeAt = noticeNow()
+            keysArrivedUnderNotice = false
             // A composer send that waited out a blip and was dropped comes back to edit.
             if let held = heldComposerSend, !composerText.isEmpty, composerText == held.text {
                 // Refused inside `send` itself (the hold was full or already dropped): the
@@ -329,9 +411,11 @@ public final class TerminalModel {
                 composerSendRefused = true
             } else if let held = heldComposerSend, composerText.isEmpty,
                ProcessInfo.processInfo.systemUptime - held.at <= Self.heldComposerSendWindow {
-                composerText = held.text
+                putBackComposerText(held.text)
             }
             heldComposerSend = nil
+        case .inputSent:
+            takeDownInputNotSentNotice(keysArrived: true)
         case .hostGrid, .hostGridOwner:
             break
         }
@@ -387,6 +471,9 @@ public final class TerminalModel {
     public func toggleKeyboard() {
         if keyboardVisible {
             controller?.hideKeyboard()
+        } else if findActive {
+            // Find is on: the keyboard comes back to its field.
+            findFocusRequest += 1
         } else if isTUI || directTyping {
             controller?.focusTerminal()
         } else {
@@ -436,44 +523,69 @@ public final class TerminalModel {
         }
     }
 
-    /// Opens a web link on the Mac: a cmux browser tab beside the terminal in the workspace
-    /// (the page sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not
-    /// observed: the page sets it while SwiftUI builds it.
+    /// Opens a link in a cmux browser tab beside the terminal in the workspace (the page
+    /// sets it, like the Mac's Cmd-click); nil when the Mac can't open tabs. Not observed:
+    /// the page sets it while SwiftUI builds it.
     @ObservationIgnored public var linkOpener: (@MainActor (URL) -> Void)?
 
     /// Where this terminal's links open (``TerminalLinkRoute``).
     var linkRoute: TerminalLinkRoute { TerminalLinkRoute(opensOnMac: linkOpener != nil) }
 
-    /// Who can reach `url`: the Rust classifier (`link_open_side`) reads its host.
+    /// Who can reach `url`: a file is the Mac's; for an address the Rust classifier
+    /// (`link_open_side`) reads its host.
     func linkReach(_ url: URL) -> TerminalLinkReach {
+        if url.isFileURL { return .macFile }
         switch linkOpenSide(url: url.absoluteString) {
-        case .phone: .phone
-        case .mac: .mac
-        case .notWeb: .notWeb
+        case .phone: return .phone
+        case .mac: return .mac
+        case .notWeb: return .notWeb
         }
     }
 
-    /// The long-press menu's row for the device a tap does not open `url` on.
-    func otherLinkDevice(_ url: URL) -> TerminalLinkAction? {
-        linkRoute.otherDevice(for: linkReach(url))
+    /// The selection's edit menu rows for `url` (``TerminalLinkRoute/menu(for:reach:)``).
+    func linkMenu(_ url: URL) -> [TerminalLinkMenuItem] {
+        linkRoute.menu(for: url, reach: linkReach(url))
     }
 
-    /// Opens a web link the person tapped or picked in the menu, where
-    /// ``TerminalLinkRoute`` says: a public page on this iPhone in a Safari view (Safari's
-    /// passkeys, AutoFill and cookies work there, unlike in a web view or a page streamed
-    /// from the Mac), a page only the Mac reaches in a browser tab on the Mac.
+    /// Opens a link the person tapped or picked in the selection's menu, where
+    /// ``TerminalLinkRoute`` says: Open Link in a cmux browser tab beside the terminal (the
+    /// in-app browser, the Mac's Cmd-click); a tapped public page on this iPhone in a Safari
+    /// view (Safari's passkeys, AutoFill and cookies work there, unlike in a web view or a
+    /// page streamed from the Mac); a tapped page only the Mac reaches in that browser tab.
     public func openLink(_ url: URL, action: TerminalLinkAction = .tap) {
         switch linkRoute.destination(for: url, reach: linkReach(url), action: action) {
         case .phone(let page): if controller?.presentWebPage(page) != true { UIApplication.shared.open(page) }
         case .systemBrowser(let page): UIApplication.shared.open(page)
-        case .mac(let page): linkOpener?(page)
+        case .browserTab(let page): linkOpener?(page)
         case .none: break
         }
     }
 
-    /// Find… (the page menu, Cmd-F): the find bar over the terminal's rows.
+    /// Find… (the page menu, Cmd-F): the find bar, in the composer's place until it is closed.
     public func showFind() {
         controller?.presentFind()
+    }
+
+    /// Hide Find Bar (the bar's close button, Escape).
+    public func hideFind() {
+        controller?.dismissFind()
+    }
+
+    /// Find is on: `TerminalFindRow` stands in the composer's place.
+    public internal(set) var findActive = false
+    /// The bar's query; kept after Find ends, for the next one.
+    var findQuery = ""
+    /// The matches, and the selected one's place among them (nil: none).
+    var findCount = 0
+    var findSelected: Int?
+    /// The bar's field holds the keyboard.
+    var findFocused = false
+    /// Bumped to give the bar's field the keyboard.
+    var findFocusRequest = 0
+
+    /// The bar's arrows and Return.
+    func findStep(forward: Bool) {
+        controller?.findStep(forward: forward)
     }
 
     /// Copy Mode is on (Select Text…, Shift-Cmd-M).
@@ -517,6 +629,10 @@ public final class TerminalModel {
     /// Grid sizes this page sent the Mac (`TerminalViewController.sendResize`),
     /// for demos and UI tests.
     public internal(set) var ptyResizesSent = 0
+    /// How long a full-screen app's own redraw took to reach the screen after
+    /// the soft keyboard stopped (ms, one per keyboard move that changed its
+    /// rows), for demos and UI tests (`TerminalViewController.keyboardStopped`).
+    public internal(set) var keyboardRedrawMs: [Int] = []
     #if DEBUG
     /// DEBUG: the terminal demo driver's last step (`TerminalDemoDriver`).
     var demoNote = "start"
@@ -524,7 +640,8 @@ public final class TerminalModel {
 
     /// Refreshes `snapshot` from the live page (the grid is about to show it).
     public func captureSnapshot() {
-        if let image = controller?.snapshot() {
+        // A blank frame (its surface drew nothing yet) never replaces a card that shows rows.
+        if let image = controller?.snapshot(), snapshot == nil || !TerminalFrameKeep.isBlank(image) {
             cardRenders += 1
             cardSnapshotAt = CACurrentMediaTime()
             snapshot = image
@@ -542,11 +659,27 @@ public final class TerminalModel {
     /// with no presented frame keeps the card as it is.
     public func refreshCardSnapshot() {
         guard let capture = controller?.capture(hidingCursor: false), capture.surface != nil || capture.fallback != nil else { return }
+        takeCard(capture)
+    }
+
+    /// The card from `capture` (the frame copied on the main thread): composed and checked for a
+    /// blank frame off the main thread, then put on the card unless a newer card came first. The
+    /// render on the main thread held it 739 ms as a terminal page left the screen (improve-loop,
+    /// 2026-12-04: CIContext building its pipeline in `viewWillDisappear`).
+    func takeCard(_ capture: TerminalPageCapture) {
         cardRenders += 1
         let serial = cardRenders
         cardSnapshotAt = CACurrentMediaTime()
         Task { @MainActor [weak self] in
-            let image = await Task.detached(priority: .userInitiated) { capture.render() }.value
+            let hasCard = self?.snapshot != nil
+            let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let image = capture.render()
+                // A blank frame (a page whose surface drew nothing yet: a live neighbour not
+                // streaming) never replaces a card that shows something: the dock's preview
+                // and the grid's card went empty (Aziz, 2026-12-03).
+                if hasCard, let image, TerminalFrameKeep.isBlank(image) { return nil }
+                return image
+            }.value
             // A newer card (another refresh, the grid opening) wins.
             guard let self, let image, serial == self.cardRenders else { return }
             self.snapshot = image
@@ -562,7 +695,8 @@ public final class TerminalModel {
         composerFocusRequest += 1
     }
 
-    /// The send button: text plus Return; empty is a bare Return (Enter).
+    /// The send button: text plus Return; empty is a bare Return (Enter), which
+    /// the button offers over a full-screen app only (`ComposerSendAction`).
     /// With attachments, each is uploaded to the Mac first, then the real
     /// paths (shell-quoted) and the text go as one paste; Return follows when
     /// there was text (a prompt to run), not for paths alone, which the
@@ -580,6 +714,9 @@ public final class TerminalModel {
         // no Mac daemon goes through the mirror as before.
         let submit = ComposerSubmit(text: composerText, pressReturn: true, fullScreenApp: isTUI)
         let text = composerText
+        #if DEBUG
+        ComposerKeyTrace.sent(text)
+        #endif
         composerSending = true
         let viaDaemon = submit.steps.first == .paste(text)
             && session.sendPasteAndSubmit(text, notSent: { [weak self] in self?.composerSendNotSent(text) })
@@ -603,10 +740,12 @@ public final class TerminalModel {
         if composerSending {
             composerSendRefused = true
         } else if composerText.isEmpty {
-            composerText = text
+            putBackComposerText(text)
         }
     }
 
+    /// Keys waiting for the first attach (`sendOnceAttached`).
+    @ObservationIgnored var inputForAttach = Data()
     /// A composer send made while the terminal is not attached (a blip): the
     /// session holds its keys, and drops them if the terminal does not come
     /// back in time. Its text, with when it was sent, comes back then.
@@ -658,6 +797,38 @@ public final class TerminalModel {
         finishComposerSend()
     }
 
+    /// When "keys were not sent" went up, on ``noticeNow``.
+    @ObservationIgnored private var inputNotSentNoticeAt: TimeInterval = 0
+    /// A typed key reached the Mac while the notice was still held on screen.
+    @ObservationIgnored private var keysArrivedUnderNotice = false
+    /// The clock the notice's hold is measured on (tests move it).
+    @ObservationIgnored var noticeNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// "Keys were not sent" goes once a typed key reached the Mac, but stays on screen for
+    /// ``TerminalConnectionState/inputNotSentNoticeHold`` first: a key that arrives sooner is
+    /// remembered and the notice goes when the hold ends (``inputNotSentNoticeHoldEnded()``).
+    private func takeDownInputNotSentNotice(keysArrived: Bool) {
+        guard composerNotice == TerminalConnectionState.inputNotSentNotice else { return }
+        if keysArrived { keysArrivedUnderNotice = true }
+        guard keysArrivedUnderNotice else { return }
+        let shownFor = noticeNow() - inputNotSentNoticeAt
+        composerNotice = TerminalConnectionState.noticeAfterInputSent(composerNotice, shownFor: shownFor)
+        guard composerNotice != nil else { return }
+        let left = TerminalConnectionState.inputNotSentNoticeHold - shownFor
+        let shownAt = inputNotSentNoticeAt
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(left))
+            // A notice that went up again since is a new one with its own hold.
+            guard let self, self.inputNotSentNoticeAt == shownAt else { return }
+            self.inputNotSentNoticeHoldEnded()
+        }
+    }
+
+    /// The notice's hold ended: it goes if a typed key reached the Mac meanwhile.
+    func inputNotSentNoticeHoldEnded() {
+        takeDownInputNotSentNotice(keysArrived: false)
+    }
+
     /// The Mac's terminal can take a command now. Otherwise the text stays in
     /// the composer, marked not sent: it is never queued to run whenever the
     /// Mac comes back (termfix-r13 D5: a command ran 15.4 minutes later).
@@ -670,38 +841,52 @@ public final class TerminalModel {
         return true
     }
 
-    /// The person edited the draft: an old "not sent" note no longer applies to it.
+    /// The draft changed (the composer's `onChange`). The person's own edit means an old "not
+    /// sent" note no longer applies to it; the text this page put back itself
+    /// (``putBackComposerText(_:)``) is not an edit, so the note stays until the person edits.
     func composerEdited() {
+        guard composerText != composerTextPutBack else { return }
+        composerTextPutBack = nil
         if composerNotice != nil { composerNotice = nil }
     }
 
+    /// The text this page last put into the composer itself, not typed by the person.
+    @ObservationIgnored private var composerTextPutBack: String?
+
+    /// Puts `text` into the composer for the person: a send that was not sent coming back, a
+    /// draft carried over from the page this one replaces, or the tab's draft from disk. The
+    /// composer's change for it is not an edit (``composerEdited()``): the "not sent" line it
+    /// comes with stays (#74240's cold launch put the text back and cleared the line at once).
+    func putBackComposerText(_ text: String) {
+        composerTextPutBack = text
+        composerText = text
+    }
+
+    /// Pastes every attachment's path on the Mac (shell-quoted) and the composer's text, as one
+    /// paste. The attachments uploaded as they were added: Send is refused until each is on the
+    /// Mac (the button is disabled meanwhile), so nothing waits after the tap and a key typed
+    /// right after it stays in the composer (pair run V9, #82030).
     private func sendAttachments(pressReturn: Bool) {
-        guard !isUploading else { return }
-        guard let uploader else {
-            attachmentError = "Connect to the Mac to send attachments."
+        guard !uploads.blocksSend else {
+            // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
+            // bound (AttachmentUploads retries by itself until then, and in the background after).
+            attachmentError = uploads.isUploading ? nil : "Retry or remove the attachments that didn't upload."
             return
         }
-        let pending = attachments
-        isUploading = true
+        let paths = attachments.compactMap { uploads.path($0.id.uuidString) }
+        guard paths.count == attachments.count else { return }
         attachmentError = nil
-        uploadTask = Task { [weak self] in
-            var paths: [String] = []
-            for attachment in pending {
-                do {
-                    paths.append(try await uploader(try attachment.payload(), attachment.name))
-                } catch {
-                    guard let self else { return }
-                    self.isUploading = false
-                    self.attachmentError = "Couldn't send \(attachment.name): \(Self.message(error))"
-                    return
-                }
-            }
-            guard let self else { return }
-            self.isUploading = false
-            let submit = ComposerSubmit(attachmentPaths: paths, text: self.composerText, pressReturn: pressReturn)
-            self.controller?.surface.perform(submit)
-            self.composerText = ""
-            self.attachments.removeAll { attachment in pending.contains { $0.id == attachment.id } }
+        let submit = ComposerSubmit(attachmentPaths: paths, text: composerText, pressReturn: pressReturn)
+        controller?.surface.perform(submit)
+        composerText = ""
+        attachments.removeAll()
+        uploads.removeAll()
+    }
+
+    /// Attachments added before the page had a Mac go now that it has one.
+    private func retryUploadsWaitingForAMac() {
+        for attachment in attachments where uploads.phase(attachment.id.uuidString) == .failed(message: uploads.offlineMessage) {
+            uploads.retry(attachment.id.uuidString)
         }
     }
 
@@ -712,7 +897,16 @@ public final class TerminalModel {
 
     func addAttachment(_ attachment: ComposerAttachment) {
         attachments.append(attachment)
+        attachmentError = nil
+        do {
+            uploads.add(id: attachment.id.uuidString, payload: try attachment.payload(), name: attachment.name)
+        } catch {
+            uploads.fail(attachment.id.uuidString, message: Self.message(error))
+        }
     }
+
+    func cancelUpload(_ id: ComposerAttachment.ID) { uploads.cancel(id.uuidString) }
+    func retryUpload(_ id: ComposerAttachment.ID) { uploads.retry(id.uuidString) }
 
     /// A tapped attachment, before sending: every attachment opens full screen, to swipe between.
     func previewAttachment(_ id: ComposerAttachment.ID) {
@@ -722,6 +916,7 @@ public final class TerminalModel {
 
     func removeAttachment(_ id: ComposerAttachment.ID) {
         attachments.removeAll { $0.id == id }
+        uploads.remove(id.uuidString)
         if attachments.isEmpty { attachmentError = nil }
     }
 
@@ -748,6 +943,46 @@ public final class TerminalModel {
         addAttachment(ComposerAttachment(kind: .file, name: "build.log", data: Data(repeating: 0x61, count: 18_432)))
     }
 
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_ATTACH`): the plan's attachments,
+    /// added one after another over the demo's throttled link, each uploading as it lands.
+    public func demoAttach(_ plan: DemoUploadPlan) async {
+        uploader = ThrottledUploadLink.uploader(bytesPerSecond: plan.bytesPerSecond, failing: plan.failing)
+        let hues: [UIColor] = [.systemOrange, .systemTeal, .systemPurple, .systemGreen]
+        for index in plan.kinds.indices {
+            let name = plan.name(index)
+            let kind = plan.kinds[index]
+            let thumbnail = UIGraphicsImageRenderer(size: CGSize(width: 168, height: 168)).image { context in
+                (kind == .video ? UIColor.systemIndigo : hues[index % hues.count]).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 168, height: 168))
+                UIColor.white.withAlphaComponent(0.35).setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 40, y: 40, width: 88, height: 88))
+            }
+            switch kind {
+            case .image:
+                // A photo's real bytes are a few hundred KB: the demo sends `bytes / 4` of PNG-sized data.
+                let data = thumbnail.pngData().map { png in
+                    var data = png
+                    while data.count < plan.bytes / 4 { data.append(png) }
+                    return data
+                }
+                addAttachment(ComposerAttachment(kind: .image, name: name, thumbnail: thumbnail, data: data))
+            case .video:
+                addAttachment(ComposerAttachment(kind: .video, name: name, thumbnail: thumbnail, byteCount: plan.bytes,
+                                                 fileURL: plan.file(name)))
+            case .file:
+                addAttachment(ComposerAttachment(kind: .file, name: name, byteCount: plan.bytes, fileURL: plan.file(name)))
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    /// Demo drivers (`ws-terminal-composer` with `CMUX_MOBILE_DEMO_COMPOSER=sending`): attachments
+    /// upload over an in-process link that takes `bytesPerSecond` (``ThrottledUploadLink``),
+    /// through the app's own ``LinkUpload``, so captures see real progress on a slow network.
+    public func demoSlowUploads(bytesPerSecond: Int, failing: Set<String> = []) {
+        uploader = ThrottledUploadLink.uploader(bytesPerSecond: bytesPerSecond, failing: failing)
+    }
+
     /// Demo drivers (`ws-terminal-reattach`): the session's link changes as a
     /// live session reports it. A state that is not attached holds until the
     /// next `demoConnection`, so the mock shell's output (which a live link
@@ -770,7 +1005,7 @@ public final class TerminalModel {
         // Keys that leave the terminal (classic: paste, zoom, compose, hide)
         // first turn off an armed modifier, so it cannot linger unseen.
         let resetsModifiers: Bool = switch key {
-        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher: true
+        case .paste, .zoomOut, .zoomIn, .composer, .hideChrome, .launcher, .custom: true
         default: false
         }
         if resetsModifiers { surface.input.sticky.reset() }
@@ -798,6 +1033,19 @@ public final class TerminalModel {
         case .zoomOut, .zoomIn: zoom(larger: key == .zoomIn)
         case .composer: composeKeyTapped()
         case .hideChrome: setChromeHidden(true)
+        case .function(let number):
+            if let usage = KeyBarStroke.functionKey("f\(number)") { surface.sendKey(usage: usage) }
+        case .custom(let custom):
+            switch custom.kind {
+            case .text:
+                if !custom.value.isEmpty { surface.perform([.text(custom.value)]) }
+                if custom.pressesReturn { surface.sendKey(usage: TerminalHIDUsage.enter) }
+            case .keys:
+                // Each stroke as written, with no sticky modifier mixed in.
+                if case .success(let strokes) = KeyBarStroke.parse(custom.value) {
+                    surface.perform(strokes.flatMap(\.actions))
+                }
+            }
         }
         sticky = surface.input.sticky
     }

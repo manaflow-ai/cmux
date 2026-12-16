@@ -185,6 +185,9 @@ struct RttEstimator {
     /// cmux patch: the latest raw RTT sample in ms, for a controller that
     /// keeps its own minimum (BBR's min_rtt), which the smoothed RTT hides.
     latest: Option<u32>,
+    /// cmux patch: the route changed and no round trip was measured on the
+    /// new one yet ([`RttEstimator::on_path_change`]).
+    unknown_route: bool,
 }
 
 impl Default for RttEstimator {
@@ -200,6 +203,7 @@ impl Default for RttEstimator {
             max_seq_sent: None,
             rto_count: 0,
             latest: None,
+            unknown_route: false,
         }
     }
 }
@@ -230,8 +234,37 @@ impl RttEstimator {
         self.latest
     }
 
+    /// cmux patch: the route changed, and the estimate was the old route's
+    /// (QUIC resets it on a new path for the same reason, RFC 9000 9.4). A
+    /// LAN's 6 ms kept for a 150 ms relay left the RTO at its floor, a hair
+    /// above the new round trip, and the tail-loss probe and RACK's reorder
+    /// window far under it, so segments were resent before their ACKs could
+    /// arrive and none could be timed (Karn); a controller reading the old
+    /// raw sample took the LAN's round trip for the relay's. The RTO starts
+    /// over at the initial one, but not under RFC 6298's 1 s for a path
+    /// with no measurement: a caller's shorter initial RTO was sized for the
+    /// route it knew (cmux-wg: twice the old round trip, 300 ms at least),
+    /// and on a 300 ms relay it fired before the first ACK could arrive,
+    /// resent the flight again and collapsed the window. What was sent
+    /// before stays untimed: its ACK may be for a copy the old route
+    /// delivered.
+    fn on_path_change(&mut self) {
+        let max_seq_sent = self.max_seq_sent;
+        self.reset();
+        self.max_seq_sent = max_seq_sent;
+        self.unknown_route = true;
+        self.rto = self.unknown_route_rto();
+    }
+
+    /// cmux patch: the RTO before the first measurement on a route nothing
+    /// is known about.
+    fn unknown_route_rto(&self) -> u16 {
+        self.initial_rto.max(RTTE_INITIAL_RTO)
+    }
+
     fn sample(&mut self, new_rtt: u32) {
         self.latest = Some(new_rtt);
+        self.unknown_route = false;
         if self.have_measurement {
             // RFC 6298 (2.3) When a subsequent RTT measurement R' is made, a host MUST set (...)
             let diff = (self.srtt as i32 - new_rtt as i32).unsigned_abs();
@@ -307,6 +340,8 @@ impl RttEstimator {
         self.rto = if self.have_measurement {
             let margin = RTTE_MIN_MARGIN.max(self.rttvar * RTTE_K);
             (self.srtt + margin).clamp(self.min_rto as u32, RTTE_MAX_RTO as u32) as u16
+        } else if self.unknown_route {
+            self.unknown_route_rto()
         } else {
             self.initial_rto
         };
@@ -883,6 +918,13 @@ pub struct Socket<'a> {
     /// cmux patch: the path under the connection changed; the next RTO
     /// branch resends without backing off ([path_changed](#method.path_changed)).
     path_change_retransmit: bool,
+    /// cmux patch: the resend [path_changed](#method.path_changed) forces is
+    /// for a new route ([route_changed](#method.route_changed)).
+    route_change_retransmit: bool,
+    /// cmux patch: a route change resent everything up to here; until the
+    /// cumulative ACK passes it, plain duplicate ACKs are that resend's
+    /// echoes ([route_changed](#method.route_changed)).
+    path_change_resent: Option<TcpSeqNumber>,
     /// cmux patch: retransmission is held while the peer is silent on purpose
     /// ([set_retransmit_paused](#method.set_retransmit_paused)).
     retransmit_paused: bool,
@@ -1043,6 +1085,8 @@ impl<'a> Socket<'a> {
             rack: Rack::default(),
             local_mss: usize::MAX,
             path_change_retransmit: false,
+            route_change_retransmit: false,
+            path_change_resent: None,
             retransmit_paused: false,
             black_hole_fallback: false,
             send_window_cap: None,
@@ -1203,6 +1247,11 @@ impl<'a> Socket<'a> {
     /// See also the [set_initial_rto](#method.set_initial_rto) method.
     pub fn initial_rto(&self) -> Duration {
         Duration::from_millis(self.rtte.initial_rto as u64)
+    }
+
+    /// cmux patch: the retransmission timeout the next timer is armed with.
+    pub fn retransmission_timeout(&self) -> Duration {
+        Duration::from_millis(self.rtte.rto as u64)
     }
 
     /// Return whether Nagle's Algorithm is enabled.
@@ -1393,19 +1442,21 @@ impl<'a> Socket<'a> {
         }
     }
 
-    /// cmux patch: the path under this connection changed.
+    /// cmux patch: the path under this connection carries traffic again.
     ///
-    /// A tunnel that moves its datagrams to another route (the old one went
-    /// quiet, or a better one appeared) calls this. Whatever was in flight may
-    /// have been lost on the old route, where its retransmissions were lost
-    /// too and backed the timer off; waiting out that timer is the stall.
-    /// With data unacknowledged, the socket resends from the oldest
-    /// unacknowledged byte at its next poll, as an RTO would (slow start on
-    /// the new route included), but the RTO goes back to what the RTT
-    /// estimate gives instead of doubling. With nothing in flight it resends
-    /// nothing. Either way it lifts a black-hole fallback's segment size cap.
+    /// A tunnel whose path was silent and is heard again (a blackout ended,
+    /// a held peer came back) calls this; one whose datagrams moved to
+    /// another route calls [route_changed](#method.route_changed), which
+    /// does this and more. Whatever was in flight may have been lost while
+    /// the path was down, where its retransmissions were lost too and backed
+    /// the timer off; waiting out that timer is the stall. With data
+    /// unacknowledged, the socket resends from the oldest unacknowledged
+    /// byte at its next poll, as an RTO would (slow start included), but the
+    /// RTO goes back to what the RTT estimate gives instead of doubling. With
+    /// nothing in flight it resends nothing. Either way it lifts a
+    /// black-hole fallback's segment size cap.
     pub fn path_changed(&mut self) {
-        // A new route may carry full segments again (black-hole fallback).
+        // The path may carry full segments again (black-hole fallback).
         self.black_hole_rtos = 0;
         if self.path_mss_cap.take().is_some() {
             let mss = self.sack_segment();
@@ -1422,6 +1473,49 @@ impl<'a> Socket<'a> {
         self.timer = Timer::Retransmit {
             expires_at: Instant::from_micros(0),
         };
+    }
+
+    /// cmux patch: the tunnel moved this connection to another route.
+    ///
+    /// A tunnel whose datagrams now go another way (the old route went quiet
+    /// and they go on every route, the carrier switched, the peer roamed)
+    /// calls this instead of [path_changed](#method.path_changed). It resends
+    /// what is in flight the same way, and the connection also forgets what
+    /// it learned about the old route, as QUIC does on a new path (RFC 9000
+    /// section 9.4):
+    ///
+    /// - the RTT estimate, so the RTO starts over (1 s at least until the new
+    ///   route gives a measurement) and no segment sent before is timed;
+    /// - the congestion controller's model of the path
+    ///   (`Controller::on_path_change`: BBR's minimum RTT and delivery rate);
+    /// - losses of what the old route carried: until it is acknowledged, a
+    ///   loss cuts no window, and with SACK a duplicate ACK with no blocks
+    ///   (the echo of a copy the peer already had) is not counted.
+    pub fn route_changed(&mut self) {
+        self.rtte.on_path_change();
+        self.congestion_controller.inner_mut().on_path_change();
+        // A controller saved before a window cut holds the old model too.
+        self.window_before_cut = None;
+        // Until what the old route carried is acknowledged, a loss cuts no
+        // window: it was the old route's (found from the first ACKs the new
+        // one brings, with or without a resend here), or it is no loss at
+        // all but the duplicate ACKs the resend draws for copies that did
+        // arrive. One such cut ended BBR's startup on the new route with the
+        // window near its floor, a segment a round from there: a 60 fps
+        // stream moved from a LAN to a 150 ms relay ran a second behind for
+        // the three seconds it took to grow back.
+        let send_max = self.send_max();
+        if send_max > self.local_seq_no {
+            self.repaired_below = Some(
+                self.repaired_below
+                    .map_or(send_max, |bound| bound.max(send_max)),
+            );
+        }
+        // Only a resend this change forces is the new route's: a flag left
+        // by an earlier change whose resend never went out is not.
+        self.path_change_retransmit = false;
+        self.path_changed();
+        self.route_change_retransmit = self.path_change_retransmit;
     }
 
     /// cmux patch: hold or resume retransmission.
@@ -1498,6 +1592,12 @@ impl<'a> Socket<'a> {
             .is_some_and(|(_, until)| self.local_seq_no >= *until)
         {
             self.window_before_cut = None;
+        }
+        if self
+            .path_change_resent
+            .is_some_and(|bound| self.local_seq_no > bound)
+        {
+            self.path_change_resent = None;
         }
     }
 
@@ -1994,10 +2094,17 @@ impl<'a> Socket<'a> {
     /// retransmit timer has not backed off.
     pub fn set_initial_rto(&mut self, duration: Duration) {
         let initial_rto = rto_millis(duration);
-        if !self.rtte.have_measurement && self.rtte.rto == self.rtte.initial_rto {
-            self.rtte.rto = initial_rto;
-        }
+        let follows = !self.rtte.have_measurement && self.rtte.rto == self.rtte.initial_rto;
         self.rtte.initial_rto = initial_rto;
+        if follows {
+            // cmux patch: on a route not measured yet the floor stays
+            // ([route_changed](#method.route_changed)).
+            self.rtte.rto = if self.rtte.unknown_route {
+                self.rtte.unknown_route_rto()
+            } else {
+                initial_rto
+            };
+        }
     }
 
     /// Enable or disable Nagle's Algorithm.
@@ -2133,6 +2240,8 @@ impl<'a> Socket<'a> {
         self.rack = Rack::default();
         self.local_mss = usize::MAX;
         self.path_change_retransmit = false;
+        self.route_change_retransmit = false;
+        self.path_change_resent = None;
         self.black_hole_rtos = 0;
         self.path_mss_cap = None;
         self.repaired_below = None;
@@ -3492,8 +3601,23 @@ impl<'a> Socket<'a> {
                         && ack_number < self.remote_last_seq
                         && !is_window_update =>
                 {
-                    // Increment duplicate ACK count
-                    self.local_rx_dup_acks = self.local_rx_dup_acks.saturating_add(1);
+                    // cmux patch: after a path change resent the flight, the
+                    // copies the peer already had (the tunnel replays its
+                    // recent datagrams on the new route too) each draw a
+                    // plain duplicate ACK. They are echoes of the resend, not
+                    // a hole: with SACK, a real loss past them shows in the
+                    // blocks. Counted, three of them declared the head of the
+                    // new data lost and cut the window on a route that had
+                    // lost nothing (BBR left startup near its floor).
+                    let echo = self.sack_active()
+                        && repr.sack_ranges[0].is_none()
+                        && self
+                            .path_change_resent
+                            .is_some_and(|bound| ack_number <= bound);
+                    if !echo {
+                        // Increment duplicate ACK count
+                        self.local_rx_dup_acks = self.local_rx_dup_acks.saturating_add(1);
+                    }
 
                     net_debug!(
                         "received duplicate ACK for seq {} (duplicate nr {}{})",
@@ -3580,11 +3704,26 @@ impl<'a> Socket<'a> {
         match self.timer {
             Timer::Retransmit { .. } | Timer::FastRetransmit | Timer::TailLossProbe { .. } => {
                 if ack_all {
+                    // cmux patch: nothing is left of what a route change was
+                    // to resend, so the next timeout is an ordinary one.
+                    if core::mem::take(&mut self.route_change_retransmit) {
+                        self.path_change_retransmit = false;
+                    }
                     // RFC 6298: (5.2) ACK of all outstanding data turn off the retransmit timer.
                     self.timer.set_for_idle(cx.now(), self.keep_alive);
                 } else if ack_len > 0 {
-                    // (5.3) ACK of new data in ESTABLISHED state restart the retransmit timer.
-                    self.arm_retransmit_timer(cx.now());
+                    if self.route_change_retransmit {
+                        // cmux patch: an ACK that was already waiting when the
+                        // route changed leaves the rest still to resend at
+                        // this poll. Re-arming here put it a whole unknown-route
+                        // timeout (a second) away, with no probe before it.
+                        self.timer = Timer::Retransmit {
+                            expires_at: Instant::from_micros(0),
+                        };
+                    } else {
+                        // (5.3) ACK of new data in ESTABLISHED state restart the retransmit timer.
+                        self.arm_retransmit_timer(cx.now());
+                    }
                 }
             }
             Timer::Idle { keep_alive_at } => {
@@ -3948,8 +4087,13 @@ impl<'a> Socket<'a> {
                 net_debug!("retransmitting after rto");
 
                 // Inform the congestion controller that we're retransmitting and should enter the slow start state
+                // (cmux patch: a route change's resend does too, whatever
+                // `route_changed` marked as the old route's losses: the new
+                // route starts in slow start).
                 let in_flight = self.flight_size();
-                if self.loss_cuts_window() {
+                let new_route = self.path_change_retransmit
+                    && core::mem::take(&mut self.route_change_retransmit);
+                if new_route || self.loss_cuts_window() {
                     self.congestion_controller
                         .inner_mut()
                         .on_rto(cx.now(), in_flight);
@@ -3975,6 +4119,9 @@ impl<'a> Socket<'a> {
                     // cmux patch: the path changed; the loss was the old
                     // path's, so the new one starts from the estimate.
                     self.rtte.restore_rto();
+                    if new_route {
+                        self.path_change_resent = Some(send_max);
+                    }
                 } else {
                     // cmux patch: full segments that keep timing out may be
                     // too big for the path; the resend may go out smaller.
@@ -12280,6 +12427,232 @@ mod test {
         recv!(s, time 450, Ok(segment), exact);
     }
 
+    #[cfg(feature = "socket-tcp-bbr")]
+    #[test]
+    fn test_path_changed_keeps_what_the_route_taught() {
+        let mut s = socket_established();
+        s.set_congestion_control(CongestionControl::Bbr);
+        s.rtte.sample(6);
+        let mut now = Instant::from_millis(0);
+        for _ in 0..40 {
+            now += Duration::from_millis(1);
+            let rtte = s.rtte;
+            s.congestion_controller
+                .inner_mut()
+                .on_ack(now, 1200, 12_000, &rtte);
+        }
+        let window = s.congestion_controller.inner().window();
+        s.send_slice(b"abcdef").unwrap();
+        recv!(s, time 40, Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        }), exact);
+        // A silence ended on the same route (the tunnel heard its peer
+        // again): the round trip and the window it learned still hold.
+        s.path_changed();
+        assert!(s.rtte.have_measurement);
+        assert_eq!(s.rtte.latest_sample(), Some(6));
+        assert_eq!(s.congestion_controller.inner().window(), window);
+        assert!(s.loss_cuts_window());
+        assert_eq!(s.path_change_resent, None);
+    }
+
+    #[test]
+    fn test_route_changed_resends_at_once_and_starts_the_rto_over() {
+        let mut s = socket_established();
+        s.set_min_rto(Duration::from_millis(200));
+        s.set_initial_rto(Duration::from_millis(300));
+        s.rtte.sample(40);
+        assert_eq!(s.rtte.retransmission_timeout(), Duration::from_millis(200));
+        s.send_slice(b"abcdef").unwrap();
+        let segment = TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        };
+        recv!(s, time 0, Ok(segment), exact);
+        // The old path ate the send and its first retransmission, which
+        // backed the RTO off to 400 ms: the next try would be at 600 ms.
+        recv!(s, time 200, Ok(segment), exact);
+        assert_eq!(s.rtte.retransmission_timeout(), Duration::from_millis(400));
+        // The tunnel moved to another path at 250 ms: resend now, and the RTO
+        // is that of a path nothing is known about (1 s), not the backed-off
+        // one, not the old path's estimate (40 ms says nothing about the new
+        // path's round trip) and not the 300 ms sized for the old path.
+        s.route_changed();
+        assert!(!s.rtte.have_measurement);
+        recv!(s, time 250, Ok(segment), exact);
+        assert_eq!(s.rtte.retransmission_timeout(), Duration::from_millis(1000));
+        // A later initial RTO from the caller (still the old path's) does
+        // not shorten it.
+        s.set_initial_rto(Duration::from_millis(250));
+        assert_eq!(s.rtte.retransmission_timeout(), Duration::from_millis(1000));
+        recv_nothing!(s, time 1249);
+        recv!(s, time 1250, Ok(segment), exact);
+        // The new path's first measurement takes over.
+        s.rtte.sample(300);
+        assert!(!s.rtte.unknown_route);
+        assert!(s.rtte.retransmission_timeout() >= Duration::from_millis(600));
+    }
+
+    /// An initial RTO of a second or more is itself the unknown route's
+    /// timeout, so the caller lowering it later (the tunnel does at every
+    /// pass, from the old route's round trip) must not drag the timeout
+    /// under the floor.
+    #[test]
+    fn test_route_changed_keeps_its_floor_under_a_long_initial_rto() {
+        let mut s = socket_established();
+        s.set_initial_rto(Duration::from_millis(1500));
+        s.rtte.sample(40);
+        s.send_slice(b"abcdef").unwrap();
+        let segment = TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        };
+        recv!(s, time 0, Ok(segment), exact);
+        s.route_changed();
+        recv!(s, time 50, Ok(segment), exact);
+        assert_eq!(s.retransmission_timeout(), Duration::from_millis(1500));
+        s.set_initial_rto(Duration::from_millis(300));
+        assert_eq!(s.retransmission_timeout(), Duration::from_millis(1000));
+        // Without a route change a caller's shorter initial RTO is taken.
+        let mut plain = socket_established();
+        plain.set_initial_rto(Duration::from_millis(1500));
+        plain.set_initial_rto(Duration::from_millis(300));
+        assert_eq!(plain.retransmission_timeout(), Duration::from_millis(300));
+    }
+
+    /// An ACK already waiting when the route changes is read before the
+    /// resend goes out. It must not put the resend a whole timeout away,
+    /// nor leave the change's mark for a later, unrelated timeout.
+    #[test]
+    fn test_route_changed_resend_survives_an_ack_that_was_waiting() {
+        let mut s = socket_established();
+        s.set_nagle_enabled(false);
+        s.rtte.sample(6);
+        s.send_slice(b"abcdef").unwrap();
+        recv!(s, time 0, Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        }), exact);
+        s.send_slice(b"ghijkl").unwrap();
+        let second = TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1 + 6,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"ghijkl"[..],
+            ..RECV_TEMPL
+        };
+        recv!(s, time 1, Ok(second), exact);
+        s.route_changed();
+        assert!(s.route_change_retransmit);
+        // The ACK of the first segment was in the queue: it is read first.
+        send!(s, time 2, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            ..SEND_TEMPL
+        });
+        // The rest is still resent at this poll, not a second later.
+        recv!(s, time 2, Ok(second), exact);
+        assert!(!s.route_change_retransmit && !s.path_change_retransmit);
+
+        // And an ACK of everything leaves no mark behind.
+        s.route_changed();
+        assert!(s.route_change_retransmit);
+        send!(s, time 3, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 12),
+            ..SEND_TEMPL
+        });
+        assert!(!s.route_change_retransmit && !s.path_change_retransmit);
+        // A change with nothing in flight marks nothing either.
+        s.path_change_retransmit = true;
+        s.route_changed();
+        assert!(!s.route_change_retransmit && !s.path_change_retransmit);
+    }
+
+    #[test]
+    fn test_route_changed_times_no_resend_of_the_old_route() {
+        let mut s = socket_established();
+        s.rtte.sample(6);
+        s.send_slice(b"abcdef").unwrap();
+        let segment = TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        };
+        recv!(s, time 0, Ok(segment), exact);
+        s.route_changed();
+        recv!(s, time 100, Ok(segment), exact);
+        // The ACK may be for the copy sent at 0 or the one sent at 100: no
+        // sample (Karn), so the new route's first estimate is not a guess.
+        send!(s, time 110, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            ..SEND_TEMPL
+        });
+        assert!(!s.rtte.have_measurement);
+        assert_eq!(s.rtte.latest_sample(), None);
+    }
+
+    #[test]
+    fn test_route_changed_resend_echoes_cut_no_window() {
+        let mut s = socket_established();
+        s.rtte.sample(6);
+        s.send_slice(b"abcdef").unwrap();
+        recv!(s, time 0, Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        }), exact);
+        assert!(s.loss_cuts_window());
+        s.window_before_cut = None;
+        s.route_changed();
+        // Marked at the change itself: the first ACKs on the new route may
+        // show the old route's losses before any resend.
+        assert!(!s.loss_cuts_window());
+        recv!(s, time 100, Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"abcdef"[..],
+            ..RECV_TEMPL
+        }), exact);
+        // Duplicate ACKs for the copies that arrived twice are not a loss on
+        // the new route.
+        assert!(!s.loss_cuts_window());
+        // Once what the old route carried is acknowledged, losses count again.
+        send!(s, time 110, TcpRepr {
+            seq_number: REMOTE_SEQ + 1,
+            ack_number: Some(LOCAL_SEQ + 1 + 6),
+            ..SEND_TEMPL
+        });
+        s.send_slice(b"ghijkl").unwrap();
+        recv!(s, time 110, Ok(TcpRepr {
+            control: TcpControl::Psh,
+            seq_number: LOCAL_SEQ + 1 + 6,
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload: &b"ghijkl"[..],
+            ..RECV_TEMPL
+        }), exact);
+        assert!(s.loss_cuts_window());
+    }
+
     #[test]
     fn test_retransmit_paused_resends_nothing_until_resumed() {
         let mut s = socket_established();
@@ -12305,6 +12678,42 @@ mod test {
         s.set_retransmit_paused(false);
         recv!(s, time 60_100, Ok(segment), exact);
         assert_eq!(s.rtte.retransmission_timeout(), Duration::from_millis(200));
+    }
+
+    #[cfg(feature = "socket-tcp-bbr")]
+    #[test]
+    fn test_route_changed_forgets_the_old_route_in_the_controller() {
+        let mut s = socket_established();
+        s.set_congestion_control(CongestionControl::Bbr);
+        // A 6 ms LAN: ACKs of new data teach BBR its minimum RTT.
+        s.rtte.sample(6);
+        let mut now = Instant::from_millis(0);
+        for _ in 0..40 {
+            now += Duration::from_millis(1);
+            let rtte = s.rtte;
+            s.congestion_controller
+                .inner_mut()
+                .on_ack(now, 1200, 12_000, &rtte);
+        }
+        // The route changes with nothing in flight: the controller and the
+        // estimator's raw sample are the old route's all the same.
+        s.route_changed();
+        assert_eq!(s.rtte.latest_sample(), None);
+        assert!(!s.rtte.have_measurement);
+        // The first ACK on the new route carries no RTT sample yet. Reading
+        // the old one made the LAN's 6 ms the new route's minimum again, and
+        // startup's cap (a multiple of rate x minimum RTT) held the window on
+        // its floor.
+        let before = s.congestion_controller.inner().window();
+        for _ in 0..40 {
+            now += Duration::from_millis(1);
+            let rtte = s.rtte;
+            s.congestion_controller
+                .inner_mut()
+                .on_ack(now, 1200, 12_000, &rtte);
+        }
+        let grown = s.congestion_controller.inner().window();
+        assert!(grown >= before + 30 * 1200, "window {before} -> {grown}");
     }
 
     #[test]
@@ -12958,6 +13367,37 @@ mod test {
         }
         recv!(s, time 54, sack_resent(0));
         recv_nothing!(s, time 54);
+    }
+
+    #[test]
+    fn test_sack_route_change_resend_echoes_are_not_duplicate_acks() {
+        let mut s = socket_sacking();
+        // The route changes with the six segments in flight: all are resent.
+        s.route_changed();
+        for offset in (0..SACK_DATA.len()).step_by(6) {
+            recv!(s, time 10, sack_resent(offset));
+        }
+        // The peer had them all (the tunnel replayed its datagrams on the
+        // new route): one ACK for the lot, then a plain duplicate ACK for
+        // each copy the resend delivered again.
+        send!(s, time 50, sack_ack(36, [None, None, None]));
+        s.send_slice(b"ghijkl").unwrap();
+        recv!(s, time 50, Ok(TcpRepr {
+            seq_number: sack_seq(36),
+            ack_number: Some(REMOTE_SEQ + 1),
+            payload:    &b"ghijkl"[..],
+            ..RECV_TEMPL
+        }));
+        for t in 51..57 {
+            send!(s, time t, sack_ack(36, [None, None, None]));
+        }
+        assert_eq!(s.local_rx_dup_acks, 0);
+        // The new data is not declared lost.
+        recv_nothing!(s, time 57);
+        assert!(s.sack_recovery_point.is_none());
+        // Once the ACK passes what was resent, duplicate ACKs count again.
+        send!(s, time 60, sack_ack(42, [None, None, None]));
+        assert_eq!(s.path_change_resent, None);
     }
 
     #[test]

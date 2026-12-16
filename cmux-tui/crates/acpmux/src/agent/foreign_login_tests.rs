@@ -202,3 +202,31 @@ fn the_family_comes_from_what_runs_and_a_host_is_left_alone() {
     stdio.kind = HarnessKind::ClaudeStdio;
     assert_eq!(leaf_family("router", &stdio).as_deref(), Some("claude"));
 }
+
+#[test]
+fn antigravity_agy_keeps_gemini_home_and_isolates_from_gemini_cli_and_other_harnesses() {
+    let mut agy: HarnessProfile =
+        serde_json::from_value(serde_json::json!({"argv": ["/usr/local/bin/agy", "acp"]})).unwrap();
+    assert_eq!(classify("antigravity", &agy), Runs::Agent("antigravity".into()));
+    assert_eq!(leaf_family("custom", &agy).as_deref(), Some("antigravity"));
+    agy.family = Some("antigravity".into());
+
+    let agy_removed: Vec<&str> = foreign_login_keys("antigravity").collect();
+    assert!(!agy_removed.contains(&"GEMINI_HOME"), "agy keeps GEMINI_HOME: {agy_removed:?}");
+    assert!(!agy_removed.contains(&"GEMINI_API_KEY"), "agy keeps GEMINI_API_KEY: {agy_removed:?}");
+    assert!(!agy_removed.contains(&"GOOGLE_API_KEY"), "agy keeps GOOGLE_API_KEY: {agy_removed:?}");
+    assert!(
+        agy_removed.contains(&"GEMINI_CLI_HOME"),
+        "agy must not inherit Gemini CLI home: {agy_removed:?}"
+    );
+    assert!(agy_removed.contains(&"CLAUDE_CONFIG_DIR"), "{agy_removed:?}");
+    assert!(agy_removed.contains(&"CODEX_HOME"), "{agy_removed:?}");
+
+    for other in ["gemini", "claude", "codex"] {
+        let removed: Vec<&str> = foreign_login_keys(other).collect();
+        assert!(
+            removed.contains(&"GEMINI_HOME"),
+            "{other} must scrub Antigravity GEMINI_HOME: {removed:?}"
+        );
+    }
+}

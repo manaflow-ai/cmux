@@ -4,9 +4,9 @@
 //! Leo, 2026-12-03: "move to cloud and back i want to see what paths we're using cuz i dont think
 //! we're properly doing a broker?"
 //!
-//! `cmux move --to cloud` (`cmux-tui` `cli/agent_move_cloud.rs`) and the app's Move to Cloud
-//! (`CloudMove.swift`) picked their machine themselves and asked nothing of the placement rules
-//! the rest of the fleet obeys. Now both ask here first, and the move goes only on `go: true`:
+//! `cmux move --to cloud` (`cmux-tui` `cli/agent_move_cloud.rs`) picked its machine itself and
+//! asked nothing of the placement rules the rest of the fleet obeys. It now asks here first, and
+//! the move goes only on `go: true`:
 //!
 //! - holds: a named machine a registry hold, a drain or the placement hold holds is refused
 //!   (`placement::held`, the same rule as `_acpmux/place` and `session move`);

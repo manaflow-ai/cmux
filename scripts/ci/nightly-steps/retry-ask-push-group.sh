@@ -19,30 +19,67 @@ fi
 #
 # A retry of a commit feat-cmux-next has moved past rebuilds a source the tip may already have fixed (run 45589863477
 # rebuilt 92c8d92d9, whose Cargo.toml the tip had fixed, while 6c8931ce2 waited). So when feat-cmux-next moved, ask
-# main's tick to promote the newest buildable commit instead: its push run takes the group's pending place and builds
-# it. Only a failed commit that is still the tip (likely a flake) is retried as itself. An unread tip, or a tick that
-# cannot be asked, retries as before.
+# main's tick to promote the newest buildable commit first, then still dispatch the retry: the retry's resolve step
+# (resolve-leave-build-slot.sh, LOOP_RETRY) waits for that promotion and leaves to it, or builds this commit when the
+# tick has nothing newer to promote. Exiting after the ask stopped the loop whenever the tick promoted nothing: run
+# 47119512554 of a036303e9 (2026-12-03) was refused on its signer after 3600 s, the tick found every newer commit
+# unpromotable (app FFI pin lag, unpublished cmux-tui trees), and no nightly-next build started for over 2 h.
 read -r -a backoff < <(printf '%s\n' "${RETRY_BACKOFF_SECONDS:-30 60 120 240}")
+# Bounded against a spent API hour (run 48514857455, 2026-12-10: this step sat 44 min while gh_budget_wait.sh waited
+# for the installation's reset, and NIGHTLY had no publisher meanwhile). Branch heads are read with git ls-remote,
+# which costs no API quota; the API read is only the fallback. Each remaining gh call (the tick ask, the dispatch)
+# waits at most RETRY_GH_WAIT_SECONDS in all for a reset, not gh_budget_wait.sh's hour.
+export GH_BUDGET_WAIT_MAX_SECONDS="${RETRY_GH_WAIT_SECONDS:-300}"
+# The sha of refs/heads/$1: git ls-remote first (anonymous, no API quota, no job header), then the API without waiting.
+ref_sha() {
+  local sha
+  sha=$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
+    git -c http.extraheader= ls-remote "${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY.git" "refs/heads/$1" \
+    2>/dev/null | awk 'NR == 1 {print $1}') || sha=
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    sha=$(GH_BUDGET_WAIT_MAX_SECONDS=0 bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
+      gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$1" --jq .object.sha 2>/dev/null) || sha=
+  fi
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "$sha"
+}
 attempt=0
 asked_tick=
+dead_head=
 while :; do
-  if head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nightly-next" --jq .object.sha) && [ -n "$head" ]; then
-    if [ "$head" != "$SHA" ]; then
-      echo "nightly-next moved to $head: its push run takes the group's pending place, so no retry"
-      exit 0
+  if head=$(ref_sha nightly-next) && [ -n "$head" ]; then
+    if [ "$head" != "$SHA" ] && [ "$head" != "$dead_head" ]; then
+      # The hand-off is real only while the head's run can still build. A run whose admission already ended as a
+      # duplicate builds nothing (2026-12-10, 3422f101ec28: runs 48596190009 and 48597550271 ended as duplicates
+      # of this run's reservation, this step deferred to them, and NIGHTLY published nothing 16:12Z-17:38Z).
+      # nightly_next_head_handoff.py exits 3 only for that; any other answer keeps the hand-off.
+      handoff=0
+      dead=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_head_handoff.py" "$GITHUB_REPOSITORY" "$head" 2>/dev/null) || handoff=$?
+      if [ "$handoff" != 3 ]; then
+        echo "nightly-next moved to $head: its push run takes the group's pending place, so no retry"
+        exit 0
+      fi
+      dead_head=$head
+      echo "nightly-next moved to $head, but its runs ended as duplicates (${dead#duplicate }): nothing takes the group's pending place, so retry"
     fi
     if [ -z "$asked_tick" ]; then
       asked_tick=1
-      tip=$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
-        gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" --jq .object.sha 2>/dev/null || true)
+      tip=$(ref_sha feat-cmux-next || true)
       if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
         if bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
             gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main; then
-          echo "feat-cmux-next moved to $tip: no retry of $SHA; asked main's tick to promote the newest buildable commit"
-          exit 0
+          echo "feat-cmux-next moved to $tip: asked main's tick to promote the newest buildable commit; the retry of $SHA leaves to it, or builds $SHA when nothing newer is promotable"
+        else
+          echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
         fi
-        echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
       fi
+    fi
+    # A retry of a commit another run already published (or is building) builds it twice on the signer.
+    if same="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_same_sha_run.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" --building 2>/dev/null)"; then
+      echo "run ${same##* } (${same% *}) already has this commit: no retry"
+      exit 0
+    fi
+    if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID"; then
+      exit 0
     fi
     echo "retry $tries of 2 after run $RUN_ID attempt $RUN_ATTEMPT: build the nightly-next head again"
     if gh workflow run nightly.yml --repo "$GITHUB_REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries"; then

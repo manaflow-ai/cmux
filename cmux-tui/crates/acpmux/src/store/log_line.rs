@@ -2,6 +2,30 @@
 //! offset of a seq in a segment, and a segment's lines newest first.
 
 use super::*;
+use std::sync::LazyLock;
+
+/// A byte string to look for in log lines, its searcher built once. `memchr::memmem::find`
+/// builds a searcher on every call; once per line of a long log that cost more than the search
+/// (a subagent's newest page of a 41,731-line chat: a fifth of its time in searcher builds).
+pub(crate) struct Needle(memchr::memmem::Finder<'static>);
+
+impl Needle {
+    pub(crate) fn new(bytes: &[u8]) -> Self {
+        Self(memchr::memmem::Finder::new(bytes).into_owned())
+    }
+
+    /// Whether `line` holds it.
+    pub(crate) fn in_line(&self, line: &[u8]) -> bool {
+        self.0.find(line).is_some()
+    }
+}
+
+/// The needles every scan looks for, each built once.
+pub(crate) static MSG_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"msg\":"));
+pub(crate) static HOST_SEQ_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"hostSeq\""));
+pub(crate) static SPAWN_AGENT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"spawnAgent\""));
+pub(crate) static SUBAGENT_OBJECT: LazyLock<Needle> =
+    LazyLock::new(|| Needle::new(b"\"subagent\":{"));
 
 /// One record as [`Store::scan_heads`] passes it: the fields a log line holds before its `msg`,
 /// and the whole record on demand.
@@ -22,7 +46,7 @@ enum HeadBody<'a> {
 }
 
 impl<'a> RecordHead<'a> {
-    pub(super) fn parsed(rec: &'a EventRecord) -> Self {
+    pub(crate) fn parsed(rec: &'a EventRecord) -> Self {
         Self {
             seq: rec.seq,
             at: rec.at,
@@ -44,10 +68,20 @@ impl<'a> RecordHead<'a> {
             std::str::from_utf8(field).ok().filter(|s| !s.contains('\\') && !s.is_empty())
         };
         let host_seq = record_host_seq(body);
+        if let Some((seq, at, dir, kind)) = parse_canonical_prefix(body) {
+            return Some(Self {
+                seq,
+                at,
+                dir: text(dir)?,
+                kind: text(kind)?,
+                host_seq,
+                body: HeadBody::Line(body),
+            });
+        }
         // A `hostSeq` anywhere but last is not the daemon's field order.
         let head = body.get(..160).unwrap_or(body);
-        let head = head.get(..memchr::memmem::find(head, b"\"msg\":")?).unwrap_or_default();
-        if host_seq.is_none() && memchr::memmem::find(head, b"\"hostSeq\"").is_some() {
+        let head = head.get(..MSG_KEY.0.find(head)?).unwrap_or_default();
+        if host_seq.is_none() && HOST_SEQ_KEY.in_line(head) {
             return None;
         }
         Some(Self {
@@ -70,9 +104,9 @@ impl<'a> RecordHead<'a> {
 
     /// Whether the record's line may hold `needle`: true for a record held parsed, so a reader
     /// uses it only to pass a record it surely does not need.
-    pub fn may_contain(&self, needle: &[u8]) -> bool {
+    pub(crate) fn may_contain(&self, needle: &Needle) -> bool {
         match self.body {
-            HeadBody::Line(line) => memchr::memmem::find(line, needle).is_some(),
+            HeadBody::Line(line) => needle.in_line(line),
             HeadBody::Parsed(_) => true,
         }
     }
@@ -80,8 +114,10 @@ impl<'a> RecordHead<'a> {
 
 #[cfg(test)]
 thread_local! {
-    /// Log lines parsed on this thread by `scan` and `scan_heads` (tests count them).
+    /// Log lines parsed on this thread by `scan`, `scan_heads` and `scan_back` (tests count them).
     pub(crate) static PARSED_LINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Those lines' bytes.
+    pub(crate) static PARSED_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Log lines whose head [`line_head`] read on this thread (tests count them).
     pub(crate) static HEADS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -89,7 +125,10 @@ thread_local! {
 /// Parses one log line into its record.
 pub(super) fn parse_record(line: &[u8]) -> serde_json::Result<EventRecord> {
     #[cfg(test)]
-    PARSED_LINES.with(|n| n.set(n.get() + 1));
+    {
+        PARSED_LINES.with(|n| n.set(n.get() + 1));
+        PARSED_BYTES.with(|n| n.set(n.get() + line.len() as u64));
+    }
     serde_json::from_slice(line)
 }
 
@@ -139,27 +178,60 @@ fn record_head_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     rest.get(..len)
 }
 
+/// Parses 1..=19 ASCII digits followed by `,` directly into a `u64`, returning the value and
+/// the slice starting at the comma. 19 decimal digits cannot overflow `u64`.
+#[inline]
+fn parse_u64_before_comma(bytes: &[u8]) -> Option<(u64, &[u8])> {
+    let mut val = 0u64;
+    let mut digits = 0usize;
+    for &b in bytes {
+        if b.is_ascii_digit() {
+            if digits == 19 {
+                return None;
+            }
+            val = val * 10 + u64::from(b - b'0');
+            digits += 1;
+        } else if b == b',' && digits > 0 {
+            return Some((val, &bytes[digits..]));
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+/// Single-pass parser for the canonical daemon line prefix
+/// `{"seq":N,"at":N,"dir":"...","kind":"...","msg":...}`.
+/// Returns `None` for any other field order or escaped quotes so callers fall back safely.
+#[inline]
+fn parse_canonical_prefix(line: &[u8]) -> Option<(u64, u64, &[u8], &[u8])> {
+    let rest = line.strip_prefix(b"{\"seq\":")?;
+    let (seq, rest) = parse_u64_before_comma(rest)?;
+    let rest = rest.strip_prefix(b",\"at\":")?;
+    let (at, rest) = parse_u64_before_comma(rest)?;
+    let rest = rest.strip_prefix(b",\"dir\":\"")?;
+    let dir_end = memchr::memchr(b'"', rest)?;
+    let dir = &rest[..dir_end];
+    let rest = rest[dir_end + 1..].strip_prefix(b",\"kind\":\"")?;
+    let kind_end = memchr::memchr(b'"', rest)?;
+    let kind = &rest[..kind_end];
+    rest[kind_end + 1..].strip_prefix(b",\"msg\":")?;
+    Some((seq, at, dir, kind))
+}
+
 /// The `seq` of one serialized record, read without parsing it: records are written
 /// `{"seq":N,...}`. None for a line that does not start that way; the caller parses it.
 pub(super) fn record_seq(line: &[u8]) -> Option<u64> {
     let rest = line.strip_prefix(b"{\"seq\":")?;
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 19 || rest.get(digits) != Some(&b',') {
-        return None;
-    }
-    std::str::from_utf8(rest.get(..digits)?).ok()?.parse().ok()
+    Some(parse_u64_before_comma(rest)?.0)
 }
 
 /// The `at` of one serialized record, read without parsing it: `{"seq":N,"at":N,...`.
 fn record_at(line: &[u8]) -> Option<u64> {
     let rest = line.strip_prefix(b"{\"seq\":")?;
-    let rest = rest.get(rest.iter().take_while(|b| b.is_ascii_digit()).count()..)?;
+    let (_, rest) = parse_u64_before_comma(rest)?;
     let rest = rest.strip_prefix(b",\"at\":")?;
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 19 || rest.get(digits) != Some(&b',') {
-        return None;
-    }
-    std::str::from_utf8(rest.get(..digits)?).ok()?.parse().ok()
+    Some(parse_u64_before_comma(rest)?.0)
 }
 
 /// The `hostSeq` of one serialized record, read without parsing it: the daemon writes it last
@@ -172,7 +244,30 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
     }
     let (rest, number) = rest.split_at(rest.len() - digits);
     rest.strip_suffix(b",\"hostSeq\":")?;
-    std::str::from_utf8(number).ok()?.parse().ok()
+    let mut val = 0u64;
+    for &b in number {
+        val = val * 10 + u64::from(b - b'0');
+    }
+    Some(val)
+}
+
+/// Internal single-pass `(seq, dir, kind)` head parser without incrementing `HEADS_READ`.
+#[inline]
+pub(super) fn parse_line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
+    if let Some((seq, _, dir, kind)) = parse_canonical_prefix(line) {
+        return Some((seq, dir, kind));
+    }
+    Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
+}
+
+/// Extracts `(seq, dir, kind)` in one pass for canonical daemon lines, falling back per field
+/// only on non-canonical shapes so reverse scans never re-scan the prefix multiple times.
+#[inline]
+pub(super) fn line_head_parts(line: &[u8]) -> (Option<u64>, Option<&[u8]>, Option<&[u8]>) {
+    if let Some((seq, _, dir, kind)) = parse_canonical_prefix(line) {
+        return (Some(seq), Some(dir), Some(kind));
+    }
+    (record_seq(line), record_dir(line), record_kind(line))
 }
 
 /// The `seq`, `dir` and `kind` of one serialized record, read without parsing it; None for a
@@ -181,7 +276,7 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
 pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
     #[cfg(test)]
     HEADS_READ.with(|n| n.set(n.get() + 1));
-    Some((record_seq(line)?, record_dir(line)?, record_kind(line)?))
+    parse_line_head(line)
 }
 
 /// The `dir` of one serialized record, read without parsing it, as `record_kind` reads its kind.
@@ -199,6 +294,16 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     before: u64,
 ) -> Result<u64> {
+    offset_of_seq_between(file, before, 0, u64::MAX)
+}
+
+/// [`offset_of_seq`] restricted to `[range_lo, range_hi]` (e.g., narrowed by the turn-offset index).
+pub(super) fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
+    file: &mut F,
+    before: u64,
+    range_lo: u64,
+    range_hi: u64,
+) -> Result<u64> {
     use std::io::SeekFrom;
     // The search narrows to a 64 KiB window, but a probe needs only one line's header: it reads
     // [`HEAD`] bytes first, and the whole window only when no line starts in them (a line over
@@ -208,6 +313,11 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
     const PROBE: usize = 64 * 1024;
     const HEAD: usize = 8 * 1024;
     let len = file.seek(SeekFrom::End(0))?;
+    let hi0 = range_hi.min(len);
+    let lo0 = range_lo.min(hi0);
+    if hi0 - lo0 <= PROBE as u64 {
+        return Ok(hi0);
+    }
     let mut buf = vec![0u8; PROBE];
     // Fills `buf` from `pos` up to `want` bytes (fewer at the end): the bytes read.
     let fill = |file: &mut F, buf: &mut [u8], pos: u64, want: usize| -> Result<usize> {
@@ -225,13 +335,13 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
     // A segment whose last record is before `before` (every older segment of a page) needs no
     // search: its end is the offset. Its last line is read from the last `HEAD` bytes, or the last
     // 64 KiB when it is longer.
-    if len > PROBE as u64 {
+    if hi0 == len && len > PROBE as u64 {
         for want in [HEAD, PROBE] {
             let from = len - want as u64;
             let filled = fill(file, &mut buf, from, want)?;
             let data = buf.get(..filled).unwrap_or_default();
             let body = data.strip_suffix(b"\n").unwrap_or(data);
-            if let Some(nl) = body.iter().rposition(|&b| b == b'\n') {
+            if let Some(nl) = memchr::memrchr(b'\n', body) {
                 if body.get(nl + 1..).and_then(record_seq).is_some_and(|seq| seq < before) {
                     return Ok(len);
                 }
@@ -246,11 +356,8 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
         for want in [HEAD, PROBE] {
             let filled = fill(file, &mut buf, pos, want)?;
             let data = buf.get(..filled).unwrap_or_default();
-            let start = if pos == 0 {
-                Some(0)
-            } else {
-                data.iter().position(|&b| b == b'\n').map(|nl| nl + 1)
-            };
+            let start =
+                if pos == 0 { Some(0) } else { memchr::memchr(b'\n', data).map(|nl| nl + 1) };
             // A line that starts in the head but whose header runs past it reads again whole.
             let seq = start.and_then(|start| data.get(start..)).and_then(record_seq);
             found = start.map(|start| (start, seq, data.len()));
@@ -264,7 +371,7 @@ pub(super) fn offset_of_seq<F: Read + std::io::Seek + ?Sized>(
         }
         Ok(Some((pos + start as u64, seq)))
     };
-    let (mut lo, mut hi, mut end) = (0u64, len, len);
+    let (mut lo, mut hi, mut end) = (lo0, hi0, hi0);
     while hi - lo > PROBE as u64 {
         let mid = lo + (hi - lo) / 2;
         match line_at(mid)? {
@@ -296,13 +403,26 @@ pub(super) fn start_of_seq<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     from: u64,
 ) -> Result<u64> {
+    start_of_seq_between(file, from, 0, u64::MAX)
+}
+
+/// [`start_of_seq`] restricted to `[range_lo, range_hi]` (e.g., narrowed by the turn-offset index).
+pub(super) fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
+    file: &mut F,
+    from: u64,
+    range_lo: u64,
+    range_hi: u64,
+) -> Result<u64> {
     use std::io::SeekFrom;
     const PROBE: usize = 16 * 1024;
     const LONGEST: usize = 1 << 20;
     // `{"seq":` and 19 digits and a comma.
     const HEAD: usize = 32;
     let len = file.seek(SeekFrom::End(0))?;
-    if len <= FORWARD_SEEK_BYTES || from <= 1 {
+    if from <= 1 {
+        return Ok(0);
+    }
+    if range_lo == 0 && range_hi >= len && len <= FORWARD_SEEK_BYTES {
         return Ok(0);
     }
     let mut buf = Vec::with_capacity(PROBE);
@@ -324,8 +444,7 @@ pub(super) fn start_of_seq<F: Read + std::io::Seek + ?Sized>(
                 break;
             }
             if newline.is_none() {
-                newline =
-                    buf.get(at..).and_then(|b| b.iter().position(|&b| b == b'\n')).map(|i| at + i);
+                newline = buf.get(at..).and_then(|b| memchr::memchr(b'\n', b)).map(|i| at + i);
             }
         }
         let Some(start) = newline.map(|nl| nl + 1).filter(|start| *start < buf.len()) else {
@@ -335,7 +454,9 @@ pub(super) fn start_of_seq<F: Read + std::io::Seek + ?Sized>(
     };
     // `lo`: a line start whose record is before `from` (or the file's start); `hi`: an offset
     // past which the first line holds `from` or later.
-    let (mut lo, mut hi) = (0u64, len);
+    let hi0 = range_hi.min(len);
+    let lo0 = range_lo.min(hi0);
+    let (mut lo, mut hi) = (lo0, hi0);
     while hi.saturating_sub(lo) > PROBE as u64 {
         let mid = lo + (hi - lo) / 2;
         match line_after(mid)? {
@@ -377,45 +498,57 @@ pub(super) fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
     if end <= floor {
         return Ok(());
     }
-    // The blocks of a line whose start is in an earlier block, newest first: each block is read
-    // and scanned once, so a line of many megabytes costs its length, not its length squared.
-    let mut carry: Vec<Vec<u8>> = Vec::new();
-    let joined = |head: &[u8], carry: &mut Vec<Vec<u8>>| {
-        let mut line = head.to_vec();
-        for piece in carry.drain(..).rev() {
-            line.extend_from_slice(&piece);
-        }
-        line
-    };
+    // Reuse one block buffer, one flat carry buffer (segments stored newest-first with lengths),
+    // and one assembled-line buffer so scanning multi-megabyte logs makes zero per-block or
+    // per-straddling-line allocations while staying O(line_len) for multi-block lines.
+    let mut block = vec![0u8; (end - floor).min(BLOCK) as usize];
+    let mut carry_buf: Vec<u8> = Vec::new();
+    let mut carry_lens: Vec<usize> = Vec::new();
+    let mut line_buf: Vec<u8> = Vec::new();
+    let join_into =
+        |head: &[u8], carry_buf: &mut Vec<u8>, carry_lens: &mut Vec<usize>, out: &mut Vec<u8>| {
+            out.clear();
+            out.reserve(head.len() + carry_buf.len());
+            out.extend_from_slice(head);
+            let mut pos = carry_buf.len();
+            for &piece_len in carry_lens.iter().rev() {
+                pos -= piece_len;
+                out.extend_from_slice(&carry_buf[pos..pos + piece_len]);
+            }
+            carry_buf.clear();
+            carry_lens.clear();
+        };
     while end > floor {
         let start = end.saturating_sub(BLOCK).max(floor);
-        let mut block = vec![0u8; (end - start) as usize];
+        let chunk_len = (end - start) as usize;
+        let slice = &mut block[..chunk_len];
         file.seek(SeekFrom::Start(start))?;
-        file.read_exact(&mut block)?;
-        let mut cut = block.len();
-        while let Some(newline) =
-            block.get(..cut).unwrap_or_default().iter().rposition(|&b| b == b'\n')
-        {
-            let head = block.get(newline + 1..cut).unwrap_or_default();
-            let whole;
-            let line = if carry.is_empty() {
+        file.read_exact(slice)?;
+        let mut cut = chunk_len;
+        while let Some(newline) = memchr::memrchr(b'\n', &slice[..cut]) {
+            let head = &slice[newline + 1..cut];
+            let line = if carry_lens.is_empty() {
                 head
             } else {
-                whole = joined(head, &mut carry);
-                whole.as_slice()
+                join_into(head, &mut carry_buf, &mut carry_lens, &mut line_buf);
+                line_buf.as_slice()
             };
             if !line.iter().all(u8::is_ascii_whitespace) && !visit(line) {
                 return Ok(());
             }
             cut = newline;
         }
-        block.truncate(cut);
-        carry.push(block);
+        if cut > 0 {
+            carry_buf.extend_from_slice(&slice[..cut]);
+            carry_lens.push(cut);
+        }
         end = start;
     }
-    let line = joined(&[], &mut carry);
-    if !line.iter().all(u8::is_ascii_whitespace) {
-        visit(&line);
+    if !carry_lens.is_empty() {
+        join_into(&[], &mut carry_buf, &mut carry_lens, &mut line_buf);
+        if !line_buf.iter().all(u8::is_ascii_whitespace) {
+            visit(&line_buf);
+        }
     }
     Ok(())
 }

@@ -275,6 +275,17 @@ impl MacDesktop {
         if focused.is_none() && overlay_editor_over(&app, &win, t) {
             return Ok(Route::Pid { pid: t.window.pid, window: t.window.id });
         }
+        // The key window is another agent's: it is not taken from them.
+        if let Some((id, label)) = focused
+            .as_ref()
+            .and_then(Ax::window_id)
+            .and_then(|id| crate::leases::held_by_other(&id.to_string()).map(|label| (id, label)))
+        {
+            return Err(DesktopError::Unsupported(format!(
+                "window {} is not its app's key window, and the key window {id} is another agent's ({label}): keys would reach that agent's page, so nothing was sent. Use type_text with element_id, set_value or perform_action (they need no key window), or open a window of your own with press_key cmd+n",
+                t.window.id
+            )));
+        }
         Err(DesktopError::Unsupported(format!(
             "the app has {windows} windows and window {} is not its key window, so keys sent in the background would reach another window. Use type_text with element_id, set_value or perform_action, or delivery foreground",
             t.window.id
@@ -1025,9 +1036,8 @@ fn ax_scroll(
         .flatten())
 }
 
-/// A scroll bar to move: the bar, its value before, the value wanted and
-/// the way it moves (+1 toward the end).
-type ScrollPlan = Vec<(Ax, readback::Known<f64>, f64, f64)>;
+/// A scroll bar to move: the bar, its value before, and its destination.
+type ScrollPlan = Vec<(Ax, readback::Known<f64>, readback::ScrollDestination)>;
 
 /// The bars an AX scroll would move; `None`: the events instead.
 fn ax_scroll_plan(d: &MacDesktop, t: &Target, at: Point, dx: f64, dy: f64) -> Option<ScrollPlan> {
@@ -1070,7 +1080,11 @@ fn ax_scroll_plan(d: &MacDesktop, t: &Target, at: Point, dx: f64, dy: f64) -> Op
         }
         let before = readback::Known::number(&bar, "AXValue")?;
         let wanted = (before.get() + lines * LINE_POINTS / span).clamp(0.0, 1.0);
-        plan.push((bar, before, wanted, lines.signum()));
+        plan.push((
+            bar,
+            before,
+            readback::ScrollDestination { value: wanted, tolerance: 1.0 / span },
+        ));
     }
     (!plan.is_empty()).then_some(plan)
 }
@@ -1085,22 +1099,20 @@ fn ax_scroll_run(
 ) -> DResult<Option<ActionOutcome>> {
     // From here on a write was tried: a failure is reported, no events.
     let written = gated(d, t, || {
-        let (mut moved, mut failed) = (false, false);
-        for (bar, before, wanted, sign) in &plan {
-            let before = *before.get();
-            if (wanted - before).abs() < 1e-9 {
+        let mut failed = false;
+        for (bar, before, wanted) in &plan {
+            if (wanted.value - *before.get()).abs() < 1e-9 {
                 continue;
             }
-            if Cf::number_f64(*wanted).is_none_or(|cf| bar.set("AXValue", &cf).is_err()) {
+            if Cf::number_f64(wanted.value).is_none_or(|cf| bar.set("AXValue", &cf).is_err()) {
                 failed = true;
             }
-            moved |=
-                bar.number("AXValue").is_some_and(|a| readback::moved_toward(before, a, *sign));
         }
-        (moved, failed)
+        failed
     })?;
-    let AxWrite::Done((moved, failed)) = written else { return Ok(None) };
-    let mut out = if moved && !failed {
+    let AxWrite::Done(failed) = written else { return Ok(None) };
+    let check = readback::Check::scroll_planned(plan);
+    let mut out = if !failed && check.states_change() && check.holds() == Some(true) {
         ActionOutcome::confirmed("ax_scroll_bar")
     } else {
         let mut out = ActionOutcome::delivered("ax_scroll_bar");
@@ -1111,7 +1123,7 @@ fn ax_scroll_run(
     };
     // At the end it scrolls toward, wanted == before: the read-back states
     // no change.
-    out.expect = d.keep_check(Some(readback::Check::scroll_planned(plan)));
+    out.expect = d.keep_check(Some(check));
     Ok(Some(out.showing("scroll").at(at)))
 }
 
@@ -1169,12 +1181,13 @@ fn select_check(row: &Ax) -> Option<readback::Check> {
 /// `confirmed` when the row reads back as the only selected one (and again
 /// after the settle, through `check`, built before the selection).
 fn select_outcome(d: &MacDesktop, row: &Ax, check: Option<readback::Check>) -> ActionOutcome {
-    let mut out = if row.bool("AXSelected") == Some(true) && only_selected(row) {
-        ActionOutcome::confirmed("ax_select")
-    } else {
-        ActionOutcome::delivered("ax_select")
-    }
-    .showing("selection");
+    let mut out =
+        if check.as_ref().is_some_and(readback::Check::states_change) && only_selected(row) {
+            ActionOutcome::confirmed("ax_select")
+        } else {
+            ActionOutcome::delivered("ax_select")
+        }
+        .showing("selection");
     out.expect = d.keep_check(check);
     if let Some(frame) = row.frame() {
         out = out.at(roles::center(&frame));
@@ -2668,10 +2681,15 @@ fn press_keys_inner(
     // the app's other windows is over it): the window is raised inside its
     // app, the app not activated, so it takes the app's keys; the window
     // order comes back after the keys ([`super::uncover`]).
+    // Not when the key window is another agent's ([`crate::leases`]): then
+    // the keys are refused below, except the new-window chord.
+    let why = if crate::leases::is_new_window(combo) {
+        super::uncover::Why::NewWindow
+    } else {
+        super::uncover::Why::Keys
+    };
     let _raised = if delivery == Delivery::Background {
-        d.ax_window(&t)
-            .ok()
-            .and_then(|(_, w)| super::uncover::uncover(&t, &w, super::uncover::Why::Keys))
+        d.ax_window(&t).ok().and_then(|(_, w)| super::uncover::uncover(&t, &w, why))
     } else {
         None
     };
@@ -3790,12 +3808,10 @@ fn shortcut_match_of(d: &MacDesktop, node: &Ax) -> (roles::ShortcutMatch, bool) 
     (roles::ShortcutMatch { title, enabled, blocked, checked, unknown, unplaced }, read_all)
 }
 
-/// Whether `row` is its table's only selected row (true when the table does
-/// not say).
+/// Whether the row and its table both report exclusive selection.
 pub(super) fn only_selected(row: &Ax) -> bool {
-    let Some(table) = row.element("AXParent") else { return true };
-    let selected = table.elements("AXSelectedRows");
-    selected.is_empty() || (selected.len() == 1 && selected[0].same(row))
+    let Some(table) = row.try_element("AXParent").ok().flatten() else { return false };
+    readback::only_selected(row, &table) == Some(true)
 }
 
 /// Selects `row` alone, as a plain click does: the table's AXSelectedRows set

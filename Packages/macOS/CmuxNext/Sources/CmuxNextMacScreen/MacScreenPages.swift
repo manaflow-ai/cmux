@@ -409,7 +409,7 @@ public final class MacScreenPages {
     /// shown): the device's name, else "Screen Sharing"; nil for no route.
     public func title(forRoute route: String?) -> String? {
         guard let route, let record = Self.record(route: route) else { return route == nil ? nil : Self.homeTitle }
-        return record.deviceID.map(deviceName) ?? Self.homeTitle
+        return recordTitle(record)
     }
 
     /// The answer to a pasted or typed pairing link (`cmux-vnc://pair?…`) in any
@@ -501,10 +501,11 @@ public final class MacScreenPages {
 
     /// Tab `key` opened unselected with a scope waiting (`macScreen.open --autoconnect`
     /// into a background tab): its screen is made now and asks the hub, so it connects
-    /// without waiting to be shown. Any other tab waits to be shown, as before.
+    /// without waiting to be shown. Any other tab waits to be shown, as before. A confirmed tab's scope already moved
+    /// from ``pendingScopes`` to its own (``prepare(_:record:byPerson:)``), so that one counts too.
     public func connectInBackground(_ key: String) {
         guard let record = records[key], let device = record.deviceID, confirmed[key] == record,
-              pendingScopes[device] != nil || tabs[key] != nil else { return }
+              tabScopes[key] != nil || pendingScopes[device] != nil || tabs[key] != nil else { return }
         _ = makeView(for: key)
         tabs[key]?.pane?.start()
     }
@@ -530,13 +531,10 @@ public final class MacScreenPages {
         }
     }
 
-    /// The home page's title, "Screen Sharing".
-    public static var homeTitle: String { L.t("macScreen.tab.homeTitle", "Screen Sharing") }
-
     /// The title of tab `key`: the device's name, or "Screen Sharing".
     public func title(for key: String) -> String {
         if let tab = tabs[key] { return tab.title }
-        return records[key]?.deviceID.map(deviceName) ?? Self.homeTitle
+        return records[key].map(recordTitle) ?? Self.homeTitle
     }
 
     /// The view of tab `key` (once per tab).
@@ -599,6 +597,7 @@ public final class MacScreenPages {
     private func show(_ record: MacScreenRecord, in tab: MacScreenTab) {
         tab.record = record
         let key = tab.key
+        if record.local { return showLocal(record, in: tab) }
         if let device = record.deviceID {
             let pane = makeHubPane(deviceID: device, record: record, key: key)
             tab.install(pane)
@@ -646,7 +645,7 @@ public final class MacScreenPages {
         if runLinks.remove(key) != nil, viewer.resumeScope == nil, record.scope == .view || confirmed[key] == record {
             viewer.resumeScope = record.scope
         }
-        pane.session?.linkedDisplay = record.display
+        applyPicks(record, to: pane)
         pane.model.runName = record.name
         #if DEBUG
         if relayOnly { pane.setRelayOnly(true) }

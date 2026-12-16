@@ -1,7 +1,7 @@
 //! `cmux vm new … --wait`'s wait for "running" on the machine's pushed state (cmux-platform `MachineState`,
 //! `GET /v1/cloud/machines/{id}/state`) instead of the next 3 s `cloud list-machines` read: the daemon's own
 //! sockets (cmux-tui-core machine_state_push.rs), here with the CLI's credential and no app server behind them.
-//! Off unless `CMUX_VM_READY_STATE_PUSH=1`. Every failure (no credential, no socket, a socket that closed or says
+//! On by default (`CMUX_VM_READY_STATE_PUSH=0|off|false` opts out to poll-only). Every failure (no credential, no socket, a socket that closed or says
 //! nothing) is the same 3 s list read it was before: [`StateWait::wait`] then only waits out the poll.
 
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,13 +13,15 @@ use zeroize::Zeroizing;
 
 use super::super::GlobalArgs;
 
-/// The flag (`=1`) that turns the pushed wait on; any other value, or none, keeps the poll alone.
+/// Kill switch (`=0`, `off`, `false`) that returns `cmux vm new --wait` to poll-only; unset or any other value uses state push.
 pub(in crate::cli) const FLAG: &str = "CMUX_VM_READY_STATE_PUSH";
 /// The one watcher of this process (a CLI run waits on one machine at a time).
 const CLIENT: u64 = 1;
 
 pub(in crate::cli) fn enabled(read: &dyn Fn(&str) -> Option<String>) -> bool {
-    read(FLAG).is_some_and(|value| value == "1")
+    !read(FLAG).is_some_and(|value| {
+        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
+    })
 }
 
 /// The sockets of this process: None until the first wait, `Some(None)` once they could not be had (the flag is
@@ -166,10 +168,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_flag_is_off_unless_it_is_one() {
-        assert!(!enabled(&|_| None));
-        assert!(!enabled(&|_| Some("true".into())));
+    fn the_flag_is_on_by_default_and_off_values_disable_it() {
+        assert!(enabled(&|_| None));
         assert!(enabled(&|key| (key == FLAG).then(|| "1".into())));
+        assert!(enabled(&|key| (key == FLAG).then(|| "true".into())));
+        for off in ["0", "off", "false", "FALSE", " 0 "] {
+            assert!(!enabled(&|key| (key == FLAG).then(|| off.into())), "{off}");
+        }
     }
 
     #[test]
@@ -236,7 +241,10 @@ mod tests {
         for _ in 0..16 {
             let mut state = StateWait::with(platform.clone(), Zeroizing::new("t".into()));
             // A deadline no loaded host reaches: only the push ends this wait with "running".
-            assert_eq!(state.wait(MACHINE, None, Duration::from_secs(120)), Ok(Some("running".into())));
+            assert_eq!(
+                state.wait(MACHINE, None, Duration::from_secs(120)),
+                Ok(Some("running".into()))
+            );
             let returned = Instant::now();
             let sent = at.try_recv().expect("the wait ended before the platform pushed running");
             took.push(returned.saturating_duration_since(sent));

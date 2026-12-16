@@ -1,15 +1,19 @@
 import AppKit
 import CmuxNextDesign
+import QuartzCore
 
 /// The shape a Chromium page is limited to. The page is a child window, so
 /// neither the pane's rounded clip nor the parent window's rounded corners
 /// reach it; the fork masks it to this path (`-cmuxClipPath`, fork commit
 /// "clip the embedded page to an embedder shape").
 nonisolated enum CEFClipShape {
+    static let allCorners: UInt = CACornerMask([.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]).rawValue
+
     /// A rounded rect in the host view's coordinates.
     struct RoundedRect: Hashable, Sendable {
         var rect: CGRect
         var radius: CGFloat
+        var cornerMask: UInt = CEFClipShape.allCorners
     }
 
     /// Everything `path` is worked out from for one view: equal inputs give
@@ -32,7 +36,8 @@ nonisolated enum CEFClipShape {
         /// `view`'s bounds, the clips and cutouts of its ancestors, and its rounded holes now.
         @MainActor
         init(around view: CEFHostView) {
-            self.init(bounds: view.bounds, clips: CEFClipShape.clips(around: view), cutouts: CEFClipShape.cutouts(around: view),
+            let walked = CEFClipShape.walk(around: view)
+            self.init(bounds: view.bounds, clips: walked.clips, cutouts: walked.cutouts,
                       roundedHoles: view.roundedOcclusions)
         }
 
@@ -60,9 +65,7 @@ nonisolated enum CEFClipShape {
         var shape = CGPath(rect: bounds, transform: nil)
         for clip in cutting {
             guard !clip.rect.intersection(bounds).isEmpty else { return CGPath(rect: .zero, transform: nil) }
-            let radius = min(clip.radius, min(clip.rect.width, clip.rect.height) / 2)
-            let rounded = CGPath(roundedRect: clip.rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            shape = shape.intersection(rounded)
+            shape = shape.intersection(roundedPath(for: clip))
         }
         for hole in holes { shape = shape.subtracting(CGPath(rect: hole, transform: nil)) }
         for hole in rounded {
@@ -87,18 +90,46 @@ nonisolated enum CEFClipShape {
         !clip.rect.insetBy(dx: -0.5, dy: -0.5).contains(bounds)
     }
 
-    /// Whether one of `clip`'s rounded corner squares overlaps `bounds`.
+    /// Rounded rect path honoring per-corner `cornerMask` (unmasked corners stay square).
+    private static func roundedPath(for clip: RoundedRect) -> CGPath {
+        let radius = min(clip.radius, min(clip.rect.width, clip.rect.height) / 2)
+        guard radius > 0 else { return CGPath(rect: clip.rect, transform: nil) }
+        var path = CGPath(roundedRect: clip.rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        guard clip.cornerMask != allCorners else { return path }
+        let mask = CACornerMask(rawValue: clip.cornerMask)
+        let r = clip.rect
+        if !mask.contains(.layerMinXMinYCorner) { path = path.union(CGPath(rect: CGRect(x: r.minX, y: r.minY, width: radius, height: radius), transform: nil)) }
+        if !mask.contains(.layerMaxXMinYCorner) { path = path.union(CGPath(rect: CGRect(x: r.maxX - radius, y: r.minY, width: radius, height: radius), transform: nil)) }
+        if !mask.contains(.layerMinXMaxYCorner) { path = path.union(CGPath(rect: CGRect(x: r.minX, y: r.maxY - radius, width: radius, height: radius), transform: nil)) }
+        if !mask.contains(.layerMaxXMaxYCorner) { path = path.union(CGPath(rect: CGRect(x: r.maxX - radius, y: r.maxY - radius, width: radius, height: radius), transform: nil)) }
+        return path
+    }
+
+    /// Maps a layer's `maskedCorners` into a target view's coordinate space when Y-flip differs.
+    private static func mapCorners(_ mask: CACornerMask, flippedDifference: Bool) -> UInt {
+        guard flippedDifference else { return mask.rawValue }
+        var swapped: CACornerMask = []
+        if mask.contains(.layerMinXMinYCorner) { swapped.insert(.layerMinXMaxYCorner) }
+        if mask.contains(.layerMaxXMinYCorner) { swapped.insert(.layerMaxXMaxYCorner) }
+        if mask.contains(.layerMinXMaxYCorner) { swapped.insert(.layerMinXMinYCorner) }
+        if mask.contains(.layerMaxXMaxYCorner) { swapped.insert(.layerMaxXMinYCorner) }
+        return swapped.rawValue
+    }
+
+    /// Whether one of `clip`'s active rounded corner squares overlaps `bounds`.
     static func cutsCorner(of clip: RoundedRect, into bounds: CGRect) -> Bool {
         let radius = min(clip.radius, min(clip.rect.width, clip.rect.height) / 2)
         guard radius > 0.01 else { return false }
+        let mask = CACornerMask(rawValue: clip.cornerMask)
         let r = clip.rect
-        let corners = [
-            CGRect(x: r.minX, y: r.minY, width: radius, height: radius),
-            CGRect(x: r.maxX - radius, y: r.minY, width: radius, height: radius),
-            CGRect(x: r.minX, y: r.maxY - radius, width: radius, height: radius),
-            CGRect(x: r.maxX - radius, y: r.maxY - radius, width: radius, height: radius),
+        let corners: [(CACornerMask, CGRect)] = [
+            (.layerMinXMinYCorner, CGRect(x: r.minX, y: r.minY, width: radius, height: radius)),
+            (.layerMaxXMinYCorner, CGRect(x: r.maxX - radius, y: r.minY, width: radius, height: radius)),
+            (.layerMinXMaxYCorner, CGRect(x: r.minX, y: r.maxY - radius, width: radius, height: radius)),
+            (.layerMaxXMaxYCorner, CGRect(x: r.maxX - radius, y: r.maxY - radius, width: radius, height: radius)),
         ]
-        return corners.contains { corner in
+        return corners.contains { bit, corner in
+            guard mask.contains(bit) else { return false }
             let overlap = corner.intersection(bounds)
             return !overlap.isNull && overlap.width > 0.01 && overlap.height > 0.01
         }
@@ -109,16 +140,7 @@ nonisolated enum CEFClipShape {
     /// `view`'s coordinates.
     @MainActor
     static func cutouts(around view: NSView) -> [CGRect] {
-        var result: [CGRect] = []
-        var ancestor = view.superview
-        while let current = ancestor {
-            if let mask = current.layer?.mask, mask.name == CALayer.cmuxStripClipName,
-               let rects = (mask as? StripClipMaskLayer)?.cutouts {
-                result += rects.map { view.convert($0, from: current) }
-            }
-            ancestor = current.superview
-        }
-        return result
+        walk(around: view).cutouts
     }
 
     /// Radius of a window's own corners (`NSWindow.frameCornerRadius`).
@@ -139,35 +161,67 @@ nonisolated enum CEFClipShape {
     /// holds all of `view` and adds nothing.
     @MainActor
     static func clips(around view: NSView) -> [RoundedRect] {
-        var result: [RoundedRect] = []
+        walk(around: view).clips
+    }
+
+    /// Walks `view`'s ancestor chain once to collect clips, strip-mask cutouts, and (when `visibleInWindow`
+    /// is provided) the fork's clipped visible rect in window coordinates.
+    @MainActor
+    static func walk(around view: NSView, visibleInWindow initialVisible: CGRect? = nil)
+        -> (clips: [RoundedRect], cutouts: [CGRect], visibleInWindow: CGRect)
+    {
+        var clips: [RoundedRect] = []
+        var cutouts: [CGRect] = []
         var visible: CGRect?
-        func clipVisible(to rect: CGRect) { visible = visible.map { $0.intersection(rect) } ?? rect }
+        var visibleInWindow = initialVisible ?? .zero
+        let trackVisible = initialVisible != nil
+        let viewFlipped = view.isFlipped
+        let window = view.window
+        let contentView = window?.contentView
         var ancestor = view.superview
         while let current = ancestor {
-            if let layer = current.layer, layer.masksToBounds {
-                let rect = view.convert(current.bounds, from: current)
-                if layer.cornerRadius > 0 {
-                    result.append(RoundedRect(rect: rect, radius: layer.cornerRadius))
-                } else {
-                    clipVisible(to: rect)
+            let layer = current.layer
+            let masksToBounds = layer?.masksToBounds == true
+            if trackVisible, !visibleInWindow.isEmpty {
+                if current is NSClipView || current === contentView || current.superview == nil
+                    || masksToBounds || current.clipsToBounds {
+                    visibleInWindow = visibleInWindow.intersection(current.convert(current.bounds, to: nil))
                 }
             }
-            if let mask = current.layer?.mask, mask.name == CALayer.cmuxStripClipName || mask.name == CALayer.cmuxCardClipName {
-                result.append(RoundedRect(rect: view.convert(mask.frame, from: current), radius: mask.cornerRadius))
+            if let layer, masksToBounds {
+                let rect = view.convert(current.bounds, from: current)
+                if layer.cornerRadius > 0 {
+                    let corners = mapCorners(layer.maskedCorners, flippedDifference: current.isFlipped != viewFlipped)
+                    clips.append(RoundedRect(rect: rect, radius: layer.cornerRadius, cornerMask: corners))
+                } else {
+                    visible = visible.map { $0.intersection(rect) } ?? rect
+                }
+            }
+            if let mask = layer?.mask {
+                let name = mask.name
+                if name == CALayer.cmuxStripClipName {
+                    clips.append(RoundedRect(rect: view.convert(mask.frame, from: current), radius: mask.cornerRadius, cornerMask: allCorners))
+                    if let rects = (mask as? StripClipMaskLayer)?.cutouts {
+                        for r in rects { cutouts.append(view.convert(r, from: current)) }
+                    }
+                } else if name == CALayer.cmuxCardClipName {
+                    let corners = mapCorners(mask.maskedCorners, flippedDifference: current.isFlipped != viewFlipped)
+                    clips.append(RoundedRect(rect: view.convert(mask.frame, from: current), radius: mask.cornerRadius, cornerMask: corners))
+                }
             }
             ancestor = current.superview
         }
-        if let window = view.window {
+        if let window {
             let rect = view.convert(CGRect(origin: .zero, size: window.frame.size), from: nil)
-            clipVisible(to: rect)
+            visible = visible.map { $0.intersection(rect) } ?? rect
             let radius = windowCornerRadius(window)
             if radius > 0 {
-                result.append(RoundedRect(rect: rect, radius: radius))
+                clips.append(RoundedRect(rect: rect, radius: radius))
             }
         }
         if let visible, !visible.insetBy(dx: -0.5, dy: -0.5).contains(view.bounds) {
-            result.append(RoundedRect(rect: visible.isNull ? .zero : visible, radius: 0))
+            clips.append(RoundedRect(rect: visible.isNull ? .zero : visible, radius: 0))
         }
-        return result
+        return (clips, cutouts, visibleInWindow)
     }
 }

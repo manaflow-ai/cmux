@@ -12,12 +12,15 @@
 //! gets a note at its top ([`super::super::left_note::NAME`]) naming them and how to get a file of
 //! them, so the agent takes them for on the Mac, not missing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[cfg(test)]
 use super::super::left_note;
-use super::super::local::{self, LocalFile, Source as Origin};
+use super::super::local;
+#[cfg(test)]
+use super::super::local::{LocalFile, Source as Origin};
 
 /// Bincode bytes of one entry besides its name (cmux-projection `Entry`: the name's length,
 /// parent, kind, mode, size, mtime, first child, children, and a link's `Option` tag).
@@ -36,6 +39,8 @@ pub(super) fn budget() -> u64 {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Left {
     pub folders: Vec<(String, u64)>,
+    /// The manifest bytes leaving each folder saved, by its path ([`super::fit_hint`]).
+    pub saved: BTreeMap<String, u64>,
     /// The listing's estimated manifest bytes before and after.
     pub before: u64,
     pub after: u64,
@@ -50,19 +55,21 @@ fn entry_cost(path: &str) -> u64 {
 }
 
 /// Each folder above `path`, nearest the top first (none for a path at the top).
+#[cfg(test)]
 fn folders_above(path: &str) -> impl Iterator<Item = &str> {
-    path.match_indices('/').map(move |(at, _)| &path[..at])
+    path.match_indices('/').filter_map(move |(at, _)| path.get(..at))
 }
 
 /// Whether [`fit`] may leave `folder`'s contents on the Mac: not a head's (a harness folder,
 /// repository state at the top).
-fn may_leave(folder: &str) -> bool {
+pub(super) fn may_leave(folder: &str) -> bool {
     let top = folder.split('/').next().unwrap_or_default();
     !local::harness(folder) && top != ".git"
 }
 
 /// Every folder's estimated manifest bytes (its own entry and everything below it) in `set` with
 /// `dirs`, and the whole listing's.
+#[cfg(test)]
 fn measure<'a>(set: &'a local::LocalSet, dirs: &'a [String]) -> (HashMap<&'a str, u64>, u64) {
     let leaves =
         set.files.keys().map(|path| (path.as_str(), entry_cost(path))).chain(set.links.iter().map(
@@ -100,6 +107,7 @@ fn estimate(set: &local::LocalSet, dirs: &[String]) -> u64 {
 /// Leaves folders of `set` on this Mac until its manifest is under `budget` (module docs), each
 /// kept in `dirs` as an empty folder, and adds the note. None when it already fits. An error when
 /// even leaving every folder it may leave is not enough (a top with millions of its own files).
+#[cfg(test)]
 pub(super) fn fit(
     folder: &Path,
     set: &mut local::LocalSet,
@@ -161,7 +169,7 @@ pub(super) fn fit(
         folders.push((picked, gone));
     }
     folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let left = Left { folders, before, after: total };
+    let left = Left { folders, saved: BTreeMap::new(), before, after: total };
     set.links.remove(left_note::NAME);
     set.files.insert(
         left_note::NAME.to_owned(),
@@ -172,6 +180,142 @@ pub(super) fn fit(
         },
     );
     Ok(Some(left))
+}
+
+/// Streaming variant of [`fit`]: selects the exact same folders to leave on this Mac from the
+/// Pass 1 directory-cost tape (`len: u32, subtree_bytes: u64, leaf_count: u64, path: [u8; len]`)
+/// without keeping the file listing in memory.
+pub(super) fn select_left_from_tape(
+    _folder: &Path,
+    tape: &mut std::fs::File,
+    before: u64,
+    budget: u64,
+) -> anyhow::Result<Left> {
+    use std::io::{BufReader, Read as _, Seek as _, SeekFrom};
+
+    tape.seek(SeekFrom::Start(0))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, tape);
+    let mut below: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut header = [0u8; 20];
+    let mut path_buf = Vec::new();
+    loop {
+        let mut got = 0usize;
+        while got < header.len() {
+            let Some(rest) = header.get_mut(got..) else {
+                break;
+            };
+            match reader.read(rest) {
+                Ok(0) if got == 0 => {
+                    got = 0;
+                    break;
+                }
+                Ok(0) => anyhow::bail!("truncated folder cost tape"),
+                Ok(n) => got = got.saturating_add(n),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if got == 0 {
+            break;
+        }
+        let len = u32::from_le_bytes(
+            header
+                .get(0..4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| anyhow::anyhow!("corrupt folder cost tape"))?,
+        ) as usize;
+        let subtree_bytes = u64::from_le_bytes(
+            header
+                .get(4..12)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| anyhow::anyhow!("corrupt folder cost tape"))?,
+        );
+        let leaf_count = u64::from_le_bytes(
+            header
+                .get(12..20)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| anyhow::anyhow!("corrupt folder cost tape"))?,
+        );
+        path_buf.resize(len, 0);
+        reader.read_exact(&mut path_buf)?;
+        let path = String::from_utf8(path_buf.clone())?;
+        if may_leave(&path) && subtree_bytes > entry_cost(&path) {
+            below.insert(path, (subtree_bytes, leaf_count));
+        }
+    }
+
+    let mut total = before;
+    let mut left: Vec<(String, u64)> = Vec::new();
+    let mut saved_by: BTreeMap<String, u64> = BTreeMap::new();
+    while total > budget {
+        let excess = total.saturating_sub(budget);
+        let saves = |path: &str, bytes: u64| bytes.saturating_sub(entry_cost(path));
+        let mut enough: Option<(&str, u64, u64)> = None;
+        let mut largest: Option<(&str, u64, u64)> = None;
+        for (path, &(bytes, leaves)) in &below {
+            let saved = saves(path, bytes);
+            if saved == 0 {
+                continue;
+            }
+            if saved >= excess {
+                let better = match enough {
+                    None => true,
+                    Some((cur_path, cur_saved, _)) => {
+                        saved < cur_saved || (saved == cur_saved && path.as_str() < cur_path)
+                    }
+                };
+                if better {
+                    enough = Some((path.as_str(), saved, leaves));
+                }
+            }
+            if enough.is_none() {
+                let better = match largest {
+                    None => true,
+                    Some((cur_path, cur_saved, _)) => {
+                        saved > cur_saved || (saved == cur_saved && path.as_str() < cur_path)
+                    }
+                };
+                if better {
+                    largest = Some((path.as_str(), saved, leaves));
+                }
+            }
+        }
+        let Some((picked, saved, leaves)) = enough.or(largest) else {
+            anyhow::bail!(
+                "the folder's listing is {before} bytes, more than the {budget} a Cloud machine \
+                 takes, even with every folder it may leave on this Mac left"
+            );
+        };
+        let picked = picked.to_owned();
+        total = total.saturating_sub(saved);
+        for (at, _) in picked.match_indices('/') {
+            if let Some(above) = picked.get(..at)
+                && let Some((bytes, _)) = below.get_mut(above)
+            {
+                *bytes = bytes.saturating_sub(saved);
+            }
+        }
+        let inside = format!("{picked}/");
+        below.retain(|path, _| !path.starts_with(&inside));
+        if let Some((bytes, _)) = below.get_mut(&picked) {
+            *bytes = entry_cost(&picked);
+        }
+        left.retain(|(earlier, _)| !earlier.starts_with(&inside));
+        // A folder left before inside this one: its bytes were taken off this one's, so they
+        // count again in what leaving this one saved.
+        let mut whole = saved;
+        saved_by.retain(|earlier, bytes| {
+            let inner = earlier.starts_with(&inside);
+            if inner {
+                whole = whole.saturating_add(*bytes);
+            }
+            !inner
+        });
+        saved_by.insert(picked.clone(), whole);
+        left.push((picked, leaves));
+    }
+    left.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(Left { folders: left, saved: saved_by, before, after: total })
 }
 
 /// The note at the listing's top: which folders show empty here and how to get a file of them.

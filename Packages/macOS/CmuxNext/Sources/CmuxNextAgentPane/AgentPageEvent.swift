@@ -88,6 +88,17 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
         return AgentPageEvent(kind: "tabRowToolInvoked", value: JSONValue(foundation: value) ?? .null)
     }
 
+    /// A native tab-row button whose click menu the page draws (`PaneTabRowTool.popup`): open it at `rect`, the
+    /// button's frame in the page's CSS pixels, or close it (`rect` nil) when the same button is pressed again. `folded`:
+    /// the tools a narrow row folded into it (the chat's "..."), which the page lists first; omitted when none.
+    public static func tabRowToolPopup(id: String, rect: CGRect?, folded: [String] = []) -> AgentPageEvent {
+        let popup: Any = rect.map { ["x": Double($0.minX), "y": Double($0.minY), "width": Double($0.width),
+                                     "height": Double($0.height)] } ?? NSNull()
+        var value: [String: Any] = ["id": id, "popup": popup]
+        if rect != nil, !folded.isEmpty { value["folded"] = folded }
+        return AgentPageEvent(kind: "tabRowToolInvoked", value: JSONValue(foundation: value) ?? .null)
+    }
+
     /// The palette's side-question command, carrying the session selected when it was invoked.
     public static func sideQuestion(_ sessionId: String) -> AgentPageEvent {
         AgentPageEvent(kind: "sideQuestion", value: .string(sessionId))

@@ -67,8 +67,9 @@ import Testing
             ]),
         ])
         let summary = PaneTabRowTool(id: "summary", symbol: "list.bullet", label: "Summary", toggled: true)
-        // Room for one button: the chat's menu, in the trailing slot.
-        let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: PaneToolbarView.trailingGap + Metrics.tabBarControlSide + 2, height: 30))
+        // Room for exactly one button: the chat's menu, in the trailing slot. Any point more is a sliver the next
+        // button narrows into (the fold narrows point by point), which shows instead of folding under the menu.
+        let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: PaneToolbarView.trailingGap + PaneToolbarHeaderGlyph.side, height: 30))
         view.show(nativeItems: [summary, chatMenu])
         var invoked: [String] = []
         view.onNativeTool = { id, _ in invoked.append(id) }
@@ -209,14 +210,17 @@ import Testing
 
     }
 
-    @Test func narrowToolbarHidesPartialNativeSlotWithoutOverlapping() {
+    /// A partial slot narrows the button at the fold's edge instead of hiding it at a threshold (Leo 2026-11-29: "its
+    /// browser icon then terminal icon should gradually just shrink out of view"): it never overlaps its neighbor, and
+    /// a button that shows, narrowed or not, is not listed twice under the chat's "...".
+    @Test func narrowToolbarNarrowsThePartialNativeSlotWithoutOverlapping() {
         DensityTokens.$scoped.withValue(DensityPreset.compact.tokens) {
             let tools = [
                 PaneTabRowTool(id: "first", symbol: "checkmark", label: "First"),
                 PaneTabRowTool(id: "second", symbol: "square", label: "Second"),
             ]
-            // One whole slot and half of the next, at any button side.
-            let side = Metrics.tabBarControlSide
+            // One whole slot and half of the next, at any button side: a page tool is the web header's pill square.
+            let side = PaneToolbarHeaderGlyph.side
             let width = PaneToolbarView.trailingGap + side + Metrics.space1 / 2 + side / 2
             let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
             view.show(nativeItems: tools)
@@ -228,8 +232,11 @@ import Testing
                     #expect(!button.frame.intersects(other.frame), "visible native controls must not overlap")
                 }
             }
+            // The trailing quick tool narrows first (the web row's fold order); the other keeps its whole slot.
+            #expect(view.nativeButtons[0].frame.width == side)
+            #expect(view.nativeButtons[1].frame.width < side && view.nativeButtons[1].frame.width > 0)
+            #expect(visible.allSatisfy { $0.frame.minX >= 0 && $0.frame.maxX <= width })
             let hidden = zip(tools, view.nativeButtons).filter { $0.1.isHidden }.map(\.0.label)
-            #expect(!hidden.isEmpty, "a partial slot must move to overflow")
             #expect(view.nativeOverflowItems().map(\.title) == hidden)
         }
     }
@@ -240,7 +247,7 @@ import Testing
         let view = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 400, height: 30))
         view.show(nativeItems: [icon, text])
         view.layoutSubtreeIfNeeded()
-        #expect(view.nativeButtons[0].frame.width == Metrics.tabBarControlSide)
+        #expect(view.nativeButtons[0].frame.width == PaneToolbarHeaderGlyph.side)
         #expect(view.nativeButtons[1].frame.width > view.nativeButtons[0].frame.width)
         #expect(view.nativeOverflowItems().isEmpty)
     }

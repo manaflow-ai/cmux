@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,7 @@ import importlib.util  # noqa: E402
 spec = importlib.util.spec_from_file_location("select_flows", HERE / "select_flows.py")
 fs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fs)
-MANIFEST = json.loads((HERE / "flows.json").read_text())
+MANIFEST = fs.load_manifest(HERE / "flows.json")
 
 
 class ManifestTests(unittest.TestCase):
@@ -58,19 +59,30 @@ class SelectTests(unittest.TestCase):
         self.assertIn("TerminalDockInsetUITests", r["ui"])
         self.assertTrue(r["build_for_testing"])
 
+    def assert_compile_flows(self, result, *extra):
+        # Every flow marked build_for_testing runs on a compile hit, including
+        # regression suites added since the original compile-only check.
+        self.assertTrue(result["compile"])
+        required = {"smoke-launch-sign-in", "compile-app-and-tests", *extra}
+        required.update(f["id"] for f in MANIFEST["flows"] if f.get("build_for_testing"))
+        self.assertCountEqual(result["flows"], required)
+
     def test_ios_file_matching_no_flow_runs_smoke_and_compile_only(self):
         r = self.sel("cmux-next-ios/UITests/Support/Launch.swift")
-        self.assertEqual(r["flows"], ["smoke-launch-sign-in", "compile-app-and-tests"])
+        self.assert_compile_flows(r)
 
     def test_any_kit_source_also_builds_the_macos_half(self):
         # Row 17: a macOS-only compile break in the kit hid its chat and model tests for days.
         r = self.sel("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/Recorder.swift")
-        self.assertEqual(r["flows"], ["smoke-launch-sign-in", "compile-app-and-tests", "kit-macos-swift-test"])
+        self.assert_compile_flows(r, "kit-macos-swift-test")
 
     def test_shared_rust_crate_the_app_links_is_ios_affecting(self):
-        r = self.sel("cmux-tui/crates/cmux-tailnet/src/lib.rs")
+        # cmux-wg links cmux-braid-path. The workspace regression also watches
+        # cmux-tailnet, which is no longer in the mobile dependency graph.
+        r = self.sel("cmux-tui/crates/cmux-braid-path/src/lib.rs")
         self.assertTrue(r["compile"])
         self.assertIn("workspaces-empty-mac-loads", r["flows"])
+        self.assertIn("workspaces-empty-mac-loads", self.sel("cmux-tui/crates/cmux-tailnet/src/lib.rs")["flows"])
 
     def test_every_crate_the_ffi_compiles_is_ios_affecting(self):
         # The crates come from the FFI's Cargo graph (scripts/ci/ios_link_ffi_key.py), not a list: cmux-wg and
@@ -129,6 +141,23 @@ class SelectTests(unittest.TestCase):
             self.assertIn(suite, joined)
         self.assertTrue(all(line.startswith("test ") for line in lines))
 
+    def test_large_window_layout_selection_fits_each_fleet_argument(self):
+        for count, ui_count in ((127, 69), (1, 160)):
+            with self.subTest(kit=count, ui=ui_count):
+                kit = [f"CmuxMobileWorkspacesTests/WorkspaceLayout{i}Tests" for i in range(count)]
+                ui = [f"AdaptiveWorkspace{i}UITests" for i in range(ui_count)]
+                lines = fs.sim_args(dict(ios=True, kit=kit, ui=ui, pair_e2e=["reconnect-drops=10,60"]), 2)
+                self.assertEqual(lines.pop(), "pair-e2e reconnect-drops=10,60")
+                self.assertGreater(len(lines), 2)
+                seen = {"only": [], "ui": []}
+                for line in lines:
+                    for arg in line.split()[1:]:
+                        self.assertLessEqual(len(arg.encode()), 2048)
+                        key, selectors = arg.split("=")
+                        seen[key].extend(selectors.split(","))
+                self.assertCountEqual(seen["only"], kit)
+                self.assertCountEqual(seen["ui"], ui)
+
     def test_glob(self):
         self.assertTrue(fs.matches("a/b/c.swift", ["a/**"]))
         self.assertTrue(fs.matches("a/c.md", ["a/**/*.md"]))
@@ -142,6 +171,83 @@ class SelectTests(unittest.TestCase):
     def test_tagged_sim_self_test(self):
         out = subprocess.run(["bash", str(HERE / "tagged-sim.sh"), "self-test"], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
+
+
+def flow(fid, **kw):
+    return {"id": fid, "title": fid, "source": [], "kit": ["CmuxMobileTerminalTests"], **kw}
+
+
+class FlowFolderTests(unittest.TestCase):
+    """A flow can live in flows/<id>.json, so parallel PRs adding flows do not collide at flows.json's end."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="flowsuite-"))
+        (self.dir / "flows").mkdir()
+        (self.dir / "flows.json").write_text(json.dumps({"version": 1, "flows": [flow("z"), flow("y")]}))
+
+    def write(self, name, body):
+        (self.dir / "flows" / name).write_text(json.dumps(body))
+
+    def test_folder_flows_follow_the_array_in_name_order(self):
+        self.write("b.json", flow("b"))
+        self.write("a.json", flow("a"))
+        m = fs.load_manifest(self.dir / "flows.json")
+        self.assertEqual([f["id"] for f in m["flows"]], ["z", "y", "a", "b"])
+        self.assertEqual(fs.flow_path(m, "a"), "cmux-next-ios/FlowSuite/flows/a.json")
+        self.assertEqual(fs.flow_path(m, "z"), fs.MANIFEST_PATH)
+
+    def test_no_folder_is_just_flows_json(self):
+        (self.dir / "flows").rmdir()
+        m = fs.load_manifest(self.dir / "flows.json")
+        self.assertEqual(m, json.loads((self.dir / "flows.json").read_text()))
+
+    def test_a_folder_flow_reusing_an_array_id_is_reported(self):
+        self.write("y.json", flow("y"))
+        problems = fs.check(fs.load_manifest(self.dir / "flows.json"), self.dir)
+        self.assertIn("duplicate flow ids: y", problems)
+
+    def test_a_file_not_named_for_its_id_is_reported(self):
+        self.write("other.json", flow("a"))
+        problems = fs.check(fs.load_manifest(self.dir / "flows.json"), self.dir)
+        self.assertIn("flows/other.json: holds flow a; name it a.json", problems)
+
+    def test_a_file_without_one_flow_fails_to_load(self):
+        self.write("a.json", [flow("a")])
+        with self.assertRaisesRegex(ValueError, "flows/a.json"):
+            fs.load_manifest(self.dir / "flows.json")
+
+    def test_a_folder_change_is_a_manifest_change(self):
+        self.assertTrue(fs.touches_manifest(["cmux-next-ios/FlowSuite/flows/new-flow.json"]))
+        self.assertTrue(fs.touches_manifest([fs.MANIFEST_PATH]))
+        self.assertFalse(fs.touches_manifest(["cmux-next-ios/FlowSuite/README.md"]))
+
+    def test_a_folder_flow_added_since_the_base_is_edited(self):
+        repo = self.dir / "repo"
+        suite = repo / "cmux-next-ios/FlowSuite"
+        suite.mkdir(parents=True)
+        (suite / "flows.json").write_text(json.dumps({"version": 1, "flows": [flow("z")]}))
+
+        def git(*args):
+            return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        self.assertEqual(fs.manifest_at(base, repo)["flows"], [flow("z")])  # no folder at the base: fine
+        (suite / "flows").mkdir()
+        (suite / "flows" / "new-flow.json").write_text(json.dumps(flow("new-flow")))
+        git("add", "-A")
+        git("commit", "-qm", "add a flow")
+        head = fs.load_manifest(suite / "flows.json")
+        self.assertEqual(fs.changed_flow_ids(head, fs.manifest_at(base, repo)), ["new-flow"])
+        self.assertEqual(fs.changed_flow_ids(head, fs.manifest_at(git("rev-parse", "HEAD"), repo)), [])
+        (suite / "flows" / "new-flow.json").write_text(json.dumps(flow("new-flow", smoke=True)))
+        self.assertEqual(fs.changed_flow_ids(fs.load_manifest(suite / "flows.json"), fs.manifest_at("HEAD", repo)),
+                         ["new-flow"])
+        self.assertEqual(fs.changed_flow_ids(head, None), ["z", "new-flow"])
+        r = fs.select(head, ["cmux-next-ios/FlowSuite/flows/new-flow.json"], root=repo, edited=["new-flow"])
+        self.assertEqual(r["reason"]["new-flow"], ["cmux-next-ios/FlowSuite/flows/new-flow.json"])
 
 
 if __name__ == "__main__":

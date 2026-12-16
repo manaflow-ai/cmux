@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		IC000013 /* AppIcon-Debug.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000003 /* AppIcon-Debug.icon */; };
+		IC000014 /* AppIcon-Nightly.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000004 /* AppIcon-Nightly.icon */; };
+		IC000015 /* AppIcon-RC.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000005 /* AppIcon-RC.icon */; };
+		IC000012 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = IC000002 /* AppIcon.icon */; };
 		CE7A00000000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A5001101 /* Assets.xcassets */; };
 		CE7A00000000000000000047 /* CmuxNextApp in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000014 /* CmuxNextApp */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		CE7A00000000000000000012 /* CmuxNextApp in Frameworks */ = {isa = PBXBuildFile; productRef = CE7A00000000000000000014 /* CmuxNextApp */; };
@@ -40,7 +44,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		IC000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AppIcon.icon; sourceTree = "<group>"; };
+		IC000003 /* AppIcon-Debug.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = "AppIcon-Debug.icon"; sourceTree = "<group>"; };
+		IC000004 /* AppIcon-Nightly.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = "AppIcon-Nightly.icon"; sourceTree = "<group>"; };
+		IC000005 /* AppIcon-RC.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = "AppIcon-RC.icon"; sourceTree = "<group>"; };
+		IC000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		A5001101 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C0DEC0DE0000000000000012 /* cmux-computer-use */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "cmux-computer-use"; path = "skills/cmux-computer-use"; sourceTree = SOURCE_ROOT; };
 		CE7A00000000000000000004 /* cmux-next.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "cmux-next.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -142,9 +149,16 @@
 				CE7A00000000000000000022 /* Resources */,
 				A5001101 /* Assets.xcassets */,
 				IC000002 /* AppIcon.icon */,
+				IC000003 /* AppIcon-Debug.icon */,
+				IC000004 /* AppIcon-Nightly.icon */,
+				IC000005 /* AppIcon-RC.icon */,
 				A5001017 /* ghostty.h */,
 				A5001042 /* Products */,
 				CE7A00000000000000000021 /* App */,
+				CE7A00000000000000000001 /* main.swift */,
+				DA7A10CA710E000000000002 /* InfoPlist.xcstrings */,
+				A11CE0050000000000000001 /* LICENSE */,
+				A5002001 /* THIRD_PARTY_LICENSES.md */,
 			);
 			sourceTree = "<group>";
 		};
@@ -259,6 +273,10 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				IC000013 /* AppIcon-Debug.icon in Resources */,
+				IC000014 /* AppIcon-Nightly.icon in Resources */,
+				IC000015 /* AppIcon-RC.icon in Resources */,
+				IC000012 /* AppIcon.icon in Resources */,
 				CE7A00000000000000000015 /* Assets.xcassets in Resources */,
 				CE7A00000000000000000019 /* InfoPlist.xcstrings in Resources */,
 				CE7A0000000000000000001D /* LICENSE in Resources */,
@@ -415,6 +433,7 @@
 				"$(SRCROOT)/scripts/cmux-next/check-daemon-capabilities.sh",
 				"$(SRCROOT)/cmux-tui",
 				"$(CMUX_NEXT_TUI_BIN)",
+				"$(CMUX_NEXT_TUI_BIN_READY)",
 				"$(CMUX_TUI_CLIENT_LOCAL)",
 				"$(CMUX_NEXT_APP_HOST_BIN)",
 				"$(CMUX_NEXT_CLOUD_SERVER_BIN)",
@@ -464,6 +483,11 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux-tui.version",
 				"$(CMUX_NEXT_ACPMUX_BIN)",
 				"$(CMUX_NEXT_ACPMUX_BIN).ref",
+				"$(SRCROOT)/scripts/cmux-next/build-cloud-v2-bridge.sh",
+				"$(SRCROOT)/cloud-ts/out/cmux-cloud-v2-bridge",
+				"$(SRCROOT)/cloud-ts/out/cmux-cloud-v2-bridge.key",
+				"$(CMUX_NEXT_CLOUD_V2_BRIDGE_BIN)",
+				"$(CMUX_NEXT_CLOUD_V2_BRIDGE_REQUIRED)",
 			);
 			name = "Bundle acpmux";
 			outputFileListPaths = (
@@ -471,6 +495,7 @@
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/acpmux",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/acpmux.version",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/bin/cmux-cloud-v2-bridge",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -1057,6 +1082,7 @@
 		CE7A00000000000000000007 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon-Debug";
 				CMUX_AUTH_CALLBACK_SCHEME = "cmux-dev";
 				CMUX_IROH_RELAY_POLICY_KEY_ID = "cmux-staging-relay-policy-2026-07";
@@ -1068,7 +1094,7 @@
 				CODE_SIGN_ENTITLEMENTS = "";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 108;
+				CURRENT_PROJECT_VERSION = 117;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1079,7 +1105,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 2.0.0;
 				OTHER_LDFLAGS = (
 					"-lc++",
 					"-framework",
@@ -1111,6 +1137,7 @@
 		CE7A00000000000000000008 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CMUX_AUTH_CALLBACK_SCHEME = cmux;
 				CMUX_IROH_RELAY_POLICY_KEY_ID = "cmux-production-relay-policy-2026-07";
@@ -1122,7 +1149,7 @@
 				CODE_SIGN_ENTITLEMENTS = Resources/cmux.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 108;
+				CURRENT_PROJECT_VERSION = 117;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1132,7 +1159,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 2.0.0;
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_LDFLAGS = (
 					"-lc++",

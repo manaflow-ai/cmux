@@ -67,6 +67,12 @@ pub struct RelayTicketClaims {
     /// is signed and why both ends of one deploy always agree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    /// The region of the slot object that minted this Join ticket: a slot whose daemon registered
+    /// from a region is served by an object named for that region, placed there
+    /// (`relays/cloudflare-do` placement.rs), and the circuit reports its lease to that object.
+    /// Absent on the wire, and from the signing payload, when None, like `region`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 impl RelayTicketClaims {
@@ -217,6 +223,13 @@ pub enum RelayControl {
     },
     Ping {
         nonce: u64,
+        /// The daemon's VM pauses right after this Ping's Pong (`_acpmux/watchdog_hold`): the
+        /// daemon sends nothing more on this registration until it resumes, so the relay keeps
+        /// it open, without the 45 s idle close, until the ticket's expiry or the daemon's next
+        /// message. Either packet would resume the paused VM. A relay that predates this
+        /// ignores it. Absent on the wire when false.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pausing: bool,
     },
     Pong {
         nonce: u64,
@@ -307,7 +320,11 @@ impl fmt::Debug for RelayControl {
                 .field("lane", lane)
                 .field("generation", generation)
                 .finish(),
-            Self::Ping { nonce } => formatter.debug_struct("Ping").field("nonce", nonce).finish(),
+            Self::Ping { nonce, pausing } => formatter
+                .debug_struct("Ping")
+                .field("nonce", nonce)
+                .field("pausing", pausing)
+                .finish(),
             Self::Pong { nonce } => formatter.debug_struct("Pong").field("nonce", nonce).finish(),
             Self::Error { code, message, retryable } => formatter
                 .debug_struct("Error")
@@ -355,6 +372,7 @@ mod grant_tests {
             expires_at_unix: 1_300,
             grant: grant.map(str::to_owned),
             region: None,
+            home: None,
         }
     }
 
@@ -439,6 +457,7 @@ mod region_lockstep_tests {
             expires_at_unix: 1_300,
             grant: None,
             region: region.map(str::to_owned),
+            home: None,
         }
     }
 

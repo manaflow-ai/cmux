@@ -41,8 +41,12 @@ final class SiteZoomFollower {
         let first = host == nil
         host = committed
         // A page's first host with no stored level keeps a zoom the tab
-        // already has (its record restored it, from before zoom per site).
-        if first, let tab, let levels, let committed, levels.level(host: committed, profile: tab.profileID) == nil, abs(tab.state.zoom - 1) > 0.001 {
+        // already has (its record restored it, from before zoom per site),
+        // unless that site (or all sites) was explicitly reset this session.
+        if first, let tab, let levels, let committed,
+           levels.level(host: committed, profile: tab.profileID) == nil,
+           !levels.wasReset(host: committed, profile: tab.profileID),
+           abs(tab.state.zoom - 1) > 0.001 {
             return levels.set(tab.state.zoom, host: committed, profile: tab.profileID)
         }
         apply()
@@ -60,6 +64,19 @@ final class SiteZoomFollower {
             guard let self, self.levels === observed else { return false }
             if let tab, tab.profileID == profile, self.host == host { apply() }
             return true
+        }
+    }
+}
+
+extension SiteZoomLevels {
+    /// Synchronously reconciles a tab's zoom on a document commit (used by engines like WebKit so
+    /// background tabs, popups, and cross-host redirects never wait for `SiteZoomFollower`'s async loop).
+    func reconcileOnCommit(tab: any BrowserTab, url: URL?, previousHost: String?) {
+        guard let host = url?.host()?.lowercased() else { return }
+        if let stored = level(host: host, profile: tab.profileID) {
+            if abs(tab.state.zoom - stored) > 0.001 { tab.setZoom(stored) }
+        } else if isLoaded(tab.profileID), wasReset(host: host, profile: tab.profileID) || (previousHost != nil && previousHost != host) {
+            if abs(tab.state.zoom - 1) > 0.001 { tab.setZoom(1) }
         }
     }
 }

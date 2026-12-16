@@ -52,16 +52,29 @@ struct IntroStep: View {
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
         .toolbar {
-            // Hidden on the last page, where Continue already leaves.
-            if pageAfter != nil {
-                ToolbarItem(placement: .topBarTrailing) {
+            // Hidden on the last page, where Continue already leaves. The item stays in the bar,
+            // unseen and without its glass: a bar left with no item collapsed and the strip jumped
+            // up and grew (Aziz 2026-12-02: "preserve the top inset"). `.toolbarVisibility(.visible)`
+            // kept the empty bar's height on iPhone, but not on iPhone Duo's inner display, a
+            // regular width, where the empty bar took none.
+            ToolbarItem(placement: .topBarTrailing) {
+                let last = pageAfter == nil
+                if CmuxMobileDevice.isPad && last {
+                    // An invisible toolbar button can still appear in the iPad
+                    // accessibility tree. Keep the row without a button in it.
+                    Color.clear.frame(width: 44, height: 44)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else {
                     Button("Skip", action: next)
                         .accessibilityIdentifier("setup.intro.skip")
+                        .opacity(last ? 0 : 1)
+                        .disabled(last)
+                        .accessibilityHidden(last)
                 }
             }
+            .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
         }
-        // The bar stays when Skip leaves it: with no item, it collapsed on the last page and the
-        // strip jumped up and grew (Aziz 2026-12-02: "preserve the top inset").
         .toolbarVisibility(.visible, for: .navigationBar)
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
@@ -100,23 +113,35 @@ struct IntroStep: View {
                         ForEach(IntroTourPage.all) { item in
                             IntroTourShot(page: item)
                                 .frame(width: max(proxy.size.width - peek * 2, 1), height: proxy.size.height)
+                                // Depth as it pages: the neighbours sit a little back and dim,
+                                // the current page comes forward with the finger.
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    content
+                                        .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                                        .opacity(phase.isIdentity ? 1 : 0.6)
+                                }
                                 .id(item.id)
                         }
                     }
                     .scrollTargetLayout()
                 }
                 .contentMargins(.horizontal, peek, for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned)
+                // One page per swipe, as a pager. `.viewAligned`'s automatic limit holds only in a
+                // compact width: on iPhone Duo's inner display (regular) a fling crossed every page.
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                 .scrollPosition(id: $page)
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
             }
             .frame(height: shotHeight)
             .accessibilityIdentifier("setup.intro.tour")
+            .onboardingRise(0)
             caption
-                .padding(.top, 18)
+                .padding(.top, 20)
+                .onboardingRise(1)
             dots
                 .padding(.top, 8)
+                .onboardingRise(2)
         }
         .padding(.top, 24)
     }
@@ -127,12 +152,16 @@ struct IntroStep: View {
     private var caption: some View {
         ZStack(alignment: .top) {
             ForEach(IntroTourPage.all) { item in
+                let current = page == item.id
                 Text(item.detail)
-                    .font(theme.type.rowTitle)
+                    .font(theme.type.sheetTitle)
                     .foregroundStyle(theme.colors.label)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .opacity(page == item.id ? 1 : 0)
+                    // The line hands over as the page does: out softly, the next one up and in focus.
+                    .opacity(current ? 1 : 0)
+                    .blur(radius: current ? 0 : 5)
+                    .offset(y: current ? 0 : 6)
                     // With no page title, the current page's line is the page's heading;
                     // VoiceOver hears the page's name with it.
                     .accessibilityLabel(item.spoken)
@@ -147,16 +176,17 @@ struct IntroStep: View {
     }
 
     private var dots: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(Array(IntroTourPage.all.enumerated()), id: \.element.id) { index, item in
                 Button {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { page = item.id }
                 } label: {
-                    Circle()
+                    // The current page's dot stretches into a pill (the ramp is setup's progress, above).
+                    Capsule()
                         .fill(page == item.id ? theme.colors.label.color : theme.colors.label3.color)
-                        .frame(width: 7, height: 7)
-                        // A 28 pt target around each 7 pt dot.
-                        .frame(width: 28, height: 28)
+                        .frame(width: page == item.id ? 20 : 7, height: 7)
+                        // A 28 pt target around each dot.
+                        .frame(width: page == item.id ? 34 : 22, height: 28)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
@@ -168,7 +198,7 @@ struct IntroStep: View {
                 .accessibilityIdentifier("setup.intro.dot.\(item.id)")
             }
         }
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: page)
+        .animation(.spring(duration: 0.45, bounce: 0.2).unlessReduceMotion, value: page)
     }
 }
 

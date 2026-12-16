@@ -1,69 +1,72 @@
 //! The `acpmux daemon` argument grammar (`DaemonCmd`), split from `command.rs`.
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 
 use crate::cli::command::{
     HistoryDeleteArgs, HistoryOffloadArgs, LifecycleArgs, RetentionArgs, TranscriptOffloadArgs,
 };
 
+#[derive(Args)]
+pub struct DaemonRunArgs {
+    /// Also serve WebSocket clients, e.g. 127.0.0.1:47811
+    #[arg(long)]
+    pub listen: Option<String>,
+    /// Bearer token WebSocket clients must present.
+    #[arg(long)]
+    pub token: Option<String>,
+    /// Allow a network (non-loopback) --listen or websocket.listen address.
+    /// The listener speaks plain ws://, so its token crosses that network
+    /// in clear; prefer loopback reached through ssh or a TLS proxy.
+    #[arg(long)]
+    pub insecure_network_listen: bool,
+    /// Keep everything in memory. Nothing survives restart.
+    #[arg(long)]
+    pub memory: bool,
+    /// Log level filter, e.g. debug or acpmux=trace
+    #[arg(long, default_value = "info")]
+    pub log: String,
+    /// Write one JSON line ({"ready":true,"pid","socket","listen","webUrl"}) to this
+    /// inherited file descriptor once the socket and listen address are bound.
+    #[arg(long)]
+    pub ready_fd: Option<i32>,
+    /// Read this launch's person key (64 hex characters) from this
+    /// inherited file descriptor, then close it. Only the cmux app passes
+    /// it, and only an unsigned daemon takes it (`hub/person.rs`).
+    #[arg(long)]
+    pub person_key_fd: Option<i32>,
+    /// A loopback page dev server origin the web listener also accepts
+    /// (`http://127.0.0.1:<port>` or `http://localhost:<port>`). Only a
+    /// Debug app passes it, for its agent pane dev server; it is not saved.
+    #[arg(long = "allow-dev-origin")]
+    pub allow_dev_origin: Vec<String>,
+    /// A development launch: `--allow-dev-origin` is honored only with it
+    /// (or in a debug build). Release launchers never pass it.
+    #[arg(long)]
+    pub dev: bool,
+    /// This daemon is the home's supervised owner (the systemd unit passes it): when another
+    /// daemon of this home holds the lock and serves this same socket, ask it to hand over
+    /// (its agents keep running for this daemon to adopt) instead of exiting. A lock refusal
+    /// then exits 1, never 75, so the unit keeps retrying.
+    #[arg(long)]
+    pub take_over: bool,
+    /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
+    #[arg(long, hide = true)]
+    pub handoff_lock_fd: Option<i32>,
+    /// A restart's exec in place: the inherited unix socket listener.
+    #[arg(long, hide = true)]
+    pub handoff_unix_fd: Option<i32>,
+    /// A restart's exec in place: the inherited WebSocket listener.
+    #[arg(long, hide = true)]
+    pub handoff_ws_fd: Option<i32>,
+    /// A restart's exec in place: how many restarts this process came through.
+    #[arg(long, hide = true)]
+    pub handoff_count: Option<u32>,
+}
+
 #[derive(Subcommand)]
 pub enum DaemonCmd {
     /// Run the daemon in the foreground.
-    Run {
-        /// Also serve WebSocket clients, e.g. 127.0.0.1:47811
-        #[arg(long)]
-        listen: Option<String>,
-        /// Bearer token WebSocket clients must present.
-        #[arg(long)]
-        token: Option<String>,
-        /// Allow a network (non-loopback) --listen or websocket.listen address.
-        /// The listener speaks plain ws://, so its token crosses that network
-        /// in clear; prefer loopback reached through ssh or a TLS proxy.
-        #[arg(long)]
-        insecure_network_listen: bool,
-        /// Keep everything in memory. Nothing survives restart.
-        #[arg(long)]
-        memory: bool,
-        /// Log level filter, e.g. debug or acpmux=trace
-        #[arg(long, default_value = "info")]
-        log: String,
-        /// Write one JSON line ({"ready":true,"pid","socket","listen","webUrl"}) to this
-        /// inherited file descriptor once the socket and listen address are bound.
-        #[arg(long)]
-        ready_fd: Option<i32>,
-        /// Read this launch's person key (64 hex characters) from this
-        /// inherited file descriptor, then close it. Only the cmux app passes
-        /// it, and only an unsigned daemon takes it (`hub/person.rs`).
-        #[arg(long)]
-        person_key_fd: Option<i32>,
-        /// A loopback page dev server origin the web listener also accepts
-        /// (`http://127.0.0.1:<port>` or `http://localhost:<port>`). Only a
-        /// Debug app passes it, for its agent pane dev server; it is not saved.
-        #[arg(long = "allow-dev-origin")]
-        allow_dev_origin: Vec<String>,
-        /// A development launch: `--allow-dev-origin` is honored only with it
-        /// (or in a debug build). Release launchers never pass it.
-        #[arg(long)]
-        dev: bool,
-        /// This daemon is the home's supervised owner (the systemd unit passes it): when another
-        /// daemon of this home holds the lock and serves this same socket, ask it to hand over
-        /// (its agents keep running for this daemon to adopt) instead of exiting. A lock refusal
-        /// then exits 1, never 75, so the unit keeps retrying.
-        #[arg(long)]
-        take_over: bool,
-        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
-        #[arg(long, hide = true)]
-        handoff_lock_fd: Option<i32>,
-        /// A restart's exec in place: the inherited unix socket listener.
-        #[arg(long, hide = true)]
-        handoff_unix_fd: Option<i32>,
-        /// A restart's exec in place: the inherited WebSocket listener.
-        #[arg(long, hide = true)]
-        handoff_ws_fd: Option<i32>,
-        /// A restart's exec in place: how many restarts this process came through.
-        #[arg(long, hide = true)]
-        handoff_count: Option<u32>,
-    },
+    Run(DaemonRunArgs),
     /// Print this build and the restart handoff it takes, as one JSON line: a daemon asks its
     /// installed path this before a restart execs it in place. Takes no lock, opens no home.
     #[command(hide = true)]
@@ -176,7 +179,7 @@ pub enum DaemonCmd {
     /// user systemd unit on Linux (the files `host setup` writes on an ssh host).
     Service {
         #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
+        action: crate::daemon_service::ServiceAction,
     },
     /// Stop the daemon. Hosted agents keep running for the next daemon to
     /// adopt (a restart or an update); pooled hosts end. `--end-agents` ends

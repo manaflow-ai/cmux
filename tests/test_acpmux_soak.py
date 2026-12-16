@@ -58,10 +58,12 @@ Binary Images:
 # NIGHTLY 4614691423701's acpmux did), sendhang (a send after a restart never answers, as NIGHTLY
 # 4687915490001's soak saw), cancelhang (a `session cancel`, sent only in the load phase, never
 # answers), stall (answers, and its runtime stall recorder wrote a file), down (the daemon never
-# starts). A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
+# starts), slowturn (each first `new` answers in 3 s, past --call-seconds 2, as a loaded Mac's first turns
+# did in nightly run 47089471319), turnlost (each first `new` gives up on its turn: exit 3, as the CLI's
+# `--timeout` does when no agent answers). `daemon status --json` says a startup whose login environment took 9.9 s. A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
 # acpmux writes it; a stop ends it.
 STUB = r'''#!/usr/bin/env python3
-import os, signal, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 mode = os.environ["STUB_MODE"]
 home = os.environ["ACPMUX_HOME"]
 args = sys.argv[1:]
@@ -69,9 +71,23 @@ pidfile = os.path.join(home, "daemon.pid")
 assert not any(k.startswith("CMUX_") for k in os.environ), "the caller's cmux variables reach the daemon"
 if args[:1] == ["--version"]:
     print("acpmux 0 (stub)"); sys.exit(0)
+if mode == "ok" and args[:2] == ["daemon", "start"]:
+    # Observe the real temporary home before every daemon start, including restarts.
+    choice = os.path.join(home, "harness-auto-update.json")
+    with open(sys.argv[0] + ".choices", "a") as record:
+        with open(os.path.join(home, "config.json")) as cfg:
+            ids = list(json.load(cfg)["harnesses"])
+        with open(choice if os.path.isfile(choice) else os.devnull) as settings:
+            print(json.dumps([ids, json.loads(settings.read() or "{}")]), file=record)
 if args[:2] in (["daemon", "start"], ["daemon", "status"]):
     if mode == "down":
         sys.exit(1)
+    if args[1] == "status" and "--json" in args:
+        print(json.dumps({"gauges": {"startup": [
+            {"name": "socket ready", "atMs": 2000, "ms": 0},
+            {"name": "login environment", "atMs": 2100, "ms": 9900},
+            {"name": "agents may spawn", "atMs": 12000, "ms": 0}]}}))
+        sys.exit(0)
     if args[1] == "start" and not os.path.exists(pidfile):
         daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -90,6 +106,10 @@ hung = {"hang": "history", "sendhang": "send", "cancelhang": "session"}.get(mode
 if args[:1] == [hung] and os.path.exists(os.path.join(home, "restarted")):
     sys.stderr.write("stub: waiting on the daemon\n"); sys.stderr.flush()
     time.sleep(30)
+if mode == "slowturn" and args[:1] == ["new"]:
+    time.sleep(3)
+if mode == "turnlost" and args[:1] == ["new"]:
+    sys.stderr.write("turn timed out\n"); sys.exit(3)
 if mode == "stall":
     os.makedirs(os.path.join(home, "stalls"), exist_ok=True)
     open(os.path.join(home, "stalls", "stall-1.txt"), "w").write("stacks")
@@ -98,9 +118,14 @@ sys.exit(0)
 
 
 class AcpmuxSoakTests(unittest.TestCase):
-    def soak(self, mode: str) -> tuple[int, dict, Path]:
+    @classmethod
+    def setUpClass(cls):
+        cls.observations = {}
+
+    def soak(self, mode: str, *, class_lifetime: bool = False) -> tuple[int, dict, Path]:
         tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
+        cleanup = self.addClassCleanup if class_lifetime else self.addCleanup
+        cleanup(shutil.rmtree, tmp, True)
         stub = tmp / "acpmux"
         stub.write_text(STUB)
         stub.chmod(0o755)
@@ -109,12 +134,36 @@ class AcpmuxSoakTests(unittest.TestCase):
         done = subprocess.run([sys.executable, "-I", str(SOAK), "--acpmux", str(stub), "--out", str(out),
                                "--chats", "2", "--rounds", "1", "--load", "0", "--call-seconds", "2"],
                               env=env, capture_output=True, text=True, timeout=120)
+        if mode == "ok":
+            rows = (tmp / "acpmux.choices").read_text().splitlines()
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertEqual(json.loads(row), [["soak"], {"off": ["soak"]}])
         report = json.loads((out / "report.json").read_text())
         self.stderr = done.stderr
         return done.returncode, report, out
 
+    def observe(self, mode: str) -> tuple[int, dict, Path]:
+        """Share the read-only evidence of an identical fixture run, not a live daemon."""
+        if mode not in self.observations:
+            status, report, out = self.soak(mode, class_lifetime=True)
+            self.observations[mode] = (status, json.dumps(report), out, self.stderr)
+        status, report_json, out, self.stderr = self.observations[mode]
+        return status, json.loads(report_json), out
+
+    def test_reused_soak_receipt_is_independent(self) -> None:
+        status, report, out = self.observe("ok")
+        expected = json.dumps(report)
+        stderr = self.stderr
+        report["verdict"] = "caller edit"
+        with mock.patch.object(self, "soak", side_effect=AssertionError("repeated process launch")):
+            again_status, again, again_out = self.observe("ok")
+        self.assertEqual((again_status, json.dumps(again), again_out, self.stderr),
+                         (status, expected, out, stderr))
+        self.assertTrue((out / "report.json").is_file())
+
     def test_an_acpmux_that_answers_passes(self) -> None:
-        status, report, _ = self.soak("ok")
+        status, report, _ = self.observe("ok")
         self.assertEqual(status, 0, report)
         self.assertEqual(report["verdict"], "pass")
 
@@ -125,7 +174,7 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertTrue(any(h["call"].startswith("history ") for h in report["hangs"]), report)
 
     def test_a_hang_keeps_the_daemons_threads_the_calls_stderr_and_the_logs_tail(self) -> None:
-        status, report, out = self.soak("sendhang")
+        status, report, out = self.observe("sendhang")
         self.assertEqual(status, 1, report)
         self.assertTrue(report["hangs"] and all(h["call"].startswith("send ") for h in report["hangs"]), report)
         hang = report["hangs"][0]
@@ -149,8 +198,40 @@ class AcpmuxSoakTests(unittest.TestCase):
         self.assertNotIn("\x1b[", self.stderr)
         self.assertTrue((out / "daemon.log").is_file())
 
+    def test_a_first_turn_slower_than_a_call_but_within_its_turn_bound_passes(self) -> None:
+        # Nightly run 47089471319: 8 first `new ... hello` turns past 20 s on a loaded Mac whose spawn gate
+        # opened 10 s after them, the daemon answering all along. A turn is bounded as a turn.
+        status, report, _ = self.soak("slowturn")
+        self.assertEqual(status, 0, report)
+        self.assertEqual(report["verdict"], "pass")
+        self.assertEqual(report["hangs"], [])
+
+    def test_each_start_records_the_daemons_slow_startup_phases(self) -> None:
+        status, report, _ = self.observe("ok")
+        self.assertEqual(status, 0, report)
+        # The first start and the one restart (--rounds 1).
+        self.assertEqual(len(report["starts"]), 2, report)
+        for start in report["starts"]:
+            self.assertEqual(start["agents_may_spawn_ms"], 12000)
+            self.assertEqual([p["name"] for p in start["slow"]], ["login environment"])
+
+    def test_a_hang_names_where_startup_stood(self) -> None:
+        status, report, _ = self.observe("sendhang")
+        self.assertEqual(status, 1, report)
+        capture = report["capture"]
+        # Read whatever the stacks did: `sample` may not read the stub's process.
+        self.assertEqual(capture["startup"]["agents_may_spawn_ms"], 12000, capture)
+        self.assertIn("login environment", self.stderr)
+
+    def test_a_first_turn_that_never_answers_is_a_hang(self) -> None:
+        # The longer turn bound must not let a daemon that takes chats and never starts their agents pass.
+        status, report, _ = self.soak("turnlost")
+        self.assertEqual(status, 1, report)
+        self.assertTrue(report["hangs"] and all(h.get("turn_timeout") for h in report["hangs"]), report)
+        self.assertIn("turn timed out", report["hangs"][0]["stderr"])
+
     def test_a_soak_that_passes_takes_no_capture(self) -> None:
-        status, report, _ = self.soak("ok")
+        status, report, _ = self.observe("ok")
         self.assertEqual(status, 0, report)
         self.assertIsNone(report["capture"])
         self.assertNotIn("daemon.log", self.stderr)
@@ -243,15 +324,15 @@ class SlowCaptureTests(unittest.TestCase):
             ended.append(time.monotonic())
 
         kills: list[float] = []
-        real_kill = subprocess.Popen.kill
+        real_terminate = module.terminate_tree  # a hung client's whole tree is stopped (ci_process_tree)
 
-        def kill(proc) -> None:
+        def kill(proc, *args, **kwargs):
             kills.append(time.monotonic())
-            real_kill(proc)
+            return real_terminate(proc, *args, **kwargs)
 
         with mock.patch.dict(os.environ, {"STUB_MODE": mode}), \
                 mock.patch.object(module.Soak, "_capture", slow_capture), \
-                mock.patch.object(subprocess.Popen, "kill", kill), \
+                mock.patch.object(module, "terminate_tree", kill), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             status = module.soak(str(stub), out, call_seconds=2, **kwargs)
         report = json.loads((out / "report.json").read_text())

@@ -128,7 +128,14 @@ import Testing
                                     workspaces: ["m": .init(workspaces: [workspace], savedAt: Date(timeIntervalSince1970: 9))])
         store.save(snapshot, accountID: "user/1")
         store.flush()
-        #expect(store.load(accountID: "user/1") == snapshot)
+        // Every save names its rows (#74845: the cache is a SQLite database, and each Mac's line in it holds the
+        // save's token, which `loadRest` matches before it reads a longer list's rest): read back, the rows carry
+        // that token and are otherwise what was saved.
+        let loaded = try #require(store.load(accountID: "user/1"))
+        let token = try #require(loaded.workspaces["m"]?.tailToken, "the save named its rows")
+        var expected = snapshot
+        expected.workspaces["m"]?.tailToken = token
+        #expect(loaded == expected)
         #expect(store.load(accountID: "user-2") == nil)
         store.removeAll()
         store.flush()

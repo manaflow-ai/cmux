@@ -753,7 +753,7 @@ impl LocalStore {
     pub(super) fn commit_cold(&self, id: &str, staged: StagedCold) -> Result<bool> {
         let dir = self.dir(id);
         {
-            let mut writers = self.writers.lock_or_recover();
+            let mut writers = self.lock_writers();
             let _cold = self.cold.lock(id);
             // Closed first: a write in flight to it finishes, and none lands until `events/` is
             // renamed (a write runs under its segment's lock: `store/segment_writer.rs`).
@@ -792,6 +792,8 @@ impl LocalStore {
         let _ = crate::home_fs::remove_dir_all(dir.join(COLD_SEGMENTS_DROP_DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::kind_index::DIR));
         let _ = crate::home_fs::remove_dir_all(dir.join(super::text_index::DIR));
+        let _ = crate::home_fs::remove_dir_all(dir.join(super::turn_index::DIR));
+        self.turn_index.forget(id);
         Ok(true)
     }
 

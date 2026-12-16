@@ -9,7 +9,9 @@ on the host by vm.sh). The guest needs no python3, no Accessibility grant and no
 
 Steps (each one ok/FAIL in result.json, with a VNC screenshot shot-<step>.png):
   launch     the app starts and answers a ping, and shows a window (window list)
-  first_run  the first-run sheet ("Make cmux Yours"), when it shows, closes with Esc (its Skip key)
+  first_run  the immersive first-launch walk stays away (marked seen before launch: its own
+             onboarding.v2.finished default), and the older first-run sheet ("Make cmux Yours"), when it
+             shows, closes with Esc (its Skip key)
   home       the Home workspace and its Chief chat are there (workspace list, tab list) and the
              screen shows "Chief"
   terminal   a new terminal tab runs `echo cmux-matrix-$((6*7))` in its shell and the screen
@@ -221,6 +223,13 @@ class Basics:
         plist = shlex.quote(g.app + "/Contents/Info.plist")
         self.result["app_version"] = g.sh(f"/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' {plist}").stdout.strip()
         g.sh(": >/tmp/cmux-fuzz-app.log")
+        # A shipping NIGHTLY opens the immersive onboarding walk at its first launch
+        # (FirstLaunchOnboarding.opensAtLaunch) and holds every action behind it until it ends (run 49045229526,
+        # macOS 14: "openBrowser is disabled right now"). Its controller takes no Escape on the splash, so mark it
+        # seen the way the app does when the walk ends: FirstLaunchOnboarding.finishedKey in the standard defaults.
+        bundle_id = g.sh(f"/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' {plist}").stdout.strip()
+        walk_marked = bool(bundle_id) and g.sh(
+            f"defaults write {shlex.quote(bundle_id)} onboarding.v2.finished -bool true").returncode == 0
         started = time.time()
         launched = self.launch()
         windows = self.wait(lambda: [w for w in (self.cli("window", "list") or []) if isinstance(w, dict)], 60) if launched else None
@@ -229,12 +238,15 @@ class Basics:
             return
         self.front()
 
+        walk_shown = self.sees(r"Get Started|One workspace for your", 5)
         shown = self.sees(r"Make cmux Yours", 20)
         closed = True
         if shown:
             self.key("esc")
             closed = self.sees(r"Make cmux Yours", 20, gone=True)
-        self.step("first_run", closed, {"sheet_shown": shown, "closed_with_esc": closed if shown else None})
+        self.step("first_run", closed and not walk_shown,
+                  {"walk_marked_seen": walk_marked, "walk_shown": walk_shown, "sheet_shown": shown,
+                   "closed_with_esc": closed if shown else None})
 
         home_ws = next((w for w in self.workspaces() if (w.get("extra") or {}).get("kind") == "home"), None)
         chat = next((t for t in (self.cli("tab", "list", "--workspace", home_ws["id"]) if home_ws else []) or []
@@ -271,8 +283,8 @@ class Basics:
         state = self.cli("browser", btab, "state") if btab else {}
         if btab:
             self.cli("tab", btab, "show")
-        # OCR reads the big serif heading's "cm" as Cyrillic letters at times ("стux-matrix-page"): match the rest.
-        on_screen = self.sees("ux-matrix-page", 30)
+        # OCR reads the big serif heading's letters as Cyrillic at times ("стиx-matrix-page"): Eyes folds them back.
+        on_screen = self.sees(TITLE, 30)
         self.result["browser_tab"] = btab
         self.step("browser", bool(btab) and "error" not in waited and on_screen,
                   {"open": opened, "wait": waited, "state": state, "screen_shows_page": on_screen})

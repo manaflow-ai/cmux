@@ -37,7 +37,21 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_allowlist(path: Path):
+    """tests/allowlist_json.py's load (it refuses a key given twice). Imported here, not when this module loads:
+    other tooling imports this module for its constants, through sparse checkouts and trigger lists that do not
+    name allowlist_json.py."""
+    import allowlist_json
+
+    return allowlist_json.load(path)
+
+
 ALLOWLIST = Path(__file__).resolve().parent / "fleet-rule-allowlist.json"
 SELF = {"tests/test_ci_fleet_rule_lints.py", "tests/fleet-rule-allowlist.json"}
 
@@ -160,7 +174,7 @@ def keychain_lines(text: str) -> int:
         if not isinstance(call, ast.Call) or node not in call.args:
             continue
         name = ast.unparse(call.func)
-        known = name == "subprocess.run" or name == "self.assertEqual"
+        known = name in ("subprocess.run", "run_bounded", "self.assertEqual")
         if name == "run":
             scope = call
             while scope in parents and not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -326,7 +340,7 @@ def grown(base: dict, allow: dict, rule: str) -> list[str]:
 class FleetRuleLints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.allow = json.loads(ALLOWLIST.read_text())
+        cls.allow = load_allowlist(ALLOWLIST)
         cls.base = base_allowlist()
         cls.found = scan()
 
@@ -395,6 +409,7 @@ class Patterns(unittest.TestCase):
     def test_attributes_only_keychain_probe_is_not_a_secret_read(self):
         vector = '["/usr/bin/security", "find-generic-password", "-s", namespace + ".device-hub"]'
         for source in ('subprocess.run(' + vector + ', capture_output=True)',
+                       'run_bounded(' + vector + ', capture_output=True, timeout=20)',
                        'def probe(run=subprocess.run):\n    run(' + vector + ')',
                        'self.assertEqual(argv, ' + vector + ')'):
             self.assertEqual(keychain_lines(source), 0, source)
@@ -402,6 +417,8 @@ class Patterns(unittest.TestCase):
                        'subprocess.run(' + vector[:-1] + ', "-g"])',
                        'subprocess.run(' + vector[:-1] + ', *options])',
                        'subprocess.run(' + vector + ', shell=True)',
+                       'run_bounded(' + vector + ', shell=True, timeout=20)',
+                       'run_bounded(' + vector[:-1] + ', "-w"], timeout=20)',
                        'run(' + vector + ')', 'unknown(' + vector + ')',
                        'argv=' + vector + '\nargv.append("-w")\nsubprocess.run(argv)',
                        'subprocess.run(["security", "find-generic-password", "-ws", service])',
