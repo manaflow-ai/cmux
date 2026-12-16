@@ -369,8 +369,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The numbered line at the top of the band a person reads, and that row's top below the
     /// band's (`TerminalScrollProbe.tracksTop`): the fake Mac's history lines are "+ 009132  let …".
+    ///
+    /// Not read while Ghostty's viewport is on its way to the rows last asked for: a row is read
+    /// through the viewport as last reported, and between a request and its report that is some
+    /// rows off (a line 25 rows away for one frame, each time a fling's viewport moved on).
     private var probeTopLine: (number: Int, below: CGFloat)? {
-        guard !model.isTUI, cell.height > 0, document != nil else { return nil }
+        guard !model.isTUI, cell.height > 0, document != nil, scrollbar.total > 0, scrollbar.offset == viewportTop else { return nil }
         let top = scrollView.contentOffset.y + scrollView.contentInset.top
         let index = Int(ceil(max(0, top) / cell.height))
         guard let text = rowReader.text(TerminalAbsoluteRow(originRow + index)) else { return nil }

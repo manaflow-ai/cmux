@@ -475,9 +475,14 @@ final class TerminalFloodBench {
         await flicked("pull", expect: nil)
         for round in 1...3 {
             scrollProbe.step = "to the mark \(round)"
-            model.benchFlingToNearTop(leaving: 9)
-            await scrollProbe.settled()
-            await rest(1)
+            // (Three times: a long fling's frames add up some way short of its distance, and a
+            // flick from further off than nine pages can end before the line.)
+            for _ in 0..<3 {
+                model.benchFlingToNearTop(leaving: 9)
+                await scrollProbe.settled()
+                await rest(0.3)
+            }
+            await rest(0.7)
             await flicked("mark-\(round)", expect: .reading)
         }
     }

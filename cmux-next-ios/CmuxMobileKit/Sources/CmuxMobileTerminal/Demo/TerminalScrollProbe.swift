@@ -187,7 +187,7 @@ public final class TerminalScrollProbe {
     /// has come back.
     private var flingNow: (at: Double, move: Double, seconds: Double, since: Double, way: Double, past: Double, back: Double)?
     /// Where the last deceleration left the page, until the page is seen at rest.
-    private var flingEnded: (at: Double, frames: Int)?
+    private var flingEnded: (at: Double, frames: Int, step: Double)?
     private var flingMoved: CGFloat = 0
     /// Callers waiting for the gesture in progress to end (`settled`).
     private var settleWaiters: [CheckedContinuation<Void, Never>] = []
@@ -447,8 +447,10 @@ public final class TerminalScrollProbe {
                 if ended.frames < 20 { flingEnded = ended }
                 return
             }
+            // (The deceleration's last step is made in the frame that finds it over: at most the
+            // step before it.)
             let moved = abs(at - ended.at)
-            if moved > 1 {
+            if moved > 1.6 * ended.step + 1 {
                 fling.endJumps += 1
                 fling.endJumpMaxPt = max(fling.endJumpMaxPt, moved)
                 if flingLog.count < 24 { flingLog.append(String(format: "[%@] at rest %.1f pt from where the fling ended (off=%.1f)", step, at - ended.at, sample.offsetY)) }
@@ -467,6 +469,8 @@ public final class TerminalScrollProbe {
         now.past = max(now.past, past)
         guard let at else {
             flingNow = now
+            // The page went on unread: where it rests is not compared with a frame before that.
+            flingEnded = nil
             return
         }
         let move = at - now.at
@@ -489,7 +493,7 @@ public final class TerminalScrollProbe {
             }
         }
         flingNow = (at, move, now.since, 0, now.way, now.past, now.back)
-        flingEnded = (at, 0)
+        flingEnded = (at, 0, abs(move))
     }
 
     /// Of the legible rows inside the document: how many, how many show only background, and the
