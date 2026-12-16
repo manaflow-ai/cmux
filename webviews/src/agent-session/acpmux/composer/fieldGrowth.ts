@@ -543,7 +543,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
           for (const tile of tiles) if (!tileSizes.has(tile)) tileChanged = true;
           tileCount = tiles.length;
           const newTile = tileObserver !== undefined && tileChanged;
-          const deleting = next.state.doc.content.size < previous.doc.content.size;
+          // Attachment shape transactions can also shrink the ProseMirror document while keeping
+          // the same tile. Use visible text length so those tile changes stay on their synchronous
+          // path and only actual backspace runs are coalesced.
+          const deleting = next.state.doc.textContent.length < previous.doc.textContent.length;
           // Keep the synchronous path for engines without ResizeObserver; the observer is the
           // signal that makes the deferred path safe on supported engines.
           const immediate =
