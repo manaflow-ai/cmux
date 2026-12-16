@@ -1,5 +1,4 @@
 use super::*;
-use cmux_json::JsonSet as _;
 
 /// The messages each listed session's Claude Code holds (`heldMessages` of its row), as
 /// `pending` lists them: each with its session's name and id, and what the person can do.

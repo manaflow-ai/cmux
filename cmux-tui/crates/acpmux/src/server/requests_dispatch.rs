@@ -12,10 +12,12 @@ let bead_only = params.get("bead").and_then(Value::as_bool) == Some(true); if co
 hub.locate(query, bead_only, names_hosts) } } }
 method::INITIALIZE => initialize::initialize(hub, conn, &params), method::AUTHENTICATE => Ok(json!({})), method::MUX_GITHUB_APP_LEASE => { if conn.origin != Origin::Local {
 return Err(RpcError::new( -32040, "the app lends its sign-in over the unix socket only", ));
-} if !conn.is_person() { return Err(crate::hub::person::person_required("lending the cmux sign-in")); }
+}
+if !conn.is_person() { return Err(crate::hub::person::person_required("lending the cmux sign-in")); }
 hub.github_app.set(&params) } method::MUX_GITHUB_REST => { if conn.origin != Origin::Local {
 return Err(RpcError::new( -32040, "the app's GitHub calls come over the unix socket only", ));
-} if !conn.is_person() { return Err(crate::hub::person::person_required("the app's GitHub calls")); }
+}
+if !conn.is_person() { return Err(crate::hub::person::person_required("the app's GitHub calls")); }
 crate::github_rest_op::serve(params, &hub.github_app).await } method::MUX_GITHUB_ACTION => super::github_lane::handle(hub, conn, params).await, method::MUX_PERSON_PROVE => {
 if conn.settle_prove(hub, &params).await { Ok(json!({"person":true})) } else { Err(RpcError::new(-32000,"the person proof does not answer this connection's challenge under this daemon's key (it comes after initialize)",).with_data(json!({"reason":crate::hub::person::PROOF_REFUSED})))
 } } method::MUX_APPROVERS_SET if conn.is_person() => hub.person.approvers.set(&params), method::MUX_APPROVERS if conn.is_person() => Ok(hub.person.approvers.list()),
@@ -111,7 +113,8 @@ Err(error) => { preserve_owned_uploads_for_retry(&mut owned); return Err(error);
 crate::attach::check_wire(&params)?; let id = s.id.clone(); let received = tokio::task::spawn_blocking(move || { crate::attach::receive(&id, web, &mut blocks).map(|saved| (blocks, saved))
 }); (blocks, saved) = match prompt_preparation(answer_due, "attach::receive", received).await { Ok(result) => result.map_err(|e| RpcError::internal(e.to_string()))??,
 Err(error) => { preserve_owned_uploads_for_retry(&mut owned); return Err(error); }
-}; } if matches!(conn.origin, super::Origin::Local | super::Origin::Peer) && let Some(claim) = crate::sender_harness::recorded(&params, prompt_id.as_deref())
+}; }
+if matches!(conn.origin, super::Origin::Local | super::Origin::Peer) && let Some(claim) = crate::sender_harness::recorded(&params, prompt_id.as_deref())
 { let (hub, s) = (hub.clone(), s.clone()); let write = move |claim: Value| { hub.append(&s, "mux", crate::sender_harness::RECORD_KIND, claim);
 }; on_accepted = crate::sender_harness::on_kept(claim, write, on_accepted); } let reads_reply = flag(crate::rpc::READS_REPLY_META) == Some(true);
 let reader = (reads_reply || flag("wakeOrFail") == Some(true)) .then(|| super::prompt_cancel::ReaderGone::new(hub, conn.ended.subscribe())); let reply_reader = reader .as_ref()
@@ -145,12 +148,15 @@ if let Some(saved) = saved { saved.settle(&hub, &answer).await; } answer
 let s = hub.resolve(session_key(&params)?)?; conn.cancel_preparation(&s.id); if let Err(e) = person_stop::stop(hub, conn, &params, &s).await { tracing::debug!(conn=%conn.id,"cancel: {e}");
 } Ok(json!({})) } method::SESSION_SET_MODE => {
 let s = resolved_session(hub, resolved.as_ref(), &params)?; let mode = str_param(&params, "modeId") .ok_or_else(|| RpcError::invalid_params("modeId is required"))?; if let Some(policy) = opencode_access::pick(mode) {
-return heap(|| opencode_access::apply(hub, conn, &s, policy)).await; } if conn.picks_as_person(hub) { heap(|| hub.person_widens_policy_for(&s, method::SESSION_SET_MODE, &params)).await;
-} if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) { let set = crate::hub::SetRequest::Mode(mode.to_owned()); return heap(|| hub.set_for_full_access_device(&s, &device, set)).await;
+return heap(|| opencode_access::apply(hub, conn, &s, policy)).await; }
+if conn.picks_as_person(hub) { heap(|| hub.person_widens_policy_for(&s, method::SESSION_SET_MODE, &params)).await;
+}
+if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) { let set = crate::hub::SetRequest::Mode(mode.to_owned()); return heap(|| hub.set_for_full_access_device(&s, &device, set)).await;
 } heap(|| hub.set_mode(&s, mode)).await } method::SESSION_SET_CONFIG_OPTION => {
 let s = resolved_session(hub, resolved.as_ref(), &params)?; let id = str_param(&params, "configId") .ok_or_else(|| RpcError::invalid_params("configId is required"))?; let value = params
 .get("value") .cloned() .ok_or_else(|| RpcError::invalid_params("value is required"))?; if conn.picks_as_person(hub) {
-let m = method::SESSION_SET_CONFIG_OPTION; heap(|| hub.person_widens_policy_for(&s, m, &params)).await; } if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) {
+let m = method::SESSION_SET_CONFIG_OPTION; heap(|| hub.person_widens_policy_for(&s, m, &params)).await; }
+if let Some(device) = super::remote_guard::full_access_device(hub, conn, &params) {
 let set = crate::hub::SetRequest::Config(id.to_owned(), value); return heap(|| hub.set_for_full_access_device(&s, &device, set)).await; } heap(|| hub.client_set_config(&s, id, value, conn.origin == Origin::LocalApp)).await
 } method::SESSION_SET_MODEL => { let s = hub.resolve(session_key(&params)?)?; let model = str_param(&params, "modelId")
 .ok_or_else(|| RpcError::invalid_params("modelId is required"))?; heap(|| hub.client_set_model(&s, model, conn.origin == Origin::LocalApp)).await } method::MUX_SET_TOOLS => hub.set_tools(&hub.resolve(session_key(&params)?)?, &params).await,
@@ -231,7 +237,8 @@ let children = crate::directory_input::children(&path); Ok(json!({"path":path,"p
 .map_err(|e| RpcError::internal(e.to_string()))? .map_err(|e| RpcError::invalid_params(e.to_string()))?; Ok(result) }
 "_acpmux/models" => { hub.wait_model_caches().await; if let Some(names) = params.get("probe").and_then(Value::as_array) { let names: std::collections::BTreeSet<String> =
 names.iter().filter_map(Value::as_str).map(str::to_owned).collect(); if !names.is_empty() { hub.allow_probes(names).await; }
-} if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) { hub.refresh_models().await; } else {
+}
+if params.get("refresh").and_then(Value::as_bool).unwrap_or(false) { hub.refresh_models().await; } else {
 hub.revalidate_live_models().await; hub.revalidate_acp_models().await; } let mut cat = hub.models_catalog().await;
 super::models_fanout::add_peer_harnesses(hub, conn.origin, &params, &mut cat).await; Ok(cat) } crate::catalog::RPC_GET => Ok(hub.catalog.get()),
 crate::catalog::RPC_REFRESH => Ok(hub.catalog.refresh(false).await), "_acpmux/peer_add" => { let waited = hub.add_peer_from(&params).await?; Ok(with_wait(json!({"peers":hub.peers()}), waited))
@@ -253,11 +260,14 @@ let entry = cfg.defaults.entry(family.clone()).or_default(); let mut merged = en
 "model" => merged.model = None, "effort" => merged.effort = None, "policy" => merged.policy = None, "prefer" => merged.prefer.clear(),
 "env" => merged.env.clear(), _ => {} } }
 } if patch.model.is_some() { merged.model = patch.model; }
-if patch.effort.is_some() { merged.effort = patch.effort; } if patch.policy.is_some() {
-merged.policy = patch.policy; } if !patch.prefer.is_empty() { merged.prefer = patch.prefer;
+if patch.effort.is_some() { merged.effort = patch.effort; }
+if patch.policy.is_some() {
+merged.policy = patch.policy; }
+if !patch.prefer.is_empty() { merged.prefer = patch.prefer;
 } for (k, v) in patch.env { merged.env.insert(k, v); }
 if merged.is_empty() { cfg.defaults.remove(&family); } else { *entry = merged;
-} } if let Err(e) = cfg.save() { return Err(RpcError::internal(format!("save config: {e}")));
+} }
+if let Err(e) = cfg.save() { return Err(RpcError::internal(format!("save config: {e}")));
 } } let cfg = hub.config.read().await; let mut resolved = serde_json::Map::new();
 let fams = cfg.families(); for f in fams.keys().chain(cfg.defaults.keys()) { if resolved.contains_key(f) { continue;
 } let (profile, error) = match cfg.resolve_harness(f) { Ok(p) => (Some(p), None), Err(e) => (None, Some(e)),
@@ -325,7 +335,8 @@ method::AGENT_SESSION_TURN_PREPARE => { let s = hub.resolve(session_key(&params)
 .map_err(|_| RpcError::invalid_params("Cloud workspace is not configured"))?; let expected_machine = std::env::var("CMUX_PLATFORM_MACHINE_ID") .map_err(|_| RpcError::invalid_params("Cloud machine is not configured"))?; if let Some(workspace) = params.get("workspace").and_then(Value::as_str)
 && expected_workspace != workspace { return Err(RpcError::invalid_params("workspace does not match session")); }
 if let Some(machine) = params.get("machine").and_then(Value::as_str) && expected_machine != machine { return Err(RpcError::invalid_params("machine does not match daemon"));
-} if params.get("generation").is_some_and(|v| v.as_u64().is_none()) { return Err(RpcError::invalid_params("generation must be a number")); }
+}
+if params.get("generation").is_some_and(|v| v.as_u64().is_none()) { return Err(RpcError::invalid_params("generation must be a number")); }
 let generation = params.get("generation").and_then(Value::as_u64); let attempt_id = params.get("attempt_id").and_then(Value::as_str).unwrap_or(prompt_id); let budget = preparation_budget(params.get("deadline_ms"), crate::store::now_ms())?; let expires = tokio::time::Instant::now() + budget;
 let cancellation = conn.preparation_cancel(&s.id); let ended = conn.ended.subscribe(); let workspace = params .get("workspace")
 .and_then(Value::as_str) .ok_or_else(|| RpcError::invalid_params("workspace is required"))?; let machine = params .get("machine")
@@ -500,7 +511,8 @@ Err(e) => { tracing::warn!("listener handover task: {e}"); Vec::new() }
 &shutdown_reason(&params), restart, )); let end_agents = params.get("endAgents").and_then(Value::as_bool) == Some(true);
 let keep: std::collections::HashSet<String> = params .get("keepSessions") .and_then(Value::as_array) .into_iter()
 .flatten() .filter_map(Value::as_str) .map(str::to_owned) .collect();
-if end_agents { hub.end_agents_at_shutdown(keep.clone())?; } if restart {
+if end_agents { hub.end_agents_at_shutdown(keep.clone())?; }
+if restart {
 hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst); } hub.stop_idle_reaper(); let handoff = checked && handed.is_empty() && crate::daemon::commit_handoff();
 hub.shutdown.notify_waiters(); hub.shutdown.notify_one(); let kept = if end_agents { keep.iter().filter(|id| hub.resolve(id).is_ok()).count()
 } else { 0 }; if handoff {
