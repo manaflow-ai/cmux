@@ -187,7 +187,7 @@ jobs:
   # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
-    needs: pick-sign-runner
+    needs: [pick-sign-runner, resolve-variants]
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
@@ -196,9 +196,10 @@ jobs:
       contents: read
     timeout-minutes: 55
     outputs:
-      commit: ${{ steps.resolve.outputs.commit }}
+      commit: ${{ steps.preflight-slices.outputs.commit || steps.resolve.outputs.commit }}
       key: ${{ steps.resolve.outputs.key }}
       source_commit: ${{ steps.resolve.outputs.source_commit }}
+      arm64_only: ${{ steps.preflight-slices.outputs.arm64_only }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -217,6 +218,16 @@ jobs:
           RELEASE_SHA: ${{ github.sha }}
         # Requests the tree when nothing publishes it, then waits on that publisher.
         run: scripts/cmux-next/release-resolve-cmux-tui-client.sh
+
+      - name: Verify required cmux-tui architecture and companion slices (fast Linux preflight)
+        id: preflight-slices
+        timeout-minutes: 1
+        env:
+          CMUX_TUI_CLIENT_COMMIT: ${{ steps.resolve.outputs.commit }}
+          CMUX_TUI_CLIENT_KEY: ${{ steps.resolve.outputs.key }}
+          RELEASE_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}
+          PREPARE_TAG: ${{ inputs.prepare_tag }}
+        run: python3 -IB scripts/cmux-next/release_tui_slice_preflight.py
 
   # Leo, 2026-10-28: the release signing jobs may run on our own Macs ("we can just read the code").
   # Picks build-sign-notarize's runner (scripts/ci/signing_runner.py): a drained owned Mac on attempt 1 while
@@ -243,6 +254,10 @@ jobs:
       contents: read
     outputs:
       tag_route: ${{ steps.tag-route.outputs.route }}
+      reuse_mode: ${{ steps.tag-route.outputs.reuse_mode }}
+      prepared_variants: ${{ steps.tag-route.outputs.prepared_variants }}
+      missing_variants: ${{ steps.tag-route.outputs.missing_variants }}
+      prepared_plan: ${{ steps.tag-route.outputs.prepared_plan }}
       owned: ${{ steps.pick.outputs.owned }}
       runner: ${{ steps.pick.outputs.runner }}
       alternate: ${{ steps.pick.outputs.alternate }}
@@ -260,7 +275,7 @@ jobs:
         if: github.event_name == 'push' && github.repository == 'manaflow-ai/cmux'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -IB .github/scripts/public_release_tag.py
+        run: python3 -IB .github/scripts/public_release_tag.py --reuse-bridge
 
       - name: Mint the owned-pool routing token
         id: route-token
@@ -305,7 +320,8 @@ jobs:
         run: python3 scripts/ci/signing_runner.py
 
   resolve-variants:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: pick-sign-runner
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions: {}
     timeout-minutes: 5
@@ -320,11 +336,38 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VARIANTS: ${{ inputs.variants }}
+          REUSE_MODE: ${{ needs.pick-sign-runner.outputs.reuse_mode }}
+          MISSING_VARIANTS: ${{ needs.pick-sign-runner.outputs.missing_variants }}
         run: |
           set -euo pipefail
           mode="all"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VARIANTS:-}" ]; then
             mode="$INPUT_VARIANTS"
+          fi
+          if [ "$EVENT_NAME" = "push" ] && [ "${REUSE_MODE:-}" = "partial" ] && [ -n "${MISSING_VARIANTS:-}" ]; then
+            matrix="["
+            sep=""
+            primary=""
+            for v in $MISSING_VARIANTS; do
+              case "$v" in
+                arm64) arch="arm64" ;;
+                x86_64) arch="x86_64" ;;
+                universal) arch="arm64 x86_64" ;;
+                *) echo "Unsupported missing release variant: $v" >&2; exit 1 ;;
+              esac
+              matrix="${matrix}${sep}{\"variant\":\"${v}\",\"arch\":\"${arch}\"}"
+              sep=","
+              [ -n "$primary" ] || primary="$v"
+            done
+            matrix="${matrix}]"
+            {
+              echo "mode=partial"
+              echo "matrix=$matrix"
+              echo "variants=arm64 x86_64 universal"
+              echo "primary_variant=$primary"
+            } >> "$GITHUB_OUTPUT"
+            echo "Release variant mode: partial (building missing only: $MISSING_VARIANTS; primary=$primary)"
+            exit 0
           fi
           case "$mode" in
             all)
@@ -581,6 +624,51 @@ jobs:
         with:
           node-version-file: .node-version-22
 
+      - name: Install build deps (release packaging)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 6
+        shell: bash
+        env:
+          RELEASE_CREATE_DMG_KIT_SHA256: ${{ vars.RELEASE_CREATE_DMG_KIT_SHA256 }}
+        run: |
+          set -euo pipefail
+          # Select Xcode exported DEVELOPER_DIR. Resolve its tools without calling Apple.
+          for tool in notarytool stapler; do
+            xcrun --find "$tool" >/dev/null || { echo "::error::Selected Xcode lacks $tool"; exit 1; }
+          done
+          for tool in codesign ditto hdiutil spctl; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing release tool: $tool"; exit 1; }
+          done
+          CMUX_NODE_BIN="$(command -v node)" || { echo "::error::Missing setup-node binary"; exit 1; }
+          expected="v$(tr -d '[:space:]' < .node-version-22)"
+          actual="$("$CMUX_NODE_BIN" --version)" || { echo "::error::Cannot run Node $expected"; exit 1; }
+          [[ "$actual" == "$expected" ]] || { echo "::error::Release Node requires $expected, found $actual"; exit 1; }
+
+          # See docs/ci/release-packaging-tools.md for the private kit and rollout.
+          # Reused Macs can hold an earlier install. Neither route reads that prefix.
+          RUNNER_TEMP="$(mktemp -d "$RUNNER_TEMP/release-packaging.XXXXXX")"
+          export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          if ! bash scripts/cmux-next/restore-release-dmg-kit.sh "$CMUX_NODE_BIN"; then
+            echo "::notice::Using pinned npm fallback for create-dmg $CREATE_DMG_VERSION"
+            mkdir -p "$npm_config_prefix"
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" --fetch-retries=2 --fetch-timeout=30000
+          fi
+          wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
+          mkdir -p "$wrapper_dir"
+          cat > "$wrapper_dir/create-dmg" <<EOF
+          #!/usr/bin/env bash
+          exec "$CMUX_NODE_BIN" "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" "\$@"
+          EOF
+          chmod +x "$wrapper_dir/create-dmg"
+          actual="$("$wrapper_dir/create-dmg" --version)" || { echo "::error::Unable to run create-dmg $CREATE_DMG_VERSION"; exit 1; }
+          if [[ "$actual" != "$CREATE_DMG_VERSION" ]]; then
+            echo "::error::Expected create-dmg $CREATE_DMG_VERSION, found $actual"
+            exit 1
+          fi
+          echo "Release packaging ready: create-dmg $actual with Node $expected"
+          echo "CMUX_RELEASE_DMG_BIN=$wrapper_dir/create-dmg" >> "$GITHUB_ENV"
+          echo "$wrapper_dir" >> "$GITHUB_PATH"
+
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         shell: bash
@@ -609,18 +697,6 @@ jobs:
           test -n "$CMUX_TUI_RUST_TOOLCHAIN"
           ensure_rust_toolchain "$CMUX_TUI_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
           ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
-          CMUX_NODE_BIN="$(command -v node)"
-          export npm_config_prefix="$RUNNER_TEMP/npm-global"
-          mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
-          wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
-          mkdir -p "$wrapper_dir"
-          cat > "$wrapper_dir/create-dmg" <<EOF
-          #!/usr/bin/env bash
-          exec "$CMUX_NODE_BIN" "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" "\$@"
-          EOF
-          chmod +x "$wrapper_dir/create-dmg"
-          echo "$wrapper_dir" >> "$GITHUB_PATH"
 
       - name: Set up Go for bundled daemons
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -645,6 +721,11 @@ jobs:
           fi
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
+
+      - name: Verify pinned release toolchains and Xcode notary tools before compile
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 1
+        run: python3 -IB scripts/release_toolchain_preflight.py
 
       - name: Build in-tree acpmux for the app bundle
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1130,7 +1211,9 @@ jobs:
             echo "Release provisioning profile is not a Developer ID all-devices profile" >&2
             exit 1
           fi
-          cp "$TMP_PROFILE" "$PROFILE_PATH"
+          # mktemp makes the decoded profile 0600 and cp keeps that mode, so the shipped app
+          # had a profile other users cannot read (run 49676786085). Every user must read it.
+          install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
 
       - name: Strip release binaries
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1226,40 +1309,101 @@ jobs:
           # notarytool authenticates with the team App Store Connect API key.
           # The decoded key stays in a private temp dir removed on exit.
           NOTARY_TMP="$(mktemp -d "$RUNNER_TEMP/cmux-notary.XXXXXX")"
-          trap 'rm -rf "$NOTARY_TMP"' EXIT
+          # Keep the check annotation useful even when the full log isn't available.
+          # Never include the command, key arguments or arbitrary Apple output in it.
+          finish_notarization() {
+            local rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::Release $RELEASE_VARIANT failed during $phase (exit $rc)" >&2
+            fi
+            rm -rf "$NOTARY_TMP"
+            exit "$rc"
+          }
+          phase="notary preflight"
+          trap finish_notarization EXIT
+          submit_failure() {
+            local rc=$1
+            if grep -Eiq 'timed out|Timeout of |connectTimeout|NSURLErrorDomain Code=-1001([^0-9]|$)' "$NOTARY_TMP/submit.err"; then
+              phase="$phase (timeout)"
+            elif grep -Eq 'NSURLErrorDomain Code=-(1005|1200)([^0-9]|$)' "$NOTARY_TMP/submit.err"; then
+              phase="$phase (transport error)"
+            fi
+            cat "$NOTARY_TMP/submit.err" >&2
+            exit "$rc"
+          }
+          # Detect missing packaging or ticket tools before spending an Apple wait.
+          for tool in notarytool stapler; do
+            phase="locate $tool"
+            xcrun --find "$tool" >/dev/null
+          done
+          for tool in create-dmg hdiutil spctl; do
+            phase="locate $tool"
+            command -v "$tool" >/dev/null
+          done
+          phase="check create-dmg path"
+          # Not a bare [[ ]]: macOS /bin/bash 3.2, which runs this step, does not stop -e on its failure.
+          [ "$(command -v create-dmg)" = "$CMUX_RELEASE_DMG_BIN" ] || exit 1
+          APP_PATH="build-universal/Build/Products/Release/cmux.app"
+          # verify-dmg-artifact.sh refuses a shipped app with an entry other users cannot read.
+          # Check the source app now, before both Apple waits: run 49676786085 found a 0600
+          # embedded.provisionprofile only after Apple had accepted the app and the DMG.
+          phase="check the app is readable by every user"
+          unreadable="$(find "$APP_PATH" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print)"
+          if [ -n "$unreadable" ]; then
+            printf 'App has entries other users cannot read:\n%s\n' "$unreadable" >&2
+            exit 1
+          fi
+          # Only an image created by this invocation can become the signed DMG.
+          phase="prepare DMG directory"
+          mkdir "$NOTARY_TMP/dmg"
+          phase="notary authentication"
           source ./scripts/ci/lib/notary-auth.sh
           notary_auth_init "$NOTARY_TMP"
-          APP_PATH="build-universal/Build/Products/Release/cmux.app"
           ZIP_SUBMIT="cmux-notary.zip"
           DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
+          phase="archive app"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_SUBMIT"
-          APP_SUBMIT_JSON="$(xcrun notarytool submit "$ZIP_SUBMIT" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json)"
+          phase="app submission or wait"
+          APP_SUBMIT_JSON="$(xcrun notarytool submit "$ZIP_SUBMIT" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
+          cat "$NOTARY_TMP/submit.err" >&2
+          phase="parse app verdict"
           APP_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$APP_SUBMIT_JSON")"
           APP_STATUS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$APP_SUBMIT_JSON")"
           if [ "$APP_STATUS" != "Accepted" ]; then
+            phase="app verdict"
+            case "$APP_STATUS" in Invalid|Rejected|"In Progress") phase="$phase ($APP_STATUS)" ;; esac
             echo "App notarization failed with status: $APP_STATUS" >&2
             xcrun notarytool log "$APP_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
             exit 1
           fi
+          phase="staple app ticket"
           xcrun stapler staple "$APP_PATH"
+          phase="validate app ticket"
           xcrun stapler validate "$APP_PATH"
+          phase="assess app with Gatekeeper"
           spctl -a -vv --type execute "$APP_PATH"
           rm -f "$ZIP_SUBMIT"
+          # create-dmg keeps the app's modes. Every user on the Mac must be able to read it (verify-dmg-artifact.sh
+          # refuses owner-only entries; release run 49676786085 failed on a 0600 embedded.provisionprofile), as
+          # notarize-nightly-dmg.sh makes nightly's. Modes are not part of the signature, so this keeps the seal.
+          chmod -R u+rwX,go+rX,go-w "$APP_PATH"
           # create-dmg generates a styled drag-to-install DMG
+          phase="create DMG"
           create-dmg \
             --no-code-sign \
             "$APP_PATH" \
-            ./
+            "$NOTARY_TMP/dmg"
           # create-dmg emits an LZFSE (ULFO) image. Re-encode to LZMA (ULMO), as
           # nightly does: about a quarter smaller, and macOS 14+ mounts it.
           CREATED_DMGS=()
           while IFS= read -r -d '' dmg; do CREATED_DMGS+=("$dmg"); done \
-            < <(find . -maxdepth 1 -name 'cmux*.dmg' ! -name "$DMG_RELEASE" -print0)
+            < <(find "$NOTARY_TMP/dmg" -maxdepth 1 -type f -name 'cmux*.dmg' -print0)
           if [ "${#CREATED_DMGS[@]}" -ne 1 ]; then
             echo "Expected exactly one create-dmg image, found ${#CREATED_DMGS[@]}" >&2
             exit 1
           fi
           CREATED_DMG="${CREATED_DMGS[0]}"
+          phase="convert DMG"
           hdiutil convert "$CREATED_DMG" -quiet -format ULMO -ov -o "$DMG_RELEASE"
           rm -f "$CREATED_DMG"
           DMG_FORMAT="$(hdiutil imageinfo "$DMG_RELEASE" | awk -F': *' '/^Format:/ {print $2; exit}')"
@@ -1268,6 +1412,7 @@ jobs:
             exit 1
           fi
           # The Apple waits above can pass the keychain's short idle lock.
+          phase="sign DMG"
           ./scripts/ci/signing-keychain.sh unlock
           ./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" \
             --sign "$APPLE_SIGNING_IDENTITY" \
@@ -1275,20 +1420,29 @@ jobs:
           /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"
           # That was the last signature for the universal app. Delete the
           # keychain before anything runs the stapled app.
+          phase="delete signing keychain"
           ./scripts/ci/signing-keychain.sh delete
-          DMG_SUBMIT_JSON="$(xcrun notarytool submit "$DMG_RELEASE" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json)"
+          phase="DMG submission or wait"
+          DMG_SUBMIT_JSON="$(xcrun notarytool submit "$DMG_RELEASE" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
+          cat "$NOTARY_TMP/submit.err" >&2
+          phase="parse DMG verdict"
           DMG_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$DMG_SUBMIT_JSON")"
           DMG_STATUS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$DMG_SUBMIT_JSON")"
           if [ "$DMG_STATUS" != "Accepted" ]; then
+            phase="DMG verdict"
+            case "$DMG_STATUS" in Invalid|Rejected|"In Progress") phase="$phase ($DMG_STATUS)" ;; esac
             echo "DMG notarization failed with status: $DMG_STATUS" >&2
             xcrun notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
             exit 1
           fi
+          phase="staple DMG ticket"
           xcrun stapler staple "$DMG_RELEASE"
+          phase="validate DMG ticket"
           xcrun stapler validate "$DMG_RELEASE"
           # Apple is done with the universal app. Delete the decoded notary key,
           # then verify the exact stapled DMG without launching bundle code.
           notary_auth_forget "$NOTARY_TMP"
+          phase="verify final DMG"
           ./scripts/ci/verify-dmg-artifact.sh "$DMG_RELEASE" stable --require-stapled-app
 
       - name: Gate distribution with syspolicy_check
@@ -1472,6 +1626,7 @@ jobs:
 
   publish-release:
     permissions:
+      actions: read
       contents: write
     environment: release
     needs: [pick-sign-runner, resolve-variants, build-sign-notarize, build-sign-notarize-blacksmith]
@@ -1496,6 +1651,13 @@ jobs:
           pattern: cmux-release-variant-*
           merge-multiple: true
           path: release-stage
+
+      - name: Restore verified prepared variant bundles
+        if: needs.pick-sign-runner.outputs.reuse_mode == 'partial'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED_PLAN: ${{ needs.pick-sign-runner.outputs.prepared_plan }}
+        run: python3 -IB .github/scripts/public_release_tag.py --restore-plan "$PREPARED_PLAN" --dest release-stage
 
       - name: Compose stable Sparkle appcasts
         id: compose
