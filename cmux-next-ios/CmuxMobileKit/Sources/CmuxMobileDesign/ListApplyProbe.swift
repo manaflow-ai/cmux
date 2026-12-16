@@ -23,6 +23,9 @@ public final class ListApplyProbe {
     /// A tap on the status bar brought a list's first page back and the list went to its top:
     /// scrolling there (`animated`), or at once.
     public var onTopJump: (@MainActor (_ list: String, _ animated: Bool) -> Void)?
+    /// Set by the volatility bench: a list covered every row on screen with a picture of them
+    /// that fades out over `seconds` (the rows under it change at once, unseen).
+    public var onCrossfade: (@MainActor (_ list: String, _ seconds: TimeInterval) -> Void)?
     /// A list's scroll indicator was dragged to a place outside the pages it held: the rows there
     /// showed `ms` after the place was asked for.
     public var onSeek: (@MainActor (_ list: String, _ ms: Double) -> Void)?

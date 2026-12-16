@@ -419,6 +419,8 @@ final class WorkspacesVolatilityRig: NSObject {
         var motionExamples: [String] = []
         /// The first frames whose reader drifted: why the row moved (bench diagnosis).
         var driftExamples: [String] = []
+        /// Screens of rows the list faded from one set to another (a tap on the status bar).
+        var crossfades = 0
         /// Main-thread ms by named step of a list update (`ListApplyProbe.phase`: `ws.inbox`,
         /// `ws.model`, `ws.cell`, `ws.plan`, `ws.ls.*`) and the store's own writes (`store.write`).
         var stepMs: [String: Double] = [:]
@@ -524,6 +526,13 @@ final class WorkspacesVolatilityRig: NSObject {
         probe.onLeaving = { [weak self] list, id in
             guard list == "workspaces" else { return }
             self?.leavingSinceFrame.insert(id)
+        }
+        // Every row on screen changed under a picture of them that fades out: the frame of the
+        // change is not judged (no row there popped or vanished on screen), and it is counted.
+        probe.onCrossfade = { [weak self] list, _ in
+            guard list == "workspaces", let self else { return }
+            self.motionUnjudged = true
+            self.record { $0.crossfades += 1 }
         }
         probe.onValues = { [weak self] list, ids, animated in
             guard list == "workspaces" else { return }
@@ -1115,6 +1124,7 @@ final class WorkspacesVolatilityRig: NSObject {
         probe.onHeld = nil
         probe.onValues = nil
         probe.onLeaving = nil
+        probe.onCrossfade = nil
         probe.onPhase = nil
         let result = json(error: error)
         let data = (try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])) ?? Data()
@@ -1189,6 +1199,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.motionMax.merge(l.motionMax, uniquingKeysWith: max)
             total.motionFrames += l.motionFrames
             total.motionUnmeasured += l.motionUnmeasured
+            total.crossfades += l.crossfades
             total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
             total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
             total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
@@ -1276,7 +1287,7 @@ final class WorkspacesVolatilityRig: NSObject {
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "heldWhileMoving": l.held],
             "values": ["redrawn": l.valueRedraws, "animated": l.valueAnimated, "cellAnimationFrames": l.cellAnimationFrames],
-            "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
+            "motion": ["frames": l.motionFrames, "unmeasured": l.motionUnmeasured, "crossfades": l.crossfades, "snap": l.motion["snap", default: 0], "resize": l.motion["resize", default: 0],
                        "pop": l.motion["pop", default: 0], "vanish": l.motion["vanish", default: 0],
                        "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
             "droppedFrames": stats?.droppedFrames ?? 0,

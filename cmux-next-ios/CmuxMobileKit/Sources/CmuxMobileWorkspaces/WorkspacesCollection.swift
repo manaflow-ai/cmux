@@ -1080,6 +1080,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // (Nor for pages the list was sent to with no row of them on screen: `fillUnderScreen`.)
         // (Nor for the pages of a row to reveal: the list goes to that row.)
         let pageAnchor = pagesMoved && !topAfterPages && !listPlace.isSeeking && !jumpingToPages && revealing == nil ? readingAnchor() : nil
+        // The first page coming back for a tap on the status bar replaces every row on screen:
+        // what was drawn fades out over the list as it scrolls up to its top (`showTop`), so
+        // the rows never cut from one set to another in one frame.
+        let topCover = pagesMoved && topAfterPages ? coverForTop() : nil
         pagesChanging = pagesMoved
         applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated, live: live)
         pagesChanging = false
@@ -1089,6 +1093,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         if pagesMoved, topAfterPages, let collectionView {
             topAfterPages = false
             showTop(of: collectionView)
+            if let topCover { fadeTopCover(topCover) }
+        } else {
+            topCover?.removeFromSuperview()
         }
         if let revealing { showRevealed(revealing) }
         // Changed rows: the cells on screen take their new value in place (only a
@@ -1147,6 +1154,32 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         animatedTopJumpCount += 1
         collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: top), animated: true)
     }
+
+    /// A picture of the list as drawn now, over it in its superview (nil: Reduce Motion, or no
+    /// picture). Nothing under it is hidden: the rows the list shows next are drawn beneath it.
+    private func coverForTop() -> UIView? {
+        guard !UIAccessibility.isReduceMotionEnabled, let collectionView, let host = collectionView.superview,
+              let cover = collectionView.snapshotView(afterScreenUpdates: false) else { return nil }
+        cover.frame = collectionView.frame
+        cover.isUserInteractionEnabled = false
+        host.insertSubview(cover, aboveSubview: collectionView)
+        topCovers += 1
+        #if DEBUG
+        ListApplyProbe.shared.onCrossfade?("workspaces", Self.structureDuration)
+        #endif
+        return cover
+    }
+
+    private func fadeTopCover(_ cover: UIView) {
+        UIView.animate(withDuration: Self.structureDuration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            cover.alpha = 0
+        } completion: { _ in
+            cover.removeFromSuperview()
+        }
+    }
+
+    /// Taps on the status bar whose page change faded the rows that were on screen (tests).
+    private(set) var topCovers = 0
 
     /// Screens below the top the list scrolls up from after a tap on the status bar (`showTop`).
     static let topLead: CGFloat = 2

@@ -424,6 +424,9 @@ import UIKit
         turn()
         #expect(host.list.topJumpCount == 1)
         #expect(host.list.animatedTopJumpCount == 1)
+        // The rows that were on screen fade out over the first page's: the swap is never a cut
+        // (the volatility bench's to-top: 9 rows popped and 10 vanished in one frame, 2026-12-16).
+        #expect(host.list.topCovers == 1)
         // On its way: no further from the top than the lead it started with, and a row. Laid out at the lead,
         // the rows there are measured (the list's 44 pt estimate becomes their height) and UIKit keeps them in
         // place by moving the offset: 9.33 pt on the fleet's iPhone 17 Pro (T54). `restore` notes the same
