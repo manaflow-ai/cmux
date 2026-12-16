@@ -1260,7 +1260,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(line(verdict, "needs"), line(gate, "needs").replace("]", ", verify-final-dmg-nightly]"))
         # A runner of its own, never the gate's Mac, and never Blacksmith (nightlies run only on ours).
         runs_on = line(verdict, "runs-on")
-        self.assertIn("'mac-nightly-only'", runs_on)
+        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("route-visual-gate-nightly", runs_on)

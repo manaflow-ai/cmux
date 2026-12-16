@@ -273,7 +273,7 @@ def test_rc_app_build_avoids_bespoke_xl_builder_label():
     # which can strand attempt 1 before steps start when that narrow pool is unhealthy.
     route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
     assert "glaeda-nightly-only-xl-builder" not in route
-    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'mac-nightly-only' }}")
+    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
     for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly"):
         assert "glaeda-nightly-only-xl-builder" not in job_block(name)
 
