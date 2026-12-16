@@ -39,6 +39,11 @@ extension TerminalModel {
         controller?.fling(velocity: velocity)
     }
 
+    /// A fling up that runs out `pages` screens below the oldest row held.
+    public func benchFlingToNearTop(leaving pages: CGFloat = 0.5) {
+        controller?.flingToNearTop(leaving: pages)
+    }
+
     /// A tap on Jump to bottom.
     public func benchJumpToBottom() {
         controller?.scrollToBottom(animated: true)

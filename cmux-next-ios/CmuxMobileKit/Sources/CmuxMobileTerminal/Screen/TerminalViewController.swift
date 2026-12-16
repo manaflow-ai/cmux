@@ -440,6 +440,25 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         return "; place check: the reader's rows are not within 12 rows of row \(placed.row), \(unread) unread \(about)"
     }
 
+    /// The numbered line at the top of the band a person reads, and that row's top below the
+    /// band's (`TerminalScrollProbe.tracksTop`): the fake Mac's history lines are "+ 009132  let …".
+    ///
+    /// Not read while Ghostty's viewport is on its way to the rows last asked for: a row is read
+    /// through the viewport as last reported, and between a request and its report that is some
+    /// rows off (a line 25 rows away for one frame, each time a fling's viewport moved on).
+    private var probeTopLine: (number: Int, below: CGFloat)? {
+        guard !model.isTUI, cell.height > 0, document != nil, scrollbar.total > 0, scrollbar.offset == viewportTop else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.contentInset.top
+        let index = Int(ceil(max(0, top) / cell.height))
+        guard let text = rowReader.text(TerminalAbsoluteRow(originRow + index)) else { return nil }
+        let digits = text.drop { !$0.isNumber }.prefix { $0.isNumber }
+        guard digits.count == 6, let number = Int(digits) else { return nil }
+        return (number, CGFloat(index) * cell.height - top)
+    }
+
+    /// How far rebuilds have moved the content under the page (`placeRebuiltRows`), for the probe.
+    private var probeContentMoved: CGFloat = 0
+
     /// How the frames since the last sample were placed.
     private var placeDebug = ""
 
@@ -487,6 +506,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.bandAtEnd = scroll.isFollowing && scrollView.isDecelerating && !scrollView.isTracking && !sample.displaced
             && surface.frame.minY <= legibleTop + 0.5 && surface.frame.maxY < legibleBottom
             && scrollView.contentSize.height - surface.frame.maxY <= CGFloat(sample.spareRows) * cell.height
+        sample.decelerating = scrollView.isDecelerating && !scrollView.isTracking
+        sample.rebuilding = rebuild != nil || replayGate.isReplaying || rebuildAwaitsReport
+        sample.contentMoved = probeContentMoved
+        if TerminalScrollProbe.shared?.tracksTop == true, !sample.rebuilding, sample.decelerating || sample.phase == .reading || scrollView.isTracking {
+            sample.topLine = probeTopLine
+        }
         // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).
         if readRows {
             sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ await=%@ presents=%d place=%@",
@@ -2502,6 +2527,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard let document else { return }
         let moved = document.contentY(ofRow: topRow + rowShift, cellHeight: cell.height) - topRowY
         if stillScrolls, freezeView != nil { stillTop += moved }
+        #if DEBUG
+        probeContentMoved += moved
+        #endif
         if scroll.isInteracting {
             // From the offset before the measure: a shorter document clamps it first.
             settingOffset = true
@@ -2590,6 +2618,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let asked = surface.readScreenRows { [weak self] rows in
             guard let self, self.replayRowsEpoch == epoch, self.replayRows?.back == false else { return }
             self.replayRows = (true, rows)
+            #if DEBUG
+            if self.heardMidReplayReport(rows: rows?.count ?? 0) { return }
+            #endif
             guard self.placeAwaitsRows else { return }
             if self.rebuildAwaitsReport {
                 self.placeRebuiltRows()
@@ -2602,6 +2633,31 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if !asked { replayRows = (true, nil) }
         return !asked
     }
+
+    #if DEBUG
+    /// The bench's (`TerminalScrollProbe.midReplayReports`): the rows read for a replay are back
+    /// (`rows` of them, counted off the main thread), someone holds the page, and the screen hears
+    /// the count of the replay's first 7/8 now, as a report taken inside the replay and heard
+    /// after its last batch. The count it had, when that was the replay's own already, is heard
+    /// again behind it, as the replay's own comes behind one from inside. True when it was heard.
+    private func heardMidReplayReport(rows: Int) -> Bool {
+        guard rebuildAwaitsReport, !reportOverdue, let rebuild, rows > rebuild.total,
+              TerminalScrollProbe.shared?.handsMidReplayReport() == true else { return false }
+        let heard = scrollbar
+        let part = rebuild.total + (rows - rebuild.total) * 7 / 8
+        guard part > rebuild.total, part < rows else { return false }
+        probeNote("bench: a report from inside the replay, \(part) of \(rows) rows (heard so far: \(heard.total))")
+        scrollbarReported(total: part, offset: max(0, part - heard.visible), visible: heard.visible)
+        if heard.total > part {
+            DispatchQueue.main.async { [weak self] in
+                // (Unless the terminal's next report came first.)
+                guard let self, self.scrollbar.total == part else { return }
+                self.scrollbarReported(total: heard.total, offset: heard.offset, visible: heard.visible)
+            }
+        }
+        return true
+    }
+    #endif
 
     /// The rows read for this replay, once. Nil when the read is not back and a deadline places
     /// the reader now: by the rows that can be read one by one (near the screen) and the end's
@@ -4212,6 +4268,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         #if DEBUG
         sizingLog.notice("scroll: settled -> \(String(describing: self.scroll.state), privacy: .public) (offset \(Int(self.scrollView.contentOffset.y), privacy: .public), bottom \(Int(self.maxOffsetY), privacy: .public))")
+        probeNote(String(format: "settled -> %@ (off=%.0f of %.0f, %.1f rows above the bottom)", String(describing: scroll.state),
+                         scrollView.contentOffset.y, maxOffsetY, (maxOffsetY - scrollView.contentOffset.y) / cell.height))
         #endif
         applyScroll()
     }
@@ -4380,8 +4438,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// top of the rows held, slowing through the last screen the way a
     /// reader's fling into the top does (`historyfling`). The demo fling
     /// keeps `velocity * 0.998^ms`, so it travels `velocity / 2.002` points.
-    func flingToNearTop() {
-        let distance = scrollView.contentOffset.y + scrollView.contentInset.top - scrollView.bounds.height / 2
+    func flingToNearTop(leaving pages: CGFloat = 0.5) {
+        let distance = scrollView.contentOffset.y + scrollView.contentInset.top - scrollView.bounds.height * pages
         guard distance > 0 else { return }
         fling(velocity: -distance * 2.002)
     }

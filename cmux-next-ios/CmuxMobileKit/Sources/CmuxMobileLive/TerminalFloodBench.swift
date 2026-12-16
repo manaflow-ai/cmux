@@ -35,6 +35,10 @@ import SwiftUI
 ///   Every eighth such frame reaches the phone in three pieces, a render apart, cut after
 ///   each change of the region (a PTY read ends anywhere): the cursor stands at the screen's
 ///   home between them.
+/// - `-CmuxMobileFloodBenchAgentStyle stream` (agent): a program that prints in bursts, as a
+///   busy agent's tool output comes: a heading, then 3 to 120 numbered lines 4 to 30 ms apart,
+///   then a pause of 50 ms to 1.2 s, and again. Plain lines at the prompt's place, most of them
+///   longer than a phone's row, and no live area. The same lines on every run.
 /// - `-CmuxMobileFloodBenchNoFocus`: the agent workload types without giving the terminal the
 ///   keyboard (no software keyboard, no input delegate).
 /// - `-CmuxMobileFloodBenchPrefillRows 14000` (agent): a long session. That many lines of tool
@@ -49,8 +53,26 @@ import SwiftUI
 ///   no keys are typed. `TerminalScrollProbe` measures every frame (hitches per phase, frames
 ///   placed where their rows do not belong, a reader's rows moving, blank rows, how far the page
 ///   is behind while it follows) and the summary gets `scroll`. `touch` measures the same with
-///   no script, for gestures from outside (a finger, a UI test).
+///   no script, for gestures from outside (a finger, a UI test). `far` (with a history): the
+///   page is flung to the oldest row held, again and again, until it rests 10,000 rows above the
+///   newest; the phase label then reads `far-1` and the bench waits for Jump to bottom (a UI
+///   test's tap on the pill), twice. A third time it taps Jump to bottom itself, 150 ms after
+///   older rows were asked for, so their replay lands in the glide. `mark` (with a history):
+///   for a finger's fling that crosses a rebuild. The phase label reads `pull` (the phone holds
+///   the screen alone: a flick up there brings the first older rows), then three times the page
+///   is put a page below where older rows are asked for and the label reads `mark-N`:
+///   a flick up from outside crosses that line, and the rows arrive in its deceleration
+///   (with `-CmuxMobileOlderRowsByPlace`: asked by the page's speed, the bench's own flings to
+///   that place bring the rows before the flick).
+///   `-CmuxMobileFloodBenchScrollTrackTop`: the probe also reads the line at the top of the page
+///   on every frame of a deceleration (`fling` in the report).
+///   `-CmuxMobileFloodBenchMidReplayReport`: after a replay's last batch (the first one's apart)
+///   the screen hears a row count taken inside it first (7/8 of its rows), as the renderer's
+///   report can come.
 /// - `-CmuxMobileFloodBenchSeconds 10`: flood length (26 with a scroll script).
+/// - `-CmuxMobileFloodBenchIdleSeconds 12`: the idle phase's length (3), and the phase label
+///   reads `ready` once it began (the history is in, nothing arrives): time for a gesture from
+///   outside before the flood.
 /// - `-CmuxMobileFloodBenchHost tab`: host the terminal as a workspace tab does (`TerminalTabPage`),
 ///   not on the DEBUG screen under a navigation bar.
 /// - `-CmuxMobileFloodBenchHistoryRows 9000` (agent): a session that was long before the phone
@@ -207,6 +229,7 @@ final class TerminalFloodBench {
             agentHz: defaults.integer(forKey: "CmuxMobileFloodBenchAgentHz"),
             agentCodex: defaults.string(forKey: "CmuxMobileFloodBenchAgentStyle") == "codex",
             agentWide: defaults.string(forKey: "CmuxMobileFloodBenchAgentStyle") == "wide",
+            agentStream: defaults.string(forKey: "CmuxMobileFloodBenchAgentStyle") == "stream",
             historyRows: isAgent ? defaults.integer(forKey: "CmuxMobileFloodBenchHistoryRows") : 0,
             linkDelay: defaults.double(forKey: "CmuxMobileFloodBenchLinkMs") / 1000
         )
@@ -278,6 +301,8 @@ final class TerminalFloodBench {
             // `-CmuxMobileFloodBenchScrollNoRows`: frame times only, no pixel read per frame (a hitch run on a phone).
             let readRows = !CommandLine.arguments.contains("-CmuxMobileFloodBenchScrollNoRows")
             scrollProbe.sample = { [weak model] in model?.benchScrollSample(readRows: readRows) }
+            scrollProbe.tracksTop = CommandLine.arguments.contains("-CmuxMobileFloodBenchScrollTrackTop")
+            scrollProbe.midReplayReports = CommandLine.arguments.contains("-CmuxMobileFloodBenchMidReplayReport")
             scrollProbe.start()
         }
         let thumbs = scrollMode != nil && UserDefaults.standard.bool(forKey: "CmuxMobileFloodBenchThumb") ? Task { [weak self] in
@@ -327,12 +352,16 @@ final class TerminalFloodBench {
             phases[phase, default: []].append(row)
             log("\(phase) t=\(index) mainCPU=\(row["mainCPUms"]!)ms ping p50/p99/max=\(row["pingP50ms"]!)/\(row["pingP99ms"]!)/\(row["pingMaxms"]!) presents=\(row["presents"]!) processedKB=\(row["processedKB"]!) echoes=\(now.echoLatencies.count) echo p50/max=\(row["echoP50ms"] ?? "-")/\(row["echoMaxms"] ?? "-") pending=\(now.pendingEchoes)")
         }
-        for index in 0..<3 { await second("idle", index) }
+        let idle = UserDefaults.standard.integer(forKey: "CmuxMobileFloodBenchIdleSeconds")
+        if idle > 0 { phase = "ready" }
+        for index in 0..<(idle > 0 ? idle : 3) { await second("idle", index) }
         let floodStart = clock.now
         daemon.startFlood()
         scrollProbe.flooding = true
         phase = "flood"
-        let scrolling = scrollMode == "script" ? Task { await self.scrollScript(flood: true) } : nil
+        let scrolling = scrollMode == "script" ? Task { await self.scrollScript(flood: true) }
+            : scrollMode == "far" ? Task { await self.farScript() }
+            : scrollMode == "mark" ? Task { await self.markScript() } : nil
         for index in 0..<floodSeconds { await second("flood", index) }
         await scrolling?.value
         daemon.stopFlood()
@@ -447,6 +476,125 @@ final class TerminalFloodBench {
         await step("fast fling up", expect: .reading, hold: 1) { model.benchFling(velocity: -7000) }
         await step("fling down", expect: .reading, hold: 1) { model.benchFling(velocity: 2500) }
         await step("jump to bottom", expect: .following, hold: 1) { model.benchJumpToBottom() }
+    }
+
+    /// Puts the page where a finger's fling up crosses the line older rows are asked at
+    /// (`-CmuxMobileFloodBenchScroll mark`, with a history), so the rows arrive while UIKit
+    /// decelerates. `pull`: the phone holds the screen alone, and a flick up brings the first
+    /// 2,000. `mark-N`: the page rests nine pages below the oldest row held (the rows
+    /// are asked for at eight), and waits for the flick. Each wait ends when a replay was laid out
+    /// and the page is at rest again.
+    private func markScript() async {
+        let clock = ContinuousClock()
+        func rest(_ seconds: Double) async { try? await clock.sleep(for: .milliseconds(Int(seconds * 1000))) }
+        /// Waits for a finger's fling from outside to bring older rows, and for the page to rest after it.
+        func flicked(_ name: String, expect: TerminalScrollProbe.Phase?) async {
+            scrollProbe.step = name
+            let asked = scrollProbe.notes(containing: "older rows asked"), laid = scrollProbe.notes(containing: "replay laid out")
+            phase = name
+            let deadline = clock.now + .seconds(20)
+            while clock.now < deadline, scrollProbe.notes(containing: "older rows asked") == asked
+                    || scrollProbe.notes(containing: "replay laid out") == laid {
+                try? await clock.sleep(for: .milliseconds(20))
+            }
+            let fetched = scrollProbe.notes(containing: "replay laid out") > laid
+            await rest(0.3)
+            await scrollProbe.settled()
+            await rest(2)
+            let phaseNow = model.benchScrollSample(readRows: false)?.phase
+            scrollSteps.append(["step": name, "flood": true, "phase": phaseNow?.rawValue ?? "-", "expected": expect?.rawValue ?? "any",
+                                "ok": fetched && (expect == nil || phaseNow == expect)])
+            log("scroll mark \(name): fetched \(fetched), \(phaseNow?.rawValue ?? "-")")
+            phase = "flood"
+        }
+        await rest(2)
+        // (A page as short as the screen is at its bottom wherever it rests: it follows.)
+        await flicked("pull", expect: nil)
+        for round in 1...3 {
+            scrollProbe.step = "to the mark \(round)"
+            // (Three times: a long fling's frames add up some way short of its distance, and a
+            // flick from further off than nine pages can end before the line.)
+            for _ in 0..<3 {
+                model.benchFlingToNearTop(leaving: 9)
+                await scrollProbe.settled()
+                await rest(0.3)
+            }
+            await rest(0.7)
+            await flicked("mark-\(round)", expect: .reading)
+        }
+    }
+
+    /// A reader far up a long session who comes back with Jump to bottom (`-CmuxMobileFloodBenchScroll far`,
+    /// with a history). The page is flung to the oldest row held until it rests 10,000 rows above
+    /// the newest (each fling brings 2,000 older rows); then the phase label reads `far-1` and the
+    /// bench waits for Jump to bottom from outside (a UI test's tap on the pill). Twice. The third
+    /// time it flings up once more and taps Jump to bottom itself 150 ms after older rows were
+    /// asked for, so their replay lands in the glide. After each jump the page is watched for
+    /// 4 s: it follows, and it is on the last row.
+    private func farScript() async {
+        let clock = ContinuousClock()
+        func rest(_ seconds: Double) async { try? await clock.sleep(for: .milliseconds(Int(seconds * 1000))) }
+        func page() -> (rowsUp: Double, belowPt: Double, pagesDown: Double, phase: TerminalScrollProbe.Phase?) {
+            guard let sample = model.benchScrollSample(readRows: false), sample.cellHeight > 0 else { return (0, 0, 0, nil) }
+            let below = Double(sample.bottomY - sample.offsetY)
+            let viewport = max(1, Double(sample.legibleBottom - sample.legibleTop))
+            return (below / Double(sample.cellHeight), below, Double(sample.legibleTop) / viewport, sample.phase)
+        }
+        /// A fling toward the oldest row held that asks for older rows on its way: through the
+        /// rows held when they are many pages, else a short one (within a few pages of the oldest
+        /// row any move asks).
+        func flingUp() {
+            if page().pagesDown > 12 { model.benchFlingToNearTop() } else { model.benchFling(velocity: -3000) }
+        }
+        func climb(_ name: String) async {
+            scrollProbe.step = name
+            for _ in 0..<20 where page().rowsUp < 10_000 {
+                flingUp()
+                await scrollProbe.settled()
+                await rest(0.7)
+            }
+        }
+        /// The page after a Jump to bottom: following within `seconds`, then watched for 3 s.
+        func landed(_ name: String, rowsUp: Double, within seconds: Double) async {
+            let deadline = clock.now + .milliseconds(Int(seconds * 1000))
+            while page().phase != .following, clock.now < deadline { try? await clock.sleep(for: .milliseconds(20)) }
+            let followed = page().phase == .following
+            var nearest = Double.infinity, farthest = 0.0, left = false
+            for _ in 0..<80 {
+                try? await clock.sleep(for: .milliseconds(50))
+                let now = page()
+                if now.phase != .following { left = true }
+                nearest = min(nearest, now.belowPt)
+                farthest = max(farthest, now.belowPt)
+            }
+            let ok = followed && !left && nearest <= 0.5 && rowsUp >= 10_000
+            scrollSteps.append(["step": name, "flood": true, "phase": page().phase?.rawValue ?? "-", "expected": "following", "ok": ok,
+                                "rowsUp": rowsUp.rounded(), "nearestBelowPt": (nearest * 10).rounded() / 10,
+                                "farthestBelowPt": (farthest * 10).rounded() / 10])
+            log("scroll far \(name): from \(Int(rowsUp)) rows up, followed \(followed), left \(left), below \(nearest) to \(farthest) pt")
+        }
+        await rest(2)
+        for round in 1...2 {
+            await climb("climb \(round)")
+            await rest(1)
+            let up = page().rowsUp
+            scrollProbe.step = "jump \(round)"
+            phase = "far-\(round)"
+            await landed("jump \(round)", rowsUp: up, within: 30)
+            phase = "flood"
+        }
+        await climb("climb 3")
+        await rest(1)
+        let up = page().rowsUp
+        scrollProbe.step = "jump 3"
+        let asked = scrollProbe.notes(containing: "older rows asked")
+        flingUp()
+        let deadline = clock.now + .seconds(8)
+        while scrollProbe.notes(containing: "older rows asked") == asked, clock.now < deadline { try? await clock.sleep(for: .milliseconds(5)) }
+        let fetched = scrollProbe.notes(containing: "older rows asked") > asked
+        await rest(0.15)
+        model.benchJumpToBottom()
+        await landed("jump 3", rowsUp: fetched ? up : 0, within: 10)
     }
 
     /// The terminal's frame log (`-CmuxMobileFrameLog`, `Documents/frame-log.ndjson`) over the
@@ -608,6 +756,8 @@ final class FloodDaemon: @unchecked Sendable {
     let agentLiveRows: Int
     /// The agent CLI's renders a second.
     let agentHz: Int
+    /// A program printing in bursts, not an agent CLI's screen (`AgentScreen.plain`).
+    let agentStream: Bool
     private let agentLock = NSLock()
     private var agentScreen = AgentScreen()
     /// The fake PTY's grid, columns and rows (agent workload).
@@ -618,7 +768,9 @@ final class FloodDaemon: @unchecked Sendable {
     var emittedTotal: Int { lock.withLock { emitted } }
 
     init(corpus: Data, bytesPerSecond: Double, chunk: Int, topline: Bool, agentLiveRows: Int = 0, agentLines: Int = 0,
-         agentHz: Int = 0, agentCodex: Bool = false, agentWide: Bool = false, historyRows: Int = 0, linkDelay: Double = 0) {
+         agentHz: Int = 0, agentCodex: Bool = false, agentWide: Bool = false, agentStream: Bool = false, historyRows: Int = 0,
+         linkDelay: Double = 0) {
+        self.agentStream = agentStream && agentLiveRows > 0
         self.historyRows = agentLiveRows > 0 ? max(0, historyRows) : 0
         self.linkDelay = max(0, linkDelay)
         self.agentLiveRows = agentLiveRows
@@ -635,11 +787,16 @@ final class FloodDaemon: @unchecked Sendable {
         agentScreen.linesPerRender = max(0, agentLines)
         agentScreen.throughRegion = agentCodex
         agentScreen.wide = agentWide
+        agentScreen.plain = self.agentStream
         if self.historyRows > 0 {
             // The session as it was before the phone opened it: its rows are the Mac's alone.
             agentScreen.keepsHistory = true
-            agentScreen.write(lines: self.historyRows)
-            _ = agentScreen.redraw(rows: agentLiveRows)
+            if self.agentStream {
+                agentScreen.streamed(lines: self.historyRows)
+            } else {
+                agentScreen.write(lines: self.historyRows)
+                _ = agentScreen.redraw(rows: agentLiveRows)
+            }
         }
     }
 
@@ -871,7 +1028,7 @@ final class FloodDaemon: @unchecked Sendable {
 
     func startFlood() {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "flood-bench.daemon", qos: .userInitiated))
-        timer.schedule(deadline: .now(), repeating: .milliseconds(agentLiveRows > 0 ? max(1, 1000 / agentHz) : topline ? 10 : 2))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(agentStream ? 4 : agentLiveRows > 0 ? max(1, 1000 / agentHz) : topline ? 10 : 2))
         floodStart = CACurrentMediaTime()
         floodEmitted = 0
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -888,6 +1045,13 @@ final class FloodDaemon: @unchecked Sendable {
 
     private func tick() {
         guard lock.withLock({ flooding }) else { return }
+        if agentStream {
+            agentLock.withLock {
+                let lines = agentScreen.stream(at: CACurrentMediaTime())
+                if !lines.isEmpty { main.push([output(Data(lines.utf8))]) }
+            }
+            return
+        }
         if agentLiveRows > 0 {
             agentLock.withLock {
                 if !agentPieces.isEmpty {
@@ -980,6 +1144,97 @@ struct AgentScreen {
     }
     private var regionFrames = 0
     private var primed = false
+    /// A program that prints lines at the prompt's place and draws no live area (`stream`).
+    var plain = false
+    /// When the stream's next line is due, the lines left in its burst, the lines so far.
+    private var streamDue = 0.0
+    private var streamLeft = 0
+    private var streamCount = 0
+    private var streamSeed: UInt64 = 0x9E37_79B9_7F4A_7C15
+
+    /// The next of the stream's choices, below `count`: the same ones on every run (SplitMix64).
+    private mutating func pick(_ count: Int) -> Int {
+        streamSeed &+= 0x9E37_79B9_7F4A_7C15
+        var z = streamSeed
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return Int((z ^ (z >> 31)) % UInt64(count))
+    }
+
+    private static let streamWords = "build test lint compile link resolve fetch cache render layout parse index merge diff patch scan check write read"
+        .split(separator: " ").map(String.init)
+
+    /// The stream's next line, with its burst's heading first when it starts one; then when the
+    /// line after it is due, seconds on.
+    private mutating func streamLine() -> (text: String, gap: Double) {
+        var text = ""
+        if streamLeft == 0 {
+            streamLeft = [3, 6, 6, 12, 40, 120][pick(6)]
+            let word = Self.streamWords[pick(Self.streamWords.count)]
+            let heading = "\u{1B}[1m\u{25CF} Running step \(streamCount / 50 + 1) (\(word))\u{1B}[0m"
+            if keepsHistory { history += ["", heading] }
+            text += "\r\n" + heading + "\r\n"
+        }
+        streamCount += 1
+        streamLeft -= 1
+        let module = pick(40), file = pick(12), ms = 1 + pick(900), words = 2 + pick(8)
+        var line = "  \(String(format: "%07d", streamCount))  \u{1B}[32mok\u{1B}[0m  Sources/Module\(module)/File\(file).swift  "
+        line += String(format: "%4d", ms) + " ms "
+        for _ in 0..<words { line += " " + Self.streamWords[pick(Self.streamWords.count)] }
+        if keepsHistory { history.append(line) }
+        var gap = [0.004, 0.008, 0.016, 0.016, 0.03][pick(5)]
+        if streamLeft == 0 { gap += [0.05, 0.2, 0.5, 1.2][pick(4)] }
+        return (text + line + "\r\n", gap)
+    }
+
+    /// The lines of the stream that are due by `now`, as the bytes the program writes.
+    mutating func stream(at now: Double) -> String {
+        if streamDue == 0 { streamDue = now }
+        var out = ""
+        var lines = 0
+        while now >= streamDue, lines < 64 {
+            let next = streamLine()
+            out += next.text
+            streamDue += next.gap
+            lines += 1
+        }
+        // A stalled timer does not owe its lines: the stream goes on from now.
+        if now >= streamDue { streamDue = now }
+        return out
+    }
+
+    /// `lines` lines of the stream, written before the phone opened the session.
+    mutating func streamed(lines: Int) {
+        for _ in 0..<lines { _ = streamLine() }
+    }
+
+    /// The rows each history line takes at `wrappedAt` columns (the stream's lines wrap).
+    private var wrapped: [Int] = []
+    private var wrappedAt = 0
+
+    /// The rows each history line takes at the grid's width now (a line's styling takes none).
+    private mutating func wrappedRows() -> [Int] {
+        if wrappedAt != columns {
+            wrappedAt = columns
+            wrapped.removeAll(keepingCapacity: true)
+        }
+        let width = max(1, columns)
+        while wrapped.count < history.count {
+            var shown = 0
+            var escaped = false
+            for scalar in history[wrapped.count].unicodeScalars {
+                if escaped {
+                    if scalar.properties.isAlphabetic { escaped = false }
+                } else if scalar.value == 0x1B {
+                    escaped = true
+                } else {
+                    shown += 1
+                }
+            }
+            wrapped.append(max(1, (shown + width - 1) / width))
+        }
+        return wrapped
+    }
 
     /// A replay from a reset: the newest `historyRows` rows above the screen (nil: all of them),
     /// the rest of the screen's rows, then the live area. With the history rows it sent and left out.
@@ -988,7 +1243,7 @@ struct AgentScreen {
         // A long session's screen is full: its newest lines above the live area as it is drawn now
         // (counted at the live area's most rows, the replay left rows under the prompt empty, and a
         // page the screen did not fill).
-        let live = throughRegion ? min(liveRows, screenRows - 1) : liveLines(rows: liveRows).lines.count
+        let live = plain ? 0 : throughRegion ? min(liveRows, screenRows - 1) : liveLines(rows: liveRows).lines.count
         let screen = max(0, screenRows - live - 1)
         var kept = min(history.count, historyRows.map { $0 + screen } ?? history.count)
         var omitted = history.count - kept
@@ -1004,6 +1259,21 @@ struct AgentScreen {
                 kept += 1
             }
             omitted = history.prefix(history.count - kept).reduce(0) { $0 + rows(of: $1) }
+        }
+        if plain {
+            // The stream's lines wrap: the newest lines that fill the rows asked for, and what is
+            // left out counted in rows, as the daemon counts it.
+            let each = wrappedRows()
+            if let historyRows {
+                var left = historyRows + screen
+                kept = 0
+                while kept < each.count, left > 0 {
+                    left -= each[each.count - 1 - kept]
+                    kept += 1
+                }
+            }
+            omitted = each.prefix(each.count - kept).reduce(0, +)
+            sent = each.suffix(kept).reduce(0, +)
         }
         var out = history.suffix(kept).joined(separator: "\r\n")
         if kept > 0 { out += "\r\n" }
@@ -1083,6 +1353,7 @@ struct AgentScreen {
             above.append("\(mark) \u{1B}[2m\(String(format: "%06d", line))\u{1B}[22m  let value\(line % 89) = compute(\(line &* 7919 % 10007), scale: \(line % 97))")
         }
         if keepsHistory { history += above }
+        if plain { return [above.map { $0 + "\r\n" }.joined()] }
         if throughRegion { return regionRender(above: above, rows: rows) }
         // Back to the end of the last render, then erase it row by row upward.
         var out = parkedAbove > 0 ? "\u{1B}[\(parkedAbove)B\r" : ""
