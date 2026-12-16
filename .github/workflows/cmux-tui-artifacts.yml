@@ -42,6 +42,12 @@ on:
         required: false
         default: false
         type: boolean
+      include_intel:
+        # The Intel pre-warm dispatch builds the x86_64 companion after the arm64 tree is published.
+        description: "Also build and publish the x86_64-apple-darwin companion"
+        required: false
+        default: false
+        type: boolean
       daemon_tests:
         # A tree-only request (the hot verify rust look, cmux-next-hot-verify.yml) passes false: the look applies
         # the darwin daemon and the pull request's own run and its merge tree test it, as for a lane-branch push
