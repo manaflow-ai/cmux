@@ -9,10 +9,12 @@ public struct WindowDockControllerState {
     public struct Pending: Equatable, Sendable {
         public var edge: DockEdge
         public var hidden: Bool
+        public var isSidebarPanel: Bool
 
-        public init(edge: DockEdge, hidden: Bool = false) {
+        public init(edge: DockEdge, hidden: Bool = false, isSidebarPanel: Bool = false) {
             self.edge = edge
             self.hidden = hidden
+            self.isSidebarPanel = isSidebarPanel
         }
     }
 
@@ -41,7 +43,7 @@ public struct WindowDockControllerState {
 
     /// Pre-registers a newly allocated workspace `id` before sending the create request to the daemon.
     public mutating func reserve(_ id: String, at edge: DockEdge) {
-        pending[id] = Pending(edge: edge, hidden: creating[edge] ?? false)
+        pending[id] = Pending(edge: edge, hidden: creating[edge] ?? false, isSidebarPanel: edge == .right)
     }
 
     /// Completes empty-edge creation for `edge`, registering `id` at the final desired visibility or clearing stale
@@ -49,7 +51,7 @@ public struct WindowDockControllerState {
     public mutating func finishCreation(at edge: DockEdge, workspace id: String?) {
         let hidden = creating.removeValue(forKey: edge) ?? false
         if let id {
-            pending[id] = Pending(edge: edge, hidden: hidden)
+            pending[id] = Pending(edge: edge, hidden: hidden, isSidebarPanel: edge == .right)
         } else {
             for (key, item) in pending where item.edge == edge { pending[key] = nil }
         }
@@ -69,7 +71,7 @@ public struct WindowDockControllerState {
     public mutating func drain(into docks: inout WindowDocks, docking: Bool, alive: (String) -> Bool) {
         for (id, item) in pending where alive(id) {
             pending[id] = nil
-            if docking { docks.dock(id, at: item.edge, hidden: item.hidden) }
+            if docking { docks.dock(id, at: item.edge, hidden: item.hidden, isSidebarPanel: item.isSidebarPanel) }
         }
     }
 

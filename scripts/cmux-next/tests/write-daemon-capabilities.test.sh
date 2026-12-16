@@ -99,4 +99,19 @@ chmod 755 "$TMP/fakebin/lipo"
 PATH="$TMP/fakebin:$PATH" bash "$ROOT/scripts/cmux-next/write-cmux-tui-version.sh" "$app" "$commit" >"$TMP/out" 2>&1 \
   || { cat "$TMP/out" >&2; fail "write-cmux-tui-version.sh failed"; }
 [[ "$(cat "$file" 2>/dev/null)" == "$want" ]] || { cat "$TMP/out" >&2; fail "write-cmux-tui-version.sh did not write daemon-capabilities.json"; }
+
+# A commit whose manifest adopts another commit's build of the same tree (adopt_cmux_tui_commit.py): the binary
+# reports the publisher. Accepted only when this commit's manifest names it for this tree (RC run 49676790002).
+adopter=$(printf 'b%.0s' {1..40}); tree=$(printf 'c%.0s' {1..40}); other=$(printf 'd%.0s' {1..40})
+mkdir -p "$TMP/cdn/$adopter" "$TMP/cdn/$other"
+printf '{"commit":"%s","adoptedFrom":{"commit":"%s","treeKey":"%s"}}\n' "$adopter" "$commit" "$tree" > "$TMP/cdn/$adopter/manifest.json"
+printf '{"commit":"%s"}\n' "$other" > "$TMP/cdn/$other/manifest.json"
+wcv() { PATH="$TMP/fakebin:$PATH" CMUX_TUI_MANIFEST_BASE="file://$TMP/cdn" \
+  bash "$ROOT/scripts/cmux-next/write-cmux-tui-version.sh" "$app" "$@" >"$TMP/out" 2>&1; }
+wcv "$adopter" "$tree" || { cat "$TMP/out" >&2; fail "an adopted build of the same tree was refused"; }
+grep -qx "commit=$adopter" "$bin/cmux-tui.version" && grep -qx "adopted_from=$commit" "$bin/cmux-tui.version" \
+  || { cat "$bin/cmux-tui.version" >&2; fail "the adopted build's version file names the wrong commits"; }
+! wcv "$adopter" "$other" || fail "an adopted build of another tree was accepted"
+! wcv "$other" "$tree" || fail "a binary of another commit was accepted for a manifest that adopts nothing"
+grep -q "not commit $other" "$TMP/out" || { cat "$TMP/out" >&2; fail "no reason for the refused binary"; }
 echo "write-daemon-capabilities: ok"

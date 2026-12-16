@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b"
+	SDKIRSHA256        = "22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890"
 )
 
 type Authority string
@@ -206,7 +206,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-bookmarks":                     {Name: "list-bookmarks", GoMethod: "ListBookmarks", Authority: AuthorityControl, Since: 12, Capability: "bookmarks-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-clients":                       {Name: "list-clients", GoMethod: "ListClients", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-notifications":                 {Name: "list-notifications", GoMethod: "ListNotifications", Authority: AuthorityControl, Since: 12, Capability: "notification-ack-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"list-personal":                      {Name: "list-personal", GoMethod: "ListPersonal", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"list-personal":                      {Name: "list-personal", GoMethod: "ListPersonal", Authority: AuthorityControl, Since: 12, Capability: "profiles-v1", Stream: "", FieldSince: map[string]uint32{"known": 12}, FieldCapabilities: map[string]string{"known": "list-personal-known-v1"}},
 	"list-saved-screen-groups":           {Name: "list-saved-screen-groups", GoMethod: "ListSavedScreenGroups", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-saved-tab-groups":              {Name: "list-saved-tab-groups", GoMethod: "ListSavedTabGroups", Authority: AuthorityControl, Since: 12, Capability: "saved-tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-tab-groups":                    {Name: "list-tab-groups", GoMethod: "ListTabGroups", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -459,6 +459,7 @@ var eventMetadata = map[string]EventMetadata{
 	"scroll-changed":                    {Name: "scroll-changed", Since: 6, Capability: "", Streams: []string{"subscribe", "attach-byte", "attach-render", "attach-browser"}, Emission: "emitted"},
 	"selection-changed":                 {Name: "selection-changed", Since: 12, Capability: "tree-selection-deltas-v1", Streams: []string{"subscribe-deltas"}, Emission: "emitted"},
 	"settings-changed":                  {Name: "settings-changed", Since: 12, Capability: "settings-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
+	"sidebar-doc-changed":               {Name: "sidebar-doc-changed", Since: 12, Capability: "sidebar-doc-deltas-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"size-state":                        {Name: "size-state", Since: 12, Capability: "shared-sizing-v1", Streams: []string{"subscribe", "attach-byte", "attach-render"}, Emission: "emitted"},
 	"stash-changed":                     {Name: "stash-changed", Since: 12, Capability: "stash-v1", Streams: []string{"subscribe"}, Emission: "emitted"},
 	"status":                            {Name: "status", Since: 5, Capability: "", Streams: []string{"subscribe"}, Emission: "emitted"},
@@ -855,7 +856,7 @@ func AllCommandMetadata() []CommandMetadata {
 }
 
 func AllEventMetadata() []EventMetadata {
-	result := make([]EventMetadata, 0, 102)
+	result := make([]EventMetadata, 0, 103)
 	var metadata EventMetadata
 	metadata = eventMetadata["activity-changed"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
@@ -1080,6 +1081,9 @@ func AllEventMetadata() []EventMetadata {
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["settings-changed"]
+	metadata.Streams = append([]string(nil), metadata.Streams...)
+	result = append(result, metadata)
+	metadata = eventMetadata["sidebar-doc-changed"]
 	metadata.Streams = append([]string(nil), metadata.Streams...)
 	result = append(result, metadata)
 	metadata = eventMetadata["size-state"]

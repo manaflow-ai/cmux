@@ -50,7 +50,7 @@
 //!   the older CLI's `~/.grok/user-settings.json` `apiKey`.
 //! - Antigravity: `GEMINI_API_KEY` (the ACP server takes it); else the ACP
 //!   server's own `<GEMINI_HOME or ~/.gemini>/antigravity-acp/acp_token.json`
-//!   or the `agy` CLI's `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+//!   or the `agy` CLI's .../antigravity-cli/antigravity-oauth-token in that same directory.
 //!   Both keep the login in the keychain when one works (macOS "Antigravity
 //!   Safe Storage", a Linux secret service) and write the file only without
 //!   one, so a keychain sign-in stays unknown; the two logins are separate.
@@ -110,7 +110,8 @@ pub(crate) fn auth_file_paths(family: &str, env: &BTreeMap<String, String>) -> V
     match family {
         "antigravity" => vec![
             dir("GEMINI_HOME", home.join(".gemini")).join("antigravity-acp/acp_token.json"),
-            home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+            dir("GEMINI_HOME", home.join(".gemini"))
+                .join("antigravity-cli/antigravity-oauth-token"),
         ],
         "gemini" => {
             let folder = dir("GEMINI_CLI_HOME", home).join(".gemini");
@@ -598,7 +599,8 @@ pub(crate) fn file_auth(
         "antigravity" => set(&["GEMINI_API_KEY"]).or_else(|| {
             [
                 dir("GEMINI_HOME", home.join(".gemini")).join("antigravity-acp/acp_token.json"),
-                home.join(".gemini/antigravity-cli/antigravity-oauth-token"),
+                dir("GEMINI_HOME", home.join(".gemini"))
+                    .join("antigravity-cli/antigravity-oauth-token"),
             ]
             .into_iter()
             .find(|file| non_empty(file))

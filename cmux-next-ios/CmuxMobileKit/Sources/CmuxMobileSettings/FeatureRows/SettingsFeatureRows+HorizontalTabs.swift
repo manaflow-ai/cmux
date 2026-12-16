@@ -15,7 +15,7 @@ private struct HorizontalTabsToggle: View {
 
     var body: some View {
         Toggle(isOn: $settings.horizontalTabs) {
-            SettingsLabel("Horizontal tabs", symbol: "rectangle.split.3x1")
+            SettingsLabel("Horizontal tabs")
         }
         .accessibilityIdentifier("settings.horizontalTabs")
     }

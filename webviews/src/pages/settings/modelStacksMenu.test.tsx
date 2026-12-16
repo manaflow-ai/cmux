@@ -1103,3 +1103,72 @@ test("Kimi region selector, Google sign-in hidden label, Grok API-key-only, Copi
     region: "kimiChina",
   });
 });
+
+test.each([
+  ["antigravity-login", "accountSignOut"],
+  ["antigravity-2", "accountRemove"],
+])("Disconnect targets only the selected Google account %s", async (id, action) => {
+  const models = structuredClone(mockModels.macOnly);
+  models.personal.connections.push(
+    { ...antigravityNative, email: "first@example.com" },
+    {
+      ...antigravityNative,
+      id: "antigravity-2",
+      kind: "subscription",
+      provider: "openai",
+      email: "second@example.com",
+    },
+  );
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = models;
+    },
+  });
+  const group = await expandStack(page, "antigravity");
+  expect(group.querySelectorAll(".models-stack-child")).toHaveLength(2);
+  await click(group.querySelector<HTMLButtonElement>(`[data-menu="connection-${id}"]`)!);
+  const item = document.querySelector<HTMLElement>('[role="menuitem"][data-value="remove"]')!;
+  expect(item.textContent).toBe("Disconnect");
+  await click(item);
+  await click(document.querySelector<HTMLButtonElement>('[data-models-action="confirmRemove"]')!);
+  await settle();
+  expect(
+    page.provider.accountRuns.filter((run) => run.action === "accountRemove" || run.action === "accountSignOut"),
+  ).toEqual([{ action, account: id, provider: "antigravity" }]);
+});
+
+test.each([
+  ["grok", "grok", "grok-native-login", "Grok Build"],
+  ["cursor", "provider:cursor", "cursor-native-login", "Cursor"],
+  // Gemini CLI's Google sign-in lives in the Antigravity stack.
+  ["gemini", "antigravity", "gemini-login", "Gemini CLI"],
+  ["muse", "muse", "muse-native-login", "Muse Code"],
+])("Disconnect signs out the %s CLI's own sign-in through the daemon", async (family, stackId, id, label) => {
+  const families = [family];
+  const models = structuredClone(mockModels.macOnly);
+  models.personal.connections = models.personal.connections.filter((c) => c.id !== id);
+  models.personal.connections.push({
+    ...antigravityNative,
+    id,
+    provider: family === "muse" ? "openai" : family,
+    families,
+    label,
+  });
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = models;
+    },
+  });
+  const group = await expandStack(page, stackId);
+  await click(group.querySelector<HTMLButtonElement>(`[data-menu="connection-${id}"]`)!);
+  const item = document.querySelector<HTMLElement>('[role="menuitem"][data-value="remove"]')!;
+  expect(item.textContent).toBe("Disconnect");
+  await click(item);
+  await click(document.querySelector<HTMLButtonElement>('[data-models-action="confirmRemove"]')!);
+  await settle();
+  expect(page.provider.accountRuns.filter((run) => run.action === "accountSignOut")).toEqual([
+    { action: "accountSignOut", account: id, provider: family },
+  ]);
+});
