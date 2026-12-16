@@ -49,7 +49,10 @@ fps="none"
 if [[ -n "$clip" ]] && command -v ffprobe >/dev/null; then
   fps="$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$clip" | awk -F/ '{ if ($2>0) printf "%.2f", $1/$2; else print $1 }')"
 fi
-mkdir -p artifacts && [[ -n "$clip" ]] && cp "$clip" artifacts/agent-toolbar-120hz.mov
+mkdir -p artifacts
+[[ -n "$clip" ]] && cp "$clip" artifacts/agent-toolbar-120hz.mov
+# The run's report.json, run.log and app.log ride along, so a failed run says why (the first one left only 16 KB, none of it readable).
+[[ -d "$out/films" ]] && (cd "$out/films" && find . \( -name report.json -o -name run.log -o -name app.log \) -print0 | tar -cf "$OLDPWD/artifacts/logs.tar" --null -T -) || true
 tar -cf agent-toolbar-120hz.tar -C artifacts . 2>/dev/null || true
 echo "TOOLBAR-120 measured_hz=$measured clip_fps=$fps clip=${clip:-none}"
 exit "$rc"
