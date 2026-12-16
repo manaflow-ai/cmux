@@ -143,13 +143,13 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     func didShow() {
         sendTopology()
         layoutView.syncWithModel()
-        repairIfEmpty() // a new empty workspace opens its composer once a window shows it
+        repairIfEmpty(); isParked = false // a new empty workspace opens its composer once a window shows it
     }
 
     /// `parked`: mounted beside the shown workspace (`sidebar.multiView`), so its first apply sends the window no topology.
     init(workspace: WorkspaceModel, daemon: DaemonService, services: AppServices, state: WindowState, parked: Bool = false, parentThemeScope: ThemeScope? = nil) {
         self.workspace = workspace
-        isParked = parked
+        isParked = true
         isGuestView = services.windows.registry.value.isGuest(workspace.id, in: state.id)
         self.daemon = daemon
         self.services = services
