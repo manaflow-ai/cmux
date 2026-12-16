@@ -35,30 +35,30 @@
       "comment": "Said on its own: the person's Mac did not let this iPhone connect.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Your Mac refused this iPhone"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac hat dieses iPhone abgelehnt"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac a refusé cet iPhone"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "رفض جهاز Mac الخاص بك هذا الـ iPhone"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac rechazó este iPhone"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒絕了這部 iPhone"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒绝了这台 iPhone"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "Mac이 이 iPhone을 거부했습니다"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "Mac がこの iPhone を拒否しました"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Your Mac refused this iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Your Mac refused this iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dein Mac hat dieses iPad abgelehnt"}}, "other": {"stringUnit": {"state": "translated", "value": "Dein Mac hat dieses iPhone abgelehnt"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Votre Mac a refusé cet iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Votre Mac a refusé cet iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "رفض جهاز Mac الخاص بك هذا الـ iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "رفض جهاز Mac الخاص بك هذا الـ iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tu Mac rechazó este iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Tu Mac rechazó este iPhone"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒絕了這部 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒絕了這部 iPhone"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒绝了这台 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒绝了这台 iPhone"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mac이 이 iPad을 거부했습니다"}}, "other": {"stringUnit": {"state": "translated", "value": "Mac이 이 iPhone을 거부했습니다"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Mac がこの iPad を拒否しました"}}, "other": {"stringUnit": {"state": "translated", "value": "Mac がこの iPhone を拒否しました"}}}}}
       }
     },
     "mobile.link.line.notAdmitted.mac": {
       "comment": "The same, naming the Mac (%@: the Mac's name).",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "%@ refused this iPhone"}},
-        "de": {"stringUnit": {"state": "translated", "value": "%@ hat dieses iPhone abgelehnt"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "%@ a refusé cet iPhone"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "رفض %@ هذا الـ iPhone"}},
-        "es": {"stringUnit": {"state": "translated", "value": "%@ rechazó este iPhone"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 拒絕了這部 iPhone"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 拒绝了这台 iPhone"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 이 iPhone을 거부했습니다"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "%@ がこの iPhone を拒否しました"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ refused this iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ refused this iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ hat dieses iPad abgelehnt"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ hat dieses iPhone abgelehnt"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ a refusé cet iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ a refusé cet iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "رفض %@ هذا الـ iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "رفض %@ هذا الـ iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ rechazó este iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ rechazó este iPhone"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ 拒絕了這部 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ 拒絕了這部 iPhone"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ 拒绝了这台 iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ 拒绝了这台 iPhone"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@에서 이 iPad을 거부했습니다"}}, "other": {"stringUnit": {"state": "translated", "value": "%@에서 이 iPhone을 거부했습니다"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%@ がこの iPad を拒否しました"}}, "other": {"stringUnit": {"state": "translated", "value": "%@ がこの iPhone を拒否しました"}}}}}
       }
     },
     "mobile.link.line.offline": {
@@ -110,15 +110,15 @@
       "comment": "Said on its own: the Tailscale app is not connected on this iPhone (Tailscale Only is a setting's name).",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Tailscale is off on this iPhone"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf diesem iPhone aus"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Tailscale est désactivé sur cet iPhone"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "Tailscale متوقف على هذا الـ iPhone"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Tailscale está desactivado en este iPhone"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 iPhone 上的 Tailscale 已關閉"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 iPhone 上的 Tailscale 已关闭"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale이 꺼져 있습니다"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "この iPhone で Tailscale がオフになっています"}}
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale is off on this iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale is off on this iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf diesem iPad aus"}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf diesem iPhone aus"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale est désactivé sur cet iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale est désactivé sur cet iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale متوقف على هذا الـ iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale متوقف على هذا الـ iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Tailscale está desactivado en este iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "Tailscale está desactivado en este iPhone"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "這部 iPad 上的 Tailscale 已關閉"}}, "other": {"stringUnit": {"state": "translated", "value": "這部 iPhone 上的 Tailscale 已關閉"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "这台 iPad 上的 Tailscale 已关闭"}}, "other": {"stringUnit": {"state": "translated", "value": "这台 iPhone 上的 Tailscale 已关闭"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad에서 Tailscale이 꺼져 있습니다"}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale이 꺼져 있습니다"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "この iPad で Tailscale がオフになっています"}}, "other": {"stringUnit": {"state": "translated", "value": "この iPhone で Tailscale がオフになっています"}}}}}
       }
     },
     "mobile.link.line.tailscaleOffMac": {

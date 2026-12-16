@@ -48,8 +48,8 @@ final class ScreenSharingUnavailableUITests: XCTestCase {
         try expectAlert(app, tapping: app.buttons["screenSharing.mac.Office iMac"].firstMatch, title: "Office iMac is offline",
                         message: "Open cmux on the Mac and make sure it's online.",
                         buttons: ["Check Again", "OK"], shot: "03-alert-offline")
-        try expectAlert(app, tapping: app.buttons["screenSharing.mac.mini 1"].firstMatch, title: "mini 1 doesn't allow this iPhone",
-                        message: "Change this iPhone's access on the Mac, in Settings › Devices.",
+        try expectAlert(app, tapping: app.buttons["screenSharing.mac.mini 1"].firstMatch, title: "mini 1 doesn't allow this \(app.expectedDeviceName)",
+                        message: "Change this \(app.expectedDeviceName)'s access on the Mac, in Settings › Devices.",
                         buttons: ["Check Again", "OK"], shot: "04-alert-blocked")
     }
 

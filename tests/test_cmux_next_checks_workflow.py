@@ -2538,7 +2538,7 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
         for name in ("Record this pass for the same inputs", "Save the pass"):
             with self.subTest(step=name):
                 step = steps[index_of(steps, lambda s, n=name: s.get("name") == n)]
-                self.assertIn("(!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '')", step["if"])
+                self.assertIn("(!(startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) || steps.cef.outputs.dir != '')", step["if"])
 
     def test_a_hit_skips_every_step_that_builds_or_tests(self):
         for job in self.JOBS:
@@ -3332,7 +3332,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-session-std-xcode-26.6")
         context["github.event_name"] = "pull_request"
         context["github.event.pull_request.head.repo.full_name"] = "manaflow-ai/cmux"
-        self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-side-std-xcode-26.6")
+        self.assertEqual(evaluate(one_runs_on(job), context), "mac-std")
         context["github.event.pull_request.head.repo.full_name"] = "outside/cmux"
         self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         context["github.repository_owner"] = "outside"
