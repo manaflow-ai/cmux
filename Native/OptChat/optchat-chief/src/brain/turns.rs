@@ -2856,6 +2856,10 @@ impl KeptTurn {
 /// at a tenth of the input price.
 const KEEP_MAX_TOKENS: u64 = 160_000;
 
+// A turn session must not compact below the size it is kept at
+// (`session_dir::TURN_COMPACT_WINDOW`, 200k).
+const _: () = assert!(KEEP_MAX_TOKENS < 200_000);
+
 /// A first request this large that read and wrote no cache ran with Claude
 /// Code's caching off (a pooled process started for our marks): not kept.
 const UNCACHED_LIMIT: u64 = 10_000;

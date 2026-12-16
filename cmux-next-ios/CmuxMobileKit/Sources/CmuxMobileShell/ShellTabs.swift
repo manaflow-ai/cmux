@@ -48,7 +48,7 @@ struct ShellTabs: View {
                     .modifier(TabBarVisibility(shell: shell, tab: .chief))
                     .modifier(TabBarProbeHost())
             }
-            Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
+            Tab(MobileNavigationText.workspacesTab, systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 // New Workspace floats over the list (`WorkspaceComposeButton`).
                 WorkspacesScreen(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
@@ -63,7 +63,7 @@ struct ShellTabs: View {
                 }
                 .badge(shell.tabBadges.feed)
             }
-            Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
+            Tab(MobileNavigationText.settings, systemImage: "gearshape", value: RootTab.settings) {
                 SettingsTabContent(shell: shell)
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
                 .modifier(TabBarProbeHost())

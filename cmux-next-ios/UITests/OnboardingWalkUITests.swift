@@ -50,7 +50,9 @@ final class OnboardingWalkUITests: XCTestCase {
             pause(1.6)
             shot(String(format: "%02d-intro-%@", index + 3, page))
         }
-        XCTAssertFalse(app.buttons["setup.intro.skip"].exists, "no Skip on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        let skip = app.buttons["setup.intro.skip"]
+        XCTAssertFalse(skip.exists && skip.isEnabled, "no Skip on the last page")
         continueButton.tap()
 
         let manaflow = app.buttons["Manaflow"]
@@ -79,6 +81,11 @@ final class OnboardingWalkUITests: XCTestCase {
             shot("10-notifications")
             notNow.tap()
         }
+        if app.descendants(matching: .any)["setup.finale"].firstMatch.waitForExistence(timeout: 4) {
+            pause(0.5)
+            shot("10b-finale")
+        }
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")
         pause(2.5)

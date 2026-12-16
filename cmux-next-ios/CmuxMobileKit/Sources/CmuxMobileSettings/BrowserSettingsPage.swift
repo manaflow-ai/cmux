@@ -105,7 +105,7 @@ struct BrowserSettingsPage: View {
             }
             ForEach(macs) { mac in
                 NavigationLink(value: SettingsRoute.browserSignInsMac(mac.id)) {
-                    SettingsLabel(verbatim: mac.name, symbol: "laptopcomputer", value: signIns.choice(for: mac.id).title)
+                    SettingsLabel(verbatim: mac.name, value: signIns.choice(for: mac.id).title)
                 }
                 .accessibilityIdentifier("settings.browser.signIns.mac.\(mac.id)")
             }

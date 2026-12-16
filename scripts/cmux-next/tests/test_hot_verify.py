@@ -3238,6 +3238,10 @@ class LookKitErrorTest(unittest.TestCase):
             def socket(self):
                 return "/tmp/look-test.sock"
 
+            def app(self):
+                # A look with no route runs LOOK_START through the copy's own CLI; there is none here, so they fail.
+                return Path("/nonexistent/look-test.app")
+
             def remember(self, **fields):
                 pass
 

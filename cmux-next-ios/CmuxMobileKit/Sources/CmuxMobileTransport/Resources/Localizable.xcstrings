@@ -1,6 +1,21 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.upload.offline": {
+      "comment": "Under a composer attachment whose upload could not start: the phone has no link to the person's Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Connect to your Mac to send this."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbinde dich mit deinem Mac, um dies zu senden."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Connectez-vous à votre Mac pour envoyer ceci."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "اتصل بجهاز Mac لإرسال هذا."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Conéctate a tu Mac para enviar esto."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線至你的 Mac 以傳送此項目。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接到你的 Mac 以发送此项。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 항목을 보내려면 Mac에 연결하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "これを送信するには Mac に接続してください。"}}
+      }
+    },
     "mobile.link.line.reconnecting": {
       "comment": "A link timeout said on its own (the chat's top notice, a toast): the phone is reconnecting to the person's Mac.",
       "extractionState": "manual",

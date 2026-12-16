@@ -182,6 +182,12 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no iPad Air 11-inch (M3); available iPad types: iPad Pro 11-inch (M5), iPad mini (A17 Pro)", p.stderr)
 
+    def test_the_sim_step_uses_project_device_families_on_every_app_review_ipad(self):
+        # The shared CI script must let the app target declare its device families. An override
+        # here would make review iPads exercise a different binary from the shipping target.
+        script = SCRIPT.read_text()
+        self.assertNotRegex(script, r"\bTARGETED_DEVICE_FAMILY\s*=")
+
     def test_ipad_13_without_one_fails_with_the_ipads_it_has(self):
         p = run(FLEET, "23F77", ["--device", "ipad-13"])
         self.assertNotEqual(p.returncode, 0)
@@ -206,6 +212,10 @@ class IOSSimRuntimeTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
         commands = "\n".join(line for line in workflow.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(commands, r"\bTARGETED_DEVICE_FAMILY\s*=")
+
+    def test_step_script_does_not_override_the_app_device_family(self):
+        # The app project owns TARGETED_DEVICE_FAMILY. The simulator step only selects a device.
+        self.assertNotRegex(SCRIPT.read_text(), r"\bTARGETED_DEVICE_FAMILY\s*=")
 
     def test_an_ipad_mini_stands_in_for_an_unfolded_foldable(self):
         for want in ("iPad mini (A17 Pro)", "iPad-mini-A17-Pro"):

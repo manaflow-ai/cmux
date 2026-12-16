@@ -231,7 +231,8 @@ final class ReviewerWalkUITests: XCTestCase {
 
         // Each Settings page a reviewer can open.
         for page in ["account", "devices", "notifications", "terminal", "terminalSizing", "composer", "browser",
-                     "accentColor", "longPressMenus", "chiefCalls", "team", "acknowledgements"] {
+                     "accentColor", "longPressMenus", "chiefCalls", "team", "acknowledgements",
+                     "general", "appearance", "privacy", "about"] {
             app = launch(look: look, tab: "settings", extra: ["-cmux-mobile-settings-page", page])
             _ = app.navigationBars.firstMatch.waitForExistence(timeout: 20)
             pause(1.5)

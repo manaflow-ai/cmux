@@ -24,6 +24,9 @@ extension View {
 
     func settingsPage(_ title: LocalizedStringKey) -> some View {
         listStyle(.insetGrouped)
+            // Bold section titles in the label color, as the pages' only structure now that rows carry no
+            // icons (Rex's pages: a title over each card, the descriptions inside the rows).
+            .headerProminence(.increased)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
             .settingsListWidth()
@@ -309,7 +312,7 @@ struct TeamPage: View {
             if !team.isPersonalSpace {
                 Section {
                     Button(action: invite) {
-                        SettingsLabel("Invite to team", symbol: "person.badge.plus")
+                        SettingsLabel("Invite to team", action: "person.badge.plus")
                     }
                 }
             }
@@ -338,40 +341,34 @@ struct TerminalPage: View {
         List {
             Section {
                 Stepper(value: $settings.terminalFontSize, in: CmuxMobilePreferences.terminalFontSizes) {
-                    SettingsLabel("Font size", symbol: "textformat.size", value: "\(settings.terminalFontSize) pt")
+                    SettingsLabel("Font size", value: "\(settings.terminalFontSize) pt")
                 }
                 TerminalFontPreview(size: CGFloat(settings.terminalFontSize))
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            } header: {
+                Text("Text")
             }
             Section {
                 NavigationLink(value: SettingsRoute.terminalSizing) {
-                    SettingsLabel("Terminal Size When Shared", symbol: "rectangle.on.rectangle")
+                    SettingsLabel("Terminal Size When Shared", detail: "Which device controls a shared terminal's size.")
                 }
                 .accessibilityIdentifier("settings.terminalSizing")
-            } footer: {
-                Text("Choose which device controls the shared terminal's size.")
-            }
-            Section {
-                Toggle(isOn: $settings.predictiveEcho) { SettingsLabel("Predictive echo", symbol: "bolt.horizontal") }
-                    .accessibilityIdentifier("settings.predictiveEcho")
-            } footer: {
-                Text("On a slow connection, what you type shows at once, underlined until the remote confirms it.")
-            }
-            Section {
+                Toggle(isOn: $settings.predictiveEcho) {
+                    SettingsLabel("Predictive echo", detail: "On a slow connection, typing shows at once, underlined until the remote confirms it.")
+                }
+                .accessibilityIdentifier("settings.predictiveEcho")
                 Toggle(isOn: $settings.terminalJumpToBottom) {
-                    SettingsLabel("Jump to Bottom Button", symbol: "arrow.down.to.line")
+                    SettingsLabel("Jump to Bottom Button", detail: "Above the composer when you scroll up. Full-screen apps such as vim never show it.")
                 }
                 .accessibilityIdentifier("settings.terminalJumpToBottom")
-            } footer: {
-                Text("Shows a Jump to bottom button above the composer when you scroll up. Full-screen apps such as vim never show it.")
+            } header: {
+                Text("Session")
             }
             Section {
-                Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines", symbol: "text.word.spacing") }
-                Toggle(isOn: $settings.keyClicks) { SettingsLabel("Key clicks", symbol: "keyboard") }
+                Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines") }
+                Toggle(isOn: $settings.keyClicks) { SettingsLabel("Key clicks", detail: "Follows the silent switch.") }
             } header: {
                 Text("Code")
-            } footer: {
-                Text("Key clicks follow the silent switch.")
             }
         }
         .settingsPage("Terminal")
@@ -426,12 +423,12 @@ struct ComposerPage: View {
         List {
             Section {
                 Toggle(isOn: $settings.dismissKeyboardAfterSend) {
-                    SettingsLabel("Dismiss keyboard after sending", symbol: "keyboard.chevron.compact.down")
+                    SettingsLabel("Dismiss keyboard after sending")
                 }
                 Picker(selection: $settings.followUp) {
                     ForEach(FollowUpBehavior.allCases) { Text($0.title).tag($0) }
                 } label: {
-                    SettingsLabel("Follow-up while running", symbol: "arrow.turn.down.right")
+                    SettingsLabel("Follow-up while running")
                 }
                 .pickerStyle(.menu)
             } footer: {
@@ -480,7 +477,7 @@ struct NotificationsPage: View {
                         openURL(url)
                     }
                 } label: {
-                    SettingsLabel("Allow notifications", symbol: "bell.badge", value: permission?.title)
+                    SettingsLabel("Allow notifications", value: permission?.title)
                 }
                 .accessibilityIdentifier("settings.notifications.allow")
             } footer: {
@@ -492,12 +489,9 @@ struct NotificationsPage: View {
                 kindsSection(settings: $settings)
             } else {
                 Section {
-                    CmuxMobileGutterRow {
-                        SettingsIcon("bell.slash").foregroundStyle(theme.colors.label2)
-                    } content: {
-                        UnbrokenText(String(localized: "Notifications from your Macs need the TestFlight build."))
-                            .foregroundStyle(theme.colors.label2)
-                    }
+                    // A plain row like the page's others: the note at the row's edge, no icon.
+                    UnbrokenText(String(localized: "Notifications from your Macs need the TestFlight build."))
+                        .foregroundStyle(theme.colors.label2)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.notifications.macsUnavailable")
                 }
@@ -541,7 +535,7 @@ struct NotificationsPage: View {
                     ForEach(macs) { mac in
                         Toggle(isOn: Binding(get: { self.settings.notifies(macID: mac.id) },
                                              set: { self.settings.setNotifications(macID: mac.id, on: $0) })) {
-                            SettingsLabel("\(mac.name)", symbol: "desktopcomputer")
+                            SettingsLabel("\(mac.name)")
                         }
                         .accessibilityIdentifier("settings.notifications.mac.\(mac.id)")
                     }
@@ -550,7 +544,7 @@ struct NotificationsPage: View {
                 }
             }
             Section {
-                Toggle(isOn: settings.notifyPreviews) { SettingsLabel("Show previews", symbol: "text.bubble") }
+                Toggle(isOn: settings.notifyPreviews) { SettingsLabel("Show previews") }
                     .accessibilityIdentifier("settings.notifications.previews")
             } footer: {
                 Text(self.settings.notifyPreviews
@@ -619,28 +613,22 @@ struct TransportPage: View {
                 Picker(selection: $settings.ultra) {
                     ForEach(UltraConnection.allCases) { Text($0.title).tag($0) }
                 } label: {
-                    SettingsLabel("Ultra mode", symbol: "bolt.horizontal.circle")
+                    SettingsLabel("Ultra mode", detail: "Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data.")
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.transport.ultra")
-            } footer: {
-                Text("Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data. Applies at the next connection.")
-            }
-            Section {
                 Toggle(isOn: $settings.alignKeepalives) {
-                    SettingsLabel("Align keepalives", symbol: "dot.radiowaves.left.and.right")
+                    SettingsLabel("Align keepalives", detail: "Sends every connection's keepalive together, every 10 seconds, so the radio wakes once instead of once per connection.")
                 }
                 .accessibilityIdentifier("settings.transport.alignKeepalives")
-            } footer: {
-                Text("Sends every connection's keepalive together, every 10 seconds, so the radio wakes once instead of once per connection. Applies at the next connection.")
-            }
-            Section {
                 Toggle(isOn: $settings.agentCLIHybrid) {
-                    SettingsLabel("Agent CLI Screen Changes", symbol: "text.and.command.macwindow")
+                    SettingsLabel("Agent CLI Screen Changes", detail: "A terminal running an agent CLI such as Claude Code or Codex arrives as only the parts of its screen that changed, at most 10 times a second. It looks the same and uses less data.")
                 }
                 .accessibilityIdentifier("settings.transport.agentCLIHybrid")
+            } header: {
+                Text("Performance")
             } footer: {
-                Text("A terminal running an agent CLI such as Claude Code or Codex arrives as only the parts of its screen that changed, at most 10 times a second. It looks the same and uses less data. Applies when a terminal opens or reconnects.")
+                Text("Changes apply at the next connection.")
             }
             #if !DEBUG
             Section {
@@ -651,31 +639,31 @@ struct TransportPage: View {
             Section {
                 TransportDetails(store: store, explainsDeveloperOptions: true)
                 Toggle(isOn: $relayOnly) {
-                    SettingsLabel("Relay only", symbol: "arrow.triangle.branch")
+                    SettingsLabel("Relay only")
                 }
                 // Turning off stays possible when the relay goes away while on.
                 .disabled(relayAvailable == false && !relayOnly)
                 .accessibilityIdentifier("settings.transport.relayOnly")
                 Toggle(isOn: $blockUDP) {
-                    SettingsLabel("Block UDP", symbol: "nosign")
+                    SettingsLabel("Block UDP")
                 }
                 .disabled(relayAvailable == false && !blockUDP)
                 .accessibilityIdentifier("settings.transport.blockUDP")
                 // The last resort on its own: cmux's WebSocket relay over HTTPS, at the next connection.
                 Toggle(isOn: $forceRelay) {
-                    SettingsLabel("Relay via cmux (HTTPS) only", symbol: "lock.shield")
+                    SettingsLabel("Relay via cmux (HTTPS) only")
                 }
                 .accessibilityIdentifier("settings.transport.forceRelay")
                 Toggle(isOn: $proxyOnly) {
-                    SettingsLabel("Proxy only", symbol: "shield.lefthalf.filled")
+                    SettingsLabel("Proxy only")
                 }
                 .accessibilityIdentifier("settings.transport.proxyOnly")
                 Toggle(isOn: $dropWireGuard) {
-                    SettingsLabel("Drop WireGuard", symbol: "xmark.shield")
+                    SettingsLabel("Drop WireGuard")
                 }
                 .accessibilityIdentifier("settings.transport.dropWireGuard")
                 Toggle(isOn: $browserVideoOnChannel) {
-                    SettingsLabel("Browser video on channel", symbol: "video")
+                    SettingsLabel("Browser video on channel")
                 }
                 .accessibilityIdentifier("settings.transport.browserVideoOnChannel")
             } header: {
@@ -737,8 +725,7 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.tailscale.open")
             }
             Toggle(isOn: fallback) {
-                SettingsLabel(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module),
-                              symbol: "arrow.uturn.backward.circle")
+                SettingsLabel(verbatim: String(localized: "mobile.transport.tailscale.fallback", defaultValue: "Fall back to built-in", bundle: .module))
             }
             .accessibilityIdentifier("settings.transport.tailscale.fallback")
         } header: {
@@ -800,7 +787,7 @@ struct TransportDetails: View {
             }
             #endif
         } label: {
-            SettingsLabel("Connection details", symbol: "waveform.path.ecg")
+            SettingsLabel("Connection details")
         }
         .disclosureGroupStyle(SettingsDisclosureStyle())
         .accessibilityIdentifier("settings.transport.details")

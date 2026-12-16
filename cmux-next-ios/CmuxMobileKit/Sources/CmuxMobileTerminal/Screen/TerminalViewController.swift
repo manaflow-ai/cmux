@@ -364,6 +364,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         : nil
     /// `-CmuxMobileTerminalFlickerTrace` (TerminalKeyboardToggleFlickerUITests).
     private var flickerTrace: TerminalFlickerTrace?
+    /// `-cmux-mobile-terminal-text-probe`: the rows on screen as `debug.terminal.screenText`; nil without the flag.
+    private var textProbe: TerminalTextProbe?
     /// Held stills taken, and the rows of the grid the latest one shows.
     private var freezeCount = 0
     private var freezeRows = 0
@@ -808,6 +810,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         surface.onPresent = { [weak self] in
             guard let self else { return }
             self.measured("present") { self.surfacePresented() }
+            #if DEBUG
+            self.textProbe?.drawn()
+            #endif
         }
         surface.onFocusChange = { [weak self] focused in
             guard let self else { return }
@@ -833,6 +838,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if TerminalFlickerTrace.isRequested {
             flickerTrace = TerminalFlickerTrace(host: view) { [weak self] in self?.flickerSample() }
         }
+        textProbe = TerminalTextProbe.make(host: view) { [weak self] in self?.surface.activeAreaText() }
+        textProbe?.drawn()
         #endif
     }
 

@@ -99,6 +99,14 @@ impl PaletteOverrideTracker {
         matches!(self.state, PaletteTrackState::Ground)
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) leaves this tracker
+    /// as it is: at ground or inside a DCS, SOS, PM or APC string (no
+    /// printable byte is a C1 transition).
+    #[inline]
+    pub(super) fn absorbs_printable_run(&self) -> bool {
+        matches!(self.state, PaletteTrackState::Ground | PaletteTrackState::String { .. })
+    }
+
     /// Original byte-at-a-time write, kept as the exactness reference.
     pub(super) fn write_reference(&mut self, data: &[u8]) {
         for &byte in data {

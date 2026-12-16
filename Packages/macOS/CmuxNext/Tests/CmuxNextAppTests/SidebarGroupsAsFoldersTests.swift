@@ -74,7 +74,8 @@ import Testing
         var failures: [String] = []
         let tints = [GroupTint.none] + GroupColor.allCases.map { GroupTint.palette($0) }
         for (name, scope) in try GroupPaletteDefaultTests.themes() {
-            let primary = scope.tokens.textPrimary
+            // A workspace title's ink (`SidebarStyle.TextInk.title`): the primary text a little softer (#39984).
+            let primary = scope.tokens.sidebarTitle
             for tint in tints {
                 let label = "\(name) \(tint.wire)"
                 let header = Self.header(tint, in: scope)
@@ -86,7 +87,7 @@ import Testing
                 if header.glyph.isHidden { failures.append("\(label): no folder glyph") }
                 if header.glyph.frame.maxX > header.name.frame.minX { failures.append("\(label): the glyph \(header.glyph.frame) is not before the name \(header.name.frame)") }
                 let ink = try GroupPaletteDefaultTests.rgb(header.ink?.cgColor)
-                if !GroupPaletteDefaultTests.same(ink, primary) { failures.append("\(label): ink \(ink), want the primary \(primary)") }
+                if !GroupPaletteDefaultTests.same(ink, primary) { failures.append("\(label): ink \(ink), want a workspace title's \(primary)") }
                 if !Self.header(tint, in: scope, hovered: true).debugFill { failures.append("\(label): no fill under the pointer") }
                 if !Self.header(tint, in: scope, drop: true).debugFill { failures.append("\(label): no fill under a drop") }
             }

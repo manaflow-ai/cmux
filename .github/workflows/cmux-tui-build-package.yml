@@ -401,7 +401,7 @@ jobs:
       # (scripts/ci/cmux_tui_linux_retry_plan.py), so build-linux-retry builds it again in the same run.
       # Detector: tests/test_ci_tui_fat_leg_memory_floor.py.
       - name: Check runner memory for a fat musl leg
-        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && endsWith(matrix.target, '-unknown-linux-musl')
+        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && (endsWith(matrix.target, '-unknown-linux-musl') || matrix.darwin_on_linux)
         shell: bash
         env:
           FAT_LEG_MIN_GIB: "24"

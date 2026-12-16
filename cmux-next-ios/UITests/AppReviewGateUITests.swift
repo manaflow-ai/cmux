@@ -291,6 +291,17 @@ final class AppReviewGateUITests: XCTestCase {
                           "Account must show; on screen: \(self.onScreen(app))")
             return app
         }, skip: ["settings.logout", "settings.deleteAccount"])
+        // The root's rows push pages; the switches and pickers the root used to hold sit on these.
+        // Developer shows only where the build offers it (DEBUG), so its page is not required.
+        for (page, title, required) in [("general", "General", true), ("appearance", "Appearance", true),
+                                        ("privacy", "Privacy & Security", true), ("developer", "Developer", false)] {
+            dead += walkControls(screen: "settings-\(page)", reach: {
+                let app = self.launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page])
+                let shown = app.navigationBars[title].waitForExistence(timeout: 30)
+                if required { XCTAssertTrue(shown, "\(title) must show; on screen: \(self.onScreen(app))") }
+                return app
+            }, skip: destructive)
+        }
         XCTAssertTrue(dead.isEmpty, "dead controls in Settings: \(dead.joined(separator: "; "))")
     }
 

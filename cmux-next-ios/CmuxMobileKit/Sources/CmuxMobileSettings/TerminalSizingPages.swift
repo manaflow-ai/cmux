@@ -92,7 +92,7 @@ struct HostSizePolicyEditor: View {
                             .font(theme.type.meta.monospacedDigit())
                             .foregroundStyle(theme.colors.label2)
                             .frame(minWidth: 18)
-                        Image(systemName: row.symbol).foregroundStyle(theme.colors.label2)
+                        SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
                         Text(row.title)
                     }
                     .accessibilityIdentifier("sizing.order.\(index + 1)")
@@ -225,7 +225,7 @@ public struct TerminalConnectedDevicesSheet: View {
                     Section("Connected") {
                         ForEach(presentation.rows) { row in
                             HStack(spacing: 12) {
-                                Image(systemName: row.symbol).foregroundStyle(theme.colors.label2).frame(width: 22)
+                                SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.title)
                                     Text(row.detail).font(theme.type.meta.monospacedDigit()).foregroundStyle(theme.colors.label2)

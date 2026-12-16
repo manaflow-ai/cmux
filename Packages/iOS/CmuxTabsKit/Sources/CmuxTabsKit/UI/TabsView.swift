@@ -135,6 +135,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A kind was picked in the menu while this tab was on screen: the tab it makes slides in
     /// from the right once it is active.
     @State private var newTabPickedFrom: TabsKitTab.ID?
+    /// The view identity of the active tab as last seen (`TabSwitchKeyboard.takesOverViews`).
+    @State private var activeViewID: TabsKitTab.ID?
     /// `TabsKitDevSwitch`: live pages beside the one on screen, and the New Tab chip's menu.
     @AppStorage(TabsKitDevSwitch.liveNeighborsKey) private var liveNeighborsSwitch = TabsKitDevSwitch.on
     /// How many of the pages beside the active one are mounted while the strip rests
@@ -476,7 +478,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The rect the dock copies the tab on screen from (`QuickSlidePreviewStore.captureActive`).
         .background { QuickSlideScreenAnchor(store: quickPreviews) }
         .coordinateSpace(.named(TabsScreenSpace.name))
-        .gesture(ZoomPinchGesture { handlePinch($0) })
+        .gesture(ZoomPinchGesture(onTouchDown: { pinchTouchDown() }) { handlePinch($0) })
         .overlay(alignment: .topLeading) { StripProbeLabel() }
     }
 
@@ -537,6 +539,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .onChange(of: activeID) { old, new in
             // A tab the New Tab menu just made (its own field may already hold the keyboard).
             let madeByNewTab = old != nil && old == newTabPickedFrom
+            // The same tab under another id (its backend renumbered it): not a tab switch.
+            let newViewID = new.map { id in tabs.first { $0.id == id }?.viewID ?? id }
+            let sameViews = TabSwitchKeyboard.takesOverViews(old: old, oldViewID: activeViewID, new: new, newViewID: newViewID)
+            activeViewID = newViewID
             if let new {
                 let viewID = tabs.first { $0.id == new }?.viewID ?? new
                 StripProbe.note { log, now in
@@ -562,7 +568,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // page that is no longer the active one).
             if TabSwitchKeyboard.leavingPageLetsGo(hadActive: old != nil, onPage: zoomState.phase == .page,
                                                    editingAddress: chrome.editing, opensAddress: opensAddress,
-                                                   madeByNewTab: madeByNewTab) {
+                                                   madeByNewTab: madeByNewTab, sameViews: sameViews) {
                 endPageEditing()
             }
             if opensAddress { beginEditing() }
@@ -1179,25 +1185,18 @@ struct TabsScreen<Source: TabsDataSource>: View {
     // MARK: Pinch
 
     /// Every pinch on the screen comes here. The decision is local and
-    /// immediate: a pinch-in past 0.96 within 40 ms on the page (or any
-    /// pinch-in when the content is not zoomed in), a pinch-out past 1.04 on
+    /// immediate: a pinch-in past 0.96 on a page that could not zoom out when
+    /// the pinch began (`PagePinch`, Safari's rule), a pinch-out past 1.04 on
     /// a grid card, or any pinch while a zoom is running (it grabs the zoom
     /// where it is). Otherwise the pinch belongs to the page or the grid.
     private func handlePinch(_ sample: PinchSample) {
         let session = pinchSession
         switch sample.phase {
         case .began:
-            session.reset()
-            session.start = sample
-            session.startRect = zoomGeometry().rect
-            session.startedFromOverview = zoomState.phase == .overview
+            beginPinch(sample)
             decide(sample)
         case .changed:
-            if session.start == nil {
-                session.start = sample
-                session.startRect = zoomGeometry().rect
-                session.startedFromOverview = zoomState.phase == .overview
-            }
+            if session.start == nil { beginPinch(sample) }
             if session.decision == .pending { decide(sample) }
             if session.decision == .engaged { track(sample) }
         case .ended:
@@ -1205,6 +1204,28 @@ struct TabsScreen<Source: TabsDataSource>: View {
             session.reset()
             zoomPinchActive = false
         }
+    }
+
+    /// A finger came down with no pinch running: whether the page could zoom out now, before its
+    /// own pinch moves its zoom (a page a step above its smallest zoom reads at it a frame later).
+    private func pinchTouchDown() {
+        pinchSession.touchDownCanZoomOut = zoomState.phase == .page ? pageCanZoomOut() : nil
+    }
+
+    private func pageCanZoomOut() -> Bool {
+        guard let activeID else { return false }
+        return activeTab?.navigation.isZoomedIn == true || source.contentCanZoomOut(activeID)
+    }
+
+    private func beginPinch(_ sample: PinchSample) {
+        let session = pinchSession
+        let couldZoomOut = session.touchDownCanZoomOut ?? (zoomState.phase == .page && pageCanZoomOut())
+        session.touchDownCanZoomOut = nil
+        session.reset()
+        session.pageCouldZoomOut = couldZoomOut
+        session.start = sample
+        session.startRect = zoomGeometry().rect
+        session.startedFromOverview = zoomState.phase == .overview
     }
 
     private func decide(_ sample: PinchSample) {
@@ -1220,13 +1241,15 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 session.decision = .rejected
                 return
             }
-            let atMinimumZoom = activeTab?.navigation.isZoomedIn != true
-            if sample.scale <= ZoomPinchSession.engageIn, atMinimumZoom || moving <= ZoomPinchSession.decisionWindow {
+            switch PagePinch.decide(couldZoomOut: session.pageCouldZoomOut, scale: sample.scale) {
+            case .engaged:
                 zoomTabId = activeID
                 prepareOverview(revealing: activeIndex ?? 0, count: tabs.count)
                 engage()
-            } else if sample.scale > 1.005 || (!atMinimumZoom && moving > ZoomPinchSession.decisionWindow) {
+            case .rejected:
                 session.decision = .rejected
+            case .pending:
+                break
             }
         case .overview:
             guard let id = cardTab(at: start.centroid) else {

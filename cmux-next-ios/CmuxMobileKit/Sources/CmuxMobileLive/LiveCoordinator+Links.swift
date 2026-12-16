@@ -417,10 +417,9 @@ extension LiveCoordinator {
         // This link binds its own channel: a recovery left from the last one stops.
         session.agentsKeeper.stop()
         do {
-            // With lane routing on, the open chats get a connection of their own on the chat lane.
-            let channel = LaneRouting.isOn
-                ? try await link.openChatsChannel(args: AcpmuxConnection.channelArgs)
-                : try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
+            // The open chats get a connection of their own on the chat lane; a link without
+            // the lane gives the one ordinary channel itself.
+            let channel = try await link.openChatsChannel(args: AcpmuxConnection.channelArgs)
             // The link closed while the channel opened: nothing more on it.
             guard session.currentLink === link else {
                 await channel.close(code: "eof", reason: "link replaced")
@@ -1242,12 +1241,22 @@ extension LiveCoordinator {
     /// ids repeat across Macs); the session opens its channels on that Mac's
     /// link only. Without a link it says so and attaches when the link comes
     /// back (as after any drop).
+    ///
+    /// Before the Mac's list came in this run (`owner.tree` nil: a cold launch that restores the
+    /// tab), a tab the phone kept (`KeptTerminals`) gets its session from that: it attaches as
+    /// soon as the link serves, beside the list's read, once the Mac confirms the kept terminal
+    /// is still on the tab's surface (`DaemonTerminalSession.fromKept`). Before, the session
+    /// waited for the tree, which comes with the list's last page.
     public func terminalSession(tabID: String, programName: String, macID: String? = nil) -> DaemonTerminalSession? {
-        guard let owner = session(tabID: tabID, macID: macID), let surface = owner.tree?.surfaces[tabID] else { return nil }
+        guard let owner = session(tabID: tabID, macID: macID), let place = terminalPlace(tabID: tabID, owner: owner) else { return nil }
+        let surface = place.surface
         // The daemon titles a shell tab with its folder; the composer says "Send to <program>".
         let program = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty ? "terminal" : programName
         let info = ["name": deviceName, "kind": "ios", "device_kind": DeviceInstanceName.deviceKind, "device_name": deviceName, "device_id": identity.link]
-        let terminalID = owner.tree?.terminals[tabID].map { $0.resourceID ?? $0.id }
+        let terminalID = place.terminalID
+        let account = userID
+        // A tab opened from the list is kept for the next launch, which attaches it before the list.
+        keptTerminals.opened(place, tabID: tabID, account: account, macID: owner.macID, tree: owner.tree)
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
         let macID = owner.macID
@@ -1266,7 +1275,12 @@ extension LiveCoordinator {
             let link = try await self.pairedLink(owner)
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
-        })
+        }, fromKept: place.kept)
+        if place.kept {
+            // The Mac did not confirm it: the next launch does not try it again.
+            terminal.onKeptStale = { [weak self] in self?.keptTerminals.forget(account: account, macID: macID, tabID: tabID) }
+            ConnectTimeline.shared.mark("terminal_from_kept", detail: tabID)
+        }
         terminal.macName = owner.name
         // Its channel died or went silent: the link is checked at once too.
         terminal.onLinkSuspect = { [weak self] in self?.sessions[macID]?.link.suspect() }
@@ -1274,12 +1288,28 @@ extension LiveCoordinator {
         // whether the channel is stuck or the link is silent or full (TerminalLinkCheck).
         terminal.linkCheck = .secondChannel(open: open)
         owner.terminals.removeAll { $0.session == nil }
-        owner.terminals.append(MacSession.WeakTerminal(session: terminal))
+        owner.terminals.append(MacSession.WeakTerminal(session: terminal, tabID: tabID))
         // The tab dials its Mac now (a closed link opens, a cached "offline" is tried),
         // and says offline only once that link's state does: never before a dial.
         openSurface(macID: macID)
         terminal.setMacOffline(sessions[macID]?.terminalsOffline ?? false)
         return terminal
+    }
+
+    /// The Mac's whole list came: every session made from what the phone kept (`KeptTerminals`)
+    /// hears what the list says of its tab.
+    func terminalsListed(_ tree: DaemonTree, session: MacSession) {
+        keptTerminals.listed(tree, account: userID, macID: session.macID,
+                             sessions: session.terminals.compactMap { made -> (tabID: String, session: DaemonTerminalSession)? in
+                                 guard let terminal = made.session, let tabID = made.tabID else { return nil }
+                                 return (tabID, terminal)
+                             })
+    }
+
+    /// Where a terminal tab of `owner` is (`KeptTerminals.place`): from the Mac's list, or, before
+    /// the list came in this run, from what the phone kept of the tab.
+    private func terminalPlace(tabID: String, owner: MacSession) -> KeptTerminals.Place? {
+        keptTerminals.place(tabID: tabID, account: userID, macID: owner.macID, tree: owner.tree)
     }
 
     /// Whether the phone holds (or is opening) a link to the Mac.
@@ -1337,7 +1367,8 @@ extension LiveCoordinator {
 
     /// Whether the Mac's tree lists the tab (it would get a live session now).
     public func hasLiveSession(tabID: String, macID: String?) -> Bool {
-        session(tabID: tabID, macID: macID)?.tree?.surfaces[tabID] != nil
+        guard let owner = session(tabID: tabID, macID: macID) else { return false }
+        return terminalPlace(tabID: tabID, owner: owner) != nil
     }
 
     /// The Mac's screen of a terminal tab as plain text (`read-screen`, one
@@ -1361,7 +1392,9 @@ extension LiveCoordinator {
     /// the `file` service, relative paths resolved against the tab's directory.
     public func terminalArtifactSource(tabID: String, macID: String? = nil) -> any ArtifactSource {
         let owner = session(tabID: tabID, macID: macID)
-        let directory = owner?.tree?.directories[tabID]
+        // Before the list: the folder the tab had when it was last listed.
+        let kept = owner.flatMap { $0.tree == nil ? keptTerminals.entry(account: userID, macID: $0.macID, tabID: tabID)?.directory : nil }
+        let directory = owner?.tree?.directories[tabID] ?? kept
         let scope = owner.flatMap {
             ArtifactThumbnailOwner.remote(accountID: userID, macID: $0.macID,
                                           resource: "terminal:\(tabID):\(directory ?? "")")
@@ -1375,9 +1408,18 @@ extension LiveCoordinator {
     /// Sends a terminal attachment to the tab's Mac (the `upload` service)
     /// into the tab's folder, next to acpmux's attachments, or the Mac's own
     /// uploads folder when the tab has none; returns the file's path there.
-    public func terminalUploader(tabID: String, macID: String? = nil) -> @MainActor (LinkUpload.Payload, String) async throws -> String {
-        { [weak self] payload, name in
-            guard let self, let owner = self.session(tabID: tabID, macID: macID), let link = owner.servedLink else {
+    public func terminalUploader(tabID: String, macID: String? = nil) -> AttachmentUploads.Uploader {
+        { [weak self] payload, name, progress in
+            guard let self else { throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected") }
+            // Uploads start as an attachment is added (the composer's chip waits meanwhile): a
+            // link that is coming back is waited for, as a resumed upload waits for it.
+            if self.session(tabID: tabID, macID: macID)?.servedLink == nil {
+                _ = await self.waitUntil(within: .seconds(120)) { [weak self] in
+                    self?.session(tabID: tabID, macID: macID)?.servedLink != nil
+                }
+            }
+            try Task.checkCancellation()
+            guard let owner = self.session(tabID: tabID, macID: macID), let link = owner.servedLink else {
                 throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected")
             }
             let cwd = LinkUpload.folder(owner.tree?.directories[tabID])
@@ -1390,9 +1432,9 @@ extension LiveCoordinator {
                 return back ? await self.session(tabID: tabID, macID: macID)?.servedLink : nil
             }
             do {
-                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume)
+                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume, progress: progress)
             } catch let failure as LinkUpload.Failure where cwd != nil && (failure.code == "forbidden" || failure.code == "not_found") {
-                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
+                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
             }
         }
     }
@@ -1611,6 +1653,7 @@ extension LiveCoordinator {
         let macID = session.macID
         guard sessions[macID] === session else { return }
         session.tree = tree
+        terminalsListed(tree, session: session)
         // A chat opened before its tab had a session (a new chat the Mac
         // started later, or a tab shown from the list before the tree came)
         // was built unbound and cached; rebuild it on the bound session.
