@@ -13,8 +13,8 @@ public struct AccountCloud: Sendable {
         public var description: String {
             switch self {
             case let .refused(_, code, message): message.isEmpty ? code : message
-            case .unreachable: String(localized: "Couldn't reach cmux Cloud. Check your connection.")
-            case .badReply: String(localized: "cmux Cloud answered something the phone can't read.")
+            case .unreachable: String(localized: "Couldn't reach cmux Cloud. Check your connection.", bundle: .module)
+            case .badReply: String(localized: "cmux Cloud answered something the phone can't read.", bundle: .module)
             }
         }
 

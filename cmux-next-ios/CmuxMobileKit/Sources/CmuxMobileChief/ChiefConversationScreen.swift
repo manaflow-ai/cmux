@@ -278,20 +278,20 @@ extension ConversationPresentationOptions {
     /// A conversation with people (New Message's DM or group): the Messages placeholder, no Chief header menu.
     /// No start line: the header already names the person, and naming the service says nothing new.
     public static func people(_ title: String) -> ConversationPresentationOptions {
-        ConversationPresentationOptions(placeholder: String(localized: "Message"), serviceTitle: "", serviceSubtitle: "")
+        ConversationPresentationOptions(placeholder: String(localized: "Message", bundle: .module), serviceTitle: "", serviceSubtitle: "")
     }
 
     public static var chief: ConversationPresentationOptions {
         ConversationPresentationOptions(
-            placeholder: String(localized: "Message Chief"),
+            placeholder: String(localized: "Message Chief", bundle: .module),
             serviceTitle: "Chief",
             serviceSubtitle: String(localized: "mobile.chief.serviceSubtitle", defaultValue: "Runs your agents", bundle: .module),
             // The header's trailing button is Chief's page menu (Invite to cmux, the zoom).
             trailingSymbol: ChiefPageMenu.symbol,
             header: ConversationHeaderPresentation(
                 actionAccessibilityLabel: ChiefPageMenu.title,
-                avatarAccessibilityLabel: String(localized: "Chief"),
-                avatarAccessibilityHint: String(localized: "Opens Chief's settings")
+                avatarAccessibilityLabel: String(localized: "Chief", bundle: .module),
+                avatarAccessibilityHint: String(localized: "Opens Chief's settings", bundle: .module)
             )
         )
     }
@@ -502,11 +502,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
             message: String(localized: "mobile.chief.draftKept", defaultValue: "Your draft is saved here.", bundle: .module),
             preferredStyle: .alert)
         if session.canRetryConnecting {
-            alert.addAction(UIAlertAction(title: String(localized: "Try Again"), style: .default) { [weak self] _ in
+            alert.addAction(UIAlertAction(title: String(localized: "Try Again", bundle: .module), style: .default) { [weak self] _ in
                 self?.session.retryConnecting()
             })
         }
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "OK", bundle: .module), style: .cancel))
         present(alert, animated: true)
     }
 
@@ -516,7 +516,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let alert = UIAlertController(
             title: String(localized: "mobile.chief.notSent", defaultValue: "Not sent", bundle: .module),
             message: Self.refusalText(refusal), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "OK", bundle: .module), style: .cancel))
         present(alert, animated: true)
     }
 
@@ -584,10 +584,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
             field.delegate?.textViewDidChange?(field)
         }
         let alert = UIAlertController(
-            title: String(localized: "Sent to Cloud Chief"),
+            title: String(localized: "Sent to Cloud Chief", bundle: .module),
             message: String(localized: "mobile.chief.continueInCloud", defaultValue: "Continue in the Cloud Chief chat.", bundle: .module),
             preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "OK", bundle: .module), style: .cancel))
         present(alert, animated: true)
     }
 

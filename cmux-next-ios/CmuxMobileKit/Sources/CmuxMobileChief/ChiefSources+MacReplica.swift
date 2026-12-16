@@ -6,7 +6,7 @@ import Foundation
 extension ChiefSources {
     /// Why the Mac Chief runs on its cloud copy: shown on Chief's bar.
     public static var macOfflineReason: String {
-        String(localized: "Your Mac is offline. Messages wait in the cloud and reach Chief when your Mac is back.")
+        String(localized: "Your Mac is offline. Messages wait in the cloud and reach Chief when your Mac is back.", bundle: .module)
     }
 
     /// The cloud copy of the Mac Chief on the Mac named `macName`, or nil when

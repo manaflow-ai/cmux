@@ -28,7 +28,7 @@ struct ChiefComputerSection: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("chief.settings.computer.state")
             } header: {
-                Text("Computer")
+                Text("Computer", bundle: .module)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("chief.settings.computer")
             }
@@ -59,21 +59,21 @@ private struct ChiefComputerScreen: View {
                 if let stream {
                     ChiefComputerLiveScreen(stream: stream, name: name)
                 } else {
-                    message(String(localized: "Computer isn't available"), symbol: nil)
+                    message(String(localized: "Computer isn't available", bundle: .module), symbol: nil)
                 }
             case .asleep:
-                message(String(localized: "Computer is asleep"), symbol: "moon.zzz.fill")
+                message(String(localized: "Computer is asleep", bundle: .module), symbol: "moon.zzz.fill")
                     .accessibilityIdentifier("chief.settings.computer.asleep")
             case .waking:
                 VStack(spacing: 8) {
                     CmuxSpinner(tint: .white, role: .connecting)
-                    Text(String(localized: "Waking up…"))
+                    Text(String(localized: "Waking up…", bundle: .module))
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.8))
                 }
                 .accessibilityElement(children: .combine)
             case .unavailable:
-                message(String(localized: "Computer isn't available"), symbol: nil)
+                message(String(localized: "Computer isn't available", bundle: .module), symbol: nil)
             }
         }
         .aspectRatio(aspect, contentMode: .fit)
@@ -118,7 +118,7 @@ private struct ChiefComputerLiveScreen: View {
 
     var body: some View {
         ZStack {
-            StreamedViewOnlySurface(model: stream, label: String(localized: "Screen of \(name)"),
+            StreamedViewOnlySurface(model: stream, label: String(localized: "Screen of \(name)", bundle: .module),
                                     identifier: "chief.settings.computer.screen")
                 .allowsHitTesting(false)
             if stream.phase != .live, stream.meter.frames == 0 {

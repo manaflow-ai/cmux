@@ -63,7 +63,7 @@ public struct MacHomeRow: Identifiable, Hashable, Sendable, Codable {
     /// The Chief types or runs: its tile and row show the typing bubble.
     public var isWorking: Bool { chiefState == .working }
     /// The row's title: the owner's name, else Untitled (the Mac's fallback).
-    public var title: String { name.isEmpty ? String(localized: "Untitled") : name }
+    public var title: String { name.isEmpty ? String(localized: "Untitled", bundle: .module) : name }
 
     /// The rows of a `home-inbox` reply's `data`, in the owner's order.
     public static func rows(fromHomeInbox data: [String: Any]) -> [MacHomeRow] {
@@ -433,7 +433,7 @@ public final class MacHomeFeed {
     /// showing it then asks again (``sessionEpoch``).
     public func session(for route: MacConversationRoute) async throws -> ChiefSession {
         if let session = sessions[route.conversationID] { return session }
-        guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
+        guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.", bundle: .module)) }
         let mine = generation
         let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
         let client = ChiefDaemonBackend.client(on: channel)
@@ -444,7 +444,7 @@ public final class MacHomeFeed {
             var agent = route.chief
             if agent == nil {
                 let list = try await Self.call(client, "conversation-list", [:])
-                guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
+                guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.", bundle: .module)) }
                 if let session = sessions[route.conversationID] {
                     await client.close()
                     return session
@@ -456,7 +456,7 @@ public final class MacHomeFeed {
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
             // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
-            let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            let files = LinkFileArtifactSource(macName: String(localized: "your Mac", bundle: .module), baseDirectory: nil) { link }
             // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
                                              movies: .over(files),
@@ -513,8 +513,8 @@ public final class MacHomeFeed {
     }
 
     /// The bar over a conversation shown from what the phone kept while its channel opens.
-    static var keptTitle: String { String(localized: "Connecting to your Mac…") }
-    static var keptReason: String { String(localized: "Showing the last messages. New ones load when it connects.") }
+    static var keptTitle: String { String(localized: "Connecting to your Mac…", bundle: .module) }
+    static var keptReason: String { String(localized: "Showing the last messages. New ones load when it connects.", bundle: .module) }
 
     /// Bumped each time the opened conversations close (a new link or another Mac):
     /// a conversation's screen asks for its session again.

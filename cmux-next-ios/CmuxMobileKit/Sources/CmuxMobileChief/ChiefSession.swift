@@ -952,7 +952,7 @@ public final class ChiefSession {
     /// Renames the conversation on the Mac (`title.set`).
     public func rename(_ title: String) async throws {
         guard let backend = backend as? ChiefDaemonBackend else {
-            throw ConversationBackendError(code: -1, message: String(localized: "Chief isn't connected to a Mac"))
+            throw ConversationBackendError(code: -1, message: String(localized: "Chief isn't connected to a Mac", bundle: .module))
         }
         try await backend.rename(title)
     }
@@ -1223,9 +1223,9 @@ public final class ChiefSession {
 
     /// The list's preview line for the newest message.
     public var preview: String {
-        guard let message = lastMessage else { return unavailableReason ?? String(localized: "Ask Chief to run agents on your Macs.") }
-        if message.isUnsent { return String(localized: "Message unsent") }
-        if message.text.isEmpty, !message.attachments.isEmpty { return String(localized: "Attachment") }
+        guard let message = lastMessage else { return unavailableReason ?? String(localized: "Ask Chief to run agents on your Macs.", bundle: .module) }
+        if message.isUnsent { return String(localized: "Message unsent", bundle: .module) }
+        if message.text.isEmpty, !message.attachments.isEmpty { return String(localized: "Attachment", bundle: .module) }
         return message.text
     }
 }

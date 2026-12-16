@@ -42,7 +42,7 @@ public struct CloudMachinesScreen: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .loading:
-            CmuxSpinner(label: Text("Loading Cloud machines…"))
+            CmuxSpinner(label: Text("Loading Cloud machines…", bundle: .module))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("cloudMachines.loading")
         case .failed(let message):
@@ -98,9 +98,9 @@ public struct CloudMachinesScreen: View {
                         CloudSnapshotRow(model: model, snapshot: archive)
                     }
                 } header: {
-                    Text("Archives")
+                    Text("Archives", bundle: .module)
                 } footer: {
-                    Text("A deleted machine's disk, kept for a while. Restore makes a new machine from it.")
+                    Text("A deleted machine's disk, kept for a while. Restore makes a new machine from it.", bundle: .module)
                 }
             }
         }
@@ -111,7 +111,7 @@ public struct CloudMachinesScreen: View {
                 ContentUnavailableView {
                     Label("No Cloud Machines", systemImage: "cloud")
                 } description: {
-                    Text("A Cloud machine runs your agents while your Mac sleeps.")
+                    Text("A Cloud machine runs your agents while your Mac sleeps.", bundle: .module)
                 } actions: {
                     Button("New Cloud Machine") { creating = true }.buttonStyle(.borderedProminent).disabled(!model.canAct)
                 }
@@ -158,22 +158,22 @@ func cloudMachineColor(_ status: CloudMachine.Status) -> Color {
 
 func cloudMachineStatusTitle(_ status: CloudMachine.Status) -> String {
     switch status {
-    case .provisioning: String(localized: "Setting up")
-    case .starting: String(localized: "Starting")
-    case .running: String(localized: "Running")
-    case .pausing: String(localized: "Pausing")
-    case .paused: String(localized: "Paused")
-    case .deleting: String(localized: "Deleting")
-    case .failed: String(localized: "Failed")
+    case .provisioning: String(localized: "Setting up", bundle: .module)
+    case .starting: String(localized: "Starting", bundle: .module)
+    case .running: String(localized: "Running", bundle: .module)
+    case .pausing: String(localized: "Pausing", bundle: .module)
+    case .paused: String(localized: "Paused", bundle: .module)
+    case .deleting: String(localized: "Deleting", bundle: .module)
+    case .failed: String(localized: "Failed", bundle: .module)
     }
 }
 
 func idlePauseTitle(_ minutes: Int) -> String {
     switch minutes {
-    case 0: String(localized: "Off")
-    case 60: String(localized: "1 hour")
-    case 120: String(localized: "2 hours")
-    default: String(localized: "\(minutes) minutes")
+    case 0: String(localized: "Off", bundle: .module)
+    case 60: String(localized: "1 hour", bundle: .module)
+    case 120: String(localized: "2 hours", bundle: .module)
+    default: String(localized: "\(minutes) minutes", bundle: .module)
     }
 }
 
@@ -199,7 +199,7 @@ struct CloudSnapshotRow: View {
             Button("Delete Snapshot", role: .destructive) { Task { await model.deleteSnapshot(snapshot) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It can't be restored after this.")
+            Text("It can't be restored after this.", bundle: .module)
         }
         .accessibilityIdentifier("cloudMachines.snapshot.\(snapshot.id)")
     }
@@ -214,7 +214,7 @@ struct CloudSnapshotRow: View {
     private var detail: String {
         var parts = [CloudMachine.Size.gigabytes(snapshot.sizeMB)]
         if let at = snapshot.createdAt { parts.append(at.formatted(date: .abbreviated, time: .shortened)) }
-        if let until = snapshot.archiveUntil { parts.append(String(localized: "kept until \(until.formatted(date: .abbreviated, time: .omitted))")) }
+        if let until = snapshot.archiveUntil { parts.append(String(localized: "kept until \(until.formatted(date: .abbreviated, time: .omitted))", bundle: .module)) }
         if !snapshot.ready { parts.append(snapshot.status.capitalized) }
         return parts.joined(separator: " · ")
     }
@@ -261,7 +261,7 @@ struct NewCloudMachineSheet: View {
                         ForEach(choices, id: \.self) { mb in Text(CloudMachine.Size.gigabytes(mb)).tag(mb) }
                     }
                 } footer: {
-                    Text("2 vCPU and a 16 GB disk. You pay while it runs; it pauses when idle.")
+                    Text("2 vCPU and a 16 GB disk. You pay while it runs; it pauses when idle.", bundle: .module)
                 }
             }
             .navigationTitle("New Cloud Machine")
@@ -329,7 +329,7 @@ struct CloudMachineDetail: View {
                             Button("Agent Chats", systemImage: "bubble.left.and.bubble.right") { openChats() }
                                 .accessibilityIdentifier("cloudMachines.chats")
                         } footer: {
-                            Text("Open and start agent chats on it through your Mac.")
+                            Text("Open and start agent chats on it through your Mac.", bundle: .module)
                         }
                     }
                     Section {
@@ -354,7 +354,7 @@ struct CloudMachineDetail: View {
                             .accessibilityIdentifier("cloudMachines.grow")
                         }
                     } footer: {
-                        Text("Keep stops cmux from deleting it automatically. A machine can grow but not shrink.")
+                        Text("Keep stops cmux from deleting it automatically. A machine can grow but not shrink.", bundle: .module)
                     }
                     .disabled(!model.canAct || machine.status.isTransition)
                     Section {
@@ -366,7 +366,7 @@ struct CloudMachineDetail: View {
                         .disabled(!model.canAct || !(machine.status == .running || machine.status == .paused))
                         .accessibilityIdentifier("cloudMachines.snapshot")
                     } header: {
-                        Text("Snapshots")
+                        Text("Snapshots", bundle: .module)
                     }
                     Section {
                         if machine.status == .paused || machine.status == .failed {
@@ -390,7 +390,7 @@ struct CloudMachineDetail: View {
                     Button("Take Snapshot") { Task { await model.takeSnapshot(machine, name: snapshotName) } }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Saves the machine's disk so you can restore it as a new machine.")
+                    Text("Saves the machine's disk so you can restore it as a new machine.", bundle: .module)
                 }
                 .confirmationDialog("Delete \(machine.title)?", isPresented: $deleting, titleVisibility: .visible) {
                     Button("Delete Machine", role: .destructive) {
@@ -400,7 +400,7 @@ struct CloudMachineDetail: View {
                     .accessibilityIdentifier("cloudMachines.delete.confirm")
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Its disk and everything on it are gone for good.")
+                    Text("Its disk and everything on it are gone for good.", bundle: .module)
                 }
                 .confirmationDialog("Archive and delete \(machine.title)?", isPresented: $archiving, titleVisibility: .visible) {
                     Button("Archive and Delete", role: .destructive) {
@@ -409,7 +409,7 @@ struct CloudMachineDetail: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("cmux keeps its disk as an archive you can restore for a while, then deletes the machine.")
+                    Text("cmux keeps its disk as an archive you can restore for a while, then deletes the machine.", bundle: .module)
                 }
             } else {
                 ContentUnavailableView("Machine deleted", systemImage: "trash")

@@ -87,7 +87,7 @@ public struct ChiefSettingsView: View {
             #endif
             Section {
             } footer: {
-                Text("Chief's memory and traces open on the Mac.")
+                Text("Chief's memory and traces open on the Mac.", bundle: .module)
             }
         }
         .listSectionSpacing(ChiefInfoGeometry.sectionGap)
@@ -117,7 +117,7 @@ public struct ChiefSettingsView: View {
                     NavigationLink {
                         ChiefIdentityEditor(session: session)
                     } label: {
-                        Text("Edit")
+                        Text("Edit", bundle: .module)
                     }
                     .accessibilityIdentifier("chief.settings.edit")
                 }
@@ -155,7 +155,7 @@ public struct ChiefSettingsView: View {
             VStack(spacing: 0) {
                 ChiefAvatar(text: session.avatar, size: ChiefInfoGeometry.avatarSize)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("Avatar, \(session.avatar)"))
+                    .accessibilityLabel(Text("Avatar, \(session.avatar)", bundle: .module))
                     .accessibilityAddTraits(.isImage)
                     .accessibilityIdentifier("chief.settings.avatarImage")
                     .padding(.bottom, ChiefInfoGeometry.titleTopFromAvatar - ChiefInfoGeometry.avatarSize)
@@ -201,19 +201,19 @@ public struct ChiefSettingsView: View {
     private var quickActions: some View {
         HStack(spacing: ChiefInfoGeometry.quickActionSpacing) {
             if let onMessage {
-                ChiefQuickAction(symbol: "message.fill", title: String(localized: "Message"), enabled: true) { onMessage() }
+                ChiefQuickAction(symbol: "message.fill", title: String(localized: "Message", bundle: .module), enabled: true) { onMessage() }
                     .accessibilityIdentifier("chief.settings.message")
             }
             // No calls for v1 (UnfinishedFeature.chiefCalls).
             if UnfinishedFeature.chiefCalls.isEnabled() {
-                ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call"), enabled: true) {
+                ChiefQuickAction(symbol: "phone.fill", title: String(localized: "Call", bundle: .module), enabled: true) {
                     // This Chief's page: the call is to this Chief only.
                     ChiefCallLauncher.shared.call(session)
                 }
                 .accessibilityIdentifier("chief.settings.call")
             }
             if !session.runsInCloud {
-                ChiefQuickAction(symbol: "stop.fill", title: String(localized: "Stop"),
+                ChiefQuickAction(symbol: "stop.fill", title: String(localized: "Stop", bundle: .module),
                                  enabled: hasControl && session.isWorking && !stopping,
                                  busy: stopping) { Task { await stop() } }
                     .accessibilityIdentifier("chief.settings.stop")
@@ -225,29 +225,29 @@ public struct ChiefSettingsView: View {
     /// control channel the status is the reason, matching the Model row.
     private var statusLine: String {
         if session.runsInCloud {
-            if !session.isConnected { return session.unavailableReason ?? String(localized: "Connecting to cmux Cloud") }
-            return session.isWorking ? String(localized: "Working in cmux Cloud") : String(localized: "Runs in cmux Cloud")
+            if !session.isConnected { return session.unavailableReason ?? String(localized: "Connecting to cmux Cloud", bundle: .module) }
+            return session.isWorking ? String(localized: "Working in cmux Cloud", bundle: .module) : String(localized: "Runs in cmux Cloud", bundle: .module)
         }
-        let mac = session.macName ?? String(localized: "your Mac")
-        if isReviewDemo { return String(localized: "Runs on \(mac)") }
+        let mac = session.macName ?? String(localized: "your Mac", bundle: .module)
+        if isReviewDemo { return String(localized: "Runs on \(mac)", bundle: .module) }
         guard hasControl else {
-            return session.unavailableReason ?? String(localized: "Not connected to your Mac")
+            return session.unavailableReason ?? String(localized: "Not connected to your Mac", bundle: .module)
         }
         // A run with tools and no typing is work too (``ChiefSession/isWorking``).
-        if session.isWorking { return String(localized: "Working on \(mac)") }
-        return String(localized: "Runs on \(mac)")
+        if session.isWorking { return String(localized: "Working on \(mac)", bundle: .module) }
+        return String(localized: "Runs on \(mac)", bundle: .module)
     }
 
     @ViewBuilder private var engineSection: some View {
         Section {
             if session.runsInCloud {
-                Text("This Chief runs in cmux Cloud.")
+                Text("This Chief runs in cmux Cloud.", bundle: .module)
                     .foregroundStyle(.secondary)
             } else if isReviewDemo {
                 // No model row: the demo Chief answers in the phone (the header keeps its name and status).
                 EmptyView()
             } else if !hasControl {
-                Text("Connect to your Mac to choose Chief's model.")
+                Text("Connect to your Mac to choose Chief's model.", bundle: .module)
                     .foregroundStyle(.secondary)
                 if let report, let model = Self.currentModelName(report) {
                     LabeledContent("Model", value: model)
@@ -285,7 +285,7 @@ public struct ChiefSettingsView: View {
                 }
             } else if session.engineProblem == nil {
                 // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
-                HStack { Text("Asking Chief on the Mac…").foregroundStyle(.secondary); Spacer(); CmuxSpinner(role: .connecting) }
+                HStack { Text("Asking Chief on the Mac…", bundle: .module).foregroundStyle(.secondary); Spacer(); CmuxSpinner(role: .connecting) }
             }
             // A failed read never replaces the model: it is said under it,
             // with Try Again (the page also retries on its own).
@@ -298,7 +298,7 @@ public struct ChiefSettingsView: View {
                     Task { await retry() }
                 } label: {
                     HStack {
-                        Text("Try Again")
+                        Text("Try Again", bundle: .module)
                         if retrying { Spacer(); CmuxSpinner(role: .button) }
                     }
                 }
@@ -323,7 +323,7 @@ public struct ChiefSettingsView: View {
             header
         } footer: {
             if hasControl {
-                Text("Changes apply to Chief's next turn, on every device.")
+                Text("Changes apply to Chief's next turn, on every device.", bundle: .module)
             }
         }
         .listRowBackground(ChiefInfoGeometry.card)
@@ -439,7 +439,7 @@ public struct ChiefSettingsView: View {
         stopping = true
         defer { stopping = false }
         do {
-            stopNote = try await control.stop() ? String(localized: "Chief stopped.") : String(localized: "Chief had nothing running.")
+            stopNote = try await control.stop() ? String(localized: "Chief stopped.", bundle: .module) : String(localized: "Chief had nothing running.", bundle: .module)
         } catch {
             stopNote = Self.errorText(error, doing: .stop)
         }
@@ -488,7 +488,7 @@ public struct ChiefSettingsView: View {
     }
 
     static func defaultLabel(_ current: String?) -> String {
-        current.map { String(localized: "Default (\($0))") } ?? String(localized: "Default")
+        current.map { String(localized: "Default (\($0))", bundle: .module) } ?? String(localized: "Default", bundle: .module)
     }
 
     /// The model picker's default item names what it resolves to (F1):
@@ -508,8 +508,8 @@ public struct ChiefSettingsView: View {
         if let control = error as? ChiefControlError {
             switch (control.code, control.reason) {
             case ("origin.forbidden", _), (_, "not_configured"?), (_, "unavailable"?): return control.description
-            case ("invalid_avatar", _), (_, "invalid_avatar"?): return String(localized: "Use an emoji or one or two letters.")
-            case ("unknown_harness", _), (_, "unknown_harness"?): return String(localized: "This Mac can't run Chief on that harness.")
+            case ("invalid_avatar", _), (_, "invalid_avatar"?): return String(localized: "Use an emoji or one or two letters.", bundle: .module)
+            case ("unknown_harness", _), (_, "unknown_harness"?): return String(localized: "This Mac can't run Chief on that harness.", bundle: .module)
             default: break
             }
         }
@@ -517,7 +517,7 @@ public struct ChiefSettingsView: View {
         if let backend = error as? ConversationBackendError, backend.code == -1 || backend.code == -3 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
-        case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")
+        case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.", bundle: .module)
         case .chiefBusy: return String(localized: "mobile.chief.busy", defaultValue: "Chief is busy. Try again.", bundle: .module)
         default: break
         }
@@ -545,7 +545,7 @@ public struct ChiefSettingsView: View {
     static func turnTitle(_ turn: ChiefEngineReport.Turn, in report: ChiefEngineReport?) -> String {
         if let name = report?.modelName(turn.model) { return name }
         if let harness = turn.harness { return harnessName(harness) }
-        return String(localized: "Turn")
+        return String(localized: "Turn", bundle: .module)
     }
 
     /// "Failed · 2 min 57 s · 3 tools · $0.04".
@@ -554,7 +554,7 @@ public struct ChiefSettingsView: View {
         if let status = turn.status { parts.append(statusName(status)) }
         if let ms = turn.ms { parts.append(durationText(milliseconds: ms)) }
         if let tools = turn.tools, tools > 0 {
-            parts.append(tools == 1 ? String(localized: "1 tool") : String(localized: "\(tools) tools"))
+            parts.append(tools == 1 ? String(localized: "1 tool", bundle: .module) : String(localized: "\(tools) tools", bundle: .module))
         }
         if let cost = turn.costUSD { parts.append(cost.formatted(.currency(code: "USD").precision(.fractionLength(2)))) }
         return parts.joined(separator: " · ")
@@ -563,10 +563,10 @@ public struct ChiefSettingsView: View {
     /// The brain's turn status (`ok`, `error`, `stopped`, ...) in words.
     static func statusName(_ status: String) -> String {
         switch status.lowercased() {
-        case "ok", "done", "completed", "complete", "success", "end": String(localized: "Completed")
-        case "error", "failed", "failure": String(localized: "Failed")
-        case "stopped", "interrupted", "cancelled", "canceled", "aborted": String(localized: "Stopped")
-        case "running": String(localized: "Running")
+        case "ok", "done", "completed", "complete", "success", "end": String(localized: "Completed", bundle: .module)
+        case "error", "failed", "failure": String(localized: "Failed", bundle: .module)
+        case "stopped", "interrupted", "cancelled", "canceled", "aborted": String(localized: "Stopped", bundle: .module)
+        case "running": String(localized: "Running", bundle: .module)
         default: status.prefix(1).uppercased() + status.dropFirst()
         }
     }
@@ -575,9 +575,9 @@ public struct ChiefSettingsView: View {
     static func durationText(milliseconds: Double) -> String {
         let seconds = Int((milliseconds / 1000).rounded())
         let (h, m, s) = (seconds / 3600, seconds % 3600 / 60, seconds % 60)
-        if h > 0 { return m > 0 ? String(localized: "\(h) h \(m) min") : String(localized: "\(h) h") }
-        if m > 0 { return s > 0 ? String(localized: "\(m) min \(s) s") : String(localized: "\(m) min") }
-        return String(localized: "\(s) s")
+        if h > 0 { return m > 0 ? String(localized: "\(h) h \(m) min", bundle: .module) : String(localized: "\(h) h", bundle: .module) }
+        if m > 0 { return s > 0 ? String(localized: "\(m) min \(s) s", bundle: .module) : String(localized: "\(m) min", bundle: .module) }
+        return String(localized: "\(s) s", bundle: .module)
     }
 }
 
@@ -653,7 +653,7 @@ struct ChiefQuickAction: View {
         .buttonStyle(.cmuxPressFillCircle)
         .disabled(!enabled)
         .accessibilityLabel(title)
-        .accessibilityValue(busy ? Text("In progress") : Text(""))
+        .accessibilityValue(busy ? Text("In progress", bundle: .module) : Text("", bundle: .module))
     }
 }
 
@@ -736,7 +736,7 @@ struct ChiefIdentityEditor: View {
         Form {
             Section {
                 NavigationLink {
-                    ChiefFieldEditor(title: String(localized: "Name"), value: name, footer: nil) { value in
+                    ChiefFieldEditor(title: String(localized: "Name", bundle: .module), value: name, footer: nil) { value in
                         try await session.rename(value)
                     }
                 } label: {
@@ -745,8 +745,8 @@ struct ChiefIdentityEditor: View {
                 .accessibilityIdentifier("chief.settings.name")
                 if let report = session.engineReport, report.avatarSupported {
                     NavigationLink {
-                        ChiefFieldEditor(title: String(localized: "Avatar"), value: report.avatar ?? "",
-                                         footer: String(localized: "An emoji or one or two letters. Leave it empty for \(ChiefIdentity.defaultAvatar)."), allowsEmpty: true) { value in
+                        ChiefFieldEditor(title: String(localized: "Avatar", bundle: .module), value: report.avatar ?? "",
+                                         footer: String(localized: "An emoji or one or two letters. Leave it empty for \(ChiefIdentity.defaultAvatar).", bundle: .module), allowsEmpty: true) { value in
                             try await setAvatar(value)
                         }
                     } label: {
@@ -755,7 +755,7 @@ struct ChiefIdentityEditor: View {
                     .accessibilityIdentifier("chief.settings.avatar")
                 }
             } footer: {
-                Text("Changes apply on your Mac and every device.")
+                Text("Changes apply on your Mac and every device.", bundle: .module)
             }
         }
         .navigationTitle("Edit")
@@ -766,7 +766,7 @@ struct ChiefIdentityEditor: View {
     /// Sets the avatar on the Mac (`chief.engine.set` `avatar`); empty is the default.
     private func setAvatar(_ value: String) async throws {
         guard let control = session.control else {
-            throw ConversationBackendError(code: -1, message: String(localized: "Chief isn't connected to a Mac"))
+            throw ConversationBackendError(code: -1, message: String(localized: "Chief isn't connected to a Mac", bundle: .module))
         }
         session.adopt(try await control.setEngine(avatar: value))
     }
