@@ -1893,7 +1893,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/cache-restore-r2
         env: *ci-cache-env
-        with: &web-restore-inputs
+        with:
           backend: r2
           path: web-bundles-out
           key: cmux-next-web-bundles-v1-${{ steps.app-web-key.outputs.key }}
