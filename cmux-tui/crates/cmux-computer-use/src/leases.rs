@@ -367,11 +367,11 @@ pub fn refused(
 /// Command-Shift-N for a private one): let through on a window another
 /// session holds, since it leaves that window's page as it is and the window
 /// it opens goes to the caller.
-pub fn opens_new_window(tool: &str, args: &serde_json::Value) -> bool {
+pub fn opens_new_window(tool: &str, args: &Value) -> bool {
     tool == "press_key"
         && args
             .get("keys")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .and_then(|k| crate::keys::KeyCombo::parse(k).ok())
             .is_some_and(|c| is_new_window(&c))
 }
