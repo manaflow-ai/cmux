@@ -848,7 +848,7 @@ jobs:
         id: app-web-r2
         if: *shared-if-2
         continue-on-error: true
-        uses: ./.github/actions/cache-restore
+        uses: ./.github/actions/cache-restore-r2
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_NAMESPACE: any
