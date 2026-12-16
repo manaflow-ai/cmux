@@ -1822,12 +1822,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
-    tracing::info!("stopped");
-    // A home that is gone never starts again: its login-session job goes with this daemon.
-    #[cfg(target_os = "macos")]
-    if !handing_off {
-        login_session::remove_own_job_after_home_lost();
-    }
+    login_placement::stopped(handing_off);
     Ok(())
 }
 

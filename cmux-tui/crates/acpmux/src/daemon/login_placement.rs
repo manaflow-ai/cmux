@@ -278,6 +278,18 @@ pub(crate) fn job_to_remove_after_home_lost(
     service.filter(|label| home_lost && label.starts_with(LABEL_PREFIX))
 }
 
+/// A shutdown's last step: it says "stopped", and on macOS a daemon whose home is gone removes the
+/// login-session job it runs as ([`job_to_remove_after_home_lost`]); a hand-over keeps it.
+pub(crate) fn stopped(handing_off: bool) {
+    tracing::info!(target: "acpmux::daemon", "stopped");
+    #[cfg(target_os = "macos")]
+    if !handing_off {
+        super::login_session::remove_own_job_after_home_lost();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = handing_off;
+}
+
 /// The one line the starting command prints for [`Placement::NoGuiLogin`].
 pub(crate) fn no_gui_login_warning() -> String {
     format!(
