@@ -1769,7 +1769,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Tells new Claude Code chats how cmux shows plans, side sessions and recaps.</string>
 			<key>pfm_name</key>
@@ -1781,7 +1781,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Tells new Codex chats how cmux shows plans, side sessions and recaps.</string>
 			<key>pfm_name</key>
@@ -1793,7 +1793,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Gemini, OpenCode and agents you added get the same guidance.</string>
 			<key>pfm_name</key>

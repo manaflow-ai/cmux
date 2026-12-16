@@ -14,14 +14,29 @@ struct AgentIncomingCard: View {
     /// The images and files the prompt carried, as the person's bubble draws them.
     var attachments: [AgentAttachment] = []
     let at: Date
+    /// The transcript row it draws: keys how far its long bodies are open (`ChatLongBody`).
+    var foldRowID: String? = nil
     @State private var open: Set<Int> = []
+    @Environment(\.chatDisclosures) private var disclosures
 
     var body: some View {
         if incoming.chief != nil, let message = incoming.messages.first {
             chiefBubble(message)
+        } else if let rowID = foldedNoticeRow {
+            // A long notice, folded: one line; opened, the card below with Show less.
+            NoticeFoldLine(summary: ChatLongFold.summary(incoming.messages[0].text), rowID: rowID, text: incoming.messages[0].text)
         } else {
             card
         }
+    }
+
+    /// The row of a long notice that is folded in the transcript (nil anywhere else: a short notice, an
+    /// opened one, or no transcript around it, where `ChatLongBody` folds it in the card).
+    private var foldedNoticeRow: String? {
+        guard incoming.isNotice, incoming.messages.count == 1, let foldRowID, disclosures != nil,
+              ChatLongFold.folds(incoming.messages[0].text),
+              ChatLongFold.level(rowID: foldRowID, in: disclosures) == 0 else { return nil }
+        return foldRowID
     }
 
     /// A message a Chief's turn sent this chat (acpmux `fromChief`), as the person asked (CMUX-51: "if
@@ -81,7 +96,14 @@ struct AgentIncomingCard: View {
                 SentAttachments(attachments: attachments)
             }
             if incoming.messages.count == 1 {
-                MarkdownView(markdown: incoming.messages[0].text, margin: 0)
+                if incoming.isNotice {
+                    ChatLongBody(text: incoming.messages[0].text, rowID: foldRowID)
+                } else if ChatNativeMarkdownBody.draws(incoming.messages[0].text) {
+                    // A long agent message draws whole, in UIKit labels (`ChatNativeMarkdownBody`).
+                    ChatNativeMarkdownBody(text: incoming.messages[0].text)
+                } else {
+                    MarkdownView(markdown: incoming.messages[0].text, margin: 0)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(incoming.messages.enumerated()), id: \.offset) { index, message in
@@ -190,7 +212,11 @@ struct AgentIncomingCard: View {
             .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
-                MarkdownView(markdown: message.text, margin: 0)
+                if ChatNativeMarkdownBody.draws(message.text) {
+                    ChatNativeMarkdownBody(text: message.text)
+                } else {
+                    MarkdownView(markdown: message.text, margin: 0)
+                }
             }
         }
         .padding(.vertical, 8)

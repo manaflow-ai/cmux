@@ -1,0 +1,167 @@
+{
+  "_doc": "Budgets for gate.py over the acpmux stress chat (run.sh defaults: iPhone 17 Pro simulator, 2,000 earlier turns). max: the hard line; regress: with --baseline, worse by pct percent and abs units together fails. Times are ms, distances pt, frames counts. 60 Hz simulator frames: over33 is a frame that took two or more.",
+  "metrics": {
+    "open.openWarmMs": {
+      "max": 400,
+      "regress": {
+        "pct": 30,
+        "abs": 60
+      }
+    },
+    "open.openColdMs": {
+      "max": 1500,
+      "regress": {
+        "pct": 30,
+        "abs": 150
+      }
+    },
+    "open.openBlankFrames": {
+      "max": 30,
+      "regress": {
+        "pct": 50,
+        "abs": 6
+      }
+    },
+    "open.openShiftPt": {
+      "max": 1
+    },
+    "open.openOpened": {
+      "min": 7,
+      "max": 99
+    },
+    "open.over100": {
+      "max": 8,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      }
+    },
+    "expand.expandTaps": {
+      "min": 6,
+      "max": 999
+    },
+    "expand.expandTopDriftPt": {
+      "max": 1
+    },
+    "expand.expandAboveDriftPt": {
+      "max": 1
+    },
+    "expand.expandResizeLagFrames": {
+      "max": 2,
+      "_why": "a snapped Show more/less resizes its row within 2 frames (verifier 003: 4-8)"
+    },
+    "expand.expandBelowLagFrames": {
+      "max": 0,
+      "_why": "the row under a snapped fold sits at its gap from the second frame on"
+    },
+    "expand.worstCpuMs": {
+      "max": 55,
+      "regress": {
+        "pct": 30,
+        "abs": 8
+      }
+    },
+    "expand.over100": {
+      "max": 0
+    },
+    "keyboard.keyboardDriftPt": {
+      "max": 2
+    },
+    "keyboard.over100": {
+      "max": 2,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      }
+    },
+    "keyboard.worstCpuMs": {
+      "max": 200,
+      "regress": {
+        "pct": 30,
+        "abs": 10
+      }
+    },
+    "idle.shiftFrames": {
+      "max": 0
+    },
+    "idle.resizeFrames": {
+      "max": 0
+    },
+    "idle.blankFrames": {
+      "max": 0
+    },
+    "idle.over100": {
+      "max": 0,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      }
+    },
+    "idle.cpuOver16": {
+      "max": 105,
+      "regress": {
+        "pct": 30,
+        "abs": 5
+      }
+    },
+    "idle.worstCpuMs": {
+      "max": 70,
+      "regress": {
+        "pct": 30,
+        "abs": 8
+      }
+    },
+    "idle.tallestRowPt": {
+      "max": 12000,
+      "regress": {
+        "pct": 10,
+        "abs": 100
+      }
+    },
+    "stream.shiftFrames": {
+      "max": 0
+    },
+    "stream.blankFrames": {
+      "max": 0
+    },
+    "stream.over100": {
+      "max": 0,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      }
+    },
+    "stream.worstCpuMs": {
+      "max": 50,
+      "regress": {
+        "pct": 30,
+        "abs": 8
+      }
+    },
+    "giantstream.shiftFrames": {
+      "max": 0
+    },
+    "giantstream.over100": {
+      "max": 4,
+      "regress": {
+        "pct": 0,
+        "abs": 1
+      }
+    },
+    "giantstream.worstCpuMs": {
+      "max": 110,
+      "regress": {
+        "pct": 30,
+        "abs": 10
+      }
+    },
+    "start.launchToRowsAppMs": {
+      "max": 4000,
+      "regress": {
+        "pct": 30,
+        "abs": 400
+      }
+    }
+  },
+  "_ratchet": "2026-12-15: giantstream over100 2->0 and worstCpuMs 80->40, idle.tallestRowPt 2400->900, after the long-body fold and code pieces (verifier 002 on 06e92e49: 0, 21.8 ms, 593 pt). 2026-12-15 later: idle.tallestRowPt back to 12000: only acpmux notices fold now, and the stress chat's 16 KB agent messages draw whole by design (Aziz: a long, important agent message is kept). 2026-12-15 final (verifier 006-008 on 2bb46613, ca700fad, 2a1424fb, 17 Pro dark): the hard lines sit just over the worst of those three runs so this head passes and a regression fails; base 808aeebd still fails (open.over100 12, idle.over100 3, idle.worstCpuMs 121, stream.over100 6, giantstream.over100 61). Left over them, each the first time only: open's 7 frames are the navigation push, expand's one is the first Show more (the list reloads every row's turn), keyboard's are UIKit making the keyboard. Targets to ratchet back to: open.over100 0, expand.worstCpuMs 33, keyboard.worstCpuMs 120, idle.cpuOver16 40, giantstream.over100 0. 2026-12-16 (ios-chat-expand-native, 17 Pro dark): expand.worstCpuMs 95->55 and expand.over100 1->0: an opened notice draws natively, laid out ahead, and a capped code card's whole card is laid out ahead and drawn a piece a frame (base 5ea6ee07: 73.4 ms and 1 frame over 100; head: 40.2 ms and 0)."
+}

@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } from "./crypto";
+import { DEVICE_HUB_API } from "./api";
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
@@ -771,6 +772,7 @@ export class UserDO extends DurableObject<Env> {
       throw new ApiError(403, "machine_scope", "a joined machine's session can only set up and serve this machine; open cmux for this change");
     }
     if (a === "auth" && b === "device" && d === "anchor" && n === 3 && m === "POST") return this.anchor(me, c);
+    if (a === "api" && n === 1 && m === "GET") return json(DEVICE_HUB_API);
 
     if (a === "me" && n === 1 && m === "GET") {
       const answer = await this.entitlement(c).catch(() => "error" as const);
