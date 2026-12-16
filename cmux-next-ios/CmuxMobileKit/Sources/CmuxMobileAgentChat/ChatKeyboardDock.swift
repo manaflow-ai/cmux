@@ -290,7 +290,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             begin: { [weak self] in self?.holdForDisclosure() },
             end: { [weak self] in self?.endFoldHold() },
             swap: { [weak self] in self?.list.showSettlingRows() },
-            resize: { [weak self] in self?.list.resizeForFold() }
+            resize: { [weak self] in self?.list.resizeForFold() },
+            snap: { [weak self] in self?.list.showSettlingRows() }
         )
         if let dock {
             dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in }
@@ -577,6 +578,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var keyboardPinApplies: Bool {
         let frame = view.keyboardLayoutGuide.layoutFrame
         return frame.width >= view.bounds.width - 1 && frame.maxY >= view.bounds.maxY - 1
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        #if DEBUG
+        // The bench's `open` pass measures the chat from its first frame on screen.
+        if ChatScrollBench.isRequested { ChatScrollBench.appearing(benchPort()) }
+        #endif
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1890,6 +1899,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         noteMotion("jump", detail: String(format: "toTop=%d animated=%d from=%.2f bottom=%.2f by ", toTop ? 1 : 0, animated ? 1 : 0,
                                           scrollView.contentOffset.y, bottomOffset.y) + ChatMotionLog.callers())
         #endif
+        // Jump to top asked again while one is on its way (a status bar tapped again and again, Aziz
+        // 2026-12-15: "hitting jump to top in consecutive fashion in chief makes the app hang and crash"):
+        // it goes where that one goes, so it waits for it. Taken over, each ask had cut the one before
+        // short and started another on the turns of a half-moved store.
+        if toTop, topJumpInFlight {
+            #if DEBUG
+            noteMotion("top", detail: "asked again while one lands: joined")
+            #endif
+            ChatPerfSignal.count("chat.topJoined")
+            return
+        }
         // A jump ends the reader's own drag and fling first, before its layout pass.
         list.readerMoved()
         scrollView.haltScrollMomentum()
@@ -1919,6 +1939,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         endTopSwap()
         endTopWait()
         jumpToBottom(animated: animated)
+    }
+
+    /// A jump to the top is on its way and lands by itself: the list is becoming the oldest page held, or
+    /// its one-screen motion onto it runs. Not a hold for the store (`topWait`): a second ask ends that.
+    var topJumpInFlight: Bool {
+        topWait == nil && (list.topJumpLands || scrollView.layer.animation(forKey: Self.topSwapKey) != nil)
     }
 
     /// The list now holds the oldest page this phone holds (`ChatTranscriptList.showOldest`), or the
@@ -2548,7 +2574,21 @@ extension ChatTranscriptController {
             topBusy: { [weak self] in
                 self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
             },
-            topHolding: { [weak self] in self?.topWait != nil })
+            topHolding: { [weak self] in self?.topWait != nil },
+            foldables: { [weak self] in
+                guard let self else { return [] }
+                return self.list.visibleRowIDs.filter { self.list.row($0).map(ChatScrollBench.isLongBody) ?? false }
+            },
+            foldOpen: { [weak self] id in self?.surface.disclosures.isOpen(ChatScrollBench.foldKey(id)) ?? false },
+            toggleFold: { [weak self] id in
+                guard let self else { return }
+                let key = ChatScrollBench.foldKey(id), disclosures = self.surface.disclosures
+                let open = disclosures.isOpen(key) ?? false
+                // A long message's Show more snaps as its button does (`ChatLongBody`); the rest spring.
+                let snaps = self.list.row(id).map(ChatScrollBench.snapsFold) ?? false
+                toggleDisclosure(self.list.context.foldHold, key: key, in: disclosures, snaps: snaps) { disclosures.set(key, !open) }
+            },
+            keyboard: { [weak self] up in self?.surface.composerFocused = up })
     }
 
     /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,

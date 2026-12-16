@@ -145,7 +145,7 @@ The default config path is shared with the person's own cmux-tui and can enable 
 
 ## Platforms and XDG
 
-cmux-tui supports macOS and Linux; Windows support via ConPTY is planned for phase 2. The TUI config path resolves `CMUX_TUI_CONFIG`, then legacy `CMUX_MUX_CONFIG`, then `$XDG_CONFIG_HOME/cmux/cmux-tui.json` or `~/.config/cmux/cmux-tui.json`. Existing `mux.json` files remain supported and are used when `cmux-tui.json` is absent.
+cmux-tui supports macOS and Linux; Windows support via ConPTY is planned for phase 2. On Linux, use the signed installer for a per-user binary, or add `--system` to install the exact signed `.deb` or `.rpm` through the package manager. See the [Linux package notes](../README.md#linux-packages) for the release and repository details. The TUI config path resolves `CMUX_TUI_CONFIG`, then legacy `CMUX_MUX_CONFIG`, then `$XDG_CONFIG_HOME/cmux/cmux-tui.json` or `~/.config/cmux/cmux-tui.json`. Existing `mux.json` files remain supported and are used when `cmux-tui.json` is absent.
 
 Browser tabs attach to a live cmux-browser provider. cmux-tui does not launch Chrome or manage browser profiles; `browser.cdp_url` is a development-only override.
 
