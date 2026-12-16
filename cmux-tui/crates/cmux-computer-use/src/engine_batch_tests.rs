@@ -322,16 +322,18 @@ fn by_default_only_an_error_stops_the_batch() {
         &e,
         json!([
             {"action": "click", "x": 10, "y": 100},
-            {"action": "press_key", "keys": "cmd+nonsense"},
+            // Fails when it runs (a malformed step fails preflight instead
+            // and nothing runs: #83551).
+            {"action": "click", "target": {"role": "button", "label": "Nope"}},
             {"action": "press_key", "keys": "Return"}
         ]),
     );
     assert_eq!(step(&out, 0)["outcome"], "no_effect", "{}", out.body);
     assert!(step(&out, 0).get("require").is_none());
     assert_eq!(step(&out, 1)["status"], "failed", "{}", out.body);
-    assert_eq!(step(&out, 1)["code"], "invalid_arguments");
+    assert_eq!(step(&out, 1)["code"], "target_not_found", "{}", out.body);
     assert_eq!(out.body["stopped_at"]["step"], 1);
-    assert_eq!(out.body["stopped_at"]["code"], "invalid_arguments");
+    assert_eq!(out.body["stopped_at"]["code"], "target_not_found");
     assert_eq!(step(&out, 2)["status"], "not_run");
     assert_eq!(d.events().len(), 1);
 }
