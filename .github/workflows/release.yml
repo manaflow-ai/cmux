@@ -60,7 +60,7 @@ jobs:
   # red no one could fix. Every root job carries the release-ref `if:`, so such a run does nothing and reads skipped;
   # this job says why. tests/test_ci_release_ref_guard.sh keeps every root job gated.
   refuse-release-ref:
-    if: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.repository_id == '1144115288' && github.run_attempt == 1 && 'cmux-need-secret-deploy' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions: {}
     timeout-minutes: 2
@@ -69,7 +69,7 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: |
-          msg="Release macOS app runs only on main, rc/** and v* tags; $REF is none of them, so nothing ran. Dispatch it on a release ref."
+          msg="Release macOS app runs only on main, feat-cmux-next, rc/** and v* tags; $REF is none of them, so nothing ran. Dispatch it on a release ref."
           echo "::warning title=Release skipped::$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
@@ -102,7 +102,7 @@ jobs:
 
   resolve-release-ghostty-cli-helper:
     needs: pick-sign-runner
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     permissions:
       contents: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_id == '1144115288' && github.run_attempt == 1 && 'cmux-need-secret-deploy' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -162,7 +162,7 @@ jobs:
 
   build-ghostty-cli-helper:
     needs: [pick-sign-runner, resolve-release-ghostty-cli-helper]
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') && needs.resolve-release-ghostty-cli-helper.outputs.hit != 'true' }}
     # The pinned Ghostty uses Zig 0.16.0, which links both slices on macOS 26 / Xcode 27.2.
     # Only runs on an R2 miss; use the picker's live macOS 26 runner (or MACOS_RUNNER_26 /
     # RUNNER_POOLS.macos_26 fallback) instead of waiting on a small macOS 15 pool.
@@ -247,7 +247,7 @@ jobs:
 
       - name: Verify the RC helper inputs, attestation and slices
         id: rc-verify
-        if: steps.resident-helper.outputs.hit != 'true' && inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
+        if: steps.resident-helper.outputs.hit != 'true' && inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/'))
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -289,7 +289,7 @@ jobs:
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
     needs: [pick-sign-runner, resolve-variants]
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     environment:
       name: ci-routing-agent
       deployment: false
@@ -363,7 +363,7 @@ jobs:
   # no other branch's picker code ever holds it; actions: read is the queue janitor's pool snapshot. A failed pick reads as
   # success, and build-sign-notarize then falls back to Blacksmith 6 vCPU.
   pick-sign-runner:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     # This job mints the routing App token. Use the owned deployment pool
     # first and the existing owned Linux pool on reruns. Neither takes vendor overflow.
     # Use the immutable repository ID to scope deployment to manaflow-ai/cmux.
@@ -420,7 +420,7 @@ jobs:
           echo "resolver=$blob" >> "$GITHUB_OUTPUT"
           echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
       - name: Choose a CI pool token for tag routing and runner snapshots
-        if: github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
+        if: github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -437,7 +437,7 @@ jobs:
 
       - name: Mint the owned-pool routing token
         id: route-token
-        if: steps.tag-route.outputs.route != 'prepared' && github.repository == 'manaflow-ai/cmux' && vars.CI_SIGN_OWNED == '1' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && github.run_attempt == 1 && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
+        if: steps.tag-route.outputs.route != 'prepared' && github.repository == 'manaflow-ai/cmux' && vars.CI_SIGN_OWNED == '1' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && github.run_attempt == 1 && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v'))
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -474,7 +474,7 @@ jobs:
 
   resolve-variants:
     needs: pick-sign-runner
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_id == '1144115288' && github.run_attempt == 1 && 'cmux-need-secret-deploy' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
@@ -516,7 +516,7 @@ jobs:
     needs: [resolve-release-ghostty-cli-helper, build-ghostty-cli-helper, resolve-release-cmux-tui-client, pick-sign-runner, resolve-variants]
     if: >-
       ${{ !cancelled() &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) &&
       (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') &&
       needs.resolve-release-ghostty-cli-helper.result == 'success' &&
       (needs.resolve-release-ghostty-cli-helper.outputs.hit == 'true' && needs.build-ghostty-cli-helper.result == 'skipped' || needs.build-ghostty-cli-helper.result == 'success') &&
@@ -852,7 +852,7 @@ jobs:
 
       - name: Resolve the iPhone host build identity
         id: mobile-host-key
-        if: steps.presign-probe.outputs.hit != 'true' && startsWith(github.ref, 'refs/heads/rc/')
+        if: steps.presign-probe.outputs.hit != 'true' && (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/'))
         continue-on-error: true
         env:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
@@ -1851,7 +1851,7 @@ jobs:
       # the Screen Sharing helper" joins them, and sign-cmux-bundle.sh signs and stamps them.
       - name: Resolve the iPhone host build identity
         id: mobile-host-key
-        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/'))
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/')))
         continue-on-error: true
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
