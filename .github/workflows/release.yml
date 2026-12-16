@@ -121,7 +121,11 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
-          sparse-checkout: "scripts/cmux-next\nscripts/build-ghostty-cli-helper.sh\nscripts/ghostty-zig-version.sh"
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/cmux-next/
+            /scripts/build-ghostty-cli-helper.sh
+            /scripts/ghostty-zig-version.sh
 
       - name: Probe R2 for universal Ghostty CLI helper
         id: probe
@@ -521,6 +525,7 @@ jobs:
           submodules: recursive
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: release-ci-infra
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -1107,6 +1112,35 @@ jobs:
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
 
+      # A failed installer may already have changed its working copy. Only
+      # restore attempt 1's authenticated snapshot, never that working copy.
+      - name: Download compiled unsigned release checkpoint
+        id: compiled-download
+        if: >-
+          github.run_attempt > 1 && (inputs.resume_from || 'auto') == 'auto' &&
+          steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' &&
+          steps.guard_release_assets.outputs.skip_all != 'true' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: &compiled-name release-compiled-${{ github.run_id }}-${{ matrix.variant }}-1
+          path: &compiled-dir ${{ runner.temp }}/release-compiled-${{ github.run_id }}-${{ matrix.variant }}-${{ github.run_attempt }}
+
+      - name: Restore compiled unsigned release checkpoint
+        id: compiled-checkpoint
+        if: steps.compiled-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 8
+        env: &compiled-env
+          CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          CI_INFRA_REF: ${{ steps.release-ci-infra.outputs.ref }}
+          RESUME_FROM: ${{ inputs.resume_from || 'auto' }}
+          RELEASE_TAG: ${{ inputs.prepare_tag || github.ref_name }}
+          CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-release-cmux-tui-client.outputs.commit }}
+          CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-release-cmux-tui-client.outputs.key }}
+        run: node scripts/nightly/release-presign-checkpoint.cjs restore-compiled
+
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper
       # (Contents/Library/<app> Helper.app). They build in the background beside the
@@ -1114,7 +1148,7 @@ jobs:
       # the Screen Sharing helper" joins them, and sign-cmux-bundle.sh signs and stamps them.
       - name: Resolve the iPhone host build identity
         id: mobile-host-key
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/'))
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/'))
         continue-on-error: true
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
@@ -1127,7 +1161,7 @@ jobs:
 
       - name: Restore the published iPhone host
         id: mobile-host-cache
-        if: steps.presign-checkpoint.outputs.restored != 'true' && steps.mobile-host-key.outputs.key != ''
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && steps.mobile-host-key.outputs.key != ''
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1135,7 +1169,7 @@ jobs:
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
 
       - name: Start the OptChat Chief, iPhone host and Screen Sharing helper builds
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
           REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
@@ -1150,7 +1184,7 @@ jobs:
       # FFI sources, else to a CCmuxAppFFI compiled from this checkout with both slices (NIGHTLY_COMPILE_ARCHS):
       # an arm64-only one fails the x86_64 link on every _cmux_* symbol (rc/v2.0.0 run 48504326134).
       - name: Pin the app FFI to this commit's FFI sources
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: |
@@ -1284,7 +1318,7 @@ jobs:
           echo "RELEASE_HELPERS=$stage/Contents/Resources/bin" >> "$GITHUB_ENV"
 
       - name: Build app (Release)
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           # Reuse the runner's persistent per-stream DerivedData slot (when provided)
@@ -1354,7 +1388,7 @@ jobs:
           fi
 
       - name: Bundle the OptChat Chief, the iPhone host and the Screen Sharing helper
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
@@ -1379,7 +1413,7 @@ jobs:
           ./scripts/cmux-next/check-cef-credits.sh "$app"
 
       - name: Build and embed verified SSH daemon assets
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           app="build-universal/Build/Products/Release/cmux.app"
@@ -1397,6 +1431,17 @@ jobs:
           python3 scripts/verify_remote_daemon_release.py \
             --manifest remote-daemon-assets/cmuxd-remote-manifest.json \
             --assets-dir remote-daemon-assets --app "$app" --embed
+
+      - name: Save compiled unsigned release checkpoint
+        id: compiled-save
+        if: >-
+          github.run_attempt == 1 && (inputs.resume_from || 'auto') == 'auto' &&
+          steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' &&
+          steps.guard_release_assets.outputs.skip_all != 'true' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 8
+        env: *compiled-env
+        run: node scripts/nightly/release-presign-checkpoint.cjs save-compiled
 
       - name: Attest SSH daemon release assets
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant)
@@ -1543,6 +1588,19 @@ jobs:
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: ./scripts/strip-release-bundle.sh "build-universal/Build/Products/Release/cmux.app"
 
+
+      # Successful builds already keep the later pre-sign snapshot.
+      - name: Retain compiled release checkpoint on failure
+        if: failure() && steps.compiled-save.outcome == 'success' && steps.compiled-save.outputs.backend == 'artifact'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: *compiled-name
+          path: *compiled-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2  # retention-class: rerun
 
       - name: Save pre-sign unsigned release checkpoint
         id: presign-save
@@ -1831,7 +1889,7 @@ jobs:
       # and signed variant artifact upload. scripts/upload-sentry-dsyms.sh retries
       # transient failures and never fails a release build.
       - name: Upload dSYMs to Sentry
-        if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
+        if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: manaflow

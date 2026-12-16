@@ -553,6 +553,18 @@ export class UserDO extends DurableObject<Env> {
     return this.liveSockets(deviceId).length > 0;
   }
 
+  /** Returns the live device ids with one Durable Object socket enumeration. */
+  private onlineDeviceIds(): Set<string> {
+    const now = Date.now();
+    const ids = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!this.isLive(ws, now)) continue;
+      const [deviceId] = this.ctx.getTags(ws);
+      if (deviceId) ids.add(deviceId);
+    }
+    return ids;
+  }
+
   /** Closes a device's sockets and marks them closed so they stop counting as online at once. */
   private closeSockets(deviceId: string, code: number, reason: string) {
     for (const ws of this.ctx.getWebSockets(deviceId)) {
@@ -778,7 +790,8 @@ export class UserDO extends DurableObject<Env> {
     if (a === "devices") {
       if (n === 1 && m === "GET") {
         const rows = this.sql.exec("SELECT * FROM devices WHERE removed_at IS NULL ORDER BY created_at").toArray() as unknown as DeviceRow[];
-        return json({ devices: rows.map((r) => publicDevice(r, this.online(r.id))) });
+        const online = this.onlineDeviceIds();
+        return json({ devices: rows.map((r) => publicDevice(r, online.has(r.id))) });
       }
       if (n === 2 && m === "PATCH") return this.renameDevice(b!, this.parse(raw));
       if (n === 2 && m === "DELETE") return this.removeDevice(b!);
