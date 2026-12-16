@@ -94,11 +94,17 @@ class ShadowDigestBudget(unittest.TestCase):
                                PUBLISHED_SHA=published, FAIL=fail, EVENT_NAME=event, SKIP_UNCHANGED_APP="on",
                                GITHUB_OUTPUT=str(work / "output"), GITHUB_STEP_SUMMARY=str(work / "summary"),
                                FORCE=force, RUNNER_TEMP=tmp, GITHUB_RUN_ID="123",
+                               CI_INFRA_SHA="c" * 40 if force == "false" else 'bad","skip_unchanged":true',
                                GITHUB_RUN_ATTEMPT="2" if fail == "no" else "02")
                     result = subprocess.run(["bash", str(work / SCRIPT.relative_to(ROOT))], cwd=work, env=env,
                                             capture_output=True, text=True, timeout=15, check=True)
                     record, = [json.loads(line.split(": ", 1)[1]) for line in result.stdout.splitlines()
                                if line.startswith("nightly-input-plan: ")]
+                    if force == "false":
+                        self.assertEqual(record["ci_infra_sha"], "c" * 40)
+                    else:
+                        self.assertNotIn("ci_infra_sha", record)
+                    self.assertNotIn("ci_infra_sha", (work / "output").read_text())
                     if fail == "no":
                         self.assertEqual((record["run_id"], record["run_attempt"]), ("123", 2))
                     else:

@@ -123,6 +123,10 @@ if [[ "${GITHUB_REF:-}" == refs/heads/nightly-next && "$head_sha" =~ ^[0-9a-f]{4
   if [[ "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,8}$ ]]; then
     printf -v identity '"run_id":"%s","run_attempt":%s,' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
   fi
+  # Each job can load a different overlay. Record its reported revision only in the observation.
+  if [[ "${CI_INFRA_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+    printf -v identity '%s"ci_infra_sha":"%s",' "$identity" "$CI_INFRA_SHA"
+  fi
   prior=null
   requested=null
   previous=null

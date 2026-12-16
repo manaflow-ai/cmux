@@ -290,6 +290,10 @@ def run(environ, dry_run: bool) -> dict:
     run_id = environ.get("RUN_ID", "") or "local"
     row = compare(shadow, real, head, run_id, dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     row["comparison_target"] = "publication" if published else "current_feed"
+    # This job can load a different overlay from decide. Its revision is diagnostic only.
+    infra_sha = environ.get("CI_INFRA_SHA", "")
+    if SHA.fullmatch(infra_sha):
+        row["ci_infra_sha"] = infra_sha
     attempt = workflow_attempt(environ, run_id)
     if attempt is not None:
         row["run_attempt"] = attempt
