@@ -101,7 +101,14 @@ public struct TerminalScreenRows: Equatable, Sendable {
     private static func exceeds(_ row: String, columns: Int) -> Bool {
         let bytes = row.utf8
         guard bytes.count > columns else { return false }
-        return bytes.allSatisfy { $0 < 0x80 } || row.count > columns
+        if bytes.allSatisfy({ $0 < 0x80 }) { return true }
+        // By cells: a line of characters two cells wide fills a row with half as many.
+        var cells = 0
+        for character in row {
+            cells += TerminalCellRow.width(of: character)
+            if cells > columns { return true }
+        }
+        return false
     }
 
     /// A line cut into the grid's rows as the terminal wrapped it: `columns` cells a row, a

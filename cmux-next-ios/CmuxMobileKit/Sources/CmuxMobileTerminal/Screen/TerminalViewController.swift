@@ -2528,7 +2528,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // clamped to the grid; round 9): the rows far from the end are found
         // by their text too, so output during the drop cannot push the reader
         // down (T-LIFE-09/15). Rows past the read's trimmed end use the reader.
-        let screen = total >= restore.mark.rowsFromEnd ? takeReplayRows() : nil
+        let read = takeReplayRows()
+        let screen = total >= restore.mark.rowsFromEnd ? read : nil
         let session = model.session
         guard let anchor = measured("restore-find", { restore.replayed(totalRows: total, rowText: { row in
             if let screen, row < screen.count { return screen.rows[row] }
@@ -2580,6 +2581,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard pendingRestore != nil else { return }
         pendingRestore = nil
         olderRowsAsked = false
+        // The rows read for that place (every row's text) go with it, unless a rebuild's place still waits for them.
+        if rebuild == nil {
+            replayRows = nil
+            placeAwaitsRows = false
+        }
         sizingLog.notice("reading mark dropped: the person moved the page")
     }
 
@@ -3952,6 +3958,11 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // A reader who already scrolled up keeps scrolling normally.
         // Pinned only once the touch reaches the keyboard (R3-1).
         dragPin.began(following: following, keyboardUp: model.keyboardVisible, isTUI: model.isTUI)
+        // A fling of the screen's own that the finger caught ends first: its end settles the
+        // scroll model, and settled after `began` it left the model reading at the catch point
+        // with the finger down, so the page went back there when the finger's gesture ended.
+        fling?.stop()
+        fling = nil
         // A finger owns the offset until it lifts (or the deceleration ends).
         scroll.began()
         restoredMark = nil
@@ -5432,6 +5443,8 @@ final class FlingAnimator {
         }
         previousTimestamp = link.timestamp
         guard let scrollView else { return stop() }
+        // A finger down stops it, as it stops UIKit's own deceleration.
+        if scrollView.isTracking { return stop() }
         if last == 0 { last = link.timestamp; return }
         let dt = link.targetTimestamp - last
         last = link.targetTimestamp

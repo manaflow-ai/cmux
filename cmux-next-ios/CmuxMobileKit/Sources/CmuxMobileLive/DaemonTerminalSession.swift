@@ -426,6 +426,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         guard self.handler == nil else { return }
         self.handler = handler
         screenAtReset = false
+        remoteRowsForScreen = nil
         handler(.connection(connectionState))
         Task { await attach() }
     }
@@ -479,6 +480,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         aheadSpoiled = nil
         self.handler = handler
         screenAtReset = false
+        remoteRowsForScreen = nil
         // The page's own claim now (its size, if it claims one, goes once it is attached).
         setClaimsSize(aheadWantsClaim)
         if kept.spoiled {
@@ -1658,16 +1660,34 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     /// Events for the screen, in order. A hold that ends starts its replay from a reset, and a
     /// `resized` replay brings its own: the screen gets one, so one replay reads as one rebuild.
+    ///
+    /// Not across a change of the Mac's rows or of its screen: the screen anchors its mirror at a
+    /// reset for the rows the Mac has then (`TerminalRowShift`), so a replay at other rows needs
+    /// its own reset (a tab attached ahead at the Mac's 30 rows, then the claim's 40: without a
+    /// second reset the replay's cursor rows were counted from the first one's anchor).
     private func deliver(_ events: [TerminalSessionEvent]) {
         for event in events {
-            if case .output(let data) = event {
+            switch event {
+            case .output(let data):
                 let reset = data == TerminalReclaimHold.reset
                 if reset, screenAtReset { continue }
                 screenAtReset = reset
+                if reset { rowsAtReset = remoteRowsForScreen ?? remoteRows }
+            case .hostGrid(_, let rows):
+                remoteRowsForScreen = rows
+                if rows != rowsAtReset { screenAtReset = false }
+            case .alternateScreen:
+                screenAtReset = false
+            default:
+                break
             }
             handler?(event)
         }
     }
+
+    /// The Mac's rows as the screen last heard them (`hostGrid`), and as they were at the last reset it got.
+    private var remoteRowsForScreen: Int?
+    private var rowsAtReset: Int?
 
     /// On screen with a grid the phone did not ask for: its size again, at
     /// once (not behind the outbox), unless a size is already on its way.
