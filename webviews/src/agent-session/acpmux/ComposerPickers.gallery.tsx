@@ -794,7 +794,11 @@ const openIncluded =
     if (rows.length !== expected.length || expected.some((name, index) => name !== names[index]))
       throw new Error("Unexpected cmux models: " + names.join(" | "));
     if (rows[0]?.getAttribute("aria-selected") !== "true") throw new Error("expected Particle-1 to be checked");
+    const list = rows[0]?.closest('[role="listbox"]')?.getBoundingClientRect();
     for (const [index, row] of rows.entries()) {
+      const bounds = row.getBoundingClientRect();
+      if (!list || !bounds.height || bounds.top < list.top - 1 || bounds.bottom > list.bottom + 1)
+        throw new Error("Model outside the visible picker: " + names[index]);
       const note = row.querySelector<HTMLElement>(".acpmux-cols-tag");
       const label = sharedNote ?? (index === 2 ? "Shared-data" : "Included · ZDR");
       if (note?.textContent !== label || !note.clientWidth || note.scrollWidth > note.clientWidth + 1)

@@ -829,18 +829,20 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 }
 .acpmux-cols-detail { color: var(--agent-muted); font-size: var(--text-detail); }
 .acpmux-cols-tag { color: var(--agent-muted); font-size: var(--text-caption); }
-/* A short, fixed width menu still has room for the entire price and privacy note below the name.
-   Leave the end column free for the check and the hover star. */
+/* Fit all four offers above the optional credits action at the default menu height. Keep the
+   price and privacy note on its own line and let longer translations wrap. */
 .acpmux-cols-row[data-inference] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  row-gap: 0.125em;
+  row-gap: 0;
+  padding-block: 0.125em;
+  line-height: 1.2;
 }
 .acpmux-cols-row[data-inference] > .acpmux-cols-check { grid-area: 1 / 2; }
 .acpmux-cols-credits {
   grid-area: 4 / 1 / 5 / -1;
   min-width: 0;
-  margin: var(--acpmux-cols-pad);
+  margin: 0 var(--acpmux-cols-pad) var(--acpmux-cols-pad);
   padding: var(--ds-space-1) var(--acpmux-cols-inline);
   border: 0;
   border-radius: var(--ui-row-radius, 4px);
@@ -1211,7 +1213,6 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   grid-area: 2 / 1;
   white-space: normal;
   overflow-wrap: anywhere;
-  line-height: 1.3;
 }
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-check {
   position: static;
