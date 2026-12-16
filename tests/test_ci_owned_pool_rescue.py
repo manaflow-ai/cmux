@@ -11158,5 +11158,33 @@ class VersionFreeLabels(unittest.TestCase):
             self.assertIn("names no Xcode", rescue.owned_compatible(source, destination), (source, destination))
 
 
+class StallHoldFailover(unittest.TestCase):
+    """Run 49654832565 (PR #84777, 2026-12-15): attempt 2 sat 27 min on mac-std, its 5-minute stall-hold sleeps blind to
+    the open-head failover; Blacksmith started the re-run in 22 s."""
+
+    def test_the_stall_recheck_offers_the_failover_every_look(self):
+        clock = Clock()
+        target = rescue.Target(RUN_ID, 2, HEAD, 84777)
+        looks = []
+
+        def failover(*args, **kwargs):
+            looks.append(clock.seconds)
+            return rescue.Failover("waited 3 min on a label that started nothing") if len(looks) == 2 \
+                else rescue.NO_FAILOVER
+        with unittest.mock.patch.object(rescue, "open_head_failover", failover):
+            found = rescue.recheck_wait(None, target, now=clock.now, sleep=clock.sleep, log=lambda _: None, seen={})
+        self.assertIn("started nothing", found)
+        self.assertEqual(looks, [rescue.FAILOVER_LOOK_SECONDS, 2 * rescue.FAILOVER_LOOK_SECONDS])
+        self.assertLess(clock.seconds, rescue.STALL_RECHECK_SECONDS)
+
+    def test_the_stall_recheck_sleeps_its_interval_when_the_head_is_kept(self):
+        clock = Clock()
+        target = rescue.Target(RUN_ID, 2, HEAD, 84777)
+        with unittest.mock.patch.object(rescue, "open_head_failover", lambda *a, **k: rescue.NO_FAILOVER):
+            found = rescue.recheck_wait(None, target, now=clock.now, sleep=clock.sleep, log=lambda _: None, seen={})
+        self.assertEqual(found, "")
+        self.assertEqual(clock.seconds, rescue.STALL_RECHECK_SECONDS)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

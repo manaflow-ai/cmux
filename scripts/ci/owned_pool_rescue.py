@@ -3411,6 +3411,26 @@ STALL_RECHECK_SECONDS = 5 * 60
 FAILOVER_LOOK_SECONDS = 2 * 60
 
 
+def recheck_wait(client: GitHub, target: Target, *, now: Callable[[], dt.datetime],
+                 sleep: Callable[[float], None], log: Callable[[str], None],
+                 seen: Mapping[Any, dt.datetime]) -> str:
+    """Sleep STALL_RECHECK_SECONDS of a stall hold, but offer a pull request run the open-head failover every
+    FAILOVER_LOOK_SECONDS meanwhile: returns its reason as soon as it holds, else "". A whole-interval sleep left a
+    job on a dead owned label (nothing started for UNSTARTED_STALL_SECONDS) blind to the failover, whose label runs
+    nothing so a Blacksmith reading, itself stale, is no reason to wait: run 49654832565 (PR #84777, 2026-12-15)
+    waited 6 min on mac-light and 27 min on mac-std in such sleeps, though Blacksmith started its re-run in 22 s."""
+    end = now() + dt.timedelta(seconds=STALL_RECHECK_SECONDS)
+    while True:
+        left = (end - now()).total_seconds()
+        if left <= 0:
+            return ""
+        sleep(min(float(FAILOVER_LOOK_SECONDS), left))
+        if target.pr_number:
+            found = open_head_failover(client, target, now=now, sleep=sleep, log=log, first_seen=seen)
+            if found:
+                return found.why
+
+
 def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: str, *, budget_seconds: int,
                          floor_seconds: int | None, deadline: dt.datetime, now: Callable[[], dt.datetime],
                          sleep: Callable[[float], None], log: Callable[[str], None],
@@ -3482,12 +3502,20 @@ def hold_for_destination(client: GitHub, target: Target, outcome: str, reason: s
             held = label
             log(f"held on the owned pool: {reason}, but the re-run would take {label}; "
                 f"looking again in {STALL_RECHECK_SECONDS}s")
-            sleep(STALL_RECHECK_SECONDS)
+            found = recheck_wait(client, target, now=now, sleep=sleep, log=log, seen=seen)
+            if found:
+                # rescue() checks the failover again and makes it, with no hold for a Blacksmith slot.
+                outcome, reason = "rescue", found
+                break
         elif verdict == "stalled":
             held = f"{label} is stalled (simple_pool_picker.blacksmith_stalled())"
             log(f"held on the owned pool: {reason}, but the re-run would take {held}; "
                 f"looking again in {STALL_RECHECK_SECONDS}s")
-            sleep(STALL_RECHECK_SECONDS)
+            found = recheck_wait(client, target, now=now, sleep=sleep, log=log, seen=seen)
+            if found:
+                # rescue() checks the failover again and makes it, with no hold for a Blacksmith slot.
+                outcome, reason = "rescue", found
+                break
         else:
             held = f"{label} has no free slot"
             log(f"held on the owned pool: {reason}, but the re-run would take {label}, which has no free slot; "
