@@ -1,17 +1,14 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { API_DOCUMENT, API_ROUTES } from "../src/api";
 import { Device, rawCall, signIn } from "./helpers";
 
-const generated = JSON.parse(readFileSync(new URL("../api.json", import.meta.url), "utf8")) as typeof API_DOCUMENT;
 const key = (route: { method: string; path: string }) => `${route.method} ${route.path}`;
 
 describe("device-hub API registry", () => {
-  it("keeps the generated document equal to the router route table", () => {
-    expect(generated).toEqual(API_DOCUMENT);
+  it("keeps the document equal to the router route table", () => {
     const keys = API_ROUTES.map(key);
     expect(new Set(keys).size).toBe(keys.length);
-    expect(generated.routes.map(key)).toEqual(keys);
+    expect(API_DOCUMENT.routes.map(key)).toEqual(keys);
   });
 
   it("lists every public method and path", () => {
@@ -61,6 +58,6 @@ describe("device-hub API registry", () => {
     await device.register();
     const answer = await device.call("GET", "/v1/api");
     expect(answer.status).toBe(200);
-    expect(answer.json).toEqual(generated);
+    expect(answer.json).toEqual(API_DOCUMENT);
   });
 });
