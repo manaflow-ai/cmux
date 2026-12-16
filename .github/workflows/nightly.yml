@@ -851,7 +851,7 @@ jobs:
       - &x1
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: &need-helper inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -988,7 +988,7 @@ jobs:
         continue-on-error: true
         if: *shared-if-14
         uses: *a-upload
-        with:
+        with: &source-archive-upload
           name: cmux-next-source-archive
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
@@ -998,12 +998,7 @@ jobs:
         name: Upload the cmux-next source archive (retry)
         if: "!cancelled() && steps.upload-the-cmux-next-source-archive.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT)"
         uses: *a-upload
-        with:
-          name: cmux-next-source-archive
-          path: ${{ runner.temp }}/source-archive
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *source-archive-upload
       - name: Upload cmux-next license trees
         id: upload-cmux-next-license-trees
         continue-on-error: true
@@ -2592,8 +2587,7 @@ jobs:
         run: |
           # Why: 2026-12-14-signer-scripts-by-digest.md
           t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" && mkdir -p "${t%/*}"
-          # In a partial clone Git can prefetch unrelated blobs to read attributes.
-          # Only use checked-out attributes for the exact tree being archived.
+          # Why: docs/ci/nightly-workflow-notes.md#note-56
           attrs=()
           if [[ "$(git config --bool core.sparseCheckout || :)" == true && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
             attrs=(--worktree-attributes)
@@ -2660,8 +2654,7 @@ jobs:
           for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
             git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
           done
-          # The license source facts read the build's pins and its ghostty-next gitlinks; the supersede
-          # check after this step runs this tree's scripts, so put the tree back on the way out.
+          # Why: docs/ci/nightly-workflow-notes.md#note-56
           orig="$(git rev-parse HEAD)"
           trap 'git checkout -f --detach "$orig" >/dev/null 2>&1 || true' EXIT
           git checkout --detach "$BUILD_SHA"
@@ -2685,7 +2678,7 @@ jobs:
         if: steps.signing-inputs.outcome == 'success'
         continue-on-error: true
         uses: *a-upload
-        with:
+        with: &signing-inputs-upload
           name: nightly-signing-inputs-${{ github.sha }}
           path: ${{ steps.signing-inputs.outputs.path }}
           if-no-files-found: error
@@ -2694,12 +2687,7 @@ jobs:
       - name: Upload signing inputs (retry)
         if: "!cancelled() && steps.upload-signing-inputs.outcome == 'failure' && (steps.signing-inputs.outcome == 'success')"
         uses: *a-upload
-        with:
-          name: nightly-signing-inputs-${{ github.sha }}
-          path: ${{ steps.signing-inputs.outputs.path }}
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1  # retention-class: handoff
+        with: *signing-inputs-upload
       - name: Leave the build slot to a newer nightly-next push
         id: superseded
         if: github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true'
@@ -3258,7 +3246,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: &shared-runs-on-13 ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
+    runs-on: &shared-runs-on-13 ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-trusted-signing' }}
     timeout-minutes: ${{ needs.decide.outputs.notary_test == 'true' && 235 || 160 }}
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
@@ -4026,7 +4014,7 @@ jobs:
           DRAIN_ANYWAY: "1"
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
           SNAPSHOT_TOKEN: ${{ github.token }}
-          OWNED_LABELS: glaeda-trusted-next-signing
+          OWNED_LABELS: mac-trusted-signing
         run: python3 scripts/ci/signing_runner.py owned
       - name: List newer pending nightly-next notarizations
         id: find
@@ -4113,7 +4101,7 @@ jobs:
     environment: ${{ needs.decide.outputs.environment }}
     needs: [decide, find-nightly-next-recovery]
     if: needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.find-nightly-next-recovery.outputs.found == 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.find-nightly-next-recovery.outputs.attempt == github.run_attempt && needs.find-nightly-next-recovery.outputs.sign_owned && fromJSON(needs.find-nightly-next-recovery.outputs.sign_owned) || 'glaeda-trusted-next-signing' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.find-nightly-next-recovery.outputs.attempt == github.run_attempt && needs.find-nightly-next-recovery.outputs.sign_owned && fromJSON(needs.find-nightly-next-recovery.outputs.sign_owned) || 'mac-trusted-signing' }}
     timeout-minutes: ${{ 150 }}
     permissions:
       actions: read
@@ -5931,9 +5919,6 @@ jobs:
       - &claim-publication-mac
         name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
-      # Bounded, retried once: on rc/v2.0.0 run 49401538246 this download hung 33 min on the signer
-      # (universal, killed by hand) and the prebuilt deltas one took 29 min (x86_64), holding both signers
-      # the next nightly-next-one waited 12 min for. A healthy one takes 2-3 min.
       - name: Download published variant
         id: variant-download
         continue-on-error: true
@@ -6286,8 +6271,6 @@ jobs:
           MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Mint a live runner read token for the pick (pick-live-runners-token)
-        # LIVE_RUNNERS_FOR_A_PIN: the census in vars is as old as the run, so a pin is made only on a live
-        # runner read; without this token the pick is the signer label alone (never a runner gone offline).
         id: pick-live-runners-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
         continue-on-error: true
@@ -6309,6 +6292,7 @@ jobs:
           NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}
           SPARE_READ_TOKEN: ${{ steps.pick-spare-token.outputs.token }}
           LIVE_RUNNERS_TOKEN: ${{ steps.pick-live-runners-token.outputs.token }}
+          NIGHTLY_SIGNER_LABEL: mac-trusted-signing
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 .publish-tooling/scripts/ci/nightly_next_signer_pick.py
 
@@ -6414,7 +6398,7 @@ jobs:
     concurrency:
       group: ${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
       cancel-in-progress: false
-    runs-on: &next-signer-runner ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && startsWith(needs.pick-nightly-next-signer.outputs.pin, '["glaeda-trusted-next-signing",') && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}
+    runs-on: &next-signer-runner ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && startsWith(needs.pick-nightly-next-signer.outputs.pin, '["mac-trusted-signing",') && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'mac-trusted-signing' }}
     timeout-minutes: 360
     permissions:
       contents: write
@@ -6615,58 +6599,14 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x2
-      - &reuse-local-helper
-        name: Reuse the validated on-host Ghostty CLI helper
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
-        continue-on-error: true
-        timeout-minutes: 1
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
-      - *x1
-      - &one-zig-kept
-        name: Read whether the kept Zig package cache is complete
-        id: zig-kept
-        if: *same-if-3
-        env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
-      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
-      - name: Cache Zig packages
-        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
-        uses: *a-cache-restore
-        with: *zig-cache
-      - &one-helper-key
-        name: Key the Ghostty CLI helper cache
-        id: helper-cache-key
-        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
-        run: bash scripts/ci/nightly-steps/helper-cache-key.sh
-      - name: Cache the Ghostty CLI helper
-        id: helper-cache
-        if: *same-if-35
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with: &helper-cache
-          path: *same-path-59
-          key: ${{ steps.helper-cache-key.outputs.key }}
-      - &one-helper-build
-        name: Build Ghostty CLI helper
-        if: *same-if-35
-        env: *helper-cache-env
-        run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
-      - *x4
-      - &pb3
-        name: Mark the kept Zig package cache complete
-        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
-        continue-on-error: true
-        env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
-      - *x5
       - name: Take the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: *pool-spares-5
-          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
-          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_SHA256: &builder-digest ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: &builder-source ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
           PREBUILT_APP_ARTIFACT_ID: '1'
           PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
@@ -6689,7 +6629,59 @@ jobs:
           exit 1
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
+        env:
+          NIGHTLY_HELPER_SOURCE: *build-sha
+          PREBUILT_APP_SOURCE_SHA: *builder-source
+          PREBUILT_APP_SHA256: *builder-digest
+          PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
+      # The verified app can supply the stripped arm64 helper. Other builds keep the usual lookup and build.
+      - *x2
+      - &reuse-local-helper
+        name: Reuse the validated on-host Ghostty CLI helper
+        if: *need-helper
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
+      - *x1
+      - &one-zig-kept
+        name: Read whether the kept Zig package cache is complete
+        id: zig-kept
+        if: *same-if-3
+        env: {KEY: *zig-key}
+        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
+      # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
+      - &one-zig-cache
+        name: Cache Zig packages
+        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        uses: *a-cache-restore
+        with: *zig-cache
+      - &one-helper-key
+        name: Key the Ghostty CLI helper cache
+        id: helper-cache-key
+        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        run: bash scripts/ci/nightly-steps/helper-cache-key.sh
+      - name: Cache the Ghostty CLI helper
+        id: helper-cache
+        if: *same-if-35
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with: &helper-cache
+          path: *same-path-59
+          key: ${{ steps.helper-cache-key.outputs.key }}
+      - &one-helper-build
+        id: one-helper-build
+        name: Build Ghostty CLI helper
+        if: *same-if-35
+        env: *helper-cache-env
+        run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
+      - *x4
+      - &pb3
+        name: Mark the kept Zig package cache complete
+        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        continue-on-error: true
+        env: {KEY: *zig-key}
+        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
+      - *x5
       - name: Sign the prebuilt app's store packages
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         env:
@@ -6943,18 +6935,12 @@ jobs:
         continue-on-error: true
         env: *artifact-upload-concurrency
         uses: *a-upload
-        with: &w-fdmg
-          name: macos-matrix-dmg-${{ github.run_attempt }}
-          path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-          compression-level: 0
-          overwrite: true
+        with: *w-mdmg
       - name: Hand the final DMG to the macOS matrix job (retry)
         if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
         env: *artifact-upload-concurrency
         uses: *a-upload
-        with: *w-fdmg
+        with: *w-mdmg
       # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
@@ -7193,12 +7179,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Read the admission scripts from the host's git mirror
-        id: mirror-scripts
-        if: runner.environment == 'self-hosted'
-        continue-on-error: true
-        timeout-minutes: 1
-        run: *nightly-scripts-mirror-run
+      - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -7288,6 +7269,7 @@ jobs:
       contents: read
       actions: read
     outputs: &prebuild-outputs
+      helper_sha256: ${{ steps.prebuild-pack.outputs.helper_sha256 }}
       app_sha256: &app-sha ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
@@ -7321,7 +7303,7 @@ jobs:
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: *need-helper
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -7332,10 +7314,7 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
         run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
-      - name: Cache Zig packages
-        if: *same-if-23
-        uses: *a-cache-restore
-        with: *zig-cache
+      - *one-zig-cache
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
@@ -7378,8 +7357,6 @@ jobs:
       - *x27
       - *x28
       - *x29
-      # A composite prepares every nested action before testing its conditions.
-      # Run 49376107161 spent 330 s fetching Warp for an R2-only restore.
       - name: Restore the published web bundles (cmux-next)
         id: app-web-r2
         if: *shared-if-2
@@ -7417,6 +7394,7 @@ jobs:
         id: prebuild-pack
         if: ${{ !env.LEFT_SLOT }}
         env:
+          NIGHTLY_HELPER_SOURCE: ${{ (steps.one-helper-build.outcome == 'success' || steps.reuse.outputs.hit == 'true' || env.NIGHTLY_LOCAL_HELPER_HIT == 'true') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           CMUX_BUILD_CLEAN_ENV: &build-clean ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Expect this job's digest
@@ -8080,8 +8058,6 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - *admit-signer-scripts
       - *nightly-step-dup-8
-      # Bounded, retried once (as generate-nightly-deltas): run 49504025669 spent 581 s here on a signing Mac
-      # while nightly-next-one runs queued for one.
       - name: Download the grafted variant
         id: grafted-download
         continue-on-error: true
@@ -8597,14 +8573,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Bring the mirror-checkout action from the host's git mirror
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: *run-seed-from-git-mirror
+      - *bring-mirror-checkout-action
       - name: Checkout the build's CI scripts (host git mirror)
         id: mirror-1
         if: *mirror-action-ready
@@ -8860,8 +8829,6 @@ jobs:
     if: always() && needs.runner-preflight.result != 'failure' && (needs.decide.outputs.should_publish == 'true' || needs.published-build.outputs.cross_run == 'true' || inputs.nightly_next_post_publish != '' && needs.published-build.result == 'failure') && needs.decide.outputs.notary_test != 'true' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.publish-nightly.outputs.feed_check == 'failure' || needs.publish-nightly.outputs.tag_status == 'stale' || needs.publish-nightly.outputs.refusal_reason != '' || needs.nightly-next-one.outputs.feed_check == 'failure' || needs.nightly-next-one.outputs.tag_status == 'stale' || needs.nightly-next-one.outputs.refusal_reason != '' || (needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.track == 'nightly-next' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_already_published != 'true' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_source != 'recovered' && (needs.sign-release-notes.result != 'success' || needs.publish-release-notes.result != 'success')))
     runs-on: *shared-runs-on-1
     timeout-minutes: 55
-    # The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it
-    # (tests/test_supplychain_security.py).
     environment:
       name: ci-routing-agent
       deployment: false

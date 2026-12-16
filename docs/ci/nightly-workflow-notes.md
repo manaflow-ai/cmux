@@ -497,6 +497,26 @@ slots get about 24 GiB, as every green shelf had: the pool's job-start hook give
 143853692974 acpmux (12.9 GiB) and cmux-tui-core (7.9 GiB) were compiling together. 16 GiB holds only with
 `CARGO_BUILD_JOBS=1`.
 
+## note-56
+
+Seven comments of nightly.yml moved here word for word to keep the workflow under the 480,000-byte room line
+of tests/test_ci_workflow_file_size.py (feat-cmux-next reached 479,968 bytes on 2026-12-16). Each line names the
+job and the step or line the comment stood before:
+
+- resolve-nightly-cmux-tui-client, before `attrs=()`: In a partial clone Git can prefetch unrelated blobs to read attributes. Only use checked-out attributes for the exact tree being archived.
+
+- resolve-nightly-cmux-tui-client, before `orig="$(git rev-parse HEAD)"`: The license source facts read the build's pins and its ghostty-next gitlinks; the supersede check after this step runs this tree's scripts, so put the tree back on the way out.
+
+- generate-nightly-deltas, before "Download published variant": Bounded, retried once: on rc/v2.0.0 run 49401538246 this download hung 33 min on the signer (universal, killed by hand) and the prebuilt deltas one took 29 min (x86_64), holding both signers the next nightly-next-one waited 12 min for. A healthy one takes 2-3 min.
+
+- pick-nightly-next-signer, before `id: pick-live-runners-token`: LIVE_RUNNERS_FOR_A_PIN: the census in vars is as old as the run, so a pin is made only on a live runner read; without this token the pick is the signer label alone (never a runner gone offline).
+
+- nightly-next-prebuild, before "Restore the published web bundles (cmux-next)": A composite prepares every nested action before testing its conditions. Run 49376107161 spent 330 s fetching Warp for an R2-only restore.
+
+- sign-live-code-variant, before "Download the grafted variant": Bounded, retried once (as generate-nightly-deltas): run 49504025669 spent 581 s here on a signing Mac while nightly-next-one runs queued for one.
+
+- report-nightly-failure, before "ci-routing-agent": The cmux-bot App key stays behind the routing environment, as this file's other routing jobs keep it (tests/test_supplychain_security.py).
+
 ## note-54
 
 The comments of nightly.yml's "Checkout build ref (warm nightly-next builder)" step (`&x9`, run by

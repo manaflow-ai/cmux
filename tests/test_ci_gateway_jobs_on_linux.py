@@ -492,10 +492,31 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("slack-perf-budgets", jobs)
         gates = ["crash-class", "sign", "smoke-27", "smoke-26"]
         self.assertCountEqual(jobs["publish"]["needs"], ["plan", *gates])
-        self.assertCountEqual(jobs["publish"]["if"].split(" && "), [
-            "needs.plan.outputs.go == 'true'", "!cancelled()",
-            *(f"needs.{gate}.result == 'success'" for gate in gates),
-        ])
+        check = jobs["publish"]["if"]
+        self.assertEqual(check, (
+            "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.go == 'true' && "
+            "needs.crash-class.result == 'success' && "
+            "((needs.plan.outputs.restored != 'true' && needs.sign.result == 'success' && "
+            "needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success') || "
+            "(needs.plan.outputs.restored == 'true' && needs.plan.outputs.archive != '' && "
+            "needs.sign.result == 'skipped' && "
+            "((needs.plan.outputs.tested_27 != '' && needs.smoke-27.result == 'skipped') || "
+            "(needs.plan.outputs.tested_27 == '' && needs.smoke-27.result == 'success')) && "
+            "((needs.plan.outputs.tested_26 != '' && needs.smoke-26.result == 'skipped') || "
+            "(needs.plan.outputs.tested_26 == '' && needs.smoke-26.result == 'success'))))"
+        ))
+        self.assertIn("needs.plan.outputs.restored != 'true'", jobs["sign"]["if"])
+        self.assertEqual(jobs["plan"]["outputs"]["restored"], "${{ steps.resume.outputs.verified }}")
+        for major in (26, 27):
+            smoke = jobs[f"smoke-{major}"]
+            self.assertIn(f"needs.plan.outputs.tested_{major} == ''", smoke["if"])
+            self.assertIn("!cancelled()", smoke["if"])
+            self.assertTrue(any(step.get("with", {}).get("artifact-ids") == "${{ needs.plan.outputs.archive }}"
+                                for step in smoke["steps"]))
+        # A resumed candidate must never be reselected from a moving feed.
+        for step in jobs["plan"]["steps"]:
+            if step.get("id") in ("pick", "commit", "go"):
+                self.assertEqual(step["if"], "steps.resume.outcome == 'skipped'")
         # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
         self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
         lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
@@ -513,8 +534,11 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         steps = jobs["publish"]["steps"]
         runs = [step.get("run", "") for step in steps]
         sentry, = [i for i, run in enumerate(runs) if "sentry-new-crashes" in run]
-        pulled, = [i for i, run in enumerate(runs) if "stable_next.py soak " in run]
+        pulled, = [i for i, run in enumerate(runs) if "stable_next.py soak " in run and "--verdicts" in run]
         write, = [i for i, run in enumerate(runs) if "stable-next-publish.sh" in run]
+        rollback, = [i for i, run in enumerate(runs) if "stable-pulled.json" in run]
+        self.assertEqual(steps[rollback]["if"], "needs.plan.outputs.restored == 'true'")
+        self.assertLess(rollback, write)
         self.assertLess(sentry, pulled)
         self.assertLess(pulled, write)
         self.assertIn('--verdicts "$NEXT_VERDICTS_BASE/verdicts"', runs[pulled])

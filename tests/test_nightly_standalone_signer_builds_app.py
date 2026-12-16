@@ -89,6 +89,30 @@ def _first_stop_before(steps: list, index: int, context: dict):
 
 
 class NightlyStandaloneSignerBuildsAppTest(unittest.TestCase):
+    def test_signer_uses_the_verified_builder_helper_or_runs_the_old_path(self):
+        jobs = workflow_jobs.jobs(WORKFLOW)
+        steps = _steps()
+        names = [s.get("name") for s in steps]
+        take, install = (names.index(name) for name in ("Take the prebuilt app", "Install the prebuilt app"))
+        self.assertLess(take, install)
+        self.assertIn("steps.nightly-product.outputs.hit == 'true'", steps[install]["if"])
+        env = steps[install]["env"]
+        for job in ("nightly-next-build", "nightly-next-prebuild"):
+            self.assertIn(f"needs.{job}.outputs.helper_sha256", env["PREBUILT_HELPER_SHA256"])
+            self.assertIn("steps.prebuild-pack.outputs.helper_sha256", jobs[job]["outputs"]["helper_sha256"])
+            pack = next(s for s in jobs[job]["steps"] if s.get("id") == "prebuild-pack")
+            self.assertIn("steps.one-helper-build.outcome == 'success'", pack["env"]["NIGHTLY_HELPER_SOURCE"])
+        for name in ("Reuse the validated on-host Ghostty CLI helper", "Find an earlier helper with the same inputs",
+                     "Key the Ghostty CLI helper cache", "Cache the Ghostty CLI helper", "Build Ghostty CLI helper"):
+            step = steps[names.index(name)]
+            self.assertLess(install, names.index(name))
+            hit = {**ACTIONS_SIGNER, "steps.nightly-product.outputs.hit": "true"}
+            self.assertFalse(_runs(step, {**hit, "env.NIGHTLY_LOCAL_HELPER_HIT": "true"}), name)
+            self.assertTrue(_runs(step, hit), name)
+            self.assertTrue(_runs(step, STANDALONE), name)
+        inject = steps[names.index("Inject universal Ghostty CLI helper")]
+        self.assertTrue(_runs(inject, {**hit, "env.NIGHTLY_LOCAL_HELPER_HIT": "true"}))
+
     def test_only_the_prebuilt_signer_skips_the_tree_dispatch_mint(self):
         jobs = workflow_jobs.jobs(WORKFLOW)
         for name in (JOB, "nightly-next-build", "nightly-next-prebuild", "build-nightly-app"):
