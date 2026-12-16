@@ -99,7 +99,7 @@ public final class DeviceHub {
     /// reads no frame and sends no ping until its handler returns, and that re-read walks every sharing host's
     /// permission list one request at a time. On an account with many hosts the walk took minutes, and a host that
     /// registered meanwhile was never listed: its `devices.changed` push waited unread behind the walk.
-    @ObservationIgnored private(set) var reconnectRefresh: Task<Void, Never>?
+    @ObservationIgnored var reconnectRefresh: Task<Void, Never>?
     /// Tests only: runs as a reconnect's re-read starts, before any request (a slow re-read held open).
     @ObservationIgnored var beforeReconnectRefresh: (@MainActor () async -> Void)?
     /// Reads the device list on its own after registering, so Your Devices never waits on the socket alone.
@@ -384,17 +384,6 @@ public final class DeviceHub {
         }
     }
 
-    /// Starts a reconnect's re-read beside the socket (``reconnectRefresh``), replacing one still running.
-    private func startReconnectRefresh() {
-        reconnectRefresh?.cancel()
-        let run = generation
-        reconnectRefresh = Task { [weak self] in
-            await self?.beforeReconnectRefresh?()
-            guard let self, run == self.generation, !Task.isCancelled else { return }
-            await self.refreshAll()
-        } // task-owner: stopSocket cancels it; the next connect replaces it
-    }
-
     func handle(_ push: DeviceHubPush) async {
         if push != .pong { pushCount += 1 }
         switch push {
@@ -424,21 +413,6 @@ public final class DeviceHub {
 
     // MARK: Refresh
 
-    /// Everything again (a reconnect, Settings › Devices › Refresh): pushes have no
-    /// backlog, so nothing read before is trusted. That includes this device's access
-    /// to every other device, read from each host's permission list.
-    public func refreshAll() async {
-        await refreshMe()
-        await refreshDevices()
-        for host in permissionHosts {
-            // A newer connect (or a stop) replaced this re-read: the rest of the walk is its work now.
-            if Task.isCancelled { return }
-            await refreshPermissions(host: host)
-        }
-        await refreshRelays()
-        await refreshSettings()
-    }
-
     /// The account's settings again (a push said they changed, a reconnect).
     /// A hub that cannot answer (an older one, no route) reads as off and is no error: the
     /// permission defaults to off, and off is how every path behaved before it existed.
@@ -447,12 +421,6 @@ public final class DeviceHub {
         let settings = try? await client.accountSettings()
         guard run == generation else { return }
         agentsMayShare = settings?.agentsMayShare ?? false
-    }
-
-    /// The hosts whose permission lists a refresh reads: this device's own, then every
-    /// other listed device that shares Mac Screen or whose list was read before.
-    var permissionHosts: [String] {
-        [identity.id] + devices.filter { $0.id != identity.id && ($0.macScreenShared || permissions[$0.id] != nil) }.map(\.id)
     }
 
     public func refreshMe() async {
