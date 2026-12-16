@@ -306,9 +306,9 @@ extension DaemonLauncher {
     private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection, reserved: Bool = false) async -> Bool {
         // A premigration can finish after a successor has already subscribed. Check
         // before waiting for quiet and again after the wait, before marking an exit.
-        if reserved, !(await connection.serves(identity)) { return false }
+        if reserved, await connection.ready?.serves(identity) != true { return false }
         return await connection.quietHandoff { [self] in
-            guard await connection.serves(identity) else {
+            guard await connection.ready?.serves(identity) == true else {
                 if !reserved { handoff.cancel(pid: identity.pid) }
                 return false
             }

@@ -6,11 +6,6 @@ import Foundation
 /// While waiting for quiet, periodically reopen admission. A terminal start
 /// can take minutes and must not freeze unrelated writes for that long.
 extension DaemonConnection {
-    func serves(_ owner: DaemonIdentity) -> Bool {
-        guard let current = ready?.identity else { return false }
-        return current.session == owner.session && current.pid == owner.pid && current.generation == owner.generation
-    }
-
     /// The handoff's own requests pass the hold.
     @TaskLocal static var passesHandoffHold = false
     /// Allow the launcher's 60 s exit wait plus a request deadline.

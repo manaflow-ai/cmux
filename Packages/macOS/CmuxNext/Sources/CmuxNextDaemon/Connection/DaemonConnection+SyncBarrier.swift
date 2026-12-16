@@ -1,6 +1,7 @@
+/// Sync uses a read-only round trip on the subscribed transport. The heartbeat
+/// bounds it by silence, never by elapsed time under load (#32724). An independent
+/// probe can prove the owner reachable while the app socket alone stays silent.
 extension DaemonConnection {
-    /// Round-trip on the subscribed transport, then read its routed event sequence.
-    /// Bound the wait by heartbeat silence, never by elapsed time under load (#32724).
     public func syncBarrierSequence() async throws -> UInt64? {
         guard let current = ready, daemonAnswering else { return nil }
         // Like the heartbeat, this read has no effect on the owner. It must neither
@@ -13,9 +14,7 @@ extension DaemonConnection {
         return current.eventSequence
     }
 
-    /// A separate ensure can reach a healthy owner while this socket stays silent.
-    /// Only retire the socket that missed the heartbeat. A fresh handshake and
-    /// subscription follow through the ordinary reconnect path.
+    /// Retire only the socket that missed the heartbeat. Normal reconnect resubscribes.
     package func reconnectIfSilent(probe: @Sendable () async -> Bool) async {
         guard let current = ready, readyLocalSocketPath != nil, !daemonAnswering,
               await probe(), !Task.isCancelled, ready?.serial == current.serial,

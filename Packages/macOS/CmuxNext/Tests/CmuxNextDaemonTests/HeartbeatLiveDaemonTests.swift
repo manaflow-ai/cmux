@@ -27,6 +27,13 @@ import Testing
 
         // Only the app socket stalls. Other clients can still read from this daemon.
         original.transport.pauseReading()
+        // A timed-out read leaves a FIFO slot for a late reply, not an active request.
+        do {
+            _ = try await original.transport.request(cmd: "list-workspaces", timeout: .milliseconds(10)) { id in
+                Data(#"{"id":\#(id),"cmd":"list-workspaces"}"#.utf8)
+            }
+            Issue.record("the paused socket answered")
+        } catch DaemonError.timedOut { }
         let sequence = try await connection.syncBarrierSequence()
         #expect(sequence == nil)
         #expect(!connection.daemonAnswering)

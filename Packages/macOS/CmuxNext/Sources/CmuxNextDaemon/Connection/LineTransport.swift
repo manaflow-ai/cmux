@@ -392,7 +392,10 @@ final class LineTransport: Sendable {
     func closeIfOnlyIdentifiesPending() {
         let claimed = socket.withLock { _ in
             state.withLock { state in
-                guard state.closed == nil, state.pending.values.allSatisfy({ $0.cmd == IdentifyRequest.command }) else { return false }
+                guard state.closed == nil, state.pending.values.allSatisfy({ waiter in
+                    if case .expired = waiter { return true } // only a slot for a late reply
+                    return waiter.cmd == IdentifyRequest.command
+                }) else { return false }
                 state.closed = .closedByClient
                 return true
             }
@@ -405,8 +408,7 @@ final class LineTransport: Sendable {
         end(.closedByClient)
     }
 
-    /// Ends the connection for `reason`: pending requests fail, and the socket shuts down, so the reader reads EOF
-    /// and posts `onClose` (the owner reconnects unless it closed the connection itself).
+    /// Fail waiters and deliver EOF to the reader so the owner can reconnect.
     private func end(_ reason: TransportCloseReason) {
         failAll(reason)
         socket.withLock { socket in
@@ -417,16 +419,14 @@ final class LineTransport: Sendable {
         child?.terminate()
     }
 
-    /// The close detail of a connection the daemon refused at its connection limit
-    /// (`{"type":"refused","code":"server.busy"}`, then EOF): the daemon is alive and busy.
+    /// A live daemon refused a connection at its connection limit.
     static let busyRefusal = "refused: the session is at its connection limit (server.busy)"
 
     /// The `code` of a `cmux.protocol/2` refusal line (`type: "refused"`); a machine's link
     /// refusal (`link.refused`) adds its reason, failed check and detail.
     private struct Refusal: Decodable { var code: String?; var reason: String?; var check: String?; var detail: String? }
 
-    /// The daemon's busy refusal line is waiting unread at the front of `fd`'s receive buffer
-    /// (`MSG_PEEK`, never blocks): the connection was refused, not broken.
+    /// Check for a queued refusal without consuming it.
     static func hasPendingBusyRefusal(fd: Int32) -> Bool {
         var buffer = [UInt8](repeating: 0, count: 512)
         let count = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, MSG_PEEK | MSG_DONTWAIT) }
