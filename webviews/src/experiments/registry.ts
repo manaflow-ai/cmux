@@ -1,6 +1,7 @@
 // Every experiment in the webviews, by id. A lane adds its `<name>.experiment.ts` here (one import
 // and one list item).
 // Removing an experiment (its winner shipped as the plain code path) removes its line.
+import { refChipLook } from "../agent-session/acpmux/chips/refChipLook.experiment";
 import { diffTreeDisclosure, treeNameFade } from "../agent-session/acpmux/changes/treeMotion.experiment";
 import { sessionReplay } from "../agent-session/acpmux/replay/replay.experiment";
 import { steerQueueExperiment } from "../agent-session/acpmux/steerQueue/steerQueue.experiment";
@@ -168,6 +169,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
   startedSessionCards,
   agentDotGrid,
   fileKindIcon,
+  refChipLook,
   followMotion,
   finishedTaskLook,
   claudeTurnFold,

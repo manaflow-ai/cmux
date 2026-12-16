@@ -22,6 +22,10 @@ import { isDeniedPath, pathName } from "./paths";
 import { useReplyFolders } from "./replyFolders";
 import { LinkHoverCard } from "./LinkHoverCard";
 import { githubItemRef } from "./pullRequestCardModel";
+import { experimentArm } from "../../../experiments/experiment";
+import { refChipLook } from "./refChipLook.experiment";
+import { refGlyph, useRefChipState } from "./refChipState";
+import { Icon } from "../icons/Icon";
 import { useHoverCard } from "./useHoverCard";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
@@ -160,7 +164,18 @@ export function UrlChip({
   // A pull request or issue is a reference chip (Leo 2026-10-19, as Claude desktop draws them): a
   // link with the GitHub mark and its text. Its title goes to the hover card only.
   const ref = githubRefLabel(href);
-  const mark = ref ? <GitHubMark size={14} className="cv-chip__icon cv-chip__icon--gh" /> : icon;
+  const look = ref ? experimentArm(refChipLook) : "link";
+  const stateful = look !== "link";
+  const refState = useRefChipState(href, stateful);
+  const mark = !ref ? (
+    icon
+  ) : stateful ? (
+    <span className="cv-chip__state" data-state={refState?.state} data-kind={refState?.kind}>
+      <Icon name={refGlyph(refState?.kind ?? "pull", refState?.state)} size={14} />
+    </span>
+  ) : (
+    <GitHubMark size={14} className="cv-chip__icon cv-chip__icon--gh" />
+  );
   // The hover card always has an icon to show; a favicon cmux has fits there, not in the line.
   const favicon = site?.icon ? (
     <img className="cv-chip__icon cv-chip__favicon" src={site.icon} alt="" width={14} height={14} />
@@ -223,7 +238,14 @@ export function UrlChip({
     <>
       <a
         ref={setAnchor}
-        className={`cv-link cv-chip is-web${ref || reference ? " is-ref" : ""}`}
+        className={`cv-link cv-chip is-web${ref || reference ? " is-ref" : ""}${stateful ? ` is-refchip is-refchip-${look}` : ""}`}
+        data-ref-state={stateful ? refState?.state : undefined}
+        data-ref-kind={stateful ? refState?.kind : undefined}
+        title={
+          look === "title" && refState?.title
+            ? `${refState.title}${refState.state ? ` (${refState.state})` : ""}`
+            : undefined
+        }
         data-session-ref={agent["data-session-ref"]}
         // A link to one of the reader's chats right-clicks as that chat (menuParts.ts `session`).
         data-open-session={agent["data-open-session"]}
