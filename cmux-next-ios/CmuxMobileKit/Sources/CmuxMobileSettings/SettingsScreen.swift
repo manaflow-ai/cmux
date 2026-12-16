@@ -210,7 +210,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     .accessibilityIdentifier("settings.about")
                 }
                 Section {
-                    SignOutRow(auth: auth, tiled: true)
+                    SignOutRow(auth: auth)
                 } footer: {
                     VersionFooter().id("bottom")
                 }
