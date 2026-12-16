@@ -280,7 +280,7 @@ const TYPE_START_AT = 760; // 0..300ms: v88 Cmaj9 glass chord bloom; 300..760ms:
 const TYPE_KEY_OFFSETS_MS = [0, 95, 185, 290, 410, 585, 675, 760, 850, 935, 1025, 1110];
 const RETURN_AT = TYPE_START_AT + 1190; // 2290 (80ms crisp breath after final `e`)
 const PRINT_START_AT = RETURN_AT + 90; // 2380 (cursor drops to col 0 for 90ms before banner draws)
-const BREAK_STARTED_AT = PRINT_START_AT + 900; // 3280 (clean breathable read beat on drawn welcome banner)
+const BREAK_STARTED_AT = PRINT_START_AT + 480; // 2520 (crisp read beat on drawn welcome banner)
 // A stage that joined the app's opening terminal waits here, on the printed banner, until the app has it on screen.
 const JOIN_HOLD_AT = BREAK_STARTED_AT - 30;
 const CHEV_LIFT_AT = BREAK_STARTED_AT + 640; // 4120
