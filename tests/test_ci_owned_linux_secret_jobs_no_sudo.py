@@ -33,18 +33,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 OWNED_SECRET_ROUTE = re.compile(r"'cmux-need-secret[\w-]*'")
 
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
-    ("cmux-next-base-autofix.yml", "autofix"): (
-        2, "debt: `sudo apt-get install clang libclang-dev` fails on an owned secret runner unless the packages are baked"),
-    ("cmux-next-iphone-clips.yml", "publish"): (
-        2, "debt: `sudo apt-get install webp ffmpeg` fails on an owned secret runner unless the packages are baked"),
-    ("cmux-next-media.yml", "publish"): (
-        2, "debt: `sudo apt-get install ffmpeg`, reached only when ffmpeg is missing"),
-    ("cmux-next-media.yml", "whats-new-clips"): (
-        2, "debt: `sudo apt-get install webp ffmpeg` fails on an owned secret runner unless the packages are baked"),
-    ("cmux-tui-spec.yml", "acpmux-tests"): (
-        1, "debt: `sudo sysctl` for unprivileged user namespaces"),
     ("fast-checks.yml", "checks"): (
-        4, "debt: two `sudo apt-get` for clang; `sudo fuser`/`sudo lsof` are diagnostics under `|| true`"),
+        2, "safe: `sudo fuser`/`sudo lsof` are diagnostics under `|| true` (clang goes through apt-retry.sh)"),
 }
 
 SCRIPTS: dict[str, tuple[int, str]] = {
@@ -87,6 +77,13 @@ class OwnedLinuxSecretJobsNoSudo(unittest.TestCase):
         errors += ratchet({script: count for script, (count, _) in scripts.items()}, SCRIPTS,
                           lambda script: f"{script} (run by {' '.join(scripts.get(script, (0, ('-', '-')))[1])})", fix)
         self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_sdk_sandbox_job_probes_user_namespaces_without_changing_host_policy(self) -> None:
+        workflow = workflow_jobs.document(WORKFLOWS / "cmux-tui-sdks.yml")
+        job = workflow_jobs.jobs(workflow)["code-mode"]
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("bwrap --unshare-all --ro-bind / / true", commands)
+        self.assertNotIn("apparmor_restrict_unprivileged_userns", commands)
 
     def test_machine_join_is_counted_when_it_names_the_owned_label(self) -> None:
         # The job that went red: back on cmux-need-secret it must fail this test.

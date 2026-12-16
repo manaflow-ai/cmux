@@ -20,28 +20,31 @@ public final class ImmersiveOnboardingController {
     public private(set) var isPresented = false
 
     private weak var host: (any ImmersiveOnboardingHost)?
-    private(set) weak var featuredAppWindow: NSWindow?
-    private var savedAppWindowFrame: NSRect?
+    weak var featuredAppWindow: NSWindow?
+    var savedAppWindowFrame: NSRect?
     /// The window had the person's own frame before the walk (an existing setup, or the walk opened again):
     /// exit puts that frame back, finished or not. Only a new person's first window opens at the walk's
     /// full or centered size. (Leo, 2026-12-07: the onboarding had overwritten his window sizing.)
     public var keepsAppWindowFrame = false
-    private var savedDesktopVisibleFrame: NSRect?
-    private(set) var savedAppWindowLevel: NSWindow.Level?
-    private var savedAppWindowMovable: Bool?
-    private var savedAppWindowMovableByBg: Bool?
-    private var savedAppWindowResizable: Bool?
-    private var savedAppWindowCollectionBehavior: NSWindow.CollectionBehavior?
+    var savedDesktopVisibleFrame: NSRect?
+    var savedAppWindowLevel: NSWindow.Level?
+    var savedAppWindowMovable: Bool?
+    var savedAppWindowMovableByBg: Bool?
+    var savedAppWindowResizable: Bool?
+    var savedAppWindowCollectionBehavior: NSWindow.CollectionBehavior?
     /// Screen and frame lock so Mission Control, Spaces, multi-monitor drags, external window
     /// managers (Rectangle/Magnet/Raycast), and macOS tiling shortcuts cannot displace onboarding.
     weak var lockedStageScreen: NSScreen?
     var lockedStageScreenFrame: NSRect?
-    private var lockedAppWindowFrame: NSRect?
-    private var isProgrammaticallyUpdatingAppWindowFrame = false
-    private var isEnforcingWindowLock = false
+    var lockedStageScreenScale: CGFloat?
+    var lockedAppWindowFrame: NSRect?
+    var programmaticAppWindowFrameDepth = 0
+    var isProgrammaticallyUpdatingAppWindowFrame: Bool { programmaticAppWindowFrameDepth > 0 }
+    var isEnforcingWindowLock = false
+    private let lockCoordinator = ImmersiveWindowLockCoordinator()
 
     private(set) var backdropWindow: ImmersiveStageWindow?
-    private var backdropContainerView: ImmersiveBackdropContainerView?
+    private(set) var backdropContainerView: ImmersiveBackdropContainerView?
     private(set) var overlayWindow: ImmersiveStageWindow?
     private(set) var tourTopWindow: ImmersiveStageWindow?
     private(set) var tourBottomWindow: ImmersiveStageWindow?
@@ -58,13 +61,14 @@ public final class ImmersiveOnboardingController {
     /// Tracks the last Splash reveal alpha (`0` before crossfade, `1` once revealed) so focus
     /// changes (`handleAppDidBecomeActive`) or late preview-ready callbacks never reset the live
     /// cmux window back to `alpha = 0` on Splash.
-    private var splashWindowRevealedAlpha: CGFloat = 0
-    private var splashPresentStart: CFAbsoluteTime = 0
-    private var splashTimingLines: [String] = []
+    var splashWindowRevealedAlpha: CGFloat = 0
+    private(set) var splashPresentStart: CFAbsoluteTime = 0
+    var splashTimingLines: [String] = []
 
-    private func logSplashTiming(_ label: String) {
+    func logSplashTiming(_ label: String) {
         let ms = splashPresentStart > 0 ? Int(round((CFAbsoluteTimeGetCurrent() - splashPresentStart) * 1000)) : 0
         splashTimingLines.append("\(label)=\(ms)ms")
+        if label == "settled" { splashTimingLines += state.splashIntro.settledLogLines(presentStart: splashPresentStart) }
         let payload = Data((splashTimingLines.joined(separator: " ") + "\n").utf8)
         Task.detached(priority: .utility) {
             _ = FileManager.checked.createFile(atPath: "/tmp/cmux-onboarding-splash.log", contents: payload)
@@ -76,10 +80,10 @@ public final class ImmersiveOnboardingController {
     private var isOmnibarTypedNonEmpty = false
     private var lastCoachmarkFrame: NSRect = .zero
     private var spotlightMaskView: OnboardingSpotlightMaskView?
-    private var overlayPage: PageWebView?
+    private(set) var overlayPage: PageWebView?
     private var tourTopPage: PageWebView?
     private var tourBottomPage: PageWebView?
-    private enum StageLayer {
+    enum StageLayer {
         // Above macOS Dock (level 20) and Menu Bar (level 24) so the backdrop fills the screen edge-to-edge;
         // `ImmersiveStageHandoff` drops every window to `.normal` whenever another app, panel or alert takes over.
         static let backdrop = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
@@ -91,10 +95,11 @@ public final class ImmersiveOnboardingController {
 
     private var helperPanels: ComputerUseHelperPanels?
     private let calculatorDemo = OnboardingCalculatorDemoController()
+    var calculatorDemoWindow: NSWindow? { calculatorDemo.demoWindow }
     let opticalScaler: RealWindowOpticalScaler
-    private var keyMonitor: Any?
+    private var keyMonitor: Any?; private var lastInterceptedKeyTimestamp: TimeInterval?
     private var rightClickMonitor: Any?
-    private(set) var isAppActive = true
+    var isAppActive = true
     private var savedPresentationOptions: NSApplication.PresentationOptions?
     private final class BackdropFadeProxy: NSObject {
         weak var owner: ImmersiveOnboardingController?
@@ -107,20 +112,24 @@ public final class ImmersiveOnboardingController {
     private let backdropFadeProxy = BackdropFadeProxy()
     private var backdropFadeStartTime: CFTimeInterval = 0
     private var backdropFadeStartAlpha: CGFloat = 0
-    private var hasReceivedSplashIntroMounted = false
+    /// The Splash page is on screen in the opening terminal's place.
+    var hasReceivedSplashIntroMounted = false
+    /// The intro's lead-in, the launch's hold and the page's takeover of the opening terminal.
+    private let splashIntro = SplashIntroTakeover()
     private var closeTask: Task<Void, Never>?
     private var beat4RowTrackTask: Task<Void, Never>?
-    private var splashPointerTask: Task<Void, Never>?
-    private var splashPrewarmFallbackTask: Task<Void, Never>?
+    private let pageOverlayProcess = PageOverlayProcess(pagesPerProcess: 4)
+    var splashPrewarmFallbackTask: Task<Void, Never>?
     private var windowRecoveryTask: Task<Void, Never>?
-    private var isAnimatingSplashExpansion = false
-    private var isLanguageMenuOpen = false
+    var isAnimatingSplashExpansion = false
+    var isLanguageMenuOpen = false
     private var layoutGeneration: Int = 0
 
-    /// Stay above the Dock and Menu Bar even if the user clicks another display; only yield
-    /// floating level during Permissions or Pricing Wall so System Settings or browser checkout can open in front.
+    /// Float above the Dock and Menu Bar only while cmux is the active app and no hand-off or
+    /// auxiliary dialog/panel is open. Dropping to `.normal` when inactive ensures macOS Force Quit,
+    /// Spotlight, system prompts, and other apps on the same display always appear cleanly in front.
     var shouldFloatAboveDock: Bool {
-        handoff.isIdle && (isAppActive || (state.stage != .permissions && state.stage != .pricingWall))
+        isAppActive && handoff.isIdle && !hasOpenAuxiliaryPanelOrDialog()
     }
     /// Steps the stack aside for every hand-off to another app, panel or permission alert.
     let handoff = ImmersiveStageHandoff()
@@ -148,23 +157,7 @@ public final class ImmersiveOnboardingController {
         self.state.onShortcutHUDFlash = { [weak self] keys, label, holdMs in
             self?.spotlightMaskView?.flashKeystrokeHUD(keys: keys, label: label, holdMs: holdMs)
         }
-        self.state.onSplashIntroMounted = { [weak self] in
-            guard let self else { return }
-            self.hasReceivedSplashIntroMounted = true
-            self.logSplashTiming("introMounted")
-            if self.state.stage == .splash, let overlay = self.overlayWindow {
-                // `SplashOpeningTerminalView` and `.imm-bb-intro-terminal` are pixel-identical `v74`
-                // terminals, so snap `overlayWindow` to alpha 1 and hide the native backing view in
-                // one single atomic transaction with zero 120ms lag.
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                overlay.alphaValue = 1
-                self.backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
-                CATransaction.commit()
-            } else {
-                self.backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
-            }
-        }
+        splashIntro.attach(to: self)
         self.state.onSplashTypingFinished = { [weak self] in
             guard let self, self.isPresented, self.state.stage == .splash else { return }
             self.logSplashTiming("typingDone")
@@ -182,6 +175,7 @@ public final class ImmersiveOnboardingController {
         self.state.onSplashPreviewReady = { [weak self] in
             self?.logSplashTiming("realReady")
             self?.presentSplashStageIfReady()
+            self?.splashIntro.realWindowReady()
         }
         self.state.onSplashWindowAlpha = { [weak self] alpha, durationMs in
             self?.animateSplashWindowAlpha(alpha: alpha, durationMs: durationMs)
@@ -210,8 +204,17 @@ public final class ImmersiveOnboardingController {
         }
         host.onDedicatedWindowReady = { [weak self] in
             guard let self, self.isPresented, let appWindow = self.host?.realAppWindow(), self.featuredAppWindow !== appWindow else { return }
-            self.featuredAppWindow = appWindow; self.lockFeaturedAppWindow(appWindow)
-            if self.state.stage == .tour || self.state.stage == .personalize || self.state.stage == .splash { self.applyWindowLayout(stage: self.state.stage, beat: self.state.tourBeat) }
+            self.featuredAppWindow = appWindow
+            self.lockFeaturedAppWindow(appWindow)
+            if self.state.stage == .tour || self.state.stage == .personalize || self.state.stage == .splash {
+                self.applyWindowLayout(stage: self.state.stage, beat: self.state.tourBeat)
+            } else {
+                appWindow.ignoresMouseEvents = true
+                self.opticalScaler.setTreeAlpha(0, window: appWindow)
+                if let backdrop = self.backdropWindow {
+                    appWindow.order(.below, relativeTo: backdrop.windowNumber)
+                }
+            }
         }
         host.onNewMessageSpotlight = { [weak self] circle in
             guard let self, self.isPresented, self.state.stage == .tour, self.state.tourBeat == .jumpBack, self.state.isBeat4WorkspaceRevealed else { return }
@@ -222,6 +225,7 @@ public final class ImmersiveOnboardingController {
             }
         }
         handoff.attach(self)
+        lockCoordinator.attach(self)
     }
 
     public func present(
@@ -236,6 +240,7 @@ public final class ImmersiveOnboardingController {
         }
         isPresented = true
         hasReceivedSplashIntroMounted = false
+        splashIntro.reset()
         splashWindowRevealedAlpha = 0
         splashPresentStart = CFAbsoluteTimeGetCurrent()
         splashTimingLines = []
@@ -243,12 +248,6 @@ public final class ImmersiveOnboardingController {
         // Boot CoreAudio + WAV samples strictly off `@MainActor` BEFORE AppKit/WebKit stage setup
         // so `AVAudioEngine` and the decoded WAV bank are already hot before Splash starts typing.
         state.sound.start()
-        if stage == .splash {
-            // Start hidden real-window + settings + workspace prep immediately at t = 0 while the
-            // static native terminal shell is visible (before WebKit boots), so zero heavy MainActor
-            // work collides with the domino cascade, sidebar slide, or hero expand animations.
-            state.prewarmSplashPreviewIfNeeded()
-        }
         closeTask?.cancel()
         closeTask = nil
 
@@ -261,6 +260,7 @@ public final class ImmersiveOnboardingController {
         let screen = OnboardingScreen.preferred() ?? appWindow?.screen
         lockedStageScreen = screen
         lockedStageScreenFrame = screen?.frame
+        lockedStageScreenScale = screen?.backingScaleFactor
         let screenFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let visibleFrame = screen?.visibleFrame ?? screenFrame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
@@ -351,8 +351,9 @@ public final class ImmersiveOnboardingController {
         }
         installKeyMonitor()
         installRightClickMonitor()
+        lockCoordinator.startMonitoring()
         FocusRoute(.person, "immersive onboarding present").activateApp()
-        state.start(at: stage, beat: beat)
+        state.start(at: stage, beat: beat, deferSplashPreview: stage == .splash)
 
         // Keep `featuredAppWindow` key on `.splash` & `.personalize` so all three macOS traffic lights
         // (Red, Yellow, Green) stay vivid from frame 0 through Beat 1; `overlayPage` has
@@ -362,11 +363,12 @@ public final class ImmersiveOnboardingController {
             backdrop.displayIfNeeded()
             backdrop.orderFrontRegardless()
             overlay.acceptsKey = false
-            showOverlayAboveEverything(overlay, alpha: hasReceivedSplashIntroMounted ? 1 : 0.004)
+            showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
             FocusRoute(.person, "immersive splash window key").makeKey(featuredAppWindow)
+            if clampedInitialAlpha >= 0.99 { splashIntro.startLeadIn() }
             splashPrewarmFallbackTask?.cancel()
             splashPrewarmFallbackTask = Task { [weak self] in
-                await OnboardingClock.pause(milliseconds: 2800)
+                await OnboardingClock.pause(milliseconds: 650)
                 guard let self, !Task.isCancelled, self.isPresented, self.state.stage == .splash else { return }
                 self.state.prewarmSplashPreviewIfNeeded()
             }
@@ -415,17 +417,22 @@ public final class ImmersiveOnboardingController {
         }
     }
 
+    /// Runs `body`, the rest of the app's launch, when `walk`'s Splash page has begun its intro, or after `milliseconds`
+    /// at most; at once with no walk (``SplashIntroTakeover/holdLaunch(upTo:_:)``).
+    public static func afterSplashIntro(of walk: ImmersiveOnboardingController?, upTo milliseconds: Int, _ body: @escaping @MainActor () -> Void) {
+        if let walk { walk.splashIntro.holdLaunch(upTo: milliseconds, body) } else { body() }
+    }
+
     public func dismiss(completed: Bool) {
         guard isPresented else { return }
         isPresented = false
+        splashIntro.dismissed()
         state.cancelInFlightWork()
         handoff.stop()
         backdropFadeDisplayLink?.invalidate()
         backdropFadeDisplayLink = nil
         beat4RowTrackTask?.cancel()
         beat4RowTrackTask = nil
-        splashPointerTask?.cancel()
-        splashPointerTask = nil
         splashPrewarmFallbackTask?.cancel()
         splashPrewarmFallbackTask = nil
         windowRecoveryTask?.cancel()
@@ -441,9 +448,11 @@ public final class ImmersiveOnboardingController {
         host?.setOnboardingActionLock(active: false, allowedActionIDs: [], onBlockedAction: nil)
         removeKeyMonitor()
         removeRightClickMonitor()
+        lockCoordinator.stopMonitoring()
         helperPanels?.hidePanel()
         helperPanels = nil
         calculatorDemo.dismiss(animated: false)
+        lockCoordinator.tearDownAuxiliaryUI(completed: completed)
 
         inputShieldWindow?.orderOut(nil)
         clickBlockerWindow?.orderOut(nil)
@@ -461,10 +470,28 @@ public final class ImmersiveOnboardingController {
         closeTask?.cancel()
         closeTask = Task { [weak self] in
             guard let self else { return }
+            let finishWithoutHost: @MainActor () -> Void = {
+                for win in fadeWindows {
+                    if win === overlay { win.close() } else { win.orderOut(nil) }
+                }
+                self.overlayPage?.close(); self.tourTopPage?.close(); self.tourBottomPage?.close()
+                self.overlayPage = nil; self.tourTopPage = nil; self.tourBottomPage = nil
+                self.backdropWindow = nil; self.backdropContainerView = nil; self.overlayWindow = nil
+                self.tourTopWindow = nil; self.tourBottomWindow = nil; self.inputShieldWindow = nil
+                self.clickBlockerWindow = nil; self.sidebarHeaderBlockerWindow = nil; self.sidebarBottomBlockerWindow = nil
+                self.coachmarkWindow = nil; self.coachmarkView = nil; self.spotlightMaskView = nil
+                self.closeTask = nil
+            }
+            guard self.host != nil else { return finishWithoutHost() }
 
-            let restoreOptions = self.savedPresentationOptions
-                ?? StagePresentation.personal(from: NSApp.presentationOptions)
-            NSApp.presentationOptions = restoreOptions
+            let restoreOptions = StagePresentation.target(
+                stageInFront: false,
+                saved: self.savedPresentationOptions,
+                current: NSApp.presentationOptions
+            )
+            if NSApp.presentationOptions != restoreOptions {
+                NSApp.presentationOptions = restoreOptions
+            }
             self.savedPresentationOptions = nil
 
             let ownsDedicated = self.host?.ownsDedicatedOnboardingWindow == true
@@ -472,10 +499,12 @@ public final class ImmersiveOnboardingController {
                 UserDefaults.standard.set(true, forKey: "newTab.postOnboardingAgentsPending")
             }
             await self.host?.prepareWindowForOnboardingExit(completed: completed)
+            guard self.host != nil else { return finishWithoutHost() }
 
             if ownsDedicated {
                 if let tempWin = self.featuredAppWindow {
                     self.opticalScaler.reset(window: tempWin)
+                    tempWin.level = .normal
                     tempWin.orderOut(nil)
                 }
                 self.featuredAppWindow = nil
@@ -494,6 +523,7 @@ public final class ImmersiveOnboardingController {
             // (including preloaded post-onboarding agents) while still covered by the
             // opaque backdrop so the reveal has zero pop-in or layout shift.
             await OnboardingClock.pause(milliseconds: completed ? 140 : 90)
+            guard self.host != nil else { return finishWithoutHost() }
 
             if let overlay, overlay.isVisible {
                 overlay.ignoresMouseEvents = true
@@ -514,8 +544,10 @@ public final class ImmersiveOnboardingController {
                 })
             }
 
+            // Close `overlay` (firing `willCloseNotification`) so `WindowOverlayHost` tears down
+            // any private dialog host attached to it and releases its entry cleanly.
             for win in fadeWindows {
-                win.orderOut(nil)
+                if win === overlay { win.close() } else { win.orderOut(nil) }
             }
             self.overlayPage?.close()
             self.tourTopPage?.close()
@@ -535,6 +567,11 @@ public final class ImmersiveOnboardingController {
             self.coachmarkWindow = nil
             self.coachmarkView = nil
             self.spotlightMaskView = nil
+
+            guard self.host != nil else {
+                self.closeTask = nil
+                return
+            }
 
             if ownsDedicated {
                 self.host?.restoreUserWindowAfterDedicatedExit()
@@ -593,7 +630,7 @@ public final class ImmersiveOnboardingController {
 
         overlay.acceptsKey = false
         if shouldFloatAboveDock {
-            showOverlayAboveEverything(overlay, alpha: hasReceivedSplashIntroMounted ? 1 : 0.004)
+            showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
         }
     }
 
@@ -710,8 +747,6 @@ public final class ImmersiveOnboardingController {
         backdropContainerView?.warmStaticAuroraIfNeeded()
         state.startPostSplashWarmupIfNeeded()
         backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
-        splashPointerTask?.cancel()
-        splashPointerTask = nil
         guard isPresented, let backdrop = backdropWindow, let overlay = overlayWindow else { return }
         let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
@@ -744,7 +779,7 @@ public final class ImmersiveOnboardingController {
         // stray clicks during the 440ms expansion, `⌘ N` New Workspace creation, or Beat 1 typing
         // can never reach or interrupt the live cmux window.
         if let blocker = clickBlockerWindow, shouldFloatAboveDock {
-            blocker.setFrame(showcaseAppRect, display: false)
+            blocker.setLockedFrame(showcaseAppRect, display: false)
             blocker.level = StageLayer.shield
             blocker.alphaValue = 1
             blocker.orderFrontRegardless()
@@ -764,8 +799,8 @@ public final class ImmersiveOnboardingController {
         let hudTop = shouldFloatAboveDock ? tourTopWindow : nil
         let hudBottom = shouldFloatAboveDock ? tourBottomWindow : nil
         if let tourTop = hudTop, let tourBottom = hudBottom {
-            tourTop.setFrame(topRect, display: false)
-            tourBottom.setFrame(bottomRect, display: false)
+            tourTop.setLockedFrame(topRect, display: false)
+            tourBottom.setLockedFrame(bottomRect, display: false)
             tourTop.level = StageLayer.tourHUD
             tourBottom.level = StageLayer.tourHUD
             tourTop.alphaValue = 0.004
@@ -821,7 +856,7 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    private func reapplySplashOpticalScale() {
+    func reapplySplashOpticalScale() {
         opticalScaler.reapplyIfActive()
         Task { [weak self] in
             await OnboardingClock.pause(milliseconds: 260)
@@ -846,7 +881,6 @@ public final class ImmersiveOnboardingController {
         opticalScaler.cancel(resetWindow: true)
         opticalScaler.reset(window: featuredAppWindow)
         syncPresentationOptions(for: stage)
-        syncSplashPointerTracking(for: stage)
         syncOnboardingActionLock(active: handoff.isIdle)
 
         let screen = resolveLockedStageScreen()
@@ -862,11 +896,14 @@ public final class ImmersiveOnboardingController {
 
         if stage != .tour || beat != .browser {
             calculatorDemo.dismiss(animated: true)
+        } else {
+            calculatorDemo.reposition(anchoredTo: showcaseAppRect, level: shouldFloatAboveDock ? StageLayer.tourHUD : .normal)
         }
 
         backdropContainerView?.setAuroraOpacity(stage == .splash ? 0 : 1)
         if stage != .splash {
             backdropContainerView?.setOpeningTerminalVisible(false, animated: false)
+            splashIntro.leftSplash()
         }
         if stage == .tour {
             installTourPagesIfNeeded()
@@ -881,9 +918,9 @@ public final class ImmersiveOnboardingController {
                 lockFeaturedAppWindow(appWindow)
                 if appWindow.isMiniaturized { appWindow.deminiaturize(nil) }
                 appWindow.alphaValue = 1
-                // Beat 1 (`chat`) is a watch-only showcase (`⌘ N` -> New Workspace -> live typing ->
-                // agent reply); ignore all mouse events on the real window so clicks cannot interrupt it.
-                appWindow.ignoresMouseEvents = (beat == .chat)
+                // Beat 1 (`chat`) and Beat 3 (`browser`) are watch-only showcases; ignore mouse events on
+                // the real window so stray clicks cannot interrupt playback.
+                appWindow.ignoresMouseEvents = (beat == .chat || beat == .browser)
                 appWindow.level = shouldFloatAboveDock ? StageLayer.app : .normal
                 appWindow.order(.above, relativeTo: backdrop.windowNumber)
 
@@ -938,8 +975,8 @@ public final class ImmersiveOnboardingController {
             configureInputShield(shield: shield, beat: beat, appRect: showcaseAppRect)
 
             let hudWasHidden = !tourTop.isVisible || !tourBottom.isVisible
-            tourTop.setFrame(topRect, display: true)
-            tourBottom.setFrame(bottomRect, display: true)
+            tourTop.setLockedFrame(topRect, display: true)
+            tourBottom.setLockedFrame(bottomRect, display: true)
             tourTop.level = shouldFloatAboveDock ? StageLayer.tourHUD : .normal
             tourBottom.level = shouldFloatAboveDock ? StageLayer.tourHUD : .normal
             if shouldFloatAboveDock {
@@ -982,7 +1019,7 @@ public final class ImmersiveOnboardingController {
                 lockFeaturedAppWindow(appWindow)
                 if appWindow.isMiniaturized { appWindow.deminiaturize(nil) }
                 appWindow.alphaValue = 1
-                appWindow.ignoresMouseEvents = false
+                appWindow.ignoresMouseEvents = true
                 opticalScaler.setTreeAlpha(1, window: appWindow)
                 appWindow.level = shouldFloatAboveDock ? StageLayer.app : .normal
                 appWindow.order(.above, relativeTo: backdrop.windowNumber)
@@ -998,7 +1035,7 @@ public final class ImmersiveOnboardingController {
             }
 
             overlay.acceptsKey = false
-            overlay.setFrame(screenFrame, display: false)
+            overlay.setLockedFrame(screenFrame, display: false)
             if shouldFloatAboveDock {
                 showOverlayAboveEverything(overlay)
             }
@@ -1024,7 +1061,7 @@ public final class ImmersiveOnboardingController {
             if backdropFadeDisplayLink == nil && backdrop.alphaValue >= 0.99 {
                 ensureBackdropVisible(backdrop, frame: screenFrame)
             } else {
-                if backdrop.frame != screenFrame { backdrop.setFrame(screenFrame, display: false) }
+                if backdrop.frame != screenFrame { backdrop.setLockedFrame(screenFrame, display: false) }
                 backdrop.level = shouldFloatAboveDock ? StageLayer.backdrop : .normal
                 if shouldFloatAboveDock { backdrop.orderFrontRegardless() }
             }
@@ -1036,16 +1073,17 @@ public final class ImmersiveOnboardingController {
                 setLockedAppWindowFrame(showcaseAppRect, on: appWindow)
                 appWindow.ignoresMouseEvents = true
                 appWindow.level = shouldFloatAboveDock ? StageLayer.app : .normal
+                opticalScaler.setTreeAlpha(splashWindowRevealedAlpha, window: appWindow)
                 appWindow.order(.above, relativeTo: backdrop.windowNumber)
                 opticalScaler.applyTracked(window: appWindow, visualRect: splashRect, alpha: splashWindowRevealedAlpha)
             }
 
             overlay.acceptsKey = false
             if overlay.frame != screenFrame {
-                overlay.setFrame(screenFrame, display: false)
+                overlay.setLockedFrame(screenFrame, display: false)
             }
             if shouldFloatAboveDock {
-                showOverlayAboveEverything(overlay, alpha: hasReceivedSplashIntroMounted ? 1 : 0.004)
+                showOverlayAboveEverything(overlay, alpha: splashIntro.hasPage ? 1 : 0.004)
             }
             syncOnboardingFocusAndRing(stage: .splash, beat: beat)
 
@@ -1063,7 +1101,11 @@ public final class ImmersiveOnboardingController {
             tourBottom.orderOut(nil)
 
             if let appWindow = featuredAppWindow {
-                appWindow.ignoresMouseEvents = false
+                lockFeaturedAppWindow(appWindow)
+                if lockedAppWindowFrame == nil {
+                    lockedAppWindowFrame = showcaseAppRect
+                }
+                appWindow.ignoresMouseEvents = true
                 opticalScaler.setTreeAlpha(0, window: appWindow)
                 appWindow.level = savedAppWindowLevel ?? .normal
             }
@@ -1074,10 +1116,12 @@ public final class ImmersiveOnboardingController {
             }
             overlay.acceptsKey = true
             if overlay.frame != screenFrame {
-                overlay.setFrame(screenFrame, display: false)
+                overlay.setLockedFrame(screenFrame, display: false)
             }
             if shouldFloatAboveDock {
                 showOverlayAboveEverything(overlay)
+            } else if overlay.level != .normal {
+                overlay.level = .normal
             }
             syncOnboardingFocusAndRing(stage: stage, beat: beat)
         }
@@ -1094,60 +1138,17 @@ public final class ImmersiveOnboardingController {
     }
 
     func syncPresentationOptions(for stage: ImmersiveStage) {
-        let target = StagePresentation.target(stageInFront: isAppActive && handoff.isIdle, saved: savedPresentationOptions, current: NSApp.presentationOptions)
+        let stageInFront = isAppActive && handoff.isIdle && !hasOpenAuxiliaryPanelOrDialog()
+        let target = StagePresentation.target(stageInFront: stageInFront, saved: savedPresentationOptions, current: NSApp.presentationOptions)
         if NSApp.presentationOptions != target {
             NSApp.presentationOptions = target
-        }
-    }
-
-    /// Streams live AppKit `NSEvent.mouseLocation` into the overlay WebView at 60Hz whenever the cursor
-    /// moves on Splash or Welcome Card, so Liquid Glass tiles and the holographic Welcome Card respond
-    /// immediately from frame 0 even before clicking or when another window/display had focus.
-    private func syncSplashPointerTracking(for stage: ImmersiveStage) {
-        splashPointerTask?.cancel()
-        splashPointerTask = nil
-        guard isPresented, stage == .splash || stage == .welcomeCard else { return }
-        let targetStage = stage
-        let jsHandler = (stage == .splash) ? "__cmuxSplashPointer" : "__cmuxCardPointer"
-
-        splashPointerTask = Task { [weak self] in
-            var lastX: Double = .nan
-            var lastY: Double = .nan
-            var lastInside = false
-            var tick = 0
-            while let self, self.isPresented, self.state.stage == targetStage, !self.state.isExpandingFromSplash, !Task.isCancelled {
-                if targetStage == .splash && !self.state.isSplashRealWindowReady {
-                    await OnboardingClock.pause(milliseconds: 80)
-                    continue
-                }
-                if let overlay = self.overlayWindow, let page = self.overlayPage {
-                    let frame = overlay.frame
-                    let loc = NSEvent.mouseLocation
-                    let inside = frame.contains(loc)
-                    let cssX = Double(loc.x - frame.minX)
-                    let cssY = Double(frame.maxY - loc.y)
-                    let moved = lastX.isNaN || abs(cssX - lastX) >= 0.4 || abs(cssY - lastY) >= 0.4 || inside != lastInside
-                    // Also re-seed a few early ticks so the WebView receives the initial cursor position right after mount.
-                    let earlySeed = (tick == 0 || tick == 10 || tick == 24)
-                    if moved || earlySeed {
-                        lastX = cssX
-                        lastY = cssY
-                        lastInside = inside
-                        let xStr = String(format: "%.1f", cssX)
-                        let yStr = String(format: "%.1f", cssY)
-                        page.evaluate("window.\(jsHandler) && window.\(jsHandler)(\(xStr), \(yStr), \(inside ? "true" : "false"));")
-                    }
-                }
-                tick += 1
-                await OnboardingClock.pause(milliseconds: 33)
-            }
         }
     }
 
     private func ensureBackdropVisible(_ backdrop: ImmersiveStageWindow, frame: NSRect) {
         let targetLevel = shouldFloatAboveDock ? StageLayer.backdrop : .normal
         if backdrop.frame != frame {
-            backdrop.setFrame(frame, display: false)
+            backdrop.setLockedFrame(frame, display: false)
         }
         if backdrop.level != targetLevel {
             backdrop.level = targetLevel
@@ -1219,7 +1220,7 @@ public final class ImmersiveOnboardingController {
 
     private func configureInputShield(shield: ImmersiveStageWindow, beat: TourBeat, appRect: NSRect) {
         let shieldWasVisible = shield.isVisible
-        shield.setFrame(appRect, display: false)
+        shield.setLockedFrame(appRect, display: false)
         shield.alphaValue = 1
         shield.level = shouldFloatAboveDock ? StageLayer.shield : .normal
 
@@ -1284,10 +1285,11 @@ public final class ImmersiveOnboardingController {
 
         case .jumpBack:
             if state.isBeat4WorkspaceRevealed {
-                // Once clicked, reveal the entire finished workspace cleanly and unlock sidebar
-                // so the user can freely explore `checkout-api` or click back to `webapp`.
+                // Keep the entire window bright under the Beat 4 spotlight veil; block clicks across
+                // `appRect` while the spotlight plays so clicking cannot interrupt it or switch away
+                // from `checkout-api`, then unlock workspace switching once the spotlight finishes.
                 spotlightRect = NSRect(origin: .zero, size: size)
-                blockedScreenRect = nil
+                blockedScreenRect = state.tourBeatInteractiveComplete ? nil : appRect
             } else {
                 // Spotlight ONLY the left sidebar: clickBlocker covers ONLY x >= sidebarW so the
                 // left sidebar has ZERO mouse-blocking window over it -> instant 1st-click native response!
@@ -1306,7 +1308,7 @@ public final class ImmersiveOnboardingController {
         let shieldLevel = shouldFloatAboveDock ? StageLayer.shield : .normal
         if let blocker = clickBlockerWindow {
             if let rect = blockedScreenRect, rect.width > 1, rect.height > 1 {
-                blocker.setFrame(rect, display: false)
+                blocker.setLockedFrame(rect, display: false)
                 blocker.level = shieldLevel
                 blocker.alphaValue = 1
                 if shouldFloatAboveDock { blocker.orderFrontRegardless() }
@@ -1431,7 +1433,7 @@ public final class ImmersiveOnboardingController {
                 let y = max(appRect.minY + 12, anchorBottomY - winSize.height + topShadowPad)
                 let targetFrame = NSRect(origin: NSPoint(x: x, y: y), size: winSize)
                 lastCoachmarkFrame = targetFrame
-                cmWin.setFrame(targetFrame, display: true)
+                cmWin.setLockedFrame(targetFrame, display: true)
                 cmWin.level = shouldFloatAboveDock ? StageLayer.tourHUD : .normal
                 if shouldFloatAboveDock && !isOmnibarTypedNonEmpty {
                     if !cmWin.isVisible {
@@ -1458,7 +1460,7 @@ public final class ImmersiveOnboardingController {
     private func applyBlockerWindow(_ window: ImmersiveStageWindow?, frame: NSRect?, level: NSWindow.Level) {
         guard let window else { return }
         if let rect = frame, rect.width > 1, rect.height > 1 {
-            window.setFrame(rect, display: false)
+            window.setLockedFrame(rect, display: false)
             window.level = level
             window.alphaValue = 1
             if shouldFloatAboveDock { window.orderFrontRegardless() }
@@ -1485,11 +1487,12 @@ public final class ImmersiveOnboardingController {
             let bottomRect = bottomH > 1 ? NSRect(x: appRect.minX, y: appRect.minY, width: sidebarW, height: bottomH) : nil
             return (topRect, bottomRect)
         }
-        // Fallback / post-completion: block top 46 pt header (traffic lights, `+`, toggle) AND bottom 56 pt footer (Account/Settings + `🔍` Search).
+        // Fallback / post-completion: block top 46 pt header (traffic lights, `+`, toggle, AND pane tab strip
+        // `×` / `+` / `⋯`) across the full showcase width, plus bottom 56 pt sidebar footer (Account/Settings + Search).
         let topH: CGFloat = 46
         let bottomH: CGFloat = 56
         return (
-            NSRect(x: appRect.minX, y: appRect.maxY - topH, width: sidebarW, height: topH),
+            NSRect(x: appRect.minX, y: appRect.maxY - topH, width: appRect.width, height: topH),
             NSRect(x: appRect.minX, y: appRect.minY, width: sidebarW, height: bottomH)
         )
     }
@@ -1513,7 +1516,7 @@ public final class ImmersiveOnboardingController {
     }
 
     private func handleBlockedClick() {
-        guard isPresented, state.stage == .tour else { return }
+        guard isPresented, state.stage == .tour, !isBeat4SpotlightInProgress else { return }
         if state.isCurrentBeatGated {
             let now = CFAbsoluteTimeGetCurrent()
             let minGap: CFAbsoluteTime = state.tourBeat == .jumpBack ? 0.38 : 0.65
@@ -1525,7 +1528,14 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    private func handleContinueAttentionClick() {
+    var isBeat4SpotlightInProgress: Bool {
+        state.stage == .tour
+            && state.tourBeat == .jumpBack
+            && ((state.isBeat4WorkspaceRevealed && !state.tourBeatInteractiveComplete)
+                || spotlightMaskView?.isNewMessageSpotlightActive == true)
+    }
+
+    func handleContinueAttentionClick() {
         guard isPresented, state.stage == .tour, state.isReadyToContinueTour else { return }
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastBlockedNudgeTime >= 0.45 else { return }
@@ -1533,161 +1543,30 @@ public final class ImmersiveOnboardingController {
         state.triggerContinueNudge()
     }
 
-    private static let lockedCollectionBehavior: NSWindow.CollectionBehavior = [
-        .canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle,
-    ]
-
-    /// Returns the display onboarding started on as long as it remains connected, preventing
-    /// onboarding from drifting onto a second monitor after external window/space gestures.
-    func resolveLockedStageScreen() -> NSScreen? {
-        if let locked = lockedStageScreen,
-           NSScreen.screens.contains(where: { $0 === locked }) {
-            lockedStageScreenFrame = locked.frame
-            return locked
-        }
-        if let lockedFrame = lockedStageScreenFrame,
-           let matched = NSScreen.screens.first(where: { $0.frame == lockedFrame }) {
-            lockedStageScreen = matched
-            return matched
-        }
-        let fallback = backdropWindow?.screen ?? featuredAppWindow?.screen ?? OnboardingScreen.preferred()
-        lockedStageScreen = fallback
-        lockedStageScreenFrame = fallback?.frame
-        return fallback
+    var allStageWindows: [ImmersiveStageWindow] {
+        [backdropWindow, overlayWindow, tourTopWindow, tourBottomWindow, inputShieldWindow, clickBlockerWindow,
+         sidebarHeaderBlockerWindow, sidebarBottomBlockerWindow, coachmarkWindow].compactMap(\.self)
     }
-
-    private func setLockedAppWindowFrame(
-        _ frame: NSRect,
-        on appWindow: NSWindow,
-        animatedDuration: TimeInterval = 0,
-        timing: CAMediaTimingFunction? = nil
-    ) {
-        lockedAppWindowFrame = frame
-        let alreadyAtFrame = abs(appWindow.frame.minX - frame.minX) < 0.5
-            && abs(appWindow.frame.minY - frame.minY) < 0.5
-            && abs(appWindow.frame.width - frame.width) < 0.5
-            && abs(appWindow.frame.height - frame.height) < 0.5
-        guard !alreadyAtFrame else { return }
-
-        if animatedDuration <= 0 {
-            isProgrammaticallyUpdatingAppWindowFrame = true
-            appWindow.setFrame(frame, display: true)
-            isProgrammaticallyUpdatingAppWindowFrame = false
-            return
-        }
-
-        isProgrammaticallyUpdatingAppWindowFrame = true
-        NSAnimationContext.runAnimationGroup({ ctx in // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-            ctx.duration = animatedDuration
-            if let timing {
-                ctx.timingFunction = timing
-            }
-            appWindow.animator().setFrame(frame, display: true) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
-        }, completionHandler: { [weak self] in
-            MainDelivery().run { [weak self] in
-                guard let self else { return }
-                if self.lockedAppWindowFrame == frame {
-                    self.isProgrammaticallyUpdatingAppWindowFrame = false
-                }
-            }
-        })
-    }
-
-    /// Snaps `featuredAppWindow` back to its locked frame, screen, and Space whenever an external
-    /// window manager (Rectangle/Magnet/Raycast), macOS tiling shortcut, Window menu action, or
-    /// Mission Control / Space transition tries to move, resize, minimize, or fullscreen it.
-    private func enforceFeaturedAppWindowLock() {
-        guard isPresented,
-              !isProgrammaticallyUpdatingAppWindowFrame,
-              !isAnimatingSplashExpansion,
-              !isEnforcingWindowLock,
-              let appWindow = featuredAppWindow else {
-            return
-        }
-        isEnforcingWindowLock = true
-        defer { isEnforcingWindowLock = false }
-
-        if appWindow.isMiniaturized {
-            appWindow.deminiaturize(nil)
-        }
-        if appWindow.styleMask.contains(.fullScreen) {
-            appWindow.toggleFullScreen(nil)
-        }
-        appWindow.isMovable = false
-        appWindow.isMovableByWindowBackground = false
-        if appWindow.collectionBehavior != Self.lockedCollectionBehavior {
-            appWindow.collectionBehavior = Self.lockedCollectionBehavior
-        }
-
-        if let target = lockedAppWindowFrame {
-            let drifted = abs(appWindow.frame.minX - target.minX) > 0.5
-                || abs(appWindow.frame.minY - target.minY) > 0.5
-                || abs(appWindow.frame.width - target.width) > 0.5
-                || abs(appWindow.frame.height - target.height) > 0.5
-            if drifted {
-                setLockedAppWindowFrame(target, on: appWindow)
-                if state.stage == .splash, let screen = resolveLockedStageScreen() {
-                    let screenFrame = screen.frame
-                    let notchTop = SplashStageGeometry.notchTop(for: screen)
-                    let splashRect = splashAppFrame(screenFrame: screenFrame, notchTop: notchTop)
-                    opticalScaler.applyTracked(window: appWindow, visualRect: splashRect, alpha: splashWindowRevealedAlpha)
-                }
-            }
-        }
-
-        if let backdrop = backdropWindow, let screen = resolveLockedStageScreen() {
-            if backdrop.frame != screen.frame {
-                backdrop.setFrame(screen.frame, display: false)
-            }
-            if handoff.isIdle {
-                let showsApp = state.stage == .splash || state.stage == .tour || state.stage == .personalize
-                if shouldFloatAboveDock {
-                    backdrop.level = StageLayer.backdrop
-                    backdrop.orderFrontRegardless()
-                }
-                if showsApp {
-                    if state.stage == .tour || state.stage == .personalize {
-                        appWindow.alphaValue = 1
-                        opticalScaler.setTreeAlpha(1, window: appWindow)
-                    }
-                    appWindow.level = shouldFloatAboveDock ? StageLayer.app : .normal
-                    appWindow.order(.above, relativeTo: backdrop.windowNumber)
-                } else {
-                    appWindow.order(.below, relativeTo: backdrop.windowNumber)
-                }
-                if shouldFloatAboveDock {
-                    if let overlay = overlayWindow, overlay.isVisible {
-                        overlay.level = StageLayer.overlay
-                        overlay.orderFrontRegardless()
-                    }
-                    if state.stage == .tour {
-                        tourTopWindow?.level = StageLayer.tourHUD
-                        tourBottomWindow?.level = StageLayer.tourHUD
-                        tourTopWindow?.orderFrontRegardless()
-                        tourBottomWindow?.orderFrontRegardless()
-                    }
-                }
-            }
-        }
-    }
-
-    private func lockFeaturedAppWindow(_ appWindow: NSWindow) {
-        if savedAppWindowFrame == nil { savedAppWindowFrame = appWindow.frame }
-        if savedAppWindowLevel == nil { savedAppWindowLevel = appWindow.level }
-        if savedAppWindowMovable == nil { savedAppWindowMovable = appWindow.isMovable }
-        if savedAppWindowMovableByBg == nil { savedAppWindowMovableByBg = appWindow.isMovableByWindowBackground }
-        if savedAppWindowResizable == nil { savedAppWindowResizable = appWindow.styleMask.contains(.resizable) }
-        if savedAppWindowCollectionBehavior == nil { savedAppWindowCollectionBehavior = appWindow.collectionBehavior }
-
-        appWindow.isMovable = false
-        appWindow.isMovableByWindowBackground = false
-        appWindow.collectionBehavior = Self.lockedCollectionBehavior
-        appWindow.styleMask.insert(.miniaturizable)
-        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            appWindow.standardWindowButton(kind)?.isHidden = false
-            appWindow.standardWindowButton(kind)?.isEnabled = true
-        }
-    }
+    func hasOpenAuxiliaryPanelOrDialog() -> Bool { lockCoordinator.hasOpenAuxiliaryPanelOrDialog() }
+    func resolveLockedStageScreen() -> NSScreen? { lockCoordinator.resolveLockedStageScreen() }
+    public func initialDedicatedWindowFrame() -> NSRect? { lockCoordinator.initialDedicatedWindowFrame() }
+    public func adoptDedicatedWindowBeforePresent(_ appWindow: NSWindow) -> Bool { lockCoordinator.adoptDedicatedWindowBeforePresent(appWindow) }
+    func setLockedAppWindowFrame(_ frame: NSRect, on appWindow: NSWindow, animatedDuration: TimeInterval = 0, timing: CAMediaTimingFunction? = nil) { lockCoordinator.setLockedAppWindowFrame(frame, on: appWindow, animatedDuration: animatedDuration, timing: timing) }
+    func enforceFeaturedAppWindowLock(restack: Bool = false) { lockCoordinator.enforceFeaturedAppWindowLock(restack: restack) }
+    func lockFeaturedAppWindow(_ appWindow: NSWindow) { lockCoordinator.lockFeaturedAppWindow(appWindow) }
+    public func handleScreenParametersChanged() { lockCoordinator.handleScreenParametersChanged() }
+    public func handleWindowGeometryEvent(_ window: NSWindow) { guard isPresented, window === featuredAppWindow else { return }; lockCoordinator.enforceFeaturedAppWindowLock(restack: false) }
+    public func handleWindowWillClose(_ window: NSWindow) { guard isPresented, window === featuredAppWindow else { return }; featuredAppWindow = nil; recoverFeaturedAppWindowIfNeeded() }
+    public func handleAppDidUnhide() { lockCoordinator.handleAppDidUnhide() }
+    public func handleWindowDidResignKey(_ resigned: NSWindow) { lockCoordinator.handleWindowDidResignKey(resigned) }
+    func restoreCardStageKeyFocusIfNeeded() { lockCoordinator.restoreCardStageKeyFocusIfNeeded() }
+    public func handleAppDidResignActive() { guard isPresented else { return }; isAppActive = false; handoff.appResigned() }
+    public func isLockingWindow(_ window: NSWindow) -> Bool { isPresented && (window === featuredAppWindow || window === calculatorDemoWindow || allStageWindows.contains { $0 === window }) }
+    public func allowsProgrammaticWindowMutation(of window: NSWindow) -> Bool { window === featuredAppWindow && isProgrammaticallyUpdatingAppWindowFrame }
+    public func lockedFrameForExternalMove(of window: NSWindow) -> NSRect? { (isPresented && window === featuredAppWindow && !isProgrammaticallyUpdatingAppWindowFrame) ? lockedAppWindowFrame : nil }
+    public func clampExternalMove(of window: NSWindow, apply: (NSRect) -> Void) -> Bool { guard let locked = lockedFrameForExternalMove(of: window) else { return false }; if OnboardingWindowLock.frameDiffers(window.frame, locked) { apply(locked) }; return true }
+    public func handleAppReopen() { lockCoordinator.handleAppReopen() }
+    public func handleAppDidBecomeActive() { lockCoordinator.handleAppDidBecomeActive() }
 
     private func finalRestoredAppFrame(for appWindow: NSWindow, completed: Bool) -> NSRect {
         let screen = resolveLockedStageScreen() ?? appWindow.screen
@@ -1731,7 +1610,7 @@ public final class ImmersiveOnboardingController {
         lockedAppWindowFrame = nil
         lockedStageScreen = nil
         lockedStageScreenFrame = nil
-        isProgrammaticallyUpdatingAppWindowFrame = false
+        programmaticAppWindowFrameDepth = 0
         appWindow.ignoresMouseEvents = false
         opticalScaler.setTreeAlpha(1, window: appWindow)
         appWindow.isMovable = savedAppWindowMovable ?? true
@@ -1765,54 +1644,6 @@ public final class ImmersiveOnboardingController {
         savedAppWindowFrame = nil; savedDesktopVisibleFrame = nil; savedAppWindowLevel = nil
         savedAppWindowMovable = nil; savedAppWindowMovableByBg = nil; savedAppWindowResizable = nil
         savedAppWindowCollectionBehavior = nil
-    }
-
-    // MARK: - App Activation & Display Resilience (Never Trap External Apps or System Settings)
-
-    /// Called by `AppDelegate.applicationDidChangeScreenParameters` when displays reconfigure.
-    public func handleScreenParametersChanged() {
-        guard isPresented, handoff.stageScreenChanged() else { return }
-        applyWindowLayout(stage: state.stage, beat: state.tourBeat)
-    }
-
-    /// Called by `WindowController` when the featured app window moves, resizes, changes screen,
-    /// miniaturizes, enters fullscreen, or changes occlusion/Space state.
-    public func handleWindowGeometryEvent(_ window: NSWindow) {
-        guard isPresented, window === featuredAppWindow else { return }
-        enforceFeaturedAppWindowLock()
-    }
-
-    /// Called by `WindowController.windowWillClose` if the featured cmux window somehow closes mid-onboarding.
-    public func handleWindowWillClose(_ window: NSWindow) {
-        guard isPresented, window === featuredAppWindow else { return }
-        featuredAppWindow = nil
-        recoverFeaturedAppWindowIfNeeded()
-    }
-
-    /// Called by `AppDelegate.applicationDidUnhide` after Cmd+H / Hide.
-    public func handleAppDidUnhide() {
-        guard isPresented else { return }
-        ensureFeaturedWindowVisibleIfNeeded()
-    }
-
-    /// Called by `WindowController.windowDidResignKey` and `ImmersiveStageWindow.resignKey`.
-    public func handleWindowDidResignKey(_ resigned: NSWindow) {
-        guard isPresented else { return }
-        if let panel = NSApp.keyWindow as? NSSavePanel {
-            let aboveOverlay = NSWindow.Level(rawValue: StageLayer.overlay.rawValue + 1)
-            if panel.level.rawValue < aboveOverlay.rawValue {
-                panel.level = aboveOverlay
-                panel.orderFrontRegardless()
-            }
-            return
-        }
-        guard isAppActive,
-              NSApp.isActive,
-              let appWindow = featuredAppWindow,
-              resigned === appWindow,
-              (state.stage == .splash || state.stage == .tour || state.stage == .personalize),
-              NSApp.keyWindow !== appWindow else { return }
-        FocusRoute(.system, "immersive onboarding keep featured window key").makeKey(appWindow)
     }
 
     private func findOmnibarField(in view: NSView?, minMidX: CGFloat = 0) -> NSTextField? {
@@ -1864,7 +1695,7 @@ public final class ImmersiveOnboardingController {
             }
         } else if shouldFloatAboveDock {
             if lastCoachmarkFrame.width > 1 {
-                cmWin.setFrame(lastCoachmarkFrame, display: true)
+                cmWin.setLockedFrame(lastCoachmarkFrame, display: true)
             }
             cmWin.level = StageLayer.tourHUD
             if !cmWin.isVisible {
@@ -1879,31 +1710,6 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    /// Another app took the front: `ImmersiveStageHandoff` drops the stack to `.normal` on Permissions and
-    /// Import (System Settings, panels, Keychain sheets open in front); other stages keep it above the Dock.
-    public func handleAppDidResignActive() {
-        guard isPresented else { return }
-        isAppActive = false
-        handoff.appResigned()
-    }
-
-    /// True while onboarding owns and locks `window` against close, minimize, zoom, or fullscreen.
-    public func isLockingWindow(_ window: NSWindow) -> Bool {
-        isPresented && window === featuredAppWindow
-    }
-
-    /// Dock click or app reopen while onboarding is presented: keep focus on the onboarding stage and
-    /// its featured cmux window instead of opening or raising unrelated windows.
-    public func handleAppReopen() {
-        guard isPresented else { return }
-        if !handoff.isIdle {
-            handoff.handoffReturn()
-        }
-        isAppActive = true
-        FocusRoute(.person, "immersive onboarding reopen").activateApp()
-        ensureFeaturedWindowVisibleIfNeeded()
-    }
-
     private func liveFeaturedAppWindow() -> NSWindow? {
         if let current = featuredAppWindow,
            (current === host?.realAppWindow() || current.isVisible) {
@@ -1912,7 +1718,7 @@ public final class ImmersiveOnboardingController {
         return host?.realAppWindow()
     }
 
-    private func ensureFeaturedWindowVisibleIfNeeded() {
+    func ensureFeaturedWindowVisibleIfNeeded() {
         guard isPresented, handoff.isIdle, !isAnimatingSplashExpansion else { return }
         let showsApp = state.stage == .splash || state.stage == .tour || state.stage == .personalize
         guard showsApp else { return }
@@ -1928,13 +1734,13 @@ public final class ImmersiveOnboardingController {
             applyWindowLayout(stage: state.stage, beat: state.tourBeat)
             return
         }
-        enforceFeaturedAppWindowLock()
+        enforceFeaturedAppWindowLock(restack: true)
         if isAppActive, (state.stage == .tour || state.stage == .personalize || state.stage == .splash), !appWindow.isKeyWindow {
             FocusRoute(.system, "immersive onboarding restore featured window key").makeKey(appWindow)
         }
     }
 
-    private func recoverFeaturedAppWindowIfNeeded() {
+    func recoverFeaturedAppWindowIfNeeded() {
         guard isPresented, windowRecoveryTask == nil else { return }
         windowRecoveryTask = Task { [weak self] in
             defer { self?.windowRecoveryTask = nil }
@@ -1951,72 +1757,22 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    /// Restore the exact `StageLayer` stack as soon as the user returns to cmux.
-    public func handleAppDidBecomeActive() {
-        guard isPresented else { return }
-        isAppActive = true
-        guard !isAnimatingSplashExpansion, handoff.isIdle else { return }
-        if handoff.refocused() {
-            ensureFeaturedWindowVisibleIfNeeded()
-            return
-        }
-        applyWindowLayout(stage: state.stage, beat: state.tourBeat)
+    /// True when onboarding blocks a mouse event targeting `window` (right-click, Control-click,
+    /// middle-click, unintended modifier-click, or chrome hit on the featured window).
+    public func blocksMouseEvent(_ event: NSEvent, in window: NSWindow) -> Bool {
+        lockCoordinator.blocksMouseEvent(event, in: window)
     }
 
     private func installRightClickMonitor() {
         removeRightClickMonitor()
-        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown, .scrollWheel]) { [weak self] event in
-            guard let self, self.isPresented, self.handoff.isIdle else { return event }
-            if self.spotlightMaskView?.isNewMessageSpotlightActive == true {
-                self.spotlightMaskView?.dismissNewMessageSpotlight(animated: true)
-            }
-            if event.type == .scrollWheel { return event }
-            if event.type == .rightMouseDown {
-                if let appWindow = self.featuredAppWindow, event.window === appWindow { return nil }
-                return event
-            }
-            if let appWindow = self.featuredAppWindow, event.window === appWindow {
-                let loc = event.locationInWindow
-                let bounds = NSRect(origin: .zero, size: appWindow.frame.size)
-                // Swallow outer border clicks (6pt) so users cannot grab edges to resize `featuredAppWindow`.
-                let edgeMargin: CGFloat = 6
-                if loc.x <= edgeMargin
-                    || loc.x >= bounds.width - edgeMargin
-                    || loc.y <= edgeMargin
-                    || loc.y >= bounds.height - edgeMargin {
-                    return nil
-                }
-                // Swallow clicks on the three traffic lights (close / minimize / zoom) while keeping
-                // them enabled so macOS renders their vivid red/yellow/green colors.
-                for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-                    if let btn = appWindow.standardWindowButton(kind) {
-                        let btnRect = btn.convert(btn.bounds, to: nil)
-                        if btnRect.insetBy(dx: -3, dy: -3).contains(loc) {
-                            return nil
-                        }
-                    }
-                }
-            }
-            // Swallow ALL clicks onto the featured app window during Splash expansion or Beat 1
-            // watch-only playback so nothing can open menus, steal composer focus, or interrupt.
-            if self.isAnimatingSplashExpansion || (self.state.stage == .tour && self.state.tourBeat == .chat) {
-                if let appWindow = self.featuredAppWindow, event.window === appWindow {
-                    return nil
-                }
-            }
-            // Left-click anywhere outside the HUD controls when a Tour beat is ready to Continue:
-            // give the Continue / Next button a minimal attention hop without blocking app interaction.
-            if self.state.stage == .tour, self.state.isReadyToContinueTour {
-                let win = event.window
-                if win === self.backdropWindow
-                    || win === self.clickBlockerWindow
-                    || win === self.sidebarHeaderBlockerWindow
-                    || win === self.sidebarBottomBlockerWindow
-                    || win === self.featuredAppWindow {
-                    self.handleContinueAttentionClick()
-                }
-            }
-            return event
+        let mask: NSEvent.EventTypeMask = [
+            .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+            .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+            .leftMouseDown, .leftMouseDragged, .leftMouseUp,
+            .scrollWheel,
+        ]
+        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.lockCoordinator.handlePointerEvent(event) ?? event
         }
     }
 
@@ -2048,11 +1804,11 @@ public final class ImmersiveOnboardingController {
     /// Exact screen-space frame for the REAL live cmux window featured on Splash.
     /// Uses the exact aspect ratio of `showcaseRect` so `SLSSetWindowTransform` applies a strictly
     /// isotropic (`sx == sy`) scale on every display size.
-    private func splashAppFrame(screenFrame: NSRect, notchTop: CGFloat) -> NSRect {
+    func splashAppFrame(screenFrame: NSRect, notchTop: CGFloat) -> NSRect {
         SplashStageGeometry.stageMetrics(screenFrame: screenFrame, notchTop: notchTop).splashWindowAppKitRect
     }
 
-    private func tourBandFrames(screenFrame: NSRect, notchTop: CGFloat) -> (top: NSRect, app: NSRect, bottom: NSRect) {
+    func tourBandFrames(screenFrame: NSRect, notchTop: CGFloat) -> (top: NSRect, app: NSRect, bottom: NSRect) {
         let m = SplashStageGeometry.stageMetrics(screenFrame: screenFrame, notchTop: notchTop)
         return (m.topBandRect, m.showcaseAppRect, m.bottomBandRect)
     }
@@ -2075,11 +1831,12 @@ public final class ImmersiveOnboardingController {
 
     private func installLivePage(surface: ImmersiveOnboardingPageProvider.Surface, in window: NSWindow) -> PageWebView? {
         let provider = ImmersiveOnboardingPageProvider(state: state, surface: surface)
-        let options = PageEngineOptions(fullFrameRate: true, requiresWebKit: .transparentOverlay, acceptsFirstMouse: true)
+        let options = PageEngineOptions(fullFrameRate: surface == .overlay, requiresWebKit: .transparentOverlay, acceptsFirstMouse: true)
         guard let page = PageWebView(
             descriptor: .onboarding,
             routes: [PageRoute(prefix: "cmux.onboarding.", provider: provider)],
-            options: options
+            options: options,
+            overlayProcess: pageOverlayProcess
         ) else {
             window.contentView = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
             return nil
@@ -2107,33 +1864,48 @@ public final class ImmersiveOnboardingController {
         window.acceptsMouseMovedEvents = !ignoresMouse
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
-        window.collectionBehavior = Self.lockedCollectionBehavior
+        window.collectionBehavior = OnboardingWindowLock.collectionBehavior
         window.level = level
         window.appearance = NSAppearance(named: .darkAqua)
         window.onResignKey = { [weak self, weak window] in
             guard let window else { return }
             self?.handleWindowDidResignKey(window)
         }
+        window.onGeometryViolation = { [weak self] in
+            self?.enforceFeaturedAppWindowLock(restack: false)
+        }
         return window
     }
 
     // MARK: - Keyboard Shortcuts (Gated Checks + Real Shortcut Practice + Dev Iteration)
 
+    public func takesKeyDown(_ event: NSEvent) -> Bool {
+        guard isPresented, !isLanguageMenuOpen, handoff.stageTakesKeys(event) else { return false }
+        // Never steal Return, Escape, Space, or arrow keys while a CJK or dead-key IME is composing text.
+        if let client = event.window?.firstResponder as? any NSTextInputClient, client.hasMarkedText() {
+            return false
+        }
+        return true
+    }
+
+    public func interceptKeyDown(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, takesKeyDown(event) else { return false }
+        if handleKey(event) { lastInterceptedKeyTimestamp = nil; return true }
+        lastInterceptedKeyTimestamp = event.timestamp
+        return false
+    }
+
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
-            guard let self, self.isPresented, !self.isLanguageMenuOpen, self.handoff.stageTakesKeys(event) else { return event }
+            guard let self, self.takesKeyDown(event) else { return event }
             switch event.type {
-            case .flagsChanged:
-                self.handleFlagsChanged(event)
-                return event
-            case .keyUp:
-                self.handleKeyUp(event)
-                return event
+            case .flagsChanged: self.handleFlagsChanged(event); return event
+            case .keyUp: self.handleKeyUp(event); return event
             case .keyDown:
+                if self.lastInterceptedKeyTimestamp == event.timestamp { self.lastInterceptedKeyTimestamp = nil; return event }
                 return self.handleKey(event) ? nil : event
-            default:
-                return event
+            default: return event
             }
         }
     }
@@ -2176,15 +1948,9 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    private func removeKeyMonitor() {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-            self.keyMonitor = nil
-        }
-    }
+    private func removeKeyMonitor() { if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil } }
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        if spotlightMaskView?.isNewMessageSpotlightActive == true { spotlightMaskView?.dismissNewMessageSpotlight(animated: true) }
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased()
 
@@ -2298,7 +2064,7 @@ public final class ImmersiveOnboardingController {
 
             if state.tourBeat == .jumpBack && !state.isBeat4WorkspaceRevealed {
                 // Allow ⇧⌘U ("Jump to Latest Unread") to jump straight to `checkout-api`'s notification.
-                if !event.isARepeat, mods == [.command, .shift], (key == "u" || event.keyCode == 32) {
+                if !event.isARepeat, mods == [.command, .shift], (key == "u" || event.characters?.lowercased() == "u" || event.keyCode == 32) {
                     spotlightMaskView?.flashKeystrokeHUD(keys: "⇧ ⌘ U", label: "Jump to Unread")
                     host?.performTourShortcut("jumpToUnread")
                     return true
@@ -2440,29 +2206,6 @@ private final class LanguageMenuHandler: NSObject {
     }
 }
 
-final class ImmersiveStageWindow: NSWindow {
-    var acceptsKey: Bool
-    var onResignKey: (@MainActor () -> Void)?
-    /// Set by the hand-off while it runs: a stage window taking key is the person back on onboarding.
-    var onBecomeKey: (@MainActor () -> Void)?
-
-    init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool, acceptsKey: Bool) {
-        self.acceptsKey = acceptsKey
-        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
-    }
-
-    override var canBecomeKey: Bool { acceptsKey }
-    override var canBecomeMain: Bool { false }
-    override func resignKey() {
-        super.resignKey()
-        onResignKey?()
-    }
-    override func becomeKey() {
-        super.becomeKey()
-        onBecomeKey?()
-    }
-}
-
 /// Plain transparent click-swallowing view placed inside `clickBlockerWindow` strictly over dimmed regions.
 @MainActor
 private final class ClickBlockerView: NSView {
@@ -2547,7 +2290,7 @@ private final class OnboardingSpotlightMaskView: NSView {
     }
 
     var isNewMessageSpotlightActive: Bool { newMessageSpotlight.isActive }
-    func presentAndWaitNewMessageSpotlight(_ circle: NewMessageSpotlightCircle) async { await newMessageSpotlight.presentAndWait(circle: circle, in: bounds) }
+    func presentAndWaitNewMessageSpotlight(_ circle: NewMessageSpotlightCircle, onBloom: (@MainActor () -> Void)? = nil) async { await newMessageSpotlight.presentAndWait(circle: circle, in: bounds, onBloom: onBloom) }
     func dismissNewMessageSpotlight(animated: Bool) { newMessageSpotlight.dismiss(animated: animated) }
     func performSidebarPlusClick(at target: CGPoint, onMouseDown: @MainActor () -> Void) async { await nativeClickCursor.performClick(at: target, in: bounds, backingScale: window?.backingScaleFactor ?? 2, onMouseDown: onMouseDown) }
     func dismissNativeClickCursor() { nativeClickCursor.dismiss(animated: false) }

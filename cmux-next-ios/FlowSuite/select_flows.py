@@ -271,9 +271,18 @@ def select(manifest: dict, changed: list[str], root: Path = REPO, edited: list[s
 def sim_args(result: dict, shards: int) -> list[str]:
     if not result["ios"]:
         return []
+    # A step accepts a single only= and ui=, each at most 2048 bytes (ciStepMaxArgLen).
+    # Keep the round-robin assignment, adding shards for changes spanning many screens.
     shards = max(1, shards)
-    kit = [result["kit"][i::shards] for i in range(shards)]
-    ui = [result["ui"][i::shards] for i in range(shards)]
+    while True:
+        kit = [result["kit"][i::shards] for i in range(shards)]
+        ui = [result["ui"][i::shards] for i in range(shards)]
+        if all(len((prefix + ",".join(group)).encode()) <= 2048
+               for prefix, groups in (("only=", kit), ("ui=", ui)) for group in groups):
+            break
+        if shards >= max(len(result["kit"]), len(result["ui"])):
+            raise ValueError("a single simulator test selector exceeds the 2048-byte step limit")
+        shards += 1
     lines = []
     for k, u in zip(kit, ui):
         parts = ["test"]

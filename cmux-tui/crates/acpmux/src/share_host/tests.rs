@@ -482,7 +482,11 @@ fn helpers_are_found_in_order_and_staged_at_the_fixed_path() {
         ]
     );
     assert_eq!(
-        helper::staging_root(Path::new("/Users/p"), "com.cmuxterm.app.nightly.screen-sharing"),
+        helper::staging_root(
+            Path::new("/Users/p"),
+            Path::new("/nowhere/cmux NIGHTLY Helper.app"),
+            "com.cmuxterm.app.nightly.screen-sharing"
+        ),
         Path::new(
             "/Users/p/Library/Application Support/cmux-next/helper/com.cmuxterm.app.nightly.screen-sharing"
         )

@@ -88,6 +88,10 @@ extension AgentPaneRequest {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return
         }
+        if AgentPaneCloudHybridKeepCountRequest.methods.contains(method) {
+            self = AgentPaneCloudHybridKeepCountRequest(method: method, params: params).map(Self.cloudHybridKeepCount) ?? .unsupported(method)
+            return
+        }
         if AgentPaneGitHubRequest.methods.contains(method) {
             self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method)
             return
@@ -212,7 +216,7 @@ extension AgentPaneRequest {
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
                                             inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
-                                            beside: kind == .browser && params?["beside"] as? Bool == true)
+                                            beside: AgentPaneOpenTab.opensBeside(kind, params: params))
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }

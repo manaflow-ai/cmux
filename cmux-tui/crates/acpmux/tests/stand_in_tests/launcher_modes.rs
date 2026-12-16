@@ -25,6 +25,8 @@ use tokio::sync::mpsc;
 const FAKE_CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
 const FAKE_AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
+// The file kept its own binary's inner module when it joined stand_in_tests.
+#[allow(clippy::module_inception)]
 mod launcher_modes {
     use super::*;
 

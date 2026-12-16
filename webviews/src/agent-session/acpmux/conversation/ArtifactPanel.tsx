@@ -33,7 +33,15 @@ import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
 import { Markdown } from "./Markdown";
-import { canRender, ranRenders, rememberRanRender, renderFrameURL, renderRunKey, RenderActionContext, useRenderFrame } from "./renderCardModel";
+import {
+  canRender,
+  ranRenders,
+  rememberRanRender,
+  renderFrameURL,
+  renderRunKey,
+  RenderActionContext,
+  useRenderFrame,
+} from "./renderCardModel";
 import {
   INLINE_PREVIEW_SANDBOX,
   nativePassiveHtml,
@@ -403,7 +411,7 @@ function PassiveFrame({ html, title, onLeave }: { html: string; title: string; o
 
 function NativePassiveFrame({ html, title, url }: { html: string; title: string; url: string }) {
   const sent = useMemo(() => nativePassiveHtml(html), [html]);
-  const { frame } = useRenderFrame(sent);
+  const { frame } = useRenderFrame(sent, { measureHeight: false });
   return (
     <iframe
       ref={frame}
@@ -438,17 +446,7 @@ function GalleryPassiveFrame({ html, title, onLeave }: { html: string; title: st
   );
 }
 
-function JsxFrame({
-  code,
-  title,
-  render,
-  onLeave,
-}: {
-  code: string;
-  title: string;
-  render: boolean;
-  onLeave(): void;
-}) {
+function JsxFrame({ code, title, render, onLeave }: { code: string; title: string; render: boolean; onLeave(): void }) {
   const [html, setHtml] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -482,7 +480,7 @@ function RunningFrame({
   onLeave(): void;
 }) {
   const loads = useRef(0);
-  const { frame } = useRenderFrame(html, onAction ? { onAction } : undefined);
+  const { frame } = useRenderFrame(html, onAction ? { onAction, measureHeight: false } : { measureHeight: false });
   // A trusted native origin always uses its offline endpoint, even on a URL that looks like the gallery's.
   const endpoint = render ? renderFrameURL() : artifactFrameURL();
   const gallery = !endpoint && artifactGallery();

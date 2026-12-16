@@ -52,13 +52,9 @@ export function ThemeFileButtonEditor({ disabled, labelId }: EditorProps) {
   const store = useStore();
   const [busy, setBusy] = useState(false);
 
-  const openFile = async () => {
+  const openFile = () => {
     setBusy(true);
-    try {
-      await store.runAction("palette.openGhosttySettings");
-    } finally {
-      setBusy(false);
-    }
+    return store.runAction("palette.openGhosttySettings").finally(() => setBusy(false));
   };
 
   return (

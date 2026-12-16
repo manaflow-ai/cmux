@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 fn sh(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(args)
         .current_dir(dir)
@@ -108,6 +109,48 @@ fn an_item_outside_its_folders_or_a_link_is_kept() {
     let root = Item { path: dir.path().to_path_buf(), bytes: 0, why: Why::BuildOutput };
     assert!(check(dir.path(), &options, &on(dir.path()), &root).is_err());
     assert!(elsewhere.path().join("x").exists());
+}
+
+#[test]
+fn cache_roots_overlapping_the_checkout_keep_personal_files() {
+    let dir = checkout();
+    let root = dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    assert!(!crate::paused_clean::separate_cache(root, root.parent().unwrap()));
+    let alias = outside.path().join("alias");
+    std::os::unix::fs::symlink(root.join("src"), &alias).unwrap();
+    let separate = outside.path().join("cache");
+    write(&separate.join("old"), 32);
+    old(&separate.join("old"));
+    old(&root.join("src/main.rs"));
+    old(&root.join("notes.txt"));
+    let options = Options {
+        cache_roots: vec![root.to_path_buf(), root.join("src"), alias, separate.clone()],
+        ..Options::default()
+    };
+    let result = apply(root, &options, &on(root));
+    let caches: Vec<_> = result.plan.items.iter().filter(|i| i.why == Why::StaleCache).collect();
+    assert_eq!(caches.len(), 1, "{result:?}");
+    assert!(!separate.join("old").exists());
+    assert!(root.join("notes.txt").exists());
+    assert!(root.join("src/main.rs").exists());
+    assert!(!root.join("target").exists(), "ordinary ignored output stays eligible");
+}
+
+#[test]
+fn cache_overlap_is_checked_again_at_removal() {
+    let dir = checkout();
+    let root = dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let cache = outside.path().join("cache");
+    write(&cache.join("main.rs"), 1);
+    let options = Options { cache_roots: vec![cache.clone()], ..Options::default() };
+    let item = Item { path: cache.join("main.rs"), bytes: 1, why: Why::StaleCache };
+    assert!(check(root, &options, &on(root), &item).is_ok());
+    fs::rename(&cache, outside.path().join("previous")).unwrap();
+    std::os::unix::fs::symlink(root.join("src"), &cache).unwrap();
+    assert!(check(root, &options, &on(root), &item).is_err());
+    assert!(root.join("src/main.rs").exists());
 }
 
 #[test]

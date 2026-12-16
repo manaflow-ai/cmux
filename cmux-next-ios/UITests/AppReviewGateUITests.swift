@@ -1,8 +1,7 @@
 import XCTest
 
 /// App Review before Apple: the reviewer's path through the NEXT iOS app
-/// (CmuxMobileApp), walked by a machine on iPhone, iPad (the iPhone app in
-/// compatibility mode, where App Review also runs it) and, when the
+/// (CmuxMobileApp), walked by a machine on iPhone, native iPad and, when the
 /// simulator has it, iPhone Duo, against the commit that is about to be
 /// submitted.
 ///
@@ -99,7 +98,7 @@ final class AppReviewGateUITests: XCTestCase {
         defer { app.terminate() }
         var seen: [String] = []
         for step in 0..<10 {
-            if app.tabBars.firstMatch.exists { break }
+            if app.shellMarker.exists { break }
             // Each tap pushes the next page; the tapped page's controls stay in the tree while it
             // slides out, so wait for them to leave before looking again (a second tap on the
             // intro's Continue mid-push found nothing and failed the gate).
@@ -128,12 +127,12 @@ final class AppReviewGateUITests: XCTestCase {
             } else {
                 // The team page's button, not its scroll view: the page can show before its
                 // teams load, and waiting on the page alone would spend a pass.
-                _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
+                _ = waitForAny([app.shellMarker, app.buttons["Manaflow"],
                                 app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
                                 app.buttons["setup.intro.continue"]], timeout: 10)
             }
         }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 10),
                       "onboarding must end on Chief without a Mac (pages seen: \(seen)); on screen: \(onScreen(app))")
         if !seen.contains("pair-mac") {
             gateNote("onboarding-pair-mac-unjudged", "setup showed no Connect your Mac page with the mock account (pages seen: \(seen))")
@@ -166,15 +165,15 @@ final class AppReviewGateUITests: XCTestCase {
     func testSignedInReviewerReachesHomeWithoutAMac() throws {
         let app = launch(arguments: ["-cmux-mobile-tab", "chief"])
         defer { app.terminate() }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "the shell must show; on screen: \(onScreen(app))")
-        let chiefTab = app.tabBars.buttons["Chief"]
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 30), "the shell must show; on screen: \(onScreen(app))")
+        let chiefTab = app.shellTab("Chief")
         XCTAssertTrue(chiefTab.exists, "the tab bar must have Chief")
         XCTAssertTrue(chiefTab.isSelected, "a launch on Chief must show Chief")
-        XCTAssertFalse(app.tabBars.buttons["Home"].exists, "the first tab is Chief now, never Home")
+        XCTAssertFalse(app.shellTab("Home").exists, "the first tab is Chief now, never Home")
         capture("home-01", app)
         // Feed is hidden as v1 ships (FeedGate, 2026-12-03): judged only when the build shows it.
         for tab in ["Workspaces", "Feed", "Settings", "Chief"] {
-            let button = app.tabBars.buttons[tab]
+            let button = app.shellTab(tab)
             if tab == "Feed", !button.exists { continue }
             XCTAssertTrue(button.exists, "the tab bar must have \(tab); on screen: \(onScreen(app))")
             guard button.exists else { continue }
@@ -257,7 +256,7 @@ final class AppReviewGateUITests: XCTestCase {
     func testHomeHasNoDeadControls() throws {
         let dead = walkControls(screen: "home", reach: {
             let app = self.launch(arguments: ["-cmux-mobile-tab", "chief"])
-            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "the shell must show; on screen: \(self.onScreen(app))")
+            XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 30), "the shell must show; on screen: \(self.onScreen(app))")
             return app
         }, skipPrefixes: ["conversation.message.", "conversation.composer."])
         XCTAssertTrue(dead.isEmpty, "dead controls on the Chief tab: \(dead.joined(separator: "; "))")
@@ -274,7 +273,7 @@ final class AppReviewGateUITests: XCTestCase {
                                         "settings.developer.mock", "Quit to apply"]
         let settings: () -> XCUIApplication = {
             let app = self.launch(arguments: ["-cmux-mobile-tab", "settings"])
-            XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 30),
+            XCTAssertTrue(app.shellTab("Settings").waitForExistence(timeout: 30),
                           "Settings must show; on screen: \(self.onScreen(app))")
             return app
         }
@@ -292,6 +291,17 @@ final class AppReviewGateUITests: XCTestCase {
                           "Account must show; on screen: \(self.onScreen(app))")
             return app
         }, skip: ["settings.logout", "settings.deleteAccount"])
+        // The root's rows push pages; the switches and pickers the root used to hold sit on these.
+        // Developer shows only where the build offers it (DEBUG), so its page is not required.
+        for (page, title, required) in [("general", "General", true), ("appearance", "Appearance", true),
+                                        ("privacy", "Privacy & Security", true), ("developer", "Developer", false)] {
+            dead += walkControls(screen: "settings-\(page)", reach: {
+                let app = self.launch(arguments: ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", page])
+                let shown = app.navigationBars[title].waitForExistence(timeout: 30)
+                if required { XCTAssertTrue(shown, "\(title) must show; on screen: \(self.onScreen(app))") }
+                return app
+            }, skip: destructive)
+        }
         XCTAssertTrue(dead.isEmpty, "dead controls in Settings: \(dead.joined(separator: "; "))")
     }
 
@@ -413,7 +423,7 @@ final class AppReviewGateUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.terminate()
         app = launch(arguments: ["-cmux-mobile-tab", "settings"])
-        let settingsTab = app.tabBars.buttons["Settings"]
+        let settingsTab = app.shellTab("Settings")
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 30), "Settings must open; on screen: \(onScreen(app))")
         for (step, orientation) in orientations.enumerated() {
             XCUIDevice.shared.orientation = orientation
@@ -431,7 +441,7 @@ final class AppReviewGateUITests: XCTestCase {
         }
         if isIPad {
             gateNote("ipad-multitasking-unjudged",
-                     "XCUITest cannot drive Split View or Stage Manager; the iPhone app was judged in its default compatibility window on iPad")
+                     "XCUITest cannot drive Split View or Stage Manager; the native iPad app was judged in its default full-size window")
         }
     }
 
@@ -457,7 +467,7 @@ final class AppReviewGateUITests: XCTestCase {
 
         app = launch(arguments: xxxl + ["-cmux-mobile-tab", "settings"])
         defer { app.terminate() }
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Settings must open; on screen: \(onScreen(app))")
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 30), "Settings must open; on screen: \(onScreen(app))")
         capture("type-xxxl-settings", app)
         assertNothingOffscreen(app, step: "type-xxxl-settings")
         let logout = app.buttons["settings.logout"]
@@ -468,8 +478,14 @@ final class AppReviewGateUITests: XCTestCase {
 
     // MARK: - Dead-control walker
 
-    /// Taps every enabled, hittable control on a screen, each from a fresh
-    /// `reach()`, and returns the ones that changed nothing.
+    /// Taps every enabled, hittable control on a screen, each from the screen
+    /// as `reach()` leaves it, and returns the ones that changed nothing.
+    ///
+    /// Each control starts from that same screen: the walk first tries to go
+    /// back to it in the running app (`returnToStart`) and relaunches only
+    /// when the whole element tree, frames included, does not match. A
+    /// relaunch per control cost Settings 38 launches and about 10 of the
+    /// walk's 18 minutes on iPhone (run 43652999096).
     @MainActor
     private func walkControls(
         screen: String,
@@ -484,12 +500,32 @@ final class AppReviewGateUITests: XCTestCase {
                 && !skipPrefixes.contains { control.key.hasPrefix($0) }
         }
         capture("walk-\(screen)-start", app)
+        var start = startPoint(app)
+        var launches = 1
+        var returned = 0
+        // A screen whose tree never settles back (a clock, a live count)
+        // stops trying after two misses that cost time and relaunches, as
+        // the walk did before.
+        var misses = 0
+        // The switch the last tap flipped, if it was one: flipping it back
+        // is a way back.
+        var flipped: XCUIElement?
         var dead: [String] = []
         var disabledWithoutReason: [String] = []
         for (offset, control) in controls.prefix(limit).enumerated() {
             if offset > 0 {
-                app.terminate()
-                app = reach()
+                let back = misses < 2 ? returnToStart(start, in: app, skip: skip, flipBack: flipped) : nil
+                flipped = nil
+                if back == true {
+                    returned += 1
+                    misses = 0
+                } else {
+                    if back == false { misses += 1 }
+                    app.terminate()
+                    app = reach()
+                    start = startPoint(app)
+                    launches += 1
+                }
             }
             let target = resolve(control, in: app)
             guard target.exists else { continue }
@@ -508,6 +544,7 @@ final class AppReviewGateUITests: XCTestCase {
             scrollClearOfTabBar(target, in: app)
             let before = signature(app)
             tapLikeAPerson(target, type: control.type)
+            if control.type == .switch { flipped = target }
             // A link that opens Safari can take several seconds on a cold
             // simulator; only a control that stays dead pays the full wait.
             let changed = waitForChange(from: before, in: app, timeout: 10)
@@ -519,6 +556,7 @@ final class AppReviewGateUITests: XCTestCase {
         if controls.count > limit {
             gateNote("walk-\(screen)-truncated", "\(screen) has \(controls.count) controls; the walk tapped the first \(limit)")
         }
+        print("WALK-STATS \(screen): \(min(controls.count, limit)) controls, \(launches) launches, \(returned) back without a relaunch")
         app.terminate()
         if !disabledWithoutReason.isEmpty {
             // A disabled control with no stated reason reads as broken to a
@@ -632,6 +670,116 @@ final class AppReviewGateUITests: XCTestCase {
         return "\(tree)|alerts:\(alerts)"
     }
 
+    /// The screen a control's tap starts from: its whole element tree with
+    /// frames (so the scroll position counts too), springboard alerts, and
+    /// the selected tab.
+    private struct StartPoint {
+        let layout: String
+        let tab: String?
+    }
+
+    @MainActor
+    private func layout(_ app: XCUIApplication) -> String {
+        guard app.state == .runningForeground else { return "state:\(app.state.rawValue)" }
+        let tree = app.debugDescription.replacingOccurrences(of: #"0x[0-9a-fA-F]+"#, with: "", options: .regularExpression)
+        let alerts = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.count
+        return "\(tree)|alerts:\(alerts)"
+    }
+
+    /// The layout once two readings in a row agree (a launch may still be
+    /// animating), for up to 2 seconds.
+    @MainActor
+    private func startPoint(_ app: XCUIApplication) -> StartPoint {
+        var last = layout(app)
+        let deadline = Date().addingTimeInterval(2)
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            let now = layout(app)
+            if now == last { break }
+            last = now
+        }
+        let selected = app.tabBars.buttons.matching(NSPredicate(format: "isSelected == true")).firstMatch
+        return StartPoint(layout: last, tab: selected.exists ? selected.label : nil)
+    }
+
+    @MainActor
+    private func waitForLayout(_ wanted: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if layout(app) == wanted { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        return false
+    }
+
+    /// Back to `start` in the running app, the way a person would: the tab
+    /// the walk started on, the navigation bar's back button, an alert's or
+    /// a sheet's Cancel, Close or Done, then a switch tapped back. After each
+    /// it compares the whole tree with `start`; a control in `skip` is never
+    /// tapped. A link that opened Safari is undone by closing Safari and
+    /// bringing the app back. nil when only a relaunch helps (the app quit
+    /// or would not come back) or nothing here leads anywhere; false when
+    /// the ways back were tried and the screen still differs.
+    @MainActor
+    private func returnToStart(
+        _ start: StartPoint, in app: XCUIApplication, skip: Set<String>, flipBack: XCUIElement?
+    ) -> Bool? {
+        if app.state != .runningForeground {
+            // A link handed off to Safari: close it (as launch() does before
+            // every launch, so Safari never stays in front on iPad) and bring
+            // the app back, then compare as for any other way back.
+            let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+            if safari.state != .notRunning { safari.terminate() }
+            guard app.state != .notRunning else { return nil }
+            app.activate()
+            guard app.wait(for: .runningForeground, timeout: 5) else { return nil }
+        }
+        if waitForLayout(start.layout, in: app, timeout: 1) { return holds(start.layout, in: app) }
+        var tried = false
+        for round in 0..<3 {
+            var ways: [XCUIElement] = []
+            // The switch the tap flipped, flipped back first (first round
+            // only, or it would flip again): a back or Done button the start
+            // screen itself shows would otherwise leave it.
+            if round == 0, let flipBack { ways.append(flipBack) }
+            if let tab = start.tab {
+                let button = app.tabBars.buttons[tab]
+                if button.exists, !button.isSelected { ways.append(button) }
+            }
+            ways.append(app.navigationBars.buttons["BackButton"])
+            for label in ["Cancel", "Close", "Not Now", "Done"] {
+                ways.append(app.alerts.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch)
+                ways.append(app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch)
+            }
+            var acted = false
+            for way in ways where way.exists && way.isHittable {
+                guard !skip.contains(way.identifier), !skip.contains(way.label) else { continue }
+                way.tap()
+                acted = true
+                tried = true
+                if waitForLayout(start.layout, in: app, timeout: 2) { return holds(start.layout, in: app) }
+                break
+            }
+            if !acted { break }
+        }
+        return tried ? false : nil
+    }
+
+    /// The screen stays exactly `wanted` for as long as a tap's judgement
+    /// waits (3 s, `waitForChange`). A relaunch cancelled anything the last
+    /// control left pending; going back does not, so a late sheet or fetch
+    /// from it could land in the next control's window and make a dead
+    /// control look alive. Any change in that time means a relaunch instead.
+    @MainActor
+    private func holds(_ wanted: String, in app: XCUIApplication) -> Bool {
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            if layout(app) != wanted { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return layout(app) == wanted
+    }
+
     @MainActor
     private func waitForChange(from before: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
@@ -654,7 +802,7 @@ final class AppReviewGateUITests: XCTestCase {
         arguments: [String] = [],
         environment: [String: String] = [:]
     ) -> XCUIApplication {
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-tabbar-probe", "-cmux-mobile-no-restore"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchArguments += ["-cmuxMobile.setupComplete", setupComplete ? "YES" : "NO"]
@@ -666,7 +814,7 @@ final class AppReviewGateUITests: XCTestCase {
             app.launchEnvironment[key] = value
         }
         // A link the walk tapped hands off to Safari. On iPad Safari then
-        // stays in front of the relaunched iPhone app, so the next steps
+        // stays in front of the relaunched app, so the next steps
         // judge Safari's page, and every runner kill on iPad (runs
         // 43002601165 and 43050303670, "Test crashed with signal kill")
         // came at the first launch after such a handoff. Each launch starts
@@ -689,7 +837,7 @@ final class AppReviewGateUITests: XCTestCase {
     /// though each signed in (run 47678297730: on screen setup.intro.skip after every provider).
     @MainActor
     private func waitForSignedIn(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
+        waitForAny([app.shellMarker, app.scrollViews["setup.teams.choose"],
                     app.buttons["setup.intro.continue"], app.buttons["setup.intro.skip"]], timeout: timeout)
     }
 
@@ -756,21 +904,17 @@ final class AppReviewGateUITests: XCTestCase {
     }
 
     /// What gestures and coordinate taps go to: the app's window, not the
-    /// app element. On iPad the iPhone app runs in a compatibility window
-    /// that does not start at the screen's corner (run 43002601165: the
-    /// window was (234, 0, 635, 1376) in portrait), but the app element's
-    /// frame is the app's own (0, 0, 390, 844), so `app.swipeUp()` pressed
-    /// at (195, 522) in screen points, on the wallpaper left of the window,
-    /// and nothing scrolled. The window's frame is in screen points like
-    /// every other element's.
+    /// app element. The window's frame is in screen points like every other
+    /// element's, which keeps coordinate gestures correct in native iPad
+    /// windows and in iPhone Duo's split display.
     @MainActor
     private func surface(_ app: XCUIApplication) -> XCUIElement {
         let window = app.windows.firstMatch
         return window.exists ? window : app
     }
 
-    /// The iPad simulator. The test runner is an iPhone app too, so in
-    /// compatibility mode `UIDevice.userInterfaceIdiom` says phone on iPad.
+    /// The iPad simulator. The environment is more reliable than the app's
+    /// idiom when this suite is running through a device-family matrix.
     private var isIPad: Bool {
         let environment = ProcessInfo.processInfo.environment
         return (environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "").hasPrefix("iPad")
@@ -778,10 +922,7 @@ final class AppReviewGateUITests: XCTestCase {
     }
 
     /// Scrolls until the element is on screen or the content stops moving
-    /// (its end). A fixed swipe count measured "reachable" by screen size:
-    /// on iPad the iPhone app shows 390 x 844 points, fewer rows per swipe
-    /// than a Pro Max, and 12 slow swipes at the largest text size ended in
-    /// the Developer section above Sign out (run 43050303670).
+    /// (its end). The number of rows per swipe depends on window size and Dynamic Type.
     @MainActor
     private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
         var last = ""
@@ -800,9 +941,6 @@ final class AppReviewGateUITests: XCTestCase {
         guard !window.isEmpty else { return }
         // The system keyboard (its keys, shortcut bar and predictions) is not
         // the app's: iOS draws it in its own window, across the whole screen.
-        // On iPad the iPhone app's compatibility window is narrower than the
-        // screen, so every key would read as "outside the window" (2026-11-11,
-        // run 43002601165: tab, Return, shift, assistantUndo on iPad only).
         // Only controls in the app's own window are judged, and any that sit
         // inside a keyboard's frame are the keyboard's.
         let keyboards = app.keyboards.allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
@@ -813,12 +951,8 @@ final class AppReviewGateUITests: XCTestCase {
             let frame = button.frame
             if keyboards.contains(where: { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) }) { continue }
             // A row the list has scrolled past the top edge is half gone like one past the
-            // bottom, and on iPad its frame is not in screen space: the iPhone app's scaled
-            // compatibility window reported such a row in what reads as the app's own unscaled
-            // points (run 47678297730, iPad Air 11-inch, the leg #75026 moved to: Continue with
-            // Apple at (20, -148, 335, 217.5) in a window at (79, 0, 663, 1180), while the
-            // same check passed on iPhone and on the rows wholly on screen). Rows wholly on screen are judged; the screen is also judged before any
-            // scroll, where nothing is cut at the top.
+            // bottom. Rows wholly on screen are judged, and the screen is also judged before
+            // any scroll, where nothing is cut at the top.
             if frame.minY < window.minY - 1 { continue }
             // A row of a scrolling list may run past the bottom edge; a
             // control cut off at the sides is a layout glitch.
@@ -831,8 +965,7 @@ final class AppReviewGateUITests: XCTestCase {
 
     @MainActor
     private func capture(_ name: String, _ app: XCUIApplication) {
-        // The whole screen: on iPad the app's own screenshot is cropped to the
-        // phone-sized frame at the screen's corner, not to its window.
+        // Include system overlays and the window edges in the evidence.
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "gate-\(isIPad ? "ipad" : "iphone")-\(name)"
         shot.lifetime = .keepAlways

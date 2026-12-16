@@ -108,6 +108,12 @@ public actor StressCodexMac {
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
+    /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
+    /// late, as a Mac far away answers it. The chat's opening read is not.
+    private let pageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_MS"].flatMap(Int.init) ?? 0
+    /// `CMUX_MOBILE_STRESS_FIRST_PAGE_MS=N`: a read from the chat's start (an `afterSeq` and no `beforeSeq`:
+    /// the chat's first page, and the reads forward from it) is answered N ms late.
+    private let firstPageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_FIRST_PAGE_MS"].flatMap(Int.init) ?? 0
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -187,6 +193,28 @@ public actor StressCodexMac {
                 order.append(id)
             }
         }
+        // A fixed-seed run (the chat bench) writes every chat's history now, as a Mac's acpmux has its
+        // journal before the phone asks: opening a chat measures the phone, not this mock writing it.
+        if fixed {
+            let began = Date()
+            for id in order { writeHistory(id) }
+            #if os(iOS)
+            ChatBenchClock.mockSetupMs = Date().timeIntervalSince(began) * 1000
+            #endif
+        }
+    }
+
+    /// A record's JSON size, near enough for a page's `maxBytes` (its strings and keys and a little for
+    /// the rest), without encoding it: the history of a long chat is tens of thousands of records.
+    static func approxBytes(_ value: JSONValue) -> Int {
+        switch value {
+        case .string(let text): return text.utf8.count + 2
+        case .number: return 8
+        case .bool: return 5
+        case .null: return 4
+        case .array(let items): return items.reduce(2) { $0 + approxBytes($1) + 1 }
+        case .object(let fields): return fields.reduce(2) { $0 + $1.key.utf8.count + 4 + approxBytes($1.value) }
+        }
     }
 
     /// A new channel to this Mac (a hub binds it); the last one stops getting notices.
@@ -231,7 +259,17 @@ public actor StressCodexMac {
             // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
             if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
-            reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
+            let result = JSONValue.object(["events": .array(page.events), "hasMore": .bool(page.hasMore)])
+            let forward = params["afterSeq"]?.numberValue != nil && params["beforeSeq"]?.numberValue == nil
+            if (pageDelayMs > 0 && params["beforeSeq"]?.numberValue != nil) || (firstPageDelayMs > 0 && forward) {
+                let wait = forward ? firstPageDelayMs : pageDelayMs
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    await self?.reply(id, result)
+                }
+            } else {
+                reply(id, result)
+            }
         case "session/prompt":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
             let text = (params["prompt"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
@@ -634,10 +672,19 @@ public actor StressCodexMac {
             let turn = fixed ? finished[pick.below(finished.count)] : finished[rng.below(finished.count)]
             let turnID = fixed ? Self.fixedTurnID(chat: chat, group: 0x8000, index: index) : UUID().uuidString.lowercased()
             let tag = fixed ? "h\(index)" : "t\(turnCount)"
-            let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
-            append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
+            var text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
+            // `CMUX_MOBILE_STRESS_PROFILE=acpmux`: acpmux's notices, other agents' long messages and giant
+            // answers and tool runs between the recorded turns (``StressAcpmuxProfile``).
+            let profile = index > 0 && StressAcpmuxProfile.isOn ? StressAcpmuxProfile.slot(index) : nil
+            if let profile, let prompt = StressAcpmuxProfile.prompt(profile, turnID: turnID, index: index) {
+                text = prompt["text"]?.stringValue ?? text
+                append(sessionID, "mux", "user_message", prompt, at: at, notify: false)
+            } else {
+                if let profile { text = StressAcpmuxProfile.personPrompt(profile) }
+                append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
+            }
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
-            for record in turn.records {
+            for record in profile.map({ StressAcpmuxProfile.records($0, tag: tag) }) ?? turn.records {
                 at += 400
                 append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
             }
@@ -662,7 +709,7 @@ public actor StressCodexMac {
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
         // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
-        session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
+        session.sizes.append(Self.approxBytes(stamped) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
         sessions[sessionID] = session
         guard notify else { return }
@@ -827,6 +874,16 @@ public enum StressCodexLink {
         let hub = AcpmuxHub()
         self.hub = hub
         await hub.bind(mac.channel())
+        // `CMUX_MOBILE_STRESS_DROP_AFTER_S=N` (DEBUG): the stress Mac goes out of reach N seconds after it
+        // bound, as a Mac that sleeps or loses its network does: an open chat shows the app's own
+        // disconnected state, and its older history the "needs the Mac" line (the chat bench's error state).
+        if let seconds = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_DROP_AFTER_S"].flatMap(Double.init), seconds >= 0 {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(seconds))
+                guard StressCodexLink.hub === hub else { return }
+                await hub.bind(nil)
+            }
+        }
     }
 }
 #endif

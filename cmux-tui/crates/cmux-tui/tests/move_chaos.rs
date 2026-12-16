@@ -484,8 +484,7 @@ fn last_move_record(events: &[Value]) -> Option<String> {
     events
         .iter()
         .filter_map(|e| e["kind"].as_str())
-        .filter(|k| matches!(*k, "transfer_out" | "transfer_aborted" | "transferred"))
-        .last()
+        .rfind(|k| matches!(*k, "transfer_out" | "transfer_aborted" | "transferred"))
         .map(str::to_owned)
 }
 

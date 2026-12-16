@@ -7,13 +7,16 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   **Sentry**. MetricKit feeds the metrics Sentry does not see (exit reasons, CPU and disk-write exceptions, the OS's
   own daily aggregates) into Axiom; its crash and hang reports are ignored.
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
-- **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
-  Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
-  per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report, and derives an approximate location (country, region, city) from it that it keeps with the report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy, `docs/privacy.md` and the App Store label (Coarse Location) say so. Axiom deletes the records 30 days after they arrive (dataset retention, set 2026-12-08). The service decides the audience from the verified
-  token; the phone never claims it. The App Store default is on (`TelemetryPreference.appStoreDefaultOn`, Aziz,
-  2026-12-08): a new install shares until the person turns the switch off, and an install that never chose starts
-  sharing with the update that carries this. The privacy policy, `docs/privacy.md`, PrivacyInfo.xcprivacy and the App
-  Store Connect label must say so before a build with it ships.
+- **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution), Share diagnostics
+  defaults to off for new installations and upgrades without a saved choice. An explicit choice survives an update
+  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
+  Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
+  Here, `TestFlight` in a build configuration means cmux INTERNAL.
+- **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
+  team accounts. Each usage or diagnostic record carries a random installation ID, even before sign-in. Axiom
+  deletes records after 30 days. The service uses the upload address for rate limiting and excludes it from those
+  records. Sentry crash reports carry a separate app-on-device hash. Sentry may retain the connection address and
+  derives country, region and city from it. See [the privacy inventory](../../docs/privacy.md#telemetry).
 
 ## Principles
 
@@ -59,8 +62,8 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 
 - `fields` encode exactly as `TelemetryRecord.Field` does: a bare number or flag, `{"code": "..."}`, `{"histogram": {...}}`.
 - Authentication: the Stack bearer when signed in (the service derives the audience and attaches the account for the
-  team only). A signed-out or pre-sign-in phone (a crash before sign-in) may send a small anonymous batch, rate
-  limited per install id and per IP; the backend PR chooses the proof (App Attest is in `CmuxAppAttest`).
+  team only). A signed-out or pre-sign-in phone (a crash before sign-in) may send a small batch without an account token,
+  rate limited per install ID and IP address. The installation ID still links records across launches.
 - Response: `202 {accepted, rejected:[{id,reason}]}`. A refused record is not retried; `429`/`5xx` are, with the
   outbox backoff (5 s, 30 s, 2 min, 10 min, then 30 min). `/v1/health` advertises `telemetry-v1` and a
   `telemetry` object `{enabled, sample_every}` that is the remote kill switch and sample-rate dial.
@@ -186,11 +189,13 @@ production.
 | `link` | `connecting`, `up` + `path`, `down` + `reason`, `ms` up, `path` + `from`, `to`, `rtt` + `rtt_ms`, `phase`, `probe_ok`, `probe_failed`, `dropped`, `media`, `incident` | The link's life. |
 | `channel` | `open` + `service`, `lane`, `ms`; `open_failed`; `close` + `trigger` (`mac`, `phone`), `reason_code`, `reason` | Each channel. |
 | `request` | `done`, `failed` + `op`, `ms`, `queued_ms`, `first_byte_ms`, `bytes`, `bytes_out`, `error_code` | Every daemon request. |
-| `list` | `start` + `resumed`, `first_rows`, `page` + `page`, `rows`, `bytes`, `ms`, `restart`, `page_failed`, `done`/`failed` + `pages`, `bytes`, `total_rows`, `rows_per_s`, `ms` | One whole read of a Mac's workspace list. |
+| `list` | `start` + `resumed`, `first_rows`, `page` + `page`, `rows`, `bytes`, `ms`, `restart`, `page_failed`, `done`/`failed` + `pages`, `bytes`, `total_rows`, `rows_per_s`, `ms`; `delta` + `state` (`unchanged`, `merged`, `behind`, `stale`), `rule` (`refresh`, `bind`), `rows`, `bytes`, `ms` | One whole read of a Mac's workspace list (`start` to `done`), or one catch-up instead of it (`delta`: what changed past the place the phone holds; `behind`: the Mac's order names a row not held yet, one more catch-up follows at once; `stale` is followed by a whole read). |
 | `hub` | `ready`, `bind_failed`, `channel_closed`, `channel_recover`, `read_recovered`, `list_whole` | Binds and rebinds of the Mac's lists. |
+| `hub` | `chat_reattach` + `state` (`resumed`, `tail`, `forward`, `reread`, `failed`), `trigger` (`link`, `lag`, `retry`, `kept`), `rule` (`kept_too_old`, `rewound`: why it was read again), `pages` (requests), `rows` (records read), `count` (records the Mac held past the chat's last), `ms`, `resumed`, `ok`; `chat_gap` + `pages`, `rows`, `ms` | An open chat catching up after its channel came back: whether it resumed after the last record it holds or was read again, and what the gap behind a `tail` cost to fill. Nothing for a chat's first open. |
 | `ui` | `banner_shown`/`banner_hidden` + `state`, `phase`, `rule`, `reason`, `ms` shown; `chat_banner_*`; `rows` + `from`, `to`, `rule`; `dim_shown`/`dim_hidden` + `ms` | What the person saw, why, and for how long. |
 | `backend` | `call` + `route`, `status`, `error_code`, `request_id`, `ms` | The phone's calls to the cmux service. |
 | `traffic` | `window` + `service`, `bytes_in`, `bytes_out`, `ms` | What used the link, per service per 10 s, on each end. |
+| `bandwidth` | `link_window` + `verdict`, `waited`, `behind`, `tx_kbps`, `tx_kbps_p50`, `tx_kbps_peak`, `tx_samples`, `tx_busy_ms`, `tx_kbps_seen`, `rx_kbps_p50`, `rx_kbps_peak`, `rtt_ms`, `rtt_var_ms`, `rtt_min_ms`, `rtt_max_ms`, `pings`, `lost`, `peer_wait_ms`, `gaps`, `bytes_in`, `bytes_out`, `ms`, `path`, `route`, `transport`, and on the phone `network`, `radio`, `vpn`, `expensive`, `constrained`; `lane_window` + `lane`, `own_stream`, `bytes_in`, `bytes_out`, `queued_bytes`, `queue_age_ms`, `blocked_ms`, `ms` | What the link could carry and what waited behind what, per window, on each end ("Bandwidth" below). |
 | `meta` | `timeline_on`, `budget_used` | The timeline itself. |
 
 Not covered yet: the phone's own signaling socket and the service calls the Rust link core makes (ICE, signal
@@ -256,7 +261,21 @@ time, not by name (seen on the first real run, 2026-12-10).
 | `expensive` | flag | The system calls the path expensive (cellular, hotspot). |
 | `constrained` | flag | Low Data Mode. |
 | `resumed` | flag | A list read went on from where an earlier one stopped. |
-| `own_stream` | flag | The channel has its own stream on the link. |
+| `own_stream` | flag | The channel (or, in a `lane_window`, the lane) has its own stream on the link. |
+| `verdict` | code | What limited a bandwidth window: `idle`, `app_limited`, `link_limited`, `queue_limited`, `peer_limited`. |
+| `waited`, `behind` | code | `queue_limited` only: the lane that waited and the lane that was sending. |
+| `radio` | code | On cellular, the radio generation the system reports: `5g`, `5g_nsa`, `lte`, `3g`, `2g`, `unknown`. |
+| `tx_kbps` | number | This end's sending rate in kilobits a second: the bytes of the window's saturated seconds over their wire time. Absent when no second was saturated. |
+| `tx_kbps_p50`, `tx_kbps_peak` | number | The median and the best of those seconds. |
+| `tx_samples`, `tx_busy_ms` | number | How many seconds were saturated, and the writers' wire time in the window. |
+| `tx_kbps_seen` | number | The best second sent, saturated or not: a lower bound. |
+| `rx_kbps_p50`, `rx_kbps_peak` | number | What arrived: the median of the seconds that received 8 KB or more, and the best second. A lower bound; the peer's `tx_kbps` is the estimate of this direction. |
+| `rtt_var_ms`, `rtt_min_ms`, `rtt_max_ms` | number | With `rtt_ms` (smoothed, RFC 6298): its mean deviation, and the window's own least and greatest round trip. |
+| `pings`, `lost` | number | Keepalive pings sent in the window, and those given up (sent, never answered, no longer waiting). |
+| `peer_wait_ms` | number | Keystroke-to-echo time beyond the round trip: the peer's own delay. |
+| `gaps` | number | Readings that came late (the process slept); their rates are left out. |
+| `queued_bytes`, `queue_age_ms` | number | A lane's largest backlog in the window, and the longest its oldest frame had waited for the writer (sampled once a second). |
+| `blocked_ms` | number | Time the lane's senders waited for room in the window (the link's flow control). |
 | `ok` | flag | It worked. |
 
 ### Queries
@@ -302,8 +321,82 @@ Dataset by backend (`cmux-ios-telemetry-preview`, `cmux-ios-telemetry-prod`); `k
 | summarize n = count(), p50 = percentile(ms, 50), max_ms = max(ms) by route | sort by max_ms desc
 ```
 
+```kusto
+// 10. A person's bandwidth, by network and route (each end estimates its own sending direction)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and isnotnull(tx_kbps)
+| summarize windows = count(), p10 = percentile(tx_kbps, 10), p50 = percentile(tx_kbps, 50), p90 = percentile(tx_kbps, 90), rtt_p50 = percentile(rtt_ms, 50), lost = sum(lost), pings = sum(pings) by user_id, side, network, radio, vpn, ['path']
+
+// 11. What limited the link, and how often (count the verdicts)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and verdict != "idle"
+| summarize windows = count(), seconds = sum(ms) / 1000 by user_id, side, ['path'], verdict, waited, behind | sort by seconds desc
+
+// 12. Sessions where one lane waited behind another (our scheduling, not the link)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and verdict == "queue_limited"
+| summarize windows = count(), first = min(_time), last = max(_time) by trace, launch, side, waited, behind | sort by windows desc
+
+// 13. Queue wait against wire time, per lane: is it the link or our own queue
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "lane_window"
+| summarize windows = count(), bytes_out = sum(bytes_out), queue_age_p95 = percentile(queue_age_ms, 95), queued_max = max(queued_bytes), blocked_s = sum(blocked_ms) / 1000 by trace, side, lane, own_stream
+
+// 14. List load time against the throughput of the link it rode (the Mac sends the list)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and ((area == "list" and name == "done") or (area == "bandwidth" and name == "link_window" and side == "mac" and isnotnull(tx_kbps)))
+| summarize list_ms = maxif(ms, area == "list"), rows = maxif(total_rows, area == "list"), mac_tx_kbps = percentileif(tx_kbps, 50, area == "bandwidth") by trace, bin(_time, 1m)
+| where isnotnull(list_ms) | sort by _time asc
+
+// 15. Relay share: how much of the time and of the bytes each path carried
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "bandwidth" and name == "link_window" and side == "phone"
+| summarize seconds = sum(ms) / 1000, bytes = sum(bytes_in) + sum(bytes_out) by user_id, ['path'], network
+```
+
 For query 2, add `or (area == "link" and name in ("phase", "down", "probe_failed"))`: a banner is recorded by the
 Workspaces screen that draws it, so on another screen the link's phase and the rows' dimming say the same thing.
+
+## Bandwidth (the session timeline's `bandwidth` area)
+
+Goal: say later, from the timeline alone, what a person's bandwidth was and what waited behind what. Same gate
+as the rest of the timeline (verified manaflow.ai accounts, fixed fields, the day's 4 MB, off in production).
+Built 2026-12-11.
+
+- **Where.** `cmux_mobile_link::bandwidth` (Rust), one implementation for both ends: the phone reads it through
+  `LinkHandle.bandwidthTick` (`LinkBandwidthTimeline.swift`), the Mac's phone host in `bandwidth.rs`. Each end
+  estimates its own sending direction; put the two ends' `link_window`s of one `trace` beside each other for both.
+- **Cost.** The send path adds to two atomics once per flushed batch of frames (6 ns measured) and the lane
+  counters keep one timestamp per queued frame. Nothing is recorded per frame or per packet. While the timeline is
+  on, each end reads the link's totals once a second (about 0.2 µs of arithmetic and three short locks) and closes
+  a window every 10 s with traffic, every 5 minutes without; a path change and the link's end close the window in
+  progress. While the timeline is off nothing is read.
+- **Throughput.** Bytes over the time the writer spent putting them on the wire (feed to flush), never bytes over
+  wall time, so an idle link does not read as slow. Only a second in which the writer was held for 500 ms or more
+  counts as a sample of the path (`tx_samples`); `tx_kbps` is those seconds' bytes over their wire time,
+  `tx_kbps_p50` and `tx_kbps_peak` their median and best. A window with no such second has no estimate, only
+  lower bounds (`tx_kbps_seen`, `rx_kbps_peak`).
+- **Queue wait against wire time.** `lane_window`: per lane, `queue_age_ms` is how long the oldest frame had
+  waited for the writer (our scheduling and the path together), `blocked_ms` how long senders waited for room
+  (the link's flow control), `tx_busy_ms` on the `link_window` the wire time. A lane gets its own record when it
+  queued or held something, and every lane does when more than one moved bytes.
+- **Verdict**, decided on the device in this order: `idle` (under 2 KB moved, nothing queued); `queue_limited`
+  (a lane's oldest frame waited 250 ms or more while another lane sent 64 KB or more and at least twice as much:
+  `waited` behind `behind`); `link_limited` (three or more saturated seconds, or senders held 500 ms, or a lane's
+  own backlog a second old); `peer_limited` (an echo took 300 ms longer than the round trip on a link that was
+  not held); else `app_limited` (the link had room).
+- **Lanes.** `bulk` and `input` today. The list rides the input stream (#79012), so it is not counted apart from
+  the terminal's input at this layer; the request's own `queued_ms` and `first_byte_ms` (area `request`) and the
+  list's pages (area `list`) say its time to first and last byte. `chat`, `body` and `list` are in the catalog for
+  the chat lanes' streams (cmux#80088), which fill the same `LaneStats`.
+- **Size.** A `link_window` is about 840 bytes sent, a `lane_window` about 630. A link that has room: 360 windows
+  an hour, 0.3 MB. A saturated link with two lanes: 0.76 MB an hour per end. Idle: 12 windows an hour, 10 KB. On
+  the phone a window that had room is high-volume: it stays in the ring but is no longer sent once 80 % of the
+  day's budget is used.
+- **How close.** On the link rig (`link_list_bench --bandwidth-s 60`, shaped TURN paths, 2026-12-11): each
+  window's `tx_kbps` against what the other end received in the same window, 119 windows in 21 runs: median
+  error 4 %, 90th percentile 23 %, 102 within 20 %. TURN over TLS and the 8 Mbit/s path: within 12 % in every
+  window. The 1.25 Mbit/s path over UDP (a drop-tail queue, with and without 2 % loss): median 10 to 23 % per
+  run. The windows a redial falls in are the outliers (up to 192 %): the estimate covers the seconds that were
+  saturated, the received bytes cover the whole window.
+- **Not measured.** The tunnel's congestion window and pacing rate (cmux-wg does not export them), retransmits
+  (the loss here is lost keepalive pings: one ping per 15 s, so a window sees at most a few), and time to first
+  byte per lane. The round trip is the link's own ping on the main stream, so on a saturated link it includes that
+  stream's queue (seconds, not the path's 65 ms): read `rtt_min_ms`, or the idle windows, for the path.
 
 ## Sentry
 
@@ -336,7 +429,7 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   jobs read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
@@ -346,10 +439,15 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   `SENTRY_PROJECT` are set and `sentry-cli` is on the PATH; otherwise it logs "skipped". A failed upload warns and does not
   fail the build. By hand: `sentry-cli debug-files upload --org ORG --project PROJECT <archive>/dSYMs`. The token lives in
   1Password and the workflow secret, never in the repository.
-- **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
-  no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
-  the same three types before a build with `appStoreDefaultOn` on ships (App Store reports are on until the person
-  turns Share diagnostics off).
+- **Privacy:** Match the App Store Connect label to [the app manifest](../App/PrivacyInfo.xcprivacy). The
+  diagnostics and usage disclosures below are all linked to the user. None are used for tracking.
+  The SDK also supplies its own manifest.
+
+| Data type | App Functionality | Analytics |
+|---|---|---|
+| Crash Data, Performance Data, Other Diagnostic Data | Yes | No |
+| Product Interaction | No | Yes |
+| User ID, Device ID, Coarse Location | Yes | Yes |
 
 ## Resources
 
@@ -358,11 +456,14 @@ background: no timer, no background mode, no signal handler.
 
 - **`resource_window`**: a sampler that exists only while the app is in the foreground (`didBecomeActive` to
   `didEnterBackground`; a `Task` loop cancelled on leaving). Every 30 s it reads `phys_footprint` (`TASK_VM_INFO`),
-  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min) and
-  `getrusage` CPU time, and folds them into one record per 5 minutes of foreground time and one on background entry
+  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min, read away
+  from the main thread, so a sample carries the last reading that ended) and `getrusage` CPU time, and folds them
+  into one record per 5 minutes of foreground time and one on background entry
   (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
   `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
-  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
+  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading that had ended (with the app
+  in the foreground throughout, the one begun at the window's start: readings and windows are both 5 minutes apart
+  and in step; a background entry that itself begins the next reading sends one 300 to 330 s old), `mem_warnings` is the
   `MemoryPressure.warnings` delta since the last record (warnings that arrive in the background land in the next one),
   `cpu_pct_avg` is CPU time over foreground time (cores add up, so 100 is one busy core), `foreground_ms` is the
   foreground time the window holds. **`hangs` and `hang_ms_max` are not sent**: a main-queue ping on a 30 s tick sees a hang
