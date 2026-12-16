@@ -131,7 +131,10 @@ permissions: {}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else printf ''%s\n'' ''unset BASH_ENV; case " ${NODE_OPTIONS-} " in *" --import=data:text/javascript,"*api-call-log*) read -r -a _w <<<"$NODE_OPTIONS"; _k=; for _x in "${_w[@]}"; do case $_x in --import=data:text/javascript,*api-call-log*) ;; *) _k="${_k:+$_k }$_x" ;; esac; done; if [ -n "$_k" ]; then export NODE_OPTIONS="$_k"; else unset NODE_OPTIONS; fi; unset _w _k _x ;; esac'' > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # GitHub calls of JavaScript action steps (BASH_ENV never reaches them; the runner refuses NODE_OPTIONS from GITHUB_ENV):
+  # load the gh-call hook a bash step's env.sh copied to $RUNNER_TEMP, or an owned runner's own copy; else nothing.
+  NODE_OPTIONS: '--import=data:text/javascript,import{existsSync%20as%20e}from%22node:fs%22;import{createRequire%20as%20r}from%22node:module%22;try{for(const%20f%20of[process.env.RUNNER_TEMP+%22/api-call-log/js/fetch_hook.cjs%22,%22/opt/cmux-elastic/api-call-log.cjs%22,%22/opt/lhr/api-call-log.cjs%22])if(e(f)){r(f)(f);break}}catch{}'
   CREATE_DMG_VERSION: 8.0.0
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
   # NIGHTLY spends the job-token reserve: the gh shim (scripts/ci/api_call_log/gh) holds a token's last API_CALL_LOG_RESERVE_FLOOR calls back from every other workflow so attest and publish never wait for the reset.
@@ -767,6 +770,56 @@ jobs:
             }
             if (unchangedBuildInputs) shouldBuild = false;
 
+            // An rc/** push publishes the macOS RC, so it builds only when the push can change the
+            // macOS app. rc/cnx-ios-builder took every push into this build: 0 successes in 15 runs,
+            // each stuck on the nightly slot (run 48910819128), for a branch whose pushes are iOS
+            // builder changes. The same classifier as main's tick (nightly_build_inputs.py) reads
+            // the paths this push changed: since the push's `before`, or for a new branch since its
+            // merge base with main. Only a complete comparison that touches no app input skips;
+            // a partial comparison, an unknown path or an API failure builds, and force or a manual
+            // dispatch always builds.
+            let rcNoAppChange = false;
+            let rcInputReason = null;
+            const pushBefore = String(context.payload?.before || '');
+            if (
+              shouldBuild &&
+              isRcRef &&
+              context.eventName === 'push' &&
+              !forceBuild &&
+              !buildOnly
+            ) {
+              const rcBase = /^[0-9a-f]{40}$/.test(pushBefore) && !/^0+$/.test(pushBefore) ? pushBefore : 'main';
+              try {
+                const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner,
+                  repo,
+                  basehead: `${rcBase}...${headSha}`,
+                });
+                const files = data.files;
+                if (
+                  ['ahead', 'diverged'].includes(data.status) &&
+                  data.total_commits === data.commits?.length &&
+                  Array.isArray(files) &&
+                  files.length > 0 &&
+                  files.length < 300
+                ) {
+                  const paths = files.flatMap((file) =>
+                    [file.filename, file.previous_filename].filter(Boolean));
+                  const classified = await exec.getExecOutput(
+                    'python3',
+                    ['scripts/ci/nightly_build_inputs.py', '--files-from', '-'],
+                    { input: Buffer.from(`${paths.join('\n')}\n`) },
+                  );
+                  const decision = JSON.parse(classified.stdout.trim());
+                  rcNoAppChange = decision.build_inputs_changed === false;
+                  rcInputReason = `${rcBase === 'main' ? 'since its merge base with main' : `since ${rcBase.slice(0, 7)}`}: ${decision.reason}`;
+                }
+              } catch (error) {
+                core.warning(`Could not prove this RC push leaves the macOS app unchanged; building: ${error.message}`);
+              }
+            }
+            if (rcNoAppChange) shouldBuild = false;
+
             // Push throttle. Main merges arrive faster than one nightly takes
             // to build, sign, and publish (about 45 minutes), so publishing
             // every push keeps the macOS pipeline busy around the clock and
@@ -817,6 +870,10 @@ jobs:
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
             } else if (inFlightGateSkipped) {
               decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
+            } else if (rcNoAppChange) {
+              decisionReason =
+                `Skipping this RC build: the push to ${requestedRef} changes nothing that reaches the macOS app ` +
+                `(${rcInputReason}). Use force=true in Run workflow to build it anyway.`;
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +
@@ -924,7 +981,7 @@ jobs:
   promote-nightly-next:
     # The cadence (promote-nightly-next.mjs decideRequest): a landing's request (github-actions[bot], no "tick:")
     # never enters the promote queue, where it could evict the 30-minute tick's waiting request.
-    if: github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && (contains(inputs.promote_nightly_next_sha, 'tick:') || github.triggering_actor != 'github-actions[bot]')
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && (contains(inputs.promote_nightly_next_sha, 'tick:') || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor))
     # Holds only the release App credentials (CMUX_RELEASE_APP_*).
     environment: nightly-next-promote
     # The one-job secret JIT VM on every attempt, a literal no variable can move. It holds the release App key, so
@@ -1807,7 +1864,7 @@ jobs:
     # Attempt 1 of a main push or schedule takes the owned trusted pool, as nightly-next's helper does; with
     # vars.CI_BLACKSMITH_MACOS off, an owned side lane; otherwise pick-nightly-app-runner's moving cloud macOS 26
     # label, else Blacksmith macOS 26. Never macOS 15.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.run_attempt == 1 && github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.run_attempt == 1 && github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)) || needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 20
     env:
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -2010,7 +2067,6 @@ jobs:
     # build, not only a warm one.
     timeout-minutes: 90
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -2440,39 +2496,6 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
-      # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
-      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
-      # 15 min, with no API call, and attests again; a second failure still fails the job.
-      - name: Attest immutable SSH daemon assets
-        id: attest_daemon
-        if: needs.decide.outputs.build_only != 'true'
-        continue-on-error: true
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
-          subject-path: remote-daemon-assets/cmuxd-remote-*
-
-      - name: Pause before attesting again
-        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        # A fixed 15 min was not enough: run 47972178136 (1c88fdfdf, 12-08) was refused at 02:43Z and again at
-        # 02:58Z, inside the same rate-limit hour, and the built NIGHTLY failed. The repo's budget wait
-        # (gh_budget_wait.sh --reserve, which honors the job's deadline) holds until the job token's core budget is
-        # back; when it returns at once (the budget reads healthy or is unreadable), the old 15 min pause stands.
-        timeout-minutes: 42
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_BUDGET_WAIT_MAX_SECONDS: "2400"
-        run: |
-          started=$SECONDS
-          bash scripts/ci/gh_budget_wait.sh --reserve 100 || true
-          if (( SECONDS - started < 60 )); then sleep 900; fi
-
-      - name: Attest immutable SSH daemon assets (again)
-        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
-          subject-path: remote-daemon-assets/cmuxd-remote-*
-
       - name: Upload SSH daemon assets
         if: needs.decide.outputs.build_only != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2531,6 +2554,44 @@ jobs:
           SENTRY_PROJECT: cmuxterm-macos
         # Retried, and only a warning when Sentry stays down: a nightly is never lost to symbolication.
         run: ./scripts/upload-sentry-dsyms.sh build-universal/Build/Products/Release/
+
+  # Off the macOS builder and off the publication critical path: a transient Sigstore/OIDC
+  # glitch or installation rate limit must never hold a macOS runner or delay signing and
+  # publishing. Downloads the immutable daemon artifact uploaded by build-nightly-app and
+  # retries once after a short backoff (no 15-minute blind sleep, no 40-minute budget wait).
+  attest-nightly-remote-daemon:
+    needs: [decide, build-nightly-app]
+    if: "!cancelled() && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Download SSH daemon assets
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-nightly-remote-daemon
+          path: remote-daemon-assets
+
+      - name: Attest immutable SSH daemon assets
+        id: attest_daemon
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
+
+      - name: Short backoff before attesting again
+        if: steps.attest_daemon.outcome == 'failure'
+        run: sleep 15
+
+      - name: Attest immutable SSH daemon assets (again)
+        if: steps.attest_daemon.outcome == 'failure'
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
 
   # Runs beside build-nightly-app. Deepening the shallow clone to find the
   # newest published cmux-tui commit took 1.5 to 11 minutes after the Xcode
@@ -2645,12 +2706,12 @@ jobs:
 
   # The Blacksmith macOS 26 label the jobs after the build take (prepare, sign and notarize, verify,
   # deltas): 6 vCPU while its queue moves, else 12 vCPU, by the queue janitor's snapshot and the one
-  # stall rule (scripts/ci/classic_nightly_build_runner.py, ENABLED 0: no trusted pick). Picked once
-  # the build is done, so it reads the queues as they are when signing starts. `alternate` is the
+  # stall rule (scripts/ci/classic_nightly_build_runner.py, ENABLED 0: no trusted pick). This
+  # independent queue check overlaps the app build instead of delaying signing after it. `alternate` is the
   # other label, which a re-run takes so it never queues again on the label that stalled. Signing
   # stays on Blacksmith: never an owned label. Every step continues on error, so the job ends green.
   pick-classic-sign-runner:
-    needs: [decide, build-nightly-app]
+    needs: decide
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
@@ -2719,7 +2780,9 @@ jobs:
   # included, keeps Blacksmith. Signing and verify stay on Blacksmith (pick-classic-sign-runner).
   pick-classic-prepare-runner:
     needs: [decide, build-nightly-app]
-    if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
+    # Explicit result checks avoid the implicit success() gate skipping this picker when an unrelated
+    # ancestor of the successful app build was skipped.
+    if: "!cancelled() && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: 8
     permissions:
@@ -3809,6 +3872,7 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
+          # ok-to-fail: keychain cleanup; the keychain is the runner job's own
           ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
             || security delete-keychain build.keychain >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
@@ -4436,6 +4500,7 @@ jobs:
     if: always() && needs.decide.outputs.should_publish == 'true' && (contains(needs.*.result, 'failure') || needs.publish-nightly.outputs.tag_status == 'stale')
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
+    timeout-minutes: 55
     permissions:
       contents: read
       issues: write
@@ -4559,7 +4624,7 @@ jobs:
     needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
     if: "!cancelled()"
     timeout-minutes: 5
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     permissions: {}
     outputs:
       outcome: ${{ steps.outcome.outputs.outcome }}

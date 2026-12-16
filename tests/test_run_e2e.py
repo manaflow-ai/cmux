@@ -35,10 +35,14 @@ def _workflow_runner_choices():
     return workflow["on" if "on" in workflow else True]["workflow_dispatch"]["inputs"]["runner"]["options"]
 
 
-MINI = next((label for label in _workflow_runner_choices() if label.startswith("glaeda-std-xcode-")), None)
-if MINI is None:
-    raise RuntimeError("test-e2e.yml offers no glaeda-std-xcode-* runner choice; these tests read the owned Mac from it")
-XCODE = MINI.removeprefix("glaeda-std-xcode-")
+DISPATCH_MINI = next(
+    (label for label in _workflow_runner_choices() if label == "mac-std" or label.startswith("glaeda-std-xcode-")),
+    None,
+)
+if DISPATCH_MINI is None:
+    raise RuntimeError("test-e2e.yml offers no owned Mac runner choice; these tests read it from the workflow")
+XCODE = DISPATCH_MINI.removeprefix("glaeda-std-xcode-") if DISPATCH_MINI.startswith("glaeda-std-xcode-") else "27.2"
+MINI = DISPATCH_MINI if DISPATCH_MINI.startswith("glaeda-std-xcode-") else f"glaeda-std-xcode-{XCODE}"
 XCODE_APP = f"/Applications/Xcode_{XCODE}.app"
 GUI_MINI = f"glaeda-gui-std-xcode-{XCODE}"
 ROOT_MINI = f"glaeda-root-std-xcode-{XCODE}"
@@ -293,7 +297,7 @@ class FocusedLauncherTests(unittest.TestCase):
         result = self.adopt_only(**self.ci_env())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.dispatch()["ref"], MERGE)
-        self.assertEqual(self.dispatch()["runner"], MINI)
+        self.assertEqual(self.dispatch()["runner"], DISPATCH_MINI)
         # test-e2e.yml fails before compiling if its own reuse still misses.
         self.assertEqual(self.dispatch()["require_adopted_product"], "true")
 
@@ -352,20 +356,20 @@ class FocusedLauncherTests(unittest.TestCase):
         self.assertIn(f"Testing {MERGE}, the merge of {HEAD}", result.stdout)
         self.assertEqual(self.dispatch()["record_video"], "true")
         # An owned std Mac compiled it; only an owned Mac of its class shares its toolchain.
-        self.assertEqual(self.dispatch()["runner"], MINI)
+        self.assertEqual(self.dispatch()["runner"], DISPATCH_MINI)
 
     def test_a_merge_with_the_heads_product_inputs_keeps_the_head(self):
         result = self.launch("ExampleUITests", LAUNCHER_SAME_INPUTS="1", **self.ci_env())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.dispatch()["ref"], HEAD)
         self.assertNotIn("the merge of", result.stdout)
-        self.assertEqual(self.dispatch()["runner"], MINI)
+        self.assertEqual(self.dispatch()["runner"], DISPATCH_MINI)
 
     def test_an_owned_product_is_not_adopted_while_ui_runs_stay_off_owned_macs(self):
         result = self.launch("ExampleUITests", **{**self.ci_env(), "CMUX_CI_E2E_OWNED_UI": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.dispatch()["ref"], HEAD)
-        self.assertNotEqual(self.dispatch().get("runner"), MINI)
+        self.assertNotEqual(self.dispatch().get("runner"), DISPATCH_MINI)
 
     def test_a_failed_wait_for_the_heads_own_product_pins_no_pool(self):
         building = {**self.PR_CI, "status": "in_progress"}
@@ -373,7 +377,7 @@ class FocusedLauncherTests(unittest.TestCase):
                              **self.ci_env(building, artifacts=[], status="completed"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.dispatch()["ref"], HEAD)
-        self.assertNotEqual(self.dispatch().get("runner"), MINI)
+        self.assertNotEqual(self.dispatch().get("runner"), DISPATCH_MINI)
         self.assertNotIn("the pool family", result.stdout)
 
     def test_a_blacksmith_product_keeps_the_ui_run_on_blacksmith_macos_26(self):
@@ -1249,7 +1253,7 @@ class RunDiscoveryTests(unittest.TestCase):
         # RUNNERS is read from the workflow (workflow_runner_choices), so the two cannot differ; this checks the
         # plain reader against PyYAML's reading of the same file.
         self.assertEqual(list(self.dispatch.RUNNERS), _workflow_runner_choices())
-        self.assertIn(MINI, self.dispatch.OVERFLOW_POOLS)
+        self.assertIn(DISPATCH_MINI, self.dispatch.OVERFLOW_POOLS)
 
     def test_the_runner_reader_takes_only_the_dispatch_runner_options(self):
         text = """on:
@@ -2157,7 +2161,7 @@ class CIProductReuseTests(unittest.TestCase):
                 self.dispatch.rerun.gh_api.side_effect = lambda path, label=label: {
                     "jobs": [{"name": "macos / macOS compile admission", "labels": [label]}]}
                 with mock.patch.dict(os.environ, {"CMUX_CI_E2E_OWNED_UI": "1"}):
-                    self.assertEqual(self.dispatch.product_family({"id": 5}), MINI)
+                    self.assertEqual(self.dispatch.product_family({"id": 5}), DISPATCH_MINI)
                 with mock.patch.dict(os.environ, {"CMUX_CI_E2E_OWNED_UI": "0"}):
                     self.assertIsNone(self.dispatch.product_family({"id": 5}))
         self.assertIsNone(self.dispatch.owned_class(SMALL))

@@ -155,6 +155,15 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
+    def test_gh_api_include_names_its_path(self) -> None:
+        # `gh api -i` is --include, a flag with no value: the path after it (or after -H's value) is the endpoint.
+        done = self.step("gh api -i -H 'If-None-Match: \"abc\"' repos/o/r/pulls/7/files >/dev/null; "
+                         "gh api -i repos/o/r/pulls/7 >/dev/null; gh run watch -i 5 9 >/dev/null")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        named = [c[-1].split(" [", 1)[0] for c in self.lines(done) if "gh-bucket" not in c[-1]]
+        self.assertEqual(named[:2], ["GET /repos/o/r/pulls/{n}/files", "GET /repos/o/r/pulls/{n}"], named)
+        self.assertTrue(named[2].startswith("GH run watch"), named)
+
     def spill_gh(self) -> None:
         """A gh whose hour depends on the token: the job token is on a 5,000 hour, pool-a has 9000 left, pool-b
         12000, pool-bad 11000 but answers every call 403. Anything else prints the token it ran with."""
@@ -256,6 +265,42 @@ class BlindSpots(unittest.TestCase):
         (miss,) = [call[-1] for call in calls if call[-1].startswith("spill-miss")]
         (pace,) = list((self.temp / "api-call-log").glob("pace-*"))
         self.assertEqual(miss, f"spill-miss [gh tok={pace.name.removeprefix('pace-')}]")
+
+    def test_the_superseded_build_prune_reads_a_deleted_run_as_gone_under_the_reserve(self) -> None:
+        # Storage maintenance's prune (run 49156413956, 2026-12-13 20:00Z) reads the run of every nightly DMG and
+        # takes a 404 as "the run was deleted". The pool token got the 404; the shim ran the read again on the job
+        # token, whose shared hour was under the attest reserve's floor a few minutes before its reset, and the
+        # reserve answered "API rate limit exceeded" before gh_budget_wait.sh could wait it out. The 404 branch never
+        # ran: red whenever the hour was under 200 when that read came, green otherwise.
+        import time
+        import yaml
+
+        workflow = ROOT / ".github" / "workflows" / "storage-maintenance.yml"
+        document = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        (step,) = [s for s in document["jobs"]["r2-binaries"]["steps"] if s.get("name") == "Trunk commits, pins and windows"]
+        step_env = {k: v for k, v in step.get("env", {}).items() if k.startswith("API_CALL_LOG")}
+        reset = int(time.time()) + 1800
+        self.write_exe("gh", f"""#!/bin/sh
+            case "$*" in
+              *rate_limit*)
+                case "$GH_TOKEN" in
+                  job-token) printf '4850\\t150\\t{reset}\\n' ;;
+                  *) printf '36\\t12464\\t{reset}\\n' ;;
+                esac ;;
+              *)
+                echo '{{"message":"Not Found"}}'
+                echo "gh: Not Found (HTTP 404)" >&2
+                exit 1 ;;
+            esac
+            """)
+        read = (step["run"].split("if head_sha=", 1)[1].split("\n", 1)[0])
+        self.assertIn('gh api "repos/$REPOSITORY/actions/runs/', read)
+        done = self.spill_step('if gh api repos/o/r/actions/runs/5 --jq .head_sha 2> err.txt; then echo found; '
+                               'elif grep -q "HTTP 404" err.txt; then echo gone; else cat err.txt >&2; exit 1; fi',
+                               pool="pool-a", API_CALL_LOG_PACE="off", **step_env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-1:], ["gone"])
+        self.assertNotIn("API rate limit exceeded", done.stderr)
 
     def test_a_path_without_curl_or_python_still_has_neither(self) -> None:
         # workers/iroh-v2's deploy guard refuses when `command -v curl` fails; a wrapper function named curl made it
@@ -570,7 +615,11 @@ class ShimReserve(unittest.TestCase):
     def test_nightly_marks_itself_and_no_other_workflow_does(self) -> None:
         workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
         marked = sorted(p.name for p in workflows.glob("*.y*ml") if "API_CALL_LOG_RESERVE: \"on\"" in p.read_text())
-        self.assertEqual(marked, ["nightly.yml"])
+        # The reserve is for publishing: nightly's attest and publish, the nightly-next tick's promotion (run
+        # 49834298705 was refused with the hour at 0) and release-build's attestation verify (run 49763534014).
+        # Every other workflow stays outside it.
+        self.assertIn("nightly.yml", marked)
+        self.assertLessEqual(set(marked), {"nightly.yml", "nightly-next-tick.yml", "ci-macos.yml"})
 
 
 if __name__ == "__main__":
