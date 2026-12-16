@@ -1,4 +1,3 @@
-#if os(iOS)
 import CmuxMobileModel
 import Foundation
 
@@ -36,4 +35,3 @@ enum ChatStackStill {
         isOn ? store.openedOnHistory : store.lastChangeWasReplay
     }
 }
-#endif
