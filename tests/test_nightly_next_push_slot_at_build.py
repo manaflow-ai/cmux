@@ -396,7 +396,8 @@ def run_checks() -> None:
 
 
     def leave_in_slot(heads: list[str], tip: str, *, feat: str = "", asked_min_ago: float = 0.5, calls: list | None = None,
-                      gh_prelude: str = "", admitted_min_ago: float | None = None, root: Path = ROOT, **env_extra) -> tuple:
+                      gh_prelude: str = "", admitted_min_ago: float | None = None, root: Path = ROOT,
+                      newer_building: int = 1, **env_extra) -> tuple:
         """resolve-leave-build-slot.sh with IN_SLOT=1: the fake gh answers `heads` for nightly-next in turn (the last one
     repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
     call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
@@ -417,6 +418,8 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
+  list) echo 77 ;;
+  */actions/runs/77/jobs*) echo {newer_building} ;;
   */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
   */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
 esac
@@ -475,6 +478,11 @@ echo $((n + 1)) > {tmp}/n
     got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=moved_calls)
     if got != ("superseded=true", "LEFT_SLOT=1") or any(TICK_ASK in call for call in moved_calls):
         failures.append(f"a stale run whose head nightly-next already moved past leaves to it with nothing pending, got {got!r}")
+    # nightly-next moved, but the newer run has not started building (2026-12-16 yield livelock): the run at the slot
+    # keeps it and builds its own commit.
+    got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, newer_building=0)
+    if got[0] != "superseded=false":
+        failures.append(f"a run at the slot must build when the newer nightly-next run has not started building, got {got!r}")
     # The loop's last retry has no retry after it: it asks the tick and builds its own commit, with no wait.
     last_calls: list[str] = []
     got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=last_calls, LOOP_RETRY="2")

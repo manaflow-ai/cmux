@@ -29,7 +29,8 @@ from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script l
 
 
 def leave_slot(heads: list[str], tip: str, *, feat: str = "", created_min_ago: float = 0.5,
-               started_min_ago: float = 0.0, job_queue_seconds: int = 0, **env_extra) -> str:
+               started_min_ago: float = 0.0, job_queue_seconds: int = 0, newer_run: str = "77",
+               newer_building: int = 1, **env_extra) -> str:
     """Runs resolve-leave-build-slot.sh with a gh whose nightly-next ref answers `heads` in turn (the last one
     repeats), feat-cmux-next answers `feat`, the run was created `created_min_ago` minutes ago, its first job was
     queued `started_min_ago` minutes ago and its started jobs sat `job_queue_seconds` in their queues."""
@@ -47,6 +48,8 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
+  list) [ -n "{newer_run}" ] && echo {newer_run} ;;
+  */actions/runs/{newer_run or "none"}/jobs*) echo {newer_building} ;;
   */actions/runs/*/jobs*) echo "{started} {job_queue_seconds}" ;;
   */actions/runs/*) echo {created} ;;
 esac
@@ -192,6 +195,12 @@ def main() -> int:
     # The a22a4eb1 case: the run is stale and feat-cmux-next moved; the tick promotes a newer commit while it waits.
     if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=23).strip() != "superseded=true":
         failures.append("a push run that waited 23 min in the group leaves to an already promoted head, with one read and no wait")
+    # The livelock of 2026-12-16: a stale run leaves only for a newer run that already builds; one whose build has not
+    # started, or whose jobs do not read, keeps the slot and builds its own commit.
+    if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=23, newer_building=0).strip() != "superseded=false":
+        failures.append("a stale run must build when the newer nightly-next run has not started building (no yield chain)")
+    if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=23, newer_run="").strip() != "superseded=false":
+        failures.append("a stale run must build when the newer nightly-next run does not read")
     if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, LOOP_RETRY="1").strip() != "superseded=true":
         failures.append("a loop retry leaves to an already promoted newer commit")
     if leave_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=1).strip() != "superseded=false":
