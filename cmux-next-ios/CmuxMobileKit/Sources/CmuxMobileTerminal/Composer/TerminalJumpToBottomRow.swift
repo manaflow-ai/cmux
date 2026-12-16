@@ -66,12 +66,7 @@ enum JumpPillRise {
         pill.isUserInteractionEnabled = shown
         pill.accessibilityElementsHidden = !shown
         pill.layer.removeAllAnimations()
-        #if DEBUG
-        // Probe (scratch): hidden at a low alpha instead of 0.
-        let hiddenAlpha: CGFloat = CommandLine.arguments.contains("-CmuxMobileJumpPillLowAlpha") ? 0.02 : 0
-        #else
         let hiddenAlpha: CGFloat = 0
-        #endif
         guard shown, !UIAccessibility.isReduceMotionEnabled else {
             pill.alpha = shown ? 1 : hiddenAlpha
             pill.transform = .identity

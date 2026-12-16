@@ -526,9 +526,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             self?.probeNote(kept ? "the gesture went on from the moved offset" : "the gesture set its offset from before the move: the move is carried")
         }
         #endif
-        #if DEBUG
-        TerminalDirtyProbe.install()
-        #endif
         view.backgroundColor = terminalBackground
         // Chrome, glass and the keyboard follow the terminal theme (its Mac's look).
         overrideUserInterfaceStyle = terminalInterfaceStyle
@@ -1364,41 +1361,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard shown != jumpRowShown, let pill = jumpRowHost?.view else { return }
         jumpRowShown = shown
         JumpPillRise.set(pill, shown: shown)
-        #if DEBUG
-        // Probe (scratch): which views wait for a layout when the pill shows, and what each costs.
-        if TerminalDirtyProbe.on, let window = view.window {
-            TerminalDirtyProbe.dump("dirty probe shown=\(shown)", page: view) { line in
-                sizingLog.notice("\(line, privacy: .public)")
-            }
-            var dirty: [UIView] = []
-            func walk(_ v: UIView) {
-                if v.layer.needsLayout() { dirty.append(v) }
-                v.subviews.forEach(walk)
-            }
-            walk(window)
-            var lines: [String] = []
-            // Deepest first: each `layoutIfNeeded` lays out the dirty chain above that view and all below it.
-            for v in dirty.reversed() {
-                let s0 = CACurrentMediaTime()
-                v.layoutIfNeeded()
-                let ms = (CACurrentMediaTime() - s0) * 1000
-                var depth = 0
-                var up = v.superview
-                while let u = up { depth += 1; up = u.superview }
-                let above = view.isDescendant(of: v) ? "above " : "aside "
-                let owner = (v.next as? UIViewController).map { " of " + String(String(describing: type(of: $0)).prefix(70)) } ?? ""
-                let parent = v.superview.map { " in " + String(String(describing: type(of: $0)).prefix(40)) } ?? ""
-                lines.append(String(format: "%.1f ms d%d ", ms, depth) + above + String(String(describing: type(of: v)).prefix(60)) + owner + parent)
-            }
-            let start = CACurrentMediaTime()
-            view.layoutIfNeeded()
-            let a = CACurrentMediaTime()
-            CATransaction.flush()
-            let b = CACurrentMediaTime()
-            sizingLog.notice("jump pill probe: shown=\(shown, privacy: .public) dirty \(dirty.count, privacy: .public), then layout \(String(format: "%.1f", (a - start) * 1000), privacy: .public) ms flush \(String(format: "%.1f", (b - a) * 1000), privacy: .public) ms")
-            for line in lines { sizingLog.notice("jump pill probe: dirty \(line, privacy: .public)") }
-        }
-        #endif
     }
 
     private func layoutJumpRow() {
@@ -1423,28 +1385,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let space = jumpRowShown ? jumpPillHeight : 0
         guard jumpRowSpace.constant != space else { return }
         jumpRowSpace.constant = space
-        #if DEBUG
-        if TerminalDirtyProbe.on {
-            // Probe (scratch): the stack's own pass, then each host's, then the commit.
-            let t0 = CACurrentMediaTime()
-            bottomStack.superview?.layoutSubviews()
-            let t1 = CACurrentMediaTime()
-            var parts: [String] = [String(format: "engine %.1f", (t1 - t0) * 1000)]
-            for (name, host) in [("jump", jumpRowHost as UIViewController?), ("keys", keyBarHost), ("composer", composerHost)] {
-                guard let host else { continue }
-                let s0 = CACurrentMediaTime()
-                host.view.layer.layoutSublayers()
-                parts.append(String(format: "\(name) %.1f", (CACurrentMediaTime() - s0) * 1000))
-            }
-            let t2 = CACurrentMediaTime()
-            view.layoutIfNeeded()
-            let t3 = CACurrentMediaTime()
-            CATransaction.flush()
-            parts.append(String(format: "rest %.1f flush %.1f", (t3 - t2) * 1000, (CACurrentMediaTime() - t3) * 1000))
-            sizingLog.notice("jump pill probe: row \(Int(space), privacy: .public) pt: \(parts.joined(separator: ", "), privacy: .public)")
-            return
-        }
-        #endif
         view.layoutIfNeeded()
     }
 
