@@ -1,17 +1,25 @@
-Implements the CLI piece of RFD 0243, exposing the connected daemon's versioned API registry through `cmux api`.
+## Ask
 
-### What changed
+> Implement the CLI piece of RFD 0243. Add cmux api list, describe, and llms behavior using the versioned registry.
+
+## What changed
+
 - Adds `cmux api list` and `cmux api llms` discovery commands.
 - Adds `cmux api describe METHOD` for per-method schema discovery.
 - Adds `cmux api call [REQUEST_JSON]`, with stdin fallback, forwarding a validated `WorkspaceRequest` over the existing RPC path.
-- Keeps API dispatch ahead of resource parsing and handles invalid or empty arguments without panics.
+- Keeps API dispatch within the existing token command module and handles invalid or empty arguments without panics.
 
-### Verification
-- `python3 scripts/cmux-next/prepush-gate.py --base origin/feat-cmux-next --head HEAD --own-range origin/feat-cmux-next..HEAD --timings`
-- Result: passed, no new violations.
+The commands use the versioned `WorkspaceRequest::{ApiList, ApiDescribe, ApiLlms}` registry responses served by the connected daemon.
 
-RFD 0243 establishes one versioned method registry so every daemon can describe the same API surface. This CLI consumes that registry through the existing workspace RPC transport.
+## Verification
+
+- `rustfmt --edition 2024 --check cmux-tui/crates/cmux-tui/src/cli.rs cmux-tui/crates/cmux-tui/src/cli/api_registry.rs cmux-tui/crates/cmux-tui/src/cli/api_tokens.rs` — passed.
+- `python3 scripts/cmux-next/prepush-gate.py --base origin/feat-cmux-next --head HEAD --own-range origin/feat-cmux-next..HEAD --timings` — passed with no new violations.
+- `python3.13 .github/scripts/cmux-tui-clippy-changed.py ...` — could not start because this sparse worktree does not contain `first-party-apps/cloud/server/Cargo.toml`; the CI-fleet committed test supplies the complete repository setup.
+- CI-fleet focused test is running against exact head `6e9cb379f681b8ab7ef3949e3ce7a19458397fc6`.
+
+No port: this CLI-only change targets `feat-cmux-next`; the corresponding daemon registry is already on this branch.
 
 🤖 Generated with [Codex](https://openai.com/codex)
 
-Agent session: [agent session](https://cmux.com/deeplink/agent?id=aid-15442566e92da7ee2aa5)
+Agent session: [agent session](https://cmux.com/deeplink/agent?id=aid-1ddf8d694899c1d71a83)
