@@ -6720,19 +6720,11 @@ jobs:
           path: ${{ runner.temp }}/linux-release-artifacts
 
       - *lay-ci-stable-step
-      # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
-      # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
-      # judged as the server against each of them, with the channel's current commit as the base. The job summary
-      # names each refused build and the method or key; the point below reads this verdict and holds the channel
-      # on a refusal (it stays where it is). Its own step, so every run shows the check ran.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/shipped-mac-app-checks.md
       - name: Judge this commit against the shipped Mac apps
         timeout-minutes: 12  # the check is bounded at 10 (scripts/ci/timeout.sh 600)
         run: scripts/ci/cmux-machine-channel-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/machine-channel-skew.txt"
 
-      # The same window at runtime (cmuxterm-hq RFD 0247, Building row "Mac<->cloud runtime pairs"): each shipped
-      # Mac build's acpmux daemon adds this build's acpmux as a machine over loopback WebSocket, and this build's
-      # Mac side adds the running channel's build; a pair that does not reach connected holds the channel (the point
-      # below reads the verdict). A shipped build with no published binary is red in the summary, not a hold.
       - name: Link the shipped Mac apps with this build
         timeout-minutes: 17  # the runner is bounded at 15 (scripts/ci/timeout.sh 900)
         run: scripts/ci/mac-cloud-pair-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/mac-cloud-pairs.txt"
