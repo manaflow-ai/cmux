@@ -41,10 +41,15 @@ expect('paths="forcequit,forcequit-dock"' in wrapper, "the wrapper runs both for
 mine = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
 other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
 try:
-    sent = f.sigterm_attributed({mine.pid: 4242, other.pid: 1, 4242: 4242}, 4242)
+    real = f.responsible_for
+    f.responsible_for = lambda p: 4242 if p == mine.pid else 1  # the attribution as macOS reports it now
+    try:
+        sent = f.sigterm_attributed({mine.pid: 4242, other.pid: 4242, 4242: 4242}, 4242)
+    finally:
+        f.responsible_for = real
     mine.wait(timeout=10)
     expect(sent == [mine.pid] and mine.returncode == -15 and other.poll() is None,
-           "forcequit-dock sends SIGTERM to the app's attributed processes only")
+           "forcequit-dock sends SIGTERM only to processes still attributed to the app")
 finally:
     for p in (mine, other):
         if p.poll() is None:
@@ -64,5 +69,21 @@ with tempfile.TemporaryDirectory() as tmp:
     fake.wait()
     rec = f.Recorder(fake, Path(tmp))
     expect(rec.finish() is None and "CANNOT no grant" in rec.note, "a recorder that could not record says why")
+
+# A round that never reached the quit reports no processes of an earlier round's quit.
+gone = subprocess.Popen([sys.executable, "-c", "pass"])
+gone.wait()  # an earlier round's process that has ended since
+f._before_quit.update({gone.pid: f"1 {gone.pid} python3"})
+class Stub:
+    out = Path(tempfile.mkdtemp())
+    root = str(out)
+real_round = f._round
+f._round = lambda self, path, state, u, s=None: {"round": 9, "path": path, "state": state, "not_run": "no"}
+try:
+    row = f.round_(Stub(), "forcequit-dock", "tool", None)
+finally:
+    f._round = real_round
+expect(row.get("ended_after_quit") == [],
+       "a round that did not quit reports no earlier round's processes")
 
 sys.exit(1 if failures else 0)
