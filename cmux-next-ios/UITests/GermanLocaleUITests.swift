@@ -77,4 +77,21 @@ final class GermanLocaleUITests: XCTestCase {
         attach(app, "de-5-chief")
         XCTAssertFalse(text(app, beginningWith: "Today").exists, "no English day separator")
     }
+
+    /// Signed out, the Welcome screen: its sign-in buttons and the terms line were English
+    /// (the Onboarding package had no catalog). The email button's envelope is no element of its own.
+    @MainActor
+    func testWelcomeIsGerman() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE", "-cmux-mobile-no-restore"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Mit Google fortfahren"].waitForExistence(timeout: 30), "German Welcome\n\(app.debugDescription)")
+        XCTAssertTrue(app.buttons["Mit E-Mail fortfahren"].exists, "German email button\n\(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Continue with Google"].exists, "English Welcome on a German phone")
+        XCTAssertFalse(app.images["E-Mail Empfangen"].exists, "the envelope glyph is read as its own element")
+        attach(app, "de-6-welcome")
+    }
 }
