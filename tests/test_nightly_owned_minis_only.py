@@ -205,13 +205,22 @@ RESERVED_LINUX_CONTROL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' &
 # nightly-only route instead (test_nightly_trusted_routing.py).
 CLIENT_RESOLVER = "resolve-nightly-cmux-tui-client"
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                         "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
+NIGHTLY_ONLY_LABELS = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
+PARALLEL_DECIDE_ROUTES = tuple(
+    f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+    f"github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || '{lbl}' }}}}"
+    for lbl in NIGHTLY_ONLY_LABELS
+)
+PARALLEL_DECIDE_ROUTE = PARALLEL_DECIDE_ROUTES[0]
 # decide behind its needs (#77941) takes the parallel decide's route, past the rc-dry clause, with the nightly-only
 # pool variable: the reserved nightly label on nightly-next, else the nightly-only minis. Exactly this string.
-DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || "
-                "'glaeda-nightly-only-m4pro' }}")
+DECIDE_ROUTES = tuple(
+    f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+    f"github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || "
+    f"'{lbl}' }}}}"
+    for lbl in NIGHTLY_ONLY_LABELS
+)
+DECIDE_ROUTE = DECIDE_ROUTES[0]
 # An RC dry run (rc-dry/** on manaflow-ai, #80049; or an rc_dry=intel dispatch, #80173) builds on the general Mac pool,
 # our own fleet: the nightly-only minis' admission takes protected refs only and refused it (run 48602701934). Every
 # route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
@@ -229,13 +238,21 @@ def without_rc_dry(runs_on: str) -> str:
     return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
 
 
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON_VARIANTS = tuple(
+    f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || '{lbl}' }}}}"
+    for lbl in NIGHTLY_ONLY_LABELS
+)
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = NIGHTLY_PINNED_CREDENTIALED_RUNS_ON_VARIANTS[0]
 # The same route where a one-job nightly-next run (#77941) takes the one-job secret Linux VM instead of the reserved
 # label on its first attempt: both are owned labels no pull request job can name.
-NIGHTLY_PINNED_ONE_JOB_RUNS_ON = ONE_JOB_PINNED_CREDENTIALED_RUNS_ON = NIGHTLY_PINNED_CREDENTIALED_RUNS_ON.replace(
-    "&& 'cmux-need-xl' ||",
-    "&& (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && "
-    "'cmux-need-secret-nightly' || 'cmux-need-xl') ||", 1)
+NIGHTLY_PINNED_ONE_JOB_RUNS_ON_VARIANTS = tuple(
+    v.replace(
+        "&& 'cmux-need-xl' ||",
+        "&& (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && "
+        "'cmux-need-secret-nightly' || 'cmux-need-xl') ||", 1)
+    for v in NIGHTLY_PINNED_CREDENTIALED_RUNS_ON_VARIANTS
+)
+NIGHTLY_PINNED_ONE_JOB_RUNS_ON = ONE_JOB_PINNED_CREDENTIALED_RUNS_ON = NIGHTLY_PINNED_ONE_JOB_RUNS_ON_VARIANTS[0]
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
@@ -243,8 +260,12 @@ MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
 # The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
 # on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
 MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
-NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+NIGHTLY_CONTROL_RUNS_ON_VARIANTS = tuple(
+    f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+    f"vars.CI_NIGHTLY_ONLY_RUNNER || '{lbl}' }}}}"
+    for lbl in NIGHTLY_ONLY_LABELS
+)
+NIGHTLY_CONTROL_RUNS_ON = NIGHTLY_CONTROL_RUNS_ON_VARIANTS[0]
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -348,9 +369,9 @@ class EveryJobOnOurMinis(unittest.TestCase):
         failures = {}
         for name, job in JOBS.items():
             if name == "decide" and not job.get("needs"):
-                self.assertEqual(workflow_jobs.single_runs_on(job), PARALLEL_DECIDE_ROUTE)
+                self.assertIn(workflow_jobs.single_runs_on(job), PARALLEL_DECIDE_ROUTES)
                 continue
-            if name == "decide" and rc_dry_free_cells(job) == [DECIDE_ROUTE]:
+            if name == "decide" and rc_dry_free_cells(job) in ([r] for r in DECIDE_ROUTES):
                 # #77941's route: the reserved label on nightly-next, else the nightly-only minis. A decide without the
                 # nightly-next clause (feat-cmux-next today) is held to the mini routes below like every other job.
                 continue
@@ -379,12 +400,14 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
                 # #76712 gave the shared anchor (&shared-runs-on-3) the client resolver's one-job arm: a fresh
                 # one-job nightly-next run takes the secret JIT VM first, never a shared mini.
-                if rc_dry_free_cells(job) not in ([NIGHTLY_PINNED_CREDENTIALED_RUNS_ON],
-                                                  [ONE_JOB_PINNED_CREDENTIALED_RUNS_ON]):
+                if rc_dry_free_cells(job) not in (
+                    *([v] for v in NIGHTLY_PINNED_CREDENTIALED_RUNS_ON_VARIANTS),
+                    *([v] for v in NIGHTLY_PINNED_ONE_JOB_RUNS_ON_VARIANTS),
+                ):
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
                 continue
             if name in MATRIX_LIGHT_JOBS:
-                if rc_dry_free_cells(job) != [NIGHTLY_CONTROL_RUNS_ON] or credential_names(job):
+                if rc_dry_free_cells(job) not in ([v] for v in NIGHTLY_CONTROL_RUNS_ON_VARIANTS) or credential_names(job):
                     failures[name] = "a light matrix verdict takes the nightly-only minis and holds no secret"
                 continue
             if name in RESERVED_MEMORY_JOBS:
@@ -444,11 +467,15 @@ class EveryJobOnOurMinis(unittest.TestCase):
             ({"needs.decide.outputs.track": "nightly"}, JIT_LABEL),
             ({"github.run_attempt": 2}, "glaeda-nightly-override"),
             ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, "glaeda-nightly-override"),
-            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "glaeda-nightly-only-m4pro"),
+            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, NIGHTLY_ONLY_LABELS),
             ({"github.repository_owner": "fork-owner"}, "ubuntu-24.04"),
         ):
             with self.subTest(changes=changes):
-                self.assertEqual(evaluate(expression, context | changes), expected)
+                got = evaluate(expression, context | changes)
+                if isinstance(expected, tuple):
+                    self.assertIn(got, expected)
+                else:
+                    self.assertEqual(got, expected)
 
     def test_other_tracks_keep_the_hosted_route(self) -> None:
         for name in NIGHTLY_NEXT_ONLY_OWNED:
@@ -476,7 +503,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
         decide = JOBS["decide"]
         parallel_decide = not decide.get("needs")
         off = {name for name in JOBS if not JOBS[name].get("uses") and name not in VM_HOST_JOBS
-               and not (name == "decide" and (parallel_decide or rc_dry_free_cells(decide) == [DECIDE_ROUTE]))
+               and not (name == "decide" and (parallel_decide or rc_dry_free_cells(decide) in ([r] for r in DECIDE_ROUTES)))
                and not (name == LINUX_PUBLISHER and workflow_jobs.runs_on_cells(JOBS[name]) == [LINUX_PUBLISHER_RUNS_ON])
                and name not in MATRIX_CONTROL_JOBS and name not in NIGHTLY_PINNED_JOBS
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
@@ -616,7 +643,8 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                     self.assertRegex(route, rf"(?:\$\{{\{{|\|\|)\s*'(?:{signer_re})'")
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
-                self.assertNotIn("glaeda-nightly-only-m4pro", route)
+                for lbl in NIGHTLY_ONLY_LABELS:
+                    self.assertNotIn(lbl, route)
                 if name not in PROMOTE_ROUTE:
                     self.assertTrue(route.rstrip(" }").endswith(tuple(f"'{lbl}'" for lbl in SIGNER_LABELS)), route)
 

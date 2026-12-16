@@ -393,6 +393,7 @@ NIGHTLY_ONLY_BUILDER_LABELS = (NIGHTLY_ONLY_BUILDER_LABEL, "mac-nightly-only-bui
 # one is idle: the same Release compile measured 7.8 min there against 11.0 min p50 on an M4 Pro. The M4 Pro
 # builders, then the plain label, stay the fallback, so the nightly never waits on this one host.
 NIGHTLY_ONLY_XL_BUILDER_LABEL = "glaeda-nightly-only-xl-builder"
+NIGHTLY_ONLY_XL_BUILDER_LABELS = (NIGHTLY_ONLY_XL_BUILDER_LABEL, "mac-nightly-only-xl-builder")
 
 
 # The builder read is the dedicated path's only network call: an org-wide runner list can page for minutes, and
@@ -434,9 +435,10 @@ def nightly_only_builder_route(builder: str, fallback: str,
         return [runner for runner in runners
                 if runner.get("status") == "online" and label in pool.runner_labels(runner)]
 
-    xl = carrying(NIGHTLY_ONLY_XL_BUILDER_LABEL)
-    if any(not runner.get("busy") for runner in xl):
-        return NIGHTLY_ONLY_XL_BUILDER_LABEL, f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` has an idle runner now"
+    for xl_label in reversed(NIGHTLY_ONLY_XL_BUILDER_LABELS):
+        xl = carrying(xl_label)
+        if any(not runner.get("busy") for runner in xl):
+            return xl_label, f"`{xl_label}` has an idle runner now"
     m4pro = carrying(builder)
     if any(not runner.get("busy") for runner in m4pro):
         return builder, f"`{builder}` has an idle runner now"
@@ -450,11 +452,14 @@ def rc_xl_builder_route(runners: Sequence[Mapping[str, Any]] | None) -> tuple[st
     hold the RC for a whole build: an empty answer leaves build-nightly-app on its plain nightly label."""
     if runners is None:
         return "", f"runners could not be read, so not `{NIGHTLY_ONLY_XL_BUILDER_LABEL}`"
-    xl = [runner for runner in runners
-          if runner.get("status") == "online" and NIGHTLY_ONLY_XL_BUILDER_LABEL in pool.runner_labels(runner)]
-    if any(not runner.get("busy") for runner in xl):
-        return NIGHTLY_ONLY_XL_BUILDER_LABEL, f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` has an idle runner now"
-    return "", f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` is {'busy' if xl else 'offline'}"
+    any_online = False
+    for xl_label in reversed(NIGHTLY_ONLY_XL_BUILDER_LABELS):
+        xl = [runner for runner in runners
+              if runner.get("status") == "online" and xl_label in pool.runner_labels(runner)]
+        any_online = any_online or bool(xl)
+        if any(not runner.get("busy") for runner in xl):
+            return xl_label, f"`{xl_label}` has an idle runner now"
+    return "", f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` is {'busy' if any_online else 'offline'}"
 
 
 def write_output(env: Mapping[str, str], values: Mapping[str, str], lines: Sequence[str]) -> None:

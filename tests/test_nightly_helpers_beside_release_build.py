@@ -107,7 +107,7 @@ class WorkflowStructureTests(unittest.TestCase):
         # Our nightly-only Macs, never Blacksmith (nightlies run only on our runners).
         self.assertIsNotNone(resolved.runs_on_cells, f"{INPUTS_JOB}: runs-on has a matrix value nothing resolves")
         runs_on = "\n".join(resolved.runs_on_cells)
-        self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
+        self.assertTrue(any(f"'{lbl}'" in runs_on for lbl in ("glaeda-nightly-only-m4pro", "mac-nightly-only")), runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
         # The only secret is the read token of the cmux-infra overlay step (live_ref_steps.py wires it after every

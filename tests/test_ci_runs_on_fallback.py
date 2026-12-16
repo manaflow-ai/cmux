@@ -772,7 +772,7 @@ def owned_pick_failures(name: str, job_id: str, jobs: dict, placer: str) -> list
     return failures
 
 
-BUILDER_LITERAL = re.compile(r"nightly-only-m4pro-builder|nightly-only-xl-builder|CI_NIGHTLY_ONLY_BUILDER_RUNNER")
+BUILDER_LITERAL = re.compile(r"(?:glaeda|mac)-nightly-only-(?:m4pro-|xl-)?builder|CI_NIGHTLY_ONLY_BUILDER_RUNNER")
 RC_FIRST_ATTEMPT = {"startsWith(github.ref, 'refs/heads/rc/')", "github.run_attempt == 1"}
 
 
@@ -784,7 +784,7 @@ def builder_literal_alternatives(runs_on: str) -> list[str]:
             if not BUILDER_LITERAL.search(alternative):
                 continue
             terms = {term.strip() for term in conjuncts(unwrap(alternative))}
-            if not ("nightly-only-xl-builder" in alternative and "m4pro-builder" not in alternative
+            if not ("nightly-only-xl-builder" in alternative and "m4pro-builder" not in alternative and "mac-nightly-only-builder" not in alternative
                     and "CI_NIGHTLY_ONLY_BUILDER_RUNNER" not in alternative and RC_FIRST_ATTEMPT <= terms):
                 hits.append(alternative.strip())
     if BUILDER_LITERAL.search(EXPRESSION.sub("", runs_on)):

@@ -1025,8 +1025,9 @@ new AsyncFunction('github', 'context', 'core', 'setTimeout', script)(github, con
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
         self.assertNotIn("macos", runs_on)
-        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro'", runs_on)
-        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"))
+        nightly_only = ("glaeda-nightly-only-m4pro", "mac-nightly-only")
+        self.assertTrue(any(f"vars.CI_NIGHTLY_ONLY_RUNNER == '{lbl}'" in runs_on for lbl in nightly_only), runs_on)
+        self.assertTrue(runs_on.endswith(tuple(f"|| vars.CI_NIGHTLY_ONLY_RUNNER || '{lbl}' }}}}" for lbl in nightly_only)), runs_on)
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         # decide for its pipeline output, and build-nightly-app, which retains the assets in a sign run;
