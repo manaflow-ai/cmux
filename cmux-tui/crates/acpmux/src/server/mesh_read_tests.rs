@@ -30,6 +30,36 @@ fn machine_b_with_env(env: Value) -> Arc<Hub> {
     Hub::new(config, store)
 }
 
+#[test]
+fn model_mesh_body_keeps_only_a_validated_inference_route() {
+    let params = json!({
+        "modelId": "particle-ai/particle-1",
+        "sessionId": "ignored",
+        "_meta": {
+            "traceparent": "ignored",
+            "acpmux": {"inferenceMode": "free_zdr", "harness": "cmux"}
+        }
+    });
+    let body: Value = serde_json::from_str(
+        &super::body(method::SESSION_SET_MODEL, &params),
+    )
+    .unwrap();
+    assert_eq!(body["params"]["modelId"], "particle-ai/particle-1");
+    assert_eq!(body["params"]["_meta"], json!({"acpmux": {"inferenceMode": "free_zdr"}}));
+    assert!(body["params"].get("sessionId").is_none());
+}
+
+#[test]
+fn model_mesh_body_rejects_an_untyped_inference_route() {
+    for mode in [json!(null), json!("paid"), json!("free\nheader: injected")] {
+        let params = json!({
+            "modelId": "particle-ai/particle-1",
+            "_meta": {"acpmux": {"inferenceMode": mode}}
+        });
+        assert!(super::body_checked(method::SESSION_SET_MODEL, &params).is_err());
+    }
+}
+
 /// A local client of machine B, to make its session and run a turn.
 async fn call(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
     call_as(hub, Origin::Local, m, params).await

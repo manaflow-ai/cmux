@@ -153,6 +153,20 @@ fn crossing(m: &str) -> &'static [&'static str] {
     }
 }
 
+/// The only session/set_model metadata that may cross the mesh. Keep this projection
+/// deliberately narrower than `_meta.acpmux`: routing and authorization metadata belongs to
+/// the daemon that owns the session. The inference mode is typed here as a second boundary
+/// check, because a hub request does not pass through the receiver's pane policy first.
+fn inference_mode(params: &Value) -> Result<Option<&str>, &'static str> {
+    let Some(mode) = params.pointer("/_meta/acpmux/inferenceMode") else {
+        return Ok(None);
+    };
+    match mode.as_str() {
+        Some(mode @ ("free" | "free_zdr" | "zdr")) => Ok(Some(mode)),
+        _ => Err("invalid _meta.acpmux.inferenceMode"),
+    }
+}
+
 /// The largest events page a read asks for first. The JSON of a page runs past its byte budget
 /// (`hub/paging.rs` counts records, not the reply around them), so this leaves the hub's 64 KiB
 /// room; a page that still does not fit is asked for again at half the budget.
@@ -258,6 +272,11 @@ async fn run_read(
     for key in crossing(m) {
         if let Some(value) = asked.and_then(|p| p.get(*key)) {
             params[*key] = value.clone();
+        }
+    }
+    if m == method::SESSION_SET_MODEL {
+        if let Some(mode) = inference_mode(&body).map_err(str::to_owned)? {
+            params["_meta"] = json!({"acpmux": {"inferenceMode": mode}});
         }
     }
     // A carrier stream takes the page the asker asked for, up to [`DIRECT_PAGE_BYTES`].
@@ -739,13 +758,23 @@ fn recipient(host: &str, key: &str) -> Target {
 
 /// The request body a read carries: the method and only the params the receiver takes.
 fn body(m: &str, params: &Value) -> String {
+    body_checked(m, params).expect("mesh body projection was validated")
+}
+
+fn body_checked(m: &str, params: &Value) -> Result<String, RpcError> {
     let mut picked = serde_json::Map::new();
     for key in crossing(m) {
         if let Some(value) = params.get(*key) {
             picked.insert((*key).to_owned(), value.clone());
         }
     }
-    json!({"version": 1, "method": m, "params": picked, "parts": true}).to_string()
+    if m == method::SESSION_SET_MODEL {
+        let mode = inference_mode(params).map_err(RpcError::invalid_params)?;
+        if let Some(mode) = mode {
+            picked.insert("_meta".into(), json!({"acpmux": {"inferenceMode": mode}}));
+        }
+    }
+    Ok(json!({"version": 1, "method": m, "params": picked, "parts": true}).to_string())
 }
 
 pub(crate) async fn read(
@@ -755,7 +784,7 @@ pub(crate) async fn read(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    read_body(mesh, host, key, body(m, params)).await
+    read_body(mesh, host, key, body_checked(m, params)?).await
 }
 
 async fn read_body(
@@ -835,7 +864,7 @@ async fn read_shared(
         client: Arc::as_ptr(&mesh).cast::<()>() as usize,
         host: host.to_owned(),
         session: key.to_owned(),
-        body: body(m, params),
+        body: body_checked(m, params)?,
     };
     hub.mesh_read_flights
         .flights
