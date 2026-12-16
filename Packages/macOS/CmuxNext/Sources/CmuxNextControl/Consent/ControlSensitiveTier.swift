@@ -144,7 +144,7 @@ public struct ControlSensitiveTier: Sendable {
         guard let argument = entry.argument else { return [entry.need] }
         let arguments = (params["args"] ?? params["arguments"])?.objectValue ?? [:]
         let wanted = Set(([argument] + (extraArguments[id] ?? [])).map(ControlRouter.foldedArgumentName))
-        let given = arguments.filter { !$0.value.isNull && !($0.value.stringValue?.isEmpty ?? false) }.keys
-        return given.contains { wanted.contains(ControlRouter.foldedArgumentName($0)) } ? [entry.need] : []
+        let present = arguments.filter { !$0.value.isNull && !($0.value.stringValue?.isEmpty ?? false) }.keys
+        return present.contains { wanted.contains(ControlRouter.foldedArgumentName($0)) } ? [entry.need] : []
     }
 }
