@@ -143,6 +143,43 @@ class CmuxReleasePrepareTests(unittest.TestCase):
         self.assertIn("DELETE repos/manaflow-ai/cmux/releases/444", plan.fix_command)
 
 
+    def test_prepare_from_latest_tip_auto_dispatches_universal_tui_when_intel_missing(self) -> None:
+        exec_log: list[list[str]] = []
+
+        def fake_api(path: str, *, method: str = "GET", payload=None):
+            if path == "releases?per_page=100" and method == "GET":
+                return 0, []
+            if path == "git/matching-refs/tags/v2.0.1" and method == "GET":
+                return 0, []
+            if path == "git/ref/heads/rc/v2.0.1" and method == "GET":
+                return 0, {"ref": "refs/heads/rc/v2.0.1", "object": {"type": "commit", "sha": SHA}}
+            if path == "releases" and method == "POST":
+                return 0, {"id": 929292}
+            raise AssertionError(f"unexpected api {method} {path}")
+
+        def fake_runner(argv, **kwargs):
+            exec_log.append(list(argv))
+            return cli.CommandResult(0, stdout="ok")
+
+        plan = cli.plan_prepare(
+            tag="v2.0.1",
+            from_ref=SHA,
+            variants="all",
+            ensure_tui=True,
+            tui_has_x86_64=lambda _sha, _ref: False,
+            execute=True,
+            api_call=fake_api,
+            runner=fake_runner,
+            target_build="501",
+        )
+        self.assertEqual(plan.status, "OK", plan.summary)
+        self.assertTrue(plan.details["dispatched_universal_tui_build"])
+        self.assertEqual(len(exec_log), 2)
+        self.assertEqual(exec_log[0][:4], ["gh", "workflow", "run", "cmux-tui-artifacts.yml"])
+        self.assertIn("rc_dry=intel", exec_log[0])
+        self.assertEqual(exec_log[1][:4], ["gh", "workflow", "run", "release.yml"])
+
+
 class CmuxReleaseCheckAndPublishTests(unittest.TestCase):
     def _fixture(self, *, tag_sha: str | None = SHA):
         run_id = 497200001

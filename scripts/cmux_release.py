@@ -170,6 +170,8 @@ def plan_prepare(
     reuse_rc_helper: bool = False,
     replace_unpublished_tag: bool = False,
     skip_preflight: bool = False,
+    ensure_tui: bool = True,
+    tui_has_x86_64: Callable[[str, str], bool] | None = None,
     execute: bool = False,
     api_call: Callable[..., tuple[int, Any]] = default_gh_api,
     runner: Callable[..., CommandResult] = default_exec,
@@ -400,6 +402,35 @@ def plan_prepare(
             draft_id = str(created["id"])
             draft_action = "created"
 
+    # 7b. For latest-tip prepares requiring x86_64/universal, auto-kick cmux-tui-artifacts.yml
+    # (rc_dry=intel) when Intel companions are not yet published for this commit/tree, so
+    # preparing from a fresh feat-cmux-next tip stays a single frictionless command.
+    dispatched_universal_tui = False
+    if ensure_tui and variants != "arm64":
+        has_intel = True
+        if tui_has_x86_64 is not None:
+            has_intel = bool(tui_has_x86_64(prepare_sha, rc_branch))
+        if not has_intel:
+            tui_cmd = [
+                "gh", "workflow", "run", "cmux-tui-artifacts.yml",
+                "--repo", REPO,
+                "--ref", rc_branch,
+                "-f", "rc_dry=intel",
+            ]
+            commands.append(tui_cmd)
+            if execute:
+                tres = runner(tui_cmd, timeout=60)
+                if tres.returncode != 0:
+                    return ReleasePlan(
+                        action="prepare",
+                        status="FAIL",
+                        execute=execute,
+                        summary=f"failed to dispatch cmux-tui-artifacts.yml (rc_dry=intel): {tres.stderr.strip() or tres.stdout.strip()}",
+                        commands=commands,
+                        exit_code=2,
+                    )
+            dispatched_universal_tui = True
+
     # 8. Dispatch release.yml with all pins explicitly bound.
     dispatch_cmd = [
         "gh", "workflow", "run", "release.yml",
@@ -445,6 +476,7 @@ def plan_prepare(
             "variants": variants,
             "reuse_rc_helper": reuse_rc_helper,
             "preflight": preflight_summary,
+            "dispatched_universal_tui_build": dispatched_universal_tui,
         },
         exit_code=0,
     )
@@ -587,6 +619,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Delete a stale UNPUBLISHED tag pointing elsewhere before preparing (never touches published releases)",
     )
     p_prep.add_argument("--skip-preflight", action="store_true", help="Skip local release_publish_preflight.py check")
+    p_prep.add_argument(
+        "--no-ensure-tui",
+        action="store_true",
+        help="Do not auto-dispatch cmux-tui-artifacts.yml (rc_dry=intel) when Intel TUI companions are missing",
+    )
     p_prep.add_argument("--execute", action="store_true", help="Perform writes/dispatches (default is read-only dry-run)")
     p_prep.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON plan")
 
@@ -613,6 +650,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             reuse_rc_helper=args.reuse_rc_helper,
             replace_unpublished_tag=args.replace_unpublished_tag,
             skip_preflight=args.skip_preflight,
+            ensure_tui=not args.no_ensure_tui,
             execute=args.execute,
         )
     else:
