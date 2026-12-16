@@ -2210,7 +2210,7 @@ jobs:
           grep -q '^restore_go()' "$tool" 2>/dev/null || exit 0
           version="$(awk '$1 == "toolchain" && $2 ~ /^go[0-9]+[.][0-9]+[.][0-9]+$/ {print substr($2,3); exit}' daemon/remote/go.mod)"
           [[ -n "$version" ]] || exit 0
-          CI_TIMEOUT_IMPL=perl bash "$GITHUB_WORKSPACE/scripts/ci/timeout.sh" --kill-after=2s 12s bash "$tool" restore go "$version" || true
+          CI_TIMEOUT_IMPL=perl bash "$GITHUB_WORKSPACE/scripts/ci/timeout.sh" --kill-after=2s 60s bash "$tool" restore go "$version" || true
       - &x51
         name: Set up Go for the SSH daemon assets
         if: *same-if-3

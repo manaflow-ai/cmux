@@ -63,7 +63,7 @@ class NightlyGoCacheRestore(unittest.TestCase):
             with self.subTest(fail=fail):
                 calls, budget = self.run_restore("go 1.25.0\ntoolchain go1.26.10\n", fail=fail)
                 self.assertEqual(calls, ["restore", "go", "1.26.10"])
-                self.assertEqual(budget, "--kill-after=2s 12s")
+                self.assertEqual(budget, "--kill-after=2s 60s")
 
     def test_old_cache_script_or_missing_exact_toolchain_preserves_setup_go(self):
         self.assertEqual(self.run_restore("toolchain go1.26.10\n", supported=False), ([], None))
