@@ -2,6 +2,7 @@ package import AppKit
 package import CmuxNextDesign
 package import CmuxNextLayout
 package import CmuxNextSidebar
+import CmuxNextTabs
 
 /// Owns one drag preview as the pointer moves between layouts, strips and empty Dock pages.
 @MainActor
@@ -87,7 +88,6 @@ extension TabDragPayload {
         }
     }
 }
-
 
 extension SidebarTabDropHit {
     package func proposal(rootIndex: (DropPosition) -> Int?) -> TabDropProposal {
