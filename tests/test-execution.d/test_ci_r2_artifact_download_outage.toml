@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_r2_artifact_download_outage.py"
+lane = "linux-guard"
