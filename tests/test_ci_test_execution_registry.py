@@ -1451,5 +1451,151 @@ class LaneRunnerTests(unittest.TestCase):
         self.assertIn("tests/test_normalize_pbxproj.py", discovered)
 
 
+
+class RegistryValidationCostTests(unittest.TestCase):
+    """Agent preflight gives the validator 30 s, and it took 28-45 s on real pull requests
+    (2026-12-15, runs 49674393630 and 49674408464: "timed out after 30s"): it re-read every
+    workflow file once per unregistered test, and read the base registry one `git show` per
+    fragment, which a blobless clone turns into one fetch per file. The cost is bounded by how
+    the work is shaped, so a slow runner cannot make it flaky, and the verdict is the old one."""
+
+    WORKFLOWS = {
+        "a.yml": "jobs:\n  a:\n    steps:\n      - run: python3 tests/test_one.py && python3 tests/test_one_more.py\n",
+        "b.yml": "jobs:\n  b:\n    steps:\n      - run: python3 tests/test_two.py  # and tests/test_on.py\n",
+        "c.yml": "jobs:\n  c:\n    steps:\n      - run: python3 xtests/test_three.pyc\n",
+        "d.yaml": "jobs:\n  d:\n    steps:\n      - run: echo tests/\n",
+    }
+    STEPS = "[[step]]\nrun = 'python3 tests/test_step.py'\n"
+    STEP_ENTRY = "run = 'python3 tests/nested/tests/test_deep.py'\n"
+    FRAGMENTS = 8
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(prefix="cmux-registry-cost-"))
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.git("init", "-q", "-b", "main")
+        for name, text in self.WORKFLOWS.items():
+            self.write(f".github/workflows/{name}", text)
+        self.write("ci/steps.toml", self.STEPS)
+        self.write("ci/steps.d/deep.toml", self.STEP_ENTRY)
+        self.registered = [f"tests/test_reg_{index}.py" for index in range(self.FRAGMENTS)]
+        self.unrun = [f"tests/test_unrun_{index}.py" for index in range(12)]
+        for name in ("one", "one_more", "on", "two", "three", "step", "deep"):
+            self.write(f"tests/test_{name}.py", "")
+        for path in [*self.registered, *self.unrun]:
+            self.write(path, "")
+        for index, path in enumerate(self.registered):
+            # A fragment with CRLF line ends: read from git as `git show` through text=True read it.
+            end = "\r\n" if index == 3 else "\n"
+            self.write(f"tests/test-execution.d/{registry.entry_name(path)}",
+                       end.join(["[[test]]", f'path = "{path}"', 'lane = "manual"', 'reason = "by hand"', ""]))
+        self.base = self.commit("base")
+        self.git("checkout", "-q", "-b", "feature")
+        self.write("tests/test_new.py", "")
+        self.write("tests/test_dead.py", "")
+        self.write(f"tests/test-execution.d/{registry.entry_name('tests/test_dead.py')}",
+                   '[[test]]\npath = "tests/test_dead.py"\nlane = "linux-guard"\n')
+        self.commit("feature: a test no step runs, registered linux-guard")
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-c", "user.email=ci@example.com", "-c", "user.name=ci",
+                               "-c", "core.autocrlf=false", *args],
+                              cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, path: str, text: str) -> None:
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def test_each_workflow_file_is_read_at_most_once_per_validation(self) -> None:
+        reads: dict[str, int] = {}
+        real = Path.read_text
+
+        def counting(path: Path, *args, **kwargs):
+            reads[str(path)] = reads.get(str(path), 0) + 1
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", counting):
+            errors, _, _ = validator.registry_findings(self.repo, self.base)
+        self.assertTrue(errors, "the fixture must reach the base-tree judgement")
+        workflow_reads = {path: count for path, count in reads.items()
+                          if "/.github/workflows/" in path or "/ci/steps" in path}
+        self.assertTrue(workflow_reads)
+        self.assertEqual({path: count for path, count in workflow_reads.items() if count > 1}, {},
+                         "a workflow or step file was read more than once in one validation")
+
+    def test_the_base_registry_is_read_in_a_bounded_number_of_git_calls(self) -> None:
+        calls: list[list[str]] = []
+        real = subprocess.Popen
+
+        def counting(args, *rest, **kwargs):
+            if list(args)[:1] == ["git"]:
+                calls.append(list(args))
+            return real(args, *rest, **kwargs)
+
+        with mock.patch.object(subprocess, "Popen", side_effect=counting):
+            entries = registry.load_tree_at(self.repo, self.base)
+        self.assertEqual(len(entries), self.FRAGMENTS)
+        self.assertLessEqual(len(calls), 4, f"{self.FRAGMENTS} fragments took {len(calls)} git calls: {calls}")
+
+    def test_the_base_registry_reads_as_git_show_read_it(self) -> None:
+        names = self.git("ls-tree", "--name-only", self.base, "--", "tests/test-execution.d/").splitlines()
+        shown = [(name, subprocess.run(["git", "show", f"{self.base}:{name}"], cwd=self.repo, check=True,
+                                       capture_output=True, text=True).stdout) for name in sorted(names)]
+        self.assertEqual(registry.registry_sources_at(self.repo, self.base), shown)
+
+    def test_a_path_is_found_exactly_where_a_substring_scan_finds_it(self) -> None:
+        text = "\n".join([*self.WORKFLOWS.values(), self.STEPS, self.STEP_ENTRY,
+                          "tests/tests/test_x.py", "atests/test_y.py.bak", "tests/test_z", "tests/ test_w.py"])
+        index = validator.PathIndex(text)
+        candidates = ["tests/test_one.py", "tests/test_on.py", "tests/test_o", "tests/test_one_more.py",
+                      "tests/test_three.py", "tests/test_three.pyc", "tests/test_deep.py", "tests/test_x.py",
+                      "tests/tests/test_x.py", "tests/test_y.py", "tests/test_y.py.bak", "tests/test_z.py",
+                      "tests/test_z", "tests/test_w.py", "tests/ test_w.py", "tests/", "test_one.py",
+                      "tests/test_missing.py", "tests/test_step.py", "tests/test_on.py  ", ""]
+        for path in candidates:
+            self.assertEqual(path in index, path in text, path)
+
+    def test_the_workflow_named_for_each_test_is_the_first_whose_text_runs_it(self) -> None:
+        workflows = self.repo / ".github" / "workflows"
+        steps = [self.repo / "ci" / "steps.toml", *sorted((self.repo / "ci" / "steps.d").glob("*.toml"))]
+
+        def scan(path: str) -> str | None:
+            for workflow in sorted(workflows.glob("*.y*ml")):
+                if path in workflow.read_text(encoding="utf-8"):
+                    return workflow.name
+            return "pr-pipeline.yml" if any(path in step.read_text(encoding="utf-8") for step in steps) else None
+
+        texts = validator.WorkflowTexts(workflows)
+        for test in sorted((self.repo / "tests").glob("test_*.py")):
+            path = test.relative_to(self.repo).as_posix()
+            self.assertEqual(validator.workflow_running(path, workflows, texts), scan(path), path)
+            self.assertEqual(validator.workflow_running(path, workflows), scan(path), path)
+
+    def test_the_verdict_is_unchanged(self) -> None:
+        env = {**os.environ, "GITHUB_ACTIONS": "true"}
+        env.pop("GITHUB_STEP_SUMMARY", None)
+        result = subprocess.run([sys.executable, "-I", str(VALIDATOR), "--repo-root", str(self.repo),
+                                 "--base-sha", self.base], cwd=self.repo, capture_output=True, text=True,
+                                env=env, stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        errors = [line for line in result.stderr.splitlines() if line.startswith("  - ")]
+        self.assertEqual(len(errors), 1, result.stdout + result.stderr)
+        self.assertIn("tests/test_dead.py: linux-guard lane is not run by any workflow", errors[0])
+        out = result.stdout
+        for path, workflow in (("tests/test_one.py", "a.yml"), ("tests/test_on.py", "b.yml"),
+                               ("tests/test_three.py", "c.yml"), ("tests/test_step.py", "pr-pipeline.yml"),
+                               ("tests/test_deep.py", "pr-pipeline.yml")):
+            self.assertIn(f"Lane derived from .github/workflows/{workflow}, which already runs {path}.", out)
+        for path in [*self.unrun, "tests/test_new.py"]:
+            self.assertIn(f"No workflow runs {path} directly", out)
+        self.assertIn("tests/test_new.py: added by this pull request with no execution registry entry", out)
+        self.assertIn("tests/test_unrun_0.py: test exists but has no execution registry entry", out)
+
+
 if __name__ == "__main__":
     unittest.main()

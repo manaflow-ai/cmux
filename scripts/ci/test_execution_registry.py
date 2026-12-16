@@ -201,16 +201,36 @@ def extract_tree_at(root: Path, ref: str, paths: list[str], dest: Path) -> None:
 
 def registry_sources_at(root: Path, ref: str) -> list[tuple[str, str]]:
     """registry_sources for the tree of `ref`, read with git (a base commit has no checkout)."""
-    sources: list[tuple[str, str]] = []
     prefetch_at(root, ref, [LEGACY, f"{FRAGMENTS}/"])
-    names = _git(root, "ls-tree", "--name-only", ref, "--", LEGACY, f"{FRAGMENTS}/").splitlines()
-    if LEGACY in names:
-        sources.append((LEGACY, _git(root, "show", f"{ref}:{LEGACY}")))
-    for name in sorted(name for name in names if FRAGMENT_PATH_RE.fullmatch(name)):
-        sources.append((name, _git(root, "show", f"{ref}:{name}")))
-    if not sources:
+    oids: dict[str, str] = {}
+    for line in _git(root, "ls-tree", ref, "--", LEGACY, f"{FRAGMENTS}/").splitlines():
+        meta, _, name = line.partition("\t")
+        oids[name] = meta.split()[2]
+    names = ([LEGACY] if LEGACY in oids else []) + sorted(name for name in oids if FRAGMENT_PATH_RE.fullmatch(name))
+    if not names:
         raise ValueError(f"{ref}: no test execution registry")
-    return sources
+    # One `git cat-file --batch` for every file: a `git show` per fragment cost a process each (~0.2 s
+    # in a large checkout, 30 of them), and agent preflight gives the whole validator 30 s.
+    return list(zip(names, read_blobs(root, [oids[name] for name in names])))
+
+
+def read_blobs(root: Path, oids: list[str]) -> list[str]:
+    """The text of each blob in `oids`, read by one `git cat-file --batch`, decoded as `git show`
+    through `text=True` decoded it: UTF-8 with universal newlines."""
+    output = subprocess.run(["git", "cat-file", "--batch"], cwd=root, check=True, capture_output=True,
+                            input="".join(f"{oid}\n" for oid in oids).encode()).stdout
+    texts: list[str] = []
+    offset = 0
+    for oid in oids:
+        end = output.index(b"\n", offset)
+        header = output[offset:end].decode().split()
+        if len(header) != 3 or header[0] != oid or header[1] != "blob":
+            raise ValueError(f"{oid}: git cat-file gave {' '.join(header)!r}")
+        size = int(header[2])
+        text = output[end + 1:end + 1 + size].decode("utf-8")
+        texts.append(text.replace("\r\n", "\n").replace("\r", "\n"))
+        offset = end + 1 + size + 1
+    return texts
 
 
 def parse_sources(sources: list[tuple[str, str]]) -> list[dict[str, object]]:
