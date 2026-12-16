@@ -49,7 +49,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
 
 [[test]]
 path = "tests/test_agent_instructions.py"
@@ -1111,7 +1112,8 @@ lane = "macos-cli-no-socket"
 
 [[test]]
 path = "tests/test_onboarding_splash_lead_in_parity.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_onboarding_splash_lead_in_parity.py"
 
 [[test]]
 path = "tests/test_one_agent_cursor.py"
@@ -1570,7 +1572,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_signed_app_canary_new_page.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_signed_app_canary_new_page.py"
 
 [[test]]
 path = "tests/test_signer_admission_twin.py"

@@ -657,9 +657,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const turnEnd = useRef<{ capture?: TurnEndCapture; end?: TurnEndFold }>({});
   const committedRowsRef = useRef<readonly CommittedRow[]>([]);
   const preCommitAnchorRef = useRef<PreCommitAnchor | null>(null);
+  const preCommitVirtualizerDeltaRef = useRef(0);
+  const prevHoldOffsetRef = useRef(0);
   const topInsetRef = useRef(topInset);
   const readTurnEnd = useCallback((before: TurnRows, next: TurnRows) => {
     const el = scroller.current;
+    const virtualizerDelta = preCommitVirtualizerDeltaRef.current;
+    preCommitVirtualizerDeltaRef.current = 0;
     if (
       before.sessionId === next.sessionId &&
       el &&
@@ -677,6 +681,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         el.scrollTop,
         topInsetRef.current,
         committedRowsRef.current,
+        virtualizerDelta,
       );
     } else {
       preCommitAnchorRef.current = null;
@@ -856,7 +861,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [recordProgrammaticWrite],
   );
   const noteProgrammaticWrite = useCallback(
-    (landed: number) => {
+    (landed: number, delta?: number) => {
+      if (delta !== undefined && delta !== 0) {
+        preCommitVirtualizerDeltaRef.current += delta;
+      }
       recordProgrammaticWrite(landed);
     },
     [recordProgrammaticWrite],
@@ -1674,7 +1682,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const scrollH = Math.max(rawScrollH, placedLayoutRef.current.totalHeight);
       const loadedHeight = Math.max(0, scrollH - origin - newerRoomPx);
       const fill = loadedHeight <= viewH + 1;
-      const under = Math.max(0, (measured ? measured.top : el.scrollTop) - origin);
+      const visualOrigin = Math.max(0, origin - holdOffsetRef.current);
+      const under = Math.max(0, (measured ? measured.top : el.scrollTop) - visualOrigin);
       const firstId = curRows[0]?.id ?? "";
       const key = `${firstId}:${historyFrom ?? ""}`;
       olderAsk.check(
@@ -1714,6 +1723,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     readingAnchorRef.current = null;
     committedRowsRef.current = [];
     preCommitAnchorRef.current = null;
+    preCommitVirtualizerDeltaRef.current = 0;
+    prevHoldOffsetRef.current = 0;
     cancelResizeRestore();
     openAtSettleUntilRef.current = 0;
     disclosureOpenUntilRef.current = 0;
@@ -2049,10 +2060,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       rows.length > 0;
     const el = scroller.current;
 
+    const holdChanged = Math.abs(holdOffset - prevHoldOffsetRef.current) > 0.5;
+    prevHoldOffsetRef.current = holdOffset;
+
     if (canAdjust && el && el.clientHeight > 0 && !userScrollIntent(el).isScrollbarDragging()) {
       const viewH = el.clientHeight > 0 ? el.clientHeight : boxHeightRef.current;
       const totalH = Math.max(el.scrollHeight, virtualApi.getTotalSize(), placedLayoutRef.current.totalHeight);
-      const ceiling = Math.max(olderRoomPx, totalH - newerRoomRef.current - viewH);
+      // Visual start of row 0 shifts by `-holdOffset` while TanStack Virtual defers a wheel-time
+      // prepend adjustment; clamping against raw `olderRoomPx` snapped the viewport downward by `+holdOffset`.
+      const effectiveOlderFloor = Math.max(0, olderRoomPx - holdOffset);
+      const ceiling = Math.max(effectiveOlderFloor, totalH - newerRoomRef.current - viewH);
       const pinned = pinnedAnchorRef.current?.sessionId === sessionId ? pinnedAnchorRef.current : null;
       let nextTop: number | undefined;
       if (pinned && olderChanged) {
@@ -2061,7 +2078,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           const measurements = virtualApi.getMeasurements();
           const item = pinnedIdx < measurements.length ? measurements[pinnedIdx] : undefined;
           if (item) {
-            nextTop = Math.max(olderRoomPx, Math.min(ceiling, item.start - holdOffsetRef.current - pinned.screenY));
+            nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - pinned.screenY));
           }
         }
       } else if (preCommit && preCommit.sessionId === sessionId) {
@@ -2072,10 +2089,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           if (item) {
             nextTop = computeRelativeAnchorTarget({
               snapshot: preCommit,
-              postCommitStart: item.start - holdOffsetRef.current,
+              postCommitStart: item.start - holdOffset,
               liveScrollTop: el.scrollTop,
-              olderRoomPx,
+              olderRoomPx: effectiveOlderFloor,
               ceiling,
+              structuralChange: edgeKeysChanged || olderChanged || holdChanged,
             });
           }
         }
@@ -2086,10 +2104,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           const measurements = virtualApi.getMeasurements();
           const item = anchorIdx < measurements.length ? measurements[anchorIdx] : undefined;
           if (item) {
-            nextTop = Math.max(olderRoomPx, Math.min(ceiling, item.start - holdOffsetRef.current - anchor.screenY));
+            nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, item.start - holdOffset - anchor.screenY));
           }
         } else if (!edgeKeysChanged) {
-          nextTop = Math.max(olderRoomPx, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
+          nextTop = Math.max(effectiveOlderFloor, Math.min(ceiling, lastScrollTopRef.current + deltaOlder));
         }
       }
       if (nextTop !== undefined && Math.abs(el.scrollTop - nextTop) > 0.5) {
@@ -2101,7 +2119,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
     }
 
-    committedRowsRef.current = released ? [] : captureCommittedRows(virtualItems, rows, holdOffset);
+    // Clear any virtualizer write delta emitted during this commit's `_willUpdate()` so it never
+    // bleeds into the next commit's `<BeforeCommit>` snapshot.
+    preCommitVirtualizerDeltaRef.current = 0;
+    committedRowsRef.current = released ? [] : captureCommittedRows(virtualItems, rows);
   }, [
     sessionId,
     olderRoomPx,
@@ -2607,7 +2628,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         // Keep wheel/momentum flings out of unloaded older/newer reserve space while letting a
         // scrollbar-thumb drag scrub freely across the full track.
         if (!draggingThumbRef.current && !userScrollIntent(el).isScrollbarDragging()) {
-          const floor = olderRoomRef.current;
+          const floor = Math.max(0, olderRoomRef.current - holdOffsetRef.current);
           const loadedMaxTop = Math.max(floor, domMaxTop - newerRoomRef.current);
           if (floor > 0.5 && top < floor - 0.5) {
             top = writeProgrammaticScrollTop(el, floor, "anchor");

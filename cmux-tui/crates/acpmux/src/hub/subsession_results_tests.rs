@@ -23,3 +23,40 @@ fn a_turn_end_is_done_failed_or_cancelled() {
     assert_eq!(end_state(Some("failed")), "failed");
     assert_eq!(end_state(None), "failed");
 }
+
+#[tokio::test]
+async fn report_to_parent_links_subsession_into_lane_reports() {
+    use crate::config::{Config, StoreMode};
+    use crate::hub::{Hub, subsessions::StartRequest};
+    use crate::store::{MemoryStore, SessionMeta};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let mut cfg: Config = serde_json::from_value(json!({})).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let hub = Arc::new(Hub::new(cfg, Box::new(MemoryStore::default())));
+    let make = |id: &str| {
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "gemini",
+            "cwd": "/tmp",
+            "status": "ready",
+            "createdAt": 1,
+            "updatedAt": 1
+        }))
+        .unwrap();
+        let s = hub.insert_test_session(meta);
+        hub.save_meta(&s);
+        s
+    };
+    let parent = make("parent-gemini");
+    let child_reactive = make("child-reactive");
+    let child_silent = make("child-silent");
+
+    assert!(!StartRequest::default().report_to_parent);
+    hub.lane_link(&parent.id, &child_reactive.id, true);
+    assert_eq!(hub.lane_report_parent(&child_reactive.id).as_deref(), Some("parent-gemini"));
+    assert_eq!(hub.lane_report_parent(&child_silent.id), None);
+}

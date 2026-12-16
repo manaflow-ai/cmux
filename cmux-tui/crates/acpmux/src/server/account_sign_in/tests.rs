@@ -304,12 +304,103 @@ fn a_one_login_agent_is_decided_by_its_own_store_not_the_rows() {
         );
     }
     assert!(
-        !one_login(Agent::Antigravity) && one_login(Agent::OpenCode) && one_login(Agent::Github)
+        !one_login(Agent::Codex)
+            && !one_login(Agent::Claude)
+            && !one_login(Agent::Antigravity)
+            && one_login(Agent::OpenCode)
+            && one_login(Agent::Github)
     );
-    assert!(!one_login(Agent::Codex) && !one_login(Agent::Claude));
     assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
     assert_eq!(agent_of("opencode"), Some(Agent::OpenCode));
     assert_eq!(agent_of("gemini"), None);
+}
+
+/// Antigravity's multi-account sign-in passes `--gemini-dir <home>` to `agy acp --login`,
+/// keeps each account's token and email isolated from `~/.gemini`, and signs out only that home.
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_add_passes_gemini_dir_and_keeps_accounts_isolated() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = dir("agy-multi");
+    let primary_store = root.join(".gemini");
+    std::fs::create_dir_all(primary_store.join("antigravity-cli")).unwrap();
+    std::fs::write(
+        primary_store.join("antigravity-cli/antigravity-oauth-token"),
+        r#"{"token":{"access_token":"p"},"auth_method":"oauth","id_token_email":"primary@example.com"}"#,
+    )
+    .unwrap();
+
+    let second_home = account_home(&root, "antigravity-2");
+    let file = add_file("antigravity", "Antigravity 2", &second_home).expect("route file");
+    assert_eq!(file.provider(), "antigravity");
+    let made = make_home(&file).expect("make home");
+    assert!(made && second_home.is_dir());
+
+    let args_log = root.join("agy.args");
+    let program = root.join("agy");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$@\" > '{}'\n\
+             dir=''\n\
+             prev=''\n\
+             for a in \"$@\"; do\n\
+               if [ \"$prev\" = '--gemini-dir' ]; then dir=\"$a\"; fi\n\
+               prev=\"$a\"\n\
+             done\n\
+             echo 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s2 to sign in'\n\
+             read code\n\
+             [ -n \"$dir\" ] || exit 2\n\
+             mkdir -p \"$dir/antigravity-cli\"\n\
+             printf '{{\"token\":{{\"access_token\":\"s\"}},\"auth_method\":\"oauth\",\"id_token_email\":\"second@example.com\"}}' > \"$dir/antigravity-cli/antigravity-oauth-token\"\n\
+             exit 0\n",
+            args_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let m = Machine { root: root.clone(), home: root.clone() };
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+
+    // Before sign-in, the isolated home is signed out (never inherits ~/.gemini's token).
+    let before = super::super::accounts::antigravity_login(Some(&second_home));
+    assert!(!before.signed_in);
+    assert_eq!(before.email, None);
+
+    let started = login::start_in_flow(
+        &m,
+        &cli,
+        Agent::Antigravity,
+        Some(&second_home),
+        None,
+        login::Flow::Default,
+    )
+    .await
+    .expect("started");
+    let finished = login::finish(&started.login_id, Some("auth-code-2"), None).await.expect("done");
+    assert!(finished.signed_in);
+    assert_eq!(finished.store, second_home);
+
+    let argv: Vec<String> =
+        std::fs::read_to_string(&args_log).unwrap().lines().map(str::to_owned).collect();
+    assert_eq!(argv, vec!["acp", "--login", "--gemini-dir", &second_home.display().to_string()]);
+
+    let second = super::super::accounts::antigravity_login(Some(&second_home));
+    assert!(second.signed_in);
+    assert_eq!(second.email.as_deref(), Some("second@example.com"));
+    let primary = super::super::accounts::antigravity_login(Some(&primary_store));
+    assert!(primary.signed_in);
+    assert_eq!(primary.email.as_deref(), Some("primary@example.com"));
+
+    // Signing out the secondary account removes only its token, leaving the primary store intact.
+    login::sign_out_in(&cli, Agent::Antigravity, Some(&second_home)).await.expect("sign out");
+    assert!(!super::super::accounts::antigravity_login(Some(&second_home)).signed_in);
+    assert!(super::super::accounts::antigravity_login(Some(&primary_store)).signed_in);
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Antigravity's start, as `sign_in {family: "antigravity"}` runs it: its own Google page, a
@@ -632,7 +723,15 @@ printf '%s|%s|%s\n' "$HOME" "$GEMINI_HOME" "$*" >> "$TEST_LOG"
 case " $* " in
   *" --login "*)
     printf '%s\n' 'Open https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=s1'
-    read code
+    read code || exit 1
+    test "$3" = "--gemini-dir" && test "$4" = "$GEMINI_HOME" || exit 2
+    store="$4"
+    if [ "$code" = second ]; then
+        test -L "$HOME/.gemini" || exit 5
+        store="$HOME/.gemini"
+    fi
+    mkdir -p "$store/antigravity-cli" || exit 3
+    printf '{"id_token_email":"%s@example.com"}' "$code" > "$store/antigravity-cli/antigravity-oauth-token" || exit 4
     exit 0
     ;;
   *)
@@ -655,18 +754,23 @@ esac
     std::fs::create_dir_all(&first).unwrap();
     std::fs::create_dir_all(&second).unwrap();
 
+    // A profile can supply the store without a separate account-home argument.
+    let mut profile = cli.clone();
+    profile.env.insert("GEMINI_HOME".into(), first.display().to_string());
     let started_first = login::start_in_flow(
         &machine,
-        &cli,
+        &profile,
         Agent::Antigravity,
-        Some(&first),
+        None,
         None,
         login::Flow::Default,
     )
     .await
     .expect("first account sign-in started");
     assert!(started_first.needs_code);
-    assert!(cancel(&started_first.login_id));
+    let done = login::finish(&started_first.login_id, Some("first"), None).await.unwrap();
+    assert!(done.signed_in);
+    assert_eq!(done.store, first);
 
     let started_second = login::start_in_flow(
         &machine,
@@ -679,22 +783,17 @@ esac
     .await
     .expect("second account sign-in started");
     assert!(started_second.needs_code);
-    assert!(cancel(&started_second.login_id));
+    let done = login::finish(&started_second.login_id, Some("second"), None).await.unwrap();
+    assert!(done.signed_in);
+    assert_eq!(done.store, second);
 
     let lines = std::fs::read_to_string(&log).unwrap();
     assert!(lines.contains(&format!("{}|{}|", root.display(), first.display())), "{lines}");
-    assert!(lines.contains(&format!("{}|{}|", root.display(), second.display())), "{lines}");
+    let private = login::antigravity_home::private_home_of(&second);
+    assert!(lines.contains(&format!("{}|{}|", private.display(), second.display())), "{lines}");
 
     for store in [&first, &second] {
         assert!(lines.contains(&format!("--gemini-dir {}", store.display())), "{lines}");
-    }
-    for (home, email) in [(&first, "first@example.com"), (&second, "second@example.com")] {
-        std::fs::create_dir_all(home.join("antigravity-acp")).unwrap();
-        std::fs::write(
-            home.join("antigravity-acp/acp_token.json"),
-            format!(r#"{{"email":"{email}"}}"#),
-        )
-        .unwrap();
     }
     for (id, home, name) in
         [("antigravity-2", &first, "Antigravity 2"), ("antigravity-3", &second, "Antigravity 3")]
@@ -718,8 +817,8 @@ esac
     login::sign_out_in(&cli, Agent::Antigravity, Some(&first))
         .await
         .expect("first account signs out");
-    assert!(!first.join("antigravity-acp/acp_token.json").exists());
-    assert!(second.join("antigravity-acp/acp_token.json").exists());
+    assert!(!first.join("antigravity-cli/antigravity-oauth-token").exists());
+    assert!(second.join("antigravity-cli/antigravity-oauth-token").exists());
     let remaining =
         super::super::accounts::list(Some(&routes_dir), &state_dir, &routes::Bindings::default());
     let first_row = remaining.iter().find(|a| a["id"] == "antigravity-2").unwrap();

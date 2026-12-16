@@ -451,8 +451,7 @@ reason = "Red at feat-cmux-next b8a52340 (fork-reachable owned labels (pr-router
 
 [[test]]
 path = "tests/test_ci_fork_runner_routing.py"
-lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (fork runner routing assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_frame_pacing_app_rpc.py"
@@ -603,15 +602,18 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_incident_receipt_observation.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_receipt_observation.py"
 
 [[test]]
 path = "tests/test_ci_incident_receipt_replay.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_receipt_replay.py"
 
 [[test]]
 path = "tests/test_ci_incident_web_control.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_web_control.py"
 
 [[test]]
 path = "tests/test_ci_infra_overlay_retired.py"
@@ -1123,7 +1125,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_perf_cron_regression_freshness.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_perf_cron_regression_freshness.py"
 
 [[test]]
 path = "tests/test_ci_persisted_formats.py"
@@ -1879,7 +1882,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_updater_model.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_updater_model.py"
 
 [[test]]
 path = "tests/test_ci_upload_artifact_retention.py"
