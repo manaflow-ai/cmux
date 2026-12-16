@@ -30,10 +30,6 @@ path = "tests/test_check_ghostty_zig_workflows.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_check_main_thread_probes.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_check_no_godfiles_prefetch.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_check_no_godfiles_prefetch.py"

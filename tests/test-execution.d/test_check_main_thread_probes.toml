@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_check_main_thread_probes.py"
+lane = "linux-guard"
