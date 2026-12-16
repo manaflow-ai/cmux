@@ -107,6 +107,11 @@ struct AppIconPreview: View {
         let ringInset = Self.ringGap + Self.ringWidth
         image
             .frame(width: side, height: side)
+            // A hairline on the icon's mask, so a light icon still has an edge on the light card.
+            .overlay {
+                RoundedRectangle(cornerRadius: side * 0.224, style: .continuous)
+                    .strokeBorder(theme.colors.separator, lineWidth: 0.5)
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: side * 0.224 + ringInset, style: .continuous)
                     .strokeBorder(theme.colors.accent, lineWidth: Self.ringWidth)

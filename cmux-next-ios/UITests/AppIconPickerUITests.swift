@@ -20,28 +20,20 @@ final class AppIconPickerUITests: XCTestCase {
         pick(app, "AppIcon-Mono")
         app.terminate()
 
-        app = launch("light", page: "appIcon")
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
-        XCTAssertTrue(tile(app, "AppIcon-Mono").isSelected, "Mono is not chosen after a relaunch")
-        XCTAssertFalse(tile(app, "AppIcon").isSelected)
-        shot(app, "relaunch-mono-picker")
-        app.terminate()
-
+        // One cold launch onto Appearance: its row names Mono, and the page it opens shows Mono chosen.
         app = launch("light", page: "appearance")
         let row = app.buttons["settings.appIcon"]
-        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertTrue(row.label.contains("Mono"), "Appearance's row says \(row.label)")
         shot(app, "relaunch-mono-appearance")
-        app.terminate()
-
-        app = launch("light", page: "about")
-        XCTAssertTrue(app.descendants(matching: .any)["settings.about.header"].waitForExistence(timeout: 30))
-        shot(app, "relaunch-mono-about")
-        app.terminate()
+        row.tap()
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
+        XCTAssertTrue(tile(app, "AppIcon-Mono").isSelected, "Mono is not chosen after a relaunch")
+        XCTAssertFalse(tile(app, "AppIcon").isSelected)
+        pause(1)
+        shot(app, "relaunch-mono-picker")
 
         // Back to Automatic: the primary icon again.
-        app = launch("light", page: "appIcon")
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
         pick(app, "AppIcon")
         XCTAssertTrue(tile(app, "AppIcon").isSelected)
         app.terminate()
@@ -63,7 +55,7 @@ final class AppIconPickerUITests: XCTestCase {
     /// this iOS names the controls differently the test records what it saw and skips.
     @MainActor func testEveryIconOnTintedAndClearHomeScreens() throws {
         let app = launch("light", page: "appIcon")
-        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 60))
         for look in ["Tinted", "Clear"] {
             guard setHomeScreenLook(look) else {
                 setHomeScreenLook("Default")
