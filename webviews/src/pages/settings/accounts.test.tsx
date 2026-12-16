@@ -75,70 +75,6 @@ test("coming back to the Settings window asks the host to free rows a login left
   expect(page.provider.accountRuns.length).toBe(runs);
 });
 
-test("the active team is one menu row; choosing another team runs selectTeam and moves the check", async () => {
-  const page = await renderPage({ path: "/settings/accounts" });
-  const section = () => page.container.querySelector<HTMLElement>("[data-accounts-teams]")!;
-  const button = () => section().querySelector<HTMLButtonElement>(".ui-select-button")!;
-  const native = () => section().querySelector<HTMLSelectElement>("select.ui-select-native")!;
-  expect(section().querySelectorAll(".row").length).toBe(1);
-  expect(section().querySelector(".row-title")?.textContent).toBe("Active Team");
-  expect(section().querySelector('input[type="radio"]')).toBeNull();
-  expect(button().textContent).toBe("Personal");
-  expect(button().getAttribute("aria-haspopup")).toBe("menu");
-  const [titleId, valueId] = button().getAttribute("aria-labelledby")!.split(" ");
-  expect(titleId).toBe(section().querySelector(".row-title")!.id);
-  expect(page.container.ownerDocument.getElementById(valueId!)?.textContent).toBe("Personal");
-  expect(button().disabled).toBe(false);
-  await act(async () => button().click());
-  await settle();
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-  expect(items.map((item) => item.textContent?.replace("✓", "").trim())).toEqual(["Personal", "Acme"]);
-  expect(items.map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false"]);
-  await act(async () => items[1]!.click());
-  await settle();
-  expect(page.provider.accountRuns.at(-1)).toEqual({ action: "selectTeam", team: "team-acme" });
-  expect(button().textContent).toBe("Acme");
-  expect(native().value).toBe("team-acme");
-  page.unmount();
-});
-
-test("a managed device or a single team shows the menu disabled; signed out shows no team row", async () => {
-  const managed = await renderPage({
-    path: "/settings/accounts",
-    setup: (provider) => {
-      provider.accounts = {
-        ...provider.accounts,
-        teams: { ...provider.accounts.teams!, disabled: true, note: "Your organization chose this device's team." },
-      };
-    },
-  });
-  const managedSection = managed.container.querySelector<HTMLElement>("[data-accounts-teams]")!;
-  expect(managedSection.querySelector<HTMLButtonElement>(".ui-select-button")!.disabled).toBe(true);
-  expect(managedSection.textContent).toContain("Your organization chose this device's team.");
-  managed.unmount();
-  const single = await renderPage({
-    path: "/settings/accounts",
-    setup: (provider) => {
-      provider.accounts = {
-        ...provider.accounts,
-        teams: { ...provider.accounts.teams!, options: [{ id: "team-personal", name: "Personal", active: true }] },
-      };
-    },
-  });
-  const only = single.container.querySelector<HTMLButtonElement>("[data-accounts-teams] .ui-select-button")!;
-  expect(only.textContent).toBe("Personal");
-  expect(only.disabled).toBe(true);
-  single.unmount();
-  const signedOut = await renderPage({
-    path: "/settings/accounts",
-    setup: (provider) => {
-      provider.accounts = { ...provider.accounts, teams: null };
-    },
-  });
-  expect(signedOut.container.querySelector("[data-accounts-teams]")).toBeNull();
-  signedOut.unmount();
-});
-
 test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", async () => {
   const page = await renderPage({ path: "/settings/accounts" });
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
@@ -213,29 +149,80 @@ test("cmux's row shows the signed-in user's name and circular profile picture, f
   remote.unmount();
 });
 
-test("a cmux sign-in in progress offers Open in Browser and Cancel", async () => {
+test("a cmux sign-in in progress shows one spinner, one status line, Open in Browser as a link and a plain Cancel", async () => {
   const page = await renderPage({ path: "/settings/accounts" });
   const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signOut"]')!.click());
   await settle();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signIn"]')!.click());
   await settle();
-  expect(row().querySelector(".row-title")?.textContent).toBe("Signing in…");
+  expect(row().dataset.phase).toBe("signingIn");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Waiting for sign-in in your browser…");
   expect(row().hasAttribute("data-busy")).toBe(true);
+  expect(row().querySelectorAll('[data-account-avatar="progress"]')).toHaveLength(1);
   expect(row().querySelector(".accounts-status")).toBeNull();
-  expect(row().querySelector(".row-label .row-help")?.textContent).toBe("Finish signing in in your browser.");
+  // The host's "Finish signing in… If no page opened, choose Open in Browser." repeats the title and the button.
+  expect(row().textContent).not.toContain("If no page opened");
+  expect(row().querySelector(".row-help")).toBeNull();
   expect(row().querySelector(".accounts-body")).toBeNull();
-  expect(row().querySelector('[data-account-button="cmux.cancelSignIn"]')?.hasAttribute("data-danger")).toBe(true);
-  await act(async () =>
-    row().querySelector<HTMLButtonElement>('[data-account-button="cmux.continueInBrowser"]')!.click(),
-  );
+  const open = row().querySelector<HTMLElement>('[data-account-button="cmux.continueInBrowser"]')!;
+  expect(open.classList.contains("accounts-link-btn")).toBe(true);
+  expect(open.dataset.variant).toBe("ghost");
+  const cancel = row().querySelector<HTMLElement>('[data-account-button="cmux.cancelSignIn"]')!;
+  expect(cancel.hasAttribute("data-danger")).toBe(false);
+  expect(cancel.classList.contains("danger")).toBe(false);
+  await act(async () => open.click());
   await settle();
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.continueInBrowser" });
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.cancelSignIn"]')!.click());
   await settle();
   expect(row().hasAttribute("data-busy")).toBe(false);
+  expect(row().dataset.phase).toBe("signedOut");
   expect(row().querySelector(".row-title")?.textContent).toBe("Not signed in");
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
+  page.unmount();
+});
+
+test("Switch Account never shows the old account as the current one, and Cancel keeps it", async () => {
+  const page = await renderPage({ path: "/settings/accounts" });
+  const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  const before = row().querySelector(".row-title")?.textContent ?? "";
+  expect(before).not.toBe("");
+  await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.switchAccount"]')!.click());
+  await settle();
+  expect(row().dataset.phase).toBe("switching");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Waiting for sign-in in your browser…");
+  // No picture, initials or email standing as the current account beside the spinner.
+  expect(row().querySelector('[data-account-avatar="photo"], [data-account-avatar="initials"]')).toBeNull();
+  expect(row().querySelector('[data-account-avatar="progress"]')).not.toBeNull();
+  const helps = [...row().querySelectorAll(".row-help")].map((node) => node.textContent);
+  expect(helps).toEqual([`You stay signed in as ${before} until you finish.`]);
+  await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.cancelSignIn"]')!.click());
+  await settle();
+  expect(row().dataset.phase).toBe("signedIn");
+  expect(row().querySelector(".row-title")?.textContent).toBe(before);
+  page.unmount();
+});
+
+test("cmux's row keeps one text column in every state: no truncation, error under the identity", async () => {
+  const long = "samuel.okafor.longname@example-company.com";
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: { ...provider.accounts.cmux, detail: long, error: "Sign-in did not finish. Try again." },
+      };
+    },
+  });
+  const row = page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(row.dataset.phase).toBe("signedIn");
+  const label = row.querySelector(".accounts-cmux-label")!;
+  expect([...label.querySelectorAll(".row-help")].map((node) => node.textContent)).toContain(long);
+  expect(label.querySelector('.row-error[role="alert"]')?.textContent).toBe("Sign-in did not finish. Try again.");
+  // Everything the row says sits in the one label column, none in a second body under the buttons.
+  expect(row.querySelector(".accounts-body")).toBeNull();
+  expect(row.querySelectorAll(".row-main > .accounts-cmux-mark")).toHaveLength(1);
   page.unmount();
 });
 

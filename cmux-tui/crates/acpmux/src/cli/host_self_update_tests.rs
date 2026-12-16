@@ -1409,7 +1409,7 @@ fn the_timer_units_install_once_and_a_unit_someone_else_wrote_is_left_alone() {
     assert!(UPDATE_SERVICE.contains("ExecStart=%h/.local/bin/acpmux host self-update --json"));
     assert!(UPDATE_SERVICE.contains("Type=oneshot") && UPDATE_SERVICE.contains("KillMode=process"));
     for line in
-        ["OnActiveSec=5min", "OnUnitActiveSec=15min", "RandomizedDelaySec=2min", "Persistent=true"]
+        ["OnActiveSec=5min", "OnUnitActiveSec=5min", "RandomizedDelaySec=2min", "Persistent=true"]
     {
         assert!(UPDATE_TIMER.contains(line), "{line}");
     }

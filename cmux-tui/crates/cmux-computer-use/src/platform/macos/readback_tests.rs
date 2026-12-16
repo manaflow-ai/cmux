@@ -34,10 +34,44 @@ fn a_failed_read_makes_the_baseline_unknown() {
 /// (states no change) never makes the whole hold, even when it holds.
 #[test]
 fn an_unchanged_sub_check_never_makes_any_hold() {
-    assert_eq!(any_holds(&[(false, Some(true))]), None, "already held");
-    assert_eq!(any_holds(&[(false, Some(true)), (true, Some(true))]), Some(true));
-    assert_eq!(any_holds(&[(true, None), (true, Some(false))]), None);
-    assert_eq!(any_holds(&[]), None);
+    let decide = |subs: &[(bool, Option<bool>)]| any_holds(subs, |s| s.0, |s| s.1);
+    assert_eq!(decide(&[(false, Some(true))]), None, "already held");
+    assert_eq!(decide(&[(false, Some(true)), (true, Some(true))]), Some(true));
+    assert_eq!(decide(&[(true, None), (true, Some(false))]), None);
+    assert_eq!(decide(&[]), None);
+}
+
+/// Already-matching alternatives cannot contribute evidence, and a later
+/// alternative cannot change a positive existential verdict.
+#[test]
+fn compound_readback_only_probes_relevant_alternatives_until_success() {
+    for (values, expected, expected_reads) in [
+        (
+            vec![(false, Some(true)), (true, None), (true, Some(true)), (true, Some(false))],
+            Some(true),
+            vec![1, 2],
+        ),
+        (
+            vec![(true, Some(false)), (false, Some(true)), (true, None)],
+            None,
+            vec![0, 2],
+        ),
+        (vec![(false, Some(true))], None, vec![]),
+        (vec![(true, Some(true)), (true, None)], Some(true), vec![0]),
+    ] {
+        let subs: Vec<_> = values.into_iter().enumerate().collect();
+        let reads = std::cell::RefCell::new(Vec::new());
+        let result = any_holds(
+            &subs,
+            |(_, (changed, _))| *changed,
+            |(index, (_, result))| {
+                reads.borrow_mut().push(*index);
+                *result
+            },
+        );
+        assert_eq!(result, expected);
+        assert_eq!(reads.into_inner(), expected_reads);
+    }
 }
 
 #[test]
@@ -66,6 +100,23 @@ fn a_scroll_confirms_only_moving_the_way_asked() {
     assert!(!moved_toward(0.3, 0.3, 1.0));
     assert!(moved_toward(0.3, 0.2, -1.0));
     assert!(!moved_toward(0.0, 0.0, -1.0));
+}
+
+#[test]
+fn planned_scroll_requires_every_destination() {
+    let dest = |value| ScrollDestination { value, tolerance: 0.001 };
+    let vertical = (0.2, dest(0.6), Some(0.6));
+    let horizontal = (0.4, dest(0.8), Some(0.8));
+    assert_eq!(planned_scroll_holds([vertical, horizontal]), Some(true));
+    assert_eq!(planned_scroll_holds([vertical, (0.4, dest(0.8), Some(0.5))]), Some(false));
+    assert_eq!(planned_scroll_holds([vertical, (0.4, dest(0.8), Some(0.2))]), Some(false));
+    assert_eq!(planned_scroll_holds([vertical, (0.4, dest(0.8), None)]), None);
+    assert_eq!(planned_scroll_holds([(1.0, dest(1.0), Some(1.0)), horizontal]), Some(true));
+    assert_eq!(planned_scroll_holds([(0.2, dest(0.6), Some(0.6005))]), Some(true));
+    assert_eq!(planned_scroll_holds([(0.2, dest(0.6), Some(0.602))]), Some(false));
+    assert_eq!(planned_scroll_holds([(0.4, dest(0.4005), Some(0.4))]), Some(false));
+    assert_eq!(planned_scroll_holds([(0.2, dest(0.6), Some(f64::NAN))]), None);
+    assert_eq!(planned_scroll_holds([]), None);
 }
 
 /// Review of e75f474 (8): typing shows at the caret, with the value
@@ -131,6 +182,22 @@ fn a_save_shows_as_a_newer_file() {
     assert!(!saved(Some(100.0), Some(100.0)));
     assert!(!saved(None, Some(100.0)), "no file before");
     assert!(!saved(Some(100.0), None));
+}
+
+#[test]
+fn save_readback_requires_the_same_document_and_preserved_edit_evidence() {
+    let path = "/tmp/document.txt";
+    let later = Some(101.5);
+    assert!(saved_document(path, Some(path), 100.0, later, Some(true), Some(false)));
+    assert!(saved_document(path, Some(path), 100.0, later, None, None));
+    assert!(!saved_document(path, Some("/tmp/other.txt"), 100.0, later, Some(true), Some(false)));
+    assert!(!saved_document(path, None, 100.0, later, Some(true), Some(false)));
+    assert!(!saved_document(path, Some(path), 100.0, later, Some(true), None));
+    assert!(!saved_document(path, Some(path), 100.0, later, Some(false), None));
+    assert!(!saved_document(path, Some(path), 100.0, later, None, Some(true)));
+    assert!(!saved_document(path, Some(path), 100.0, later, Some(true), Some(true)));
+    assert!(!saved_document(path, Some(path), 100.0, Some(100.0), Some(true), Some(false)));
+    assert!(!saved_document(path, Some(path), 100.0, None, Some(true), Some(false)));
 }
 
 /// Batch 2: Finder ⌘⇧N and Notes New Note: one new row selected, by
@@ -205,6 +272,53 @@ fn checks_are_taken_once_and_bounded() {
     assert!(checks.take(last.token).is_none());
 }
 
+/// A slow probe must leave the pending-check registry free for another
+/// action. Exercise the actual peek path with a reentrant registry operation
+/// instead of depending on a slow app or a wall-clock threshold.
+#[test]
+fn peek_readback_does_not_hold_the_registry_lock() {
+    let checks = Mutex::new(Checks::default());
+    let scroll = || Check::Scroll { bars: vec![], wanted: None };
+    let first = checks.lock().unwrap().add(scroll());
+    let result = Checks::peek_with(&checks, first.token, |check| {
+        let mut guard = checks.try_lock().expect("the probe must run outside the registry lock");
+        let other = guard.add(scroll());
+        assert!(guard.take(other.token).is_some());
+        assert_eq!(check.what(), "scroll");
+        Some(true)
+    });
+    assert_eq!(result, Some(true));
+    let mut guard = checks.lock().unwrap();
+    assert!(guard.take(first.token).is_some(), "peek does not consume the token");
+    assert!(guard.take(first.token).is_none(), "final read still consumes it once");
+}
+
+/// An in-flight peek owns its snapshot through eviction, but eviction must
+/// still make the final token unavailable. The read must never reinsert it.
+#[test]
+fn peek_readback_does_not_resurrect_an_evicted_token() {
+    let checks = Mutex::new(Checks::default());
+    let scroll = || Check::Scroll { bars: vec![], wanted: None };
+    let first = checks.lock().unwrap().add(scroll());
+    assert_eq!(
+        Checks::peek_with(&checks, first.token, |check| {
+            let mut guard = checks.try_lock().expect("the probe must run outside the registry lock");
+            for _ in 0..KEPT {
+                guard.add(scroll());
+            }
+            assert!(guard.take(first.token).is_none());
+            assert_eq!(check.what(), "scroll");
+            Some(true)
+        }),
+        Some(true)
+    );
+    assert_eq!(
+        Checks::peek_with(&checks, first.token, |_| panic!("evicted check must not be read")),
+        None
+    );
+    assert!(checks.lock().unwrap().take(first.token).is_none());
+}
+
 /// Review of 02ca109 (1): a stepper asked for 10 that stopped at 7 has
 /// not reached what was wanted (one step of tolerance); a direction is
 /// reached only by moving that way; a toggle only by a different value.
@@ -251,4 +365,35 @@ fn a_text_value_compares_exactly() {
     assert!(!value_matches("501", "00501", None), "text: exact");
     assert!(value_matches("00501", "00501", None));
     assert!(value_matches("501", "00501", Some(0.0)), "a number value: 501");
+}
+
+/// Exclusive selection requires agreement between the row's own flag and
+/// the complete selected-row list. Missing or contradictory reads are unknown.
+#[test]
+fn exclusive_selection_requires_agreeing_evidence() {
+    let state = |flag, rows: Option<&[u32]>| exclusive_selection(flag, rows, |row| *row == 7);
+    assert_eq!(state(Some(true), Some(&[7])), Some(true));
+    assert_eq!(state(Some(true), Some(&[7, 8])), Some(false));
+    assert_eq!(state(Some(false), Some(&[8])), Some(false));
+    assert_eq!(state(Some(false), Some(&[])), Some(false));
+    assert_eq!(state(None, Some(&[7])), None);
+    assert_eq!(state(Some(false), None), None);
+    assert_eq!(state(Some(true), None), None);
+    assert_eq!(state(Some(true), Some(&[])), None);
+    assert_eq!(state(Some(true), Some(&[8])), None);
+    assert_eq!(state(Some(false), Some(&[7])), None);
+}
+
+/// An empty native array is a known empty selection. An unrelated value or
+/// array containing non-AX elements cannot establish a selection.
+#[test]
+fn selection_rows_distinguish_empty_from_malformed_native_arrays() {
+    use super::super::sys::Cf;
+
+    let empty = Cf::array(&[]).expect("empty CFArray");
+    assert!(selection_rows(&empty).is_some_and(|rows| rows.is_empty()));
+    let text = Cf::string("not an element").expect("CFString");
+    assert!(selection_rows(&text).is_none());
+    let malformed = Cf::array(&[text.ptr()]).expect("CFArray");
+    assert!(selection_rows(&malformed).is_none());
 }

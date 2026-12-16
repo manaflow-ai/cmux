@@ -148,8 +148,8 @@ impl Hub {
             if past.is_empty() {
                 return;
             }
-            let gone: Vec<Value> =
-                past.iter().filter_map(|key| map.take(key)).map(|r| r.summary.value()).collect();
+            let gone: Vec<PeerRow> =
+                past.iter().filter_map(|key| map.take(key)).map(|r| r.summary.clone()).collect();
             current.remote_rows_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
             gone
         };

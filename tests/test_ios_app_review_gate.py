@@ -691,6 +691,25 @@ class AppReviewGateTests(unittest.TestCase):
         lint.check_info_plist({"ITSAppUsesNonExemptEncryption": False}, "Info.plist")
         self.assertNotIn("privacy.purpose-string", self.rules(lint))
 
+    def test_the_share_sheet_proves_saving_photos_only_when_an_image_reaches_it(self) -> None:
+        # The photo viewer since cmux#81228 hands the sheet a local bound to the image (or a video's
+        # file): that is Save Image, so NSPhotoLibraryAddUsageDescription is used. A local bound to
+        # something else, or another name in activityItems, proves nothing.
+        plist = {"ITSAppUsesNonExemptEncryption": False,
+                 "NSPhotoLibraryAddUsageDescription": "Save photos from your chats to your photo library."}
+        def unused(source: str) -> bool:
+            write(self.root, "cmux-next-ios/App/Viewer.swift", source)
+            lint = gate.Lint(self.root, "appstore")
+            lint.check_info_plist(plist, "Info.plist")
+            return any(f.rule == "privacy.purpose-string-unused" and "NSPhotoLibraryAddUsageDescription" in f.message
+                       for f in lint.findings)
+        sheet = "        let activity = UIActivityViewController(activityItems: [{}], applicationActivities: nil)\n"
+        self.assertFalse(unused("let item: Any = videoURL ?? image\n" + sheet.format("item")))
+        self.assertFalse(unused(sheet.format("image")))
+        self.assertTrue(unused("let item: Any = videoURL\n" + sheet.format("item")))
+        self.assertTrue(unused("let item: Any = image\n" + sheet.format("other")))
+        self.assertTrue(unused("let item: Any = imageURL\n" + sheet.format("item")))
+
     def test_a_biometry_locked_key_needs_the_face_id_purpose_string(self) -> None:
         # The classic app's SSH key lock (#40636): Secure Enclave keys with
         # biometry access control ask for Face ID with no LAContext call.

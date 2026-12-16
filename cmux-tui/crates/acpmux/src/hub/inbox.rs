@@ -1479,8 +1479,20 @@ impl Hub {
         ids: &[String],
         result: super::queue::Answer,
     ) {
+        // A transport failure is only the cut turn's first result: its automatic continuation
+        // still owns the notice's answer. Keep the written notice and its waiters until that
+        // continuation finishes, otherwise the inbox reports the failure and drops the carried
+        // messages before the retry can answer them.
+        let continuation = result.is_err() && self.continuation_pending(session);
         let answered = {
             let mut inbox = session.inbox();
+            if continuation && inbox.written.iter().any(|id| id == notice_id) {
+                if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
+                    inbox.in_flight = None;
+                }
+                inbox.settled.notify_waiters();
+                return;
+            }
             if inbox.in_flight.as_ref().is_some_and(|(id, _)| id == notice_id) {
                 inbox.in_flight = None;
             }
@@ -1569,6 +1581,29 @@ impl Hub {
             self.append(session, "mux", "inbox_answered", msg);
         }
         self.inbox_review(session);
+    }
+
+    /// Settles an inbox notice after one of its automatic continuation attempts. The original
+    /// notice id is the continuation's `auto_resume` root prompt id, so attempts can keep the
+    /// same carried messages until the retry chain finally succeeds or ends.
+    pub(super) fn inbox_auto_resume_done(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        notice_id: &str,
+        result: super::queue::Answer,
+    ) {
+        if !notice_id.starts_with(NOTICE_ID_PREFIX) {
+            return;
+        }
+        let ids = session
+            .inbox()
+            .carrying
+            .iter()
+            .find(|carry| carry.notice == notice_id)
+            .map(|carry| carry.ids.clone());
+        if let Some(ids) = ids {
+            self.notice_done(session, notice_id, &ids, result);
+        }
     }
 
     /// A notice's own turn that a restart adopted ended (`hosts.rs` `recover_work`): the
@@ -1828,7 +1863,11 @@ fn answered_record(msg: &Value) -> Option<(String, super::queue::Answer)> {
     Some((notice, Err(error)))
 }
 
-/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of text: the oldest read ones go first.
+/// Keeps at most [`KEEP`] messages and [`KEEP_BYTES`] of text: the oldest read ones go first,
+/// then, while the chat is still past either bound, the oldest ones a notice carried into a turn
+/// that ended (answered `Ok`), read or not. A notice that carried a message and was answered is
+/// the agent having had it. Before, a long chat whose messages all went in by notice never
+/// trimmed: its inbox, its inbox point and the daemon memory holding them grew with each message.
 fn trim(inbox: &mut Inbox) {
     let weight = |i: &Item| i.text.len();
     let mut bytes = inbox.items.iter().map(weight).sum::<usize>();
@@ -1843,30 +1882,39 @@ fn trim(inbox: &mut Inbox) {
         .chain(inbox.carrying.iter().map(|c| &c.ids))
         .flat_map(|ids| ids.iter().cloned())
         .collect();
-    let gone = |i: &Item| {
+    let gone = |i: &Item, unread: bool| {
         i.surge_held
-            || (i.read && i.noticed && i.answered.is_some() && !carried.contains(&i.prompt_id))
+            || (i.noticed
+                && (i.read || (unread && matches!(i.answered.as_deref(), Some(Ok(_)))))
+                && i.answered.is_some()
+                && !carried.contains(&i.prompt_id))
     };
-    // The oldest messages that may go, in one pass (`Vec::remove` each was quadratic).
     let mut excess = inbox.items.len().saturating_sub(KEEP);
-    let items = std::mem::take(&mut inbox.items);
-    let mut kept = Vec::with_capacity(items.len());
-    for item in items {
-        if (excess > 0 || bytes > KEEP_BYTES) && gone(&item) {
-            excess = excess.saturating_sub(1);
-            bytes = bytes.saturating_sub(weight(&item));
-            // The archive reader and resend ledger still resolve an evicted held post.
-            if item.surge_held {
-                inbox.archive_pending.push(fold::archive_line(&item));
-                inbox.held_evicted.insert(item.thread);
-            } else {
-                inbox.trimmed.insert(item.prompt_id);
-            }
-        } else {
-            kept.push(item);
+    // Read ones first; carried and answered ones only while still past a bound.
+    for unread in [false, true] {
+        if excess == 0 && bytes <= KEEP_BYTES {
+            break;
         }
+        // The oldest messages that may go, in one pass (`Vec::remove` each was quadratic).
+        let items = std::mem::take(&mut inbox.items);
+        let mut kept = Vec::with_capacity(items.len());
+        for item in items {
+            if (excess > 0 || bytes > KEEP_BYTES) && gone(&item, unread) {
+                excess = excess.saturating_sub(1);
+                bytes = bytes.saturating_sub(weight(&item));
+                // The archive reader and resend ledger still resolve an evicted held post.
+                if item.surge_held {
+                    inbox.archive_pending.push(fold::archive_line(&item));
+                    inbox.held_evicted.insert(item.thread);
+                } else {
+                    inbox.trimmed.insert(item.prompt_id);
+                }
+            } else {
+                kept.push(item);
+            }
+        }
+        inbox.items = kept;
     }
-    inbox.items = kept;
 }
 
 #[path = "inbox_team_page.rs"]

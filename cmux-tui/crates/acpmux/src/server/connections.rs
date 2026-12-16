@@ -140,6 +140,10 @@ pub(super) struct Connection {
     pub cloud_families: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_harness: Option<&'static str>,
+    /// An endpoint that runs Particle's inference (`byo_endpoint::is_particle`): the app lists it
+    /// only while Particle's release gate is open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub particle: bool,
 }
 
 /// An API-key provider: its label, the families it serves and its base URLs.
@@ -421,6 +425,7 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
                 if provider.family() == "github-copilot" { "opencode" } else { provider.family() }
             })
         }),
+        particle: false,
     }
 }
 
@@ -510,6 +515,7 @@ fn endpoint_connection(
         endpoint_credentials: can_serve_cloud.then_some(true),
         cloud_families: None,
         launch_harness: can_serve_cloud.then(|| kind.harness()),
+        particle: byo_endpoint::is_particle(id, profile),
     })
 }
 
@@ -1112,6 +1118,12 @@ fn subscription_failure(code: crate::subscriptions::Failure) -> RpcError {
         .with_data(json!({"reason": format!("subscription.{code}"), "code": code}))
 }
 
+/// A subscription this daemon does not start: invalid params, reason `subscription.unsupported`.
+fn unsupported_subscription(message: &str) -> RpcError {
+    RpcError::invalid_params(message)
+        .with_data(json!({"reason": "subscription.unsupported", "code": "unsupported"}))
+}
+
 fn failure(f: chatgpt::Failure) -> RpcError {
     failure_in("chatgpt", f)
 }
@@ -1204,6 +1216,7 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         endpoint_credentials: None,
         cloud_families: None,
         launch_harness: None,
+        particle: false,
     })
 }
 
@@ -1595,11 +1608,14 @@ pub(crate) async fn handle(
                     announce_later(&hub);
                 }
             };
+            // Grok Build signs in with its own CLI login; a Copilot plan has no launch path
+            // yet (`agent/command.rs` refuses its token). The refusal carries a reason so
+            // Settings says so instead of "Couldn't reach ...".
             if matches!(name.as_str(), "grok" | "copilot") {
-                return Err(RpcError::invalid_params("This subscription cannot be connected here"));
+                return Err(unsupported_subscription("This subscription cannot be connected here"));
             }
             let provider = crate::subscriptions::Provider::parse(&name)
-                .ok_or_else(|| RpcError::invalid_params("invalid subscription provider"))?;
+                .ok_or_else(|| unsupported_subscription("invalid subscription provider"))?;
             let region = text("region")
                 .map(|value| {
                     crate::subscriptions::KimiRegion::parse(value)

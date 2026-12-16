@@ -441,13 +441,15 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         assert_eq!(outcome.preflight.dirty, Some(true));
         assert!(!outcome.moved);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "uncommitted work");
+        assert_eq!(outcome.error.is_some(), expected.is_some());
         if detached {
-            assert!(outcome.error.unwrap().contains("detached HEAD"));
-        } else {
-            assert_eq!(outcome.error.is_some(), expected.is_some());
+            assert!(
+                outcome.cwd.is_some(),
+                "detached checkout dry run should plan a target snapshot checkout"
+            );
         }
         server.await.unwrap();
-        if expected.is_none() && !detached {
+        if expected.is_none() {
             target_server.await.expect("the planned dry run asked the target");
         } else {
             // Refused before a plan: the target was never reached.
@@ -1241,7 +1243,11 @@ fn from_a_hub_machine_names_its_chats_on_that_machine() {
         as_harness: None,
         send_env: Vec::new(),
     };
-    from_hub_machine(&mut args, "vm-b");
+    let machine = serde_json::json!({"daemonId": "d-b"});
+    assert_eq!(
+        from_hub_machine(&mut args, "vm-b".into(), machine.clone()),
+        ("vm-b".into(), machine)
+    );
     assert_eq!(args.sessions, vec!["vm-b/01a21a8f", "other-host/abc"]);
     assert_eq!(args.from, None);
 }
@@ -1434,3 +1440,6 @@ fn every_push_a_move_makes_for_the_chat_names_its_lane() {
     let lanes: Vec<&str> = lanes.lines().map(|l| l.split('|').next().unwrap_or("")).collect();
     assert_eq!(lanes.iter().filter(|l| **l == "lane-12").count(), 3, "{lanes:?}");
 }
+
+#[path = "session_move_roundtrip_tests.rs"]
+mod roundtrip_tests;

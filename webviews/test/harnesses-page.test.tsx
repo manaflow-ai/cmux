@@ -3,6 +3,7 @@
 // Start Chat, Sign In (the CLI's login in a terminal tab) or Install… (its setup page). Custom
 // harness… starts the `cmux harness guide` chat in this tab, in the chat's folder. The New Tab
 // tools row no longer carries Integrate a harness.
+import { startHarnessSetup, useHarnessSetup, clearHarnessSetup } from "../src/agent-session/acpmux/harnessSetup";
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,9 +16,8 @@ import { importWithDom } from "./support/importWithDom";
 
 const { HarnessesScreen } = await importWithDom(() => import("../src/agent-session/acpmux/harnesses/HarnessesScreen"));
 const { INSTALL_COMMANDS } = await importWithDom(() => import("../src/agent-session/acpmux/harnesses/harnessRows"));
-const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await importWithDom(
-  () => import("../src/agent-session/acpmux/modelCatalogData"),
-);
+const { buildPickerCatalog } = await importWithDom(() => import("../src/agent-session/acpmux/modelCatalogData"));
+const { BUNDLED_MODEL_CATALOG } = await importWithDom(() => import("../src/agent-session/acpmux/bundledModelCatalog"));
 const { NewTabScreen } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/NewTabScreen"));
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
@@ -62,7 +62,7 @@ type Call = { method: string; params: Record<string, unknown> };
 // This Mac: Claude Code signed in, Codex signed out, Grok (no catalog entry) ready; OpenCode, Pi
 // and Vercel AI Gateway are not installed.
 const acpmux: AcpmuxSnapshot["catalog"] = [
-  { id: "claude", name: "Claude Code", family: "claude", models: [] },
+  { id: "claude", name: "Claude Code", family: "claude", kind: "claude-stdio", models: [] },
   { id: "codex", name: "Codex", family: "codex", models: [], auth: { login: "codex login" } },
   { id: "grok", name: "Grok", family: "grok", models: [] },
 ];
@@ -189,8 +189,13 @@ test("the page shows each harness's state on this Mac", async () => {
     DeepSeek: "notInstalled",
     OpenClaw: "notInstalled",
     Kiro: "notInstalled",
+    "Muse Code": "notInstalled",
+    "Kimi Code": "notInstalled",
+    "Qwen Code": "notInstalled",
+    "Factory Droid": "notInstalled",
+    "GitHub Copilot CLI": "notInstalled",
     // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
-    "GitHub Copilot": "notInstalled",
+    "GitHub Copilot (OpenCode)": "notInstalled",
     OpenRouter: "notInstalled",
   });
 });
@@ -209,6 +214,7 @@ test("Sign In runs the CLI's login in a terminal tab in the chat's folder", asyn
         cwd: "/Users/you/src/cmux",
         run: true,
         keep: true,
+        beside: true,
       },
     },
   ]);
@@ -390,16 +396,21 @@ test("a pending Start Chat cannot duplicate a launch or close the page early", a
   expect(closed).toEqual(["closed"]);
 });
 
-test("Install… opens the setup page of a harness with no install command in a browser tab", async () => {
+test("Pi installs its CLI and adapter from the Harnesses page", async () => {
   const calls: Call[] = [];
   const container = await renderPage(calls);
   await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
-  expect(calls.filter((call) => call.method === "tab.open")).toEqual([
-    {
-      method: "tab.open",
-      params: { kind: "browser", text: "https://github.com/earendil-works/pi", keep: true },
-    },
-  ]);
+  expect(calls.find((call) => call.method === "shell.run")?.params.command).toBe(INSTALL_COMMANDS.pi);
+  expect(calls.some((call) => call.method === "tab.open")).toBe(false);
+});
+
+test("Vercel AI Gateway opens Models settings instead of installing a CLI", async () => {
+  const calls: Call[] = [];
+  const container = await renderPage(calls, []);
+  const button = row(container, "Vercel AI Gateway")?.querySelector<HTMLButtonElement>("button");
+  if (!button) return;
+  await act(async () => button.click());
+  expect(calls.some((call) => call.method === "shell.run")).toBe(false);
 });
 
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {
@@ -627,6 +638,35 @@ test("a harness acpmux cannot run says why, with one fix action", async () => {
   });
 });
 
+// Leo, 2026-11-30, on the Harnesses page's Gemini CLI row: "some other bulshit i have no idea". acpmux
+// found Gemini CLI and ran it, Google refused the sign-in, the row's Update finished, and the row said
+// "Installed, but cmux can't find Gemini CLI on this Mac yet". It now says acpmux's own reason.
+test("an update that finishes on a harness acpmux found but cannot run says why, never that cmux can't find it", async () => {
+  const refused: AcpmuxSnapshot["catalog"] = [
+    ...acpmux,
+    {
+      id: "opencode",
+      name: "OpenCode",
+      family: "opencode",
+      models: [],
+      unavailable: "This client is no longer supported\nmigrate to the new client",
+    },
+  ];
+  const refreshed: string[] = [];
+  const container = await renderPage([], [], {
+    acpmux: refused,
+    update: { command: "npm install -g opencode-ai@latest", elevated: false },
+    shell: { output: ["changed 1 package\n"], code: 0 },
+    refreshed,
+  });
+  await act(async () => row(container, "OpenCode")!.querySelector<HTMLButtonElement>("button")!.click());
+  await until(() => refreshed.length > 0, "the catalog read after the update");
+  await until(() => row(container, "OpenCode")!.dataset.harnessStatus === "failed", "the row to settle");
+  const detail = row(container, "OpenCode")!.querySelector(".acpmux-harness-detail")?.textContent;
+  expect(detail).toBe("This client is no longer supported");
+  expect(detail).not.toContain("can't find");
+});
+
 test("before acpmux has answered, the page says it is checking, never Not installed", async () => {
   const container = await renderPage([], [], { acpmux: [], checking: true });
   const states = [...container.querySelectorAll<HTMLElement>("[data-harness-row]")].map(
@@ -721,4 +761,206 @@ test("Chief's row signs in Claude Code when Claude Code is signed out, and is Re
 
   const ready = await renderPage([], [], { acpmux: withChief(true) });
   expect(row(ready, "Chief")!.dataset.harnessStatus).toBe("ready");
+});
+
+test("a temporary loss of login evidence does not stop the Harnesses page polling", async () => {
+  let checks = 0;
+  const container = await renderPage([], [], {
+    healthReply: async (id) => {
+      if (id !== "codex") return { health: { id, auth: "signedIn" } };
+      checks++;
+      if (checks === 1) return { health: { id, auth: "signedOut", login: "codex login" } };
+      if (checks === 2) throw new Error("host reconnecting");
+      if (checks === 3) return { health: { id, auth: "unknown", verdict: "ready" } };
+      return { health: { id, auth: "signedIn" } };
+    },
+  });
+  await act(async () => row(container, "Codex")!.querySelector<HTMLButtonElement>("button")!.click());
+  await until(() => checks >= 4, "confirmation from the login check");
+  expect(row(container, "Codex")!.dataset.harnessStatus).toBe("ready");
+});
+
+function SetupStatus() {
+  return <span>{useHarnessSetup()?.phase.kind}</span>;
+}
+
+async function runSetup(answers: unknown[], install: boolean) {
+  const container = installDom();
+  let index = 0;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "grok", name: "Grok", model: "test" },
+      {
+        ...(install ? { install: "install" } : { login: "grok login --device-auth" }),
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          const answer = answers[Math.min(index++, answers.length - 1)];
+          if (answer instanceof Error) throw answer;
+          return { health: answer };
+        },
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+      },
+    );
+  });
+  await until(() => ["failed", "signIn", "ready"].includes(container.textContent ?? ""), "setup to settle");
+  const phase = container.textContent;
+  await act(async () => clearHarnessSetup());
+  return phase;
+}
+
+for (const health of [
+  null,
+  new Error("offline"),
+  { id: "grok", verdict: "missing" },
+  { id: "other", auth: "signedIn" },
+]) {
+  test(`installer exit zero needs a matching rescan: ${String(health)} ${JSON.stringify(health)}`, async () => {
+    expect(await runSetup([health], true)).toBe("failed");
+  });
+}
+
+test("a fresh install can still need sign-in", async () => {
+  expect(
+    await runSetup([{ id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" }], true),
+  ).toBe("signIn");
+});
+
+for (const auth of ["unknown", "signedIn"]) {
+  test(`login polling after a signed-out report requires positive evidence: ${auth}`, async () => {
+    expect(
+      await runSetup(
+        [
+          { id: "grok", auth: "signedOut" },
+          { id: "grok", auth },
+        ],
+        false,
+      ),
+    ).toBe(auth === "signedIn" ? "ready" : "signIn");
+  });
+}
+
+test("an install waits for discovery when the first rescan is still missing", async () => {
+  expect(
+    await runSetup(
+      [
+        { id: "grok", verdict: "missing" },
+        { id: "grok", verdict: "installed-signed-out", login: "grok login --device-auth" },
+      ],
+      true,
+    ),
+  ).toBe("signIn");
+});
+
+// Cursor, 2026-12-13: Install finished (~/.local/bin/cursor-agent, `cursor-agent acp` initialized,
+// authMethods [cursor_login]) and the first rescan read it installed with no sign-in evidence yet, so
+// the setup went ready. Its model probe then failed with Cursor's own answer, -32000 "Authentication
+// required. Please run 'agent login' first", acpmux never listed its models, and the strip said
+// "Finished, but cmux can't run it yet" with Try Again. A harness that installed but is signed out
+// (or still owes its setup, as OpenClaw's Gateway) offers its sign-in; the failure stays for a
+// program that does not run.
+test("an install that then reads signed out offers sign-in, never 'cannot run it yet'", async () => {
+  const container = installDom();
+  const answers = [
+    { id: "cursor", verdict: "ready", auth: "unknown", path: "/Users/you/.local/bin/cursor-agent" },
+    {
+      id: "cursor",
+      verdict: "installed-signed-out",
+      auth: "signedOut",
+      authDetail: "Authentication required. Please run 'agent login' first",
+      login: "cursor-agent login",
+      path: "/Users/you/.local/bin/cursor-agent",
+    },
+  ];
+  let index = 0;
+  const logins: string[] = [];
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "cursor", name: "Cursor", model: "composer-2.5" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          return { health: answers[Math.min(index++, answers.length - 1)] };
+        },
+        logIn: async (login) => {
+          logins.push(login);
+          return true;
+        },
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => ["failed", "signIn"].includes(container.textContent ?? ""), "setup to settle after ready");
+  expect(container.textContent).toBe("signIn");
+  await act(async () => clearHarnessSetup());
+});
+
+// oh-my-pi, 2026-12-13: Install finished and acpmux found `omp` ready (signed in, `omp acp` answering),
+// but its catalog row took longer than the first wait to show (a 302 MB binary's first start), so the
+// strip said "Finished, but cmux can't run it yet" for a harness that ran. A harness acpmux still
+// reads as ready keeps the setup waiting (its catalog read again) rather than failing on one look.
+test("a ready install acpmux lists late keeps waiting instead of reading 'cannot run it yet'", async () => {
+  const container = installDom();
+  let checks = 0;
+  let refreshed = 0;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "omp", name: "oh-my-pi", model: "" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          checks++;
+          return { health: { id: "omp", verdict: "ready", auth: "signedIn", path: "/Users/you/.local/bin/omp" } };
+        },
+        refreshCatalog: async () => void refreshed++,
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => checks >= 4, "the late listing to be looked for again");
+  expect(container.textContent).toBe("ready");
+  expect(refreshed).toBeGreaterThanOrEqual(3);
+  await act(async () => clearHarnessSetup());
+});
+
+test("an install whose program still does not run after ready says so", async () => {
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<SetupStatus />);
+    startHarnessSetup(
+      { harness: "cursor", name: "Cursor", model: "composer-2.5" },
+      {
+        install: "install",
+        native: async (method) => {
+          if (method === "shell.run") return { id: "run" };
+          if (method === "shell.read") return { exit: { code: 0 } };
+          return { health: { id: "cursor", verdict: "ready", auth: "unknown", path: "/x/cursor-agent" } };
+        },
+        logIn: async () => true,
+        pollMs: 1,
+        waitMs: 30,
+        listMs: 5,
+      },
+    );
+  });
+  await until(() => container.textContent === "failed", "setup to fail");
+  await act(async () => clearHarnessSetup());
 });

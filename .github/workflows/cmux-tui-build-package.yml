@@ -256,8 +256,8 @@ env:
   # tests in cmux-tui-artifacts.yml (cmuxterm-hq#1279 item 1).
   CARGO_NET_RETRY: "10"
   CARGO_HTTP_TIMEOUT: "120"
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   plan-build:
@@ -302,14 +302,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           sparse-checkout-cone-mode: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Select binary targets
         id: targets
@@ -360,6 +358,11 @@ jobs:
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
           ARTIFACT_PREFIX: ${{ inputs.artifact_prefix }}
+          # Pass fresh cloud runner health so plan-build never pins fat legs onto a stalled cloud size
+          # (e.g. blacksmith-32vcpu/16vcpu stalled while Namespace sizes start; RC runs 49401538525, 49415885267).
+          CI_CLOUD_LABEL_HEALTH: ${{ vars.CI_CLOUD_LABEL_HEALTH }}
+          CI_OVERFLOW_LINUX_XL: ${{ vars.CI_OVERFLOW_LINUX_XL }}
+          CI_OVERFLOW_LINUX_L: ${{ vars.CI_OVERFLOW_LINUX_L }}
         shell: bash
         run: |
           python3 -I scripts/ci/cmux_tui_select_targets.py >> "$GITHUB_OUTPUT"
@@ -424,7 +427,7 @@ jobs:
       # (scripts/ci/cmux_tui_linux_retry_plan.py), so build-linux-retry builds it again in the same run.
       # Detector: tests/test_ci_tui_fat_leg_memory_floor.py.
       - name: Check runner memory for a fat musl leg
-        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && endsWith(matrix.target, '-unknown-linux-musl')
+        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && (endsWith(matrix.target, '-unknown-linux-musl') || matrix.darwin_on_linux)
         shell: bash
         env:
           FAT_LEG_MIN_GIB: "24"
@@ -475,6 +478,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -492,15 +496,14 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A green leg of the same source tree (cmux_tui_tree_key.py v1, the key cmux-tui-artifacts publishes
       # under), inputs, matrix leg and runner kind already built these exact bytes, maybe at another commit with
@@ -552,6 +555,23 @@ jobs:
         if: ${{ steps.stored.outputs.hit == 'true' }}
         shell: bash
         run: ls -la dist
+
+      # COLD_DARWIN_REROUTE's crowd half, read before this leg's restores: on a crowded owned host they ran 17 min
+      # (Zig cache, cargo, workspace delta; two hit their step timeout) before the late check below spilled anyway
+      # (cmux-tui-artifacts run 49073368658, load 242.9 on 128 cores, 2026-12-13). The late check stays: load can rise.
+      - name: Hand a crowded owned macOS leg to the warm route
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
+        run: |
+          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          echo "$verdict"
+          if [[ "$verdict" == crowded* ]]; then
+            echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict, before its restores; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
+            exit 1
+          fi
 
       # A persistent self-hosted runner (the owned GCP build lanes) reuses the workspace. After an
       # earlier job's sparse checkout, actions/checkout's `sparse-checkout disable` leaves stale index
@@ -631,13 +651,41 @@ jobs:
           version="$(bash ./scripts/ghostty-zig-version.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Install zig
+      # Zig from this host's own store, not a public mirror on every job: a
+      # stalled community mirror held Install zig 37+ min (run 49088223218).
+      - name: Use this host's zig
+        id: host-zig
         if: steps.stored.outputs.hit != 'true'
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh find "$ZIG_VERSION"
+      # A miss: setup-zig downloads it once (fail fast, retry once on another
+      # mirror), then the keep step stores it for every later job on the host.
+      - name: Install zig
+        id: zig-install
+        if: steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true'
+        continue-on-error: true
+        timeout-minutes: 5
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           # Its own cache saves a new entry per run; zig-global-cache keys it stably.
           use-cache: false
+      - name: Install zig (retry, another mirror)
+        if: steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' && steps.zig-install.outcome != 'success'
+        timeout-minutes: 10
+        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Keep this zig on the host for later jobs
+        if: steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true'
+        continue-on-error: true
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh keep "$ZIG_VERSION"
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         if: steps.stored.outputs.hit != 'true'
         uses: ./.github/actions/zig-global-cache
@@ -933,6 +981,7 @@ jobs:
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**') }}
         shell: bash
         run: |
@@ -953,6 +1002,7 @@ jobs:
         env:
           WARM_TARGET: ${{ matrix.build_target }}
           MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
         shell: bash
         run: |
@@ -1242,6 +1292,7 @@ jobs:
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
           POOL_DISK: ${{ steps.pool-warm-linux.outputs.disk }}
           MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
         working-directory: cmux-tui
@@ -1526,8 +1577,11 @@ jobs:
             exit 1
           fi
           # LOADAVG and CORES only for tests/test_ci_tui_cold_darwin_reroute.py; an unreadable load answers room.
+          # The load is the host's, so it is divided by the host's cores (nproc --all), never by this unit's pinned
+          # CPUs: plain nproc read 6 on a 128-core host and spilled at host load 3 (run 49017385773: "load 301.9 on 6
+          # cores (50.31 per core)", 2026-12-12). Detector: test_ci_tui_cold_darwin_reroute, test_a_pinned_unit_*.
           read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
-          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc --all)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
           echo "$verdict"
           if [[ "$verdict" == crowded* ]]; then
             echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
@@ -1765,6 +1819,7 @@ jobs:
           POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
           LINUX_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
           LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2031,7 +2086,12 @@ jobs:
           export BUILD_RESULT_COMMIT
           paths=(dist)
           shopt -s nullglob
-          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do paths+=("$dsym"); done
+          # A release/<bin>.dSYM link whose deps/ target is gone is a leftover of an earlier build in a kept
+          # target dir, not this build's symbols (upload-artifact skips it too): it failed the x86_64 pack with
+          # "acpmux-standalone.dSYM does not exist" (cmux run 49114832138), so no Mac leg stored a result.
+          for dsym in "cmux-tui/target/$STORE_TARGET/release/"*.dSYM; do
+            if [[ -e "$dsym" ]]; then paths+=("$dsym"); else echo "::notice::not stored: $dsym is a link to nothing"; fi
+          done
           python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" "${paths[@]}"
 
       - name: Save the build result to the store
@@ -2060,6 +2120,7 @@ jobs:
           WARM_TARGET: ${{ matrix.build_target }}
           POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
           LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
         shell: bash
         run: |
           [[ -z "$LINUX_POOL_NAMESPACE" ]] || export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"
@@ -2094,6 +2155,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2111,15 +2173,14 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The same stored result as the build job's (scripts/ci/build_result.py): a green run of the same commit,
       # workflow, inputs and runner kind already cross-built these exact bytes. A verified hit skips every build
@@ -2183,12 +2244,38 @@ jobs:
           version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Install zig
+      # Same as the build job: the host's own zig first; a miss downloads once
+      # (fail fast, retry once) and is kept on the host.
+      - name: Use this host's zig
+        id: host-zig
         if: ${{ steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh find "$ZIG_VERSION"
+      - name: Install zig
+        id: zig-install
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 5
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
+      - name: Install zig (retry, another mirror)
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' && steps.zig-install.outcome != 'success' }}
+        timeout-minutes: 10
+        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
+        with:
+          version: ${{ steps.ghostty-zig-version.outputs.version }}
+          use-cache: false
+      - name: Keep this zig on the host for later jobs
+        if: ${{ steps.stored.outputs.hit != 'true' && steps.host-zig.outputs.found != 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          ZIG_VERSION: ${{ steps.ghostty-zig-version.outputs.version }}
+        run: bash scripts/ci/host-zig.sh keep "$ZIG_VERSION"
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/zig-global-cache
@@ -2356,6 +2443,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             cmux-tui/scripts
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: true
 
       - name: Download Windows binaries
@@ -2372,10 +2460,8 @@ jobs:
           path: dist-tests
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Wine prefix, Windows Python and pywinpty (pinned)
         run: bash scripts/ci/wine-smoke.sh setup
@@ -2410,6 +2496,7 @@ jobs:
             scripts/ci
             scripts/cmux-next
             cmux-tui/crates/cmux-server/src/pairing
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: true
 
       - name: Download Windows binaries
@@ -2419,10 +2506,8 @@ jobs:
           path: dist
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install wixl, msitools, osslsigncode and Wine
         run: bash scripts/ci/apt-ensure.sh wixl msitools osslsigncode wine64 wine
@@ -2581,6 +2666,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2598,15 +2684,14 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install clang, lld, llvm and 7-Zip
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
@@ -2714,6 +2799,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2731,6 +2817,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -3027,6 +3114,7 @@ jobs:
     steps:
       - name: Checkout caller or requested ref
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -3054,10 +3142,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.architecture == 'arm64' && runner.arch != 'ARM64'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The arm64 leg runs on the regular x64 pool (cmux-linux) and runs the linux/arm64 containers under qemu.
       # Leo, 2026-11-30 (ask-2528c06cff), on the ARM Linux runners being down: "just use regular linux".

@@ -232,6 +232,7 @@ public actor DaemonConnection {
         requestStarted()
         defer { requestEnded() }
         try R.requireServed(by: identity)
+        WorkspaceLifecycleLog.note(R.command)
         let response: R.Response
         do {
             response = try await Self.perform(request, on: ready.transport, timeout: timeout)

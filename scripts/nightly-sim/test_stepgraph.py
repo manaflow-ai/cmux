@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,33 @@ class Invariants(unittest.TestCase):
         self.assertIn("resume-unsafe", rules(job(start, ("b", "true"), ("c", f'{BB} join --state "$RUNNER_TEMP/s" x'))))
         guarded = ("c", f'if [ -d "$RUNNER_TEMP/s" ] && {BB} join --state "$RUNNER_TEMP/s" x; then echo ok; fi')
         self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
+
+    def test_a_join_moved_into_a_step_wrapper_keeps_its_restart_branch(self) -> None:
+        # A step body moved into scripts/ci/nightly-steps/X.sh still runs the restart-when-missing join of the
+        # wrapper it calls (cmux#81951: Codesign apps -> sign-app-bundle-step.sh -> sign-fetch-published-chromium.sh).
+        with tempfile.TemporaryDirectory(prefix="stepgraph-nested-") as tmp:
+            root = Path(tmp)
+            steps_dir = root / "scripts/ci/nightly-steps"
+            steps_dir.mkdir(parents=True)
+            (steps_dir / "fetch.sh").write_text(
+                'case "$1" in\n'
+                'start) python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/f" fetch -- sleep 1 ;;\n'
+                'join) if [ -f "$RUNNER_TEMP/f/fetch.pid" ]; then python3 scripts/ci/background_build.py join '
+                '--state "$RUNNER_TEMP/f" fetch; else bash "$0" start; fi ;;\n'
+                'esac\n')
+            (steps_dir / "outer.sh").write_text(
+                's=scripts/ci/nightly-steps/fetch.sh\nif [ -f "$s" ]; then bash "$s" join; fi\nmake sign\n')
+            wf = job(("a", "bash scripts/ci/nightly-steps/fetch.sh start"), ("b", "true"),
+                     ("c", "bash scripts/ci/nightly-steps/outer.sh"))
+            found = sorted({f["rule"] for f in g.check(g.steps_of(wf, "j", root))[0]})
+            self.assertNotIn("resume-unsafe", found)
+            (steps_dir / "fetch.sh").write_text(
+                'case "$1" in\n'
+                'start) python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/f" fetch -- sleep 1 ;;\n'
+                'join) python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/f" fetch ;;\n'
+                'esac\n')
+            found = sorted({f["rule"] for f in g.check(g.steps_of(wf, "j", root))[0]})
+            self.assertIn("resume-unsafe", found)
 
 
 class OverlayBins(unittest.TestCase):
@@ -210,16 +238,17 @@ class RcInputsLocalSource(unittest.TestCase):
         steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
         by_id = {s["id"]: s for s in steps if "id" in s}
         names = [s.get("name") for s in steps]
-        self.assertLess(names.index("Check out RC inputs from the host's git mirror"),
-                        names.index("Confirm the exact RC input source"))
-        self.assertLess(names.index("Confirm the exact RC input source"),
+        self.assertLess(names.index("Check out shared inputs from the host's git mirror"),
+                        names.index("Confirm the exact shared input source"))
+        self.assertLess(names.index("Confirm the exact shared input source"),
                         names.index("Download the build source"))
         self.assertIn("Drop the mirror-borrowing git store", names)
         self.assertEqual(by_id["inputs-source-mirror"]["with"]["ref"],
                          "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
-        verify = next(s for s in steps if s.get("name") == "Confirm the exact RC input source")
+        verify = next(s for s in steps if s.get("name") == "Confirm the exact shared input source")
         self.assertIn("rev-parse --verify HEAD", verify["run"])
-        self.assertIn('[ "$actual" = "$EXPECTED_SHA" ]', verify["run"])
+        self.assertIn('"$actual" == "$EXPECTED_SHA"', verify["run"])
+        self.assertIn('"$MIRROR_SHA" == "$EXPECTED_SHA"', verify["run"])
         self.assertIn('"$GITHUB_ENV"', verify["run"])
         self.assertIn("CMUX_RC_INPUTS_EXACT=1", verify["run"])
         self.assertEqual(workflow["jobs"]["build-nightly-inputs"]["env"]["CMUX_RC_INPUTS_EXACT"], "")
@@ -251,5 +280,66 @@ class RcInputsLocalSource(unittest.TestCase):
                                  expected_checkout)
 
 
+    def test_shared_inputs_mirror_is_trusted_and_requires_both_sha_matches(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
+        seed = next(s for s in steps if s.get("id") == "mirror-action")
+        verify = next(s for s in steps if s.get("name") == "Confirm the exact shared input source")
+        self.assertEqual(verify["env"]["MIRROR_SHA"], "${{ steps.inputs-source-mirror.outputs.sha }}")
+        for track, repository, runner, sha, expected in (
+            ("rc", "manaflow-ai/cmux", "self-hosted", "a" * 40, True),
+            ("nightly-next", "manaflow-ai/cmux", "self-hosted", "a" * 40, True),
+            ("rc", "fork/cmux", "self-hosted", "a" * 40, False),
+            ("nightly-next", "manaflow-ai/cmux", "github-hosted", "a" * 40, False),
+            ("rc", "manaflow-ai/cmux", "self-hosted", "", False),
+        ):
+            with self.subTest(track=track, repository=repository, runner=runner, sha=sha):
+                ctx = {"github": {"repository": repository}, "runner": {"environment": runner},
+                       "needs": {"decide": {"outputs": {"track": track}},
+                                 "resolve-nightly-cmux-tui-client": {"outputs": {"build_sha": sha}}}}
+                self.assertEqual(expr.check_condition(seed["if"], expr.Evaluator(ctx, {})), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            out = root / "env"
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+            git("init", "-q", "-b", "fixture")
+            for msg in ("one", "two"):
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "--allow-empty", "-qm", msg)
+            actual = git("rev-parse", "HEAD")
+            other = git("rev-parse", "HEAD^")
+            for expected_sha, reported_sha, hit in (
+                (actual, actual, True),
+                (actual, other, False),
+                (other, other, False),
+                (actual, "", False),
+                ("", "", False),
+            ):
+                with self.subTest(expected_sha=expected_sha, reported_sha=reported_sha):
+                    out.write_text("", encoding="utf-8")
+                    env = {**os.environ, "GITHUB_WORKSPACE": str(repo), "GITHUB_ENV": str(out),
+                           "EXPECTED_SHA": expected_sha, "MIRROR_SHA": reported_sha}
+                    env.pop("BASH_ENV", None)
+                    subprocess.run(["bash", "-c", verify["run"]], check=True, timeout=5,
+                                   env=env, capture_output=True, text=True)
+                    self.assertEqual(out.read_text(encoding="utf-8"),
+                                     "CMUX_RC_INPUTS_EXACT=1\n" if hit else "")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeferDuplicateDmgVerify(unittest.TestCase):
+    def test_notarize_steps_with_verify_final_dmg_defer_mounted_verify(self) -> None:
+        jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))["jobs"]
+        for job_name in ("nightly-next-one", "build-sign-notarize-nightly"):
+            with self.subTest(job=job_name):
+                step = next(
+                    s for s in jobs[job_name]["steps"] if s.get("name") == "Notarize app ticket through final DMG"
+                )
+                self.assertEqual(step.get("env", {}).get("CMUX_DEFER_LAUNCH_SMOKES"), "true")
+                self.assertEqual(step.get("env", {}).get("CMUX_DEFER_DMG_VERIFY"), "true")

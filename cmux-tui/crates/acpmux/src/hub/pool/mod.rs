@@ -478,7 +478,7 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // the draft `subagents` field above at initialize. Without it, Codex
             // reports subagents only as "Start subagent" tool calls and their
             // own turns never arrive. Remove once codex-acp keeps `subagents`.
-            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}}
+            "_meta": {"jetbrains": {"air": {"version": 1, "capabilities": ["nativeSubagentSessions"]}}, "parameterizedModelPicker": true}
         },
         "clientInfo": {"name": "acpmux", "version": VERSION}
     })
@@ -687,6 +687,8 @@ impl Hub {
             kind: crate::store::CreatorKind::Person,
             workspace: shape.workspace_id.clone(),
             session: None,
+            by: None,
+            via: None,
         });
         self.pool_spec_for(&draft, &r.profile, &r.defaults.env, shape.credential.as_ref()).await
     }
@@ -1370,14 +1372,16 @@ impl Hub {
         self.note_asks_claim(session).await;
         if p.claude {
             let state = child.claude_state().await.unwrap_or_default();
-            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-            m.set_agent_session_id(state.session_id, "claude");
-            // The pooled process started a fresh conversation: unstored
-            // until its first turn ends.
-            m.claude_unstored = true;
-            m.claude_unstored_work = false;
-            m.claude_profile = Some(m.harness.clone());
-            drop(m);
+            {
+                let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                m.set_agent_session_id(state.session_id, "claude");
+                // The pooled process started a fresh conversation: unstored
+                // until its first turn ends.
+                m.claude_unstored = true;
+                m.claude_unstored_work = false;
+                m.claude_profile = Some(m.harness.clone());
+            }
+            self.note_claude_store(session).await;
             self.write_mode_state(
                 session,
                 [ModeWrite::Modes(state.modes), ModeWrite::ConfigOptions(state.config_options)],
