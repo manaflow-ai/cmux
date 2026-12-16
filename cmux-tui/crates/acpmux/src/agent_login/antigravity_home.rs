@@ -4,8 +4,12 @@
 //! `antigravity`) whatever `--gemini-dir` names, so every added account's sign-in replaced the
 //! last one there and wrote nothing into the account's folder: acpmux then read the new account
 //! as signed out and removed it (cmux-next 2026-12-15, "The sign-in didn't finish"). `agy` finds
-//! that keychain through `$HOME/Library/Keychains`; with no item there it reads and writes
-//! `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` instead.
+//! that keychain through `$HOME/Library/Keychains`.
+//!
+//! Every `agy` of an added account also runs with [`FILE_TOKENS`]: `agy` then reads and writes
+//! only `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`, the file acpmux reads to know the
+//! account signed in and as whom. Without it `agy` wrote the token into the private keychain
+//! below, so the account still read as signed out and was removed (2026-12-16).
 //!
 //! So an added account runs with `HOME` set to a folder of its own beside its store: `.gemini`
 //! there is the account's store, `Library/Keychains` holds an empty, unlocked keychain of its own
@@ -16,6 +20,10 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// Makes `agy` keep its token in the account's store file and never in a keychain: its own
+/// switch, which `agy login --status` honours (a keychain item alone reads as signed out).
+pub const FILE_TOKENS: (&str, &str) = ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1");
 
 /// The folder of the private homes, beside the account stores (`~/.cmux/accounts`).
 const HOMES: &str = ".agy-homes";
