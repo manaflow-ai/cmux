@@ -2,7 +2,7 @@ use super::*;
 
 /// A condition acknowledged by this session. The journal keeps this state across restarts.
 #[derive(Debug, Clone)]
-pub(super) struct InboxAck {
+pub(crate) struct InboxAck {
     pub(super) condition: String,
     pub(super) actor: String,
     pub(super) why: Option<String>,
@@ -80,24 +80,6 @@ pub(super) fn reply_hint(items: &[&Item]) -> Option<String> {
     (!parts.is_empty()).then(|| {
         format!("Reply with acpmux, not your harness's own messaging: {}", parts.join(" "))
     })
-}
-
-/// How a turn that answers another agent with the send tool ends ([`reply_hint`]): its text
-/// reaches no agent, and the person reads it as said to them.
-pub(super) const SILENT_END: &str = "Your turn's text goes to no agent: the person reads it \
-as said to them. Then end your turn silently, or with one line for the person only if something \
-changed for them.";
-
-/// What the inbox does now.
-#[derive(Clone, Copy)]
-enum Next {
-    Nothing,
-    /// A steer into the running turn.
-    Steer,
-    /// A turn of its own, now.
-    Wake,
-    /// A turn of its own at this time.
-    WakeAt(u64),
 }
 
 impl Hub {

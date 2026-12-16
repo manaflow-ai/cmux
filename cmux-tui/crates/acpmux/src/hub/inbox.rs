@@ -1325,6 +1325,24 @@ pub(super) fn reader_waits(item: &Item) -> bool {
         && item.reader.as_ref().is_some_and(|ended| !*ended.borrow())
 }
 
+/// How a turn that answers another agent with the send tool ends ([`reply_hint`]): its text
+/// reaches no agent, and the person reads it as said to them.
+pub(super) const SILENT_END: &str = "Your turn's text goes to no agent: the person reads it \
+as said to them. Then end your turn silently, or with one line for the person only if something \
+changed for them.";
+
+/// What the inbox does now.
+#[derive(Clone, Copy)]
+enum Next {
+    Nothing,
+    /// A steer into the running turn.
+    Steer,
+    /// A turn of its own, now.
+    Wake,
+    /// A turn of its own at this time.
+    WakeAt(u64),
+}
+
 impl Hub {
     /// Sends the notice of every new message, as a steer or (`steer` false) a turn of its own,
     /// and answers their waiting `session/prompt`s with how it went in.
