@@ -180,6 +180,46 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
+/// The answer to a subagent's `PostToolUse` (its Bash or acpmux MCP call ended): the notices the
+/// daemon left for it (reports of turns it asked for without waiting), taken once, as
+/// `additionalContext`, which Claude Code adds to that subagent's own context. None for the
+/// lead's own call (no `agent_id`) or when none waits.
+pub fn subagent_notices(home: &Path, session: &str, input: &Value) -> Option<Value> {
+    let dir = subagent_runs(home, session, input)?;
+    let texts: Vec<String> = take_all(&dir)
+        .iter()
+        .filter_map(|n| n.get("text").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    (!texts.is_empty()).then(|| {
+        serde_json::json!({"hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": texts.join("\n\n"),
+        }})
+    })
+}
+
+/// A subagent's tool call ended, so it runs: a stop mark an earlier `SubagentStop` left is cleared
+/// ([`mark_running`]), and its notice folder is returned. None for the lead's own call (no
+/// `agent_id`).
+pub fn subagent_runs(home: &Path, session: &str, input: &Value) -> Option<PathBuf> {
+    let agent = input.get("agent_id").and_then(Value::as_str)?;
+    let dir = agent_dir(home, session, agent)?;
+    mark_running(&dir);
+    Some(dir)
+}
+
+/// A subagent's `SubagentStop`: it reads no more notices, so the daemon gives the ones left for it
+/// to its lead (`hub/lane_report_subagents.rs`), and none of its tool calls runs any more
+/// (`subagent_call.rs`). Prints nothing: blocking the stop to hand one over would make the
+/// subagent's answer to it its last message, the result its lead reads.
+pub fn subagent_stopped(home: &Path, session: &str, input: &Value) {
+    let Some(agent) = input.get("agent_id").and_then(Value::as_str) else { return };
+    if let Some(dir) = agent_dir(home, session, agent) {
+        let _ = mark_stopped(&dir);
+    }
+    crate::subagent_call::end_agent(home, session, agent);
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagent_notice_tests.rs"]
 mod tests;
