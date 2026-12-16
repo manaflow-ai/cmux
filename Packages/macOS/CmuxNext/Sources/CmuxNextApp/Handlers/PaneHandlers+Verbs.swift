@@ -52,6 +52,7 @@ extension PaneHandlers {
 
     private static func bindLifecycle(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind("closePane", invoke: { invocation in
+            if ctx.activeWindow?.closeFocusedChiefPane(invocation) == true { return }
             // While the focus a split asked for is on its way, the focused pane is its new pane: the
             // split is cancelled, never the old pane closed (CancelledCreation); so is a provisional pane named.
             // Either way the window drops the stand-in and the focus goes to a live pane in this turn (showCancelledCreation).

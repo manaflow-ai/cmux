@@ -18,31 +18,6 @@ public import CmuxNextDesign
 /// ```
 @MainActor
 public final class ChiefPanelView: NSView, TitlebarPressDeciding {
-    /// What the bar's buttons and the hand moves ask of the window.
-    public struct Actions {
-        /// Dock (floating) or Float (docked).
-        public var toggleDock: @MainActor () -> Void
-        /// Hide.
-        public var hide: @MainActor () -> Void
-        /// A drag or a resize ended: the floating place to keep.
-        public var moved: @MainActor (ChiefPanelFrame) -> Void
-        /// Stop the Chief's answer (Esc while it answers).
-        public var stop: @MainActor () -> Void
-
-        /// - Parameters:
-        ///   - toggleDock: Dock or Float.
-        ///   - hide: Hide.
-        ///   - moved: A drag or resize ended at this floating place.
-        ///   - stop: Stop the Chief's answer; nothing by default.
-        public init(toggleDock: @escaping @MainActor () -> Void, hide: @escaping @MainActor () -> Void,
-                    moved: @escaping @MainActor (ChiefPanelFrame) -> Void, stop: @escaping @MainActor () -> Void = {}) {
-            self.toggleDock = toggleDock
-            self.hide = hide
-            self.moved = moved
-            self.stop = stop
-        }
-    }
-
     /// The bar's height (``ChiefPanelStyle/panel`` and docked).
     public static let barHeight: CGFloat = 30
     /// The grip strip's height (``ChiefPanelStyle/card`` and the collapsing styles grown).
@@ -305,6 +280,12 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
         guard inLauncher, let launcher else { return }
         if hasKeys { launcher.makeFirstResponder(nil) }
         if launcher.isKeyWindow { WindowActivation.show(window, .raise) }
+    }
+
+    /// A Chief in the right Dock shares its divider and the frame the window already allocated.
+    public func placeInDock(_ rect: NSRect) {
+        expanded = rect
+        applyShape()
     }
 
     /// Places the panel for `panel` in its superview's `bounds` (y up) and returns the stage's area (y down): all

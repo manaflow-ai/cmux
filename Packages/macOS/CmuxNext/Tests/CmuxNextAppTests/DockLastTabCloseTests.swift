@@ -69,13 +69,27 @@ struct DockLastTabCloseTests {
         page.hideShortcut = "⌥⌘B"
         page.layoutSubtreeIfNeeded()
 
-        let buttons = Self.all(NSButton.self, in: page)
-        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "two choices only: no docs or dock.json button")
+        let buttons = Self.all(NSButton.self, in: page).filter { !$0.isHidden }
+        #expect(buttons.map(\.title) == ["New Chat", "New Terminal"], "without a Chief source, only chat and terminal are available")
         #expect(buttons.allSatisfy { $0.keyEquivalent.isEmpty }, "no default button: nothing is drawn in the accent color")
         let chat = try #require(buttons.first), terminal = try #require(buttons.last)
         chat.performClick(nil)
         terminal.performClick(nil)
         #expect((chats, terminals) == (1, 1))
+        var opened = 0
+        page.onChief = { opened += 1 }
+        page.chiefTitle = "Chief"
+        let chief = try #require(Self.all(NSButton.self, in: page).first { $0.title == "Chief" })
+        for width: CGFloat in [220, 360] {
+            page.frame.size.width = width
+            page.layoutSubtreeIfNeeded()
+            #expect(!chief.isHidden && chief.bounds.width > 0 && chief.bounds.width <= width)
+            #expect(!page.convert(chief.bounds, from: chief).intersects(page.convert(terminal.bounds, from: terminal)))
+        }
+        chief.performClick(nil)
+        #expect(opened == 1 && chats == 1 && terminals == 1)
+        page.chiefTitle = nil
+        #expect(chief.isHidden)
         // Return on the page itself opens New Chat.
         let returnKey = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
                                                       context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))

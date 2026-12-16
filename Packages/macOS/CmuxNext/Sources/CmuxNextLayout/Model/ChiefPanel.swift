@@ -22,6 +22,8 @@ public nonisolated struct ChiefPanel: Hashable, Sendable {
         case docked(DockEdge)
     }
 
+    /// A pane opened from an empty right Dock uses that workspace's existing slot and divider.
+    public private(set) var dockWorkspaceID: String?
     /// Floating or docked. Kept while the panel is hidden, so it opens again the way it was.
     public var placement: Placement
     /// Whether the panel is open. An open panel still draws nothing while the window shows Home.
@@ -62,15 +64,17 @@ public nonisolated struct ChiefPanel: Hashable, Sendable {
     /// Opens the panel floating at its floating place, whatever it was before: how a link from the Chief opens it,
     /// since no link click may dock the Chief (cmux#37372). The person docks it again with Dock.
     public mutating func openFloating() {
+        dockWorkspaceID = nil
         placement = .floating
         isOpen = true
     }
 
     /// Hides the panel; its placement and places are kept.
-    public mutating func hide() { isOpen = false }
+    public mutating func hide() { isOpen = false; dockWorkspaceID = nil }
 
     /// Pins the panel to `edge` and opens it.
-    public mutating func dock(at edge: DockEdge) {
+    public mutating func dock(at edge: DockEdge, workspace: String? = nil) {
+        dockWorkspaceID = workspace
         placement = .docked(edge)
         isOpen = true
     }
@@ -79,6 +83,7 @@ public nonisolated struct ChiefPanel: Hashable, Sendable {
     @discardableResult
     public mutating func undock() -> Bool {
         guard dockedEdge != nil else { return false }
+        dockWorkspaceID = nil
         placement = .floating
         return true
     }
