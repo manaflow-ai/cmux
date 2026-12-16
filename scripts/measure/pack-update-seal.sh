@@ -53,10 +53,16 @@ run() {
   if [ "$status" -ne 0 ]; then
     set -e; echo "[$1] FAILED to build; its last 80 lines:"; tail -n 80 "$log" | sed "s/^/[$1] /"; exit 1
   fi
+  # By name alone: the module's path (`hub::transfer_history::...`) is not the file's.
+  local listed
+  listed=$(cd cmux-tui && ACPMUX_TEST_SHARD=hub cargo test --locked -p acpmux --lib -- --list --ignored 2>/dev/null \
+    | grep 'duress_first_seal_after_a_nightly_update' || true)
+  echo "[$1] listed: ${listed:-none}"
+  if [ -z "$listed" ]; then set -e; echo "[$1] FAILED: the test is not in the binary"; exit 1; fi
   started=$SECONDS
   (cd cmux-tui && ACPMUX_TEST_SHARD=hub ACPMUX_DURESS_SYNTH_MB="$mb" \
-    timeout "$limit" cargo test --locked -p acpmux --lib -- --ignored --exact --nocapture \
-    hub::transfer_history::pack_as_it_grows::tests::duress_first_seal_after_a_nightly_update) 2>&1 | tee -a "$log" | sed "s/^/[$1] /"
+    timeout "$limit" cargo test --locked -p acpmux --lib -- --ignored --nocapture \
+    duress_first_seal_after_a_nightly_update) 2>&1 | tee -a "$log" | sed "s/^/[$1] /"
   status=${PIPESTATUS[0]}
   set -e
   echo "[$1] test exit=$status after $((SECONDS - started))s"
