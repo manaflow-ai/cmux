@@ -5045,7 +5045,7 @@ jobs:
         with:
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           path: ${{ runner.temp }}/nightly-delta/input
       - name: Build the deltas without the key
         env:
@@ -5133,7 +5133,7 @@ jobs:
         with: &generate-deltas-variant-download
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           path: nightly-delta/input
       - name: Empty the variant download directory before the retry
         if: "!cancelled() && steps.variant-download.outcome == 'failure'"
@@ -7785,6 +7785,7 @@ jobs:
       one_pkg: ${{ steps.record.outputs.one_pkg }}
       publish_attempt: ${{ steps.record.outputs.publish_attempt }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
+      rc_prepare: ${{ needs.decide.outputs.rc_prepare }}
     env:
       GH_TOKEN_SPARES: *pool-spares-r1
       SOURCE: ${{ inputs.nightly_next_post_publish }}
