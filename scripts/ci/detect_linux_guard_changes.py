@@ -193,6 +193,8 @@ RELEASE_NOTARY_INPUTS = (
     # The Chief cache and web-bundle order tests require the committed inspector page.
     "Native/OptChat/optchat-chief/inspector/index.html",
     # Inputs other groups own that release-notary tests also read.
+    "scripts/cmux-next/embed-cef.sh",
+    "scripts/prepare-release-app-modes.py",
     "scripts/cmux-next/media/path_map.py",
     "scripts/cmux-next/publish-language-packs.sh",
     "scripts/cmux-next/publish_language_packs.py",

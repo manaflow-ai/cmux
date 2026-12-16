@@ -59,4 +59,5 @@ if [ "$PROVISIONS_ALL_DEVICES" != "true" ]; then
   exit 1
 fi
 
-cp "$TMP_PROFILE" "$PROFILE_PATH"
+# mktemp makes the decoded profile 0600 and cp keeps that mode; every user must read the shipped profile.
+install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
