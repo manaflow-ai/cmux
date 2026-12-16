@@ -5,7 +5,15 @@
       "layers": [
         {
           "glass": true,
-          "image-name": "chevron.png",
+          "image-name-specializations": [
+            {
+              "value": "chevron.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "chevron-tinted.png"
+            }
+          ],
           "name": "chevron",
           "position": {
             "scale": 1,
@@ -39,14 +47,16 @@
       "layers": [
         {
           "glass": false,
-          "image-name": "glow.png",
-          "name": "glow",
-          "hidden-specializations": [
+          "image-name-specializations": [
+            {
+              "value": "glow.png"
+            },
             {
               "appearance": "tinted",
-              "value": true
+              "value": "glow-tinted.png"
             }
           ],
+          "name": "glow",
           "position": {
             "scale": 1,
             "translation-in-points": [

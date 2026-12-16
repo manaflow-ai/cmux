@@ -221,7 +221,7 @@ previews="$ios/CmuxMobileKit/Sources/CmuxMobileSettings/Resources/AppIconPreview
 # look the automatic dark fill with none, as AppIcon.icon's own dark specialization has.
 pin_look() {
   rm -rf "$2"; mkdir -p "$2/Assets"
-  cp "$icon/Assets/chevron.png" "$icon/Assets/glow.png" "$2/Assets/"
+  cp "$icon"/Assets/*.png "$2/Assets/"
   python3 -Ic 'import json, sys
 look, src, dst = sys.argv[1:4]
 doc = json.load(open(src))

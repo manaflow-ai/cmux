@@ -154,8 +154,11 @@ class AppIconWiringTests(unittest.TestCase):
             chevron = next(g for g in doc["groups"] if g["name"] == "Chevron")
             self.assertEqual([s["value"] for s in chevron["specular-specializations"]], [specular, specular], name)
             self.assertEqual([g["layers"] for g in doc["groups"]], [g["layers"] for g in base["groups"]], name)
-            for layer in ("chevron.png", "glow.png"):
-                self.assertEqual((PINNED / f"{name}.icon/Assets" / layer).read_bytes(), (ICON / "Assets" / layer).read_bytes())
+            # Every image the icon names (its tinted and clear layers too) is AppIcon.icon's own.
+            for layer in sorted(set(re.findall(r'"([^"/]+\.png)"', json.dumps(doc)))):
+                pinned = PINNED / f"{name}.icon/Assets" / layer
+                self.assertTrue(pinned.is_file(), f"{name}.icon names {layer} but has no Assets/{layer}")
+                self.assertEqual(pinned.read_bytes(), (ICON / "Assets" / layer).read_bytes(), f"{name}: {layer}")
         self.assertEqual((PINNED / "AppIcon-Mono.icon/icon.json").read_bytes(),
                          (ROOT / "design/AppIcon-Mono.icon/icon.json").read_bytes())
 
