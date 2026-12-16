@@ -627,8 +627,27 @@ jobs:
         with:
           node-version-file: .node-version-22
 
+      - name: Download the encrypted release checkpoint
+        id: checkpoint-download
+        if: github.run_attempt > 1 && steps.guard_release_assets.outputs.skip_all != 'true' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: &release-checkpoint-name release-sealed-${{ matrix.variant }}-${{ github.run_id }}-1
+          path: &release-checkpoint-dir ${{ runner.temp }}/release-checkpoint-${{ matrix.variant }}-${{ github.run_attempt }}
+
+      - name: Authenticate the notarized release checkpoint
+        id: checkpoint
+        if: steps.checkpoint-download.outcome == 'success' && steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 10
+        env: &release-checkpoint-env
+          CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          PRIMARY_VARIANT: ${{ needs.resolve-variants.outputs.primary_variant }}
+        run: node scripts/nightly/release-signed-checkpoint.cjs restore
+
       - name: Install build deps (release packaging)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         timeout-minutes: 6
         shell: bash
         env:
@@ -673,7 +692,7 @@ jobs:
           echo "$wrapper_dir" >> "$GITHUB_PATH"
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         shell: bash
         continue-on-error: true
         env:
@@ -681,14 +700,14 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - name: Install build deps
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           ./scripts/install-rust-ci.sh
           # The notices generator fans out cargo tree for several products in
@@ -702,7 +721,7 @@ jobs:
           ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Set up Go for bundled daemons
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           # The exact Go of the shipped cmuxd-remote (its go.mod `toolchain` line);
@@ -715,7 +734,7 @@ jobs:
       # (Zig 0.17, CMUX_VT_ZIG) beside the default Zig; nightly.yml installs both the same way. Without
       # it every stable build failed here (handoff dry run 43990709200, 2026-11-16).
       - name: Install Zig for the in-tree acpmux
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           if grep -Fxq 'mode=alias-to-cmux' scripts/cmux-next/bundle-acpmux.sh 2>/dev/null; then
@@ -726,12 +745,12 @@ jobs:
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
       - name: Verify pinned release toolchains and Xcode notary tools before compile
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         timeout-minutes: 1
         run: python3 -IB scripts/release_toolchain_preflight.py
 
       - name: Build in-tree acpmux for the app bundle
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64,x86_64
         run: |
@@ -760,7 +779,7 @@ jobs:
       # GhosttyKit, SwiftPM, Chromium fetch, and web bundle setup (~100 s saved
       # on the serial path); join before the helper builds run cargo.
       - name: Start generating third-party notices (this commit's cmux-tui)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
           CMUX_NOTICES_CACHE: ${{ runner.temp }}/cmux-notices
@@ -770,12 +789,12 @@ jobs:
             --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
 
       - name: Download pre-built GhosttyKit.xcframework
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           ./scripts/download-prebuilt-ghosttykit.sh
 
       - name: Cache Swift packages
-        if: ${{ (steps.guard_release_assets.outputs.skip_all != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ steps.checkpoint.outputs.restored != 'true' && ((steps.guard_release_assets.outputs.skip_all != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .spm-cache
@@ -783,7 +802,7 @@ jobs:
           restore-keys: spm-
 
       - name: Cache Swift packages (restore only off base branches)
-        if: ${{ (steps.guard_release_assets.outputs.skip_all != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ steps.checkpoint.outputs.restored != 'true' && ((steps.guard_release_assets.outputs.skip_all != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref))) }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: .spm-cache
@@ -791,7 +810,7 @@ jobs:
           restore-keys: spm-
 
       - name: Sanitize Swift package cache
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: python3 scripts/ci/sanitize-xcode-source-packages-cache.py .spm-cache
 
       - name: Derive Sparkle public key from private key
@@ -819,7 +838,7 @@ jobs:
       # manifest has an x86_64 artifact. "Report the embedded Chromium engine"
       # fails the release when either slice is missing (require-cef-archs.sh).
       - name: Fetch the Chromium engine
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
           CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
@@ -885,7 +904,7 @@ jobs:
       # feat-cmux-next publishes them per source key (cmux-next-web-bundle-publish.yml); take that exact
       # bundle, else build it here with this job's Node and Bun (handoff dry run 44014686155, 2026-11-17).
       - name: Provide the cmux-next web bundles
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           # The App Store signing key (scripts/ci/store-signing-key.sh): a 0600 file for this step only.
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
@@ -912,7 +931,7 @@ jobs:
       # and before helper builds start cargo. verify-app-bundle-licenses.sh checks the
       # signed bundle against scripts/cmux-next/notices/bundle-map.json.
       - name: Finish generating third-party notices (this commit's cmux-tui)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
@@ -922,7 +941,7 @@ jobs:
       # the Screen Sharing helper" joins them, and sign-cmux-bundle.sh signs and stamps them.
       - name: Resolve the iPhone host build identity
         id: mobile-host-key
-        if: steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/')
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/'))
         continue-on-error: true
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
@@ -943,7 +962,7 @@ jobs:
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
 
       - name: Start the OptChat Chief, iPhone host and Screen Sharing helper builds
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
           REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
@@ -958,7 +977,7 @@ jobs:
       # FFI sources, else to a CCmuxAppFFI compiled from this checkout with both slices (NIGHTLY_COMPILE_ARCHS):
       # an arm64-only one fails the x86_64 link on every _cmux_* symbol (rc/v2.0.0 run 48504326134).
       - name: Pin the app FFI to this commit's FFI sources
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: |
@@ -972,7 +991,7 @@ jobs:
           fi
 
       - name: Build app (Release)
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath build-universal \
             -destination 'generic/platform=macOS' \
@@ -982,13 +1001,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
 
       - name: Bundle the OptChat Chief, the iPhone host and the Screen Sharing helper
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
         run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
 
       - name: Report the embedded Chromium engine
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           app="build-universal/Build/Products/Release/cmux.app"
@@ -1007,7 +1026,7 @@ jobs:
           ./scripts/cmux-next/check-cef-credits.sh "$app"
 
       - name: Build and embed verified SSH daemon assets
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           app="build-universal/Build/Products/Release/cmux.app"
@@ -1027,20 +1046,20 @@ jobs:
             --assets-dir remote-daemon-assets --app "$app" --embed
 
       - name: Attest SSH daemon release assets
-        if: steps.guard_release_assets.outputs.skip_all != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true' && matrix.variant == needs.resolve-variants.outputs.primary_variant)
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
 
       - name: Download universal Ghostty CLI helper
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-ghostty-cli-helper
           path: ghostty-cli-helper
 
       - name: Install universal Ghostty CLI helper
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           # install-cmux-tui-client.sh verifies the manifest's build-provenance
           # attestation with gh before trusting it.
@@ -1097,7 +1116,7 @@ jobs:
             --binary build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-tui
 
       - name: Verify binary architectures
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           APP_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/MacOS/cmux"
@@ -1155,14 +1174,14 @@ jobs:
           [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
 
       - name: Verify bundled Ghostty theme picker helper
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           HELPER_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/ghostty"
           [ -x "$HELPER_BINARY" ] || { echo "Ghostty theme picker helper not found at $HELPER_BINARY" >&2; exit 1; }
 
       - name: Inject Sparkle keys into Info.plist
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           APP_PLIST="build-universal/Build/Products/Release/cmux.app/Contents/Info.plist"
           # NEXT owns update downloads in CmuxUpdater; prevent Sparkle's silent driver
@@ -1184,7 +1203,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :SUFeedURL" "$APP_PLIST"
 
       - name: Embed release provisioning profile
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           APPLE_RELEASE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64 }}
         run: |
@@ -1219,7 +1238,7 @@ jobs:
           install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
 
       - name: Strip release binaries
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: ./scripts/strip-release-bundle.sh "build-universal/Build/Products/Release/cmux.app"
 
       # The signing keychain exists only while this job signs. The CLI and
@@ -1227,14 +1246,14 @@ jobs:
       # static artifact checks below, and created again for notarization.
       # scripts/ci/signing-keychain.sh owns its lifetime.
       - name: Import signing cert
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
 
       - name: Codesign app
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
@@ -1253,15 +1272,15 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh delete
 
       - name: Verify bundled Mach-O load commands
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: ./scripts/verify-bundle-load-commands.sh "build-universal/Build/Products/Release/cmux.app"
 
       - name: Verify version surfaces
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: ./scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"
 
       - name: Verify signed app SSH daemon contract
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           app="build-universal/Build/Products/Release/cmux.app"
@@ -1281,7 +1300,7 @@ jobs:
       # sign-cmux-bundle.sh ran only the static sidecar checks while the
       # keychain existed. Run the full check, with the handshake, now.
       - name: Verify signed diff sidecar runtime contract
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
           set -euo pipefail
           app="build-universal/Build/Products/Release/cmux.app"
@@ -1295,14 +1314,15 @@ jobs:
       # deletes the keychain right after the DMG signature, before static
       # verification of the stapled artifact.
       - name: Import signing cert for notarization
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: ./scripts/ci/signing-keychain.sh create
 
       - name: Notarize app
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        id: notarize-release
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
@@ -1442,11 +1462,35 @@ jobs:
           xcrun stapler staple "$DMG_RELEASE"
           phase="validate DMG ticket"
           xcrun stapler validate "$DMG_RELEASE"
+          printf '%s\n' "$DMG_SUBMIT_ID" > "$RUNNER_TEMP/accepted-release-dmg-${RELEASE_VARIANT}"
           # Apple is done with the universal app. Delete the decoded notary key,
           # then verify the exact stapled DMG without launching bundle code.
           notary_auth_forget "$NOTARY_TMP"
           phase="verify final DMG"
           ./scripts/ci/verify-dmg-artifact.sh "$DMG_RELEASE" stable --require-stapled-app
+
+      - name: Seal the notarized release checkpoint
+        id: checkpoint-seal
+        if: >-
+          github.run_attempt == 1 && steps.notarize-release.outcome == 'success' &&
+          steps.guard_release_assets.outputs.skip_all != 'true' &&
+          github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 3
+        env: *release-checkpoint-env
+        run: node scripts/nightly/release-signed-checkpoint.cjs save
+
+      - name: Retain the encrypted release checkpoint
+        if: steps.checkpoint-seal.outcome == 'success' && steps.checkpoint-seal.outputs.sealed == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: *release-checkpoint-name
+          path: *release-checkpoint-dir
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3  # retention-class: report
 
       - name: Gate distribution with syspolicy_check
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1455,7 +1499,7 @@ jobs:
           syspolicy_check distribution "build-universal/Build/Products/Release/cmux.app"
 
       - name: Upload dSYMs to Sentry
-        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: manaflow
