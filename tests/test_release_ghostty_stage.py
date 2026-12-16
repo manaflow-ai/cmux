@@ -63,16 +63,20 @@ class ReleaseGhosttyStage(unittest.TestCase):
             ("uname", "-m"): "arm64",
             ("sw_vers", "-buildVersion"): "26D",
         }
-        Path("zig").write_bytes(b"zig compiler")
+        Path("zig").write_bytes(bytes.fromhex("cffaedfe") + b"zig compiler")
         with patch.dict(os.environ, CMUX_ZIG=str(Path("zig").resolve()), ZIG_REQUIRED="0.16.0"), \
                 patch.object(stage, "command", side_effect=lambda *args: versions[args]):
             old = Path.cwd()
             os.chdir(ROOT)
             try:
                 original = stage.inputs()
-                (old / "zig").write_bytes(b"another compiler of the same version")
+                (old / "zig").write_bytes(bytes.fromhex("cffaedfe") + b"another compiler")
                 self.assertNotEqual(original["zig_sha256"], stage.inputs()["zig_sha256"])
                 self.assertIn("scripts/build-ghostty-cli-helper.sh", original["recipe"])
+                (old / "zig").write_bytes(b"#!/bin/bash\nexec /other/zig")
+                with self.assertRaises(ValueError):
+                    stage.inputs()
+                (old / "zig").write_bytes(bytes.fromhex("cffaedfe") + b"zig compiler")
                 versions["git", "-C", "ghostty", "status", "--porcelain"] = " M build.zig"
                 with self.assertRaises(ValueError):
                     stage.inputs()
@@ -106,13 +110,13 @@ class ReleaseGhosttyStage(unittest.TestCase):
         self.assertNotIn("restore-keys", release["Restore the exact RC helper"]["with"])
         build = release["Build universal Ghostty CLI helper"]
         Path("scripts").mkdir()
-        for name, body in [("scripts/build-ghostty-cli-helper.sh", 'echo build; touch "$3"'),
+        for name, body in [("scripts/build-ghostty-cli-helper.sh", 'test "$CMUX_SKIP_ZIG_BUILD" = 0 && test "$CMUX_DISABLE_GHOSTTY_HELPER_CACHE" = 1 || exit 1; echo build; touch "$3"'),
                            ("lipo", 'echo "$3"')]:
             Path(name).write_text("#!/bin/sh\n" + body + "\n")
             Path(name).chmod(0o755)
         for hit in ("true", "false", ""):
             result = subprocess.check_output(["bash", "-c", build["run"].replace("${{ steps.rc-verify.outputs.hit }}", hit)], text=True,
-                                             env={**os.environ, "PATH": f"{Path.cwd()}:{os.environ['PATH']}"})
+                                             env={**os.environ, "CMUX_SKIP_ZIG_BUILD": "1", "CMUX_DISABLE_GHOSTTY_HELPER_CACHE": "0", "PATH": f"{Path.cwd()}:{os.environ['PATH']}"})
             self.assertEqual(result.splitlines(), ([] if hit == "true" else ["build"]) + ["arm64", "x86_64"])
 
 
