@@ -1204,26 +1204,67 @@ jobs:
           # notarytool authenticates with the team App Store Connect API key.
           # The decoded key stays in a private temp dir removed on exit.
           NOTARY_TMP="$(mktemp -d "$RUNNER_TEMP/cmux-notary.XXXXXX")"
-          trap 'rm -rf "$NOTARY_TMP"' EXIT
+          # Keep the check annotation useful even when the full log isn't available.
+          # Never include the command, key arguments or arbitrary Apple output in it.
+          finish_notarization() {
+            local rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::Release $RELEASE_VARIANT failed during $phase (exit $rc)" >&2
+            fi
+            rm -rf "$NOTARY_TMP"
+            exit "$rc"
+          }
+          phase="notary preflight"
+          trap finish_notarization EXIT
+          submit_failure() {
+            local rc=$1
+            if grep -Eiq 'timed out|Timeout of |connectTimeout|NSURLErrorDomain Code=-1001([^0-9]|$)' "$NOTARY_TMP/submit.err"; then
+              phase="$phase (timeout)"
+            elif grep -Eq 'NSURLErrorDomain Code=-(1005|1200)([^0-9]|$)' "$NOTARY_TMP/submit.err"; then
+              phase="$phase (transport error)"
+            fi
+            cat "$NOTARY_TMP/submit.err" >&2
+            exit "$rc"
+          }
+          # Detect missing packaging or ticket tools before spending an Apple wait.
+          for tool in notarytool stapler; do
+            phase="locate $tool"
+            xcrun --find "$tool" >/dev/null
+          done
+          for tool in create-dmg hdiutil spctl; do
+            phase="locate $tool"
+            command -v "$tool" >/dev/null
+          done
+          phase="notary authentication"
           source ./scripts/ci/lib/notary-auth.sh
           notary_auth_init "$NOTARY_TMP"
           APP_PATH="build-universal/Build/Products/Release/cmux.app"
           ZIP_SUBMIT="cmux-notary.zip"
           DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
+          phase="archive app"
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_SUBMIT"
-          APP_SUBMIT_JSON="$(xcrun notarytool submit "$ZIP_SUBMIT" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json)"
+          phase="app submission or wait"
+          APP_SUBMIT_JSON="$(xcrun notarytool submit "$ZIP_SUBMIT" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
+          cat "$NOTARY_TMP/submit.err" >&2
+          phase="parse app verdict"
           APP_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$APP_SUBMIT_JSON")"
           APP_STATUS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$APP_SUBMIT_JSON")"
           if [ "$APP_STATUS" != "Accepted" ]; then
+            phase="app verdict"
+            case "$APP_STATUS" in Invalid|Rejected|"In Progress") phase="$phase ($APP_STATUS)" ;; esac
             echo "App notarization failed with status: $APP_STATUS" >&2
             xcrun notarytool log "$APP_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
             exit 1
           fi
+          phase="staple app ticket"
           xcrun stapler staple "$APP_PATH"
+          phase="validate app ticket"
           xcrun stapler validate "$APP_PATH"
+          phase="assess app with Gatekeeper"
           spctl -a -vv --type execute "$APP_PATH"
           rm -f "$ZIP_SUBMIT"
           # create-dmg generates a styled drag-to-install DMG
+          phase="create DMG"
           create-dmg \
             --no-code-sign \
             "$APP_PATH" \
@@ -1238,6 +1279,7 @@ jobs:
             exit 1
           fi
           CREATED_DMG="${CREATED_DMGS[0]}"
+          phase="convert DMG"
           hdiutil convert "$CREATED_DMG" -quiet -format ULMO -ov -o "$DMG_RELEASE"
           rm -f "$CREATED_DMG"
           DMG_FORMAT="$(hdiutil imageinfo "$DMG_RELEASE" | awk -F': *' '/^Format:/ {print $2; exit}')"
@@ -1246,6 +1288,7 @@ jobs:
             exit 1
           fi
           # The Apple waits above can pass the keychain's short idle lock.
+          phase="sign DMG"
           ./scripts/ci/signing-keychain.sh unlock
           ./scripts/codesign-retry.sh --force --timestamp --keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" \
             --sign "$APPLE_SIGNING_IDENTITY" \
@@ -1253,20 +1296,29 @@ jobs:
           /usr/bin/codesign --verify --verbose=2 "$DMG_RELEASE"
           # That was the last signature for the universal app. Delete the
           # keychain before anything runs the stapled app.
+          phase="delete signing keychain"
           ./scripts/ci/signing-keychain.sh delete
-          DMG_SUBMIT_JSON="$(xcrun notarytool submit "$DMG_RELEASE" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json)"
+          phase="DMG submission or wait"
+          DMG_SUBMIT_JSON="$(xcrun notarytool submit "$DMG_RELEASE" "${NOTARY_AUTH_ARGS[@]}" --wait --output-format json 2>"$NOTARY_TMP/submit.err")" || submit_failure "$?"
+          cat "$NOTARY_TMP/submit.err" >&2
+          phase="parse DMG verdict"
           DMG_SUBMIT_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$DMG_SUBMIT_JSON")"
           DMG_STATUS="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<<"$DMG_SUBMIT_JSON")"
           if [ "$DMG_STATUS" != "Accepted" ]; then
+            phase="DMG verdict"
+            case "$DMG_STATUS" in Invalid|Rejected|"In Progress") phase="$phase ($DMG_STATUS)" ;; esac
             echo "DMG notarization failed with status: $DMG_STATUS" >&2
             xcrun notarytool log "$DMG_SUBMIT_ID" "${NOTARY_AUTH_ARGS[@]}" || true
             exit 1
           fi
+          phase="staple DMG ticket"
           xcrun stapler staple "$DMG_RELEASE"
+          phase="validate DMG ticket"
           xcrun stapler validate "$DMG_RELEASE"
           # Apple is done with the universal app. Delete the decoded notary key,
           # then verify the exact stapled DMG without launching bundle code.
           notary_auth_forget "$NOTARY_TMP"
+          phase="verify final DMG"
           ./scripts/ci/verify-dmg-artifact.sh "$DMG_RELEASE" stable --require-stapled-app
 
       - name: Gate distribution with syspolicy_check

@@ -84,10 +84,14 @@ case "${0##*/}:$1" in
     case "$FAULT:$3" in
       transport:*.zip) echo 'NSURLErrorDomain Code=-1005' >&2; exit 1 ;;
       timeout:*.dmg) echo 'Error: timed out' >&2; exit 1 ;;
+      pending:*.zip) echo '{"id":"fixture","status":"In Progress"}' ;;
+      malformed:*.zip) echo 'not JSON' ;;
       rejected:*.dmg) echo '{"id":"fixture","status":"Invalid"}' ;;
       *) echo '{"id":"fixture","status":"Accepted"}' ;;
     esac ;;
-  xcrun:stapler) echo "$2 $3"; [ "$FAULT:$2" != "ticket:validate" ] ;;
+  xcrun:stapler)
+    echo "$2 $3"
+    case "$FAULT:$2:$3" in ticket:validate:*.app|dmg-ticket:validate:*.dmg) exit 65 ;; esac ;;
   create-dmg:*) touch cmux-test.dmg ;;
   hdiutil:convert) touch "${@: -1}" ;;
   hdiutil:imageinfo) echo 'Format: ULMO' ;;
@@ -106,20 +110,27 @@ esac
             for fault, phase, submissions in (
                 ("stapler", "locate stapler", 0), ("transport", "app submission or wait (transport error)", 1),
                 ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
-                ("rejected", "DMG verdict (Invalid)", 2), ("verify", "verify final DMG", 2), ("", "", 2),
+                ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
+                ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
+                ("verify", "verify final DMG", 2), ("", "", 2),
             ):
                 with self.subTest(fault=fault):
                     (root / "submissions").write_text("")
+                    variant = "universal" if fault in {"timeout", "verify", "pending"} else "arm64"
                     result = subprocess.run(
                         ["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True, timeout=10,
                         env=dict(PATH=f"{tmp}:/usr/bin:/bin", RUNNER_TEMP=tmp, FAULT=fault,
-                                 APPLE_SIGNING_IDENTITY="fixture", RELEASE_VARIANT="arm64"),
+                                 APPLE_SIGNING_IDENTITY="fixture", RELEASE_VARIANT=variant),
                     )
                     self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
                     self.assertFalse(list(root.glob("cmux-notary.*")))
                     if fault:
                         self.assertNotEqual(result.returncode, 0)
-                        self.assertIn(f"::error::Release arm64 failed during {phase}", result.stderr)
+                        if fault in {"ticket", "dmg-ticket"}:
+                            self.assertEqual(result.returncode, 65)
+                        if fault != "verify":
+                            self.assertNotIn("verified ", result.stdout)
+                        self.assertIn(f"::error::Release {variant} failed during {phase}", result.stderr)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertIn("validate cmux-macos-arm64.dmg", result.stdout)
