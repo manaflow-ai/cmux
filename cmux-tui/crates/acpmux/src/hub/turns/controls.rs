@@ -228,7 +228,7 @@ impl Hub {
             .into_iter()
             .filter(|write| {
                 let Some(part) = write.part() else { return true };
-                let newest = &mut newest[part];
+                let Some(newest) = newest.get_mut(part) else { return true };
                 if place != 0 && place < *newest {
                     return false;
                 }

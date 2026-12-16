@@ -589,13 +589,13 @@ impl Hub {
                 -32000,
                 format!(
                     "this session's permission settings do not ask before it acts ({}); a paired device cannot prompt it or answer its permissions until the local user sets ask or deny-all",
-                    why["why"].as_str().unwrap_or_default()
+                    why.get("why").and_then(Value::as_str).unwrap_or_default()
                 ),
             )
             .with_data(json!({
                 "reason": "remote.policy_not_asking",
-                "policy": why["policy"],
-                "rules": why["rules"],
+                "policy": why.get("policy").cloned().unwrap_or(Value::Null),
+                "rules": why.get("rules").cloned().unwrap_or(Value::Null),
                 "harness": meta.harness,
             })));
         }

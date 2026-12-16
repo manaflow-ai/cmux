@@ -68,7 +68,9 @@ impl Hub {
             // A level the model lists on itself goes with it (`meta_effort.rs`).
             let mut params = json!({"sessionId": sid, "modelId": model});
             if let Some(tier) = super::meta_effort::current(saved) {
-                params["_meta"] = json!({"reasoningEffort": tier});
+                if let Some(object) = params.as_object_mut() {
+                    object.insert("_meta".into(), json!({"reasoningEffort": tier}));
+                }
             }
             let (answer, place) = child.request_in_order(method::SESSION_SET_MODEL, params).await;
             match answer {
