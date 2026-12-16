@@ -10,7 +10,7 @@ import UIKit
 /// the renderer's whole cap of web views held: a turn in which nothing moved places no host, a scrolling turn places
 /// every host, and the observer goes once no host follows. In the bound suite (serialized with it).
 extension FeedWebEngineBoundTests {
-    @Test func thePlacementObserverIsIdleAtRestCheapWhileScrollingAndGoesWithItsHosts() async {
+    @Test(.timeLimit(.minutes(4))) func thePlacementObserverIsIdleAtRestCheapWhileScrollingAndGoesWithItsHosts() async {
         // One-line math bodies: more than the renderer's cap on screen at once.
         let n = 120
         let salt = UUID().uuidString.prefix(8)
@@ -34,10 +34,7 @@ extension FeedWebEngineBoundTests {
         let mine = NSHashTable<WebMarkdownUIView>.weakObjects()
         // A screen down, so blocks above and below are near: the renderer lends its whole cap.
         scroller.setContentOffset(CGPoint(x: 0, y: 874), animated: false)
-        await Self.wait(seconds: 15, in: window, progress: {
-            AnyHashable([Self.renderer.census.created, mine.allObjects.filter(\.isShowing).count, Self.blocks(in: scroller, window).onScreen.filter(\.isPainted).count,
-                         places.heldCount])
-        }) {
+        await Self.waitForState(in: window) {
             Self.webHosts(in: scroller).forEach(mine.add)
             let shown = Self.blocks(in: scroller, window).onScreen
             return !shown.isEmpty && shown.allSatisfy(\.isPainted) && mine.allObjects.filter(\.isShowing).count >= Self.bound

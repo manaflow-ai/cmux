@@ -82,26 +82,23 @@ import UIKit
     /// Waits up to `seconds` for `done`, checking it every display frame (laying `window` out first when given).
     /// The bound counts time the test process was awake (``AwakeDeadline``): a stall of the whole process does not
     /// spend it.
-    ///
-    /// With `progress`, `seconds` bounds a wait that makes none: the budget starts over whenever the value it
-    /// returns changes (the census counts a web view created, a drawing shown), so a loaded runner that is slow but moving is not given
-    /// up on, and one that stopped is (after `seconds`, or ten times it at most in all).
-    static func wait(seconds: Double, in window: UIWindow? = nil, progress: (() -> AnyHashable)? = nil,
-                     until done: () -> Bool) async {
+    static func wait(seconds: Double, in window: UIWindow? = nil, until done: () -> Bool) async {
         var deadline = AwakeDeadline(.seconds(seconds))
-        var ceiling = AwakeDeadline(.seconds(seconds * 10))
-        var seen = progress?()
-        while deadline.hasTimeLeft(), progress == nil || ceiling.hasTimeLeft() {
+        while deadline.hasTimeLeft() {
             window?.layoutIfNeeded()
             if done() { return }
-            if let progress {
-                let now = progress()
-                if now != seen {
-                    seen = now
-                    deadline = AwakeDeadline(.seconds(seconds))
-                }
-            }
             if let window { await frames(window, 1) } else { try? await Task.sleep(for: .milliseconds(16)) } // test: one display frame between two looks
+        }
+    }
+
+    /// Waits for `done` to become true, looking once per display frame (laying `window` out first). It has no time
+    /// of its own: the web views are made and painted by other processes at a pace a loaded runner sets, so the
+    /// event itself is awaited, and a test that never sees it ends by its `timeLimit` (the task is cancelled).
+    static func waitForState(in window: UIWindow, until done: () -> Bool) async {
+        while !Task.isCancelled {
+            window.layoutIfNeeded()
+            if done() { return }
+            await frames(window, 1)
         }
     }
 
