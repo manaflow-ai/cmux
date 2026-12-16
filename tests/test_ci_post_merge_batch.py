@@ -837,8 +837,7 @@ class WiringTest(unittest.TestCase):
 
     def test_each_suite_has_its_caller_job(self) -> None:
         jobs = self.workflow["jobs"]
-        # ci-infra-overlay lays scripts/ci from cmux-infra for the other jobs (RFD 0284); it is no suite.
-        callers = {k for k, v in jobs.items() if "uses" in v and k != "ci-infra-overlay"}
+        callers = {k for k, v in jobs.items() if "uses" in v}
         self.assertEqual(callers, set(self.suites))
         for key, suite in self.suites.items():
             job = jobs[key]

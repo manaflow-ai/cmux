@@ -7,7 +7,7 @@
 //!
 //! - `repo view [OWNER/REPO]`
 //! - `pr view NUMBER`
-//! - `pr create --draft --title T [--head BRANCH] [--base BRANCH] [--body B | --body-file F]`
+//! - `pr create [--draft] --title T [--head BRANCH] [--base BRANCH] [--body B | --body-file F]`
 //! - `issue create --title T [--body B | --body-file F]`
 //! - `issue comment NUMBER (--body B | --body-file F)`
 //!
@@ -18,7 +18,7 @@ use crate::github_broker::{GithubAction, GithubActionParams, SHIM_REFUSAL_ENV};
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 
-const USAGE: &str = "acpmux gh: supported: repo view, pr view N, pr create --draft, issue create, \
+const USAGE: &str = "acpmux gh: supported: repo view, pr view N, pr create [--draft], issue create, \
 issue comment N (each with --repo OWNER/REPO)";
 
 /// The flags each form takes: (long, short, takes a value).
@@ -89,11 +89,11 @@ fn request(
 ) -> Result<GithubActionParams> {
     let words: Vec<&str> = args.iter().take(2).map(String::as_str).collect();
     let tail = args.get(2..).unwrap_or_default();
-    let (action, rest, flags): (GithubAction, &[String], Flags) = match words.as_slice() {
+    let (mut action, rest, flags): (GithubAction, &[String], Flags) = match words.as_slice() {
         ["repo", "view", ..] => (GithubAction::Read, tail, &[REPO]),
         ["pr", "view", ..] => (GithubAction::Read, tail, &[REPO]),
         ["pr", "create", ..] => (
-            GithubAction::DraftPr,
+            GithubAction::PrCreate,
             tail,
             &[
                 REPO,
@@ -119,8 +119,8 @@ fn request(
             p.positionals.get(allowed).map_or("", String::as_str)
         );
     }
-    if action == GithubAction::DraftPr && !p.switches.contains(&"--draft") {
-        bail!("acpmux gh: only draft pull requests: add --draft");
+    if words == ["pr", "create"] && p.switches.contains(&"--draft") {
+        action = GithubAction::DraftPr;
     }
     let positional_repo = repo_view.then(|| p.positionals.first().cloned()).flatten();
     let repo = match (p.values.remove("--repo"), positional_repo) {
@@ -138,7 +138,7 @@ fn request(
         .then(|| number(p.positionals.first(), "the issue or pull request"))
         .transpose()?;
     let mut branch = p.values.remove("--head");
-    if action == GithubAction::DraftPr && branch.is_none() {
+    if matches!(action, GithubAction::DraftPr | GithubAction::PrCreate) && branch.is_none() {
         branch = Some(branch_here()?);
     }
     Ok(GithubActionParams {
@@ -152,6 +152,8 @@ fn request(
         body,
         // Only a `token` ask names permissions; `acpmux gh` never sends one.
         permissions: None,
+        private: None,
+        leak_words: None,
         // The daemon sets it when it sends the action on.
         deadline_ms: None,
     })

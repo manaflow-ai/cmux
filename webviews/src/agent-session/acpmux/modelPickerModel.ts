@@ -31,6 +31,8 @@ export type HarnessChoice = {
     includedTitle?: string;
   }[];
   unavailable?: string;
+  /** `unavailable` is the agent's own sign-in (acpmux's `probeSignIn`): the picker offers its login. */
+  signInRefusal?: true;
   acpmuxHarness?: string;
   login?: string;
   /** The catalog's launcher kind (`_acpmux/models` `kind`): acpmux's own Claude Code backend is
@@ -129,12 +131,13 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           return models;
         },
         unavailable: entry.unavailable,
+        ...(entry.signInRefusal ? { signInRefusal: true as const } : {}),
         acpmuxHarness: entry.id,
         login: entry.auth?.login,
         ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
-        ...(entry.checking ? { checking: true as const } : {}),
+        ...(entry.checking && !entry.signInRefusal ? { checking: true as const } : {}),
         ...(entry.top ? { top: entry.top } : {}),
         ...(entry.mark ? { mark: entry.mark } : {}),
         ...(entry.accountName ? { accountName: entry.accountName } : {}),
@@ -147,7 +150,10 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
     existing.choice.ids.push(entry.id);
     existing.choice.family ??= entry.family;
     // A healthy source keeps the merged entry available; a secondary stale source never poisons it.
-    if (!entry.unavailable) existing.choice.unavailable = undefined;
+    if (!entry.unavailable) {
+      existing.choice.unavailable = undefined;
+      delete existing.choice.signInRefusal;
+    }
     existing.choice.top ??= entry.top;
   }
   return [...result, ...profiles];

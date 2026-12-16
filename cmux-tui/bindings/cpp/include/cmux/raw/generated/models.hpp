@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+inline constexpr std::string_view kProtocolIrSha256 = "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -123,7 +123,9 @@ struct LayoutUndoConfirmationRequired;
 struct LayoutUndoResult;
 struct LayoutUndoUndone;
 struct ListAgentsResult;
+struct ListPersonalKnown;
 struct ListTerminalsResult;
+struct ListWorkspacesHave;
 struct ListWorkspacesKnown;
 struct ListWorkspacesSince;
 struct ListWorkspacesSnapshot;
@@ -738,6 +740,7 @@ struct ScreenRenamedEvent;
 struct ScrollChangedEvent;
 struct SelectionChangedEvent;
 struct SettingsChangedEvent;
+struct SidebarDocChangedEvent;
 struct SizeStateEvent;
 struct StashChangedEvent;
 struct StatusEvent;
@@ -1780,7 +1783,8 @@ struct CloseTerminalRequest {
     Field<std::uint64_t> expected_revision{};
     Field<std::string> mutation_id{};
     Field<std::string> origin{};
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     Field<std::string> terminal_incarnation{};
     friend bool operator==(const CloseTerminalRequest&, const CloseTerminalRequest&) = default;
 };
@@ -3909,7 +3913,14 @@ struct ListNotificationsRequest {
     friend bool operator==(const ListNotificationsRequest&, const ListNotificationsRequest&) = default;
 };
 
+struct ListPersonalKnown {
+    Field<std::uint64_t> personal_revision{};
+    Field<std::string> registry_id{};
+    friend bool operator==(const ListPersonalKnown&, const ListPersonalKnown&) = default;
+};
+
 struct ListPersonalRequest {
+    Field<ListPersonalKnown> known{};
     friend bool operator==(const ListPersonalRequest&, const ListPersonalRequest&) = default;
 };
 
@@ -4043,6 +4054,12 @@ struct ListWorkspaceGroupsRequest {
     friend bool operator==(const ListWorkspaceGroupsRequest&, const ListWorkspaceGroupsRequest&) = default;
 };
 
+struct ListWorkspacesHave {
+    std::string digests{};
+    std::vector<Id> ids{};
+    friend bool operator==(const ListWorkspacesHave&, const ListWorkspacesHave&) = default;
+};
+
 struct ListWorkspacesKnown {
     Field<std::string> generation{};
     Field<std::uint64_t> pane_revision{};
@@ -4066,6 +4083,7 @@ struct ListWorkspacesSnapshot {
 
 struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
+    Field<ListWorkspacesHave> have{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
@@ -4832,6 +4850,9 @@ struct PasteImageResult {
 
 struct PersonalChangedEvent {
     std::uint64_t personal_revision{};
+    std::optional<JsonValue> pins{};
+    std::optional<std::uint64_t> previous_revision{};
+    std::optional<JsonValue> workspaces{};
     friend bool operator==(const PersonalChangedEvent&, const PersonalChangedEvent&) = default;
 };
 
@@ -5340,7 +5361,8 @@ struct ResizedEvent {
 };
 
 struct ResolveTerminalRequest {
-    std::string terminal_id{};
+    Field<std::string> tab{};
+    Field<std::string> terminal_id{};
     friend bool operator==(const ResolveTerminalRequest&, const ResolveTerminalRequest&) = default;
 };
 
@@ -5354,6 +5376,7 @@ struct ResolveTerminalResult {
     std::optional<std::string> screen_id{};
     std::optional<Id> surface{};
     std::optional<std::string> tab_id{};
+    std::optional<std::vector<std::string>> tabs{};
     std::string terminal_id{};
     std::optional<std::string> terminal_incarnation{};
     std::optional<std::string> terminal_resource_id{};
@@ -6234,6 +6257,13 @@ struct ShutdownDaemonResult {
     friend bool operator==(const ShutdownDaemonResult&, const ShutdownDaemonResult&) = default;
 };
 
+struct SidebarDocChangedEvent {
+    std::vector<JsonValue> changes{};
+    std::string previous_revision{};
+    std::string revision{};
+    friend bool operator==(const SidebarDocChangedEvent&, const SidebarDocChangedEvent&) = default;
+};
+
 struct SidebarPluginRequest {
     std::uint16_t cols{};
     std::optional<bool> relaunch{};
@@ -6782,6 +6812,7 @@ struct Workspace {
     Field<std::string> app{};
     Field<std::string> color{};
     Field<std::string> group{};
+    std::optional<std::string> h{};
     Field<std::string> icon{};
     Id id{};
     std::optional<bool> keep_awake{};
@@ -6817,6 +6848,7 @@ struct Tree {
     std::optional<std::string> epoch{};
     std::optional<std::string> generation{};
     std::optional<std::vector<WorkspaceGroup>> groups{};
+    std::optional<bool> held{};
     std::optional<std::uint64_t> lines_written_before_read{};
     std::optional<std::uint64_t> next{};
     std::optional<std::vector<Id>> order{};
@@ -6824,6 +6856,8 @@ struct Tree {
     std::optional<std::uint64_t> pane_revision{};
     std::optional<std::string> registry_id{};
     std::optional<std::vector<Id>> removed{};
+    std::optional<std::vector<std::vector<Id>>> renumbered{};
+    std::optional<std::string> renumbered_h{};
     std::optional<std::uint64_t> seq{};
     std::optional<bool> since_stale{};
     std::optional<std::string> snapshot{};
@@ -7814,9 +7848,21 @@ struct Codec<ListAgentsResult> {
 };
 
 template <>
+struct Codec<ListPersonalKnown> {
+    static Result<Json> encode(const ListPersonalKnown& value);
+    static Result<ListPersonalKnown> decode(const Json& value);
+};
+
+template <>
 struct Codec<ListTerminalsResult> {
     static Result<Json> encode(const ListTerminalsResult& value);
     static Result<ListTerminalsResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ListWorkspacesHave> {
+    static Result<Json> encode(const ListWorkspacesHave& value);
+    static Result<ListWorkspacesHave> decode(const Json& value);
 };
 
 template <>
@@ -11501,6 +11547,12 @@ template <>
 struct Codec<SettingsChangedEvent> {
     static Result<Json> encode(const SettingsChangedEvent& value);
     static Result<SettingsChangedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<SidebarDocChangedEvent> {
+    static Result<Json> encode(const SidebarDocChangedEvent& value);
+    static Result<SidebarDocChangedEvent> decode(const Json& value);
 };
 
 template <>

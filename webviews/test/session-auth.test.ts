@@ -97,7 +97,9 @@ test("local login uses only the daemon's exact command and this chat's cwd", asy
       "/Users/you/app",
     ),
   ).toBeUndefined();
-  expect(calls).toEqual([{ kind: "terminal", text: "codex login", cwd: "/Users/you/app", run: true, keep: true, beside: true }]);
+  expect(calls).toEqual([
+    { kind: "terminal", text: "codex login", cwd: "/Users/you/app", run: true, keep: true, beside: true },
+  ]);
 });
 
 test("local recovery requires an explicit local host, never an omitted identity", () => {

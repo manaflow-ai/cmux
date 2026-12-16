@@ -34,6 +34,10 @@ pub struct AccountLimit {
     pub resets_at: Option<i64>,
 }
 
+/// Structured recovery action hint placed in `details.action` for exhausted or disabled accounts
+/// so clients can offer a one-click switch-account-and-retry flow instead of a plain retry.
+pub const SWITCH_ACCOUNT_RETRY_ACTION: &str = "switch_account_retry";
+
 /// Words of a used-up account limit, lowercase. "hit your ... limit" is matched on its own below.
 const USED_UP: &[&str] = &[
     "usage limit reached",
@@ -43,7 +47,26 @@ const USED_UP: &[&str] = &[
     "reached your weekly limit",
     "reached your session limit",
     "out of extra usage",
+    // Antigravity / Gemini individual & model subscription quota exhaustion.
+    "individual quota reached",
+    "model quota reached",
+    "daily quota reached",
+    "weekly quota reached",
+    "session quota reached",
+    "quota reached",
+    "reached your quota",
+    "reached your daily quota",
+    "reached your weekly quota",
+    "reached your model quota",
+    "out of quota",
+    "exhausted your capacity on this model",
+    "your quota will reset",
 ];
+
+/// Non-account quota/limit markers that must never be classified as a single-account usage limit
+/// (OS disk quotas, shared gateway pool exhaustion, or router billing codes).
+const NOT_ACCOUNT_LIMIT: &[&str] =
+    &["disk quota", "usage.included_reached", "team.cap_reached", "no non-exhausted"];
 
 /// Words of an account its provider turned off, lowercase.
 const DISABLED: &[&str] = &[
@@ -74,6 +97,9 @@ pub fn account_limit(message: &str) -> Option<AccountLimit> {
             resets_at: None,
         });
     }
+    if NOT_ACCOUNT_LIMIT.iter().any(|w| lower.contains(w)) {
+        return None;
+    }
     let hit = hit_your_limit(&lower);
     if hit.is_none() && !USED_UP.iter().any(|w| lower.contains(w)) {
         return None;
@@ -81,7 +107,11 @@ pub fn account_limit(message: &str) -> Option<AccountLimit> {
     let window = hit.flatten().or_else(|| {
         WINDOWS
             .iter()
-            .find(|w| lower.contains(&format!("{w} limit reached")))
+            .find(|w| {
+                lower.contains(&format!("{w} limit reached"))
+                    || lower.contains(&format!("{w} quota reached"))
+                    || lower.contains(&format!("reached your {w} quota"))
+            })
             .map(|w| (*w).to_owned())
     });
     let resets_at = reset_epoch(message);
@@ -127,10 +157,18 @@ fn reset_epoch(message: &str) -> Option<i64> {
 /// (Codex), to the end of its line or its sentence, without a closing bracket the words did not
 /// open.
 fn reset_words(message: &str, lower: &str) -> Option<String> {
-    let start = ["resets ", "reset at ", "try again at ", "try again in ", "try again after "]
-        .iter()
-        .filter_map(|w| lower.find(w).map(|at| at + w.len()))
-        .min()?;
+    let start = [
+        "resets ",
+        "reset at ",
+        "will reset ",
+        // retry-prompt-ok: needles that find the reset time in the provider's own error text; nothing shows them
+        "try again at ",
+        "try again in ",
+        "try again after ",
+    ]
+    .iter()
+    .filter_map(|w| lower.find(w).map(|at| at + w.len()))
+    .min()?;
     let line = message[start..].lines().next().unwrap_or_default();
     let mut depth = 0usize;
     let mut end = line.len();
@@ -166,6 +204,7 @@ pub fn harness_name(harness: &str) -> String {
         "codex" => "Codex".into(),
         "opencode" => "OpenCode".into(),
         "gemini" => "Gemini".into(),
+        "antigravity" | "agy" => "Antigravity".into(),
         "pi" => "Pi".into(),
         other => {
             let mut chars = other.chars();
@@ -188,9 +227,11 @@ impl AccountLimit {
         }
     }
 
-    /// The `details` keys of a typed error: `limitWindow`, `resets`, `resetsAt`.
+    /// The `details` keys of a typed error: `action` (`switch_account_retry`), plus optional
+    /// `limitWindow`, `resets`, and `resetsAt`.
     pub fn details(&self) -> Map<String, Value> {
         let mut out = Map::new();
+        out.insert("action".into(), json!(SWITCH_ACCOUNT_RETRY_ACTION));
         if let Some(window) = &self.window {
             out.insert("limitWindow".into(), json!(window));
         }
@@ -255,3 +296,7 @@ impl AccountLimit {
 pub fn sentence(message: &str, harness: Option<&str>) -> Option<String> {
     account_limit(message).map(|limit| limit.sentence(harness))
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "usage_limit_tests.rs"]
+mod tests;

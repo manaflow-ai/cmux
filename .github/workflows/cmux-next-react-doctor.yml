@@ -192,17 +192,23 @@ jobs:
     steps:
       # A pull request checks out its merge commit; HEAD^1 is the base it merges into.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           fetch-depth: 2
           persist-credentials: false
-
-      - name: Gate tests
-        run: python3 tests/test_react_doctor_gate.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
+
+      - name: Gate tests
+        run: python3 tests/test_react_doctor_gate.py
       # A pull request scans what it changes; a push or a dispatch scans every project (see the top).
       - name: Pick the base
         id: base

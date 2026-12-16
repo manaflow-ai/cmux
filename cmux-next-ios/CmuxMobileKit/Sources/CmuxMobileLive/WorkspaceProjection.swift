@@ -258,7 +258,7 @@ public actor WorkspaceProjection {
                 let id = try rowID(at: rowIndex)
                 var value = try rowValue(id)
                 Self.setTitle(&value, surface: surface, title: title)
-                raw.set(value, for: id)
+                raw.set(Self.edited(value), for: id)
                 return try publish(changed: [id], topology: false)
             case .agentChanged(let surface, _, _, _, _):
                 guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
@@ -267,7 +267,9 @@ public actor WorkspaceProjection {
             case .notification:
                 // The event carries text, but unread markers live in the snapshot.
                 throw ProjectionError.needsSnapshot
-            case .other, .surfaceOutput, .macStarting:
+            case .other, .surfaceOutput, .macStarting, .sidebarDocument, .personalRows:
+                // (The document's rows and the personal order change the arrangement, not a row:
+                // `WorkspaceSync` rearranges.)
                 return nil
             case .treeChanged, .resubscribe:
                 throw ProjectionError.needsSnapshot
@@ -338,6 +340,7 @@ public actor WorkspaceProjection {
         let id = try rowID(at: workspaceIndex)
         var value = try rowValue(id)
         let changed = try patchNested(delta, in: &value, entity: entity)
+        value = Self.edited(value)
         raw.set(value, for: id)
         // A tab, pane or screen change can make the row a window's Home (its page tab arrives
         // after the workspace) or end one: the row's place in the list follows it.
@@ -368,7 +371,7 @@ public actor WorkspaceProjection {
             guard rowIndex(key: row.key) == nil else { throw ProjectionError.needsSnapshot }
             let index = min(max(delta.index ?? rows.count, 0), rows.count)
             rows.insert(row, at: index)
-            raw.set(entity, for: row.key)
+            raw.set(Self.edited(entity), for: row.key)
             setMetadata(Self.metadata(for: entity), for: row.key)
             // Insertion shifts every later row's index.
             rebuildRowIndexes()
@@ -384,7 +387,7 @@ public actor WorkspaceProjection {
                 let row = Row(entity)
                 guard rowIndex(key: row.key) == nil else { throw ProjectionError.needsSnapshot }
                 rows.insert(row, at: min(max(delta.index ?? rows.count, 0), rows.count))
-                raw.set(entity, for: row.key)
+                raw.set(Self.edited(entity), for: row.key)
                 setMetadata(Self.metadata(for: entity), for: row.key)
                 rebuildRowIndexes()
                 return (Set([row.key]), true)
@@ -405,7 +408,7 @@ public actor WorkspaceProjection {
         let oldHandle = rows[index].handle
         rows[index] = row
         if row.key != oldID { raw.remove(oldID) }
-        raw.set(entity, for: row.key)
+        raw.set(Self.edited(entity), for: row.key)
         removedMetadata[oldID] = metadata[oldID]
         if row.key != oldID { setMetadata(nil, for: oldID) }
         refreshMetadata(for: row.key, at: index, from: entity)
@@ -573,6 +576,7 @@ public actor WorkspaceProjection {
         }
         current.revision = revision
         current.registryID = registryID
+        current.generation = envelope["generation"] as? String
         return Update(tree: current, changedWorkspaceIDs: changed, topology: topology)
     }
 
@@ -971,31 +975,26 @@ extension WorkspaceProjection {
             }
             return .unchanged
         }
+        guard let values = heldValues() else { return .stale }
+        return Self.mergedList(delta, into: values, under: envelope, changed: changed.count + removed.count)
+    }
+
+    /// Whether a list was read: there are rows to say and to merge into.
+    var holdsList: Bool { tree != nil }
+
+    /// The last whole list's fields without its rows (`envelope`).
+    var heldEnvelope: [String: Any] { envelope }
+
+    /// Every row held, as the Mac gave it, in the list's order. Nil when the disk cannot give one
+    /// back: the list is read whole (`rowValue`).
+    func heldValues() -> [[String: Any]]? {
         var values: [[String: Any]] = []
         values.reserveCapacity(rows.count)
         for row in rows {
-            // A row the disk cannot give back: the list is read whole (`rowValue`).
-            guard let value = try? rowValue(row.key) else { return .stale }
+            guard let value = try? rowValue(row.key) else { return nil }
             values.append(value)
         }
-        var fields = envelope
-        fields["workspaces"] = values
-        var behind = false
-        WorkspaceSync.mergeDelta(delta, into: &fields, snapshotRevision: nil)
-        if let order {
-            // In the Mac's order, and only the rows it names: `mergeDelta` puts the rest after them.
-            let merged: [[String: Any]] = fields["workspaces"] as? [[String: Any]] ?? []
-            let mergedIDs: Set<Int> = Set(merged.compactMap { $0["id"] as? Int })
-            // The ids of the order this phone holds a row for, in the Mac's order.
-            let named: [Int] = order.filter(mergedIDs.contains)
-            let listed = Array(merged.prefix(named.count))
-            guard listed.count == named.count, zip(listed, named).allSatisfy({ $0["id"] as? Int == $1 }) else { return .stale }
-            fields["workspaces"] = listed
-            behind = named.count < order.count
-        }
-        let whole: [String: Any] = ["ok": true, "data": fields]
-        guard let bytes = try? JSONSerialization.data(withJSONObject: whole) else { return .stale }
-        return behind ? .behind(bytes, changed: changed.count + removed.count) : .whole(bytes, changed: changed.count + removed.count)
+        return values
     }
 
     /// The fields of a whole `list-workspaces` reply that a client sends back

@@ -27,8 +27,7 @@ const named = (value: unknown): boolean =>
   typeof value === "string" && /^particle(?:$|-)/.test(value.trim().toLowerCase());
 
 function particleHost(endpoint: unknown): boolean {
-  const baseUrl =
-    endpoint && typeof endpoint === "object" ? (endpoint as { baseUrl?: unknown }).baseUrl : undefined;
+  const baseUrl = endpoint && typeof endpoint === "object" ? (endpoint as { baseUrl?: unknown }).baseUrl : undefined;
   if (typeof baseUrl !== "string") return false;
   try {
     const host = new URL(baseUrl.trim()).hostname.toLowerCase();

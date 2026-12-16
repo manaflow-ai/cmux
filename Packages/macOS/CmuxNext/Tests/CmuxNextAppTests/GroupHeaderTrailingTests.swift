@@ -153,7 +153,8 @@ import Testing
         #expect(abs(spinner.midX - column) <= 0.5, "the spinner came back at \(spinner.midX), not on the column at \(column)")
     }
 
-    /// The opt-in member count reads as a detail: smaller than the name, regular weight, lighter ink.
+    /// The opt-in member count reads as a detail: smaller than the name and regular weight, in the name's ink on the band
+    /// ("one ink per fill", Leo 2026-10-27: the bar's one ink holds contrast on every state of it).
     @Test func theOptInCountIsSmallRegularAndLighter() throws {
         let design = DesignSettings()
         design.sidebarSections.groupHeaderMemberCount = true
@@ -168,8 +169,8 @@ import Testing
         #expect(countFont.pointSize == small, "the count is \(countFont.pointSize) pt beside the \(nameFont.pointSize) pt name, want \(small)")
         let weight = (countFont.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any])?[.weight] as? CGFloat ?? 0
         #expect(abs(weight - NSFont.Weight.regular.rawValue) < 0.01, "the count's weight is \(weight), not regular")
-        let countAlpha = try #require(count.textColor?.alphaComponent), nameAlpha = try #require(header.ink?.alphaComponent)
-        #expect(countAlpha < nameAlpha, "the count's ink (alpha \(countAlpha)) is not lighter than the name's (\(nameAlpha))")
+        let countInk = try #require(count.textColor?.usingColorSpace(.sRGB)), nameInk = try #require(header.ink?.usingColorSpace(.sRGB))
+        #expect(countInk == nameInk, "the count's ink \(countInk) is not the band's one ink \(nameInk)")
     }
 
     /// A loading header on hover: the chevron, more and + close up with no hole where the spinner was.

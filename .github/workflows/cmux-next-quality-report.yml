@@ -46,9 +46,10 @@ jobs:
   report:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
-    # Every bounded step at its limit fits: Rust setup 30, the home's build 40, the gate step 165, the gate home 20, and
-    # the seven token mints (262 minutes), with room for the unbounded report steps.
-    timeout-minutes: 270
+    # A failed mirror checkout can use its full allowance before the fallback starts.
+    # Allow 24 minutes for both checkout paths, 255 for Rust and the gates, 8 for token
+    # steps and the remaining 13 for the report and cleanup.
+    timeout-minutes: 300
     permissions:
       contents: read
     steps:
@@ -87,6 +88,7 @@ jobs:
         run: |
           if grep -qsF 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then rm -rf -- "$GITHUB_WORKSPACE/.git"; fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false

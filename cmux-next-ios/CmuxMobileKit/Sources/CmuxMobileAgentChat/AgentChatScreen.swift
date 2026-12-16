@@ -166,7 +166,7 @@ public final class AgentChatSurface {
     }
     @ObservationIgnored private var storedFollowing = true
     var showJump = false
-    /// Jump to top was asked and holds for the chat's first page (`ChatTranscriptController.holdForTop`):
+    /// Jump to top was asked and holds while the store moves another page (`ChatTranscriptController.holdForTop`):
     /// the jump circle shows the wait.
     var topHolds = false
     var diffRoute: DiffRoute?
@@ -1065,13 +1065,9 @@ public struct AgentChatBottomStack: View {
                 surface.drawnStackHeight = height
                 surface.stackHeightFrame?(height)
             })
-            // As in Messages, a downward swipe on the composer takes the
-            // keyboard down (the transcript's interactive dismissal covers
-            // drags that start above it).
-            .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
-                let t = value.translation
-                if composerFocused, t.height > 14, t.height > abs(t.width) * 1.5 { composerFocused = false }
-            })
+            // A pull down on the composer takes the keyboard with the finger: the transcript
+            // controller gives this stack UIKit's interactive dismissal (`MobileComposerPull`).
+            // A drag here used to drop the focus past 14 pt, and the keyboard hid on its own curve.
         }
         .padding(.bottom, bottomPadding)
         // History (the chat opening, a reattach) brings its open ask and queue in place.
