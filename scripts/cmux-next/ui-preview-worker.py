@@ -2483,7 +2483,14 @@ class Worker:
     def open_pr(self, branch: str) -> int | None:
         query = {"path": "pulls", "query": {"head": f"{CMUX_REPO.split('/')[0]}:{branch}", "state": "open",
                                              "per_page": 1}}
-        out = self.lane_gh(["call", "get", CMUX_REPO, "-", "--field", "0.number"], json.dumps(query)).strip()
+        try:
+            out = self.lane_gh(["call", "get", CMUX_REPO, "-", "--field", "0.number"], json.dumps(query)).strip()
+        except LookError as err:
+            # lane-gh's --field 0.number on the empty list GitHub answers for a branch with no open PR exits 1 "the
+            # data is a list of 0"; that is no PR, not a failed write (2026-12-16 receipts kept it as section_error).
+            if "list of 0" in str(err):
+                return None
+            raise
         return int(out) if out.isdigit() else None
 
     def lane_gh(self, argv: list[str], stdin: str) -> str:
