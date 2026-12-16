@@ -42,7 +42,7 @@ every bypass flag.
 - [x] **Privacy manifest** (`App/PrivacyInfo.xcprivacy`, bundled): no tracking; collected email, name, user id and device id (linked, app functionality); required-reason APIs UserDefaults `CA92.1`, file timestamps `C617.1` (log rotation, Rust `fstat`), system boot time `35F9.1` (`systemUptime` for tap timing), active keyboards `54BD.1` (emoji field). Found by source search and the binary's imports; no disk-space API.
 - [x] **Usage strings**: camera, photo library, photo library add, microphone, and local network (new: the link dials the Mac's LAN address). No Face ID string: nothing calls LocalAuthentication. No speech recognition. No background modes: nothing uses them.
 - [x] **Encryption.** `ITSAppUsesNonExemptEncryption = YES` (reasoning below).
-- [x] **App icon and launch screen**: the Icon Composer `AppIcon.icon` compiles to 1024 px phone and pad icons in `Assets.car`; `UILaunchScreen` uses `LaunchBackground` and `LaunchMark`.
+- [x] **App icon and launch screen**: the Icon Composer `AppIcon.icon`, shared with the Mac app (Liquid Glass chevron and glow layers; light, dark, tinted and clear looks) compiles to 1024 px phone and pad icons in `Assets.car`; `UILaunchScreen` uses `LaunchBackground` and `LaunchMark`.
 - [x] **Archive.** `testflight-build.sh --unsigned --allow-backend-down --allow-package-drift` at `dbb0bed1d5` archived 1.1.0 (20261014034250) with Xcode 27.0 (27A266a, iOS 27.0 SDK), arm64, minimum iOS 26.0. Every app check passed, including `check-production-binary.sh --shipping`. Output: `~/cmux-mobile-builds/20261014-dbb0bed1d5-testflight/`.
 - [x] **Metadata draft**: `verify/testflight-metadata.md` (What to Test, test information, review notes, export compliance answers). Not submitted.
 

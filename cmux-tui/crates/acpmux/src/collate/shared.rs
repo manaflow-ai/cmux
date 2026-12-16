@@ -49,6 +49,22 @@ pub(super) fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
     FileLock::take_within(file, Kind::Exclusive, wait, Duration::from_millis(20)).ok()
 }
 
+/// The longest gather, in milliseconds: [`GATHER_ENV`], else 100.
+pub fn gather_ms() -> u64 {
+    env_u64(GATHER_ENV, DEFAULT_GATHER_MS)
+}
+
+/// How long a gathering run waits for one more caller before it begins.
+const GATHER_QUIET: Duration = Duration::from_millis(20);
+
+fn asks_path(lock_path: &Path) -> PathBuf {
+    lock_path.with_extension("asks")
+}
+
+fn asks_len(lock_path: &Path) -> u64 {
+    std::fs::metadata(asks_path(lock_path)).map(|m| m.len()).unwrap_or(0)
+}
+
 /// A row in the ledger (best effort).
 pub fn record(dir: &Path, row: Value) {
     let path = dir.join("ledger.jsonl");
@@ -189,6 +205,14 @@ pub fn single_read(
 ) -> (Kept, Outcome) {
     let asked = now_ms();
     let started = Instant::now();
+    if let Ok(mut f) = crate::home_fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(asks_path(lock_path))
+    {
+        let _ = f.write_all(b".");
+    }
     let held = lock(lock_path, LOCK_WAIT);
     let wait_ms = started.elapsed().as_millis() as u64;
     if held.is_some()
@@ -205,6 +229,30 @@ pub fn single_read(
             json!({"kind": kind, "outcome": outcome.as_str(), "waitMs": wait_ms, "exit": kept.exit}),
         );
         return (kept, outcome);
+    }
+    // Callers that ask within the gather window of this one's ask share its run: they come in
+    // while it waits here, so its run begins after they asked. Without it, agents asking a few
+    // milliseconds apart (a poll that fires for all of them) made two runs in turn, the second
+    // waiting for the whole first one. A caller that already waited for the lock has passed it.
+    // It waits only while they keep coming: each caller leaves a byte in `<lock>.asks` before it
+    // waits for the lock, and the run begins once none came for [`GATHER_QUIET`] (a lone
+    // caller's cost), or at the window's end.
+    if held.is_some() {
+        let until = asked.saturating_add(gather_ms());
+        let mut seen = asks_len(lock_path);
+        while now_ms() < until {
+            let left = until.saturating_sub(now_ms());
+            std::thread::sleep(GATHER_QUIET.min(Duration::from_millis(left)));
+            let n = asks_len(lock_path);
+            if n == seen {
+                break;
+            }
+            seen = n;
+        }
+        if seen > 4096 {
+            let asks = crate::home_fs::OpenOptions::new().write(true).open(asks_path(lock_path));
+            let _ = asks.and_then(|f| f.set_len(0));
+        }
     }
     let start_ms = now_ms();
     let (exit, out, err) = run();
@@ -276,6 +324,32 @@ pub(super) fn ls_remote(
     let run = || run_kept(git, args, cwd, path_env);
     let (kept, _) =
         single_read(dir, "ls-remote", &lock_path, &kept_path, key, ttl_ms, &run, &|| None);
+    replay(&kept)
+}
+
+/// A history walk keyed by the repository's ref tips. The key is stable while the refs are
+/// stable, so this uses an effectively unbounded successful TTL. Failures are never cached by
+/// `single_read`, which keeps a transient local failure fail-open on the next poll.
+#[allow(clippy::too_many_arguments)]
+pub fn history(
+    dir: &Path,
+    git: &str,
+    args: &[String],
+    cwd: &Path,
+    path_env: &str,
+    common: &Path,
+    key: &str,
+) -> i32 {
+    let h = hex32(key);
+    let scope = hex32(&common.to_string_lossy());
+    let lock_path = dir.join(format!("history-{scope}-{h}.lock"));
+    let kept_path = dir.join(format!("history-{h}.json"));
+    let run = || {
+        let (slot, _) = take_slot(dir, scan_slots(), SLOT_WAIT);
+        run_kept_with_slot(git, args, cwd, path_env, slot)
+    };
+    let (kept, _) =
+        single_read(dir, "history", &lock_path, &kept_path, key, u64::MAX, &run, &|| None);
     replay(&kept)
 }
 
@@ -369,6 +443,36 @@ pub fn run_scan(program: &str, args: &[String], path_env: &str, slot: Option<Fil
     };
     drop(slot);
     code
+}
+
+/// Runs a history walk with captured output while holding its scan slot. The captured result is
+/// replayed to every caller that has the same ref-tip key.
+fn run_kept_with_slot(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    path_env: &str,
+    slot: Option<FileLock>,
+) -> (i32, Vec<u8>, Vec<u8>) {
+    #[cfg(unix)]
+    limit_cpu(env_u64(SCAN_CPU_ENV, DEFAULT_SCAN_CPU_S));
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(cwd).env("PATH", path_env).env(DONE_ENV, "1").stdin(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        // SAFETY: getpgrp has no preconditions.
+        cmd.process_group(unsafe { libc::getpgrp() });
+        if let Some(held) = &slot {
+            let _ = cmd.inherit_fd(held.file().as_fd(), SLOT_FD);
+        }
+    }
+    let result = cmd.output();
+    drop(slot);
+    match result {
+        Ok(out) => (exit_code(out.status), out.stdout, out.stderr),
+        Err(e) => (127, Vec::new(), format!("collate: {program}: {e}\n").into_bytes()),
+    }
 }
 
 /// Counts by kind over `rows`: requested, executed (ran or unshared), shared, cached, and the

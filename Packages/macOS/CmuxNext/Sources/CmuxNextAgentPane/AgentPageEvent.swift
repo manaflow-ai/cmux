@@ -73,9 +73,11 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
         AgentPageEvent(kind: "dictationHandoff", value: ["code": .string(code)])
     }
 
-    /// Shows the turn a `#turn-<id>` link names.
-    public static func revealTurn(_ turnId: String) -> AgentPageEvent {
-        AgentPageEvent(kind: "revealTurn", value: .string(turnId))
+    /// Shows the turn a `#turn-<id>` link names (or opens a subagent pane with optional tone and session).
+    public static func revealTurn(_ turnId: String, tone: Int? = nil, session: String? = nil) -> AgentPageEvent {
+        guard tone != nil || session != nil else { return AgentPageEvent(kind: "revealTurn", value: .string(turnId)) }
+        let payload = ["turn": JSONValue.string(turnId), "tone": tone.map { JSONValue($0) }, "session": session.map(JSONValue.string)].compactMapValues { $0 }
+        return AgentPageEvent(kind: "revealTurn", value: .object(payload))
     }
 
     /// A dispatcher command (`searchChats`, `continueIn`, `createCheckpoint`, `permissionAllowOnce`, ...).
@@ -89,11 +91,14 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
     }
 
     /// A native tab-row button whose click menu the page draws (`PaneTabRowTool.popup`): open it at `rect`, the
-    /// button's frame in the page's CSS pixels, or close it (`rect` nil) when the same button is pressed again.
-    public static func tabRowToolPopup(id: String, rect: CGRect?) -> AgentPageEvent {
+    /// button's frame in the page's CSS pixels, or close it (`rect` nil) when the same button is pressed again. `folded`:
+    /// the tools a narrow row folded into it (the chat's "..."), which the page lists first; omitted when none.
+    public static func tabRowToolPopup(id: String, rect: CGRect?, folded: [String] = []) -> AgentPageEvent {
         let popup: Any = rect.map { ["x": Double($0.minX), "y": Double($0.minY), "width": Double($0.width),
                                      "height": Double($0.height)] } ?? NSNull()
-        return AgentPageEvent(kind: "tabRowToolInvoked", value: JSONValue(foundation: ["id": id, "popup": popup]) ?? .null)
+        var value: [String: Any] = ["id": id, "popup": popup]
+        if rect != nil, !folded.isEmpty { value["folded"] = folded }
+        return AgentPageEvent(kind: "tabRowToolInvoked", value: JSONValue(foundation: value) ?? .null)
     }
 
     /// The palette's side-question command, carrying the session selected when it was invoked.

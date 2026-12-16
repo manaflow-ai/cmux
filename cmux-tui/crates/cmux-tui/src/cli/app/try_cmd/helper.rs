@@ -293,7 +293,9 @@ impl Swap {
     /// read (the caller then goes on as before).
     pub(super) fn staged_is_older(&self) -> Option<bool> {
         let built = |bundle: &Path| {
-            fs::metadata(bundle.join("Contents/MacOS").join(EXECUTABLE)).and_then(|m| m.modified()).ok()
+            fs::metadata(bundle.join("Contents/MacOS").join(EXECUTABLE))
+                .and_then(|m| m.modified())
+                .ok()
         };
         Some(built(&self.staged)? < built(&self.installed)?)
     }

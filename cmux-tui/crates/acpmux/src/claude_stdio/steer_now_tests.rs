@@ -241,7 +241,10 @@ async fn send_now_stops_the_step_beside_background_subagents_and_shells() {
                 else {
                     panic!()
                 };
-                let now = Message::request(9, method::MUX_STEP_NOW, json!({"sessionId": "acp-1"}));
+                // The person's Send now (the hub's `personSteerNow`): no note goes with it.
+                let params =
+                    json!({"sessionId": "acp-1", "_meta": {super::PERSON_STEER_NOW: true}});
+                let now = Message::request(9, method::MUX_STEP_NOW, params);
                 let Outbound::Lines(more) = t.outbound(&now).await else {
                     panic!("{work:?}: Send now stopped nothing")
                 };
@@ -326,4 +329,151 @@ async fn a_steer_that_stops_the_step_says_no_one_stopped_you() {
     };
     assert!(written.iter().any(is_interrupt), "the person's Send now stops the step: {written:?}");
     assert_eq!(text_of(&written[0]), "Stop and answer me", "{written:?}");
+}
+
+/// A steer already written, stopped for later (`MUX_STEP_NOW`: a blocker's notice unread past
+/// the urgent-steer watcher #75529 removed, or Send now on another session's message), gets the
+/// same note as one sent now: Claude Code answers the stopped step "STOP ... wait for the user",
+/// and a coordinator told Leo he had stopped it (Leo, 2026-12-01: "what stop? i never told you to
+/// stop. wtf?", "this is false stop attribution"). The note goes in after the steer and before the
+/// interrupt; the person's own steer (`PERSON_STEER_NOW`) goes without it.
+#[tokio::test]
+async fn a_waiting_steer_stopped_for_later_says_no_one_stopped_you() {
+    for (params, noted) in [
+        (json!({"sessionId": "acp-1"}), true),
+        (json!({"sessionId": "acp-1", "_meta": {super::PERSON_STEER_NOW: true}}), false),
+    ] {
+        let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+        turn_with(&t, shell("toolu_sh", false)).await;
+        let Outbound::Lines(written) =
+            t.outbound(&prompt(2, "[blocker] reply PINEAPPLE", json!({"steer": true}))).await
+        else {
+            panic!()
+        };
+        assert!(!written.iter().any(is_interrupt), "{written:?}");
+        let now = Message::request(9, method::MUX_STEP_NOW, params.clone());
+        let Outbound::Lines(stop) = t.outbound(&now).await else { panic!("{params}") };
+        let at = stop.iter().position(is_interrupt).expect("the step stops");
+        assert_eq!(at, stop.len() - 1, "{params}: the interrupt goes last: {stop:?}");
+        let notes: Vec<&Value> = stop
+            .iter()
+            .filter(|l| {
+                l["type"] == "user"
+                    && l["message"]["content"][0]["text"] == super::steer_batch::STEP_STOPPED_NOTE
+            })
+            .collect();
+        assert_eq!(notes.len(), usize::from(noted), "{params}: {stop:?}");
+        // The note's echo answers nothing and changes nothing.
+        if let Some(note) = notes.first() {
+            let msgs = t.inbound(&echo(note)).await;
+            assert!(msgs.is_empty(), "{params}: {msgs:?}");
+        }
+    }
+}
+
+/// acpmux's watchdog for an unread blocker (the urgent-steer watcher, removed by #75529) asks with
+/// `by: STEP_BY_WATCHDOG`. Leo, 2026-12-01, on "You stopped after 4m 39s" over a turn this stop
+/// ended: "what stop? i never told you to stop. wtf?", "this is false stop attribution".
+fn watchdog(id: i64) -> Message {
+    Message::request(
+        id,
+        method::MUX_STEP_NOW,
+        json!({"sessionId": "acp-1", "by": STEP_BY_WATCHDOG}),
+    )
+}
+
+/// While a tool call runs (any tool, foreground), the watchdog stops nothing: Claude Code would
+/// tell the agent "The user doesn't want to proceed with this tool use ... STOP". The steer waits
+/// for the call's result. A person's Send now still stops the same step.
+#[tokio::test]
+async fn the_watchdog_never_stops_a_running_tool_call() {
+    let read = json!({"type": "tool_use", "id": "toolu_rd", "name": "Read", "input": {"file_path": "/tmp/x"}});
+    for work in [shell("toolu_sh", false), read] {
+        let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+        turn_with(&t, work.clone()).await;
+        let Outbound::Lines(_) =
+            t.outbound(&prompt(2, "reply PINEAPPLE", json!({"steer": true}))).await
+        else {
+            panic!()
+        };
+        let Outbound::Reply(reply) = t.outbound(&watchdog(9)).await else {
+            panic!("{work}: the watchdog stopped a running tool call")
+        };
+        let got = answer(&[reply], 9).unwrap();
+        assert_eq!(got["interrupted"], false, "{work}: {got}");
+        assert_eq!(got["held"], "tool_running", "{work}: {got}");
+        let now = Message::request(10, method::MUX_STEP_NOW, json!({"sessionId": "acp-1"}));
+        let Outbound::Lines(lines) = t.outbound(&now).await else {
+            panic!("{work}: the person's Send now stopped nothing")
+        };
+        assert_eq!(lines.iter().filter(|l| is_interrupt(l)).count(), 1, "{work}: {lines:?}");
+    }
+}
+
+/// Once the call's result came, the step waits on the model again (a request stuck on 429s, as
+/// at 05:36Z that day): the watchdog stops it, and the turn it ends is `end_turn` with
+/// `_meta.acpmux.stoppedBy` naming acpmux, never `cancelled` (every client's "You stopped").
+/// The steer still runs as its own turn.
+#[tokio::test]
+async fn the_watchdogs_stop_ends_the_turn_as_acpmuxs_not_the_persons() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    turn_with(&t, shell("toolu_sh", false)).await;
+    t.inbound(&json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_sh", "content": "ok"}]}})).await;
+    let meta = json!({"steer": true, "promptId": "p-2"});
+    let Outbound::Lines(_) = t.outbound(&prompt(2, "reply PINEAPPLE", meta)).await else {
+        panic!()
+    };
+    let Outbound::Lines(lines) = t.outbound(&watchdog(9)).await else {
+        panic!("the watchdog stopped nothing on a step waiting on the model")
+    };
+    assert_eq!(lines.iter().filter(|l| is_interrupt(l)).count(), 1, "{lines:?}");
+    let msgs = t.inbound(&serde_json::from_str(INTERRUPTED).unwrap()).await;
+    let ended = answer(&msgs, 1).expect("the stopped step ended the turn");
+    assert_eq!(ended["stopReason"], "end_turn", "{ended}");
+    assert_eq!(ended["_meta"]["acpmux"]["stoppedBy"]["origin"], STEP_BY_WATCHDOG, "{ended}");
+    assert_eq!(ended["_meta"]["claude"]["carried"]["promptIds"], json!(["p-2"]), "{ended}");
+}
+
+/// A person's Send now is the person's: its turn still ends `cancelled`, with no `stoppedBy`,
+/// also right after a watchdog ask that held off.
+#[tokio::test]
+async fn a_persons_send_now_stays_the_persons() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    turn_with(&t, shell("toolu_sh", false)).await;
+    let Outbound::Lines(_) =
+        t.outbound(&prompt(2, "reply PINEAPPLE", json!({"steer": true}))).await
+    else {
+        panic!()
+    };
+    let Outbound::Reply(_) = t.outbound(&watchdog(8)).await else { panic!() };
+    let now = Message::request(9, method::MUX_STEP_NOW, json!({"sessionId": "acp-1"}));
+    let Outbound::Lines(_) = t.outbound(&now).await else { panic!() };
+    let msgs = t.inbound(&serde_json::from_str(INTERRUPTED).unwrap()).await;
+    let ended = answer(&msgs, 1).expect("the stopped step ended the turn");
+    assert_eq!(ended["stopReason"], "cancelled", "{ended}");
+    assert!(ended["_meta"].get("acpmux").is_none(), "{ended}");
+}
+
+/// A person's Stop after the watchdog's stop wins: the turn ends `cancelled`, theirs.
+#[tokio::test]
+async fn a_persons_stop_after_the_watchdogs_is_the_persons() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let stop = Message::notification(method::SESSION_CANCEL, json!({"sessionId": "acp-1"}));
+    let Outbound::Lines(first) = t.outbound(&prompt(1, "run sleep 25", json!({}))).await else {
+        panic!()
+    };
+    t.inbound(&echo(&first[0])).await;
+    let Outbound::Lines(written) =
+        t.outbound(&prompt(2, "reply PINEAPPLE", json!({"steer": true}))).await
+    else {
+        panic!()
+    };
+    let Outbound::Lines(_) = t.outbound(&watchdog(9)).await else { panic!() };
+    let Outbound::Lines(_) = t.outbound(&stop).await else { panic!() };
+    let mut msgs = t.inbound(&serde_json::from_str(INTERRUPTED).unwrap()).await;
+    msgs.extend(t.inbound(&echo(&written[0])).await);
+    msgs.extend(t.inbound(&serde_json::from_str(DONE).unwrap()).await);
+    let ended = answer(&msgs, 1).expect("the turn ended");
+    assert_eq!(ended["stopReason"], "cancelled", "{ended}");
+    assert!(ended["_meta"].get("acpmux").is_none(), "{ended}");
 }

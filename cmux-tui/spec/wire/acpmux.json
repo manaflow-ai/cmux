@@ -45,6 +45,7 @@
     "field:_meta.acpmux#host",
     "field:_meta.acpmux#ifNameTaken",
     "field:_meta.acpmux#inlineParts",
+    "field:_meta.acpmux#linkWaitMs",
     "field:_meta.acpmux#localAppToken",
     "field:_meta.acpmux#machine",
     "field:_meta.acpmux#mcpServers",
@@ -635,8 +636,11 @@
     "param:_acpmux/process/list#cursor",
     "param:_acpmux/process/list#endedWithin",
     "param:_acpmux/process/list#limit",
+    "param:_acpmux/process/list#order",
     "param:_acpmux/process/list#recent",
     "param:_acpmux/process/list#sessionId",
+    "param:_acpmux/process/list#state",
+    "param:_acpmux/process/list#summary",
     "param:_acpmux/process/tail#fromByte",
     "param:_acpmux/process/tail#maxBytes",
     "param:_acpmux/process/tail#processId",
@@ -1097,6 +1101,9 @@
     "feature:subagentTranscript": [
       "method:_acpmux/subagent_transcript"
     ],
+    "feature:subagentTranscriptToolUse": [
+      "param:_acpmux/subagent_transcript#toolUseId"
+    ],
     "feature:trustGate": [
       "method:acp.trust.get",
       "method:acp.trust.set"
@@ -1429,6 +1436,9 @@
     ],
     "workflows-index-v1": [
       "method:_acpmux/workflows"
+    ],
+    "workspace-roster-v1": [
+      "method:_acpmux/workspace_roster"
     ]
   }
 }

@@ -17,7 +17,9 @@
 // this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
   parseAnnotatedPrompt,
+  numberedAnnotations,
   rememberSentAnnotations,
+  useAnnotationNumberVersion,
   withoutAnnotationsBlock,
   withoutAnnotationsRow,
   withRequest,
@@ -82,10 +84,12 @@ export function UserBubble({
   row: given,
   text: givenText,
   pending,
+  sessionId,
 }: {
   row: AcpmuxRow;
   text: string;
   pending?: (actions: ReactNode, queued: QueuedActions) => ReactNode;
+  sessionId?: string;
 }) {
   // A video's frames and note went to the agent only; the bubble draws the video's tile. A Codex skill reads `/name`, not the sent `/$name` (slashCommands.ts withoutSkillDollars), in the bubble, Copy and editor; Retry sends it as it went.
   // Only a skill in the chat's list reads so (skillWords.ts).
@@ -94,6 +98,7 @@ export function UserBubble({
   // Response annotations went before the words as one block (annotations/annotationModel.ts): the
   // bubble draws the person's words and, over them, the annotations' chip.
   const annotated = useMemo(() => parseAnnotatedPrompt(given.text ?? givenText), [given.text, givenText]);
+  useAnnotationNumberVersion();
   useEffect(() => {
     if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
   }, [annotated]);
@@ -123,7 +128,7 @@ export function UserBubble({
   const { edit, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const [editing, setEditing] = useState(false);
   // A prompt still on its way says so in its footer's time slot only (PromptDelivery.tsx).
-  const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.delivery?.queued));
+  const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.queued || row.delivery?.queued));
   const through = edit?.seqs.get(row.id);
   // Fork goes through the prompt's own turn, as right-click Fork does, so the new chat keeps it.
   const own = promptTurns?.get(row.id);
@@ -253,8 +258,11 @@ export function UserBubble({
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
   const showsLegacyFiles = legacyBands && Boolean(files?.length);
   // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
-  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift").
-  const footer = (!row.failed || resendsItself(row.delivery)) && Boolean(text || hasAttachment || pending);
+  // once it goes (Leo, 2026-11-01: "then the stupid bad layout shift"). An annotation-only prompt
+  // keeps its footer too (both while queued and once landed).
+  const footer =
+    (!row.failed || resendsItself(row.delivery)) &&
+    Boolean(text || hasAttachment || annotated?.annotations.length || pending);
   // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
   // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
   const legacyInBubble = view === "inline" && legacyBands && hasBubble;
@@ -293,7 +301,7 @@ export function UserBubble({
     <>
       {annotated?.annotations.length ? (
         <div className="cv-user__annotations">
-          <AnnotationChip annotations={annotated.annotations} readOnly />
+          <AnnotationChip annotations={numberedAnnotations(annotated.annotations, sessionId, false)} readOnly />
         </div>
       ) : null}
       {!legacyInBubble && legacyAttachments}
@@ -302,7 +310,7 @@ export function UserBubble({
         <div className="cv-user__files cv-user__inline-strip" data-inline-attachment-strip="true">
           {stripMedia.map((part, index) =>
             part.kind === "image" ? (
-              <span key={`${part.id}-${index}`} className="cv-user__inline-image">
+              <span key={`${part.attachmentId ?? part.id}-${index}`} className="cv-user__inline-image">
                 {renderImage(part)}
               </span>
             ) : (
@@ -455,7 +463,7 @@ export const SentImages = memo(function SentImages({
     <div className={className ? `cv-user__images ${className}` : "cv-user__images"}>
       {leading}
       {images.map((image) => (
-        <SentImage key={image.id} image={image} />
+        <SentImage key={image.attachmentId ?? image.id} image={image} />
       ))}
     </div>
   );

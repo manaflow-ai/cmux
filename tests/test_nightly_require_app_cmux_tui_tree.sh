@@ -9,7 +9,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 repo="$TMP/repo"
 mkdir -p "$repo/scripts/ci/nightly-steps" "$repo/scripts/cmux-next" "$repo/cmux-tui"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$repo/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$repo/scripts/ci/"
 cp "$ROOT/scripts/ci/nightly-steps/require-app-cmux-tui-tree.sh" "$repo/scripts/ci/nightly-steps/"
 printf "tree cmux-tui\nblob scripts/ci/cmux_tui_tree_key.py\n" > "$repo/scripts/cmux-next/cmux-tui-tree-inputs.txt"
 git -C "$repo" init -q

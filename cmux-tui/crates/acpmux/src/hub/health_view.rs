@@ -3,7 +3,7 @@
 
 use super::*;
 
-use crate::harness_health::{REFRESH_EVERY, Subject};
+use crate::harness_health::{REFRESH_EVERY, Subject, probe::advanced};
 use cmux_json::JsonSet as _;
 
 // The model picker's rule over the daemon RPC, declared here: `hub/mod.rs` is past its size bound.
@@ -25,13 +25,28 @@ impl Hub {
     /// Every configured harness as the health check sees it.
     pub async fn health_subjects(&self) -> Vec<Subject> {
         let cfg = self.config.read().await;
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let probe_errors = self.probe_failures_raw();
+        // GitHub Copilot (OpenCode) and OpenRouter launch on a cmux connection when one serves
+        // them (`route_switch.rs`): that connection signs them in (`harness_health/logins.rs`).
+        let (routes, state) = crate::routes::places(&cfg);
+        let bindings = crate::routes::bindings(&state);
         cfg.harnesses
             .iter()
             .filter_map(|(id, p)| {
                 let auth = cfg.profile_meta.get(id).and_then(|m| m.auth.as_ref());
                 let probe_error = probe_errors.get(id).cloned();
-                Subject::of(id, p, auth).map(|s| Subject { probe_error, ..s })
+                Subject::of(id, p, auth).map(|s| {
+                    let connection = crate::harness_health::served_by_connection(&s.family)
+                        .then(|| {
+                            crate::routes::automatic_connection(
+                                routes.as_deref(),
+                                &bindings,
+                                &s.family,
+                            )
+                        })
+                        .flatten();
+                    Subject { probe_error, connection, ..s }
+                })
             })
             .collect()
     }
@@ -78,12 +93,18 @@ impl Hub {
             self.wait_startup().await;
             rows = self.health.first_check(self.health_subjects().await).await;
         }
+        self.refresh_for_version_changes(&rows, None).await;
         if update {
+            self.refresh_for_sign_in_changes(&rows).await;
             self.announce_harnesses().await;
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
         // Each row with its one verdict, which the picker, Settings and onboarding read.
+        // A check can predate the model probe: a sign-in refusal the probe met since is the
+        // evidence (Cursor read ready and unknown while its probe said "Authentication required").
+        let rows =
+            crate::harness_health::verdict::with_probe_refusals(rows, &self.probe_failures_raw());
         Ok(json!({"harnesses": crate::harness_health::verdict::with_verdicts(&rows)}))
     }
 
@@ -111,20 +132,31 @@ impl Hub {
         let (rows, ran) = self.health.run_updates(check, ids.as_ref()).await;
         use crate::harness_health::auto::Requested;
         let any_ran = ran.iter().any(|(_, r)| matches!(r, Requested::Ran { .. }));
+        let before = rows;
         let rows = if any_ran {
-            let updated: std::collections::BTreeSet<_> = ran
-                .iter()
-                .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
-                .map(|(id, _)| id.clone())
-                .collect();
-            if !updated.is_empty() {
-                self.move_to_installed(&updated);
-                self.probe_live_models(false, Some(updated)).await;
-            }
             self.health.check(self.health_subjects().await, false).await
         } else {
-            rows
+            before.clone()
         };
+        // A zero exit can mean the updater changed another copy on PATH.
+        // Only restart sessions after the running install has advanced.
+        let updated: std::collections::BTreeSet<_> = ran
+            .iter()
+            .filter(|(_, r)| matches!(r, Requested::Ran { ok: true, .. }))
+            .filter_map(|(id, _)| {
+                let old = before.iter().find(|r| r.id == *id)?;
+                let new = rows.iter().find(|r| r.id == *id)?;
+                (!new.outdated && advanced(old.version.as_deref(), new.version.as_deref()))
+                    .then(|| id.clone())
+            })
+            .collect();
+        if !updated.is_empty() {
+            self.move_to_installed(&updated);
+            self.probe_live_models(false, Some(updated.clone())).await;
+        }
+        if any_ran {
+            self.refresh_for_version_changes(&rows, Some(&updated)).await;
+        }
         let row = |id: &str| rows.iter().find(|r| r.id == id);
         let version = |id: &str| row(id).and_then(|r| r.version.clone());
         let results: Vec<Value> = ran
@@ -133,12 +165,12 @@ impl Hub {
                 let (ok, error) = match requested {
                     // An updater that exits 0 but leaves the old version on PATH (an npm
                     // prefix other than the one PATH finds) did not update it.
-                    Requested::Ran { ok: true, .. } if row(&id).is_some_and(|r| r.outdated) => (
+                    Requested::Ran { ok: true, .. } if !updated.contains(&id) => (
                         false,
                         Some(format!(
                             "the update ran, but {} still reports {}",
                             row(&id).map_or(id.as_str(), |r| r.program.as_str()),
-                            version(&id).unwrap_or_default()
+                            version(&id).unwrap_or_else(|| "no version".into())
                         )),
                     ),
                     Requested::Ran { ok: true, .. } | Requested::Current => (true, None),
@@ -192,15 +224,18 @@ impl Hub {
                 .filter(|row| {
                     ran.contains(&row.id)
                         && row.last_auto_update.as_ref().is_some_and(|update| {
-                            update.ok && row.version.is_some() && update.version != row.version
+                            update.ok
+                                && !row.outdated
+                                && advanced(update.version.as_deref(), row.version.as_deref())
                         })
                 })
                 .map(|row| row.id.clone())
                 .collect();
             if !changed.is_empty() {
                 self.move_to_installed(&changed);
-                self.probe_live_models(false, Some(changed)).await;
+                self.probe_live_models(false, Some(changed.clone())).await;
             }
+            self.refresh_for_version_changes(&rows, Some(&changed)).await;
         }
         ran
     }
@@ -271,9 +306,116 @@ impl Hub {
         loop {
             every.tick().await;
             // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            self.health.check_in_background(self.health_subjects().await).await;
+            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            self.refresh_for_version_changes(&rows, None).await;
+            self.refresh_for_sign_in_changes(&rows).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
     }
+
+    /// An external CLI upgrade (for example `codex update` run in a terminal, or an upgrade
+    /// behind a wrapper script whose own file metadata stays unchanged) shows up as a new
+    /// `version` in a health check. Drain stale pooled sessions and re-probe those harnesses'
+    /// live model lists in the background once per `(harness, version)` so pickers pick up new
+    /// models without waiting for the age TTL or a daemon restart.
+    async fn refresh_for_version_changes(
+        self: &Arc<Self>,
+        rows: &[crate::harness_health::HarnessHealth],
+        already_refreshed: Option<&std::collections::BTreeSet<String>>,
+    ) {
+        if self.health.fixed() {
+            return;
+        }
+        let live_candidates: Vec<(String, String)> = rows
+            .iter()
+            .filter_map(|row| {
+                let version = row.version.as_ref()?;
+                (self.live_models_for(&row.id).is_some()
+                    && !already_refreshed.is_some_and(|done| done.contains(&row.id)))
+                .then(|| (row.id.clone(), version.clone()))
+            })
+            .collect();
+        let stale_cached = if live_candidates.is_empty() {
+            Vec::new()
+        } else {
+            tokio::task::spawn_blocking(move || {
+                let cache =
+                    crate::live_models::Cache::new(crate::live_models::Cache::default_dir());
+                live_candidates
+                    .into_iter()
+                    .filter(|(id, current)| {
+                        cache.recorded_version(id).is_some_and(|recorded| recorded != *current)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default()
+        };
+        let mut changed = self.health.claim_version_refreshes(stale_cached);
+        if let Some(done) = already_refreshed {
+            for id in done {
+                changed.remove(id);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        self.move_to_installed(&changed);
+        let hub = self.clone();
+        self.scope.spawn_named("version-change-live-models", async move {
+            hub.probe_live_models(false, Some(changed)).await;
+        });
+    }
+
+    /// A health refresh (for example `followLogin` watching a sign-in terminal) saw
+    /// `row.auth == Auth::SignedIn` while the harness still holds a pre-login sign-in refusal or
+    /// has no cached ACP models yet. Evict any pre-login pooled spare and re-probe immediately in
+    /// the background (skipping any harness already checking) so models populate right away
+    /// instead of waiting for `FAILED_REPROBE_AGE` (60 s) or `LIVE_MAX_AGE` (especially for
+    /// Keychain-backed CLIs whose sign-in changes no watched file).
+    pub(super) async fn refresh_for_sign_in_changes(
+        self: &Arc<Self>,
+        rows: &[crate::harness_health::HarnessHealth],
+    ) {
+        let mut to_probe = std::collections::BTreeSet::new();
+        let failed = self.probe_failures_raw();
+        for row in rows {
+            if row.auth != crate::harness_health::Auth::SignedIn || !self.probes(&row.id) {
+                continue;
+            }
+            let (_, _, checking) = self.probe_view(&row.id);
+            if checking {
+                continue;
+            }
+            let stale_sign_in_refusal = failed.get(&row.id).is_some_and(|err| {
+                crate::harness_health::names_sign_in(err)
+                    || crate::recovery::probe_wants_sign_in(err)
+            });
+            let missing_acp_without_error = !failed.contains_key(&row.id)
+                && self.live_models_for(&row.id).is_none()
+                && self.model_lists.acp_list(&row.id).is_none();
+            if stale_sign_in_refusal || missing_acp_without_error {
+                to_probe.insert(row.id.clone());
+            }
+        }
+        if to_probe.is_empty() {
+            return;
+        }
+        tracing::info!(
+            agents = ?to_probe,
+            "harness health read signed in after a sign-in refusal or empty model list; probing again"
+        );
+        for id in &to_probe {
+            self.pool_evict_harness(id);
+        }
+        let hub = self.clone();
+        self.scope.spawn_named("health-sign-in-reprobe", async move {
+            hub.probe_models_with(true, false, Some(to_probe)).await;
+        });
+    }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "health_connection_tests.rs"]
+mod connection_tests;

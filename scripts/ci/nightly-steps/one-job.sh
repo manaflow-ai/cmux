@@ -87,8 +87,14 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    # The size budget is not joined here: it reads its own clone of the final DMG (verify-final-dmg-bundle-size-
-    # budget.sh), so the feed never waits on it; `size-budget-join` reads it after the feed.
+    # The size budget is joined here too, before "Refuse stray processes before the Sparkle key": left running, it
+    # failed that fence and with it the whole NIGHTLY (10 of 14 failed nightly-next pushes 2026-12-12 11:55-20:19Z,
+    # e.g. job 150789728072: verify-final-dmg-bundle-size-budget.sh outlived its step). A red or late budget never
+    # fails the feed here: a late one is stopped, and `size-budget-join` after the feed reads its status and fails.
+    if [ -f "$state/size-budget.pid" ] && ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" \
+        size-budget --timeout "${SIZE_BUDGET_JOIN_SECONDS:-240}" 2>&1 | sed 's/^::error::/::warning::/'; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget || true
+    fi
     for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
@@ -188,6 +194,31 @@ case "${1:-}" in
         hdiutil detach "$mounted" -quiet </dev/null || hdiutil detach "$mounted" -force -quiet </dev/null || true
       done
       find "$tmp" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
+    fi
+    # The products stay on the builder for a grace period; only credentials go at once (RUNNER_TEMP, wiped above,
+    # holds the keychain and the key files). Leo, 2026-12-11: "throwing away asap is not good. it needs grace
+    # periods/etc. i mean, if it built successfully, we often ought to just keep that." The signed app, the final
+    # DMG, nightly-out and the tested digests move (same volume: no copy) to CMUX_NIGHTLY_KEEP_DIR/RUN-ATTEMPT-JOB;
+    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay, under CMUX_NIGHTLY_KEEP_MAX_GB (8) in all
+    # (nightly-keep-prune.sh); nothing is kept when the volume has under CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free.
+    # CMUX_NIGHTLY_KEEP=off: wiped as before.
+    keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
+    if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
+       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ]; }; then
+      keep="$keep_root/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}"
+      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')"
+      [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
+      if [ "$(( free_kb / 1048576 ))" -ge "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ] && mkdir -p "$keep"; then
+        for d in signed final-dmg nightly-out tested; do
+          if [ -e "$d" ]; then mv "$d" "$keep/" || true; fi
+        done
+        printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
+          "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$keep/kept.txt"
+        echo "kept this job's products in $keep"
+      else
+        echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
+      fi
+      bash "$(dirname "$0")/nightly-keep-prune.sh" "$keep_root" || true
     fi
     rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta

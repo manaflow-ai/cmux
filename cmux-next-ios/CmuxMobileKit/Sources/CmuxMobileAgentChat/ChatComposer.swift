@@ -50,6 +50,8 @@ struct ChatComposer: View {
     /// Fork Conversation… in the picker's menu (the tab's destinations); nil: no row.
     var fork: (@MainActor () -> Void)?
     @State private var showPhotos = false
+    /// What the + menu's rows do (`ChatPlusMenu`): kept for the composer's life.
+    @State private var menuActions = ChatPlusMenuActions()
     private let voice = AgentVoiceLauncher.shared
     @State private var showFiles = false
     @State private var showCamera = false
@@ -59,11 +61,18 @@ struct ChatComposer: View {
     @State private var sendCount = 0
     /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
     @Environment(\.chatPromptSent) private var promptSent
+    /// Where the draft is drawn, read as it is sent: the message flies from there (`ChatSendMotion`).
+    @State private var fieldProbe = ChatComposerFieldProbe()
+    /// A message that starts a turn was just sent and the chat does not show its turn as running
+    /// yet (the store takes the shown turn in a main-actor turn later): the send button is Stop
+    /// already (`shownPrimary`).
+    @State private var sentAwaitsTurn = false
     @State private var planMode = false
     /// Accessibility sizes give the model pill its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var ranOfflineSendDemo = false
+    @State private var ranUploadDemo = false
     #endif
     /// Set by a tap on the collapsed capsule: the text field only exists
     /// when expanded, so focus can only move into it after it is built.
@@ -120,6 +129,8 @@ struct ChatComposer: View {
             }
             .ignoresSafeArea()
         }
+        // Each attachment starts its upload as it is added; a removed one stops (``AttachmentUploads``).
+        .onChange(of: attachments.map(\.id), initial: true) { _, _ in syncUploads() }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await loadPhotos(items) }
@@ -129,6 +140,8 @@ struct ChatComposer: View {
             if focused { expandRequested = false }
         }
         .onAppear { if expandOnAppear { expand() } }
+        // The sent message's turn runs: the button is the running turn's Stop from here on.
+        .onChange(of: store.isRunningSteady) { _, running in if running, sentAwaitsTurn { sentAwaitsTurn = false } }
         #if DEBUG
         .task {
             let arguments = ProcessInfo.processInfo.arguments
@@ -138,6 +151,18 @@ struct ChatComposer: View {
             ranOfflineSendDemo = true
             text = "Run the tests and summarize the results."
             send(steer: false)
+        }
+        // `CMUX_MOBILE_DEMO_ATTACH` (captures of the upload chips): the plan's attachments, added
+        // one after another as a person picking them would, each uploading as it lands.
+        .task {
+            guard !ranUploadDemo, let plan = DemoUploadPlan.fromEnvironment() else { return }
+            ranUploadDemo = true
+            try? await Task.sleep(for: .seconds(1))
+            if let draft = ProcessInfo.processInfo.environment["CMUX_MOBILE_DEMO_ATTACH_TEXT"] { text = draft }
+            for index in plan.kinds.indices {
+                attachments.append(Self.demoAttachment(plan, index))
+                try? await Task.sleep(for: .milliseconds(250))
+            }
         }
         // `-cmux-mobile-composer-demo send-transition` (the What's New clip of T18's send motion):
         // a draft typed and deleted a letter at a time, so the send arrow comes and goes by itself.
@@ -187,7 +212,16 @@ struct ChatComposer: View {
         .onChange(of: collapsedTarget, initial: true) { _, target in
             // A chat opening on its history (a replayed batch brought its first turns)
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
-            let opened = store.lastChangeWasReplay && placedCollapsible == false && collapsible
+            let onHistory = ChatStackStill.composerOpensOnHistory(store)
+            var opened = onHistory && placedCollapsible == false && collapsible
+            #if DEBUG
+            // `CMUX_MOBILE_CHAT_BENCH_COMPOSER_SPRING=1`: the composer collapses on its spring at every open
+            // (the bench, for what the stack's frames do to the rows beside a reload).
+            if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_COMPOSER_SPRING"] == "1" { opened = false }
+            ChatMotionLog.note("composer collapse target=\(target) shown=\(shownCollapsed.map { "\($0)" } ?? "nil") opened=\(opened) "
+                + "placedCollapsible=\(placedCollapsible.map { "\($0)" } ?? "nil") collapsible=\(collapsible) newestIsReplay=\(store.lastChangeWasReplay) "
+                + "openedOnHistory=\(store.openedOnHistory) replayEndedBy=\(store.replayEndedBy) stackStill=\(ChatStackStill.isOn)")
+            #endif
             placedCollapsible = collapsible
             guard shownCollapsed != target else { return }
             if shownCollapsed == nil || opened {
@@ -271,7 +305,7 @@ struct ChatComposer: View {
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments)
+                                  onPasteAttachments: pasteAttachments, probe: fieldProbe)
                     // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
                     // text 16 pt in (ChatComposerMetrics).
                     .padding(.horizontal, ChatComposerMetrics.textInset)
@@ -318,7 +352,9 @@ struct ChatComposer: View {
                 } else {
                     if hasPicker, !pillOwnRow { pickerMenu }
                     Spacer(minLength: 0)
-                    if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+                    // Its own view: the reading changes with every usage update while the agent
+                    // runs, and read here it redrew the whole card (and rebuilt an open + menu).
+                    ChatComposerUsageRing(store: store)
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
@@ -327,10 +363,10 @@ struct ChatComposer: View {
                 // with nothing: the send arrow comes with a draft, as ChatGPT's does. Both grow in
                 // and fade, and shrink and fade out (`composerSendTransition`, T18): the voice
                 // button and send cross-fade in the same trailing place.
-                if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                if shownPrimary == .empty || shownPrimary == .stop, voice.isAvailable {
                     voiceButton.composerSendTransition()
                 }
-                if primaryState != .empty { primaryButton.composerSendTransition() }
+                if shownPrimary != .empty { primaryButton.composerSendTransition() }
             }
             // The row makes room for the send button on the same spring, so the context ring
             // beside it glides rather than jumps; with Reduce Motion it moves at once and only
@@ -349,6 +385,8 @@ struct ChatComposer: View {
         // less takes the offer, and the grown draft ran outside the rounded
         // card (user report 2026-11-12, the same rule as the terminal composer).
         .fixedSize(horizontal: false, vertical: true)
+        // The card as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
+        .chatSendTransitionMark(ChatSendTransitionMark.card)
         .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius,
                                          style: .continuous))
         // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
@@ -381,67 +419,22 @@ struct ChatComposer: View {
 
     // MARK: Controls
 
+    /// Its own view, built again only when what it lists changes (`ChatPlusMenu`): the card
+    /// redraws with every letter typed and with its other state (the queue, the running turn).
+    /// Its rows' actions reach it through one object kept for the composer's life, never as new
+    /// closures: a closure is a new value on every redraw, so the menu looked changed to SwiftUI
+    /// and was built again (iOS 27 did not always let `.equatable()` stop that).
     private var plusMenu: some View {
-        Menu {
-            Section {
-                if CameraPicker.isAvailable {
-                    Button("Camera", systemImage: "camera") { showCamera = true }
-                } else {
-                    // Simulators and devices without a camera: say why instead of failing on tap.
-                    Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
-                    }
-                    .disabled(true)
-                }
-                Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
-                Button("Files", systemImage: "paperclip") { showFiles = true }
-            }
-            Section {
-                if let plan = store.planModeSwitch {
-                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
-                        get: { plan.isOn(currentModeID: store.currentModeID) },
-                        set: { store.setMode(plan.mode(on: $0)) }
-                    ))
-                }
-                if !store.modes.isEmpty {
-                    Menu {
-                        Picker("Permission mode", selection: Binding(
-                            get: { store.currentModeID ?? "" },
-                            set: { store.setMode($0) }
-                        )) {
-                            ForEach(store.modes) { Text($0.name).tag($0.id) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Permission Mode", systemImage: "lock.shield")
-                    }
-                }
-                if !commands.isEmpty {
-                    Menu {
-                        ForEach(commands) { command in
-                            Button {
-                                text = "/\(command.name) "
-                                focus.wrappedValue = true
-                            } label: {
-                                Text("/\(command.name)")
-                                Text(command.description)
-                            }
-                        }
-                    } label: {
-                        Label("Commands", systemImage: "slash.circle")
-                    }
-                }
-            }
-        } label: {
-            // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
-            Image(systemName: "plus")
-                .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
-                .foregroundStyle(.primary)
-                .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
-                .contentShape(.rect)
+        let actions = menuActions
+        actions.camera = { showCamera = true }
+        actions.photos = { showPhotos = true }
+        actions.files = { showFiles = true }
+        actions.command = { name in
+            text = "/\(name) "
+            focus.wrappedValue = true
         }
-        .accessibilityLabel("Add")
+        return ChatPlusMenu(store: store, commands: commands, actions: actions)
+            .equatable()
     }
 
     /// The agent offers a model, a mode or an effort to pick, or a chat that has not started is
@@ -679,19 +672,24 @@ struct ChatComposer: View {
         Toggle(title, isOn: Binding(get: { checked }, set: { on in if on { action() } }))
     }
 
-    private enum PrimaryState { case empty, send, stop, queue }
+    private enum PrimaryState { case empty, send, stop, queue, waiting }
 
     /// What the row's trailing controls are: the send button shown or not, and voice beside it.
     /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
     private var sendSlot: [Bool] {
-        [primaryState != .empty, (primaryState == .empty || primaryState == .stop) && voice.isAvailable]
+        [shownPrimary != .empty, (shownPrimary == .empty || shownPrimary == .stop) && voice.isAvailable]
     }
 
     private var primaryState: PrimaryState {
         // Held through the gap between back-to-back turns: Stop does not come and go with each.
-        if store.isRunningSteady { return hasContent ? .queue : .stop }
+        if store.isRunningSteady { return hasContent && !uploadsHoldSend ? .queue : .stop }
+        if uploadsHoldSend { return .waiting }
         return hasContent ? .send : .empty
     }
+
+    /// An attachment is not on the Mac yet (on its way, failed or cancelled): Send waits, as
+    /// ChatGPT's does, so a message never goes without its files.
+    private var uploadsHoldSend: Bool { !attachments.isEmpty && store.uploads.blocksSend }
 
     /// Voice mode on this chat: the agent's words read aloud, the user's
     /// speech sent as prompts. On while it runs here; a tap ends it.
@@ -701,7 +699,7 @@ struct ChatComposer: View {
         return Button {
             voice.toggle(source)
         } label: {
-            let style = ComposerVoiceStyle(primaryIsVisible: primaryState == .stop, active: active)
+            let style = ComposerVoiceStyle(primaryIsVisible: shownPrimary == .stop, active: active)
             Image(systemName: "waveform")
                 .font(.system(size: style.isFilled ? 15 : 17, weight: style.isFilled ? .semibold : .regular))
                 .foregroundStyle(active ? Color.cmuxMobileOnAccent : Color.primary)
@@ -717,24 +715,29 @@ struct ChatComposer: View {
     }
 
     private var primaryButton: some View {
-        let state = primaryState
+        let state = shownPrimary
         return Button {
             switch state {
             case .stop: store.cancel()
             // A message steers a running turn, as the Mac's Return does. It asks even before the
             // phone hears the turn start; acpmux steers only into a running turn, else runs it next.
             case .send, .queue: send(steer: true)
-            case .empty: break
+            case .empty, .waiting: break
             }
         } label: {
             // ChatGPT's send: a 13 x 15 pt arrow of 1.7 pt strokes on a 32 pt filled circle.
+            // Waiting for uploads: the arrow stays, dimmed on the plain fill (ChatGPT's), so
+            // nothing moves when the last upload lands and it lights up.
+            let idle = state == .empty || state == .waiting
             Image(systemName: state == .stop ? "stop.fill" : "arrow.up")
                 .font(.system(size: state == .stop ? ChatComposerMetrics.stopSize : ChatComposerMetrics.arrowSize,
                               weight: state == .stop ? .semibold : .medium))
-                .foregroundStyle(state == .empty ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
+                .foregroundStyle(idle ? Color(uiColor: .tertiaryLabel) : Color.cmuxMobileOnAccent)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
-                .cmuxMobilePressBackground(state == .empty ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
+                .cmuxMobilePressBackground(idle ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
+                // The circle as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
+                .chatSendTransitionMark(ChatSendTransitionMark.sendButton)
                 .overlay {
                     if state == .queue {
                         Circle().strokeBorder(.secondary, lineWidth: 2).padding(-4)
@@ -745,7 +748,7 @@ struct ChatComposer: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressFillInLabel)
-        .disabled(state == .empty)
+        .disabled(state == .empty || state == .waiting)
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: state)
         .contextMenu {
             if state == .queue {
@@ -756,13 +759,16 @@ struct ChatComposer: View {
             }
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
+        .accessibilityIdentifier("agentChat.composer.send")
+        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
+                                                 : Text("An attachment didn't upload")) : Text(""))
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
     private func sendFromKeyboard() {
         switch primaryState {
         case .send, .queue: send(steer: true)
-        case .stop, .empty: break
+        case .stop, .empty, .waiting: break
         }
     }
 
@@ -781,12 +787,59 @@ struct ChatComposer: View {
             }
             return
         }
-        store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
+        // Read before the field empties: where the message's text is drawn, and whether it starts a
+        // turn (a message for a running turn steers it or waits in the queue).
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let origin = fieldProbe.textOrigin()
+        let opensTurn = !store.isRunningSteady && store.turns.last?.status != .running
+        // Uploads hold the send (the button is off meanwhile); a hardware Return can't slip past.
+        guard !uploadsHoldSend else { return }
+        let hadAttachments = !attachments.isEmpty
+        let sentBefore = store.lastSent?.serial
+        // Each file the composer uploaded goes as its link on the Mac, not uploaded again.
+        let sending = attachments.map { attachment in
+            var attachment = attachment
+            if let path = store.uploads.path(attachment.id) { attachment.macPath = path }
+            return attachment
+        }
+        store.send(prompt: text, attachments: sending, steer: steer, denyingPermission: denyingPermission)
         text = ""
         attachments = []
         sendCount += 1
-        promptSent.run()
+        // The id of the message this call sent (nil: an empty draft sent nothing).
+        let promptID = store.lastSent.flatMap { $0.serial != sentBefore ? $0.promptID : nil }
+        promptSent.run(promptID.map {
+            ChatSentPrompt(promptID: $0, text: trimmed, hasAttachments: hadAttachments, textOrigin: origin,
+                           opensTurn: opensTurn, at: CACurrentMediaTime())
+        })
+        if promptID != nil, opensTurn { holdStopUntilTheTurnRuns() }
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
+    }
+
+    /// What the send button shows: `primaryState`, and Stop from the tap that sent a message
+    /// which starts a turn until that turn runs.
+    ///
+    /// The field empties in the tap's update and the turn shows as running a main-actor turn
+    /// later. In between `primaryState` is `.empty`, so the send button was taken out of the row
+    /// and Stop put in as a new view a few milliseconds later, while the composer was collapsing
+    /// under the keyboard going down: SwiftUI drew the new button from the row's leading edge and
+    /// moved it to the trailing end over the collapse (a real Mac and iPhone, 2026-12-12: the
+    /// circle over "Reply…" at the composer's left for 200 ms). Before messages showed at once
+    /// the turn started after the collapse had ended, so the base never drew this. Held, the
+    /// button is one view from the tap on: the arrow becomes the stop square where it is.
+    private var shownPrimary: PrimaryState {
+        let state = primaryState
+        return state == .empty && sentAwaitsTurn ? .stop : state
+    }
+
+    private func holdStopUntilTheTurnRuns() {
+        guard !store.isRunningSteady else { return }
+        sentAwaitsTurn = true
+        // A message no turn takes (refused, or come back to the composer) gets its button back.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            sentAwaitsTurn = false
+        }
     }
 
     // MARK: Attachments, queue, slash commands
@@ -795,9 +848,9 @@ struct ChatComposer: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(attachments) { attachment in
-                    AttachmentThumb(attachment: attachment, open: {
+                    AttachmentThumb(attachment: attachment, upload: store.uploads.phase(attachment.id), open: {
                         preview = FilePreviewRequest(files: attachments.map(\.localFile), startingAt: attachment.id)
-                    }) {
+                    }, cancel: { store.uploads.cancel(attachment.id) }, retry: { store.uploads.retry(attachment.id) }) {
                         attachments.removeAll { $0.id == attachment.id }
                     }
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -886,28 +939,103 @@ struct ChatComposer: View {
         }
     }
 
-    private func loadPhotos(_ items: [PhotosPickerItem]) async {
-        for item in items {
-            if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
-                    store.clientError = String(localized: "Couldn't read the video.")
-                    continue
-                }
-                let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-                let attachment = AgentAttachment(kind: .file, name: movie.url.lastPathComponent, fileURL: movie.url, byteCount: size)
-                attachments.append(attachment)
-                readVideo(attachment)
-                continue
+    /// Starts the upload of each attachment just added (an image, a PDF that goes inline, or a
+    /// file already on the Mac is ready at once), and stops the upload of each one removed.
+    private func syncUploads() {
+        let uploads = store.uploads
+        uploads.keep(only: Set(attachments.map(\.id)))
+        for attachment in attachments where uploads.phase(attachment.id) == nil {
+            if uploads.uploader != nil, attachment.uploadsWhenAdded, let payload = attachment.uploadPayload {
+                uploads.add(id: attachment.id, payload: payload, name: attachment.name)
+            } else {
+                uploads.markReady(attachment.id, path: attachment.macPath)
             }
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            var attachment = AgentAttachment(kind: .image, name: "Photo", data: data)
-            // HEIC and other formats agents do not accept go over as JPEG.
-            if attachment.imageMIMEType == nil, let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
-                attachment.data = jpeg
-            }
-            attachments.append(attachment)
         }
+    }
+
+    /// Each picked item shows at once as a waiting chip while Photos hands over its bytes (an
+    /// iCloud original downloads first), then a video uploads and a photo is ready.
+    private func loadPhotos(_ items: [PhotosPickerItem]) async {
         photoItems = []
+        let placeholders = items.map { item in
+            let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+            return (item, AgentAttachment(kind: isMovie ? .file : .image, name: isMovie ? "Video" : "Photo"), isMovie)
+        }
+        for (_, placeholder, _) in placeholders {
+            store.uploads.prepare(id: placeholder.id)
+            attachments.append(placeholder)
+        }
+        // Each read on its own: a large iCloud video does not hold back the photos after it.
+        for (item, placeholder, isMovie) in placeholders {
+            Task { @MainActor in
+                if isMovie {
+                    await loadMovie(item, into: placeholder.id)
+                } else {
+                    await loadPhoto(item, into: placeholder.id)
+                }
+            }
+        }
+    }
+
+    private func loadMovie(_ item: PhotosPickerItem, into id: String) async {
+        guard let movie = try? await item.loadTransferable(type: PickedMovie.self) else {
+            dropPlaceholder(id, error: String(localized: "Couldn't read the video."))
+            return
+        }
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        attachments[index].name = movie.url.lastPathComponent
+        attachments[index].fileURL = movie.url
+        attachments[index].byteCount = size
+        let attachment = attachments[index]
+        if store.uploads.uploader != nil, let payload = attachment.uploadPayload {
+            store.uploads.start(id: id, payload: payload, name: attachment.name)
+        } else {
+            store.uploads.markReady(id)
+        }
+        readVideo(attachment)
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
+        guard var data = try? await item.loadTransferable(type: Data.self) else {
+            dropPlaceholder(id, error: String(localized: "Couldn't read the photo."))
+            return
+        }
+        // HEIC and other formats agents do not accept go over as JPEG.
+        if AgentAttachment(kind: .image, name: "Photo", data: data).imageMIMEType == nil,
+           let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
+            data = jpeg
+        }
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        attachments[index].data = data
+        // A photo goes inside the message: read is ready.
+        store.uploads.markReady(id)
+    }
+
+    #if DEBUG
+    static func demoAttachment(_ plan: DemoUploadPlan, _ index: Int) -> AgentAttachment {
+        let name = plan.name(index)
+        switch plan.kinds[index] {
+        case .image:
+            let hues: [UIColor] = [.systemOrange, .systemTeal, .systemPurple, .systemGreen]
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 168, height: 168)).image { context in
+                hues[index % hues.count].setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 168, height: 168))
+                UIColor.white.withAlphaComponent(0.35).setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 40, y: 40, width: 88, height: 88))
+            }
+            return AgentAttachment(kind: .image, name: name, data: image.pngData())
+        case .video, .file:
+            let url = plan.file(name)
+            return AgentAttachment(kind: .file, name: name, fileURL: url, byteCount: plan.bytes)
+        }
+    }
+    #endif
+
+    private func dropPlaceholder(_ id: String, error: String) {
+        attachments.removeAll { $0.id == id }
+        store.uploads.remove(id)
+        store.clientError = error
     }
 }
 
@@ -1080,25 +1208,56 @@ struct QueuedPromptsView: View {
 /// opens it (`open`) full screen.
 struct AttachmentThumb: View {
     let attachment: AgentAttachment
+    /// Its upload to the Mac (``AttachmentUploads``): drawn over the thumbnail. nil: a sent
+    /// attachment, or one that needs no upload.
+    var upload: AttachmentUploadPhase?
     /// Opens the attachment's preview.
     var open: (() -> Void)?
+    var cancel: () -> Void = {}
+    var retry: () -> Void = {}
     /// nil: a sent attachment (no remove badge).
     var remove: (() -> Void)?
+
+    init(attachment: AgentAttachment, upload: AttachmentUploadPhase? = nil, open: (() -> Void)? = nil,
+         cancel: @escaping () -> Void = {}, retry: @escaping () -> Void = {}, remove: (() -> Void)? = nil) {
+        self.attachment = attachment
+        self.upload = upload
+        self.open = open
+        self.cancel = cancel
+        self.retry = retry
+        self.remove = remove
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
                 if attachment.kind == .image, let data = attachment.data, let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: 56, height: 56)
+                        .attachmentUpload(upload, cancel: cancel, retry: retry)
                 } else if attachment.kind == .image {
                     LinearGradient(colors: [.orange, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)
                         .overlay { Image(systemName: "photo").foregroundStyle(.white) }
                         .frame(width: 56, height: 56)
+                        .attachmentUpload(upload, cancel: cancel, retry: retry)
                 } else {
                     HStack(spacing: 8) {
-                        Image(systemName: AgentVideo.isVideoName(attachment.name) ? "film" : attachment.isPDF ? "doc.richtext" : "doc.text")
+                        // The ring sits over the icon, in a square the chip always had room for.
+                        Image(systemName: AgentVideo.isVideoName(attachment.name) || attachment.name == "Video" ? "film"
+                              : attachment.isPDF ? "doc.richtext" : "doc.text")
                             .font(.title3)
-                        Text(attachment.name).font(.footnote).lineLimit(2).frame(maxWidth: 110, alignment: .leading)
+                            .frame(width: 32, height: 32)
+                            .attachmentUpload(upload, cornerRadius: 8, blursContent: false, cancel: cancel, retry: retry)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(attachment.name).font(.footnote).lineLimit(1)
+                            // One line in every phase: the chip's size never changes.
+                            Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
+                                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
+                                .lineLimit(1)
+                                .contentTransition(.numericText())
+                        }
+                        .frame(maxWidth: 110, alignment: .leading)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 56)
@@ -1108,10 +1267,11 @@ struct AttachmentThumb: View {
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
             .contentShape(.rect(cornerRadius: 12, style: .continuous))
             .onTapGesture { open?() }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(attachment.kind == .image ? "Image, \(attachment.name)" : attachment.name))
             .accessibilityAddTraits(open == nil ? [] : .isButton)
             .accessibilityHint(open == nil ? "" : "Opens a preview")
+            .attachmentUploadAccessibility(upload, cancel: cancel, retry: retry)
             .accessibilityIdentifier("attachment.thumb")
             if let remove {
                 Button(action: remove) {
@@ -1134,6 +1294,119 @@ struct AttachmentThumb: View {
         .padding(.trailing, 6)
     }
 }
+#if DEBUG
+/// How many times the chat composer's + menu was built (`ChatPlusMenuStableTests`).
+@MainActor enum ChatPlusMenuProbe {
+    /// Per chat (its store), so another chat on screen in the same test run never counts.
+    static var builds: [ObjectIdentifier: Int] = [:]
+}
+#endif
+
+/// The composer's context ring, reading the store's usage in its own body, so the usage updates
+/// that come while the agent runs redraw the ring alone, not the card around it.
+struct ChatComposerUsageRing: View {
+    let store: AgentChatStore
+
+    var body: some View {
+        if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+    }
+}
+
+/// What the + menu's rows do, in the composer. One instance for the composer's life (its
+/// `@State`), its closures set again on each redraw to the composer's current ones: every field of
+/// `ChatPlusMenu` is then the same value from one redraw to the next.
+@MainActor final class ChatPlusMenuActions {
+    var camera: @MainActor () -> Void = {}
+    var photos: @MainActor () -> Void = {}
+    var files: @MainActor () -> Void = {}
+    /// A command picked: its name goes into the draft.
+    var command: @MainActor (String) -> Void = { _ in }
+}
+
+/// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
+/// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
+/// typed, the queue, the running turn) leave it as it is: a menu rebuilt while it is open drops
+/// the finger's highlight and the tap with it. Its body reads the store's modes and the current
+/// one, so a mode list or a mode switch still rebuilds it.
+struct ChatPlusMenu: View, Equatable {
+    let store: AgentChatStore
+    let commands: [ACPAvailableCommand]
+    /// The composer's one actions object (the same instance on every redraw).
+    let actions: ChatPlusMenuActions
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.actions === rhs.actions && lhs.commands == rhs.commands
+    }
+
+    var body: some View {
+        #if DEBUG
+        ChatPlusMenuProbe.builds[ObjectIdentifier(store), default: 0] += 1
+        #endif
+        // Read here, not only in the toggle's and picker's getters, so a mode switch (from the
+        // Mac, the agent or the pill) rebuilds the menu with its check in the right place.
+        let current = store.currentModeID
+        return Menu {
+            Section {
+                if CameraPicker.isAvailable {
+                    Button("Camera", systemImage: "camera") { actions.camera() }
+                } else {
+                    // Simulators and devices without a camera: say why instead of failing on tap.
+                    Button {} label: {
+                        Label("Camera", systemImage: "camera")
+                        Text("No camera on this device")
+                    }
+                    .disabled(true)
+                }
+                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
+                Button("Files", systemImage: "paperclip") { actions.files() }
+            }
+            Section {
+                if let plan = store.planModeSwitch {
+                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
+                        get: { plan.isOn(currentModeID: current) },
+                        set: { store.setMode(plan.mode(on: $0)) }
+                    ))
+                }
+                if !store.modes.isEmpty {
+                    Menu {
+                        Picker("Permission mode", selection: Binding(
+                            get: { current ?? "" },
+                            set: { store.setMode($0) }
+                        )) {
+                            ForEach(store.modes) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Permission Mode", systemImage: "lock.shield")
+                    }
+                }
+                if !commands.isEmpty {
+                    Menu {
+                        ForEach(commands) { command in
+                            Button {
+                                actions.command(command.name)
+                            } label: {
+                                Text("/\(command.name)")
+                                Text(command.description)
+                            }
+                        }
+                    } label: {
+                        Label("Commands", systemImage: "slash.circle")
+                    }
+                }
+            }
+        } label: {
+            // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
+            Image(systemName: "plus")
+                .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
+                .contentShape(.rect)
+        }
+        .accessibilityLabel("Add")
+    }
+}
+
 /// UIImagePickerController's camera (SwiftUI has no camera picker).
 struct CameraPicker: UIViewControllerRepresentable {
     static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
@@ -1177,10 +1450,11 @@ extension ComposerVoiceStyle {
 /// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
 /// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
 struct ChatPromptSentAction {
-    let run: @MainActor () -> Void
+    /// The message as the composer sent it; nil when nothing went (an empty draft).
+    let run: @MainActor (ChatSentPrompt?) -> Void
 }
 
 extension EnvironmentValues {
-    @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+    @Entry var chatPromptSent = ChatPromptSentAction(run: { _ in })
 }
 #endif

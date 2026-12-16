@@ -48,6 +48,9 @@
 //!   identical one, keyed by the identity, the repository and the words; a plain `gh api` GET is
 //!   kept with its `ETag` and asked again with `If-None-Match`, so a `304` (no rate limit spent)
 //!   replays the kept body.
+//! - **History walk** (slice 3): a `git log`/`rev-list`/`whatchanged` walk is cached by its exact
+//!   words, repository configuration and every ref tip. A ref move changes the key, while
+//!   repeated polls of an unchanged checkout reuse the completed walk and its scan slot.
 //! - Anything else, and anything that writes, runs as asked. Only reads are ever shared.
 //!
 //! Every decision is a row in `<cache dir>/acpmux/collate/ledger.jsonl`; `acpmux collate stats`
@@ -85,6 +88,9 @@ pub const KILL_ENV: &str = "ACPMUX_COLLATE";
 pub const DONE_ENV: &str = "CMUX_COLLATED";
 /// Seconds a successful fetch is shared with a later caller (`0`: only one that began after it asked).
 pub const FETCH_TTL_ENV: &str = "ACPMUX_COLLATE_FETCH_TTL_S";
+/// Milliseconds a fetch or list waits, from its own ask, before it runs, so callers asking at
+/// nearly the same moment share it (`0`: none).
+pub const GATHER_ENV: &str = "ACPMUX_COLLATE_GATHER_MS";
 /// Seconds a successful `ls-remote` answer is kept.
 pub const LS_REMOTE_TTL_ENV: &str = "ACPMUX_COLLATE_LS_REMOTE_TTL_S";
 /// How many scans may run at once on this machine.
@@ -103,6 +109,9 @@ pub const GIT_WORDS: &[&str] = &["fetch", "ls-remote", "log", "rev-list", "whatc
 
 const DEFAULT_FETCH_TTL_S: u64 = 0;
 const DEFAULT_LS_REMOTE_TTL_S: u64 = 0;
+/// Agents polling together ask within tens of milliseconds of each other; a network read takes
+/// hundreds.
+const DEFAULT_GATHER_MS: u64 = 100;
 const DEFAULT_SCAN_CPU_S: u64 = 1800;
 /// The longest a caller waits for another's fetch or list before it runs its own beside it.
 const LOCK_WAIT: Duration = Duration::from_secs(900);
@@ -284,6 +293,9 @@ pub fn shim_main(program: &str, args: &[String]) -> i32 {
             fetch(&dir, &real_s, args, &cwd, &path_env, &common, &git_dir, &key)
         }
         Intent::LsRemote { key } => ls_remote(&dir, &real_s, args, &cwd, &path_env, &key),
+        Intent::HistoryScan { common, key } => {
+            history(&dir, &real_s, args, &cwd, &path_env, &common, &key)
+        }
         Intent::GhRead { key, revalidate } => {
             gh_read(&dir, &real_s, args, &cwd, &path_env, &key, revalidate)
         }

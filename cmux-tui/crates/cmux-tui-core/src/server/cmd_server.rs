@@ -4,6 +4,25 @@
 //! Each function is one `Command` arm of `handle_command_with_cancellation`.
 //! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
+#[path = "api_describe.rs"]
+pub(super) mod api_describe;
+#[path = "api_list.rs"]
+pub(super) mod api_list;
+#[path = "describe_api.rs"]
+pub(super) mod describe_api;
+
+use super::Command;
+
+pub(super) fn api_command(command: &Command) -> Option<anyhow::Result<Value>> {
+    match command {
+        Command::DescribeApi => Some(describe_api::describe_api()),
+        Command::ApiDescribe { method } => Some(api_describe::api_describe(method)),
+        Command::ApiList => Some(api_list::api_list()),
+        Command::ApiLlms => Some(api_list::api_llms()),
+        _ => None,
+    }
+}
+
 use crate::panic_free::JsonFields;
 use anyhow::Context;
 
@@ -308,10 +327,14 @@ pub(super) fn set_client_info(
     // app's acpmux, which holds the phone's record; a daemon that says nothing is older than the
     // lane). A path in the person's home: said only to a local connection that is no remote
     // device's and no phone's lane.
-    let local = !(remote || phone || super::incognito_remote::is_remote_device(mux, client))
-        && mux.control_clients().is_unix(client);
-    if local && mux.control_clients().phone_lane_device(client).is_none() {
-        reply.insert("acpmux_socket", json!(mux.control_clients().agent_sessions.socket()));
+    // Agent sessions are unix-only (`agent_session_attach`): a Windows daemon says nothing.
+    #[cfg(unix)]
+    {
+        let local = !(remote || phone || super::incognito_remote::is_remote_device(mux, client))
+            && mux.control_clients().is_unix(client);
+        if local && mux.control_clients().phone_lane_device(client).is_none() {
+            reply.insert("acpmux_socket", json!(mux.control_clients().agent_sessions.socket()));
+        }
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });

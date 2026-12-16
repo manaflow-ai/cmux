@@ -56,6 +56,27 @@ Regression detector: `python3.9 tests/test_accounts_nightly_transport.py` checks
 subprocess arguments/environment, launcher/parser compatibility and failure before probe
 actions, including doctor refusal and terminal MCP denial.
 
+## Native macOS app compilation
+
+Run `scripts/bench/cmux-bench native-app-build --host fleet --arg configuration=nightly --arg ref=SHA`.
+Use `configuration=debug` or `configuration=release` for the other variants.
+Run each revision on the same idle worker and repeat in reversed revision order.
+
+The bench starts with empty DerivedData, immediately rebuilds it without
+changes, then edits a private Swift function body and rebuilds it again.
+The final build uses fresh DerivedData after the machine has seen the same
+inputs. Fleet compiler caching is disabled for this experiment. Dependency
+and filesystem caches are left as the worker provides them. Whole-output
+restoration is also disabled; every successful phase must include an actual
+xcodebuild success log. Version 2 receipts require that producer proof. The checkout
+must be disposable. The bench restores the Swift edit and keeps per-phase
+Xcode logs and build metrics under `.build/native-app-build`.
+
+This uses the `CmuxNextApp` package compile check. It does not measure the
+shipping Xcode app scheme, external helper build, embedding, signing,
+packaging, or app runtime. Compare those through the corresponding Nightly
+job phases, the bundle-size bench, and tagged runtime benchmarks.
+
 ## Registered benches
 
 | bench | wraps (script) | what |
@@ -68,6 +89,7 @@ actions, including doctor refusal and terminal MCP denial.
 | published-idle | `published-idle-power.sh` (pinned prepared PID, then `--import`) | Process CPU energy, wakeups and footprint including descendants; rejects incomplete windows. |
 | bundle | `bundle-size.sh` (DMG on a fleet Mac), an .app tree, or `--compare-zip URL` | Bundle size by component, against other apps. |
 | large-session | `split-spring.sh --config=bench --suite=large-session` → `scripts/cmux-next/large-session-bench.py` (exclusive fleet GUI Mac) | One build on a small session (30 workspaces) and a large one (1,500 workspaces, 200 mock Codex chats): the counted work of each scripted action (each checked against the app's topology), a new agent chat tab made off screen while chats stream (`repro`), stalls from the hang journal, idle cost, sidebar scroll frames and launch, large against small. Verdict from the counts (large at most 2x small + 16); timed rows are a trend. Never blocks: exit 0 unless `--gate`. Base against head on one Mac mini, no fleet: `scripts/cmux-next/large-session-run-here.sh BASE HEAD [--runs N]` over ssh (one run at a time per Mac; `summary.html`). |
+| make-gif-mem | `make-gif-mem.sh SECONDS` (fleet Mac, no app, no build) | Peak footprint, max RSS, wall time and size of `scripts/cmux-next/media/make-gif.swift` turning a SECONDS-long 1440x900 clip into a 50 fps, 720 px GIF (a fleet look's GIF step), with a read-back of frames, delay and loop (cmuxterm-hq#59870). |
 | launch | `launch-ready.sh` | Dock launch: bounce end, first window, main, first frame, every launch mark. |
 | launch-reboot | `launch-reboot.sh` (`--import` after-phase log) | First launch after a real reboot; bounded bundled reader CPU, wall time and RSS (`arm=preread`). |
 | launch-background | `background-ready.sh` | Show from the background (Cmd-H, windows closed to a menu bar app, quit) against a cold relaunch, and each state's idle cost. |
@@ -108,6 +130,7 @@ actions, including doctor refusal and terminal MCP denial.
 | dev-loop | `dev-loop-ceiling.sh` (`dev-loop/<loop>.sh`, `dev-loop/bound.py`) on a fleet Mac | Edit to running for web swap, daemon restart, Swift inject and the startup loop, each over its simulated stage-floor bound; worst ratio (goal dev-loop-ceiling). |
 | app-try-plan | `app-try-plan.py` (hot-verify.py's snapshot(), the dir: source half of plan, in process, three arms alternated) on a fleet Mac or any checkout | The plan phase of a repeat `cmux app try dir:` of an unchanged tree: a throwaway index copy, the kept one with a bare `add -A`, and the kept one with status naming the paths (goal team-dev-build-is-swap). |
 | agent-class-duress | `agent-class-duress.sh` (`agent-class-duress/work.c`, `spin.c`, `probe.c`) on a fleet Mac | An agent's tool loop (parallel CPU work plus uncached reads) idle, at 80% and at full load from default-priority threads, in background class (the old static default) and at the dynamic class's normal tier; and the dynamic controller's own reading per load (busy, interactive-thread lateness, share of seconds it would demote). |
+| warm-build-duress | `warm-build-duress.sh` on Linux CI | Warm acpmux build and the published eight-chat live soak, plus an offline long `chat-sim` run with no agent; each mode prints exact `Duress:` values and a JSON receipt. |
 | coord-sim | `coord-sim-linux.sh` (crate `cmux-tui/crates/coord-sim`) on Linux CI; also the perf cron's coord-sim part | Several synthetic coordinator chats at once into a release acpmux: event delivery p50/p95/p99, lost and duplicated events, attach and first paint under load, history paging, prompt ack and echo, daemon RSS and its slope, memory and CPU per chat. |
 | projection-way-back | `a_bench_of_bring_back` (`cmux-tui/crates/cmux-tui/tests/link_project_back.rs`) on Linux CI | Bring Back of a projected folder against today's pull (`seed pull --or-copy`) at N files and 50 edits, over a 50 ms RTT link; the plan step and the pure plan's cost. |
 | app-stream-bytes | `app-stream-bytes.sh` (`cmux-tui/crates/acpmux/tests/app_stream_bytes.rs`) | Bytes a second acpmux sends the app's chat panes while chats stream, by kind, shown and hidden panes apart, and its CPU. |
@@ -248,6 +271,9 @@ actions, including doctor refusal and terminal MCP denial.
 
 | name | what it measures | ticket / owner | last touched | status |
 |---|---|---|---|---|
+| `make-gif-mem.sh` | Peak footprint of make-gif.swift on a synthetic clip at the look's 50 fps and 720 px, plus a GIF read-back (`cmux-bench make-gif-mem`). | cmuxterm-hq#59870 | 2026-12-16 | active |
+| `make-gif-mem-clip.swift` | Swift main for make-gif-mem.sh: writes a SECONDS-long H.264 clip, every frame different. | cmuxterm-hq#59870 | 2026-12-16 | active |
+| `make-gif-mem-check.swift` | Swift main for make-gif-mem.sh: reads a GIF back (frames, delay, loop, last frame decodes). | cmuxterm-hq#59870 | 2026-12-16 | active |
 | `idle-cpu.sh` | Idle CPU and wakeups of the app, acpmux and cmux-tui after N minutes. | - | 2026-11-04 | active |
 | `ci-vm-idle.py` | Running VM-hours, idle VM-hours and list-price USD for persistent and JIT GCP CI pools from a local capture (`cmux-bench ci-vm-idle --arg input=PATH`). | GCP CI capacity | 2026-11-23 | active |
 | `mcp-fanout.sh` | MCP tool-server processes, RSS and idle CPU per kind at N open chats (Claude, Codex) on any build (`app=`). | nightly-mcp-fanout | 2026-11-17 | active |

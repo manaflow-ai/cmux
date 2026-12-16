@@ -6,8 +6,8 @@ Run by .github/workflows/cloud-chat-proof.yml after one `scripts/reload.sh --tag
 selected backend with `--cloud-backend`; the credentials file is read by the app at launch and is
 never included in evidence. Through the tagged app's own CLI and socket:
 
-1. waits until the app is signed in (`cloud list-machines` says account.signed_in),
-2. `vm token create --ttl 30m` (the key goes to the login Keychain; it is never printed),
+1. waits until the app is signed in,
+2. checks for old proof machines through Cloud v2,
 3. Cloud v2's `cmux-cloud-v2-bridge cloud start-chat --prompt ... --wait` (the app's own Cloud command line since
    #75040 turned the first Cloud's start-chat off): a new machine, a chat on it, the prompt, the reply,
 4. deletes the machine the chat made (`cloud machines delete`).
@@ -69,7 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_login_cache  # noqa: E402
 import codex_chatgpt_import  # noqa: E402
 import proof_model_stub  # noqa: E402
-from app_launch_env import launch_env  # noqa: E402
+from app_launch_env import launch_env, own_chief_args, scratch_chief_home  # noqa: E402
 from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
@@ -172,6 +172,8 @@ ENV.pop("CODEX_AUTH_JSON", None)
 CODEX_IMPORT = None
 # A Claude chat's own fresh acpmux home (the app's and this proof's CLI calls), removed in finish() after the quit.
 CLAUDE_ACP_HOME = None
+# The launched app's own Chief home (app_launch_env.own_chief_args), removed in finish() after the quit.
+CHIEF_HOME = None
 # --model-stub: the runner's stub the app's daemon checks the made-up Claude login against; stopped in finish().
 CHECK_STUB = None
 # The cached login entries this run stored, removed in finish().
@@ -455,6 +457,8 @@ def finish(result: str) -> None:
     if CLAUDE_ACP_HOME:
         # After the quit, as the Codex import's home: the run's acpmux home leaves the runner.
         shutil.rmtree(CLAUDE_ACP_HOME, ignore_errors=True)
+    if CHIEF_HOME:
+        shutil.rmtree(CHIEF_HOME, ignore_errors=True)
     if FOLDER_PROOF_DIR:
         shutil.rmtree(FOLDER_PROOF_DIR, ignore_errors=True)
     if CONFIG_DIR:
@@ -674,10 +678,25 @@ def kill_failure(code: int, out: str, err: str) -> dict:
             "raw": {"exit": code, "stdout": raw_output(out), "stderr": raw_output(err)}}
 
 
-def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = False) -> bool:
+# A kill sent while the machine is resuming is refused ("This machine is resuming. Try again once it is
+# running."), and the proof used to give up after one retry: each such refusal leaked a machine, and the
+# leaks filled the account's 20-machine cap (run 46680355774: new-machine refused). A resuming refusal is
+# asked again every RESUME_RETRY_STEP seconds until RESUME_WAIT pass.
+RESUME_WAIT = 300
+RESUME_RETRY_STEP = 15
+
+
+def resuming(failed: dict) -> bool:
+    text = (failed.get("stderr") or "") + " " + json.dumps(failed.get("raw") or {})
+    return "resuming" in text.lower()
+
+
+def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = False,
+                 resume_wait: float = RESUME_WAIT) -> bool:
     """Kill MACHINE (a destructive verb needs --confirm from a script). A failed kill reads one
-    bounded status snapshot and retries once; only the safe status/error summary and the redacted
-    raw output are kept."""
+    bounded status snapshot and retries once; a retry refused because the machine is resuming is
+    asked again until RESUME_WAIT pass. Only the safe status/error summary and the redacted raw
+    output are kept."""
     code_k, out_k, err_k = kill_command(machine, cleanup=cleanup)
     if code_k == 0:
         record("cloud kill-machine", code_k, "", "")
@@ -691,26 +710,20 @@ def kill_machine(machine: str, *, inspect_status: bool = True, cleanup: bool = F
         extra["status_after_failure"] = {"exit": status_code, **status_summary,
                                          **({"error": status_detail} if status_detail else {})}
     record("cloud kill-machine", code_k, "", failed["stderr"], raw=failed["raw"], **extra)
-    code_retry, out_retry, err_retry = kill_command(machine, cleanup=cleanup)
-    if code_retry == 0:
-        record("cloud kill-machine retry", code_retry, "", "")
-        return True
-    failed = kill_failure(code_retry, out_retry, err_retry)
-    record("cloud kill-machine retry", code_retry, "", failed["stderr"], raw=failed["raw"])
-    return False
-
-
-def kill_run_machines() -> str:
-    """Kill every machine named after this run (start-chat names its machine --tag, so only this run's).
-    `killed`, `none` (no such machine), or `failed` (the listing or a kill failed)."""
-    # Cloud v2 first (#75040: every chat this proof starts is there): the machines of its chats titled --tag.
-    v2_code, v2_ids = v2_run_machines(args.tag)
-    record("cloud chats (this run's Cloud v2 machines)", v2_code, "", "", count=len(v2_ids))
-    v2_killed = [v2_delete(machine) for machine in v2_ids]
-    # Cloud v1's `cloud list-machines` is off since #75040: no v1 machine can exist, so only the v2 ones are killed.
-    if v2_code != 0 or not all(v2_killed):
-        return "failed"
-    return "killed" if v2_ids else "none"
+    deadline = time.monotonic() + resume_wait
+    attempts = 0
+    while True:
+        if attempts:
+            time.sleep(RESUME_RETRY_STEP)
+        attempts += 1
+        code_retry, out_retry, err_retry = kill_command(machine, cleanup=cleanup)
+        if code_retry == 0:
+            record("cloud kill-machine retry", code_retry, "", "", attempts=attempts)
+            return True
+        failed = kill_failure(code_retry, out_retry, err_retry)
+        if not resuming(failed) or time.monotonic() + RESUME_RETRY_STEP > deadline:
+            record("cloud kill-machine retry", code_retry, "", failed["stderr"], raw=failed["raw"], attempts=attempts)
+            return False
 
 
 # Cloud v2's command line (#75040): `cmux-cloud-v2-bridge cloud` beside this app's `cmux`, signed in as the app is.
@@ -803,33 +816,55 @@ def v2_machine_state(machine: str) -> str:
     return "not in the machine list (deleted)"
 
 
-def v2_run_machines(title: str) -> tuple[int, list[str]]:
-    """Find this run's chats and pre-chat fixture machines by exact title/name."""
-    code, out, _err = bridge("chats", "--json", timeout=120)
-    chats = parsed(out).get("chats") if code == 0 else None
+def v2_list(collection: str, timeout: int = 120) -> tuple[int, list[dict]]:
+    """An unreadable collection cannot establish that the proof left no machines."""
+    words = ("chats",) if collection == "chats" else ("machines", "list")
+    code, out, _ = bridge(*words, "--json", timeout=timeout)
+    rows = parsed(out).get(collection) if code == 0 else None
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        return code or 1, []
+    return 0, rows
+
+
+def v2_run_machines() -> tuple[bool, list[str]]:
+    """Keep confirmed targets even when another listing fails."""
+    complete = True
     ids = []
-    for chat in chats or []:
-        if isinstance(chat, dict) and chat.get("title") == title and isinstance(chat.get("machine_id"), str):
-            if chat["machine_id"] not in ids:
-                ids.append(chat["machine_id"])
-    # A model fixture has no chat until it is ready. Include its exact run name so
-    # cancellation or a timed-out create still cleans it up before any chat exists.
-    machine_code, machine_out, _err = bridge("machines", "list", "--json", timeout=120)
-    for row in parsed(machine_out).get("machines") or []:
-        if isinstance(row, dict) and row.get("name") == title and isinstance(row.get("machine_id"), str):
-            if row["machine_id"] not in ids:
-                ids.append(row["machine_id"])
-    return code or machine_code, ids
+    for collection, key in (("chats", "title"), ("machines", "name")):
+        code, rows = v2_list(collection)
+        record(f"cloud {collection} (this run's Cloud v2 machines)", code, "", "", count=len(rows))
+        if code:
+            complete = False
+        for row in rows:
+            if row.get(key) != args.tag:
+                continue
+            machine = row.get("machine_id")
+            if not isinstance(machine, str) or not machine.strip():
+                complete = False
+            elif machine not in ids:
+                ids.append(machine)
+    return complete, ids
 
 
-def v2_machine_by_title(title: str) -> str | None:
-    return next(iter(v2_run_machines(title)[1]), None)
+def kill_run_machines(known: str | None = None, discovery: tuple[bool, list[str]] | None = None) -> str:
+    """Clean up known and exact-tag machines. A failed listing keeps the workflow retry active."""
+    killed = v2_delete(known) if known else True
+    complete, ids = discovery if discovery is not None else v2_run_machines()
+    for machine in ids:
+        if machine != known and not v2_delete(machine):
+            killed = False
+    if not complete or not killed:
+        return "failed"
+    return "killed" if known or ids else "none"
 
 
-def v2_delete(machine: str) -> bool:
-    """`cloud machines delete M`, asked once more on a failure; a machine already gone counts as deleted."""
-    for attempt in ("cloud machines delete", "cloud machines delete retry"):
-        code, out, err = bridge("machines", "delete", machine, "--json", timeout=180)
+def v2_delete(machine: str, *, retry: bool = True, timeout: int = 180) -> bool:
+    """Retry known targets once. The stale sweep does its own retries with a fresh listing."""
+    attempts = ["cloud machines delete"]
+    if retry:
+        attempts.append("cloud machines delete retry")
+    for attempt in attempts:
+        code, out, err = bridge("machines", "delete", machine, "--json", timeout=timeout)
         gone = code == 5 or error_object(err, out).get("code") == "machine.not_found"
         record(attempt, 0 if code == 0 or gone else code, "", "" if code == 0 or gone else failure_text(err, out),
                machine_id=clean(machine))
@@ -837,14 +872,6 @@ def v2_delete(machine: str) -> bool:
             return True
     return False
 
-
-def v2_delete_titled(machine: str | None, title: str) -> bool:
-    """Delete MACHINE, then any other machine of a chat titled TITLE (this run's)."""
-    killed = v2_delete(machine) if machine else True
-    for other in v2_run_machines(title)[1]:
-        if other != machine and not v2_delete(other):
-            killed = False
-    return killed
 
 def guest_events(machine: str, session: str) -> tuple[int, list[dict], str]:
     """Read raw ACP events from the guest, without putting the raw log in evidence."""
@@ -895,24 +922,47 @@ def event_text(event: dict) -> str:
     return json.dumps(event_update(event), ensure_ascii=False, separators=(",", ":"))
 
 
+def terminal_ids(value: object) -> set[str]:
+    """Return terminal attachment identifiers nested in a tool event's content."""
+    if isinstance(value, dict):
+        found = {value["terminalId"]} if isinstance(value.get("terminalId"), str) else set()
+        for nested in value.values():
+            found.update(terminal_ids(nested))
+        return found
+    if isinstance(value, list):
+        found: set[str] = set()
+        for nested in value:
+            found.update(terminal_ids(nested))
+        return found
+    return set()
+
+
 def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
     call_status: dict[str, str] = {}
     call_output: dict[str, list[str]] = {}
     terminal_output: dict[str, list[str]] = {}
+    terminal_call_ids: dict[str, str] = {}
+    pending_terminal_output: list[tuple[str | None, str | None, str]] = []
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
         call_id = update.get("toolCallId") or event.get("toolCallId")
-        if not isinstance(call_id, str) or not call_id:
-            continue
         if event.get("t") == "tool_output":
             if isinstance(event.get("data"), str):
-                terminal_output.setdefault(call_id, []).append(event["data"])
+                pending_terminal_output.append((
+                    call_id if isinstance(call_id, str) and call_id else None,
+                    event.get("terminalId") if isinstance(event.get("terminalId"), str) else None,
+                    event["data"],
+                ))
+            continue
+        if not isinstance(call_id, str) or not call_id:
             continue
         if kind not in {"tool_call", "tool_call_update"}:
             continue
+        for terminal_id in terminal_ids(event.get("content")) | terminal_ids(update.get("content")):
+            terminal_call_ids[terminal_id] = call_id
         accumulated = call_text[call_id] = f"{call_text.get(call_id, '')} {event_text(event)}"
         accumulated_lower = accumulated.lower()
         has_browser_tool = "agent-browser" in accumulated_lower or re.search(
@@ -927,6 +977,11 @@ def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> d
             call_output.setdefault(call_id, []).append(
                 said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
             )
+
+    for output_id, terminal_id, data in pending_terminal_output:
+        call_id = terminal_call_ids.get(output_id or "") or terminal_call_ids.get(terminal_id or "") or output_id
+        if call_id:
+            terminal_output.setdefault(call_id, []).append(data)
 
     browser_result_seen = False
     browser_said = ""
@@ -1133,6 +1188,10 @@ launch.extend(["--env", f"CMUX_NEXT_SOCKET_PATH={SOCKET_PATH}"])
 # instance.lock); a second launch hands off to the copy already running on the Mac and exits before it binds
 # this socket, so `app identify` never reached it (kinds run 45821171663, job 139987363954). Opt out, as a test run.
 launch.extend(["--env", "CMUX_NEXT_ALLOW_SECOND_INSTANCE=1"])
+# Never the runner account's Chief: its home and ~/.acpmux would start the account's Chief turns on a CI Mac
+# (app_launch_env.own_chief_args).
+CHIEF_HOME = scratch_chief_home()
+launch.extend(own_chief_args(CHIEF_HOME))
 # A Codex chat starts only on a Cloud-serving Codex connection ("No Cloud connection serves codex yet", runs
 # 45999014551 and 46040021553). Import the agent account's Codex login as a chatgpt-plan connection into a fresh
 # acpmux home before the launch, and run the app (and this proof's CLI calls) on that home.
@@ -1220,6 +1279,30 @@ if launchable_cleanup:
         record("launch app", 1, "", str(error))
         finish("fail: launch app")
     record("launch app", 0, "", "", launch_flag=args.cloud_backend)
+    # Run 48815776180 (claude, from a folder): the app sat 263 s in NSApplication init, blocked on a CoreServices
+    # file-cache lock (_FileCacheLockTransitionToPreparer) before it ever bound its socket; the same app on the
+    # same sha passed in the sibling run. A normal launch answers within seconds, so a launch that has not
+    # answered after the stall window with its main thread stuck there is stopped and launched once more,
+    # recorded as its own passing step so the stall stays visible in the evidence.
+    stall_window = int(os.environ.get("CMUX_PROOF_LAUNCH_STALL_WINDOW", "75"))
+    stall_deadline = time.monotonic() + stall_window
+    unanswered = True
+    while time.monotonic() < stall_deadline:
+        code, out, _ = cmux("app", "identify", "--json", timeout=10)
+        if code == 0 and parsed(out).get("pid"):
+            unanswered = False
+            break
+        time.sleep(3)
+    if unanswered:
+        stuck = launch_diagnostics(app_path, app_launcher, LAUNCH_STARTED)
+        sample = " ".join((stuck.get("main_thread_sample") or {}).get("lines") or [])
+        if "NSApplication init" in sample and not stuck["socket"]["path_exists"]:
+            stop_bundle(app_path, "stop the stalled launch")
+            record("relaunch after launch stall", 0, "", "", waited_s=stall_window,
+                   main_thread_sample=stuck["main_thread_sample"])
+            LAUNCH_STARTED = time.time()
+            app_launcher = subprocess.Popen(launch, env=launch_env(ENV), stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL)
     wait_for("launched app ready", ("app", "identify", "--json"),
              lambda value: bool(value.get("pid")) and value.get("app_bundle_path") == app_path,
              timeout=int(os.environ.get("CMUX_PROOF_READY_TIMEOUT", "240")),
@@ -1300,23 +1383,96 @@ def poll(seconds: float, step: float, probe):
         time.sleep(step)
 
 
+def made(row: dict) -> float:
+    """ROW's creation time in ms since the epoch (list-machines' `createdAt`, seconds), inf when unknown."""
+    value = row.get("createdAt", row.get("created_at"))
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value * 1000 if value < 1e11 else value
+    if isinstance(value, str):
+        try:
+            return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
+        except ValueError:
+            pass
+    return float("inf")
+
+
 def titled_rows(machines: list, title: str) -> list[dict]:
     """The rows of MACHINES titled TITLE that have an id, the agent machine first (the one made first).
     A chat's work machine (cmux-platform CloudDO.startWorkMachine) is made after its agent machine with
     the same create params, so it has the same title; only the agent machine's delete takes the other
     with it (CloudDO.afterOp). Rows with no creation time keep their order, after the dated ones."""
-    def made(row: dict) -> float:
-        value = row.get("createdAt", row.get("created_at"))
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return value * 1000 if value < 1e11 else value
-        if isinstance(value, str):
-            try:
-                return datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000
-            except ValueError:
-                pass
-        return float("inf")
     rows = [row for row in machines or [] if isinstance(row, dict) and row.get("title") == title and row.get("machine_id")]
     return sorted(rows, key=made)
+
+
+# The workflow names every proof's machines CMUX_PROOF_TAG, `ccp-<run id>` (cloud-chat-proof.yml); only a title
+# that is exactly that is the proof's. Older than STALE_PROOF_SECONDS, its run is long over (a proof step has 30
+# minutes) and it is a leak (a kill refused while resuming, a runner gone before its always() step).
+PROOF_TITLE = re.compile(r"ccp-[0-9]+")
+STALE_PROOF_SECONDS = 2 * 3600
+
+
+def stale_proof_rows(machines: list[dict], now_ms: float) -> list[dict]:
+    """Only inactive proof fixtures with an exact earlier run name and a known age."""
+    cutoff = now_ms - STALE_PROOF_SECONDS * 1000
+    rows = []
+    for row in machines:
+        name = row.get("name")
+        machine = row.get("machine_id")
+        if not isinstance(name, str) or not PROOF_TITLE.fullmatch(name) or name == args.tag:
+            continue
+        if not isinstance(machine, str) or not machine.strip():
+            continue
+        if row.get("keep") is not False or row.get("pooled") is not False:
+            continue
+        if row.get("state") not in ("ready", "paused", "error", "resuming"):
+            continue
+        if not 0 < made({"created_at": row.get("created_at")}) <= cutoff:
+            continue
+        if not 0 < made({"created_at": row.get("last_active_at")}) <= cutoff:
+            continue
+        rows.append(row)
+    return sorted(rows, key=made)
+
+
+def clear_stale_proof_machines() -> dict:
+    """Best effort. An incomplete scan must never claim zero leaks."""
+    code, machines = v2_list("machines")
+    now_ms = time.time() * 1000
+    rows = stale_proof_rows(machines, now_ms)
+    record("cloud machines list (earlier proof runs)", code, "", "", count=len(rows), listed=len(machines))
+    if code:
+        return {"found": None, "left": None}
+    # Recheck the same id, name and creation time after any prior deletion or retry.
+    # A sibling may already be gone, or the machine may have been kept or repurposed.
+    pending = {row["machine_id"]: (row["name"], row["created_at"]) for row in rows}
+    found = len(pending)
+    deadline = time.monotonic() + RESUME_WAIT
+    recheck = False
+    while pending:
+        for machine, identity in list(pending.items()):
+            if recheck:
+                remaining = int(deadline - time.monotonic())
+                if remaining <= 0:
+                    return {"found": found, "left": len(pending)}
+                code, machines = v2_list("machines", timeout=min(120, remaining))
+                if code:
+                    return {"found": found, "left": None}
+                current = stale_proof_rows(machines, now_ms)
+                if not any(row["machine_id"] == machine and (row["name"], row["created_at"]) == identity
+                           for row in current):
+                    del pending[machine]
+                    continue
+            recheck = True
+            remaining = int(deadline - time.monotonic())
+            if remaining <= 0:
+                return {"found": found, "left": len(pending)}
+            if v2_delete(machine, retry=False, timeout=min(180, remaining)):
+                del pending[machine]
+        if not pending or time.monotonic() + RESUME_RETRY_STEP > deadline:
+            break
+        time.sleep(RESUME_RETRY_STEP)
+    return {"found": found, "left": len(pending)}
 
 
 def machine_by_title(title: str) -> dict:
@@ -1482,6 +1638,10 @@ def cut_off(signum, _frame) -> None:
 for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(each, cut_off)
 
+# Only the scheduled Cloud v2 proof sweeps earlier runs. The legacy paused capture uses its own CLI.
+if not args.paused_capture and PROOF_TITLE.fullmatch(args.tag):
+    evidence["stale_proof_machines"] = clear_stale_proof_machines()
+
 if args.paused_capture:
     paused_capture(args.paused_capture)
 
@@ -1562,7 +1722,8 @@ if args.model_stub:
            machine_id=clean(machine or "") or None,
            elapsed_ms=round((time.monotonic() - stub_started) * 1000))
     if not machine:
-        v2_delete_titled(None, args.tag)
+        # Creation can still complete after the response timed out. Keep the workflow's second lookup.
+        kill_run_machines()
         finish("fail: Cloud v2 made no machine for the model stub")
     # The last refusal is kept: run 48195994091 (staging codex) recorded only "ran no command in 900 s", so
     # whether exec was refused, timed out or ran a failing shell could not be told from its evidence.
@@ -1595,7 +1756,7 @@ if args.model_stub:
                     f"fixture creation: {failure_text(err, out_text) or 'accepted'}")
     record("machine answers exec (model stub)", home_code, home_out, home_err)
     if home_code != 0:
-        v2_delete_titled(machine, args.tag)
+        kill_run_machines(machine)
         finish("fail: the model stub's machine never ran a command")
     proof_model_stub.set_guest_home(home_out.strip())
     turn_script = proof_model_stub.script(
@@ -1623,7 +1784,7 @@ if args.model_stub:
     record("model stub on the machine", 0 if "stub-ready" in said else 1, clean(said[-400:]), err if code else "",
            guest_home=proof_model_stub.GUEST_HOME)
     if "stub-ready" not in said:
-        v2_delete_titled(machine, args.tag)
+        kill_run_machines(machine)
         finish("fail: model stub on the machine")
     stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
     if stub_port:
@@ -1654,7 +1815,12 @@ if turn_failed:
     start_cause = failure_text("", json.dumps({"code": f"chat.{answer['state']}", "message": said}))
 elif code != 0:
     start_cause = failure_text(err, out)
-machine = machine or answer.get("machine_id") or v2_machine_by_title(args.tag)
+if not machine and isinstance(answer.get("machine_id"), str):
+    machine = answer["machine_id"] or None
+discovery = None
+if not machine:
+    discovery = v2_run_machines()
+    machine = next(iter(discovery[1]), None)
 browser_marker = has_browser_proof_reply(reply_text)
 folder_read = FOLDER_PROOF_DIR is None or f"folder={FOLDER_PROOF_WORD}" in reply_text
 reply_for_evidence = EXPECTED_REPLY if browser_marker else ("[withheld: unexpected reply]" if reply_text else None)
@@ -1692,8 +1858,8 @@ event_proof = browser_event_proof(raw_events, codex_success)
 record("cloud browser event proof", event_code, "", event_err, browser_proof={"url": BROWSER_PROOF_URL, **event_proof})
 
 # 5. The machine the chat made goes, pass or fail.
-killed = v2_delete_titled(machine, args.tag) if machine else False
-evidence["machine_cleanup"] = ("killed" if killed else "failed") if machine else "none"
+evidence["machine_cleanup"] = kill_run_machines(machine, discovery)
+killed = evidence["machine_cleanup"] == "killed"
 
 if not stub_ok and code != 0 and not stub_summary.get("requests"):
     # The start failed and no request reached the stub: the start's cause is the red, not the stub's route.

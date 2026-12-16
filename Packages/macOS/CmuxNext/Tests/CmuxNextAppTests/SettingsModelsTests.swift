@@ -508,6 +508,118 @@ import Testing
         #expect(!afterLogout.contains { $0["id"]?.stringValue == "\(provider)-native-login" })
     }
 
+    @Test func grokDeviceReportsMissingCLIWithoutOpeningABrowser() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "cli_missing", message: "missing CLI")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "not_installed"])
+    }
+
+    /// Settings > Models > GitHub Copilot > Connect: the daemon refuses the Copilot device code.
+    /// Its answer read as no answer ("Couldn't reach GitHub Copilot. Check your connection.").
+    @Test func copilotDeviceRefusalSaysUnsupportedNotNetwork() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.subscriptionDeviceBegin.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "subscription.unsupported", message: "This subscription cannot be connected here")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "copilot", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "unsupported"])
+    }
+
+    /// The person line (the live path) told an answered refusal apart from no answer only by its
+    /// reason: a refusal without one became "chatgpt.network".
+    @Test func personLineRefusalWithoutAReasonIsNotANetworkFailure() {
+        #expect(SettingsModels.personLineFailure(answered: true, reason: nil) == "failed")
+        #expect(SettingsModels.personLineFailure(answered: true, reason: "subscription.unsupported") == "subscription.unsupported")
+        #expect(SettingsModels.personLineFailure(answered: false, reason: nil) == "chatgpt.network")
+        func shown(_ reason: String) -> String {
+            SettingsModels.chatGPTDeviceError(PageError(code: "cmux.models.\(reason)", message: "Sign-in did not complete"))
+        }
+        #expect(shown(SettingsModels.personLineFailure(answered: true, reason: nil)) == "failed")
+        #expect(shown(SettingsModels.personLineFailure(answered: true, reason: "subscription.unsupported")) == "unsupported")
+        #expect(shown(SettingsModels.personLineFailure(answered: false, reason: nil)) == "network")
+    }
+
+    @Test func grokDeviceApprovalUsesTheNativeLoginAndRefreshesModels() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .success(Data(
+                #"{"loginId":"native-attempt","userCode":"TEST-1234","url":"https://accounts.x.ai/oauth2/device?user_code=TEST-1234","expiresAtMs":4102444800000}"#.utf8
+            ))
+            $0[AcpmuxHarnessMethod.claudeLoginFinish.rawValue] = .success(Data(#"{"agent":"grok","signedIn":true}"#.utf8))
+        }
+        daemon.nativeProvider.withLock { $0 = "grok" }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.first?.host == "accounts.x.ai")
+        #expect(models.state["chatgptDevice"] == ["phase": "connected", "id": "grok-native-login"])
+        #expect(models.connections.contains { $0["id"] == "grok-native-login" })
+        #expect(daemon.calls.withLock { Array($0.prefix(2)) } == [
+            Call(method: "_acpmux/agent_login/start", params: ["agent": "grok"]),
+            Call(method: "_acpmux/agent_login/finish", params: ["loginId": "native-attempt"])
+        ])
+    }
+
+    /// The unified Grok CLI (2.x) signs in on Cursor's page with no code; it used to be refused
+    /// as an invalid challenge, after acpmux waited out the link, as "That did not finish".
+    @Test func unifiedGrokSignsInOnItsCursorPageWithNoCode() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        let page = "https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fsurface%3Dgrok-build&force_authkit=1"
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .success(Data(
+                #"{"loginId":"native-attempt","url":"\#(page)","needsCode":false,"expiresAtMs":4102444800000}"#.utf8
+            ))
+            $0[AcpmuxHarnessMethod.claudeLoginFinish.rawValue] = .success(Data(#"{"agent":"grok","signedIn":true}"#.utf8))
+        }
+        daemon.nativeProvider.withLock { $0 = "grok" }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.map(\.absoluteString) == [page])
+        #expect(models.state["chatgptDevice"] == ["phase": "connected", "id": "grok-native-login"])
+    }
+
+    /// A Cursor page is Grok's only: another device provider's challenge still needs its code.
+    @Test func grokCodelessChallengeOnlyOnCursor() {
+        let cursor = URL(string: "https://cursor.com/api/auth/login")!
+        #expect(ModelDeviceProvider.grok.signsInWithoutCode(cursor))
+        #expect(!ModelDeviceProvider.grok.signsInWithoutCode(URL(string: "https://accounts.x.ai/oauth2/device")!))
+        #expect(!ModelDeviceProvider.copilot.signsInWithoutCode(cursor))
+        #expect(!ModelDeviceProvider.copilot.admits(cursor))
+    }
+
+    @Test func grokDeviceNamesAMissingSignInLink() async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.claudeLoginStart.rawValue] = .failure(
+                AcpmuxRPCError(code: -32603, name: "no_url", message: "grok did not show a sign-in link")
+            )
+        }
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectChatGPTDevice", "provider": "grok", "openBrowser": true], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "no_url"])
+    }
+
     @Test func deviceReauthenticationReportsItsTargetWithTheChallenge() async throws {
         let daemon = Daemon()
         daemon.signedInPlan.withLock { $0 = true }
@@ -553,6 +665,64 @@ import Testing
         let plan = models.state["personal"]?["connections"]?.arrayValue?.first { $0["id"] == "chatgpt-1" }
         #expect(plan?["enabled"] == .bool(cloud))
         #expect(models.state["chatgptDevice"]?["phase"] == "connected")
+    }
+
+    @Test(arguments: [false, true])
+    func aDisabledPlanTurnsOnDuringCloudBrowserSignIn(cloud: Bool) async throws {
+        let daemon = Daemon()
+        daemon.savedPlanEnabled.withLock { $0 = false }
+        daemon.waits.withLock { $0 = ["done"] }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPT", "id": "chatgpt-1", "servesCloud": .bool(cloud)], context: click)
+        await models.chatgptTask?.value
+
+        let calls = daemon.calls.withLock { $0 }
+        let methods = calls.map(\.method)
+        if cloud {
+            let enabled = try #require(methods.firstIndex(of: AcpmuxHarnessMethod.accountSet.rawValue))
+            let began = try #require(methods.firstIndex(of: AcpmuxHarnessMethod.chatgptBegin.rawValue))
+            #expect(enabled < began)
+            #expect(calls[enabled].params == ["id": "chatgpt-1", "enabled": "true", "instance": "fixture-plan"])
+        } else {
+            #expect(!methods.contains(AcpmuxHarnessMethod.accountSet.rawValue))
+        }
+        #expect(calls.first(where: { $0.method == AcpmuxHarnessMethod.chatgptBegin.rawValue })?.params == ["id": "chatgpt-1"])
+        #expect(models.state["chatgpt"] == ["attempt": .null, "error": .null])
+    }
+
+    @Test func browserBeginRefusalPreservesItsTargetAndError() async throws {
+        let daemon = Daemon()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.chatgptBegin.rawValue] = .failure(
+                AcpmuxRPCError(code: -32602, name: "chatgpt.denied", message: "refused"))
+        }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        let refusal = await #expect(throws: PageError.self) {
+            _ = try await models.run(["action": "connectChatGPT", "id": "chatgpt-1"], context: click)
+        }
+        #expect(refusal?.code == "cmux.models.chatgpt.denied")
+        #expect(models.state["chatgpt"] == ["attempt": .null, "error": "chatgpt.denied", "target": "chatgpt-1"])
+    }
+
+    @Test func browserWaitWrongAccountPreservesItsTargetAndAccounts() async throws {
+        let daemon = Daemon()
+        daemon.modelReplies.withLock {
+            $0[AcpmuxHarnessMethod.chatgptWait.rawValue] = .success(
+                Data(#"{"status":"failed","error":"different_account","actual":"other@example.com","expected":"first@example.com"}"#.utf8))
+        }
+        let models = make(daemon: daemon)
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPT", "id": "chatgpt-1"], context: click)
+        await models.chatgptTask?.value
+        #expect(models.state["chatgpt"] == [
+            "attempt": .null,
+            "error": "different_account",
+            "target": "chatgpt-1",
+            "actual": "other@example.com",
+            "expected": "first@example.com",
+        ])
     }
 
     @Test(arguments: [false, true])

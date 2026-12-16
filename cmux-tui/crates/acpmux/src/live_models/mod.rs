@@ -153,6 +153,8 @@ impl Probe {
         asker: crate::background_cli::Asker,
     ) -> Result<Self> {
         let (program, rest) = argv.split_first().ok_or_else(|| anyhow!("no program to run"))?;
+        // A list is no sign-in: no Touch ID or keychain credential helper (LAUNCH-NO-CREDENTIAL-PROMPTS).
+        let env = &crate::unattended_credentials::guarded(env);
         let family = match cli {
             Cli::Claude => "claude",
             Cli::Codex => "codex",
@@ -289,6 +291,10 @@ struct CacheFile<M> {
     /// The list's format ([`CACHE_FORMAT`]); an older file is probed again.
     #[serde(default)]
     format: u32,
+    /// The CLI version reported by `harness_health` when this list was probed, so an upgrade
+    /// behind a wrapper script (whose file size and mtime stay unchanged) invalidates the cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
 }
 
 /// The live list format: 1 marks Claude Code's default model (`is_default`), which a
@@ -350,12 +356,36 @@ impl Cache {
         (current == file.key && marked && !file.models.is_empty()).then_some((file.models, current))
     }
 
+    /// The CLI version recorded alongside `harness`'s cached list, if any.
+    pub fn recorded_version(&self, harness: &str) -> Option<String> {
+        #[derive(Deserialize)]
+        struct VersionOnly {
+            #[serde(default)]
+            version: Option<String>,
+        }
+        let file: VersionOnly =
+            serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
+        file.version
+    }
+
     /// Keeps `models` for `harness` (write to a temporary file, then rename).
     pub fn store(
         &self,
         harness: &str,
         key: &CacheKey,
         models: &[LiveModel],
+    ) -> std::io::Result<()> {
+        self.store_with_version(harness, key, models, None)
+    }
+
+    /// Keeps `models` and the optional CLI `version` for `harness` (write to a temporary file,
+    /// then rename).
+    pub fn store_with_version(
+        &self,
+        harness: &str,
+        key: &CacheKey,
+        models: &[LiveModel],
+        version: Option<&str>,
     ) -> std::io::Result<()> {
         // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
         // Through the folder this daemon holds (`home_fs`): a home replaced after the check never
@@ -364,8 +394,12 @@ impl Cache {
         crate::home_fs::create_dir_all(&self.dir, 0o777)?;
         let path = self.path(harness);
         let tmp = path.with_extension("json.tmp");
-        let body =
-            serde_json::to_vec(&CacheFile { key: key.clone(), models, format: CACHE_FORMAT })?;
+        let body = serde_json::to_vec(&CacheFile {
+            key: key.clone(),
+            models,
+            format: CACHE_FORMAT,
+            version: version.map(str::to_owned),
+        })?;
         crate::home_fs::write_synced(&tmp, &body)?;
         crate::home_fs::rename(&tmp, &path)
     }
@@ -388,6 +422,8 @@ struct AcpCacheFile {
     models: Vec<AcpModel>,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     efforts: std::collections::HashMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    fast: std::collections::HashMap<String, bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binary: Option<CacheKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -409,6 +445,9 @@ pub struct AcpCachedEntry {
 pub struct AcpModelList {
     pub models: Vec<(String, String)>,
     pub efforts: std::collections::HashMap<String, Vec<String>>,
+    /// Whether each model offers a Speed (Fast) switch, where the agent says so per model
+    /// (Grok's `_meta.modelOptions`, `hub/meta_fast.rs`). Empty: the agent said nothing.
+    pub fast: std::collections::HashMap<String, bool>,
     pub binary: Option<CacheKey>,
     pub(crate) auth: Option<AuthFingerprint>,
     pub from_model_option: bool,
@@ -478,6 +517,7 @@ impl AcpCache {
                     list: AcpModelList {
                         models,
                         efforts: file.efforts,
+                        fast: file.fast,
                         binary: file.binary,
                         auth: file.auth,
                         from_model_option: file.from_model_option,
@@ -523,6 +563,7 @@ impl AcpCache {
                 .map(|(id, name)| AcpModel { id: id.clone(), name: name.clone() })
                 .collect(),
             efforts: entry.list.efforts.clone(),
+            fast: entry.list.fast.clone(),
             binary: entry.list.binary.clone(),
             auth: entry.list.auth.clone(),
             from_model_option: entry.list.from_model_option,

@@ -12,7 +12,7 @@
 # never published; cx-t3e5). The fleet recipe builds the same set
 # (build-fleet/recipes/cmux-tui-client.sh in cmuxterm-hq).
 #
-#   build-cmux-tui-client.sh [--print-path] [--check-build-allowed]
+#   build-cmux-tui-client.sh [--print-path] [--arch native|arm64|x86_64|universal] [--check-build-allowed]
 #
 # Output: cmux-tui/target/client-local/<tree key>/<profile key>/ (reused when
 # the source tree and explicit compiler-profile environment match). Cargo builds in the persistent
@@ -25,17 +25,28 @@ pin="$repo_root/scripts/cmux-next/pin-cmux-tui.sh"
 
 # CMUX_CI_PHASE_FILE: a cmux-ci fleet job or step (the worker sets it for both), such as a
 # scripts/measure/ bench that runs reload.sh.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}${CMUX_CI_PHASE_FILE:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}${CMUX_CI_PHASE_FILE:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 
 print_path=0
+arch=native
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --print-path) print_path=1; shift ;;
+    --arch)
+      [[ $# -ge 2 ]] || { echo "error: --arch requires a value (native, arm64, x86_64, universal)" >&2; exit 2; }
+      arch="$2"; shift 2 ;;
+    --arch=*) arch="${1#--arch=}"; shift ;;
     --check-build-allowed) build_allowed; exit $? ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$arch" in
+  native|arm64|x86_64|universal) ;;
+  *) echo "error: unsupported --arch '$arch' (expected native, arm64, x86_64, or universal)" >&2; exit 2 ;;
+esac
 
 say() { if [[ "$print_path" -eq 1 ]]; then echo "$@" >&2; else echo "$@"; fi; }
 
@@ -44,7 +55,7 @@ key="$("$pin" key)"
 # The published tree key identifies source, not environment profile overrides.
 # Keep local output variants separate so switching LTO/CGUs/incremental settings
 # cannot return a previously built executable before Cargo sees the new settings.
-profile_key="$(python3 - <<'PY'
+profile_key="$(BUILD_ARCH="$arch" python3 - <<'PY'
 import hashlib, json, os
 
 extra = {
@@ -55,7 +66,11 @@ extra = {
 }
 inputs = {k: v for k, v in os.environ.items()
           if k.startswith("CARGO_PROFILE_RELEASE_") or k in extra}
-print(hashlib.sha256(json.dumps({"schema": 2, "overrides": inputs}, sort_keys=True).encode()).hexdigest())
+payload = {"schema": 2, "overrides": inputs}
+arch = os.environ.get("BUILD_ARCH", "native")
+if arch != "native":
+    payload["arch"] = arch
+print(hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest())
 PY
 )"
 out="$repo_root/cmux-tui/target/client-local/$key/$profile_key"
@@ -66,7 +81,16 @@ dirty="$(printf '%s\n' "$dirty" | grep -v ' cmux-tui/target/' || true)"
 if [[ -n "$dirty" ]]; then
   out="$repo_root/cmux-tui/target/client-local/$key/dirty-$profile_key"
 fi
-if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1; then
+verify_arch_slices() {
+  local bin="$1"
+  case "$arch" in
+    native) return 0 ;;
+    arm64) lipo "$bin" -verify_arch arm64 >/dev/null 2>&1 ;;
+    x86_64) lipo "$bin" -verify_arch x86_64 >/dev/null 2>&1 ;;
+    universal) lipo "$bin" -verify_arch arm64 >/dev/null 2>&1 && lipo "$bin" -verify_arch x86_64 >/dev/null 2>&1 ;;
+  esac
+}
+if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1 && verify_arch_slices "$out/cmux-tui"; then
   say "cmux-tui client set for tree $key already built: $out"
   [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
   exit 0
@@ -76,6 +100,26 @@ build_allowed || {
   exit 1
 }
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo is required to build cmux-tui" >&2; exit 1; }
+
+rust_targets=("")
+case "$arch" in
+  native) rust_targets=("") ;;
+  arm64) rust_targets=("aarch64-apple-darwin") ;;
+  x86_64) rust_targets=("x86_64-apple-darwin") ;;
+  universal) rust_targets=("aarch64-apple-darwin" "x86_64-apple-darwin") ;;
+esac
+if [[ "$arch" != native ]]; then
+  [[ "$(uname -s)" == Darwin ]] || { echo "error: --arch $arch requires macOS" >&2; exit 1; }
+  command -v lipo >/dev/null 2>&1 || { echo "error: lipo is required for --arch $arch" >&2; exit 1; }
+  if [[ -f "$repo_root/scripts/lib/rust-targets.sh" ]]; then
+    # shellcheck source=scripts/lib/rust-targets.sh
+    source "$repo_root/scripts/lib/rust-targets.sh"
+    (cd "$repo_root/cmux-tui" && ensure_rust_targets "${rust_targets[@]}") >&2
+  fi
+fi
+if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" && -x "${CMUX_VT_ZIG:-}" ]]; then
+  export ZIG="$CMUX_VT_ZIG"
+fi
 
 commit="$(git -C "$repo_root" rev-parse HEAD)"
 vt_source=ghostty
@@ -110,7 +154,7 @@ python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' \
 root_mark="$target_dir/.cmux-last-root"
 if [[ "$(cat "$root_mark" 2>/dev/null || true)" != "$repo_root" ]]; then
   # No mark but a used target: a build before this rule, from any checkout.
-  if [[ -f "$root_mark" || -d "$target_dir/release" ]]; then
+  if [[ -f "$root_mark" || -d "$target_dir/release" || -d "$target_dir/aarch64-apple-darwin/release" || -d "$target_dir/x86_64-apple-darwin/release" ]]; then
     say "==> $target_dir last built $(cat "$root_mark" 2>/dev/null || echo 'an unmarked checkout'): rebuilding this checkout's crates"
     (cd "$repo_root" && git ls-files -z -- "${rust_roots[@]}" | xargs -0 -r touch -c --)
   fi
@@ -130,15 +174,40 @@ if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
     giant_units_config+=(--config "profile.release.package.$giant.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
   done
 fi
+release_dir_for() {
+  if [[ -n "$1" ]]; then printf '%s/%s/release' "$target_dir" "$1"
+  else printf '%s/release' "$target_dir"; fi
+}
+stage_built_binary() {
+  local bin="$1" staged="$2" t slices=() rel
+  if [[ "${#rust_targets[@]}" -eq 1 ]]; then
+    rel="$(release_dir_for "${rust_targets[0]}")"
+    install -m 755 "$rel/$bin" "$stage/$staged"
+  else
+    for t in "${rust_targets[@]}"; do
+      slices+=("$(release_dir_for "$t")/$bin")
+    done
+    lipo -create "${slices[@]}" -output "$stage/$staged"
+    chmod 755 "$stage/$staged"
+  fi
+  verify_arch_slices "$stage/$staged" || { echo "error: $stage/$staged does not satisfy --arch $arch" >&2; exit 1; }
+}
+
 # A kept target that lost a build script's output fails every later build the
 # same way; its release tree is wiped and built once more (scripts/lib/cargo-heal.sh).
-(cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
-  env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
-  CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
-  ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
-install -m 755 "$target_dir/release/cmux-tui" "$stage/cmux-tui"
-# The slim terminal host of the same build (one cargo invocation, one identity).
-install -m 755 "$target_dir/release/cmux-tui-host" "$stage/cmux-tui-host"
+for t in "${rust_targets[@]}"; do
+  rel_dir="$(release_dir_for "$t")"
+  target_args=()
+  [[ -n "$t" ]] && target_args=(--target "$t")
+  [[ -z "$t" ]] || say "==> building cmux-tui ($t)"
+  (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$rel_dir" -- \
+    env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
+    CARGO_TARGET_DIR="$target_dir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
+    ${target_args[@]+"${target_args[@]}"} ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
+done
+stage_built_binary cmux-tui cmux-tui
+# The slim terminal host of the same build (one cargo invocation per target, one identity).
+stage_built_binary cmux-tui-host cmux-tui-host
 
 # The companions this source bundles beside cmux-tui: the ones its bundle
 # scripts name (the fleet recipe decides the same way).
@@ -162,19 +231,26 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
   [[ "$name" == cmux-launch-preread && ! -f "$repo_root/$dir/Cargo.toml" ]] && continue
   [[ -f "$repo_root/$dir/Cargo.toml" ]] || { echo "error: this source bundles $name but has no $dir/Cargo.toml" >&2; exit 1; }
   say "==> building $name beside cmux-tui"
-  if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
-    (cd "$repo_root/$dir" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
-      env CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
-  else
-    (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$target_dir/release" -- \
-      env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
-      cargo build -p "$name" --bin "$name" --release --locked >&2)
-  fi
+  for t in "${rust_targets[@]}"; do
+    rel_dir="$(release_dir_for "$t")"
+    target_args=()
+    [[ -n "$t" ]] && target_args=(--target "$t")
+    if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
+      (cd "$repo_root/$dir" && cargo_build_healing "$target_dir" "$rel_dir" -- \
+        env CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked \
+        ${target_args[@]+"${target_args[@]}"} >&2)
+    else
+      (cd "$repo_root/cmux-tui" && cargo_build_healing "$target_dir" "$rel_dir" -- \
+        env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
+        cargo build -p "$name" --bin "$name" --release --locked \
+        ${target_args[@]+"${target_args[@]}"} >&2)
+    fi
+  done
   # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin
   # (cmux-cloud is the cmux Cloud CLI people type, CMUX-938).
   staged="$name"
   [[ "$name" == cmux-cloud ]] && staged=cmux-cloud-plugin
-  install -m 755 "$target_dir/release/$name" "$stage/$staged"
+  stage_built_binary "$name" "$staged"
 done
 
 rm -rf "$out"

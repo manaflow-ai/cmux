@@ -81,6 +81,23 @@ def ancestors(pid: int) -> list[dict]:
     return chain
 
 
+def on_console_user() -> str | None:
+    """The account whose session is on the physical console (IOConsoleUsers, login done), None at the login window
+    or when ioreg does not answer. Not `stat /dev/console`: that names the last GUI login, and a hidden Screen
+    Sharing login (cmuxci-gui-NN) moves it while the build user keeps the console. Same read as loop.on_console_user."""
+    import plistlib
+    try:
+        data = plistlib.loads(subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, timeout=30).stdout)
+    except Exception:  # noqa: BLE001  (an unreadable answer is no console user, never a crash of the check)
+        return None
+    entries = data[0] if isinstance(data, list) and data else data
+    for entry in (entries or {}).get("IOConsoleUsers") or []:
+        if entry.get("kCGSSessionOnConsoleKey") and entry.get("kCGSessionLoginDoneKey", True):
+            name = entry.get("kCGSSessionUserNameKey") or ""
+            return None if name == "loginwindow" else str(name)
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--json")
@@ -95,7 +112,7 @@ def main() -> int:
     report: dict = {
         "pid": me,
         "uid": os.getuid(),
-        "console_user": run(["stat", "-f", "%Su", "/dev/console"]).get("out"),
+        "console_user": on_console_user(),
         "screen_recording_preflight": preflight(),
         "responsible_pid": rpid,
         "responsible_exe": pid_path(rpid) if rpid else None,
