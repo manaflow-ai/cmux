@@ -311,13 +311,47 @@ def conditional_get(path: str, store: Path) -> object:
 
 
 def head_check_runs(api: Callable[[str], object], repo: str, sha: str) -> list[dict]:
+    """The head's latest check runs, read only until a page shows one running or red check: such a head cannot
+    qualify, and judge_pr needs no more of it. Reading every page cost run 49607048049 73 of its 157 calls.
+
+    A head read finished green is kept in QUALIFIER_ETAG_DIR under its sha, with the count of all its check runs
+    (filter=all). A finished run never changes; a rerun or a new check adds a run and raises that count. So the
+    next pass asks only the count (one one-item read) and uses the kept runs while it is unchanged. An ETag
+    cannot do this: each job's token gets its own ETag, so a kept one is answered 200, never 304."""
+    store = os.environ.get(ETAG_DIR_ENV, "")
+    kept = Path(store) / f"checks-{hashlib.sha256(f'{repo}@{sha}'.encode('utf-8')).hexdigest()}.json" \
+        if store and FULL_SHA.fullmatch(sha) else None
+    count_path = f"repos/{repo}/commits/{sha}/check-runs?per_page=1&filter=all"
+    # The count is read before the pages: a rerun that starts after it raises the count the next pass compares,
+    # so it is never hidden behind kept runs.
+    total = api(count_path).get("total_count") if kept is not None else None
+    if kept is not None and kept.is_file():
+        try:
+            value = json.loads(kept.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            value = None
+        if isinstance(value, dict) and isinstance(total, int) and value.get("all") == total:
+            os.utime(kept)  # still in use: the workflow's age prune keeps it
+            READS["kept"] = READS.get("kept", 0) + 1
+            return value["runs"]
     runs: list[dict] = []
+    done = False
     for page in range(1, 11):
         got = api(f"repos/{repo}/commits/{sha}/check-runs?per_page=100&page={page}&filter=latest")["check_runs"]
         runs += [{"name": r["name"], "conclusion": r.get("conclusion"), "suite": (r.get("check_suite") or {}).get("id")}
                  for r in got]
+        if any(r.get("conclusion") is None or r.get("conclusion") in RED for r in got):
+            return runs
         if len(got) < 100:
+            done = True
             break
+    if kept is not None and done:
+        if isinstance(total, int):
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_text(json.dumps({"all": total, "runs": runs}), encoding="utf-8")
+            except OSError:
+                pass  # unkept: one full read next pass, nothing else
     return runs
 
 

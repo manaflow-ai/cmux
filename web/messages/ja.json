@@ -335,14 +335,14 @@
     }
   },
   "ios": {
-    "metaTitle": "cmux iOS — iPhone と iPad でターミナルを",
-    "metaDescription": "cmux iOS アプリは、Mac のターミナルを自分の Tailscale やローカルネットワーク経由で iPhone・iPad にリアルタイムでミラーリング。どこからでもコーディングエージェントを操作できます。",
+    "ctaAppStore": "App Storeでダウンロード",
+    "metaTitle": "cmux iOS — iPhone と iPad でチャット、ターミナル、ブラウザを",
+    "metaDescription": "cmux iOS アプリは、Mac のエージェントとのチャットとターミナルを自分の Tailscale やローカルネットワーク経由で iPhone・iPad にリアルタイムでミラーリング。どこからでもコーディングエージェントを操作できます。",
     "title": "cmux iOS",
-    "tagline": "ターミナルを、ポケットに。",
-    "subtitle": "cmux iOS アプリは、Mac のターミナルを iPhone と iPad にリアルタイムでミラーリングします。自分の Tailscale やローカルネットワーク経由で、どこからでもコーディングエージェントの操作、ビルドの確認、ワークスペースの切り替えができます。",
-    "ctaBeta": "TestFlight でダウンロード",
-    "ctaDocs": "iOS ドキュメントを読む",
-    "screenshotAlt": "ライブのエージェントターミナルを表示する cmux iOS アプリ",
+    "tagline": "スマートフォンから、エージェントを動かし続ける。",
+    "subtitle": "cmux iOS アプリは、Mac のエージェントとのチャットとターミナルを iPhone と iPad にリアルタイムでミラーリングします。自分の Tailscale やローカルネットワーク経由で、どこからでもコーディングエージェントの操作、ビルドの確認、ワークスペースの切り替えができます。",
+    "chiefAlt": "Mac 上のプロジェクトについて Chief とチャットする画面",
+    "workspacesAlt": "iPhone の cmux に表示された Mac のワークスペース一覧",
     "features": "機能",
     "realtimeSync": "リアルタイム同期",
     "realtimeSyncDesc": "：ターミナルの変化が即座に iPhone・iPad にストリーミングされます",
@@ -356,11 +356,12 @@
     "keyboardDesc": "：ハードウェアショートカットと、矢印・タブ・修飾キーを備えたターミナル品質の入力バー",
     "native": "ネイティブで高速",
     "nativeDesc": "：Mac アプリと同じエンジンによる GPU アクセラレーションレンダリング",
-    "howTitle": "仕組み",
-    "howBody": "Mobile Connect ウィンドウから iPhone と Mac をペアリングし、任意のワークスペースにアタッチします。接続は自分の Tailscale やローカルネットワーク経由で行われるため、ターミナルが第三者のサーバーを経由することはありません。",
-    "galleryTitle": "ターミナルで動くものは何でも",
-    "backToMac": "cmux for Mac",
-    "galleryItemAlt": "iPhone の cmux ターミナルで動作する {name}"
+    "galleryTitle": "iPhone 版 cmux の画面",
+    "terminalLabel": "ターミナルの {name}",
+    "chatLabel": "{name} とのチャット",
+    "browserLabel": "ブラウザ",
+    "tabsLabel": "タブ一覧",
+    "galleryItemAlt": "iPhone 版 cmux の画面（{name}）"
   },
   "browserDownloads": {
     "eyebrow": "cmux Browser",
@@ -5096,7 +5097,6 @@
       "classicCallout": "旧版: <link>cmux classic</link>",
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
       "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
-      "requirements": "Apple silicon · macOS 14以降",
       "heroAlt": "cmux: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
       "docsLink": "ドキュメントを読む",
       "showcases": {

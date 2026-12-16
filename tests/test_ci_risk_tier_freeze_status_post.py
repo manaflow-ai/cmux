@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""risk-tier.yml's merge freeze step warns, not errors, when GitHub refuses its status POST.
+"""risk-tier.yml's merge freeze step posts its status on a second token when GitHub refuses the first.
 
 The `merge freeze / merge freeze` commit status is a report, posted on GITHUB_TOKEN (the only token in the job
 with statuses: write). cmux#55855 run 46224681913 (2026-11-29 04:31:53Z): the POST got "API rate limit exceeded
 for installation" (HTTP 403) and the step ended with `##[error]Process completed with exit code 1`. The step is
 continue-on-error, so the job's red came from the takeback step below it, but the error annotation was read as
-the cause. A refused POST now ends the step green with a `merge freeze status not posted` warning; a frozen
-pull request still posts `failure`.
+the cause. A refused POST ends the step green. cmux#84508 at a3ec416c (2026-12-15): GITHUB_TOKEN's hour was spent
+and the head never got the status. The step now tries the cmux-bot status token (STATUS_FALLBACK_TOKEN) next, and
+only when every token is refused names the head with a `merge freeze status not posted` ::error (the step still
+exits 0). A frozen pull request still posts `failure`.
 
 Run: python3 tests/test_ci_risk_tier_freeze_status_post.py
 """
@@ -28,7 +30,8 @@ STEP = "Check the pull request against open freezes (merge freeze status)"
 
 FAKE_GH = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$GH_LOG"
-if [ "$GH_MODE" = refuse ]; then
+printf 'token=%s\n' "$GH_TOKEN" >> "$GH_LOG"
+if [ "$GH_MODE" = refuse ] || { [ "$GH_MODE" = refuse-first ] && [ "$GH_TOKEN" = t ]; }; then
   echo "gh: API rate limit exceeded for installation. (HTTP 403)" >&2
   exit 1
 fi
@@ -41,7 +44,7 @@ def freeze_step() -> dict:
 
 
 class FreezeStatusPost(unittest.TestCase):
-    def run_step(self, freeze_exit: int, gh_mode: str) -> tuple[subprocess.CompletedProcess, str]:
+    def run_step(self, freeze_exit: int, gh_mode: str, fallback: str = "f") -> tuple[subprocess.CompletedProcess, str]:
         tmp = Path(tempfile.mkdtemp())
         (tmp / ".merge-freeze/scripts/ci").mkdir(parents=True)
         (tmp / ".merge-freeze/scripts/ci/merge_freeze.py").write_text(
@@ -56,7 +59,7 @@ class FreezeStatusPost(unittest.TestCase):
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "GH_LOG": str(tmp / "gh.log"), "GH_MODE": gh_mode,
             "GITHUB_STEP_SUMMARY": str(tmp / "summary.md"),
-            "STATUS_TOKEN": "t", "REPO": "o/r", "NUMBER": "1", "BASE": "feat-cmux-next",
+            "STATUS_TOKEN": "t", "STATUS_FALLBACK_TOKEN": fallback, "REPO": "o/r", "NUMBER": "1", "BASE": "feat-cmux-next",
             "HEAD_SHA": "a" * 40, "CHANGED_FILES": "3", "RUN_URL": "https://example.invalid/run",
         }
         env.pop("BASH_ENV", None)
@@ -65,12 +68,35 @@ class FreezeStatusPost(unittest.TestCase):
         log = (tmp / "gh.log").read_text() if (tmp / "gh.log").exists() else ""
         return done, log
 
-    def test_refused_post_warns_and_passes(self):
+    def test_refused_post_is_posted_on_the_fallback_token(self):
+        # cmux#84508: GITHUB_TOKEN's hour spent; the cmux-bot status token posts it.
+        done, log = self.run_step(0, "refuse-first")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("token=f", log)
+        self.assertIn("state=success", log)
+        self.assertNotIn("not posted", done.stdout)
+        self.assertIn("::warning title=merge freeze status refused::", done.stdout)
+
+    def test_every_token_refused_is_a_named_error_and_passes(self):
         done, log = self.run_step(0, "refuse")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("::warning title=merge freeze status not posted::success was not posted", done.stdout)
+        self.assertIn("::error title=merge freeze status not posted::success was not posted", done.stdout)
         self.assertIn("rate limit exceeded", done.stdout)
+        self.assertIn("token=t", log)
+        self.assertIn("token=f", log)
         self.assertIn("statuses/" + "a" * 40, log)
+
+    def test_no_fallback_token_refused_is_a_named_error(self):
+        done, log = self.run_step(0, "refuse", fallback="")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("::error title=merge freeze status not posted::", done.stdout)
+        self.assertEqual(log.count("token="), 1)
+
+    def test_the_fallback_token_has_statuses_write(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["evidence"]["steps"]
+        mint = next(s for s in steps if s.get("id") == "freeze-status-token")
+        self.assertEqual(mint["with"]["permission-statuses"], "write")
+        self.assertIn("steps.freeze-status-token.outputs.token", freeze_step()["env"]["STATUS_FALLBACK_TOKEN"])
 
     def test_posted_status_has_no_warning(self):
         done, log = self.run_step(0, "ok")

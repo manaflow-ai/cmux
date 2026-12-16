@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Image from "next/image";
 import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
@@ -15,9 +16,19 @@ import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
+import { AppleMark } from "@/app/[locale]/components/apple-mark";
+import {
+  ctaButtonBase,
+  ctaButtonDefaultSize,
+  ctaButtonStyle,
+} from "@/app/[locale]/components/cta-styles";
 import { MacBuildLinks } from "@/app/[locale]/components/mac-build-links";
 import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
 import { CommunitySection } from "@/app/[locale]/components/community-section";
+import iosChiefDark from "@/app/[locale]/(landing)/assets/ios-101-chief-dark.png";
+import iosChiefLight from "@/app/[locale]/(landing)/assets/ios-101-chief-light.png";
+import iosClaudeLight from "@/app/[locale]/(landing)/assets/ios-101-claude-light.png";
+import iosCodexDark from "@/app/[locale]/(landing)/assets/ios-101-codex-dark.png";
 import { CyclingTagline } from "./cycling-tagline";
 import {
   ClaudeMark,
@@ -81,6 +92,8 @@ const FAQ = [
 
 // The FAQ shows its first questions; the rest open under "More questions".
 const FAQ_SHOWN = 7;
+
+const IOS_APP_STORE_URL = "https://apps.apple.com/us/app/cmux/id6783338052";
 
 const linkClass =
   "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
@@ -250,8 +263,15 @@ function ChipLink({
 export default function NextLandingPage() {
   const t = useTranslations("next");
   const tc = useTranslations("common");
+  const tIos = useTranslations("ios");
   const locale = useLocale();
   const tagline = t("landing.tagline");
+
+  const iosHighlights = [
+    ["realtimeSync", "realtimeSyncDesc"],
+    ["notifications", "notificationsDesc"],
+    ["byoNetwork", "byoNetworkDesc"],
+  ] as const;
 
   const stripTags = (s: string) => s.replace(/<\/?[a-zA-Z]+>/g, "");
   const faqJsonLd = {
@@ -323,13 +343,12 @@ export default function NextLandingPage() {
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
-        <MacBuildLinks edition="next" location="next-hero" className="mb-1.5" />
-        <p className="mb-4 text-[13px] text-muted">
-          {t("landing.requirements")}
-          {" · "}
-          <Link href={nextEditionHref("/docs")} className={linkClass}>
-            {t("landing.docsLink")}
-          </Link>
+        <MacBuildLinks
+          edition="next"
+          location="next-hero"
+          className="mb-4"
+          showActiveBuild={false}
+        >
           {" · "}
           {/* The way back to classic cmux, mirroring the home page's "New: try cmux NEXT" line. */}
           {t.rich("landing.classicCallout", {
@@ -341,10 +360,10 @@ export default function NextLandingPage() {
               </a>
             ),
           })}
-        </p>
+        </MacBuildLinks>
 
-        {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
-        <div className="next-hero-stage mt-6 dark:overflow-hidden">
+        {/* The interactive cmux NEXT tour (#78178), directly on the page canvas. */}
+        <div className="next-hero-stage mt-6">
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>
@@ -355,7 +374,102 @@ export default function NextLandingPage() {
           </div>
         </div>
 
-        <section id="faq" className="mb-10 mt-6 sm:mt-8">
+        {/* iOS companion showcase on the open canvas, aligned with the hero window width. */}
+        <section id="ios" aria-labelledby="next-ios-heading" className="next-ios-stage">
+          <div className="next-ios-card">
+            <div className="next-ios-copy">
+              <Link
+                href="/ios"
+                className="w-fit text-xs font-medium tracking-tight text-muted transition-colors hover:text-foreground"
+              >
+                {tIos("title")}
+              </Link>
+              <h2
+                id="next-ios-heading"
+                className="mt-2 text-lg leading-relaxed text-foreground text-balance"
+              >
+                {tIos("tagline")}
+              </h2>
+              <p className="mt-3 text-[15px] leading-relaxed text-muted text-pretty">
+                {tIos("subtitle")}
+              </p>
+              <ul className="mt-5 space-y-2.5 text-[14px] leading-snug">
+                {iosHighlights.map(([title, desc]) => (
+                  <li key={title} className="flex gap-2.5">
+                    <span className="shrink-0 text-muted" aria-hidden="true">-</span>
+                    <span>
+                      <strong className="font-medium text-foreground">{tIos(title)}</strong>
+                      <span className="text-muted">{tIos(desc)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-7 flex flex-wrap items-center">
+                <a
+                  href={IOS_APP_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${ctaButtonBase} ${ctaButtonDefaultSize} active:scale-[0.96] transition-[opacity,transform] duration-150`}
+                  style={ctaButtonStyle}
+                >
+                  <AppleMark size={18} />
+                  {tIos("ctaAppStore")}
+                </a>
+              </div>
+            </div>
+
+            <Link
+              href="/ios"
+              aria-label={tIos("title")}
+              className="next-ios-visual group"
+            >
+              <div className="next-ios-phones">
+                <div className="next-ios-phone is-back">
+                  <Image
+                    src={iosChiefLight}
+                    alt={tIos("chiefAlt")}
+                    width={1318}
+                    height={2717}
+                    sizes="(max-width: 640px) 44vw, 240px"
+                    className="block h-auto w-full select-none dark:hidden"
+                    draggable={false}
+                  />
+                  <Image
+                    src={iosChiefDark}
+                    alt={tIos("chiefAlt")}
+                    width={1318}
+                    height={2717}
+                    sizes="(max-width: 640px) 44vw, 240px"
+                    className="hidden h-auto w-full select-none dark:block"
+                    draggable={false}
+                  />
+                </div>
+                <div className="next-ios-phone is-front">
+                  <Image
+                    src={iosClaudeLight}
+                    alt={tIos("galleryItemAlt", { name: "Claude" })}
+                    width={1318}
+                    height={2717}
+                    sizes="(max-width: 640px) 46vw, 252px"
+                    className="block h-auto w-full select-none dark:hidden"
+                    draggable={false}
+                  />
+                  <Image
+                    src={iosCodexDark}
+                    alt={tIos("galleryItemAlt", { name: "Codex" })}
+                    width={1318}
+                    height={2717}
+                    sizes="(max-width: 640px) 46vw, 252px"
+                    className="hidden h-auto w-full select-none dark:block"
+                    draggable={false}
+                  />
+                </div>
+              </div>
+            </Link>
+          </div>
+        </section>
+
+        <section id="faq" className="mb-10 mt-10 sm:mt-14">
           <h2 className="mb-3 text-xs font-medium tracking-tight text-muted">
             {t("landing.faqTitle")}
           </h2>

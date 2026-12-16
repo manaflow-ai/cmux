@@ -786,6 +786,29 @@ class EveryMacos26LabelDeadTests(unittest.TestCase):
         choice = picker.pick(state)
         self.assertEqual(choice.label, STD)
         self.assertTrue(choice.owned)
+        self.assertEqual(picker.write_outputs(choice, state.jobs, env=OWNED_ENV)["retry_runner"], "")
+
+    def test_ci_passes_runner_health_to_the_macos_picker(self):
+        steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
+        step = next(step for step in steps if step.get("id") == "macos-pool")
+        self.assertEqual(step["env"].get("RUNNER_POOLS"), "${{ vars.RUNNER_POOLS }}")
+
+    def test_bot_retry_keeps_the_owned_role_when_both_compatible_labels_are_dead(self):
+        # An empty retry lets admission use its root runner. The macOS 15 pool has another Xcode.
+        root = "glaeda-root-std-xcode-26.6"
+        env = {**OWNED_ENV, "CI_BLACKSMITH_MACOS": "", "CMUX_CI_XCODE_APP_MACOS_15": "/Applications/Xcode_26.3.app",
+               "CI_OWNED_POOL_SLOTS": json.dumps({STD: 4, root: 1})}
+        mark = dt.datetime.now(dt.timezone.utc).isoformat()
+        for dead, retry in (((self.LARGE, self.SMALL), ""), ((self.LARGE,), self.SMALL)):
+            with self.subTest(dead=dead):
+                env["RUNNER_POOLS"] = json.dumps({"_dead": dict.fromkeys(dead, mark)})
+                state = picker.state_from(jobs=2, env=env, fork=False, runners=[std_runner(0, busy=True)],
+                                          snapshot=None, fallback=self.SMALL, owned_enabled=True)
+                values = picker.write_outputs(picker.pick(state), state.jobs, env=env)
+                self.assertEqual(values["runner"], STD)
+                self.assertEqual(values["root_runner"], root)
+                self.assertEqual(values["retry_runner"], retry)
+                self.assertFalse(picker.pick(dataclasses.replace(state, fork=True)).owned)
 
     def test_runner_pools_dead_marks_count_too(self):
         now = dt.datetime.now(dt.timezone.utc)
