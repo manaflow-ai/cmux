@@ -202,6 +202,10 @@ def channel_side(url: str, work: str) -> Side:
     return resolve(side, SERVER_NAME, work, entry.get("url"), entry.get("sha256"))
 
 
+# cmux-tui peer_demand.rs DIAL_AT_START_ENV.
+DIAL_AT_START = "ACPMUX_PEER_DIAL_AT_START"
+
+
 class Daemon:
     def __init__(self, acpmux: str, home: str, listen: bool, token: str | None):
         self.acpmux = acpmux
@@ -215,6 +219,14 @@ class Daemon:
             "ACPMUX_REGISTRY_FETCH": "0", "ACPMUX_HEALTH_FETCH": "0", "ACPMUX_SPARE_HARNESS": "0",
             "TMPDIR": home, "CMUX_TUI_STATE_DIR": os.path.join(home, "state"),
             "CMUX_TUI_CONFIG": os.path.join(home, "no-config.toml"),
+            # The cell's `machine add` is the daemon's first local client, and 100 ms after it the daemon's
+            # peer-start gate (cmux-tui daemon.rs "peer-start-gate") starts every saved peer again, lazily
+            # (peer_demand.rs): it replaces the peer the add is dialing (hub/peers.rs `spawn_peer`) with one
+            # parked until used, which `machine status` does not wake. A cell passed only when `machine ls`
+            # read `connected` inside those 100 ms. 2026-12-16, cmux-ci jobs fbea81ae, 6f2c74d9, 46e5cd8a: one
+            # forward cell in three to eighteen read `idle` for 30 s, peers/cloud.json missing or last seen once.
+            # The daemon's switch for saved peers makes the replacement dial; the link it then makes is judged.
+            DIAL_AT_START: "1",
         }
         args = [acpmux, "daemon", "run", "--ready-fd", "1", "--log", "warn"]
         if listen:
@@ -313,7 +325,7 @@ def run_cell(cell: Cell, work: str, index: int) -> Cell:
         if add.returncode != 0:
             cell.reason = f"`machine add` exited {add.returncode}: {(add.stderr or add.stdout).strip()[-300:]}"
             return cell
-        state, listing, asked = None, "", 0.0
+        state, listing, asked, link_ms, status, row = None, "", 0.0, None, None, None
         while time.monotonic() - started < LINK_S:
             # A saved peer is dialed only when something uses it, and listing never does (cmux-tui
             # peer_demand.rs: "Listing never dials"). `machine status` asks the machine live, the
@@ -332,25 +344,32 @@ def run_cell(cell: Cell, work: str, index: int) -> Cell:
             except ValueError:
                 state = None
             if state and (state.get("state") == "connected" or state.get("link") == "connected"):
-                break
+                if link_ms is None:
+                    link_ms = int((time.monotonic() - started) * 1000)
+                # The read-back is asked of the link that stays: the gate's replacement (see DIAL_AT_START)
+                # can drop the first one after `ls` read it connected. 2026-12-16, cmux-ci job 5e6ef0d3: the
+                # status after a connected `ls` read `reconnecting`. Both must hold inside the same LINK_S.
+                status = client.cli("machine", "status", "cloud", "--json")
+                asked = time.monotonic()
+                try:
+                    hosts = json.loads(status.stdout or "null")
+                except ValueError:
+                    hosts = None
+                row = peer_state(hosts, "cloud") if hosts is not None else None
+                if status.returncode == 0 and row and row.get("reachable") is not False:
+                    break
             time.sleep(0.25)
         else:
             seen = state and (state.get("state") or state.get("link"))
+            if link_ms is not None:
+                cell.reason = f"`machine status cloud` did not read the Cloud machine back in {LINK_S:.0f} s " \
+                              f"(exit {status.returncode}): {(status.stdout or status.stderr).strip()[-300:]}"
+                return cell
             cell.reason = f"the link was not connected in {LINK_S:.0f} s (last state {seen or 'absent'}); " \
                           f"Cloud: {server.tail() or '-'}; Mac: {client.tail() or '-'}; " \
                           f"`machine ls`: {' '.join(listing.split())[-600:] or '-'}"
             return cell
-        cell.link_ms = int((time.monotonic() - started) * 1000)
-        status = client.cli("machine", "status", "cloud", "--json")
-        try:
-            hosts = json.loads(status.stdout or "null")
-        except ValueError:
-            hosts = None
-        row = peer_state(hosts, "cloud") if hosts is not None else None
-        if status.returncode != 0 or not row or row.get("reachable") is False:
-            cell.reason = f"`machine status cloud` did not read the Cloud machine back (exit {status.returncode}): " \
-                          f"{(status.stdout or status.stderr).strip()[-300:]}"
-            return cell
+        cell.link_ms = link_ms
         cell.remote_build = state.get("remoteBuild") or row.get("build") or "?"
         cell.ok = True
         return cell
