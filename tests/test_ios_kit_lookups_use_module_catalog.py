@@ -31,10 +31,32 @@ BARE = (
     re.compile(r'\.accessibility(?:Label|Hint|Value)\("(?:[^"\\]|\\.)*"\)'),
 )
 
+# Dialog, field, page and empty-state titles: a literal is a LocalizedStringKey looked up in Bundle.main, so a
+# German phone read "Rename Workspace" and "Couldn't do that" (pass `String(localized: "…", bundle: .module)`;
+# a placeholder that is not words, such as a path, passes `"~/code" as String`). Not checked in a file that
+# is DEBUG only (`#if DEBUG` on its first lines: screenshot galleries and mock scripts no person reads).
+DIALOG = re.compile(
+    r'(?:\.alert|\.confirmationDialog|\.navigationTitle|(?<![A-Za-z.])(?:TextField|SecureField|ContentUnavailableView|Menu|Section))'
+    r'\("(?:[^"\\]|\\.)*"(?=[,)])'
+)
+
+
+def debug_only(text: str) -> bool:
+    """A file compiled only in DEBUG builds: `#if DEBUG` before any code."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        return stripped.startswith("#if DEBUG")
+    return False
+
 
 def bare_lookups(text: str) -> list[str]:
     """Every literal lookup in `text` that names no bundle."""
-    return [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
+    found = [match.group(0) for pattern in BARE for match in pattern.finditer(text)]
+    if not debug_only(text):
+        found += [match.group(0) for match in DIALOG.finditer(text)]
+    return found
 
 
 def findings(sources: Path) -> list[str]:
@@ -70,6 +92,17 @@ def test_patterns() -> None:
     assert bare_lookups('.accessibilityHint("Opens it")') == ['.accessibilityHint("Opens it")']
     assert bare_lookups('.accessibilityLabel(Text("Jump to top", bundle: .module))') == []
     assert bare_lookups('.accessibilityLabel(spoken)') == []
+    assert bare_lookups('.alert("Rename Workspace", isPresented: $x)') == ['.alert("Rename Workspace"']
+    assert bare_lookups('.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
+    assert bare_lookups('TextField("Name", text: $name)') == ['TextField("Name"']
+    assert bare_lookups('Section("Mode") {') == ['Section("Mode"']
+    assert bare_lookups('.confirmationDialog("Delete \\(name)?", isPresented: $x)') == ['.confirmationDialog("Delete \\(name)?"']
+    assert bare_lookups('.alert(String(localized: "Rename", bundle: .module), isPresented: $x)') == []
+    assert bare_lookups('TextField("~/code/project" as String, text: $x)') == []
+    assert bare_lookups('UITextField("x")') == []
+    assert bare_lookups('#if DEBUG\n.navigationTitle("Gallery")\n#endif') == []
+    assert bare_lookups('// A gallery.\n#if DEBUG && os(iOS)\nSection("Connection") {') == []
+    assert bare_lookups('#if os(iOS)\n.navigationTitle("Panes")') == ['.navigationTitle("Panes"']
 
 
 def main() -> int:

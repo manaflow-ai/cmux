@@ -50,7 +50,7 @@ struct SessionInfoScreen: View {
             context
             activity
             permissionSection
-            Section("Conversation") {
+            Section(String(localized: "Conversation", bundle: .module)) {
                 NavigationLink {
                     ReplayConversationScreen(store: store)
                 } label: {
@@ -65,7 +65,7 @@ struct SessionInfoScreen: View {
                 .accessibilityIdentifier("chat.info.inspector")
             }
         }
-        .navigationTitle("Session Info")
+        .navigationTitle(String(localized: "Session Info", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: copied)
         .task { await reload() }
@@ -76,7 +76,7 @@ struct SessionInfoScreen: View {
     // MARK: Sections
 
     @ViewBuilder private var environment: some View {
-        Section("Environment") {
+        Section(String(localized: "Environment", bundle: .module)) {
             switch details {
             case .loading:
                 CmuxSpinner(role: .page).frame(maxWidth: .infinity)
@@ -104,7 +104,7 @@ struct SessionInfoScreen: View {
     }
 
     @ViewBuilder private var activity: some View {
-        Section("Activity") {
+        Section(String(localized: "Activity", bundle: .module)) {
             Button {
                 surface.openAllChanges(of: store)
             } label: {
@@ -139,7 +139,7 @@ struct SessionInfoScreen: View {
                 .disabled(revoking || permissions != .loaded(AgentChatPermissions(allowedForChat: true, openGroups: openGroups)))
                 .accessibilityIdentifier("chat.info.revoke")
                 // Anchored to the row it confirms (its popover points at it).
-                .confirmationDialog("Revoke Allow for This Chat?", isPresented: $confirmsRevoke, titleVisibility: .visible) {
+                .confirmationDialog(String(localized: "Revoke Allow for This Chat?", bundle: .module), isPresented: $confirmsRevoke, titleVisibility: .visible) {
                     Button(String(localized: "Revoke", bundle: .module), role: .destructive) { revoke() }
                         .accessibilityIdentifier("chat.info.revokeConfirm")
                     Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
@@ -253,7 +253,7 @@ struct EventInspectorScreen: View {
                 EventInspectorList(memo: memo, journal: journal, copied: $copied)
                     .onChange(of: filter, initial: true) { memo.setQuery(filter, journal: journal) }
             } else {
-                ContentUnavailableView("No events for this chat", systemImage: "list.bullet.rectangle",
+                ContentUnavailableView(String(localized: "No events for this chat", bundle: .module), systemImage: "list.bullet.rectangle",
                                        description: Text("This chat's records don't come from a Mac.", bundle: .module))
             }
         }
@@ -265,7 +265,7 @@ struct EventInspectorScreen: View {
         }
         #endif
         .sensoryFeedback(.success, trigger: copied)
-        .navigationTitle("Event Inspector")
+        .navigationTitle(String(localized: "Event Inspector", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -323,7 +323,7 @@ struct EventInspectorList: View {
             }
             .overlay {
                 if total == 0 {
-                    ContentUnavailableView("No events yet", systemImage: "list.bullet.rectangle",
+                    ContentUnavailableView(String(localized: "No events yet", bundle: .module), systemImage: "list.bullet.rectangle",
                                            description: Text("Records from the Mac show here as they arrive.", bundle: .module))
                 }
             }
@@ -458,7 +458,7 @@ struct ReplayConversationScreen: View {
                     Button(String(localized: "Try Again", bundle: .module)) { Task { await player.load(store) } }
                 }
             case .empty:
-                ContentUnavailableView("Nothing to replay yet.", systemImage: "arrow.counterclockwise")
+                ContentUnavailableView(String(localized: "Nothing to replay yet.", bundle: .module), systemImage: "arrow.counterclockwise")
             case .ready:
                 if let replay = player.store {
                     AgentChatTranscript(store: replay, surface: player.surface)
@@ -475,7 +475,7 @@ struct ReplayConversationScreen: View {
                 }
             }
         }
-        .navigationTitle("Replay")
+        .navigationTitle(String(localized: "Replay", bundle: .module))
         .navigationBarTitleDisplayMode(.inline)
         .task { await player.load(store) }
         .onDisappear { player.pause() }

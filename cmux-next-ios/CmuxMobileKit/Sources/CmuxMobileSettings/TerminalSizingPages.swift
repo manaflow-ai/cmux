@@ -222,7 +222,7 @@ public struct TerminalConnectedDevicesSheet: View {
                     }
                 }
                 if !presentation.rows.isEmpty {
-                    Section("Connected") {
+                    Section(String(localized: "Connected", bundle: .module)) {
                         ForEach(presentation.rows) { row in
                             HStack(spacing: 12) {
                                 SettingsIcon(row.symbol).foregroundStyle(theme.colors.label2)
@@ -246,7 +246,7 @@ public struct TerminalConnectedDevicesSheet: View {
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
-            .navigationTitle("Connected Devices")
+            .navigationTitle(String(localized: "Connected Devices", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

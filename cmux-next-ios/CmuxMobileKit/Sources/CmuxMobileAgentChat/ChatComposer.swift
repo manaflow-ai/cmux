@@ -1114,9 +1114,9 @@ struct QueuedPromptsView: View {
             }
         }
         .padding(.horizontal, 20)
-        .alert("Edit queued prompt", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
+        .alert(String(localized: "Edit queued prompt", bundle: .module), isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
                presenting: editing) { item in
-            TextField("Message", text: $editText, axis: .vertical)
+            TextField(String(localized: "Message", bundle: .module), text: $editText, axis: .vertical)
                 // Prompts are code-like: no autocorrect, no capitals (full verify D5).
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -1127,7 +1127,7 @@ struct QueuedPromptsView: View {
         }
         // The X while a draft is in the composer: the draft stays, so the message is not
         // put back there; it is removed only on a choice here, and can be copied first.
-        .confirmationDialog("Remove queued message?",
+        .confirmationDialog(String(localized: "mobile.agentChat.queue.removeTitle", defaultValue: "Remove queued message?", bundle: .module),
                             isPresented: Binding(get: { confirmingRemoval != nil }, set: { if !$0 { confirmingRemoval = nil } }),
                             titleVisibility: .visible, presenting: confirmingRemoval) { item in
             Button(String(localized: "Copy and Remove", bundle: .module)) {

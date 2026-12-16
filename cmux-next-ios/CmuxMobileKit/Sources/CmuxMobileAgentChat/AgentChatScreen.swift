@@ -606,7 +606,7 @@ public struct AgentChatScreen: View {
                     .disabled(store.turns.isEmpty)
                 Button(String(localized: "Text and Width…", bundle: .module), systemImage: "textformat.size") { surface.showDisplaySettings = true }
                 if !store.modes.isEmpty {
-                    Section("Mode") {
+                    Section(String(localized: "Mode", bundle: .module)) {
                         Picker(String(localized: "Mode", bundle: .module), selection: Binding(get: { store.currentModeID ?? "" }, set: { store.setMode($0) })) {
                             ForEach(store.modes) { Text($0.name).tag($0.id) }
                         }

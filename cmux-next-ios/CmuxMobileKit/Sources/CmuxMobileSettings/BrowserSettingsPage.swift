@@ -74,7 +74,7 @@ struct BrowserSettingsPage: View {
                     Button(String(localized: "Remove All Sign-ins from Macs", bundle: .module)) { confirmsRemoveAll = true }
                         .accessibilityIdentifier("settings.browser.signIns.removeAll")
                         // On the button: from iOS 26 the dialog is a popover that points at what opened it.
-                        .confirmationDialog("Remove sign-ins from all your Macs on this \(CmuxMobileDevice.name)?", isPresented: $confirmsRemoveAll,
+                        .confirmationDialog(String(localized: "mobile.settings.browser.removeAllSignIns", defaultValue: "Remove sign-ins from all your Macs on this \(CmuxMobileDevice.name)?", bundle: .module), isPresented: $confirmsRemoveAll,
                                             titleVisibility: .visible) {
                             Button(String(localized: "Remove All Sign-ins", bundle: .module), role: .destructive) {
                                 Task {
@@ -223,7 +223,7 @@ struct BrowserSignInsMacPage: View {
                 Button(String(localized: "Remove Sign-ins", bundle: .module)) { confirmsRemove = true }
                     .disabled(!signIns.storedMacs.contains(macID))
                     .accessibilityIdentifier("settings.browser.signIns.remove")
-                    .confirmationDialog("Remove sign-ins from \(name) on this \(CmuxMobileDevice.name)?", isPresented: $confirmsRemove, titleVisibility: .visible) {
+                    .confirmationDialog(String(localized: "mobile.settings.browser.removeSignIns", defaultValue: "Remove sign-ins from \(name) on this \(CmuxMobileDevice.name)?", bundle: .module), isPresented: $confirmsRemove, titleVisibility: .visible) {
                         Button(String(localized: "Remove Sign-ins", bundle: .module), role: .destructive) {
                             Task {
                                 await signIns.removeData(for: macID)

@@ -95,7 +95,7 @@ struct TabGroupPicker: View {
                     }
                 }
             }
-            .navigationTitle("Add Tab to Group")
+            .navigationTitle(String(localized: "Add Tab to Group", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Cancel", bundle: .module)) { dismiss() } }

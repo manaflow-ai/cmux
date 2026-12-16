@@ -119,8 +119,8 @@ public struct ChiefHome: View {
             // The system's own alert look (blue Create, white text).
             .background {
                 Color.clear
-                    .alert("New Chief", isPresented: $namingChief) {
-                        TextField("Name", text: $newChiefName)
+                    .alert(String(localized: "mobile.chief.newChief.title", defaultValue: "New Chief", bundle: .module), isPresented: $namingChief) {
+                        TextField(String(localized: "Name", bundle: .module), text: $newChiefName)
                             // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)

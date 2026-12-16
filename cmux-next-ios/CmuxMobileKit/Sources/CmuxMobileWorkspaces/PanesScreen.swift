@@ -19,13 +19,13 @@ struct PanesScreen: View {
 
     var body: some View {
         content
-            .navigationTitle("Panes")
+            .navigationTitle(String(localized: "Panes", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
             .toolbar { toolbar }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .overlay(alignment: .bottom) { toast }
-            .alert("Rename Pane", isPresented: Binding(
+            .alert(String(localized: "mobile.workspaces.renamePane.title", defaultValue: "Rename Pane", bundle: .module), isPresented: Binding(
                 get: { source.renamingPane != nil },
                 set: { shown in if !shown { source.renamingPane = nil } }
             ), presenting: source.renamingPane) { pane in
@@ -40,7 +40,7 @@ struct PanesScreen: View {
             } message: { _ in
                 Text("Leave the name empty to clear it.", bundle: .module)
             }
-            .alert("Undo Layout Change?", isPresented: Binding(
+            .alert(String(localized: "mobile.workspaces.undoLayout.title", defaultValue: "Undo Layout Change?", bundle: .module), isPresented: Binding(
                 get: { source.pendingLayoutUndo != nil },
                 set: { shown in if !shown { source.pendingLayoutUndo = nil } }
             ), presenting: source.pendingLayoutUndo) { pending in
@@ -237,21 +237,21 @@ struct PanesScreen: View {
             Section {
                 // The daemon splits a tab out only of a pane that keeps another tab (one the iPhone doesn't list counts too).
                 if pane.tabCount > 1 {
-                    Menu("Move Tab to New Split", systemImage: "rectangle.split.2x1") {
+                    Menu(String(localized: "Move Tab to New Split", bundle: .module), systemImage: "rectangle.split.2x1") {
                         ForEach(TabSplitEdge.allCases, id: \.self) { edge in
                             Button(edge.title, systemImage: edge.systemImage) { Task { await source.moveTab(tab, toNewSplit: edge) } }
                         }
                     }
                 }
                 Button(String(localized: "Move Tab to New Column", bundle: .module), systemImage: "rectangle.split.3x1") { Task { await source.moveTabToNewColumn(tab) } }
-                Menu("Move Tab to New Dock Column", systemImage: "sidebar.right") {
+                Menu(String(localized: "Move Tab to New Dock Column", bundle: .module), systemImage: "sidebar.right") {
                     ForEach(DockEdge.allCases, id: \.self) { edge in
                         Button(edge.title, systemImage: edge.systemImage) { Task { await source.moveTab(tab, toNewDock: edge) } }
                     }
                 }
                 let others = layout.otherPanes(than: pane.id)
                 if !others.isEmpty {
-                    Menu("Move Tab to Pane", systemImage: "arrow.right.square") {
+                    Menu(String(localized: "Move Tab to Pane", bundle: .module), systemImage: "arrow.right.square") {
                         ForEach(others) { other in
                             Button(source.title(of: other)) { Task { await source.moveTab(tab, to: other) } }
                         }
@@ -259,7 +259,7 @@ struct PanesScreen: View {
                 }
             }
             if tab.kind == .agent {
-                Menu("Fork Conversation", systemImage: "arrow.triangle.branch") {
+                Menu(String(localized: "mobile.workspaces.fork.title", defaultValue: "Fork Conversation", bundle: .module), systemImage: "arrow.triangle.branch") {
                     ForEach(ChatForkDestination.allCases) { destination in
                         Button(destination.title) { Task { await source.fork(tab.id, to: destination) } }
                     }

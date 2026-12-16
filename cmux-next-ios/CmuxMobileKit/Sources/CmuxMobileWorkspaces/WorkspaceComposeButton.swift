@@ -145,8 +145,8 @@ struct WorkspaceComposeButton: View, Equatable {
             setOpen(true)
         }
         #endif
-        .alert("Open Folder", isPresented: $openingFolder) {
-            TextField("~/code/project", text: $folderText)
+        .alert(String(localized: "Open Folder", bundle: .module), isPresented: $openingFolder) {
+            TextField("~/code/project" as String, text: $folderText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .accessibilityIdentifier("workspaces.openFolder.path")
@@ -157,7 +157,7 @@ struct WorkspaceComposeButton: View, Equatable {
         } message: {
             Text(target.map { "The new workspace's terminal opens in this folder on \(displayName($0))." } ?? "")
         }
-        .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
+        .alert(String(localized: "Can't Open This Folder", bundle: .module), isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
             Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(folderRefusal ?? "")

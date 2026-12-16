@@ -19,7 +19,7 @@ public struct CloudAutomationsScreen: View {
 
     public var body: some View {
         content
-            .navigationTitle("Automations")
+            .navigationTitle(String(localized: "Automations", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .cmuxRefreshable { await model.load() }
             .task { await model.load() }
@@ -78,7 +78,7 @@ public struct CloudAutomationsScreen: View {
         .scrollContentBackground(.hidden)
         .overlay {
             if sections.isEmpty {
-                ContentUnavailableView("No Automations", systemImage: "clock.badge.checkmark",
+                ContentUnavailableView(String(localized: "No Automations", bundle: .module), systemImage: "clock.badge.checkmark",
                                        description: Text("Ask your Chief (\"every weekday at 9, summarize my PRs\") to make one.", bundle: .module))
                     .accessibilityIdentifier("automations.empty")
             }
@@ -175,7 +175,7 @@ struct CloudAutomationAlerts: ViewModifier {
             } message: { _ in
                 Text("It stops running. Its run history stays.", bundle: .module)
             }
-            .alert("Couldn't do that", isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
+            .alert(String(localized: "Couldn't do that", bundle: .module), isPresented: Binding(get: { showsFailure && model.shownFailure != nil }, set: { if !$0 { model.dismissFailure() } })) {
                 Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.shownFailure ?? "")
@@ -203,7 +203,7 @@ struct CloudAutomationDetail: View {
                         }
                     }
                     if !row.task.isEmpty {
-                        Section("Does") { Text(row.task).font(theme.type.body).textSelection(.enabled) }
+                        Section(String(localized: "Does", bundle: .module)) { Text(row.task).font(theme.type.body).textSelection(.enabled) }
                     }
                     Section {
                         CloudAutomationActions(model: model, row: row, deleting: $deleting)
@@ -212,7 +212,7 @@ struct CloudAutomationDetail: View {
                             Text("\(row.name) is running.", bundle: .module).accessibilityIdentifier("automations.started")
                         }
                     }
-                    Section("History") {
+                    Section(String(localized: "History", bundle: .module)) {
                         if row.runs.isEmpty {
                             Text("No runs yet.", bundle: .module).foregroundStyle(theme.colors.label2)
                         }
@@ -232,7 +232,7 @@ struct CloudAutomationDetail: View {
                 .listStyle(.insetGrouped)
                 .navigationTitle(row.name)
             } else {
-                ContentUnavailableView("Automation deleted", systemImage: "trash")
+                ContentUnavailableView(String(localized: "Automation deleted", bundle: .module), systemImage: "trash")
             }
         }
         .navigationBarTitleDisplayMode(.inline)

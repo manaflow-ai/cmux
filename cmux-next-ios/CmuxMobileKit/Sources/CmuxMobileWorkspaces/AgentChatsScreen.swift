@@ -466,7 +466,7 @@ struct AgentChatsScreen: View {
             } message: {
                 if let detail = model.stopResult?.detail { Text(detail) }
             }
-            .alert("Couldn't do that", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
+            .alert(String(localized: "Couldn't do that", bundle: .module), isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
                 Button(String(localized: "OK", bundle: .module), role: .cancel) {}
             } message: {
                 Text(model.failure ?? "")

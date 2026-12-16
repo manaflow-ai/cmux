@@ -170,13 +170,13 @@ struct DevicesPage: View {
             Text(Self.removalExplanation(device, connected: isConnected(device), honorsRemoval: honorsRemoval(device),
                                          displayName: displayName(device)))
         }
-        .alert("Remove this \(CmuxMobileDevice.name) from your Macs?", isPresented: $confirmingPhoneRemoval) {
+        .alert(String(localized: "mobile.settings.devices.removePhone", defaultValue: "Remove this \(CmuxMobileDevice.name) from your Macs?", bundle: .module), isPresented: $confirmingPhoneRemoval) {
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             Button(String(localized: "Remove", bundle: .module), role: .destructive) { Task { await removeThisPhone() } }
         } message: {
             Text(String(localized: "mobile.devices.phoneRemoval", defaultValue: "Your Macs must approve this iPhone again; you stay signed in.", bundle: .module))
         }
-        .alert("Couldn't remove", isPresented: Binding(get: { removalError != nil }, set: { if !$0 { removalError = nil } })) {
+        .alert(String(localized: "Couldn't remove", bundle: .module), isPresented: Binding(get: { removalError != nil }, set: { if !$0 { removalError = nil } })) {
             Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(removalError?.display ?? "")

@@ -34,7 +34,7 @@ struct TabGroupPage: View {
             .task(id: members.isEmpty ? (source.macLinkUp ? 2 : 1) : 0) {
                 if await source.groupStaysGone(groupID) { dismiss() }
             }
-            .alert("Rename Tab Group", isPresented: $renaming) {
+            .alert(String(localized: "Rename Tab Group", bundle: .module), isPresented: $renaming) {
                 TextField(group?.name.isEmpty == false ? group?.name ?? "Name" : "Name", text: $name)
                     // Names are code-like: no autocorrect, no capitals (full verify D5).
                     .autocorrectionDisabled()
@@ -44,8 +44,8 @@ struct TabGroupPage: View {
                 Button(String(localized: "Rename", bundle: .module)) { Task { await source.editGroup(.rename(name), group: groupID) } }
                     .keyboardShortcut(.defaultAction)
             }
-            .alert("Set Tab Group Icon", isPresented: $choosingEmoji) {
-                TextField("Emoji", text: $emojiText)
+            .alert(String(localized: "Set Tab Group Icon", bundle: .module), isPresented: $choosingEmoji) {
+                TextField(String(localized: "mobile.workspaces.tabGroupEmoji.placeholder", defaultValue: "Emoji", bundle: .module), text: $emojiText)
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
                 Button(String(localized: "Set", bundle: .module)) {
                     if let emoji = WorkspaceIcon.emoji(emojiText) { Task { await source.editGroup(.setIcon(emoji), group: groupID) } }
@@ -134,7 +134,7 @@ struct TabGroupPage: View {
 
     @ViewBuilder
     private func appearance(_ group: WorkspaceTab.TabGroupRef) -> some View {
-        Section("Appearance") {
+        Section(String(localized: "Appearance", bundle: .module)) {
             Button(TabGroupEdit.rename("").title, systemImage: "pencil") {
                 // The current name, so Rename without typing keeps it.
                 name = group.name
@@ -187,7 +187,7 @@ struct TabGroupPage: View {
     }
 
     @ViewBuilder private var moves: some View {
-        Section("Move") {
+        Section(String(localized: "Move", bundle: .module)) {
             if source.canMoveGroup(groupID, forward: false) {
                 Button(TabGroupEdit.moveLeft.title, systemImage: "arrow.left") { Task { await source.editGroup(.moveLeft, group: groupID) } }
             }

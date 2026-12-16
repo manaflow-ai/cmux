@@ -118,7 +118,7 @@ public struct TeamAppearanceEditor: View {
                 }
             }
             .background(Self.sheetBackground.color.ignoresSafeArea())
-            .navigationTitle("Team appearance")
+            .navigationTitle(String(localized: "Team appearance", bundle: .module))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

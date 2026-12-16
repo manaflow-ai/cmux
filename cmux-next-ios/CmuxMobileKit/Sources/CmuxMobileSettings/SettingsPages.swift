@@ -149,7 +149,7 @@ struct AccountPage: View {
         // dialog opens as a popover with no Cancel button, closed only by a
         // tap outside it. Account deletion (Guideline 5.1.1(v)) shows Cancel
         // beside Delete Account on every iPhone and iPad.
-        .alert("Delete your cmux account?", isPresented: $confirmsDeletion) {
+        .alert(String(localized: "Delete your cmux account?", bundle: .module), isPresented: $confirmsDeletion) {
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             Button(String(localized: "Delete Account", bundle: .module), role: .destructive) { Task { await delete() } }
         } message: {
@@ -176,7 +176,7 @@ struct AccountPage: View {
         } message: { _ in
             Text(String(localized: "mobile.account.deleteAppStore.message", defaultValue: "Deleting your cmux account doesn't cancel your App Store subscription: cancel it in the App Store. Deletion signs you out everywhere and is permanent.", bundle: .module))
         }
-        .alert("Account not deleted", isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
+        .alert(String(localized: "Account not deleted", bundle: .module), isPresented: Binding(get: { deletionError != nil }, set: { if !$0 { deletionError = nil } })) {
             Button(String(localized: "OK", bundle: .module), role: .cancel) {}
         } message: {
             Text(deletionError ?? "")

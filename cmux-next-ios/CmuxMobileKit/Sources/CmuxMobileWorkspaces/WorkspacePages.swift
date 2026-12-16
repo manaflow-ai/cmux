@@ -37,7 +37,7 @@ struct WorkspacePages: ViewModifier {
                 .onDisappear { source.paletteDismissed() }
             }
             .background { PaletteKeys(source: source) }
-            .confirmationDialog("Fork Conversation", isPresented: Binding(
+            .confirmationDialog(String(localized: "mobile.workspaces.fork.title", defaultValue: "Fork Conversation", bundle: .module), isPresented: Binding(
                 get: { source.forkingTab != nil },
                 set: { shown in if !shown { source.forkingTab = nil } }
             ), titleVisibility: .visible, presenting: source.forkingTab) { tab in

@@ -31,7 +31,7 @@ struct AgentChooser: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle("New Agent Chat")
+                .navigationTitle(String(localized: "New Agent Chat", bundle: .module))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -68,13 +68,13 @@ struct AgentChooser: View {
             }
         case .loaded(let catalog):
             List {
-                Section("Harness") {
+                Section(String(localized: "Harness", bundle: .module)) {
                     ForEach(catalog.harnesses) { harness in
                         harnessRow(harness)
                     }
                 }
                 if let harness = selectedHarness(in: catalog), !harness.models.isEmpty {
-                    Section("Model") {
+                    Section(String(localized: "Model", bundle: .module)) {
                         modelRow(id: nil, name: harness.offeredDefaultModel.map { "Default (\(modelName($0, in: harness)))" } ?? "Default",
                                  reason: nil)
                         ForEach(harness.models.filter { $0.id != "default" }) { model in

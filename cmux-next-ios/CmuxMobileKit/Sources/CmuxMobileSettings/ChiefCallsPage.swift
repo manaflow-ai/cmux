@@ -96,7 +96,7 @@ struct ChiefCallsPage: View {
             }
         }
         .settingsPage("Chief Calls")
-        .confirmationDialog("Remove your OpenAI API key?", isPresented: $confirmsRemove, titleVisibility: .visible) {
+        .confirmationDialog(String(localized: "Remove your OpenAI API key?", bundle: .module), isPresented: $confirmsRemove, titleVisibility: .visible) {
             Button(String(localized: "Remove Key", bundle: .module), role: .destructive) { keys.remove() }
             Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
         } message: {
@@ -108,7 +108,7 @@ struct ChiefCallsPage: View {
     private var keyField: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                SecureField("sk-…", text: $draft)
+                SecureField("sk-…" as String, text: $draft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($fieldFocused)
