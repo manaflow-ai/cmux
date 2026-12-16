@@ -80,6 +80,13 @@ class ReceiptRules(unittest.TestCase):
         for association in ("OWNER", "MEMBER", "COLLABORATOR"):
             self.assertIn("SHIP", receipt.receipt(pr([comment(SHIP, association=association)]), HEAD))
 
+    def test_a_user_who_can_write_counts_whatever_their_association(self):
+        # cmux-infra#8716: teamleaderleo, an admin there, reads CONTRIBUTOR; his SHIP at the head was dropped.
+        payload = {**pr([comment(SHIP, association="CONTRIBUTOR")]), "writers": ["teamleaderleo"]}
+        self.assertIn("SHIP", receipt.receipt(payload, HEAD))
+        payload = {**pr([comment(SHIP, association="CONTRIBUTOR")]), "writers": ["someone-else"]}
+        self.assertEqual(receipt.receipt(payload, HEAD), "")
+
     def test_an_approval_of_the_head_passes_and_of_another_commit_does_not(self):
         self.assertIn("approved", receipt.receipt(pr(reviews=[review("APPROVED")]), HEAD))
         self.assertEqual(receipt.receipt(pr(reviews=[review("APPROVED", oid=OTHER)]), HEAD), "")
@@ -532,6 +539,52 @@ class Command(unittest.TestCase):
         for field in ("__typename", "authorAssociation", "commit{oid}", "reviews(last:30)", "comments(last:40)",
                       "labels(first:100){nodes{name}}"):
             self.assertIn(field, query)
+
+    def live(self, nodes, permission):
+        """main() on a live read of NODES, the permission read answering PERMISSION; (status, err, calls)."""
+        calls = []
+
+        def run(args):
+            calls.append(args)
+            if args[:2] == ["api", "graphql"]:
+                return 0, json.dumps({"data": {"repository": {"pullRequest": pr(nodes)}}}), ""
+            return (0, permission + "\n", "") if permission else (1, "", "HTTP 404")
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            status = receipt.main(["manaflow-ai/cmux-infra", "8716", HEAD], run=run)
+        return status, err.getvalue(), calls
+
+    def test_a_writers_newer_ship_beats_an_older_fix_on_another_head(self):
+        # cmux-infra#8716, 2026-12-15: a FIX at an older head (08:10Z), then the repo admin's SHIP of the exact head
+        # (10:27Z) whose association reads CONTRIBUTOR. It refused: "the newest review says wait: ... FIX at dd4bc51e".
+        old = "dd4bc51e" + "0" * 32
+        fix = comment(f"Review (subagent, correctness first): FIX at {old}", at="2026-12-15T08:10:24Z")
+        ship = comment(SHIP, at="2026-12-15T10:27:14Z", association="CONTRIBUTOR")
+        status, err, calls = self.live([fix, ship], "admin")
+        self.assertEqual(status, 0, err)
+        self.assertIn(["api", "repos/manaflow-ai/cmux-infra/collaborators/teamleaderleo/permission", "--jq",
+                       ".permission"], calls)
+        # Someone who cannot write still never counts, so the older FIX still stands.
+        for permission in ("read", ""):
+            with self.subTest(permission=permission):
+                status, err, _ = self.live([fix, ship], permission)
+                self.assertEqual(status, 1, err)
+                self.assertIn("the newest review says wait", err)
+
+    def test_a_fix_is_never_a_receipt_and_a_newer_fix_still_blocks(self):
+        # An older head's FIX alone does not pass the new head; a FIX newer than the writer's SHIP, on the head or
+        # on any head, still refuses.
+        old = "dd4bc51e" + "0" * 32
+        ship = comment(SHIP, at="2026-12-15T10:27:14Z", association="CONTRIBUTOR")
+        status, err, _ = self.live([comment(f"Review (subagent, correctness first): FIX at {old}")], "admin")
+        self.assertEqual(status, 1, err)
+        for sha in (HEAD, old):
+            with self.subTest(sha=sha):
+                fix = comment(f"Review (subagent, correctness first): FIX at {sha}", at="2026-12-15T11:00:00Z")
+                status, err, _ = self.live([ship, fix], "admin")
+                self.assertEqual(status, 1, err)
+                self.assertIn("the newest review says wait", err)
 
     def test_a_rate_limited_read_is_no_receipt(self):
         def run(args):

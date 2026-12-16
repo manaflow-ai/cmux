@@ -3563,7 +3563,6 @@
       "classicCallout": "Gammelt: <link>cmux classic</link>",
       "tagline": "Open source-multiplexeren til agentisk arbejde.",
       "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
-      "requirements": "Apple silicon · macOS 14 eller nyere",
       "heroAlt": "cmux: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
       "docsLink": "Læs dokumentationen",
       "showcases": {
@@ -5682,6 +5681,17 @@
     "successBody": "Vi sender dig en e-mail, når {platform}-versionen er klar.",
     "successBodyAny": "Vi sender dig en e-mail, når cmux er klar til din platform.",
     "done": "Færdig"
+  },
+  "ios": {
+    "ctaAppStore": "Hent i App Store",
+    "chiefAlt": "Chat med Chief om projekter på Mac’en",
+    "workspacesAlt": "Liste over arbejdsområder fra Mac’en i cmux på iPhone",
+    "galleryTitle": "Se cmux til iPhone",
+    "terminalLabel": "{name} i terminalen",
+    "chatLabel": "Chat med {name}",
+    "browserLabel": "Browser",
+    "tabsLabel": "Faneoversigt",
+    "galleryItemAlt": "{name} i cmux på iPhone"
   },
   "browserDownloads": {
     "eyebrow": "cmux-browser",

@@ -3060,6 +3060,22 @@ class SideLanes(unittest.TestCase):
         self.assertNotIn("force-cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
 
+    def test_rosetta_smoke_rescues_a_gui_refusal_without_retrying_a_cancel(self):
+        # The opt-in RC smoke runs on feat-cmux-next's GUI pool. A cancelled launch
+        # (49676738793) is not evidence of a runner refusal.
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event=event):
+                payload = side_event(path=".github/workflows/rc-rosetta-smoke.yml", event=event,
+                                     pull_requests=[], head_branch="lane/run/rc-rosetta-49401538246")
+                clock = Clock()
+                launch = refused_job("launch", labels=("mac-gui",))
+                api = SupersedingAPI(clock, lambda seconds: [launch], finished=lambda seconds: True)
+                code, summary = run_main(api, clock, payload=payload)
+                self.assertEqual(code, 0, summary)
+                self.assertEqual(api.calls.count("rerun-failed"), 1, summary)
+                self.assertNotIn("cancel", api.calls)
+                self.assertFalse(rescue.refused(dict(launch, conclusion="cancelled")))
+
     def test_a_refused_cmux_next_push_job_is_still_rerun(self):
         # The refusal re-run stays: with no newer push run, the finished run's
         # failed jobs are re-run, and nothing is cancelled.
@@ -7117,7 +7133,7 @@ class NightlySigningStall(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci-owned-pool-rescue.yml").read_text()
         self.assertNotIn("- Nightly macOS build", text)
         self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
-                      "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}", text)
+                      "(startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'cmux-runner-') || startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-')) }}", text)
 
     def test_a_later_attempt_never_cancels_started_work_and_stops_at_the_last_attempt(self):
         # The arm64 sign/notarize job still runs on attempt 2: the stalled legacy sign waits for it.
@@ -11156,6 +11172,34 @@ class VersionFreeLabels(unittest.TestCase):
         for source, destination in (("mac-std", "glaeda-side-std-xcode-26.6"), ("glaeda-std-xcode-26.6", "mac-std"),
                                     ("mac-std", "mac-light"), ("mac-std", "mac-std"), ("mac-gui", "mac-std")):
             self.assertIn("names no Xcode", rescue.owned_compatible(source, destination), (source, destination))
+
+
+class StallHoldFailover(unittest.TestCase):
+    """Run 49654832565 (PR #84777, 2026-12-15): attempt 2 sat 27 min on mac-std, its 5-minute stall-hold sleeps blind to
+    the open-head failover; Blacksmith started the re-run in 22 s."""
+
+    def test_the_stall_recheck_offers_the_failover_every_look(self):
+        clock = Clock()
+        target = rescue.Target(RUN_ID, 2, HEAD, 84777)
+        looks = []
+
+        def failover(*args, **kwargs):
+            looks.append(clock.seconds)
+            return rescue.Failover("waited 3 min on a label that started nothing") if len(looks) == 2 \
+                else rescue.NO_FAILOVER
+        with unittest.mock.patch.object(rescue, "open_head_failover", failover):
+            found = rescue.recheck_wait(None, target, now=clock.now, sleep=clock.sleep, log=lambda _: None, seen={})
+        self.assertIn("started nothing", found)
+        self.assertEqual(looks, [rescue.FAILOVER_LOOK_SECONDS, 2 * rescue.FAILOVER_LOOK_SECONDS])
+        self.assertLess(clock.seconds, rescue.STALL_RECHECK_SECONDS)
+
+    def test_the_stall_recheck_sleeps_its_interval_when_the_head_is_kept(self):
+        clock = Clock()
+        target = rescue.Target(RUN_ID, 2, HEAD, 84777)
+        with unittest.mock.patch.object(rescue, "open_head_failover", lambda *a, **k: rescue.NO_FAILOVER):
+            found = rescue.recheck_wait(None, target, now=clock.now, sleep=clock.sleep, log=lambda _: None, seen={})
+        self.assertEqual(found, "")
+        self.assertEqual(clock.seconds, rescue.STALL_RECHECK_SECONDS)
 
 
 if __name__ == "__main__":

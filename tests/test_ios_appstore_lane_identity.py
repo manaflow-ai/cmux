@@ -1581,6 +1581,23 @@ def test_production_archive_identity(tmp: Path) -> None:
         _check((result.returncode == 0) == (key is None), f"production archive validates {key or 'matching fields'}")
 
 
+def test_production_release_credential_scope() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "ios-app-store.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - name: Check release credential scope", 1)[1].split("      - name:", 1)[0]
+    guard = textwrap.dedent(step.split("run: |", 1)[1].split("          umask", 1)[0])
+    release = dict(SHA="20fd573c6c50db9752cb042f688174b1a39fbedc", VERSION="1.0.2",
+                   FINAL_BUILD_NUMBER="20261216014911", ASC_API_KEY_ID="EXAMPLE123",
+                   ASC_API_ISSUER_ID="94d76068-119d-45cd-8700-86eb7a1a6235", ASC_API_KEY_P8_BASE64="fixture")
+    for change, allowed in [({}, True), ({"SHA": "b" * 40}, False), ({"VERSION": "1.0.3"}, False),
+                            ({"FINAL_BUILD_NUMBER": "20261216014912"}, False), ({"ASC_API_KEY_ID": ""}, False),
+                            ({"ASC_API_KEY_ID": "../invalid"}, False), ({"ASC_API_ISSUER_ID": "wrong"}, False),
+                            ({"ASC_API_KEY_P8_BASE64": ""}, False),
+                            ({"ASC_API_KEY_ID": "RUML2V4CW7", "VERSION": "1.0.2"}, True),
+                            ({"ASC_API_KEY_ID": "RUML2V4CW7", "ASC_API_ISSUER_ID": "wrong"}, False)]:
+        result = subprocess.run(["bash", "-c", guard], env={**release, **change}, capture_output=True)
+        _check((result.returncode == 0) == allowed, f"release credential scope for {list(change)}")
+
+
 def test_production_dispatch_inputs() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ios-app-store.yml").read_text(encoding="utf-8")
     step = workflow.split("      - name: Validate dispatch inputs", 1)[1].split("      - name:", 1)[0]
@@ -2350,6 +2367,7 @@ def main() -> None:
         test_bump_ios_version_accepts_trailing_appstore_lane(tmp / "version-bump-test", fakebin)
         test_upload_appstore_lane_uses_production_bundle_id(tmp / "upload-test", fakebin)
         test_official_testflight_workflow_publishes_generated_notes()
+        test_production_release_credential_scope()
         test_production_dispatch_inputs()
         test_production_archive_identity(tmp)
         test_production_workflow_refuses_the_classic_app()

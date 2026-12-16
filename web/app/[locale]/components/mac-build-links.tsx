@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import posthog from "posthog-js";
 import { Link } from "../../../i18n/navigation";
@@ -19,16 +20,22 @@ const buildLinkClass =
  * Quiet inline architecture line under the primary Download CTA: names the
  * active macOS build (Apple Silicon by default, or Intel when detected) and
  * links directly to the other two builds (Intel / Universal / Apple Silicon)
- * through the same auto-downloading confirmation flow.
+ * through the same auto-downloading confirmation flow. `showActiveBuild={false}`
+ * drops the active-build label, and `children` trails the links, so a page can
+ * keep its whole download footnote on one short line.
  */
 export function MacBuildLinks({
   edition = "classic",
   location = "hero",
   className,
+  showActiveBuild = true,
+  children,
 }: {
   edition?: MacDownloadEdition;
   location?: string;
   className?: string;
+  showActiveBuild?: boolean;
+  children?: ReactNode;
 }) {
   const t = useTranslations("common");
   const primaryArch = useDetectedMacArch();
@@ -45,8 +52,12 @@ export function MacBuildLinks({
 
   return (
     <p className={`text-[13px] text-muted ${className ?? ""}`}>
-      <span>{MAC_ARCH_LABELS[primaryArch]}</span>
-      <span aria-hidden="true"> · </span>
+      {showActiveBuild && (
+        <>
+          <span>{MAC_ARCH_LABELS[primaryArch]}</span>
+          <span aria-hidden="true"> · </span>
+        </>
+      )}
       <span>{t("otherBuilds")} </span>
       {others.map((arch, index) => (
         <span key={arch}>
@@ -60,6 +71,7 @@ export function MacBuildLinks({
           </Link>
         </span>
       ))}
+      {children}
     </p>
   );
 }
