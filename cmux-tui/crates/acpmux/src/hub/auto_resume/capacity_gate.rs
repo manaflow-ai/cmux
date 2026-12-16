@@ -259,8 +259,7 @@ impl State {
     /// only the probe's answer does. Another chat's stream may come from a turn the model
     /// admitted before the outage, and says nothing about whether a resend gets in now.
     pub(in crate::hub) fn answered(&mut self, session: &str, now: Instant) -> bool {
-        if self.outage_since.is_none() || !self.probe.as_ref().is_some_and(|(s, _)| s == session)
-        {
+        if self.outage_since.is_none() || self.probe.as_ref().is_none_or(|(s, _)| s != session) {
             return false;
         }
         self.outage_since = None;
