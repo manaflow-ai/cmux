@@ -233,3 +233,80 @@ test("the index lists each harness's bigger versions first, harnesses in catalog
     "Claude Code: Fable 5.1",
   ]);
 });
+
+test("cached results do not cross entry boundaries", () => {
+  const models = [
+    { id: "fable-5", name: "Fable 5" },
+    { id: "fable-5-2", name: "Fable 5.2" },
+  ];
+  const first = new ModelSearchIndex(
+    [{ name: "OpenCode", models }],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(first.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5-2", "fable-5"]);
+
+  const split = new ModelSearchIndex(
+    [
+      { name: "OpenCode", models: [models[0]!] },
+      { name: "OpenCode", models: [models[1]!] },
+    ],
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(split.find(parseQuery("fable", efforts)).map((row) => row.model.id)).toEqual(["fable-5", "fable-5-2"]);
+});
+
+test("cached rankings invalidate when effort or Fast support changes", () => {
+  const local = { id: "fable-5", name: "Fable 5", efforts: ["medium"], fast: true };
+  const router = { id: "router/fable-5", name: "Fable 5", efforts: ["low"], fast: false };
+  const catalog = [
+    { name: "Local", models: [local] },
+    { name: "Router", models: [router] },
+  ];
+  const query = parseQuery("fable medium fast", effortWords(catalog.flatMap((entry) => entry.models)));
+  const first = new ModelSearchIndex(
+    catalog,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(first.find(query).map((row) => row.entry.name)).toEqual(["Local", "Router"]);
+
+  local.efforts = ["low"];
+  router.efforts = ["medium"];
+  local.fast = false;
+  router.fast = true;
+  const swapped = new ModelSearchIndex(
+    catalog,
+    (entry) => entry.models,
+    (entry) => entry.name,
+  );
+  expect(swapped.find(query).map((row) => row.entry.name)).toEqual(["Router", "Local"]);
+});
+
+test("SearchIndex filterWithHolds matches holdsWords across typed, fuzzy, typo, and narrowed passes, and search lazily scores identically", async () => {
+  const { SearchIndex } = await import("../../search/engine");
+  const items = [
+    { id: "claude-opus-5-5", name: "Opus 5.5", group: "Claude Code" },
+    { id: "claude-sonnet-4-5", name: "Sonnet 4.5", group: "Claude Code" },
+    { id: "gpt-5-mini", name: "GPT-5 Mini", group: "Codex" },
+    { id: "openrouter/nemotron-4", name: "Nemotron 4", group: "OpenRouter" },
+  ];
+  const config = {
+    key: (item: (typeof items)[number]) => item.id,
+    fields: (item: (typeof items)[number]) => [item.name, item.id, item.group],
+    weights: [1, 0.85, 0.5],
+  };
+  const filteredFirst = SearchIndex.build(items, config);
+  const directSearch = SearchIndex.build(items, config);
+  for (const q of ["o", "op", "opu", "opus", "opus 5", "opus 5.", "opus 5.5", "snt", "gpm", "gpt5", "opsu"]) {
+    const { items: matched, held } = filteredFirst.filterWithHolds(q);
+    expect(matched.length).toBe(filteredFirst.filter(q).length);
+    for (let i = 0; i < matched.length; i += 1) {
+      const idx = items.indexOf(matched[i]!);
+      const expectedHeld = filteredFirst.holdsWords(idx, q);
+      expect(held === undefined ? true : held[i] === 1).toBe(expectedHeld);
+    }
+    expect(filteredFirst.search(q)).toEqual(directSearch.search(q));
+  }
+});

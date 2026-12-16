@@ -52,6 +52,15 @@ Detectors (all line/regex heuristics, never an AST):
   when the runner is busy and turns a slow pass into a failure. Loops that
   already check a deadline, drain yields with no condition, or exit only on
   cancellation are allowed.
+- unbounded-wait-poll (Swift): `while !condition { ... await Task.yield() /
+  Task.sleep ... }` in test code with no deadline, no deadline-bearing second
+  clause (`, spins < N`, `, end.hasTimeLeft()`), and no counter the body moves.
+  A condition that never comes true then waits for ever: Swift Testing has no
+  default time limit, so the run only ends at the CI step's silence kill
+  (`immediatePairingRetryDoesNotStartSecondStuckConnect`, 180 s). Bound it with
+  a deadline that records or throws a message naming the wait. A loop bounded
+  elsewhere (a sibling task that ends the group, a fake peer the test cancels)
+  carries `// bounded-by: REASON` on or inside the loop.
 - git-temp-repo-maintenance: a test that makes git repositories in a
   temporary directory without turning off git's auto maintenance. Since git
   2.47, commit, fetch and clone start `git maintenance run --auto --detach`,
@@ -240,6 +249,7 @@ RULE_WALL_CLOCK_EXPIRY = "wall-clock-expiry"
 RULE_FLOCK_RELEASED_BY_CLOSE = "flock-released-by-close"
 RULE_EXEC_OF_FILE_WRITTEN_IN_PROCESS = "exec-of-a-file-written-in-process"
 RULE_EXIT_TRAP_RERAISE_ORDER = "exit-trap-reraise-order"
+RULE_UNBOUNDED_WAIT_POLL = "unbounded-wait-poll"
 
 ALL_RULES = (
     RULE_ASSERT_ON_DURATION,
@@ -259,6 +269,7 @@ ALL_RULES = (
     RULE_FLOCK_RELEASED_BY_CLOSE,
     RULE_EXEC_OF_FILE_WRITTEN_IN_PROCESS,
     RULE_EXIT_TRAP_RERAISE_ORDER,
+    RULE_UNBOUNDED_WAIT_POLL,
 )
 RUST_RULES = (RULE_WALL_CLOCK_EXPIRY, RULE_FLOCK_RELEASED_BY_CLOSE, RULE_EXEC_OF_FILE_WRITTEN_IN_PROCESS)
 GIT_FIXTURE_RULES = (
@@ -4210,6 +4221,74 @@ def detect_yield_count_poll(lines: list[str], idx: int, path_suffix: str) -> boo
     return bool(_POLL_EXIT.search(exits))
 
 
+# `while !done {` / `while await outcome == .waiting {` / `while queue.stats.pending > 0 {`: a loop whose header is
+# one condition and nothing else. A second clause (`, spins < 2000`, `, end.hasTimeLeft()`) is a bound.
+_WAIT_LOOP_HEADER = re.compile(r"^\s*while\s+(?!let\b|case\b|true\b|var\b)(?P<cond>[^{]+?)\s*\{")
+_WAIT_LOOP_PAUSE = re.compile(r"\bTask\.(?:yield|sleep)\b|\busleep\(|\bThread\.sleep\b|\.suspend\(|\bnanosleep\(")
+_WAIT_LOOP_BOUND = re.compile(
+    r"\bdeadline\b|\bContinuousClock\b|\bSuspendingClock\b|\bDate\s*\(\s*\)|\bDate\.now\b|\.now\b|"
+    r"\bCACurrentMediaTime\b|\bCFAbsoluteTimeGetCurrent\b|\bDispatchTime\b|\bhasTimeLeft\b|\btimeout\b|"
+    r"\bTimeout\b|\beventually\b|\bwaitUntil\b|\bIssue\.record\b|\bXCTFail\b|\bthrow\b|\bfatalError\b|"
+    r"\bTask\.isCancelled\b|\bcheckCancellation\b|\bbudget\b|\belapsed\b|\bmilliseconds\(since"
+)
+_WAIT_LOOP_COUNTER_MOVE = re.compile(r"\b(\w+)\s*(?:\+=|-=)|\b(\w+)\+\+")
+_BOUNDED_BY = re.compile(r"//\s*bounded-by:")
+
+
+def _wait_loop_condition(line: str) -> str:
+    """The text between `while` and the loop's own `{`: braces inside parentheses are closures of the condition."""
+    start = line.index("while") + 5
+    depth = 0
+    for pos in range(start, len(line)):
+        char = line[pos]
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        elif char == "{" and depth == 0:
+            return line[start:pos]
+    return line[start:]
+
+
+def _top_level_comma(cond: str) -> bool:
+    depth = 0
+    for char in cond:
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return True
+    return False
+
+
+def detect_unbounded_wait_poll(lines: list[str], idx: int, path_suffix: str, raw_lines: list[str] | None = None) -> bool:
+    """A Swift test loop that pauses until a condition holds and has no deadline."""
+    if path_suffix != ".swift":
+        return False
+    header = _WAIT_LOOP_HEADER.search(lines[idx])
+    if not header:
+        return False
+    cond = _wait_loop_condition(lines[idx])
+    if _top_level_comma(cond):
+        return False  # a second clause is the bound
+    body: list[str] = []
+    depth = 0
+    for j in range(idx, min(idx + _YIELD_COUNT_LOOP_MAX_LINES, len(lines))):
+        body.append(lines[j])
+        depth += lines[j].count("{") - lines[j].count("}")
+        if depth <= 0:
+            break
+    text = "\n".join(body)
+    if not _WAIT_LOOP_PAUSE.search(text) or _WAIT_LOOP_BOUND.search(text):
+        return False
+    raw = "\n".join((raw_lines or lines)[idx : idx + len(body)])
+    if _BOUNDED_BY.search(raw) or (idx > 0 and _BOUNDED_BY.search((raw_lines or lines)[idx - 1])):
+        return False
+    moved = {name for pair in _WAIT_LOOP_COUNTER_MOVE.findall(text) for name in pair if name}
+    return not any(re.search(rf"\b{re.escape(name)}\b", cond) for name in moved)
+
+
 _GIT_WRITE_VERBS = r"(?:init|commit|clone|fetch|pull|push|am|merge|rebase|cherry-pick|stash)"
 # Python: git in an argv list plus a writing subcommand token, or a `git <verb>` shell string.
 _PY_GIT_ARGV = re.compile(r"""[\[(,]\s*['"]git['"]\s*[,\]]""")
@@ -6074,6 +6153,8 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
             findings.append(Finding(rel_posix, line_no, RULE_YIELD_COUNT_POLL, snippet))
         if detect_wall_clock_window(code, suffix):
             findings.append(Finding(rel_posix, line_no, RULE_WALL_CLOCK_WINDOW, snippet))
+        if detect_unbounded_wait_poll(code_lines, i, suffix, raw_lines):
+            findings.append(Finding(rel_posix, line_no, RULE_UNBOUNDED_WAIT_POLL, snippet))
 
     duration_lines = {f.line for f in findings if f.rule == RULE_ASSERT_ON_DURATION}
     for duration_line in detect_assert_on_duration_through_name(code_lines, suffix):
@@ -6106,7 +6187,20 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
     return findings
 
 
-def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Finding]:
+def scan_git_fixture_exit_traps(rel_posix: str, text: str) -> list[Finding]:
+    """Exactly the exit-trap findings from scan_text, without evaluating unrelated rules."""
+    suffix = pathlib.PurePosixPath(rel_posix).suffix
+    if suffix != ".sh":
+        return []
+    raw_lines = text.splitlines()
+    return [
+        Finding(rel_posix, line + 1, RULE_GIT_FIXTURE_EXIT_TRAP, raw_lines[line].strip())
+        for line in detect_git_fixture_exit_trap([], suffix, text)
+    ]
+
+
+def collect_findings(repo_root: pathlib.Path, roots: Iterable[str], *,
+                     exit_traps_only: bool = False) -> list[Finding]:
     findings: list[Finding] = []
     for root in roots:
         root_path = repo_root / root
@@ -6115,8 +6209,11 @@ def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Find
         if root_path.is_file():
             candidates = [root_path]
         else:
-            candidates = sorted(p for p in root_path.rglob("*") if p.is_file())
+            pattern = "*.sh" if exit_traps_only else "*"
+            candidates = sorted(p for p in root_path.rglob(pattern) if p.is_file())
         for path in candidates:
+            if exit_traps_only and path.suffix != ".sh":
+                continue
             try:
                 rel_posix = path.relative_to(repo_root).as_posix()
             except ValueError:
@@ -6129,7 +6226,8 @@ def collect_findings(repo_root: pathlib.Path, roots: Iterable[str]) -> list[Find
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            findings.extend(scan_text(rel_posix, text))
+            scanner = scan_git_fixture_exit_traps if exit_traps_only else scan_text
+            findings.extend(scanner(rel_posix, text))
     findings.sort(key=lambda f: (f.path, f.line, f.rule))
     return findings
 
@@ -7875,6 +7973,20 @@ def _self_test() -> int:
             {RULE_YIELD_COUNT_POLL},
         ),
         (
+            "cmuxTests/unbounded_wait_poll.swift",
+            (
+                "    while await limit.waiterCount == 0 {\n"
+                "        await Task.yield()\n"
+                "    }\n"
+            ),
+            {RULE_UNBOUNDED_WAIT_POLL},
+        ),
+        (
+            "Packages/iOS/Kit/Tests/KitTests/unbounded_wait_poll_sleep.swift",
+            "    while !(await store.isReady) { try await Task.sleep(for: .milliseconds(10)) }\n",
+            {RULE_UNBOUNDED_WAIT_POLL},
+        ),
+        (
             "cmuxTests/yield_poll_one_line.swift",
             "for _ in 0..<20 { if model.isReady { break }; await Task.yield() }\n",
             {RULE_YIELD_COUNT_POLL},
@@ -7910,6 +8022,29 @@ def _self_test() -> int:
     ]
 
     negatives: list[tuple[str, str]] = [
+        (
+            "cmuxTests/unbounded_wait_poll_deadline.swift",
+            (
+                "    let deadline = ContinuousClock.now + .seconds(60)\n"
+                "    while await limit.waiterCount == 0, ContinuousClock.now < deadline { await Task.yield() }\n"
+            ),
+        ),
+        (
+            "cmuxTests/unbounded_wait_poll_bounded_by.swift",
+            (
+                "    // bounded-by: the sibling task cancels the group\n"
+                "    while !done { await Task.yield() }\n"
+            ),
+        ),
+        (
+            "cmuxTests/unbounded_wait_poll_counter.swift",
+            (
+                "    while spins < 2000 {\n"
+                "        spins += 1\n"
+                "        await Task.yield()\n"
+                "    }\n"
+            ),
+        ),
         # Git writes through the helper; git reads only; a git hook helper (not a test).
         (
             "tests/git_write_helper.py",
@@ -9112,17 +9247,48 @@ def _self_test() -> int:
     failures: list[str] = []
 
     for name, src, expected in positives:
-        rules = {f.rule for f in scan_text(name, src)}
+        findings = scan_text(name, src)
+        if scan_git_fixture_exit_traps(name, src) != [
+            f for f in findings if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP
+        ]:
+            failures.append(f"EXIT TRAP ONLY {name}: differs from full scan")
+        rules = {f.rule for f in findings}
         missing = expected - rules
         if missing:
             failures.append(f"POSITIVE {name}: missing {sorted(missing)} (got {sorted(rules)})")
 
     for name, src in negatives:
-        rules = {f.rule for f in scan_text(name, src)}
+        findings = scan_text(name, src)
+        if scan_git_fixture_exit_traps(name, src) != [
+            f for f in findings if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP
+        ]:
+            failures.append(f"EXIT TRAP ONLY {name}: differs from full scan")
+        rules = {f.rule for f in findings}
         if rules:
             failures.append(f"NEGATIVE {name}: unexpected {sorted(rules)}")
 
     failures += _isolated_import_self_test()
+    # Check the narrow file inventory too: default and explicit roots, overlapping
+    # roots, package Tests filtering, Rust-only roots, and an ignored directory.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        shell = 'source "./lib/git-fixture.sh"\ntrap cleanup EXIT\n'
+        for rel in ("tests/trap.sh", "scripts/cmux-next/tests/trap.sh",
+                    "Packages/P/Tests/trap.sh", "Packages/P/Sources/trap.sh",
+                    "cmux-tui/crates/trap.sh", "tests/node_modules/trap.sh",
+                    "tests/trap.py", "scripts/other/tests/trap.sh"):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(shell)
+        for roots in (DEFAULT_ROOTS, GIT_FIXTURE_ONLY_ROOTS,
+                      ("tests", "tests/trap.sh", "Packages", "cmux-tui/crates")):
+            expected = [f for f in collect_findings(root, roots) if f.rule == RULE_GIT_FIXTURE_EXIT_TRAP]
+            actual = collect_findings(root, roots, exit_traps_only=True)
+            if actual != expected or not expected:
+                failures.append(f"EXIT TRAP ONLY ROOTS {roots}: {actual!r} != {expected!r}")
+        if not collect_findings(root, ("tests/trap.sh",), exit_traps_only=True):
+            failures.append("EXIT TRAP ONLY: explicit shell file was missed")
     isolated_fixtures = 6
 
     if failures:
@@ -9205,12 +9371,19 @@ def main(argv: list[str]) -> int:
         help="run built-in detector fixtures and exit",
     )
     parser.add_argument(
+        "--git-fixture-exit-trap-only",
+        action="store_true",
+        help="scan only git-fixture-exit-trap (for its dedicated fixture guard)",
+    )
+    parser.add_argument(
         "--guard-checks",
         action="store_true",
         help=f"append each active (path, rule) as a red check to ${GUARD_CHECK_RESULTS_ENV} (the guard runner's file)",
     )
     args = parser.parse_args(argv)
 
+    if args.git_fixture_exit_trap_only and args.write_allowlist:
+        parser.error("--git-fixture-exit-trap-only cannot regenerate the full allowlist")
     if args.self_test:
         return _self_test()
 
@@ -9220,16 +9393,18 @@ def main(argv: list[str]) -> int:
     )
     roots = _resolve_roots(repo_root, args.roots)
 
-    findings = collect_findings(repo_root, roots)
+    findings = collect_findings(repo_root, roots, exit_traps_only=args.git_fixture_exit_trap_only)
     if args.roots is None:
         findings += [
             finding
-            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS)
+            for finding in collect_findings(repo_root, GIT_FIXTURE_ONLY_ROOTS,
+                                            exit_traps_only=args.git_fixture_exit_trap_only)
             if finding.rule in GIT_FIXTURE_RULES
         ]
-        findings += collect_predictable_tmp_extra_findings(repo_root)
-        if args.strict:
-            findings += collect_isolated_import_findings(repo_root, ("tests", *GIT_FIXTURE_ONLY_ROOTS))
+        if not args.git_fixture_exit_trap_only:
+            findings += collect_predictable_tmp_extra_findings(repo_root)
+            if args.strict:
+                findings += collect_isolated_import_findings(repo_root, ("tests", *GIT_FIXTURE_ONLY_ROOTS))
 
     if args.write_allowlist:
         write_allowlist(allowlist_path, findings)

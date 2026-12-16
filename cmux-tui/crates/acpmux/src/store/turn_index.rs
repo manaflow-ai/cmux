@@ -421,6 +421,58 @@ impl LocalStore {
         }
     }
 
+    /// Seals the turn index of segment `segment`, which just filled and rotated, from `turns`: the
+    /// openers its appends noted (`segment_writer.rs`) over its bytes `from..written`. Nothing of
+    /// the segment is read. One opened part-written (`from > 0`, a daemon restart mid-segment) is
+    /// sealed only when a kept index already covers its first `from` bytes; otherwise it is left
+    /// to the first read that asks (`segment_turn_entries`), as a segment written before indexes
+    /// existed is. Indexing it here read the whole 8 MiB segment inside the stream: 617 bytes
+    /// read per delta of the 256 MB god chat where its parent read 151 (`stress/god_chat.rs`).
+    /// One changed since it filled is scanned as before.
+    pub(super) fn seal_filled_segment_turns(
+        &self,
+        id: &str,
+        segment: u32,
+        from: u64,
+        written: u64,
+        turns: Vec<TurnEntry>,
+    ) {
+        let path = self.dir(id).join("events").join(format!("{segment:06}.ndjson"));
+        let Ok(stamp) = super::cold_segments::open_segment(&path)
+            .and_then(|file| Ok(Stamp::of_segment(&file)?))
+        else {
+            return;
+        };
+        if stamp.len != written {
+            return self.index_filled_segment_turns(id, segment);
+        }
+        // Without a birth time nothing is kept (`segment_turn_entries`): no index to seal.
+        if stamp.id.2 == 0 {
+            return;
+        }
+        let entries = if from == 0 {
+            turns
+        } else {
+            match self.existing_segment_turns(id, segment, &stamp) {
+                Some((covered, mut kept)) if covered >= from => {
+                    kept.extend(turns.into_iter().filter(|t| t.offset >= covered));
+                    kept
+                }
+                _ => return,
+            }
+        };
+        let persisted = match self.write_turn_index_disk(id, segment, &stamp, written, &entries) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::debug!(session = %id, segment, "write turn index failed: {e}");
+                false
+            }
+        };
+        let stamp = Stamp { id: stamp.id, len: written };
+        let sealed = CachedSegment { stamp, covered: written, persisted, entries };
+        self.turn_index.put(id, segment, sealed);
+    }
+
     /// Returns a seek hint for segment `segment` without scanning the segment itself: uses the
     /// in-memory cache or an already-written `.tidx` on disk.
     fn existing_segment_turns(
@@ -675,17 +727,24 @@ impl LocalStore {
             if first_seq >= before {
                 return Ok(());
             }
+            let session_dir = self.dir(id);
             if first_seq > after && may_match.is_none_or(|f| f(text)) {
-                let Ok(rec) = parse_record(text) else {
-                    return self.scan_lines(id, after, false, may_match, &mut |rec| {
-                        rec.seq < before && visit(rec)
-                    });
+                let rec = match blob_offload::parse_record_hydrated(&session_dir, text, None) {
+                    blob_offload::ParsedLine::Ok(rec) => rec,
+                    blob_offload::ParsedLine::MalformedJson(_) => {
+                        return self.scan_lines(id, after, false, may_match, &mut |rec| {
+                            rec.seq < before && visit(rec)
+                        });
+                    }
+                    blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
                 };
                 if rec.seq > after && (rec.seq >= before || !visit(rec)) {
                     return Ok(());
                 }
             }
         }
+        let session_dir = self.dir(id);
+        let mut cache = blob_offload::BlobReadCache::default();
         let mut drain_reader =
             |r: &mut BufReader<super::cold_segments::SegmentFile>| -> Result<bool> {
                 loop {
@@ -711,8 +770,14 @@ impl LocalStore {
                     if may_match.is_some_and(|f| !f(text)) {
                         continue;
                     }
-                    let Ok(rec) = parse_record(text) else {
-                        continue;
+                    let rec = match blob_offload::parse_record_hydrated(
+                        &session_dir,
+                        text,
+                        Some(&mut cache),
+                    ) {
+                        blob_offload::ParsedLine::Ok(rec) => rec,
+                        blob_offload::ParsedLine::MalformedJson(_) => continue,
+                        blob_offload::ParsedLine::HydrateErr(e) => return Err(e),
                     };
                     if rec.seq >= before {
                         return Ok(false);

@@ -80,7 +80,7 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextAccounts", "CmuxNextAgentActivity", "CmuxNextBookmarks",
     "CmuxNextBrowser", "CmuxNextCodeRouter", "CmuxNextControl", "CmuxNextDesignTokens",
     "CmuxNextDevices", "CmuxNextErrorJournal", "CmuxNextHostPressure", "CmuxNextIcons",
-    "CmuxNextPages", "CmuxNextPopups", "CmuxNextRemoteBrowser", "CmuxNextRemoteLocalhost", "CmuxNextRemoteView",
+    "CmuxNextPopups", "CmuxNextRemoteBrowser", "CmuxNextRemoteLocalhost", "CmuxNextRemoteView",
     "CmuxNextResources", "CmuxNextSettingsWindow",
     "CmuxNextTerminal")))
 TARGET = re.compile(r'^\s*\.(target|testTarget|executableTarget)\(\s*$')

@@ -125,10 +125,10 @@ struct ChatRowView: View {
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
         case .incoming(let incoming, let attachments, let at):
-            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at)
+            AgentIncomingCard(incoming: incoming, attachments: attachments, at: at, foldRowID: row.id)
         case .steer(let message):
             if let incoming = message.incoming {
-                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
+                AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at, foldRowID: row.id)
             } else {
                 UserBubble(prompt: message.text, attachments: message.attachments, foldKey: PromptFold.key(rowID: row.id),
                            menu: UserBubbleMenu(text: message.text, at: message.at, context: context))
@@ -196,7 +196,7 @@ struct ChatRowView: View {
             }
             .padding(.top, 4)
         case .failed(_, let errorText):
-            let failure = TurnFailureCopy(message: errorText, harness: store.summary.harness, harnessName: store.summary.agentName)
+            let failure = TurnFailureCopy.cached(message: errorText, harness: store.summary.harness, harnessName: store.summary.agentName)
             let turn = store.turns.last { $0.id == row.turnID }
             // The latest failed turn retries through acpmux (its input and context kept).
             FailureCard(title: "Agent stopped", message: failure.sentence, detail: failure.detail,

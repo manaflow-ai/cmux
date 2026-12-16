@@ -421,8 +421,15 @@ impl Hub {
         (due.max(0) as u64).max(session.stalled_recheck.load(Ordering::Relaxed))
     }
 
+    /// Whether `session` has live subagents running: e.g. an Antigravity chat waiting quietly
+    /// after `invoke_subagent` returned while its children work in parallel.
+    fn has_running_subagents(session: &Session) -> bool {
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count() > 0
+    }
+
     /// `session`'s own period: `OPEN_TOOL_PERIODS` of `period` inside a tool call that has not
-    /// ended, else `period`; `period` is at most [`GOAL_PERIOD`] for a chat whose goal is open.
+    /// ended or while live subagents run, else `period`; `period` is at most [`GOAL_PERIOD`] for
+    /// a chat whose goal is open.
     fn own_period(session: &Session, period: u64) -> u64 {
         let period = if session.read_meta(super::stop_condition::goal_open) {
             period.min(u64::try_from(GOAL_PERIOD.as_nanos()).unwrap_or(u64::MAX))
@@ -430,6 +437,7 @@ impl Hub {
             period
         };
         let in_tool = !session.open_tools.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        let in_work = in_tool || Self::has_running_subagents(session);
         // The model has not answered this prompt yet (`prompt_heard`): a harness that never
         // began its model call is cut after [`FIRST_SIGN_PERIOD`], one waiting on the request it
         // began after [`OPEN_REQUEST_PERIOD`] of silence (each retry starts it again), not the
@@ -437,12 +445,12 @@ impl Hub {
         let unanswered =
             session.heard.load(Ordering::SeqCst) == session.prompt_heard.load(Ordering::SeqCst);
         let first = if harness_began(session) { OPEN_REQUEST_PERIOD } else { FIRST_SIGN_PERIOD };
-        let period = if unanswered && !in_tool {
+        let period = if unanswered && !in_work {
             period.min(u64::try_from(first.as_nanos()).unwrap_or(u64::MAX))
         } else {
             period
         };
-        if in_tool { period.saturating_mul(OPEN_TOOL_PERIODS) } else { period }
+        if in_work { period.saturating_mul(OPEN_TOOL_PERIODS) } else { period }
     }
 
     /// When a viewer's or an owner's hold on `session`'s turn runs out, on the hub clock (ns):
@@ -523,6 +531,10 @@ impl Hub {
                         && let (Some(child), Some(sid)) =
                             (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
+                        // Before the cancel: the agent may answer it before the forced answer
+                        // below is posted, and that answer ends this turn as stalled too.
+                        *session.stalled_cut.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((turn_id.clone(), silent_ms));
                         super::cut_cause::set(&session, super::cut_cause::stalled(silent_ms));
                         if !(main_only && Self::cancel_main_only(&session, &child, &sid).await) {
                             if main_only && !session.respawn_when_quiet.swap(true, Ordering::SeqCst)
@@ -543,14 +555,21 @@ impl Hub {
         }
     }
 
-    /// Who still holds `session`'s turn: a question for the person ([`Hold::Person`]), or a
-    /// client that shows the chat or its recorded owner busy here ([`Hold::Watched`]).
+    /// Who still holds `session`'s turn: a question for the person ([`Hold::Person`]), live
+    /// subagents still running under it, or a client that shows the chat or its recorded owner
+    /// busy here ([`Hold::Watched`]).
     fn turn_held(&self, session: &Session) -> Option<Hold> {
         if session.status() == SessionStatus::Waiting
             || !session.pending_permissions().is_empty()
             || self.secrets.waiting_in(&session.id)
         {
             return Some(Hold::Person);
+        }
+        // A turn waiting on live subagents (such as Antigravity after `invoke_subagent` returns)
+        // is quiet on its main stream while child work runs: hold it boundedly (`HELD_PERIODS`)
+        // so the watchdog does not prematurely cut the parent turn, even with an open goal.
+        if Self::has_running_subagents(session) {
+            return Some(Hold::Watched);
         }
         // A chat whose goal is open goes on by itself once its turn ends (`auto_resume.rs`): a
         // viewer or a busy owner (a Chief waiting for its result) is no reason to wait.
@@ -631,3 +650,7 @@ mod goal_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "stalled_turn_alive_tests.rs"]
 mod alive_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stalled_turn_subagents_tests.rs"]
+mod subagents_tests;

@@ -6,7 +6,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import type { CustomizeTryOn } from "../ops";
 import { LIBRARY_KEY, STANDUP_KEY } from "../sectionQueries";
 import { t } from "../strings";
@@ -63,7 +63,7 @@ export function TryOnBar({
  * at the end time, which is the look that reverts it. */
 export function TryOnSlot() {
   const store = useStore();
-  const { connected } = useSettingsState();
+  const connected = useSettingsSelector((state) => state.connected);
   const queryClient = useQueryClient();
   const [tryOn, setTryOn] = useState<CustomizeTryOn | null>(null);
   const [now, setNow] = useState(() => Date.now());

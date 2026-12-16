@@ -45,7 +45,8 @@ def is_shell(path: Path) -> bool:
     if path.suffix:
         return False
     try:
-        first = path.read_bytes()[:200].split(b"\n", 1)[0]
+        with path.open("rb") as stream:
+            first = stream.read(200).split(b"\n", 1)[0]
     except OSError:
         return False
     return first.startswith(b"#!") and re.search(rb"\b(ba)?sh\b", first) is not None and b"zsh" not in first
@@ -53,15 +54,25 @@ def is_shell(path: Path) -> bool:
 
 def hits(text: str) -> list[str]:
     """Each here-string in TEXT, as 'line N' (or 'in a string' for one inside -c or eval text)."""
+    # A literal nested script can assemble < from separate quoted parts, or
+    # decode it from an ANSI-C backslash escape. Without either character no
+    # direct or decoded here-string can exist. Keep parsing all other inputs.
+    if "<" not in text and "\\" not in text:
+        return []
     try:
         script = shell_tree.parse(text)
     except shell_tree.Unparsed:
         return [f"line {n} (unparsed file, by text)" for n, ln in enumerate(shell_tree.code(text).splitlines(), 1)
                 if TEXT_HIT.search(ln)]
+    found = [r for cmd in shell_tree.commands(script) for r in cmd.redirects if r.op == "<<<"]
+    # The repository normally has zero findings. A second walk to distinguish
+    # original offsets from decoded-script offsets is only needed for diagnostics.
+    if not found:
+        return []
     # Offsets of a redirection inside -c or eval text index that text, not the file's: name those by kind only.
-    in_file = {id(r) for cmd in shell_tree.commands(script, strings=False) for r in cmd.redirects}
+    in_file = {id(r) for cmd in shell_tree.commands(script, strings=False) for r in cmd.redirects if r.op == "<<<"}
     return [f"line {text.count(chr(10), 0, r.target.start) + 1}" if id(r) in in_file else "in a -c, eval or trap string"
-            for cmd in shell_tree.commands(script) for r in cmd.redirects if r.op == "<<<"]
+            for r in found]
 
 
 def shell_files() -> list[Path]:
@@ -87,7 +98,18 @@ class NoHereStrings(unittest.TestCase):
         }
         for text, want in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(len(hits(text)), want, hits(text))
+                found = hits(text)
+                self.assertEqual(len(found), want, found)
+
+    def test_nested_and_decoded_findings_keep_their_diagnostics(self) -> None:
+        for text in (
+            "bash -c 'grep x <''<< y'\n",
+            r"bash -c $'grep x \x3c\x3c\x3c y'" + "\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(hits(text), ["in a -c, eval or trap string"])
+        self.assertEqual(hits("echo clean\n"), [])
+        self.assertEqual(hits("echo clean\nread x <<<y\n"), ["line 2"])
 
     def test_is_shell(self) -> None:
         with tempfile.TemporaryDirectory() as d:

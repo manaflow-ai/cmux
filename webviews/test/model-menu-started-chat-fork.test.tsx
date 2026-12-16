@@ -102,7 +102,7 @@ type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
 /// This Mac's acpmux: the bundled catalog's harnesses, and a second account of Claude Code and of
 /// Codex (their own profiles, as claude-sr2 is, drawing their brand's mark).
 async function acpmuxCatalog(): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const models = (id: string) =>
     BUNDLED_MODEL_CATALOG.harnesses
       .find((harness) => harness.id === id)!

@@ -161,6 +161,103 @@ async fn a_failed_turn_leaves_a_watch_for_a_close_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+fn long_chat(id: &str, turns: usize, markers: bool) -> (Arc<Hub>, Arc<Session>) {
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+        "harness": "fake", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
+    }))
+    .unwrap();
+    let hub =
+        Hub::new(crate::config::Config::default(), Box::new(crate::store::MemoryStore::default()));
+    crate::store::Store::save(hub.store.as_ref(), &meta).unwrap();
+    let session = hub.make_session(meta);
+    hub.sessions.lock().unwrap().insert(session.id.clone(), session.clone());
+    for turn in 0..turns {
+        hub.append(&session, "mux", "user_message", json!({"text": format!("prompt {turn}")}));
+        if markers {
+            hub.append(&session, "mux", "turn_started", json!({"turnId": format!("t{turn}")}));
+        }
+        // 200 records a turn: one turn fits a watch's 256-record page, five do not.
+        for _ in 0..200 {
+            hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
+        }
+        let mut reply = chunk(&format!("reply {turn}"), 0);
+        reply["params"]["sessionId"] = json!(id);
+        hub.append(&session, "in", "agent_message_chunk", reply);
+        hub.append(
+            &session,
+            "mux",
+            "turn_result",
+            json!({"turnId": format!("t{turn}"), "status": "completed"}),
+        );
+    }
+    (hub, session)
+}
+
+fn first_marker(hub: &Hub, id: &str, kind: &str) -> u64 {
+    hub.events(id, 0, 100_000).unwrap().iter().rev().find(|e| e.kind == kind).unwrap().seq
+}
+
+/// A new watch on a long chat reads from its last turn, not its first record: a watch armed
+/// on a 100k-record chat walked 400 pages, each with a watch-file write, on a core worker,
+/// and kept ls and hello waiting under the duress bench's bigchat leg. It reads one page and
+/// still holds the last turn's reply and mark; an old turn wakes nothing (the first verdict is
+/// the session summary's, here a running chat's).
+#[tokio::test]
+async fn a_new_watch_on_a_long_chat_reads_only_its_last_turn() {
+    for markers in [true, false] {
+        let (hub, session) = long_chat(&format!("long-{markers}"), 5, markers);
+        let start =
+            first_marker(&hub, &session.id, if markers { "turn_started" } else { "user_message" });
+        let cursor = seed(&hub, &session.id, None);
+        assert_eq!(cursor.seq, start - 1, "markers {markers}");
+        let mut watch = super::super::watches::Watch {
+            id: "w".into(),
+            to: "starter".into(),
+            sessions: vec![session.id.clone()],
+            until: vec!["ready".into()],
+            once: true,
+            active: true,
+            cursors: [(session.id.clone(), cursor)].into_iter().collect(),
+            ..Default::default()
+        };
+        let (rows, more) = collect(&hub, &mut watch, &session.id).await.unwrap();
+        assert!(!more, "the last turn fits one page");
+        assert!(rows.is_empty(), "{rows:?}");
+        let read = &watch.cursors[&session.id];
+        assert_eq!(read.reply, "reply 4", "markers {markers}");
+        assert!(read.turn_mark.contains("t4"), "{}", read.turn_mark);
+    }
+}
+
+/// A chat with no turn marker at all is read from its start, as before.
+#[test]
+fn a_chat_with_no_turn_is_read_from_its_start() {
+    let (hub, session) = long_chat("bare", 0, false);
+    hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
+    let last = session.meta.lock().unwrap().last_seq;
+    assert_eq!(last_turn_start(&hub, &session.id, last), 0);
+}
+
+/// A chat of prompts with no `turn_result` (the duress bench's bigchat chats) is looked back
+/// on only `LAST_TURN_SCAN` records, not to seq 0: a new watch's seed costs the same however
+/// long the chat is.
+#[test]
+fn a_new_watch_looks_back_a_bounded_window_on_a_chat_with_no_result() {
+    let (hub, session) = long_chat("prompts", 0, false);
+    for i in 0..3 * LAST_TURN_SCAN {
+        if i % 4 == 0 {
+            hub.append(&session, "mux", "user_message", json!({"text": format!("p{i}")}));
+        } else {
+            hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
+        }
+    }
+    let last = session.meta.lock().unwrap().last_seq;
+    let start = last_turn_start(&hub, &session.id, last);
+    assert!(start >= last - LAST_TURN_SCAN, "start {start} last {last}");
+    assert!(seed(&hub, &session.id, None).seq >= last - LAST_TURN_SCAN);
+}
+
 /// A watch armed on a long chat read it from its first record, in pages, before it reached the
 /// chat's end, and kept the daemon busy while deliveries stalled. The first read starts at the
 /// newest turn; a short chat is read whole as before.
@@ -177,10 +274,13 @@ async fn a_watch_on_a_long_chat_starts_its_first_read_at_the_newest_turn() {
     let newest = hub.events(&session.id, 0, usize::MAX).unwrap().last().unwrap().seq;
     said(&hub, &session, "new");
     let cursor = seed(&hub, &session.id, None);
+    let seeded_at_newest = cursor.seq + 1 >= newest;
     watch.cursors.insert(session.id.clone(), cursor);
     collect(&hub, &mut watch, &session.id).await.unwrap();
     let c = &watch.cursors[&session.id];
-    assert!(c.jumped, "the first read did not look for the newest turn");
+    // The seed starts a new watch at its chat's last turn (`last_turn_start`); a cursor that
+    // starts at 0 jumps there on its first read instead.
+    assert!(c.jumped || seeded_at_newest, "the first read did not look for the newest turn");
     assert!(c.seq >= newest, "the cursor is at {} and never passed the old turn ({newest})", c.seq);
 }
 
@@ -228,4 +328,61 @@ async fn a_delayed_long_chat_watch_keeps_completions_after_arming() {
 fn newest_turn_request_uses_the_exclusive_arming_bound() {
     let page = newest_turn_page("chat", 401);
     assert_eq!(page.get("beforeSeq"), Some(&json!(401)));
+}
+
+/// Review of #77937: a single running turn longer than `LAST_TURN_SCAN`, whose only matching
+/// reply text came before the window, armed mid-turn and finished without repeating it. A
+/// running turn's start is known (`TurnInfo::turn_seq`), so the seed reads all of it, and the
+/// watch wakes as one that read the chat from seq 0 does: `matchIn: turn` wakes on the earlier
+/// text; `replyStart` does not, since the turn's final reply (after its tool calls) never said it.
+#[tokio::test]
+async fn a_running_turn_longer_than_the_window_keeps_its_earlier_match() {
+    let wake = |from_zero: bool, match_in: MatchIn| async move {
+        let (hub, session, mut watch) = final_watch();
+        watch.match_in = match_in;
+        hub.append(&session, "mux", "turn_started", json!({"turnId": "t1"}));
+        let turn_seq = session.meta.lock().unwrap().last_seq;
+        said(&hub, &session, "FINAL: the report, said once");
+        for _ in 0..2 * LAST_TURN_SCAN {
+            hub.append(&session, "in", "tool_call_update", json!({"params": {"update": {}}}));
+        }
+        let mut turn =
+            crate::hub::TurnInfo::prompted("test", "work", "t1", "p1", crate::hub::Control::Local);
+        turn.turn_seq = turn_seq;
+        *session.turn.lock().unwrap() = Some(turn);
+        let cursor = seed(&hub, &session.id, None);
+        if !from_zero {
+            assert_eq!(cursor.seq, turn_seq - 1, "the seed skipped the running turn's start");
+        }
+        let cursor = if from_zero { Cursor { seq: 0, ..cursor } } else { cursor };
+        watch.cursors.insert(session.id.clone(), cursor);
+        let mut found = Vec::new();
+        for _ in 0..64 {
+            let (rows, more) = collect(&hub, &mut watch, &session.id).await.unwrap();
+            found.extend(rows);
+            if !more {
+                break;
+            }
+        }
+        assert!(found.is_empty(), "the turn has not ended yet: {found:?}");
+        *session.turn.lock().unwrap() = None;
+        hub.append(&session, "mux", "turn_result", json!({"turnId": "t1", "status": "completed"}));
+        for _ in 0..64 {
+            let (rows, more) = collect(&hub, &mut watch, &session.id).await.unwrap();
+            found.extend(rows);
+            if !more {
+                break;
+            }
+        }
+        found
+    };
+    let turn = wake(false, MatchIn::Turn).await;
+    assert_eq!(turn.len(), 1, "matchIn turn lost the earlier FINAL text: {turn:?}");
+    assert_eq!(turn, wake(true, MatchIn::Turn).await);
+    let start = wake(false, MatchIn::ReplyStart).await;
+    assert!(
+        start.is_empty(),
+        "replyStart read a reply before tool calls as the final one: {start:?}"
+    );
+    assert_eq!(start, wake(true, MatchIn::ReplyStart).await);
 }

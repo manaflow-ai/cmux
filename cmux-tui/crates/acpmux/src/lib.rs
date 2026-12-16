@@ -61,6 +61,7 @@ pub mod acpmux_mcp_names;
 pub mod adopt;
 pub mod adopt_live;
 pub mod adopt_replay;
+pub mod adopt_subagents;
 pub mod adopt_tools;
 pub mod agent;
 pub mod agent_card;
@@ -76,6 +77,8 @@ pub mod agent_login;
 pub mod agent_sandbox;
 pub mod agent_text;
 pub mod agent_tools;
+pub mod antigravity_transcript;
+pub mod artifact_store;
 mod artifacts_fs;
 pub mod artifacts_sync;
 pub mod attach;
@@ -93,6 +96,7 @@ pub mod bg_supervisor;
 pub(crate) mod bounded_child;
 pub mod build_info;
 pub mod byo_endpoint;
+pub(crate) mod cache_rebuild;
 pub mod caller_stats;
 pub mod capabilities;
 pub mod catalog;
@@ -241,6 +245,7 @@ pub mod fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
+pub(crate) mod forum_hosted_env;
 pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
@@ -262,16 +267,22 @@ pub mod github_rest_op;
 #[cfg(unix)]
 pub mod github_session_env;
 pub mod god_fixture;
+pub mod hook_owned_settings;
+pub mod hook_providers;
 pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
 pub mod journal_replay;
 pub(crate) mod kept_credential;
+/// A test run's own keyring for kept credentials (`tests/support/daemon_env.rs`).
+#[doc(hidden)]
+pub use kept_credential::{TEST_KEYRING_ENV, forget_test_keyring};
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
 pub(crate) mod pause_quiet;
+#[cfg(unix)]
 #[path = "cli/process_owner.rs"]
 pub mod process_owner;
 pub(crate) mod program_name;
@@ -280,6 +291,7 @@ pub mod spec_exec;
 pub mod stop_note;
 mod subscription_store;
 mod subscriptions;
+pub use subscriptions::openrouter::openrouter_login;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is
 /// never offered, and the command says so.
 #[cfg(not(unix))]
@@ -314,6 +326,7 @@ pub mod harness_health;
 pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
+pub(crate) mod harness_magic_keys;
 #[path = "cli/harness_secret.rs"]
 pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
@@ -332,6 +345,7 @@ mod home_writers_by_path_tests;
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
+pub mod host_label;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
@@ -351,6 +365,7 @@ pub mod hub_carrier_pipe_host;
 #[cfg(all(windows, feature = "hub-carrier"))]
 mod hub_carrier_session_windows;
 pub(crate) mod hub_origin;
+pub(crate) mod hub_parts;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
@@ -358,6 +373,7 @@ mod job;
 mod joined_model_plane;
 #[path = "server/peer_auth.rs"]
 pub mod peer_auth;
+pub mod projected_git_env;
 mod starter_session_marks;
 pub mod terminal_autocompact;
 pub mod turns_file;
@@ -458,6 +474,8 @@ pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
 pub mod peer_verbs;
+/// `_acpmux/remote.circuit`, the pipe host's redial of a pipe it holds (`remote_circuit.rs`).
+pub mod remote_circuit;
 pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
@@ -533,6 +551,9 @@ pub mod routes;
 pub mod rows;
 pub mod rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
+/// A long-lived child hands over to the build an update installed (RFD 0224).
+#[cfg(unix)]
+pub mod exe_handover;
 pub mod run_ask;
 pub mod run_elsewhere;
 pub mod sccache_env;
@@ -577,6 +598,7 @@ pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
+pub mod unattended_credentials;
 pub mod usage_limit;
 pub(crate) mod worker_lock;
 // The shadow admission verdict beside each placement and create (cmuxterm-hq#7342).
@@ -606,6 +628,7 @@ pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
+pub(crate) mod stop_continue;
 pub mod store;
 #[cfg(all(test, acpmux_tests_rest))]
 mod stress;
@@ -659,13 +682,18 @@ pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
 pub mod vault;
+#[cfg(target_os = "macos")]
+mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
 pub mod wire_size;
 pub mod wireguard;
+pub(crate) mod wireguard_config;
+pub(crate) mod worker_term;
 pub mod workflow_journal;
 pub mod workflow_reply;
 pub mod workflow_runs;
+pub(crate) mod workspace_roster;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
 pub mod write_behind;
