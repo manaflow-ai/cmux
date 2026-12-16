@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49718632422",
+  "recorded_at": "2026-12-16T04:40:15Z",
+  "reason": "cmux-tui 97c3fc349b28 changes the image's cmux-tui (pinned 498185027fba)",
+  "dry_run": false,
+  "cmux_tui": "97c3fc349b280eb5ba916adf4d75d335ca252ee9",
+  "fixes": [
+    {
+      "sha": "97c3fc349b280eb5ba916adf4d75d335ca252ee9",
+      "mergedAt": "2026-12-16T04:12:09Z",
+      "subject": "test(acpmux): give the adopted-agent restart test the quiet-respawn seam (#85153)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T04:40:15Z",
+    "snapshot_id": "sh-86c5c11f816144d0bdffb8bc9babcb91",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49718632422): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3e295d6ab5fa55b78618b965ec5f5953ed9b5d11",
+    "image": "cloud-native-auto-97c3fc34-49718632422-1",
+    "revision": "ci-49718632422-1",
+    "at": "2026-12-16T04:40:15Z"
+  },
+  "rolled_back": false
+}
