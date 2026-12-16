@@ -38,7 +38,7 @@ on:
         default: true
         type: boolean
       runner:
-        description: "Runner OS (auto follows MACOS_RUNNER_TESTS; on the 6vcpu macOS 26 default it takes the pool pull request CI would: an owned Mac with a free slot when CI_PR_POOL_OWNED is 1, else 6vcpu (auto never picks 12vcpu; choose it explicitly); glaeda-* are the owned Macs and record no video)"
+        description: "Runner OS (auto follows MACOS_RUNNER_TESTS; on the 6vcpu macOS 26 default it takes the pool pull request CI would: an owned Mac with a free slot when CI_PR_POOL_OWNED is 1, else 6vcpu (auto never picks 12vcpu; choose it explicitly); mac-* are the self-hosted macOS runners and record no video)"
         required: false
         default: "auto"
         type: choice
@@ -48,7 +48,7 @@ on:
           - blacksmith-6vcpu-macos-26
           - blacksmith-12vcpu-macos-26
           - blacksmith-6vcpu-macos-latest
-          - glaeda-std-xcode-27.2
+          - mac-std
 
 # run-name and the concurrency group cannot read job outputs, so they spell
 # `auto` as the 6vcpu default even when the runner job routes the run to
