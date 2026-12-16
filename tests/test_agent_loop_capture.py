@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """scripts/measure/agent-loop.py takes no screenshot on a screen nobody watches.
 
-Failure class (cmux23 and cmux39, 2026-12-16): the live-apply agent loop's banner read ran `screencapture -x` from the
+Failure class (two CI Macs, 2026-12-16): the live-apply agent loop's banner read ran `screencapture -x` from the
 runner job, macOS charged it to the runner's launcher and left a Screen Recording alert on the unattended Mac, over
 every later capture. The read is evidence only, so a CI or fleet run must not shoot at all.
 """
