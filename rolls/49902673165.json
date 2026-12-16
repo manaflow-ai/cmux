@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49902673165",
+  "recorded_at": "2026-12-16T21:09:37Z",
+  "reason": "cmux-tui e5b6c8c69f4d changes the image's cmux-tui (pinned 680e3c036a15)",
+  "dry_run": false,
+  "cmux_tui": "e5b6c8c69f4d020bffa35903a71a70090f4f488d",
+  "fixes": [
+    {
+      "sha": "6d739552b152672d3279b025b2af3af6189b5842",
+      "mergedAt": "2026-12-16T20:15:15+00:00",
+      "subject": "Fix acpmux shard-gate test cfgs (#85912)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T21:09:37Z",
+    "snapshot_id": "sh-d70b9476c6484f329238c08389defe32",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49902673165): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3906725ea67d2354025c2286067b47b03b862e77",
+    "image": "cloud-native-auto-e5b6c8c6-49902673165-1",
+    "revision": "ci-49902673165-1",
+    "at": "2026-12-16T21:09:37Z"
+  },
+  "rolled_back": false
+}
