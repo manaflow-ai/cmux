@@ -432,6 +432,9 @@ final class WorkspacesVolatilityRig: NSObject {
         /// `ws.model`, `ws.cell`, `ws.plan`, `ws.ls.*`) and the store's own writes (`store.write`).
         var stepMs: [String: Double] = [:]
         var stepMaxMs: [String: Double] = [:]
+        /// The list's named counts (`ListApplyProbe.count`: rows whose body ran, cells configured and
+        /// measured): how much of the screen one update redraws.
+        var counts: [String: Int] = [:]
         var applies = 0
         var applyMs: [Double] = []
         var writes = 0
@@ -689,6 +692,9 @@ final class WorkspacesVolatilityRig: NSObject {
     static let lateSamplesKept = 100_000
 
     private func startFrames() {
+        // Counts only: `counting` would also move an apply's layout into its own timing.
+        ListApplyProbe.shared.tallying = true
+        _ = ListApplyProbe.shared.takeCounts()
         let sampler = ChiefBenchStackSampler()
         sampler.start()
         self.sampler = sampler
@@ -709,6 +715,8 @@ final class WorkspacesVolatilityRig: NSObject {
         defer { record { $0.rigMs += (CACurrentMediaTime() - rigStart) * 1000 } }
         lastInterval = lastTimestamp.map { link.timestamp - $0 }
         let sampled = sampler?.takeFrame()
+        let counts = ListApplyProbe.shared.takeCounts()
+        if !counts.isEmpty { record { $0.counts.merge(counts, uniquingKeysWith: +) } }
         if let last = lastTimestamp {
             let interval = link.timestamp - last
             let expected = link.targetTimestamp - link.timestamp
@@ -1143,6 +1151,7 @@ final class WorkspacesVolatilityRig: NSObject {
         link?.invalidate()
         _ = sampler?.stop()
         sampler = nil
+        ListApplyProbe.shared.tallying = false
         if let busyObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), busyObserver, .commonModes) }
         if let commitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
         stopFeed()
@@ -1235,6 +1244,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.crossfades += l.crossfades
             total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
             total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
+            total.counts.merge(l.counts, uniquingKeysWith: +)
             total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
             total.driftExamples += l.driftExamples.prefix(max(0, 12 - total.driftExamples.count))
             total.applies += l.applies
@@ -1329,6 +1339,7 @@ final class WorkspacesVolatilityRig: NSObject {
                        "maxPt": l.motionMax.mapValues(round1), "examples": l.motionExamples],
             "droppedFrames": stats?.droppedFrames ?? 0,
             "stepMsPerS": l.stepMs.mapValues { round2($0 / wall) }, "stepMaxMs": l.stepMaxMs.mapValues(round2),
+            "countsPerS": l.counts.mapValues { round2(Double($0) / wall) },
             "writes": l.writes, "rigMsPerS": round2(l.rigMs / wall), "applies": l.applies, "appliesPerS": round1(Double(l.applies) / wall),
             "applyMs": ["n": apply.n, "p50": round2(apply.p50), "p99": round2(apply.p99), "max": round2(apply.max)],
             "memoryMB": ["start": round1(l.memoryStart), "max": round1(l.memoryMax), "end": round1(l.memoryEnd)],

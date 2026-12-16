@@ -58,9 +58,10 @@ for name in "${cases[@]}"; do
   )
   [ -n "$live" ] && env_args+=(DEVICECTL_CHILD_CMUX_MOBILE_LIST_LIVE_STRUCTURE="$live")
   echo "device.sh: $name"
-  # --console waits for the app to exit (the rig exits once it wrote its result).
+  # --console waits for the app to exit (the rig exits once it wrote its result). The `--` keeps
+  # devicectl from reading the app's own arguments (`-cmux-mobile-tab`) as its options.
   env "${env_args[@]}" xcrun devicectl device process launch --terminate-existing --console --device "$device" \
-    "$bundle" -cmuxMobile.setupComplete YES -cmux-mobile-tab workspaces -cmux-mobile-no-restore > "$out/$name.console.txt" 2>&1 || true
+    "$bundle" -- -cmuxMobile.setupComplete YES -cmux-mobile-tab workspaces -cmux-mobile-no-restore > "$out/$name.console.txt" 2>&1 || true
   rm -f "$json"
   xcrun devicectl device copy from --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source Library/Caches/volatility.json --destination "$out/$name.json" >/dev/null
