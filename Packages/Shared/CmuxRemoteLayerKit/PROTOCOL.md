@@ -417,7 +417,8 @@ any of them add itself.
 - An embedded cmux (`--remote-layer-listen`) is a whole cmux: whoever connects sees all of it and drives it as the
   person would. Its socket takes only a process whose running code is that cmux's own app, by the process's audit
   token and checked by its code signature as cmux checks a helper's (whole on disk when it runs with the hardened
-  runtime), and closes any other. Any other process of the person's is refused, as is another build or channel of cmux.
+  runtime), and closes any other. Any other process of the person's is refused, as is another channel or DEV tag of
+  cmux (another app); a release build signed by cmux's team takes its own app's other versions too.
 
 ## Using the Swift SDK
 
@@ -477,7 +478,7 @@ An app that already has its own `NSApplication` keeps it (its views then draw as
 `start(listen:)` instead of `run()`. cmux itself is one: started with `--remote-layer-listen PATH`, a cmux moves its
 main window's content into a helper listening at `PATH` and leaves the screen, and another cmux of the same app shows
 it with `cmux helper open --socket PATH`. Its code signature is cmux's own, so it needs no adding; and its socket takes
-only that app's code (see [Isolation and safety](#isolation-and-safety)): another build or channel cannot show it. Give
+only that app's code (see [Isolation and safety](#isolation-and-safety)): another channel or DEV tag cannot show it. Give
 it its own state, settings and socket (`CMUX_NEXT_STATE_ROOT`, `CMUX_NEXT_CONFIG_FILE`, `CMUX_NEXT_SOCKET_PATH`) and
 `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: one copy of an app runs per user, and a second copy without it hands off to the
 first and exits. A copy of the same build also shares the first one's terminal daemon (its session is named by the

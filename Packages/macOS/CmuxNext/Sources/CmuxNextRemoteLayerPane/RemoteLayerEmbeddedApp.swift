@@ -14,8 +14,8 @@ import CmuxRemoteLayerKit
 ///
 /// Whoever connects sees all of this cmux and drives it as the person would, so only this app may: the socket takes a
 /// process whose running code is this app's, by its signature and whole (``admits(_:ownCode:)``), and closes any other,
-/// as the cmux that attaches checks the code listening. Another build or channel of cmux is other code: it cannot show
-/// this one.
+/// as the cmux that attaches checks the code listening. Another channel or DEV tag of cmux is another app: it cannot
+/// show this one.
 /// ``RemoteLayerPanes/embedded`` is the app's one.
 @MainActor
 public final class RemoteLayerEmbeddedApp {
