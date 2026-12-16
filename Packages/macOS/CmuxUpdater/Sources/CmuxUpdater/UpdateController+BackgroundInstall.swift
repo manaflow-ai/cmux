@@ -171,7 +171,7 @@ extension UpdateController {
     /// (``UpdateActionDelegate/updaterDefersAutomaticInstall(until:)``). Replacing it then only
     /// downloads the next build again while this one still waits.
     public var isHoldingAutomaticInstall: Bool {
-        driver.heldAutomaticRelaunch != nil || driver.relaunchGate.isWaiting
+        false
     }
 
     /// With ``installsUpdatesInBackground``: whether a found update downloads at once (true,
