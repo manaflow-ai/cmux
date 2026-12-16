@@ -120,7 +120,9 @@ struct SubagentGroupCard: View {
                 Image(systemName: "person.2.wave.2").font(.system(size: 14))
                 Text("\(agents.count) subagents", bundle: .module).font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(running > 0 ? "\(running) running" : "Done")
+                Text(running > 0
+                     ? String(localized: "mobile.agentChat.subagents.running", defaultValue: "\(running) running", bundle: .module)
+                     : AgentSubagent.State.completed.label)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
