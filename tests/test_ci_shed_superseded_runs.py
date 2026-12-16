@@ -15,6 +15,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 SCRIPT = ROOT / "scripts/ci/shed_superseded_runs.py"
 WORKFLOW = ROOT / ".github/workflows/ci-shed-superseded-runs.yml"
 if str(SCRIPT.parent) not in sys.path:
@@ -400,7 +402,7 @@ class QueueReadTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.job = self.doc["jobs"]["shed"]
+        self.job = workflow_jobs.jobs(self.doc)["shed"]
 
     def test_scheduled_every_ten_minutes_and_dispatchable(self):
         on = self.doc.get("on", self.doc.get(True))
@@ -408,7 +410,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("workflow_dispatch", on)
 
     def test_runs_on_owned_label_never_blacksmith_or_hosted(self):
-        runs_on = self.job["runs-on"]
+        runs_on = workflow_jobs.single_runs_on(self.job)
         self.assertEqual(runs_on, "cmux-need-gate-control")  # CI_CONTROL_RUNNER's label, as a literal (cmux#53974)
         self.assertNotIn("vars.", runs_on)
         for bad in ("blacksmith", "ubuntu-", "RUNNER_POOLS", "LINUX_RUNNER", "cmux-fleet-linux"):
@@ -417,7 +419,7 @@ class WorkflowTests(unittest.TestCase):
     def test_token_scope_and_serialized_sweeps(self):
         self.assertEqual(self.doc["permissions"], {})
         self.assertEqual(self.job["permissions"], {"actions": "write", "contents": "read"})
-        self.assertEqual(self.job["environment"], {"name": "ci-bot", "deployment": False})
+        self.assertEqual(workflow_jobs.environment_spec(self.job), {"name": "ci-bot", "deployment": False})
         self.assertEqual(self.doc["concurrency"]["cancel-in-progress"], False)
 
     def test_shed_uses_app_token_with_workflow_fallback(self):

@@ -32,6 +32,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github/workflows"
 
 PR_EVENTS = {"pull_request", "pull_request_target"}
@@ -71,7 +73,8 @@ def needs_of(job: dict) -> list[str]:
 def reads_opt_in(job: dict) -> bool:
     if PR_OPT_IN.search(str(job.get("if", ""))):
         return True
-    envs = [job.get("env") or {}] + [
+    # What the job's steps start from: the workflow env it inherits (a Job's), then its own.
+    envs = [workflow_jobs.effective_env(None, job)] + [
         (step.get("env") or {}) for step in job.get("steps") or [] if isinstance(step, dict)
     ]
     return any(PR_OPT_IN.search(str(value)) for env in envs for value in env.values())

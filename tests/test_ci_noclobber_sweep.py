@@ -139,6 +139,11 @@ ALLOWED = {
         "removal of the tag's compatibility link: bytes_in_path and rm read the entry, never write through it",
     ("scripts/cleanup-dev-builds.sh", '"/tmp/cmux-${tag}.tar" \\'):
         "removal of a tag's old build archive by name; nothing is written there",
+    ("scripts/dev-build-dedup.py", 'Path(f"/tmp/cmux-{tag}"),'):
+        "housekeeping removal of the tag's compatibility link or folder by name (the same removal cleanup-dev-builds.sh "
+        "does); the entry is unlinked or rmtree'd, never written through",
+    ("scripts/dev-build-dedup.py", 'Path(f"/tmp/cmux-{tag}.tar"),'):
+        "housekeeping removal of a tag's old build archive by name; nothing is written there",
     ("scripts/ci/cmux-next-ios-sim.sh", 'if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag"', 1):
         "the -L test of the run's own tag link: it reads the entry, never writes through it",
     ("scripts/ci/cmux-next-ios-sim.sh", 'if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag"', 2):

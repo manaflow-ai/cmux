@@ -38,6 +38,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 ATTEST = "actions/attest-build-provenance@"
 
@@ -257,7 +259,7 @@ class DispatchesHaveASpareToken(unittest.TestCase):
     def test_each_request_job_moves_a_refused_call_to_the_bot_token(self) -> None:
         for name in SPARE_DISPATCHERS:
             job = self.jobs[name]
-            self.assertEqual(job.get("environment", {}).get("name"), "ci-routing-agent", name)
+            self.assertEqual((workflow_jobs.environment_spec(job) or {}).get("name"), "ci-routing-agent", name)
             steps = job["steps"]
             mints = [s for s in steps if str(s.get("uses", "")).startswith(MINT)]
             self.assertEqual(len(mints), 1, name)

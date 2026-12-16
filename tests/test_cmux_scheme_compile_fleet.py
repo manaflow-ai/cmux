@@ -16,6 +16,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 
 
@@ -47,7 +49,7 @@ class Workflow(unittest.TestCase):
         # A Linux build-fleet label, or the same label behind the Linux overflow switch (cmux#77009 shape):
         # either way the job never takes a Mac.
         # cmux#79936 put the job's own CI_LINUX_SPLIT label first and forks on a hosted Ubuntu runner: still Linux only.
-        self.assertIn(self.fleet["runs-on"], (
+        self.assertIn(workflow_jobs.single_runs_on(self.fleet), (
             "cmux-linux", "${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
             "fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/cmux-scheme-compile-fleet'] || "

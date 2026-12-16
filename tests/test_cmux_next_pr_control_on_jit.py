@@ -22,9 +22,8 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-import yaml
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import workflow_jobs; import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
 LABEL = "cmux-linux"
@@ -44,22 +43,31 @@ def one_label(runs_on: str) -> bool:
     return "vars." not in runs_on and runs_on.rstrip().endswith(ONE_LABEL_TAIL)
 
 
+def routes(job) -> list[str]:
+    """Every runs-on the job can take, matrix expanded; a matrix nothing resolves fails the read instead of passing."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None:
+        raise workflow_jobs.UnresolvedRunsOn(f"runs-on {workflow_jobs.runs_on(job)!r}: a matrix value cannot be resolved")
+    return cells
+
+
 class PrControlOnJit(unittest.TestCase):
     def setUp(self) -> None:
-        self.jobs = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        self.jobs = workflow_jobs.jobs(WORKFLOW)
 
     def test_each_hop_takes_the_pool_on_a_same_repo_pr_attempt_1_after_fork_and_push(self) -> None:
         for name in HOPS:
             with self.subTest(job=name):
-                if one_label(self.jobs[name]["runs-on"]):
+                runs_on = workflow_jobs.single_runs_on(self.jobs[name])
+                if one_label(runs_on):
                     continue
-                head = self.jobs[name]["runs-on"].removeprefix("${{ ").removeprefix(FORK).removeprefix(PUSH)
+                head = runs_on.removeprefix("${{ ").removeprefix(FORK).removeprefix(PUSH)
                 self.assertTrue(head.startswith(ARM), f"{name}: the PR control arm comes before any pool")
 
     def test_a_fork_never_reaches_the_label(self) -> None:
         for name in HOPS:
             with self.subTest(job=name):
-                runs_on = self.jobs[name]["runs-on"]
+                runs_on = workflow_jobs.single_runs_on(self.jobs[name])
                 if runs_on.startswith("${{ " + FORK):
                     continue
                 self.assertIn("head.repo.full_name == github.repository", runs_on)
@@ -67,18 +75,19 @@ class PrControlOnJit(unittest.TestCase):
     def test_only_the_hops_send_a_pull_request_to_the_label(self) -> None:
         for name, job in self.jobs.items():
             with self.subTest(job=name):
-                runs_on = str(job.get("runs-on", ""))
-                if name in HOPS and one_label(runs_on):
-                    # A one-label hop may keep its PR control arm: it names the same label as its tail.
-                    self.assertLessEqual(runs_on.count(ARM), 1)
-                else:
-                    self.assertEqual(runs_on.count(ARM), 1 if name in HOPS else 0)
+                for runs_on in routes(job):
+                    if name in HOPS and one_label(runs_on):
+                        # A one-label hop may keep its PR control arm: it names the same label as its tail.
+                        self.assertLessEqual(runs_on.count(ARM), 1)
+                    else:
+                        self.assertEqual(runs_on.count(ARM), 1 if name in HOPS else 0)
 
     def test_no_pull_request_arm_names_the_jit_label(self) -> None:
         jit_arm = ARM.replace(f"'{LABEL}'", f"'{JIT_LABEL}'")
         for name, job in self.jobs.items():
             with self.subTest(job=name):
-                self.assertNotIn(jit_arm, str(job.get("runs-on", "")))
+                for runs_on in routes(job):
+                    self.assertNotIn(jit_arm, runs_on)
 
 
 if __name__ == "__main__":
