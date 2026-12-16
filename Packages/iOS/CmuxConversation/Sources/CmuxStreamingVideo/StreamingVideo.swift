@@ -13,7 +13,8 @@ import os
 /// it travels through every surface the way a file URL does (an attachment's `url`, an artifact's
 /// `.file`), and each surface opens it with ``asset(for:)`` / ``player(for:)``, never
 /// `AVPlayer(url:)` or `AVURLAsset(url:)` directly.
-public enum StreamingVideo {
+public struct StreamingVideo {
+    public init() {}
     public static let scheme = "cmux-stream"
 
     static let log = Logger(subsystem: "dev.cmux.mobile", category: "streaming-video")
@@ -172,7 +173,8 @@ enum StartTiming {
 
 /// What part of a video has arrived, as fractions of its length: the lighter bar a scrubber draws
 /// behind its played part (``AVPlayerItem/loadedTimeRanges``).
-public enum StreamingVideoBuffer {
+public struct StreamingVideoBuffer {
+    public init() {}
     /// The item's loaded ranges as sorted, merged fractions of `duration` in 0...1.
     public static func fractions(loaded: [CMTimeRange], duration: CMTime) -> [ClosedRange<Double>] {
         let total = duration.seconds

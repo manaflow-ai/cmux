@@ -49,7 +49,8 @@ extension StreamingVideoError: LocalizedError {
 /// 8 s at 100 Mbit/s and over 80 s through a 10 Mbit/s relay) while a stream's first frame stays
 /// near one megabyte away. At phone bit rates 4 MiB is 3 to 8 seconds of video, so every clip
 /// longer than a few seconds streams.
-public enum StreamingVideoPolicy {
+public struct StreamingVideoPolicy {
+    public init() {}
     /// 4 MiB.
     public static let defaultMinimumBytes: Int64 = 4 << 20
 
