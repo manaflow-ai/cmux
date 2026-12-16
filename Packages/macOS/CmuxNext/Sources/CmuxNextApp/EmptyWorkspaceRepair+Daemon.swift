@@ -25,10 +25,6 @@ extension EmptyWorkspaceRepair {
             if case .connected = daemon.store.connectionState { return true }
             return false
         }, epoch: { [weak daemon] in daemon?.store.connectionEpoch ?? 0 },
-        isLive: { [weak daemon] in daemon?.store.isLoaded ?? false })
-        createConversation = { [weak daemon] request in
-            guard let connection = daemon?.connection else { throw DaemonError.notConnected }
-            return try await connection.newFirstTab(request, until: .now.advanced(by: .seconds(30))).surface
-        }
+        isLive: { [weak daemon] in daemon?.store.isLoaded ?? false }, connection: { [weak daemon] in daemon?.connection })
     }
 }

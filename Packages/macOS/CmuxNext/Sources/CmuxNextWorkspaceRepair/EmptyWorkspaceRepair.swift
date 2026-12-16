@@ -83,7 +83,7 @@ public final class EmptyWorkspaceRepair {
     @ObservationIgnored private var everPopulated: Set<WorkspaceKey> = []
     /// The daemon store's connection epoch. Tests replace it.
     /// Explicit New may create the chat page; crash recovery still creates a terminal.
-    @ObservationIgnored public var createConversation: (@MainActor (NewConversationTabRequest) async throws -> SurfaceID)?
+    @ObservationIgnored var createConversation: @MainActor (NewConversationTabRequest) async throws -> SurfaceID
     @ObservationIgnored public var createFirst: (@MainActor (WorkspaceKey) async throws -> SurfaceID?)?
 
     @ObservationIgnored public var epoch: @MainActor () -> Int
@@ -118,7 +118,12 @@ public final class EmptyWorkspaceRepair {
                 cause: @escaping @MainActor (WorkspaceKey) async -> EmptiedWorkspaceCause,
                 canCreate: @escaping @MainActor () -> Bool,
                 epoch: @escaping @MainActor () -> Int,
-                isLive: @escaping @MainActor () -> Bool) {
+                isLive: @escaping @MainActor () -> Bool,
+                connection: @escaping @MainActor () -> DaemonConnection? = { nil }) {
+        createConversation = { request in
+            guard let connection = connection() else { throw DaemonError.notConnected }
+            return try await connection.newFirstTab(request, until: .now.advanced(by: .seconds(30))).surface
+        }
         self.create = create
         self.close = close
         self.cause = cause
@@ -341,10 +346,10 @@ public final class EmptyWorkspaceRepair {
         guard states[key] == nil, canCreate() else { return }
         clearFailure(key)
         if let conversation {
-            guard let createConversation, let workspace = store?.workspaces.first(where: { $0.key == key }) else { return }
+            guard let workspace = store?.workspace(key: key) else { return }
             let request = NewConversationTabRequest(conversation: conversation, workspace: workspace.handle,
                                                     origin: "cmux-next-dock", mutationID: UUID().uuidString)
-            createTab(key, create: { _ in try await createConversation(request) }, created: created)
+            createTab(key, create: { [createConversation] _ in try await createConversation(request) }, created: created)
         } else {
             createTab(key, create: terminal ? create : createFirst ?? create, created: created)
         }

@@ -170,7 +170,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         _ = contentView
         let fallbackCreate = emptyWorkspaceRepair.create
         emptyWorkspaceRepair.createFirst = { [weak services, weak daemon] key in
-            guard let services, let daemon, let workspace = daemon.store.workspaces.first(where: { $0.key == key }) else { throw DaemonError.notConnected }
+            guard let services, let daemon, let workspace = daemon.store.workspace(key: key) else { throw DaemonError.notConnected }
             // Another machine's empty workspace gets a terminal: its chats start only when asked (cx-k21v).
             guard services.agentTabs.opensFirstPage(on: daemon) else { return try await fallbackCreate(key) }
             return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services)

@@ -62,7 +62,7 @@ import Testing
                                           canCreate: { true }, epoch: { 1 }, isLive: { true })
         let key = WorkspaceKey(rawValue: "ws-2")
         repair.keepsEmpty = { $0 == key }
-        let dock = try #require(store.workspaces.first { $0.key == key })
+        let dock = try #require(store.workspace(key: key))
         let calls = Count(), focused = Count()
         repair.createConversation = { request in
             calls.value += 1
