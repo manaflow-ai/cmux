@@ -2667,6 +2667,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     late.append(id)
                     continue
                 }
+                // A row of a turn already in the list that changed (a turn ending under a streaming chat) and whose
+                // long agent message is laid out off the main thread from now: it keeps the height it shows and is
+                // measured with the waiting rows, once its layout is there. Measured here, the layout took 13 to
+                // 18 ms of the frame (the chat bench's stream pass). Its text did not change, so neither does its height.
+                if committedTurns.contains(turnID), let shown = layout.height(of: id), !steady.bodyIsReady(row, width: cellWidth) {
+                    turn.items[position].estimate = shown
+                    late.append(id)
+                    ChatPerfSignal.count("chat.bodyLate")
+                    continue
+                }
                 budget -= 1
                 var item = turn.items[position]
                 if lookup.eligible(row), let native = lookup.layouts.makeNow(row, revision: item.revision, expanded: lookup.expanded(id)) {

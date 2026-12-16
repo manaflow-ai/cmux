@@ -56,7 +56,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     }
 
     @MainActor private static func remember(_ key: Supported, draws: Bool) {
-        if supported.count > 64 { supported.removeAll() }
+        if supported.count > 256 { supported.removeAll() }
         supported[key] = draws
     }
 
@@ -121,7 +121,12 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     }
 
     @MainActor private static func keep(_ layout: Drawn, _ key: Key) {
-        if layouts.count > 48 { layouts.removeAll() }
+        // The oldest goes first. Dropping all of them at once (as before) dropped the ones on screen and the
+        // ones laid out ahead with them, so a row was laid out again on the main thread when it was measured.
+        if layouts[key] == nil {
+            kept.append(key)
+            if kept.count > keptLimit { layouts[kept.removeFirst()] = nil }
+        }
         layouts[key] = layout
     }
 
@@ -138,6 +143,9 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         var wrapCode: Bool
     }
     @MainActor private static var layouts: [Key: Drawn] = [:]
+    /// The kept layouts' keys, oldest first, and how many are kept (a 16 KB message's layout is about 100 KB).
+    @MainActor private static var kept: [Key] = []
+    static let keptLimit = 64
 
     /// Works out off the main thread whether `text` draws here and its layout at `width`, so the frame that
     /// first shows it (a folded notice opened: up to 8 KB of command output) only places views. Its parse,
