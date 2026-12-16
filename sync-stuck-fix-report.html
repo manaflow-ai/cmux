@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>cmux NEXT sync stuck fix</title>
+<style>body{font:16px system-ui;max-width:900px;margin:40px auto;line-height:1.5;color:#222}code,pre{background:#f3f4f6;padding:.2em .4em;border-radius:4px}pre{padding:16px;overflow:auto}h1{margin-bottom:.2em}.note{background:#fff7ed;padding:12px;border-left:4px solid #f97316}</style>
+<h1>Sync stuck after update</h1>
+<p><strong>Branch</strong> <code>sync-stuck-fix</code> at <code>6caa98f7e4e69</code>. The PR and fleet build links are added here after GitHub accepts the push.</p>
+<h2>Cause</h2>
+<p>After an update, an older app can still own the channel control socket. The new app starts its daemon and renders reads, but <code>ControlService.start</code> throws <code>addressInUse</code>. <code>AppDelegate</code> logged and swallowed that error, so the new router never registered the daemon-backed <code>sync</code> barrier. CLI mutations reached the old app, whose connection was stale or unavailable. The CLI retried the <code>not_run</code> response for about 45 seconds. Sparkle's installing phase was process-local, so a stuck old app also kept it indefinitely.</p>
+<h2>Reproduction</h2>
+<ol><li>Start NIGHTLY with a live daemon and an agent session.</li><li>Start an older app copy that owns the NIGHTLY control socket, then let a newer update launch beside it.</li><li>Confirm the newer app can read the daemon while the socket owner remains the older process.</li><li>Run a mutation with <code>after: "sync"</code>. It returns <code>after: "sync" is not available yet; retry</code> until the retry budget expires.</li><li>Leave the updater in <code>installing</code> without a relaunch. The old process keeps the phase and owner alive.</li></ol>
+<h2>Fix</h2>
+<ul><li>On a live socket collision, identify the owner and only recover when its reported bundle/build differs from the current app. Ask that stale UI owner to terminate gracefully, wait once for its listener to close, then bind the new router. The daemon and terminal hosts remain separate and keep agents alive.</li><li>When the install watchdog gives up, clear the app-owned override to <code>idle</code> so a permanently stuck Sparkle <code>installing</code> phase cannot block a later lifecycle.</li><li>Added behavior tests for stale-owner decisions and timed-out install recovery.</li></ul>
+<h2>Validation</h2>
+<pre>python3 -I scripts/cmux-next-affected.py --root . --files /tmp/sync-stuck-fix-files.txt --json
+swift package test: routed through cmux-next receipts for Packages/macOS/CmuxNext (fleet)
+git diff --check: passed</pre>
+<p>The affected map selected the <code>CmuxNext</code> Swift package only. The authoritative package run was submitted through the fleet receipts tool and is recorded in the final PR once its job completes.</p>
+<h2>Recovery without killing agents</h2>
+<p>From a terminal served by the current cmux, run <code>cmux daemon restart</code> or <code>cmux daemon restart --session &lt;name&gt;</code>. This replaces the daemon owner while adopting terminal hosts. Use the app's <em>Restart cmux-tui</em> recovery action when it appears. Do not use <code>--end-terminals</code> and do not kill cmux or agent processes. If the app control socket itself is owned by an old app, relaunch the current NIGHTLY once so the guarded stale-owner handoff can reclaim the UI listener.</p>
+<h2>Proof</h2>
+<p>This change is code and test coverage only. No GUI build was launched, so there are no screenshots or video frames to embed. The required fleet dev build is requested after the PR is opened.</p>
