@@ -129,6 +129,8 @@ RUN_WAIT_SECONDS = 25 * 60
 # connection was reset 61 s in, the downloader's own retry was killed at the old 120 s budget, and nightly-next-one
 # compiled the same commit for itself.
 DOWNLOAD_WAIT_SECONDS = 10 * 60
+# One GitHub download try of a delta basis; a stalled try is replaced by a fresh one inside the budget.
+BASIS_TRY_SECONDS = float(os.environ.get("NIGHTLY_PREBUILD_BASIS_TRY_SECONDS", "120"))
 # When the signer may not compile (the off-signer build, Leo 2026-12-08), a timed-out download fails the nightly, so
 # there is no compile to leave time for: the download gets the mandatory artifacts' budget. Run 48486480319's
 # nightly-next-one failed at 120 s on an archive its prebuild took 146 s to upload.
@@ -1835,13 +1837,29 @@ def _fetch_basis_archive(basis: dict, dest: Path, timeout: float) -> Path:
     pool_token = (os.environ.get("CI_POOL_GH_TOKEN") or "").strip()
     if pool_token and not dl_env.get("GH_TOKEN"):
         dl_env["GH_TOKEN"] = pool_token
-    run_bounded(
-        [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
-         "--name", basis_artifact, "--run-id", basis_run_id, "--out", str(gh_dir)],
-        check=True,
-        timeout=remaining("GitHub basis artifact download"),
-        env=dl_env,
-    )
+    # A cold signer's basis download stalls on the last range of GitHub's artifact store (runs 49797616842 and
+    # 49781451960, 2026-12-16: "reading the answer: nothing for 30 s; range remains", then nothing until the whole
+    # 600 s budget ended, the signer failed and the NIGHTLY lagged 60-110 min). One try used the whole budget, so
+    # a stalled connection was never replaced by a fresh one. Each try is bounded by BASIS_TRY_SECONDS; a stalled
+    # or failed try starts over in a clean directory until the budget is spent.
+    attempt = 0
+    while True:
+        attempt += 1
+        left = remaining("GitHub basis artifact download")
+        shutil.rmtree(gh_dir, ignore_errors=True)
+        gh_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            run_bounded(
+                [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
+                 "--name", basis_artifact, "--run-id", basis_run_id, "--out", str(gh_dir)],
+                check=True,
+                timeout=min(left, BASIS_TRY_SECONDS),
+                env=dl_env,
+            )
+            break
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            print(f"::warning title=nightly prebuild::basis download try {attempt} failed "
+                  f"({type(error).__name__}); starting a fresh one", file=sys.stderr)
     candidate = gh_dir / ARCHIVE_NAME
     if not candidate.is_file():
         raise reuse.reuse.Miss(f"basis artifact {basis_artifact} (run {basis_run_id}) has no {ARCHIVE_NAME}")

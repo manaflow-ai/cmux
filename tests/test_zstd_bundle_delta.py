@@ -315,6 +315,31 @@ class NightlyPrebuildDeltaHandoffTests(unittest.TestCase):
         fetch_basis.assert_called_once()
         self.assertEqual(tree_digest(out2), tree_digest(self.prod2))
 
+    def test_basis_github_download_restarts_a_stalled_try(self) -> None:
+        """A basis download that stalls is replaced by a fresh try, not left to spend the whole budget."""
+        from unittest.mock import patch
+
+        payload = b"basis-archive"
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append(kwargs["timeout"])
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            out = Path(command[command.index("--out") + 1])
+            (out / self.pb.ARCHIVE_NAME).write_bytes(payload)
+            return subprocess.CompletedProcess(command, 0)
+
+        basis = {"archive_sha256": hashlib.sha256(payload).hexdigest(), "run_id": "1", "artifact": "a"}
+        env = {"GITHUB_REPOSITORY": self.REPO, "CI_CACHE_R2_PUBLIC_URL": ""}
+        with patch.dict(os.environ, env), \
+                patch.object(self.pb, "_fetch_basis_via_peer", return_value=None), \
+                patch.object(self.pb, "run_bounded", side_effect=fake_run):
+            got = self.pb._fetch_basis_archive(basis, self.dir / "fetch", 600.0)
+        self.assertEqual(got.read_bytes(), payload)
+        self.assertEqual(len(calls), 2)
+        self.assertLessEqual(calls[0], self.pb.BASIS_TRY_SECONDS)
+
     def test_builder_falls_back_to_full_on_unconfirmed_basis_high_ratio_or_opt_out(self) -> None:
         from unittest.mock import patch
 
