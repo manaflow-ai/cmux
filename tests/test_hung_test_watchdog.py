@@ -94,7 +94,7 @@ class TestProgressParserTests(unittest.TestCase):
     def test_parameterized_test_cases_are_not_misread_as_hung_tests(self) -> None:
         state = progress_after("""
             ◇ Test rejectsPeerAddresses(_:) started.
-            ◇ Test case passing 1 argument addresses → ["100.64.0.234", "203.0.113.10"] to rejectsPeerAddresses(_:) started.
+            ◇ Test case passing 1 argument addresses → ["100.71.210.41", "203.0.113.10"] to rejectsPeerAddresses(_:) started.
             ◇ Test case passing 1 argument addresses → ["not-an-address"] to rejectsPeerAddresses(_:) started.
             ✔ Test rejectsPeerAddresses(_:) with 2 test cases passed after 0.146 seconds.
             ◇ Test decodes(url:kind:) started.
