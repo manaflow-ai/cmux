@@ -61,6 +61,7 @@ public struct TerminalScrollModel: Equatable, Sendable {
         touchedBottom = false
         movedUp = false
         lastOffsetY = nil
+        firstOffsetY = nil
         state = .interacting(startedFollowing: isFollowing || (isInteracting && startedFollowing))
     }
 
@@ -71,6 +72,7 @@ public struct TerminalScrollModel: Equatable, Sendable {
     /// The page moved under a finger or a deceleration.
     public mutating func scrolled(offsetY: CGFloat, bottomOffsetY: CGFloat) {
         guard isInteracting else { return }
+        if firstOffsetY == nil { firstOffsetY = offsetY }
         // The direction counts above the bottom edge only: a bounce back
         // from past the end is not a move up.
         if let last = lastOffsetY, offsetY < bottomOffsetY - 0.5 {
@@ -88,10 +90,15 @@ public struct TerminalScrollModel: Equatable, Sendable {
     public mutating func settled(offsetY: CGFloat, bottomOffsetY: CGFloat, layout: TerminalDocumentLayout?, rowHeight: CGFloat) {
         guard isInteracting else { return }
         guard let layout, rowHeight > 0 else { state = .following; return }
-        let slack = (movedUp ? Self.pulledUpSlackRows : touchedBottom ? Self.touchedBottomSlackRows : Self.followSlackRows) * rowHeight
+        // Pulled up: the page rests above where the gesture began by the slack at least. Rows that
+        // arrived under a finger that barely moved, or under a bounce back from past the end, grow
+        // the distance to the bottom without the reader having gone anywhere: those follow as before.
+        let pulledUp = movedUp && (firstOffsetY.map { offsetY <= $0 - Self.pulledUpSlackRows * rowHeight } ?? false)
+        let slack = (pulledUp ? Self.pulledUpSlackRows : touchedBottom && !movedUp ? Self.touchedBottomSlackRows : Self.followSlackRows) * rowHeight
         touchedBottom = false
         movedUp = false
         lastOffsetY = nil
+        firstOffsetY = nil
         if offsetY >= bottomOffsetY - slack {
             state = .following
         } else {

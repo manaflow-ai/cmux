@@ -1868,6 +1868,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 replayRowsEpoch &+= 1
                 placeAwaitsRows = false
                 reportOverdue = false
+                // A new mirror: the next row count is its first (not a change from the last mirror's),
+                // and whether it is full is learned again (a reattach's replay can hold far fewer rows).
+                reportAcrossReset = true
+                mirrorFull = nil
                 rebuildAwaitsReport = false
                 olderFetchOut = false
                 let held = !model.isTUI && document != nil && gestureOwnsPage && scroll.isInteracting
@@ -2241,7 +2245,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         probeCount("history-prune")
         #endif
         // Not a reflow's shrink (the grid's columns changed since the last report).
-        if reportColumns == surface.grid.columns { mirrorFilled("its oldest \(rows) rows were pruned for newer ones") }
+        // Nor a clear and reprint (`ESC[3J`: most of the rows go; a prune for newer rows takes a page of them).
+        if reportColumns == surface.grid.columns, rows < scrollbar.total { mirrorFilled("its oldest \(rows) rows were pruned for newer ones") }
         scroll.shiftRows(by: -rows)
         presentedTop -= rows
         viewportTop = max(0, viewportTop - rows)
@@ -2367,7 +2372,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var reportColumns = 0
     /// An older-rows fetch still to be judged: the history rows the mirror held when it was
     /// asked for, and whether its replay is parsed.
-    private var olderFetch: (rowsBefore: Int, parsed: Bool)?
+    private var olderFetch: (rowsBefore: Int, parsed: Bool, short: Bool)?
 
     /// History rows the mirror holds above the Mac's screen, blank ones too.
     private var mirrorHistoryRows: Int {
@@ -2391,12 +2396,27 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// that went over the limit by less is followed by one more, which is not kept at all.
     /// A row count read before the replay's own report is put right by that report:
     /// `scrollbarReported`.)
+    ///
+    /// "Kept" is final at once (counts only grow). "Not kept" is said at the second count, or when
+    /// the fallback for a report that never comes is up: the first count heard after the last
+    /// batch can be one taken inside the replay (`placeRebuiltRows`), and a mirror taken for full
+    /// on it refused the fetch a reader's place was waiting for.
     private func judgeOlderFetch() {
         guard let fetch = olderFetch, fetch.parsed, !replayGate.isReplaying else { return }
-        olderFetch = nil
-        guard !model.isTUI, model.session.historyRowsOmitted > 0, let asked = model.session.historyRowsAsked else { return }
+        guard !model.isTUI, model.session.historyRowsOmitted > 0, let asked = model.session.historyRowsAsked else {
+            olderFetch = nil
+            return
+        }
         let brought = asked - fetch.rowsBefore, kept = mirrorHistoryRows - fetch.rowsBefore
-        guard brought > 0, kept * 4 < brought * 3 else { return }
+        guard brought > 0, kept * 4 < brought * 3 else {
+            olderFetch = nil
+            return
+        }
+        guard fetch.short || reportOverdue else {
+            olderFetch?.short = true
+            return
+        }
+        olderFetch = nil
         mirrorFilled("it kept \(kept) of the \(brought) older rows a fetch brought", asked: asked)
     }
 
@@ -2406,7 +2426,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard !mirrorIsFull, olderFetch?.parsed != true else { return false }
         let before = mirrorHistoryRows
         guard model.session.loadOlderHistory() else { return false }
-        olderFetch = (before, false)
+        olderFetch = (before, false, false)
         return true
     }
     /// The still is the surface's own, in the scroll view: it moves with the rows under a
@@ -2448,7 +2468,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
               !mirrorIsFull, olderFetch?.parsed != true else { return false }
         let before = mirrorHistoryRows
         guard model.session.loadOlderHistory(holding: heldHistoryRows, wanting: more) else { return false }
-        olderFetch = (before, false)
+        olderFetch = (before, false, false)
         olderFetchOut = true
         olderAskedAt = CACurrentMediaTime()
         sizingLog.notice("older rows asked \(why, privacy: .public): \(Int(self.scrollView.contentOffset.y + self.scrollView.contentInset.top), privacy: .public) pt below the oldest of \(self.scrollbar.total, privacy: .public) rows, at \(Int(self.pageSpeed.speed), privacy: .public) pt/s (pace \(Int(self.pageSpeed.pace), privacy: .public))")
@@ -2597,8 +2617,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let epoch = replayRowsEpoch
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self, !self.replayGate.isReplaying, self.replayRowsEpoch == epoch else { return }
-            self.judgeOlderFetch()
             self.reportOverdue = true
+            self.judgeOlderFetch()
             if self.rebuildAwaitsReport {
                 self.probeNote("no report after the replay: rows placed with the count at hand")
                 self.placeRebuiltRows()
@@ -2612,6 +2632,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The fallback's time is up: a place no longer waits for the replay's own report (`placeRebuiltRows`).
     private var reportOverdue = false
+    /// The mirror was reset and no row count of the new one has been heard (`scrollbarReported`).
+    private var reportAcrossReset = false
 
     /// The replay's rows as text, for the search that puts a reader back on theirs: read off the
     /// main thread (`TerminalSurfaceView.readScreenRows`). Nil: not asked for since the reset.
@@ -2690,10 +2712,20 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The reset's replay is parsed: put a reader back on their rows.
     private func restoreReadingMark(late: Bool = false) {
         // As `placeRebuiltRows`: a place inside the rows replayed waits for the rows' text.
-        if !late, !model.isTUI, !scrollView.isTracking, !scrollView.isDecelerating, let mark = pendingRestore?.mark ?? readingMark,
-           scrollbar.total >= mark.rowsFromEnd, !replayRowsReady() {
-            placeAwaitsRows = true
-            return
+        if !late, !model.isTUI, !scrollView.isTracking, !scrollView.isDecelerating, (pendingRestore?.mark ?? readingMark) != nil {
+            if !replayRowsReady() {
+                placeAwaitsRows = true
+                return
+            }
+            // As `placeRebuiltRows`: the rows read count every row of the replay, and a count below
+            // them was taken inside it. A place judged on it is taken for one above the rows
+            // replayed: older rows were asked for again, or (a mirror taken for full) the reader
+            // was put on the oldest row. The replay's own report is the next one; the rows stay
+            // for it, and the fallback ends the wait.
+            if !reportOverdue, let screen = replayRows?.rows, screen.count > scrollbar.total {
+                probeNote("a report from inside the replay (\(scrollbar.total) of \(screen.count) rows): the place waits for the next one")
+                return
+            }
         }
         let pending = pendingRestore ?? readingMark.map { TerminalScrollRestore(mark: $0, fromEnd: rebuildBroughtOlderRows) }
         readingMark = nil
@@ -2967,13 +2999,18 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // rows on screen and was asked to move into the scrollback).
         scrollbar = (total, offset, visible)
         viewportTracker.report()
+        // The first count of a new mirror: `previous` is the last mirror's, and fewer rows than it
+        // had are not rows pruned (a reattach's replay, a resize's re-wrap: read as a prune, the
+        // mirror was taken for full and no older rows were asked for again).
+        let acrossReset = reportAcrossReset
+        reportAcrossReset = false
         judgeOlderFetch()
-        if !model.isTUI, !replayGate.isReplaying, !rebuildAwaitsReport {
+        if !model.isTUI, !replayGate.isReplaying, !rebuildAwaitsReport, !acrossReset {
             if let pruned = TerminalHistoryPrune.prunedRows(previousTotal: previous.total, previousOffset: previous.offset,
                                                             total: total, offset: offset, requestedTop: viewportTop,
                                                             rows: max(1, surfaceRows)) {
                 historyPruned(pruned)
-            } else if total < previous.total, offset == 0, previous.offset < previous.total - total {
+            } else if total < previous.total, offset == 0, previous.offset < previous.total - total, total > max(1, surfaceRows) {
                 // The viewport stood in the rows that were pruned (a reader on the mirror's
                 // oldest rows) and is at its first row now: the prune has no count (the rows
                 // written meanwhile are in the total's change), and no row has the number it had.
