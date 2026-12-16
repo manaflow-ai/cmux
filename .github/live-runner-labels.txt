@@ -49,10 +49,10 @@ cmux-need-xl
 cmux-owned-build-x64
 cmux-sim-1
 cmux-size-6c
-mac-nightly-only
-mac-nightly-only-xl-builder
+glaeda-nightly-only-m4pro
+glaeda-nightly-only-xl-builder
 glaeda-trusted-next-compile-guest
-mac-trusted-signing
+glaeda-trusted-next-signing
 mac-gateway
 mac-gui
 mac-ios-sim

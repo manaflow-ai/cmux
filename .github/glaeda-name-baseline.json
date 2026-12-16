@@ -1,5 +1,5 @@
 {
-  ".github/single-host-fallbacks.json": 26,
+  ".github/single-host-fallbacks.json": 40,
   ".github/workflows/app-ffi-release.yml": 1,
   ".github/workflows/billing-nightly.yml": 1,
   ".github/workflows/billing.yml": 7,
@@ -11,6 +11,7 @@
   ".github/workflows/cmux-next.yml": 2,
   ".github/workflows/ios-review-gate.yml": 1,
   ".github/workflows/nightly-pr-build.yml": 2,
+  ".github/workflows/nightly.yml": 19,
   ".github/workflows/pr-pipeline.yml": 1,
   ".github/workflows/punch-pair-staging.yml": 1,
   ".github/workflows/reload-build.yml": 1,
