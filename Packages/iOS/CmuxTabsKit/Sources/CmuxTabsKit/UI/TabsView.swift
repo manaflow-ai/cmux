@@ -311,6 +311,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .transition(.opacity.animation(theme.motion.resolve(.easeInOut(duration: 0.1).delay(0.03))))
             }
 
+            // The row comes in with the landing's dissolve (`LandingPage.fade`), not in one frame under
+            // it: a chat's composer cut in on the frame its card became its page (2026-12-15). Only
+            // when the phase changed in the same update (a zoom landed); it still goes in one frame
+            // when the zoom starts, in the tap's own update, so no frame of the flight takes it down.
+            ZStack {
             if activeTab != nil, zoomState.phase == .page, !chrome.swiping || showsStrip, !chrome.editing {
                 // Above the toolbar, riding the keyboard while it is up; only on the settled page,
                 // gone when the zoom starts (#73905).
@@ -346,7 +351,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .offset(x: livePageX(tab.id) + (livePagesOn && chrome.swiping ? chrome.swipeOffset : 0))
                     .allowsHitTesting(isActive && !(livePagesOn && chrome.swiping))
                 }
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
+            }
+            .animation(.easeOut(duration: LandingPage.fade), value: zoomState.phase == .page)
 
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
