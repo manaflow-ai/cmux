@@ -70,6 +70,7 @@ class LayMirrorFallback(unittest.TestCase):
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LAY_PATH": "scripts/ci",
                "LAY_WHAT": "scripts", "LAY_PIN": "", "LAY_TOKEN": "", "GIT_TERMINAL_PROMPT": "0",
                "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": str(self.mirrors),
+               "CMUX_CI_INFRA_LAY_MIRRORS": str(self.mirrors / "cmux.git"),
                "CMUX_CI_INFRA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_OUTPUT": str(self.out)}
         return subprocess.run([*ACTIONS_BASH, lay_script()], env=env, capture_output=True, text=True, timeout=60)
