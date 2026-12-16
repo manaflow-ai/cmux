@@ -742,7 +742,7 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
-        guard classicImport.phase != .importing else { return }
+        guard classicImport.phase != .importing, stage == target || !(model.handoff.isAwaiting || model.importer.requestingAccess || model.importer.authorizing) else { return }
         if target != .splash { ensureDeferredModelsStarted() }
         let currentPos = Self.presentationIndex(of: stage)
         let targetPos = Self.presentationIndex(of: target)
@@ -852,7 +852,7 @@ public final class ImmersiveOnboardingState {
         if stage == .importData {
             if classicImport.phase == .importing { return }
             let importer = model.importer
-            if importer.justStarted || importer.phase == .detecting {
+            if importer.justStarted || importer.isImporting || importer.phase == .detecting || importer.requestingAccess || importer.authorizing {
                 return
             }
             if importer.explainingAccess != nil {
@@ -916,10 +916,10 @@ public final class ImmersiveOnboardingState {
     }
 
     public func goBack() {
-        // Never allow stepping back during Splash or the interactive Live Tour demo.
-        if stage == .splash || stage == .tour { return }
+        // Never allow stepping back during Splash, the interactive Live Tour demo, or an awaited OS prompt.
+        if stage == .splash || stage == .tour || model.handoff.isAwaiting { return }
         if stage == .importData {
-            if classicImport.phase == .importing { return }
+            if classicImport.phase == .importing || model.importer.isImporting { return }
             let importer = model.importer
             if importer.explainingAccess != nil {
                 if !importer.requestingAccess {

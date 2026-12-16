@@ -70,6 +70,7 @@ class LayMirrorFallback(unittest.TestCase):
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LAY_PATH": "scripts/ci",
                "LAY_WHAT": "scripts", "LAY_PIN": "", "LAY_TOKEN": "", "GIT_TERMINAL_PROMPT": "0",
                "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": str(self.mirrors),
+               "CMUX_CI_INFRA_LAY_MIRRORS": str(self.mirrors / "cmux.git"),
                "CMUX_CI_INFRA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_OUTPUT": str(self.out)}
         return subprocess.run([*ACTIONS_BASH, lay_script()], env=env, capture_output=True, text=True, timeout=60)
@@ -88,6 +89,27 @@ class LayMirrorFallback(unittest.TestCase):
         self.assertIn("did not resolve", r.stdout)
         self.assertEqual((self.ws / "scripts/ci/build_result.py").read_text(), "# the checkout's stale copy\n")
 
+
+
+    def test_a_second_ls_remote_try_resolves_before_the_mirror(self):
+        # ls-remote fails once, then answers the mirror's stable sha: the lay takes ls-remote's answer.
+        sha = subprocess.check_output([GIT, "--git-dir", str(self.mirrors / "cmux.git"), "rev-parse",
+                                       "refs/heads/ci-infra/stable"], text=True).strip()
+        count = self.bin / "count"
+        (self.bin / "git").write_text(
+            '#!/bin/sh\nfor a in "$@"; do if [ "$a" = ls-remote ]; then\n'
+            f'  if [ -f "{count}" ]; then printf "%s\\trefs/heads/ci-infra/stable\\n" {sha}; exit 0; fi\n'
+            f'  touch "{count}"; exit 128; fi; done\nexec "{GIT}" "$@"\n')
+        r = self.run_lay()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("trying again", r.stdout)
+        self.assertNotIn("ls-remote did not answer", r.stdout)
+        self.assertEqual((self.ws / "scripts/ci/build_result.py").read_text(), "# ci-stable copy\n")
+
+    def test_the_mirror_defaults_to_the_fleet_macs_path(self):
+        # Without GLAEDA_GIT_MIRROR_DIR (sched-mac-asker jobs) the lay still reads the fleet Macs' mirror.
+        self.assertIn('"${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"', lay_script())
+        self.assertNotIn("GLAEDA_GIT_MIRROR_DIR:-/nonexistent", lay_script())
 
 
 

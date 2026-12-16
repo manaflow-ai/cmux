@@ -76,8 +76,7 @@ fn stable_key_order_edits_do_not_hash_keys() {
         }
     }
 
-    let base = Rows::new((0..10_000).map(|key| (CountedKey(key), key)))
-        .expect("each key once");
+    let base = Rows::new((0..10_000).map(|key| (CountedKey(key), key))).expect("each key once");
     let next = Rows::new((0..10_000).map(|key| {
         let value = if key == 17 || key == 9999 { key + 1 } else { key };
         (CountedKey(key), value)
