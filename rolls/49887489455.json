@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49887489455",
+  "recorded_at": "2026-12-16T19:54:17Z",
+  "reason": "cmux-tui cd3a0e6ca77d changes the image's cmux-tui (pinned d04b97d44cc5)",
+  "dry_run": false,
+  "cmux_tui": "cd3a0e6ca77d2ff58341e7e8085c353c9a347f17",
+  "fixes": [
+    {
+      "sha": "cd3a0e6ca77d2ff58341e7e8085c353c9a347f17",
+      "mergedAt": "2026-12-16T19:24:50+00:00",
+      "subject": "computer-use: a call refused before it acts keeps no window lease (#85876)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T19:54:17Z",
+    "snapshot_id": "sh-8af3696f2590474e9f2b6299831f88a4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49887489455): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c94209fd1d5ba08443570dbe053a6218ef96b68b",
+    "image": "cloud-native-auto-cd3a0e6c-49887489455-1",
+    "revision": "ci-49887489455-1",
+    "at": "2026-12-16T19:54:17Z"
+  },
+  "rolled_back": false
+}
