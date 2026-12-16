@@ -104,6 +104,11 @@ The existing settings reach every surface through one schema, so do it like this
   surfaces through its `ActionCatalog` action's `ActionSurfacePlan`: `palette`, and `cli: .offered` for a
   `cmux` verb, which MCP follows as an `app_*` tool (`action_tools.rs`) unless `mcpExemption` says why not.
   Exempt a surface only with a stated reason. `EXCLUDED` in `cli/mcp/v2_tools.rs` is for daemon wire ops only.
+- Exempt, with the reason: server-backed account cards that are no cmux.json value. Settings > Chief > Phone Number
+  (`chiefPhone`, `SettingsChiefPhone`) is a number the mobile service holds for the account, tied to the person's
+  phone: no `SettingDescriptor`, no palette row, `cmux settings` verb or MCP tool, and its `cmux.settings.chiefPhone.run`
+  refuses any call without the person's click in Settings (`PageCallContext.userGesture`), so agents and MCP cannot
+  change it (security class, as `agentSettable` false).
 - Renaming or removing a key: list a rename in `RenamedSettingKeys.swift`, so existing cmux.json values keep
   applying under the new key, or a removal in `schemas/settings/retired-keys.json`, so the CLI and socket
   refuse a new value for the old key as `removed`. MCP refuses an old key; the CLI only sets it as raw

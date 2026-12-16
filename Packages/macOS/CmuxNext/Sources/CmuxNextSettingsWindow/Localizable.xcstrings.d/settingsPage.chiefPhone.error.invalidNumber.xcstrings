@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.chiefPhone.error.invalidNumber" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a phone number with its country code, like +1 415 555 0123."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أدخل رقم هاتف مع رمز البلد، مثل +1 415 555 0123."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unesite broj telefona s pozivnim brojem države, npr. +1 415 555 0123."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indtast et telefonnummer med landekode, f.eks. +1 415 555 0123."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib eine Telefonnummer mit Ländervorwahl ein, z. B. +1 415 555 0123."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escribe un número de teléfono con su código de país, como +1 415 555 0123."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez un numéro de téléphone avec l’indicatif du pays, par ex. +1 415 555 0123."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisci un numero di telefono con il prefisso internazionale, ad es. +1 415 555 0123."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "国番号付きの電話番号を入力してください（例: +1 415 555 0123）。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បញ្ចូលលេខទូរសព្ទជាមួយលេខកូដប្រទេស ឧ. +1 415 555 0123។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "국가 번호를 포함한 전화번호를 입력하세요(예: +1 415 555 0123)."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriv inn et telefonnummer med landskode, f.eks. +1 415 555 0123."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wpisz numer telefonu z kodem kraju, np. +1 415 555 0123."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digite um número de telefone com o código do país, como +1 415 555 0123."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите номер телефона с кодом страны, например +1 415 555 0123."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใส่หมายเลขโทรศัพท์พร้อมรหัสประเทศ เช่น +1 415 555 0123"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ülke koduyla birlikte bir telefon numarası girin, ör. +1 415 555 0123."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введіть номер телефону з кодом країни, наприклад +1 415 555 0123."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhập số điện thoại kèm mã quốc gia, ví dụ +1 415 555 0123."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入带国家代码的电话号码，例如 +1 415 555 0123。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入含國碼的電話號碼，例如 +1 415 555 0123。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

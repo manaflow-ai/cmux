@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.chiefPhone.intro" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Give your Chief its own phone number. Call it from your phone to talk with your Chief by voice."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "امنح Chief رقم هاتف خاصًا به. اتصل به من هاتفك للتحدث مع Chief صوتيًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dajte svom Chiefu vlastiti broj telefona. Nazovite ga sa svog telefona i razgovarajte s Chiefom glasom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giv din Chief sit eget telefonnummer. Ring til det fra din telefon for at tale med din Chief."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib deinem Chief eine eigene Telefonnummer. Ruf sie von deinem Telefon aus an, um mit deinem Chief zu sprechen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dale a tu Chief su propio número de teléfono. Llámalo desde tu teléfono para hablar con tu Chief por voz."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Donnez à votre Chief son propre numéro de téléphone. Appelez-le depuis votre téléphone pour parler à votre Chief de vive voix."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dai al tuo Chief un numero di telefono tutto suo. Chiamalo dal tuo telefono per parlare con il tuo Chief a voce."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiefに専用の電話番号を用意します。お使いの電話からかけると、Chiefと音声で話せます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ផ្តល់លេខទូរសព្ទផ្ទាល់ខ្លួនដល់ Chief របស់អ្នក។ ហៅទៅលេខនោះពីទូរសព្ទរបស់អ្នក ដើម្បីនិយាយជាមួយ Chief ដោយសំឡេង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief에게 전용 전화번호를 만들어 주세요. 휴대폰으로 전화하면 Chief와 음성으로 대화할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gi din Chief sitt eget telefonnummer. Ring det fra telefonen din for å snakke med din Chief."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daj swojemu Chief własny numer telefonu. Zadzwoń na niego ze swojego telefonu, aby porozmawiać z Chief głosowo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dê ao seu Chief um número de telefone próprio. Ligue do seu telefone para falar com o seu Chief por voz."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дайте Chief собственный номер телефона. Позвоните на него со своего телефона, чтобы поговорить с Chief голосом."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ให้ Chief ของคุณมีหมายเลขโทรศัพท์ของตัวเอง โทรจากโทรศัพท์ของคุณเพื่อคุยกับ Chief ด้วยเสียง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chief’inize kendi telefon numarasını verin. Chief’inizle sesli konuşmak için telefonunuzdan bu numarayı arayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дайте Chief власний номер телефону. Зателефонуйте на нього зі свого телефона, щоб поговорити з Chief голосом."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cấp cho Chief của bạn một số điện thoại riêng. Gọi từ điện thoại của bạn để nói chuyện với Chief bằng giọng nói."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为你的 Chief 分配一个专属电话号码。用你的手机拨打它，即可与 Chief 语音交谈。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為你的 Chief 指派一個專屬電話號碼。用你的手機撥打它，即可與 Chief 語音交談。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -15,6 +15,7 @@ import { mockConnectionsState, runMockConnections } from "./mockConnections";
 import { mockModels, runMockModels } from "./mockModels";
 import { mockAllotments, runMockAllotment } from "./mockAllotments";
 import { mockBilling } from "./mockBilling";
+import { mockChiefPhone, runMockChiefPhone } from "./mockChiefPhone";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
@@ -104,6 +105,8 @@ import {
   type PreviousBuild,
   type HistoryMutationResult,
   type DeveloperTokensRun,
+  type ChiefPhoneRun,
+  type ChiefPhoneState,
   type DeveloperTokensState,
   type ModelsAccessResult,
   type VaultRun,
@@ -1408,6 +1411,18 @@ export class MockSettingsProvider {
         this.hub = runMockHub(this.hub, run);
         return {};
       },
+      "cmux.settings.chiefPhone.state": () => {
+        if (!this.chiefPhone) throw new ProtocolError("chief_phone.signed_out", "sign in to cmux");
+        return this.chiefPhone;
+      },
+      "cmux.settings.chiefPhone.run": (params) => {
+        if (!this.chiefPhone) throw new ProtocolError("chief_phone.signed_out", "sign in to cmux");
+        const run = params as ChiefPhoneRun;
+        this.chiefPhoneRuns.push(run);
+        const { state, error } = runMockChiefPhone(this.chiefPhone, run, Date.now());
+        this.chiefPhone = state;
+        return { ok: !error, state, error: error ? { code: error, message: error } : null };
+      },
       "cmux.settings.tokens.state": () => this.tokens,
       "cmux.settings.tokens.run": async (params) => {
         if (this.holdTokens) await this.holdTokens;
@@ -1563,6 +1578,8 @@ export class MockSettingsProvider {
       "cmux.settings.hub.run",
       "cmux.settings.tokens.state",
       "cmux.settings.tokens.run",
+      "cmux.settings.chiefPhone.state",
+      "cmux.settings.chiefPhone.run",
       "cmux.settings.connections.state",
       "cmux.settings.connections.run",
       "cmux.settings.agentSkills.state",
@@ -2464,6 +2481,11 @@ export class MockSettingsProvider {
   hub: HubState = mockHubState();
   /** Every Integrations gesture but refresh, in order (the key a Link sent included). */
   hubRuns: HubRun[] = [];
+
+  /** Settings > Chief > Phone Number as the mobile service answers it (mockChiefPhone.ts); null: signed out. */
+  chiefPhone: ChiefPhoneState | null = structuredClone(mockChiefPhone.recentCalls);
+  /** Every Phone Number gesture, in order. */
+  chiefPhoneRuns: ChiefPhoneRun[] = [];
 
   /** Settings > Developer as the app serves it (`SettingsDeveloperTokens.state`). */
   tokens: DeveloperTokensState = mockTokensState();

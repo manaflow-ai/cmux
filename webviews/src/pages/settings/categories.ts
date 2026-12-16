@@ -24,6 +24,7 @@ export const CATEGORY_CARDS = [
   "agentTools",
   "agentSkills",
   "chiefs",
+  "chiefPhone",
   "advancedInfo",
   "advancedActions",
   "backdrops",

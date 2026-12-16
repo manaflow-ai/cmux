@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.chiefPhone.privacy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls reach only this Mac. cmux doesn't record or keep calls; voicemails are kept until your Mac gets them."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تصل المكالمات إلى هذا الـ Mac فقط. لا يسجّل cmux المكالمات ولا يحتفظ بها؛ وتُحفظ رسائل البريد الصوتي حتى يستلمها الـ Mac."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozivi stižu samo na ovaj Mac. cmux ne snima niti čuva pozive; govorna pošta se čuva dok je vaš Mac ne preuzme."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opkald når kun denne Mac. cmux optager eller gemmer ikke opkald; telefonsvarerbeskeder gemmes, indtil din Mac henter dem."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anrufe erreichen nur diesen Mac. cmux zeichnet keine Anrufe auf und speichert sie nicht; Mailbox-Nachrichten bleiben, bis dein Mac sie abholt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las llamadas solo llegan a este Mac. cmux no graba ni guarda llamadas; los mensajes de voz se guardan hasta que tu Mac los recibe."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appels n’arrivent que sur ce Mac. cmux n’enregistre ni ne conserve les appels ; les messages vocaux sont gardés jusqu’à ce que votre Mac les récupère."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le chiamate arrivano solo a questo Mac. cmux non registra né conserva le chiamate; i messaggi vocali restano finché il tuo Mac non li riceve."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話はこのMacにだけ届きます。cmuxは通話を録音・保存しません。留守番電話はMacが受け取るまで保管されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការហៅទៅដល់តែ Mac នេះប៉ុណ្ណោះ។ cmux មិនថត ឬរក្សាទុកការហៅទេ។ សារជាសំឡេងត្រូវបានរក្សាទុករហូតដល់ Mac របស់អ្នកទទួលបាន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통화는 이 Mac에만 연결됩니다. cmux는 통화를 녹음하거나 보관하지 않으며, 음성 메시지는 Mac이 받을 때까지만 보관됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anrop når bare denne Mac-en. cmux tar ikke opp eller lagrer anrop; talepost lagres til Mac-en din henter den."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączenia docierają tylko do tego Maca. cmux nie nagrywa ani nie przechowuje połączeń; poczta głosowa jest przechowywana, dopóki Twój Mac jej nie odbierze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As chamadas chegam somente a este Mac. O cmux não grava nem guarda chamadas; as mensagens de voz ficam guardadas até seu Mac recebê-las."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Звонки поступают только на этот Mac. cmux не записывает и не хранит звонки; голосовые сообщения хранятся, пока ваш Mac их не получит."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สายจะถึงเฉพาะ Mac เครื่องนี้ cmux ไม่บันทึกหรือเก็บสาย ข้อความเสียงจะถูกเก็บไว้จนกว่า Mac ของคุณจะรับไป"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aramalar yalnızca bu Mac’e ulaşır. cmux aramaları kaydetmez veya saklamaz; sesli mesajlar Mac’iniz alana kadar tutulur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дзвінки надходять лише на цей Mac. cmux не записує і не зберігає дзвінки; голосові повідомлення зберігаються, доки ваш Mac їх не отримає."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuộc gọi chỉ đến máy Mac này. cmux không ghi âm hay lưu cuộc gọi; thư thoại được giữ đến khi Mac của bạn nhận."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来电只会到达这台 Mac。cmux 不会录音或保留通话；语音留言会保留到你的 Mac 取走为止。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來電只會到達這台 Mac。cmux 不會錄音或保留通話；語音留言會保留到你的 Mac 取走為止。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
