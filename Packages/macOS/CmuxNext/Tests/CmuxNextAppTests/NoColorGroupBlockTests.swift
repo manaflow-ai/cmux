@@ -130,6 +130,38 @@ import Testing
         }
     }
 
+    /// A nested group drawn as its one workspace has no header to look up. Narrowing the list also caps its indent.
+    @Test(arguments: [SidebarGroupBackgroundStyle.auto, .card, .tree])
+    func resizingNestedGroupsMatchesAFreshLayout(_ background: SidebarGroupBackgroundStyle) throws {
+        try Self.withLook(.glass) {
+            let parent = SidebarGroup(id: Self.open, name: "Parent", custom: GroupTint.noneWire,
+                                      workspaces: [SidebarWorkspace(id: Self.members[0], title: "First")])
+            var child = SidebarGroup(id: Self.folded, name: "Solo", custom: GroupTint.noneWire,
+                                     workspaces: [SidebarWorkspace(id: Self.members[1], title: "Solo")])
+            child.parent = parent.id
+            child.depth = 1
+            let (sidebar, window) = Self.sidebar(background: background)
+            defer { window.close() }
+            let list = sidebar.list
+            let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
+            list.model.sections = [SidebarSection(kind: .machine(machine), nodes: [.group(parent), .group(child)])]
+            list.reload(animated: false, fromModel: true)
+            let solo = try #require(list.displayed.row(for: .workspace(Self.members[1])))
+            try #require(solo.standsForGroup)
+            for width in [CGFloat(155), 360] {
+                list.setFrameSize(NSSize(width: width, height: list.frame.height))
+                let expected = list.groupLines(list.displayed)
+                #expect(expected.count == 2)
+                #expect(list.groupLineViews.lines == expected)
+                for line in expected {
+                    let frames = list.groupLineViews.views(for: line.group).map(\.frame)
+                    #expect(frames.contains(line.frame))
+                    if let rail = line.rail { #expect(frames.contains(rail)) }
+                }
+            }
+        }
+    }
+
     @Test func aCollapsedGroupWithNoColorBlocksItsHeader() throws {
         try Self.withLook(.glass) {
             let (sidebar, window) = Self.sidebar()
