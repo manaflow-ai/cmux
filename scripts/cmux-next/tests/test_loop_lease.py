@@ -359,7 +359,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         return code, json.loads(buf.getvalue())
 
     def test_a_push_under_a_lapsed_lease_is_refused(self):
-        # 2026-12-16: a push under ultra2:a:d820e14f, lapsed minutes before, rebuilt the slot unrefused.
+        # 2026-12-16: a push under a lease id that had lapsed minutes before rebuilt the slot unrefused.
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
         code, out = self.push_under("h:a:1")
         self.assertEqual(code, loop.EXIT_LEASED)
@@ -374,6 +374,46 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         code, out = self.push_under("h:a:9")  # the same holder's other lease is not this one
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased to x", out["error"])
+
+    def rollback_under(self, lease_id):
+        calls = []
+        loop.side = lambda p, *args, **kw: calls.append(args) or types.SimpleNamespace(returncode=0, stdout="",
+                                                                                        stderr="")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.remote_side(argparse.Namespace(slot="a", op="rollback", lease=lease_id, holder="x", to=None))
+        return code, json.loads(buf.getvalue().strip().splitlines()[-1]), calls
+
+    def test_a_rollback_under_a_lapsed_or_unknown_lease_is_refused_and_leaves_the_slot(self):
+        state = loop.load_state(self.p)
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
+        code, out, calls = self.rollback_under("h:a:1")
+        self.assertEqual((code, calls), (5, []))
+        self.assertIn("lease h:a:1 is lapsed at", out["error"])
+        code, out, calls = self.rollback_under("h:a:9")
+        self.assertEqual((code, calls), (5, []))
+        self.assertIn("lease h:a:9 is unknown on this slot", out["error"])
+        self.assertEqual(loop.load_state(self.p), state)
+        with mock.patch.object(loop, "app_commit", lambda p, slot: "c"), \
+                mock.patch.object(loop, "health", lambda p, slot: {"ok": True}):
+            code, out, calls = self.rollback_under(None)  # no lease named, none live: as before
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][0], "rollback")
+
+    def test_a_refusal_for_a_lease_gone_since_the_check_says_so(self):
+        # The check saw y's live lease; it lapsed before the message: no "leased to None until 00:00:00Z".
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
+        self.assertEqual(loop.lease_refusal(self.p, "a", None, "push"), "slot-a was leased when checked and is not now; push again")
+        loop.write_lease(self.p, None)
+        self.assertNotIn("None", loop.lease_refusal(self.p, "a", None, "roll back"))
+
+    def test_a_refusal_names_the_holder_from_the_record_it_classified(self):
+        # The id lapsed and someone else took the slot after the caller's check: the refusal says so.
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
+        self.assertIn("is unknown on this slot; slot-a is leased to y", loop.lease_refusal(self.p, "a", "h:a:1", "push"))
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
+        self.assertIn("is lapsed at", loop.lease_refusal(self.p, "a", "h:a:1", "push"))
+        self.assertIn("slot-a is not leased", loop.lease_refusal(self.p, "a", "h:a:1", "push"))
 
     def busy_wait_for(self, owner, holder, busy_owner):
         """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""
