@@ -24,7 +24,7 @@ class TestRegistryValidation(unittest.TestCase):
             "transcript-scroll-120hz",
             "annotation-composer",
             "sidebar-rail",
-            "settings-glass",
+            "appearance-glass",
             "onboarding-replay",
             "model-picker-auth",
             "terminal-input-120hz",
@@ -107,7 +107,7 @@ class TestSemanticPRSelection(unittest.TestCase):
         self.assertEqual(plan["status"], "run")
         names = [s["name"] for s in plan["selected"]]
         self.assertIn("onboarding-replay", names)
-        self.assertIn("settings-glass", names)
+        self.assertIn("appearance-glass", names)
         self.assertNotIn("terminal-input-120hz", names)
 
     def test_annotation_and_composer_selection(self) -> None:

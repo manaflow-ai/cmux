@@ -1,6 +1,6 @@
 {
   "schema": "cmux.ui-proof-suite.v1",
-  "name": "settings-glass",
+  "name": "appearance-glass",
   "title": "Settings Window & Glass Material Surfaces",
   "why": "Verifies Settings window navigation, light/dark wallpaper contrast, theme swatches, and native floating glass material parity.",
   "backend": "dual",
