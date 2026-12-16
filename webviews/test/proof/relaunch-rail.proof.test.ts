@@ -56,7 +56,9 @@ await requireBrowserLane("relaunch-rail.proof.test.ts", async () => {
   const LIVE_TURNS = 40;
   let turns = WARM_TURNS;
   /// acpmux refuses the socket this long from navigation, as while it restarts after an update.
-  const DOWN_MS = 2500;
+  const DOWN_MS = 4000;
+  // How long the kept tail is withheld on the relaunch, so the loading state lasts the same on both builds.
+  const TAIL_HOLD_MS = 3500;
   const RECORD_MS = DOWN_MS + 4000;
   const THEME = "test-theme";
   const VIEWPORT = { width: 1200, height: 800 };
@@ -210,7 +212,13 @@ await requireBrowserLane("relaunch-rail.proof.test.ts", async () => {
       },
     });
     const served: Record<string, (params: Record<string, unknown>) => Promise<unknown>> = {
-      "chat.tail.get": async () => (tail === null ? null : structuredClone(tail)),
+      "chat.tail.get": async () => {
+        // A slowed, deterministic load (the proof sets __proofTailHoldMs): the live chat has nothing to draw until
+        // the kept tail answers, so the relaunch copy stays up that long on every run.
+        const hold = (window as unknown as { __proofTailHoldMs?: number }).__proofTailHoldMs ?? 0;
+        if (hold) await new Promise((resolve) => setTimeout(resolve, hold));
+        return tail === null ? null : structuredClone(tail);
+      },
       "chat.scrollAnchor.get": async () => null,
     };
     let current: Record<string, unknown> = { ...served };
@@ -628,6 +636,7 @@ await requireBrowserLane("relaunch-rail.proof.test.ts", async () => {
     });
     const page = await context.newPage();
     await page.addInitScript((name) => ((window as unknown as { __proofBuild?: string }).__proofBuild = name), build);
+    await page.addInitScript((hold) => ((window as unknown as { __proofTailHoldMs?: number }).__proofTailHoldMs = hold), TAIL_HOLD_MS);
     await prepare(page, keptTail(), RECORD_MS, "");
     await page.addInitScript(recordRails, { hostTag: SNAPSHOT_HOST_TAG });
     downUntil = Date.now() + DOWN_MS;
@@ -642,7 +651,7 @@ await requireBrowserLane("relaunch-rail.proof.test.ts", async () => {
       { timeout: 30_000, polling: "raf" },
     );
     // fixed-wait: the copy has painted its first frames.
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(proofOut, "loading.png") });
     // Loaded: the live page swapped in and settled.
     await page.waitForFunction((tag) => !document.querySelector(tag), SNAPSHOT_HOST_TAG, {
