@@ -26,6 +26,9 @@ import Foundation
 /// Mac does on every link (each terminal surface then applies it as it is made); `#rrggbb` is the
 /// theme's background.
 ///
+/// `-cmux-mobile-mock-mac-screen shell`: a shell at its prompt on the primary screen instead of
+/// the full-screen app (four lines, the cursor on the last).
+///
 /// With `-cmux-edge-probe`, the PTY's grid of the terminal a phone claimed last is `macPTY`
 /// and each surface's is `macPTY<surface>`; `macPTYLog` is every grid each PTY took, in
 /// order (EdgeSwipeProbe).
@@ -320,7 +323,8 @@ final class MockMacPane: @unchecked Sendable {
             drawn[surface] = ptys[surface]
             return (ptys[surface], self.tick, viewers.values.filter { $0.surfaces.contains(surface) }.map(\.channel))
         }
-        guard let grid else { return }
+        // A shell at its prompt draws nothing for a new grid.
+        guard let grid, !Self.shell else { return }
         let data = Data(((clear ? "\u{1B}[2J" : "") + Self.frame(grid, tick: tick, replay: false)).utf8).base64EncodedString()
         for channel in channels {
             channel.push([Self.line(["event": "output", "surface": surface, "data": data])])
@@ -415,7 +419,18 @@ final class MockMacPane: @unchecked Sendable {
     /// The daemon's replay after a resize: the app's last frame (laid out at `layout`) in the
     /// new grid, cut at its right edge (the alternate screen does not reflow).
     static func replay(_ layout: Grid, in grid: Grid, tick: Int) -> String {
-        "\u{1B}[?7l" + frame(Grid(columns: layout.columns, rows: grid.rows), tick: tick, replay: true, says: layout) + "\u{1B}[?7h"
+        if shell { return shellLines(grid).joined(separator: "\r\n") + "\u{1B}[\(shellLines(grid).count);3H" }
+        return "\u{1B}[?7l" + frame(Grid(columns: layout.columns, rows: grid.rows), tick: tick, replay: true, says: layout) + "\u{1B}[?7h"
+    }
+
+    /// `-cmux-mobile-mock-mac-screen shell`: every terminal is a shell at its prompt on the
+    /// primary screen, not a full-screen app. Its replay is the daemon's for a short session:
+    /// the lines one after another from where the screen starts, then the cursor's own place
+    /// on the Mac's screen (the prompt, on the last of them).
+    static let shell = UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-screen") == "shell"
+
+    static func shellLines(_ grid: Grid) -> [String] {
+        ["$ echo ready", "ready", "laid out at \(grid)", "$ "]
     }
 
     static func line(_ object: [String: Any]) -> Data {

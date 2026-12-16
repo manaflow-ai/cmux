@@ -32,6 +32,26 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
     @MainActor func testAFirstOpenClaimsThePagesSettledSizeAloneDark() throws { try firstOpenAlone("dark") }
     @MainActor func testAFirstOpenClaimsThePagesSettledSizeAloneLight() throws { try firstOpenAlone("light") }
 
+    /// A shell in the tab beside the one on screen: it attaches with no size, at the rows of the
+    /// Mac's pane, and its page is reset there. Opened, its claim is answered with the page's own
+    /// rows, and the replay at them starts from a reset of its own: the page places the Mac's
+    /// screen in its mirror by the rows the Mac has at a reset, so without one the shell's lines
+    /// stay where the pane's rows put them and the cursor goes to where the page's do, on a
+    /// blank row with the lines off the page above it. The cursor is on the shell's prompt.
+    @MainActor func testAShellInTheTabBesideOpensWithItsLinesAtTheCursor() throws {
+        let app = launch(look: "dark", pane: Self.largePane, screen: "shell")
+        let first = try XCTUnwrap(settled(app, "shell-1-first-open", pane: Self.largePane), "the first open never settled")
+        XCTAssertEqual(first["termCursor"], Self.prompt, "the first tab's cursor is not on the shell's prompt: \(Self.describe(first))")
+        page(app, forward: true)
+        let next = try XCTUnwrap(settled(app, "shell-2-next-tab-first-open", pane: Self.largePane), "the next tab never settled")
+        XCTAssertNotEqual(Log(next).drawn, Log(first).drawn, "the probe still reads the first tab")
+        XCTAssertEqual(next["macPTY"], first["macPTY"], "the next tab's claim was not answered with the page's own grid")
+        XCTAssertEqual(next["termCursor"], Self.prompt, "the next tab's cursor is not on the shell's prompt: \(Self.describe(next))")
+    }
+
+    /// The last line of the mock Mac's shell (`MockMacPane.shellLines`), where its cursor is.
+    static let prompt = "$"
+
     /// The Mac's own pane: wider than any phone, with fewer rows than any phone's page.
     static let pane = "108x30"
     /// A pane larger than any phone both ways: the PTY takes every size the phone claims as it is.
@@ -185,7 +205,7 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
         return ok ? now : nil
     }
 
-    static let keys = ["termPhone", "termSends", "termDrawn", "termHost", "macPTY", "macPTYLog", "macLog", "termContent", "termFreeze"]
+    static let keys = ["termPhone", "termSends", "termDrawn", "termHost", "macPTY", "macPTYLog", "macLog", "termContent", "termFreeze", "termCursor"]
 
     static func describe(_ probe: [String: String]) -> String {
         keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")
@@ -209,7 +229,7 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
     // MARK: Launch and probe
 
     @MainActor
-    private func launch(look: String, pane: String) -> XCUIApplication {
+    private func launch(look: String, pane: String, screen: String? = nil) -> XCUIApplication {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -223,6 +243,7 @@ final class TerminalOpenSizesOnceUITests: XCTestCase {
                                 "-cmux-mobile-mock-mac-latency-ms", "120",
                                 "-cmux-mobile-mock-mac-theme", look,
                                 "-cmux-edge-probe", "-cmux-mobile-term-no-intro", "-cmux-mobile-no-restore"]
+        if let screen { app.launchArguments += ["-cmux-mobile-mock-mac-screen", screen] }
         app.launch()
         let tabs = app.buttons.matching(NSPredicate(format: "label ==[c] 'Tabs'")).firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 30), "the terminal page\n\(app.debugDescription)")

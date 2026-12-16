@@ -3471,7 +3471,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// screen (`termFreeze`), the grid the screen's last frame says it was laid out at
     /// (`termContent`, the mock Mac's "laid out at CxR" line) and the lengths of the rules on
     /// the screen's rows (`termRules`: one, the mirror's width, when the screen is whole), and
-    /// the output batches that reached the surface before Ghostty had its size (`termEarly`).
+    /// the output batches that reached the surface before Ghostty had its size (`termEarly`),
+    /// and the words on the cursor's row (`termCursor`).
     /// Read every 0.5 s while the probe is on, so a reading is never older than that.
     func probeGrids() {
         guard EdgeSwipeProbe.enabled else { return }
@@ -3490,6 +3491,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let rules = Set(rows.map { $0.filter { $0 == "─" }.count }.filter { $0 > 0 }).sorted()
         EdgeSwipeProbe.set("termRules", rules.isEmpty ? "-" : rules.map(String.init).joined(separator: ","))
         EdgeSwipeProbe.set("termFreeze", freezeView == nil ? "0" : "1")
+        // The words on the cursor's row, joined by `_` (the probe's line is split at spaces);
+        // `-`: a blank row, or the cursor is on no row of the page.
+        let cursorWords = surface.cursorViewportRow
+            .flatMap { surface.debugReadRow(tag: GHOSTTY_POINT_VIEWPORT, y: $0) }
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: "_") } ?? ""
+        EdgeSwipeProbe.set("termCursor", cursorWords.isEmpty ? "-" : cursorWords)
         let layout = hostLayout
         EdgeSwipeProbe.set("termMirror", "\(layout.columns)")
         EdgeSwipeProbe.set("termGhostty", "\(surface.grid.columns)x\(surface.grid.rows)")
