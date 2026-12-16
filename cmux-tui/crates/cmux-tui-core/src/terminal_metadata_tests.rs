@@ -292,7 +292,9 @@ fn string_body_output() -> Vec<u8> {
     out.extend_from_slice(&b"QUJDRA+/".repeat(24));
     out.extend_from_slice(b"\x1b\\\x1b_Gm=0;ZmY=\x1b\\\x1b]9;between\x07");
     out.extend_from_slice(b"\x1b_Gx\x07y\x1b\x1b\\\x1b_G caf\xc3\xa9 \xc3\x9c \xe2\x94\x9c x\x9c");
-    out.extend_from_slice(b"\x1bPq#0;2;0;0;0\x1b]9;hidden\x07\x1b\\\x1b_Gabc\x18\x1b_Gd\x1a\x9fpm\xc3\x9c");
+    out.extend_from_slice(
+        b"\x1bPq#0;2;0;0;0\x1b]9;hidden\x07\x1b\\\x1b_Gabc\x18\x1b_Gd\x1a\x9fpm\xc3\x9c",
+    );
     out.extend_from_slice(b"\x1b_G\xe2\x94\x1b\\\x1b^pm \xf0\x9f\x99\x82 \x9c\x1b]9;ok\x07");
     for end in [&b"\x07"[..], b"\x9c", b"\x1b\\", b"\xc3\x9c\x07"] {
         out.extend_from_slice(b"\x1b]9;");
@@ -363,7 +365,11 @@ fn kitty_upload_scan_bench() {
                 collector.observe_reference(&stream, |_| {});
                 std::hint::black_box(titles.rewrite_reference_for_bench(&stream));
             } else {
-                std::hint::black_box(collector.observe_rewriting_titles(&mut titles, &stream, |_| {}));
+                std::hint::black_box(collector.observe_rewriting_titles(
+                    &mut titles,
+                    &stream,
+                    |_| {},
+                ));
             }
             std::hint::black_box(collector.state);
         }
