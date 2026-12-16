@@ -15,40 +15,47 @@ import Testing
         signature: ControlCodeSignature(identifier: "com.apple.python3", teamID: nil, isApple: true, cdhash: "aa", path: "/usr/bin/python3"),
         insideCmux: false, isInterpreter: true)
 
+    /// How many times the stand-in method ran.
+    final class RunCount: Sendable {
+        private let count = Mutex(0)
+        var value: Int { count.withLock { $0 } }
+        func add() { count.withLock { $0 += 1 } }
+    }
+
     /// A stand-in `auth.token` that counts the times it ran.
-    static func tokenMethod(_ ran: Mutex<Int>) -> ControlMethod {
+    static func tokenMethod(_ ran: RunCount) -> ControlMethod {
         .async("auth.token") { _ in
-            ran.withLock { $0 += 1 }
+            ran.add()
             return ["token": "t"]
         }
     }
 
     @Test func aDeclinedRequestNeverReachesItsMethod() async {
         let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor())
-        let ran = Mutex(0)
+        let ran = RunCount()
         router.register([Self.tokenMethod(ran)])
         router.installConsentGate(ControlConsentGate(caller: { _ in .program(Self.python) },
                                                      approvals: ControlProgramApprovals(storage: .memory())) { _ in .declined })
         let socket = ControlConnectionID(rawValue: 9)
         let refused = await router.handle(ControlRequest(id: "1", method: "auth.token"), connection: socket)
         #expect(refused.failure?.code == "consent.declined")
-        #expect(ran.withLock { $0 } == 0)
+        #expect(ran.value == 0)
         // From inside the app the same request runs.
         _ = try? await router.handle(ControlRequest(id: "2", method: "auth.token")).get()
-        #expect(ran.withLock { $0 } == 1)
+        #expect(ran.value == 1)
         // An ordinary request on the socket is not held.
         #expect((try? await router.handle(ControlRequest(id: "3", method: "system.ping"), connection: socket).get()) != nil)
     }
 
     @Test func anAllowedRequestRunsAndTheApprovalIsListedAndRevoked() async throws {
         let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor())
-        let ran = Mutex(0)
+        let ran = RunCount()
         let approvals = ControlProgramApprovals(storage: .memory())
         router.register([Self.tokenMethod(ran)] + approvals.controlMethods())
         router.installConsentGate(ControlConsentGate(caller: { _ in .program(Self.python) }, approvals: approvals) { _ in .allowed })
         let socket = ControlConnectionID(rawValue: 10)
         _ = try await router.handle(ControlRequest(id: "1", method: "auth.token"), connection: socket).get()
-        #expect(ran.withLock { $0 } == 1)
+        #expect(ran.value == 1)
 
         let listed = try await router.handle(ControlRequest(id: "2", method: "socket.approvals.list"), connection: socket).get()
         let program = try #require(listed["programs"]?.arrayValue?.first?.objectValue)
@@ -86,12 +93,12 @@ import Testing
         // Only a DEBUG build a bench launched headless holds nothing, by its launch environment, never by cmux.json.
         #expect(gate.holdsNothing == ControlConsentGate.headlessTestLaunch)
         guard !gate.holdsNothing else { return }
-        let ran = Mutex(0)
+        let ran = RunCount()
         service.router.register([Self.tokenMethod(ran)])
         let unknown = ControlConnectionID(rawValue: 424_242)
         let refused = await service.router.handle(ControlRequest(id: "1", method: "auth.token"), connection: unknown)
         #expect(refused.failure?.code == "consent.no_program")
-        #expect(ran.withLock { $0 } == 0)
+        #expect(ran.value == 0)
         #expect((try? await service.router.handle(ControlRequest(id: "2", method: "system.ping"), connection: unknown).get()) != nil)
     }
 
@@ -104,11 +111,11 @@ import Testing
             configuration: ControlSocketServer.Configuration(path: socketPath, accessMode: .automation),
             identity: testIdentity())
         defer { service.stop() }
-        let ran = Mutex(0)
+        let ran = RunCount()
         service.router.register([Self.tokenMethod(ran)])
         let client = try LineClient(path: socketPath)
         let reply = try JSONValue.parse(Data(client.send(#"{"id":"1","method":"auth.token","params":{}}"#).utf8))
         #expect(reply["result"]?.objectValue?["token"] == .string("t"), "\(reply)")
-        #expect(ran.withLock { $0 } == 1)
+        #expect(ran.value == 1)
     }
 }
