@@ -53,6 +53,9 @@
 # there), then exits 0 with no VM booted. A lane host that runs suite=cueval pre-pulls with it off the
 # eval's clock (cmux-infra tools/cu_eval_daily.py prepull): a cold pull took 4692 s on 2026-12-16.
 #
+# hold_s=N keeps the guest up for up to N seconds after the suite, for an agent that does the agent tier
+# itself by computer use (cmux-infra tools/cu_eval_daily.py: the helper is the agent). hold.env beside
+# the run's log names the guest's IP and the run's key; touching hold.release ends the hold early.
 # suite=cueval base_url=... runs the CU hill-climb suite (evals/computer-use, its macOS prereg: 20 tasks
 # x reps=3 trials, arm cmux-cu, claude opus) against the newest NEXT Nightly installed in the guest
 # (cu-driver-eval/cueval-guest.sh); arena_tasks=a,b or another reps= runs it unregistered. The
@@ -89,6 +92,7 @@ for arg in "$@"; do
     chief_desktop=*) chief_desktop="${arg#chief_desktop=}" ;;
     cu_cli=*) cu_cli="${arg#cu_cli=}" ;;
     budget_s=*) budget_s="${arg#budget_s=}" ;;
+    hold_s=*) hold_s="${arg#hold_s=}" ;;
     *) echo "cu-driver-bench.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
@@ -651,6 +655,14 @@ if guest_n 'cat ~/cu-eval/artifacts/cu-driver-eval.tgz' >"$out/guest-eval.tgz" 2
 else
   note "the guest wrote no cu-driver-eval.tgz"
   eval_status=4
+fi
+if [[ "${hold_s:-0}" =~ ^[0-9]+$ ]] && (( ${hold_s:-0} > 0 )); then
+  printf 'ip=%s\nkey=%s\nvm=%s\nuntil=%s\n' "$ip" "$keydir/id" "$vm" "$(( $(date +%s) + hold_s ))" >"$out/hold.env"
+  note "holding the guest for up to $hold_s s: $out/hold.env (touch $out/hold.release to end it)"
+  hold_end=$(( $(date +%s) + hold_s ))
+  while (( $(date +%s) < hold_end )) && [[ ! -e "$out/hold.release" ]] && guest_n true 2>/dev/null; do sleep 10; done
+  rm -f "$out/hold.env"
+  note "hold over"
 fi
 if [[ -n "${route_blocked:-}" ]]; then
   finish "$route_blocked"
