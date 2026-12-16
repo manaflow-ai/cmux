@@ -201,7 +201,7 @@ class SkewTests(unittest.TestCase):
         self.repo.commit({"cmux-tui/crates/x/src/net.rs":
                           "if level == libc::IPPROTO_IP {}\n"
                           "if status != StatusCode::SWITCHING_PROTOCOLS {}\n"
-                          "if p.trim() == HUB_SUBPROTOCOL {}\n"
+                          "if p.trim() == HUB_CHANNEL {}\n"
                           "if value == PROTOCOL_NAME {}\n"
                           "let one = PROTOCOL_MIN == PROTOCOL_MAX;\n"
                           "if (PROTOCOL_MIN..=PROTOCOL_MAX).contains(&peer) {}\n"
