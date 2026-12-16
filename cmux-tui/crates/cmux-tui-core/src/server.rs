@@ -1075,6 +1075,9 @@ enum Command {
     },
     Ping,
     DescribeApi,
+    ApiDescribe {
+        method: String,
+    },
     ApiList,
     ApiLlms,
     SetClientInfo {

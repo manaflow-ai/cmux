@@ -2827,6 +2827,12 @@ class AddTabsToTabGroupRequest:
 
 
 @dataclass(frozen=True)
+class ApiDescribeRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-describe/request'
+    method: str
+
+
+@dataclass(frozen=True)
 class ApiListRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/api-list/request'
     pass
@@ -7436,6 +7442,7 @@ __all__ = [
     'AckTabNotificationsRequest',
     'AddScreensToScreenGroupRequest',
     'AddTabsToTabGroupRequest',
+    'ApiDescribeRequest',
     'ApiListRequest',
     'ApiLlmsRequest',
     'ApplyLayoutRequest',

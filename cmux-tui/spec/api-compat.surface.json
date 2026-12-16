@@ -13329,6 +13329,12 @@
         "nullable": true
       }
     },
+    "request:api-describe": {
+      "/method": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "request:api-list": {},
     "request:api-llms": {},
     "request:apply-layout": {
@@ -19699,6 +19705,12 @@
         "ty": "uint64",
         "required": true,
         "nullable": true
+      }
+    },
+    "response:api-describe": {
+      "/data": {
+        "ty": "json",
+        "required": true
       }
     },
     "response:api-list": {

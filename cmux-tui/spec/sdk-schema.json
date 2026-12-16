@@ -13430,6 +13430,36 @@
     "Answers {registry, surfaces: [{id, protocol, version, min_version, capabilities, digest, counts}]} for the api-registry surfaces this daemon serves (mux and resource-api-v2); digest and counts are cmux-tui/spec/api-registry.json's. See spec/commands.md."
    ]
   },
+  "api-describe": {
+   "authority": "control",
+   "since": 12,
+   "capability": "api-describe-v1",
+   "request": {
+    "kind": "object",
+    "fields": {
+     "method": {
+      "type": {
+       "kind": "scalar",
+       "name": "string"
+      },
+      "presence": "required",
+      "nullable": false,
+      "constraints": [
+       "The mux command name from sdk-schema.json or resource-api-v2 operation name from resource-operations-v2.json to describe."
+      ]
+     }
+    },
+    "additional_properties": false
+   },
+   "result": {
+    "kind": "ref",
+    "name": "JsonValue"
+   },
+   "stream": null,
+   "constraints": [
+    "Answers the cmux.api/1 per-method contract: strict JSON Schema 2020-12 input, open output and stream schemas, reachable $defs, metadata and resource error schemas for one mux command or resource-api-v2 operation. See spec/commands.md."
+   ]
+  },
   "api-list": {
    "authority": "control",
    "since": 12,

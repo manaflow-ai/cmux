@@ -172,6 +172,7 @@ fn dispatch_command(
         ),
         Command::Ping => cmd_server::ping(),
         Command::DescribeApi => cmd_server::describe_api::describe_api(),
+        Command::ApiDescribe { method } => cmd_server::api_describe::api_describe(&method),
         Command::ApiList => cmd_server::api_list::api_list(),
         Command::ApiLlms => cmd_server::api_list::api_llms(),
         Command::SetClientInfo {

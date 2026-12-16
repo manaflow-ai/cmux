@@ -501,6 +501,40 @@ the registry row's: equal digests mean equal method lists. Built once per proces
 
 Errors: none.
 
+### api-describe
+
+| Field | Value |
+| --- | --- |
+| name | `api-describe` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+Returns the versioned `cmux.api/1` contract for one mux command or one
+`resource-api-v2` operation. Input schemas are strict JSON Schema 2020-12. Output
+and stream schemas are open, and the response includes only reachable `$defs`.
+Resource operations also include selector, resource, and error schemas.
+
+Params:
+
+```text
+object{method:string}
+```
+
+`method` is a command name from `spec/sdk-schema.json` or an operation name from
+`spec/resource-operations-v2.json`.
+
+Result:
+
+```text
+object{contract:"cmux.api/1",envelope:"cmux.api/1",version:uint32,surface:string,namespace:string,method:string,since:uint32,deprecated:boolean|null,capability:string|null,authority?:string,class?:string,idempotency?:string,target?:string,ancestors?:array<string>,input:json_schema,output:json_schema,stream:json|null,stream_item:json,errors:array<object>,constraints:array<string>,examples:array<object>,types:object}
+```
+
+Unknown methods return an error. A daemon without `api-describe-v1` in
+`identify` answers `unknown command`; fall back to `describe-api` or `api-list`.
+
+Errors: unknown method.
+
 ### api-list
 
 | Field | Value |

@@ -49,6 +49,7 @@ impl Command {
             Self::ShutdownDaemon { .. } => "shutdown-daemon",
             Self::Ping => "ping",
             Self::DescribeApi => "describe-api",
+            Self::ApiDescribe { .. } => "api-describe",
             Self::ApiList => "api-list",
             Self::ApiLlms => "api-llms",
             Self::SetClientInfo { .. } => "set-client-info",
