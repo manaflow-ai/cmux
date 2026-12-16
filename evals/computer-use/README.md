@@ -81,6 +81,8 @@ Each row of `out/multi-agent.jsonl` reports `interference` (pages with input fro
 
 The tool tier's `agent_cursor_visible` case runs with cmux on macOS. It checks that the person can see the agent cursor, the blue kite, at the point the agent acts on. It moves the pointer to one widget, then captures a region around a second widget before and after moving there, using `screencapture` (the screen the person sees). It counts the pixels that turned kite blue (`cueval/cursor_probe.py`). With any other arm the row is skipped.
 
+The `agent_cursor_animates` case checks that the cursor's animation plays, as a frame diff. The kite rests at one end of the form's Name field. A burst of captures of a strip along the field runs while the kite moves to the other end. At least one frame must show the kite between the ends, no frame may show it going backward, and the last frame must show it at the far end. A cursor that jumps, or never arrives, fails. It runs on the same arm and platform as `agent_cursor_visible`.
+
 ## 3. Agent task evals (model, credentials)
 
 ```bash
