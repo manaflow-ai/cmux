@@ -66,6 +66,7 @@ class TerminalDeviceTest {
                     viewCols, viewRows, cols, rows, cursorX, cursorY, historyRows,
                     scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), pageWidth, pageHeight,
                     rowHeight, maxPan: Math.round(geometry?.maxPan || 0), noteHidden: +gridNote.hidden,
+                    innerWidth, innerHeight, phoneWidth, phoneHeight, viewportWidth: Math.round(visualViewport.width),
                     noteTop: Math.round(gridNote.getBoundingClientRect().top),
                     firstTop: Math.round(main.firstChild?.getBoundingClientRect().top || 0),
                     lastBottom: Math.round(main.lastChild?.getBoundingClientRect().bottom || 0),
@@ -123,6 +124,11 @@ class TerminalDeviceTest {
             gridNote.getBoundingClientRect().top>=main.lastChild.getBoundingClientRect().bottom &&
             Math.abs(main.firstChild.getBoundingClientRect().top-4)<1
         """.trimIndent())
+        // The real drag must reach the wide WebView instead of paging to a sibling tab.
+        ui.onNodeWithTag("terminal-grid").performTouchInput {
+            swipe(center, center - Offset(width * .22f, 0f), 360)
+        }
+        app.await("$own && scrollX>0 && geometry.maxPan>0")
         app.evaluate("window.scrollTo(geometry.maxPan/2,0)")
         app.await("Math.abs(scrollX-geometry.maxPan/2)<2")
         write("\u001b[2;${wide}H")
@@ -244,6 +250,14 @@ class TerminalDeviceTest {
         }
         val extended = "terminalSelection.text().trimEnd()==='beta gamma'"
         app.await(extended)
+        val start = point("""(() => {
+            const b=document.getElementById("selection-start").getBoundingClientRect();
+            return [(b.left+b.width/2)/innerWidth,(b.top+6)/innerHeight];
+        })()""")
+        grid.performTouchInput {
+            swipe(Offset(width * start.x, height * start.y), Offset(0f, height * end.y), 320)
+        }
+        app.await("terminalSelection.text().trimEnd()==='alpha beta gamma'")
     }
 
     @Test fun copyModeCanMoveAndExitWithoutWritingToTheShell() = launch("terminal-links") { app ->

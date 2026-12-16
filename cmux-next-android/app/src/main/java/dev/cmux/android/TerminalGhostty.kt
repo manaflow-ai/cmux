@@ -8,7 +8,7 @@ package dev.cmux.android
 internal val terminalGhosttyPage = """
 <!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline' 'wasm-unsafe-eval';style-src 'unsafe-inline';base-uri 'none';form-action 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0">
 <style>
 * {box-sizing:border-box}
 html {background:#000;color:#e6e6e6;overflow-anchor:none}
@@ -56,6 +56,7 @@ function init(wasm,size,isLight,family,background) {
     document.body.style.lineHeight=rowHeight+"px";
     new ResizeObserver(resize).observe(document.documentElement);
     window.addEventListener("resize",resize);
+    window.visualViewport?.addEventListener("resize",resize);
     resize();
     // A newly mounted WebView can still be waiting for its first layout.
     // Measure again on that frame if there is no terminal grid yet.
@@ -74,9 +75,19 @@ function zoomBy(amount) {
   schedule();
 }
 let pageWidth=0,pageHeight=0,cellWidth=0,cellHeight=0;
+let phoneWidth=0,phoneHeight=0;
+function phoneBounds(px,py){
+  if(!(px>0 && py>0))return;
+  phoneWidth=px;phoneHeight=py;
+  if(binary && rowHeight)resize();
+}
 function resize(){
-  const w=document.documentElement.clientWidth || innerWidth;
-  const h=document.documentElement.clientHeight || innerHeight;
+  // A wide replay expands the scrollable document. Keep the phone claim
+  // tied to the visible WebView, including when the keyboard changes height.
+  if(!binary || !rowHeight)return;
+  const scale=window.devicePixelRatio || 1;
+  const w=Math.ceil(phoneWidth/scale || window.visualViewport?.width || innerWidth);
+  const h=Math.ceil(phoneHeight/scale || window.visualViewport?.height || innerHeight);
   const width=measure.getBoundingClientRect().width/10;
   if(width<=0 || h<20 || w<25)return;
   if(pageWidth===w && pageHeight===h && cellWidth===width && cellHeight===rowHeight)return;

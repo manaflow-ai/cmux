@@ -66,10 +66,19 @@ class AgentMarkdownTest {
         assertTrue(html.contains("default-src 'none'"))
         assertTrue(html.contains("trust:false"))
         assertTrue(html.contains("#123456"))
-        val data = encodedEquationPage(html)
-        assertFalse(data.contains('#'))
-        assertFalse(data.contains('%'))
-        assertEquals(html, java.util.Base64.getDecoder().decode(data).decodeToString())
+        val encoded = java.util.Base64.getEncoder().encodeToString(payload.encodeToByteArray())
+        assertTrue(html.contains(encoded))
+    }
+
+    @Test fun equationLoaderAllowsPackagedPageAndFontAndBlocksExternalAccess() {
+        assertTrue(allowEquationResource(main = true, "about"))
+        assertTrue(allowEquationResource(main = true, "data"))
+        assertTrue(allowEquationResource(main = false, "data"))
+        assertFalse(allowEquationResource(main = false, "about"))
+        for (scheme in listOf("http", "https", "file", "content", "javascript", null)) {
+            assertFalse(allowEquationResource(true, scheme))
+            assertFalse(allowEquationResource(false, scheme))
+        }
     }
 
     @Test fun displayMathRendersCommonLatexAndKeepsScriptsStyled() {

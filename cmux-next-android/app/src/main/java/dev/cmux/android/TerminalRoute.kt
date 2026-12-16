@@ -333,6 +333,11 @@ private fun TerminalPage(
     var find by remember { mutableStateOf(scene == "terminal-find") }
     val selecting = display.selection != TerminalSelection.NONE
     val copying = display.selection == TerminalSelection.COPY
+    val panOwner = LocalWorkspacePanOwner.current
+    DisposableEffect(panOwner, display, pair.shown) {
+        if (!pair.shown) panOwner?.value = display::keepsHorizontalDrag
+        onDispose { panOwner?.value = null }
+    }
     val copyFocus = remember { FocusRequester() }
     var sizing by remember { mutableStateOf(scene == "terminal-sizing") }
     var keyboard by remember { mutableIntStateOf(0) }

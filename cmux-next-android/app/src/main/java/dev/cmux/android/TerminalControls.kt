@@ -3,11 +3,12 @@ package dev.cmux.android
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -29,7 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -549,28 +550,33 @@ private fun TerminalJoystick(enabled: Boolean, send: (String) -> Unit) {
                     CustomAccessibilityAction("Move $direction") { if (enabled) emit(direction); enabled }
                 }
             }
-            .pointerInteropFilter { event ->
-                if (!enabled) return@pointerInteropFilter false
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> drag.begin(event.getPointerId(0), event.x, event.y)
-                    MotionEvent.ACTION_MOVE -> {
-                        val id = drag.pointer
-                        val index = event.findPointerIndex(id)
-                        if (index < 0) drag.cancel() else {
-                            // Android can batch a whole short excursion into one move.
-                            for (h in 0 until event.historySize) {
-                                drag.sample(id, event.getHistoricalX(index, h), event.getHistoricalY(index, h))?.let(emit)
+            .pointerInput(drag) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    // Only the initiating finger drives this joystick. The reducer
+                    // tracks one pointer, so a stable slot avoids narrowing a Long id.
+                    val slot = 0
+                    drag.begin(slot, down.position.x, down.position.y)
+                    down.consume()
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            // Preserve excursions that return inside the dead zone
+                            // before Android delivers its next motion event.
+                            for (sample in change.historical) {
+                                drag.sample(slot, sample.position.x, sample.position.y)?.let(emit)
                             }
-                            drag.sample(id, event.getX(index), event.getY(index))?.let(emit)
+                            val position = change.position
+                            drag.sample(slot, position.x, position.y, release = !change.pressed)?.let(emit)
+                            change.consume()
+                            if (!change.pressed) break
                         }
+                    } finally {
+                        drag.cancel()
                     }
-                    MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
-                        val i = event.actionIndex
-                        drag.sample(event.getPointerId(i), event.getX(i), event.getY(i), release = true)?.let(emit)
-                    }
-                    MotionEvent.ACTION_CANCEL -> drag.cancel()
                 }
-                true
             },
         contentAlignment = Alignment.Center,
     ) {

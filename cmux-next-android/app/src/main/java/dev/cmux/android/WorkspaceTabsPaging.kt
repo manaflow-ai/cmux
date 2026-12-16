@@ -28,6 +28,10 @@ import kotlin.math.roundToInt
 // The Mac picker participates in workspace paging. A remote desktop owns the same drag.
 internal val LocalDesktopPickerVisible = compositionLocalOf<MutableState<Boolean>?> { null }
 
+// Read this at the start of the drag, before the pager consumes a move.
+// An AndroidView can receive DOWN and then CANCEL when the pager wins.
+internal val LocalWorkspacePanOwner = compositionLocalOf<MutableState<((Float, Boolean) -> Boolean)?>?> { null }
+
 /** Touch ownership, page travel and release match CmuxTabsKit ContentPaging, in dp. */
 internal object WorkspaceSwipe {
     fun keepsDrag(kind: String, fromBottom: Float, desktopPickerVisible: Boolean = false): Boolean {
@@ -99,6 +103,7 @@ internal fun WorkspaceSwipeArea(
         travel, animationSpec = if (travel != 0f) snap() else spring(stiffness = 620f), label = "Tab swipe"
     )
     val picker = remember(tab.id) { mutableStateOf(false) }
+    val panOwner = remember(tab.id) { mutableStateOf<((Float, Boolean) -> Boolean)?>(null) }
     val gesture = Modifier.pointerInput(index, tab.id, tabs.size, rtl, enabled, rail, quick, bottom, onNew != null, picker.value) {
         val count = tabs.size + if (onNew != null) 1 else 0
         val sign = if (rtl) -1f else 1f
@@ -166,6 +171,7 @@ internal fun WorkspaceSwipeArea(
                                 scrubbing = true
                             }
                             if (edge && delta.x * sign <= 0) break
+                            if (!rail && panOwner.value?.invoke(delta.x, edge) == true) break
                             started = true
                         }
                         point.consume()
@@ -201,7 +207,10 @@ internal fun WorkspaceSwipeArea(
     }
     Box(modifier.clipToBounds().then(gesture).then(accessible)) {
         Box(Modifier.fillMaxSize().graphicsLayer { translationX = shift }) {
-            CompositionLocalProvider(LocalDesktopPickerVisible provides picker) { body() }
+            CompositionLocalProvider(
+                LocalDesktopPickerVisible provides picker,
+                LocalWorkspacePanOwner provides panOwner,
+            ) { body() }
         }
     }
 }

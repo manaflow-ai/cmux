@@ -80,6 +80,12 @@ internal class TerminalDisplay(
 
     private fun clock() = (System.nanoTime() / 1000L).toULong()
 
+    /** Let the pager take over only after a wide grid reaches its edge.
+     * A text handle stays with its range even when it starts at that edge. */
+    fun keepsHorizontalDrag(dx: Float, atLeadingEdge: Boolean): Boolean =
+        selection != TerminalSelection.NONE || (!atLeadingEdge && dx != 0f &&
+            web?.canScrollHorizontally(if (dx < 0f) 1 else -1) == true)
+
     fun enablePrediction(enabled: Boolean) {
         if (enabled && sink == null) sink = TerminalPrediction(true, true)
         sink?.set(enabled, true)
@@ -228,6 +234,15 @@ internal class TerminalDisplay(
     fun create(context: Context): WebView = WebView(context).apply {
         web = this
         setBackgroundColor(backgroundArgb)
+        // Android WebView can include a wide host row in the document's
+        // viewport. Supply the actual view bounds without changing the VT.
+        fun reportBounds() {
+            if (width <= 0 || height <= 0 || web !== this) return
+            evaluateJavascript("window.phoneBounds?.($width,$height)", null)
+        }
+        addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) reportBounds()
+        }
         settings.apply {
             javaScriptEnabled = true
             blockNetworkLoads = true
@@ -267,6 +282,7 @@ internal class TerminalDisplay(
                     script("window.vtSource=''")
                     wasm.chunked(100_000).forEach { script("window.vtSource+='$it';void 0") }
                     val rgb = (backgroundArgb and 0xffffff).toString(16).padStart(6, '0')
+                    reportBounds()
                     script("init(window.vtSource,$size,$light,'$face','#$rgb'); delete window.vtSource")
                 }
             }

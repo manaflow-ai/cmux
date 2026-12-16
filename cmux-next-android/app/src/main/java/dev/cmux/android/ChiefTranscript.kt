@@ -17,7 +17,7 @@ internal const val chiefMaxEdits: Int = 5
 internal fun chiefCanEdit(row: ChiefBubble, nowMs: Long): Boolean {
     val age = row.createdAtMs?.let { nowMs - it } ?: return false
     return row.mine && row.seq != null && !row.retracted &&
-        row.attachment == null && row.files.isEmpty() && !row.hasPoll && !row.isNotice &&
+        row.attachment == null && row.files.isEmpty() && !row.hasAttachment && !row.hasPoll && !row.isNotice &&
         row.editCount < chiefMaxEdits && age >= 0L && age < chiefEditWindowMs
 }
 
@@ -56,6 +56,7 @@ internal data class ChiefBubble(
     val editedAtMs: Long? = null,
     val editCount: Int = 0,
     val hasPoll: Boolean = false,
+    val hasAttachment: Boolean = false,
     val isNotice: Boolean = false,
 )
 
@@ -176,7 +177,8 @@ internal fun chiefBubble(row: JSONObject, peerId: String = "agent_mux"): ChiefBu
         editedAtMs = editedAtMs, editCount = editCount, isNotice = isNotice)
     val allParts = row.optJSONArray("parts")
     val parts = allParts.chiefObjects()
-    val hasPoll = parts.any { it.optString("type") == "poll" }
+    val hasPoll = !row.isNull("poll") || parts.any { it.optString("type") == "poll" }
+    val hasAttachment = parts.any { it.optString("type") == "attachment" }
     val questions = if (author == peerId && parts.size == allParts?.length()) {
         parts.mapIndexedNotNull(::chiefQuestion)
     } else emptyList()
@@ -212,7 +214,7 @@ internal fun chiefBubble(row: JSONObject, peerId: String = "agent_mux"): ChiefBu
         },
         files = parts.filter { it.optString("type") == "attachment" && it.text("hash") != null },
         createdAtMs = createdAtMs, editedAtMs = editedAtMs, editCount = editCount,
-        hasPoll = hasPoll, isNotice = isNotice,
+        hasPoll = hasPoll, hasAttachment = hasAttachment, isNotice = isNotice,
     )
 }
 

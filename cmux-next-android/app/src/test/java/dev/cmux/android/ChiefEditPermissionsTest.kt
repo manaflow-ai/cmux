@@ -32,6 +32,22 @@ class ChiefEditPermissionsTest {
         assertFalse(chiefCanEdit(own().copy(isNotice = true), now))
     }
 
+    @Test fun missingAttachmentHashDoesNotMakeTheMessageEditable() {
+        val wire = JSONObject().apply {
+            put("id", "m")
+            put("seq", 7)
+            put("author", "user_local")
+            put("created_at", Instant.ofEpochMilli(now - 30_000L).toString())
+            put("parts", JSONArray().put(JSONObject().put("type", "text").put("text", "draft")))
+        }
+        assertTrue(chiefCanEdit(requireNotNull(chiefBubble(wire)), now))
+        wire.getJSONArray("parts").put(JSONObject().put("type", "attachment"))
+        val projected = requireNotNull(chiefBubble(wire))
+        assertTrue(projected.files.isEmpty())
+        assertTrue(projected.hasAttachment)
+        assertFalse(chiefCanEdit(projected, now))
+    }
+
     @Test fun undoSendHasItsOwnTwoMinuteWindow() {
         assertTrue(chiefCanUnsend(own(age = chiefUndoSendWindowMs - 1), now))
         assertFalse(chiefCanUnsend(own(age = chiefUndoSendWindowMs), now))

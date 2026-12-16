@@ -74,17 +74,18 @@ internal fun equationDocument(assets: String, source: String, rgb: Int, fontSize
                 box.style.transform = "scale(" + scale + ")";
                 document.title = "height-" + Math.ceil(box.offsetHeight * scale);
             }
-            document.fonts.ready.then(fit);
+            document.fonts.ready.then(fit, fit);
+            new ResizeObserver(fit).observe(box);
             window.addEventListener("resize", fit);
         } catch (_) { document.title = "fallback"; }
         </script>
     """.trimIndent()
 }
 
-// A raw data URL would interpret CSS fragments (#formula), percent escapes and
-// the embedded script as URL syntax. Encode the complete document as UTF-8.
-internal fun encodedEquationPage(html: String): String =
-    Base64.getEncoder().encodeToString(html.encodeToByteArray())
+// Permit only the packaged HTML and its embedded font. Intercepting the
+// document itself replaces it with WebView's error page before Temml runs.
+internal fun allowEquationResource(main: Boolean, scheme: String?) =
+    scheme == "data" || (main && scheme == "about")
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -102,7 +103,7 @@ internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -
         LaunchedEffect(Unit) {
             try {
                 document = withContext(Dispatchers.IO) {
-                    encodedEquationPage(equationDocument(EquationAssets.read(context), source, ink.toArgb(), size))
+                    equationDocument(EquationAssets.read(context), source, ink.toArgb(), size)
                 }
                 if (withTimeoutOrNull(12_000) { snapshotFlow { painted || measuredHeight < 0 }.first { it } } == null) measuredHeight = -1
             } catch (_: IOException) {
@@ -117,7 +118,9 @@ internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -
                 if (!painted) fallback()
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height((if (measuredHeight == 0) 32 else measuredHeight).dp)
-                        .alpha(if (painted) 1f else 0f)
+                        // A completely skipped draw cannot service WebView's
+                        // compositor callback. Retain one alpha step until ready.
+                        .alpha(if (painted) 1f else 1f / 255f)
                         .testTag(if (painted) "math.display" else "math.loading")
                         .semantics { if (painted) contentDescription = source },
                     factory = { host ->
@@ -144,8 +147,10 @@ internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -
                                     if (request.isForMainFrame) measuredHeight = -1
                                 }
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                                    WebResourceResponse("text/plain", "utf-8", null)
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                    if (allowEquationResource(request.isForMainFrame, request.url.scheme)) return null
+                                    return WebResourceResponse("text/plain", "utf-8", null)
+                                }
                             }
                             webChromeClient = object : WebChromeClient() {
                                 override fun onReceivedTitle(view: WebView, title: String?) {
@@ -161,7 +166,9 @@ internal fun TemmlDisplay(source: String, ink: Color, fallback: @Composable () -
                                     }
                                 }
                             }
-                            loadData(html, "text/html", "base64")
+                            // As in TerminalDisplay, keep CSS # fragments and
+                            // percent escapes out of the URL parser entirely.
+                            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
                         }
                     },
                     onRelease = { it.stopLoading(); it.webChromeClient = null; it.destroy() },
