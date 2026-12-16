@@ -453,6 +453,132 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         }
     }
 
+    /// The phone's copy of a terminal holds a bounded scrollback (8 MiB, about 17,000 of these
+    /// rows), and older rows come as a replay of every row from the terminal's end. A reader who
+    /// keeps flinging up through a history longer than that gets to where the copy is full: a
+    /// fetch's replay is pruned at the top as it is parsed, so the copy ends with the rows it had
+    /// and none older, the reader still stands near the oldest row held, and the next fetch went
+    /// out at once for more rows still: fetch after fetch, two rebuilds a second, each replay
+    /// larger than the last (1.2 MB to 6.7 MB in a run), the reader's rows gone from under them.
+    ///
+    /// The Mac holds 120,000 rows here and the agent writes 120 a second; flick after flick takes
+    /// the reader up through the rows held and on at the top for as long again. Prints one
+    /// `MIRROR_LIMIT_BENCH` line of JSON. What fails the test: more than two fetches that asked
+    /// for more rows than the phone's copy ever held (the one that finds the limit, and one more
+    /// when that one was partly kept), a reader who lost their place, frames with the rows being
+    /// rebuilt and nothing over them, blank, empty or misplaced frames at the top, and a Jump to
+    /// bottom that does not end following the prompt.
+    @MainActor
+    func testOlderRowsAreNotAskedForOnceThePhonesCopyIsFull() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "135",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "120000", "-CmuxMobileFloodBenchLinkMs", "90",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "60",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        func keep(_ step: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "mirror-limit-\(step)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        hold(1)
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        // The phone holds the screen alone: the first pull, finger kept down, brings the first rows.
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
+        hold(1)
+        // Flick after flick up through the rows held, and on at the top once the copy is full.
+        Self.withoutIdleWaits {
+            for burst in 0..<14 {
+                for _ in 0..<8 {
+                    top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
+                }
+                hold(1)
+                if burst == 3 { keep("1-on-the-way-up") }
+            }
+        }
+        hold(3)
+        keep("2-at-rest-at-the-oldest-row-held")
+        // A finger pulls down at the oldest row held and lets go: the page springs back to it.
+        top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 1)
+        hold(2)
+        keep("3-after-a-pull-at-the-oldest-row-held")
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom at the oldest row held")
+        jump.tap()
+        hold(3)
+        keep("4-following-again")
+        XCTAssertFalse(jump.exists, "Jump to bottom still shows after its tap")
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 240), "no bench result")
+        print("MIRROR_LIMIT_BENCH \(result.label)")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "mirror-limit-bench-result"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let timeline = scroll["timeline"] as? [String] ?? []
+        let answered = object["history"] as? [[String: Any]] ?? []
+        let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
+        // The most rows the phone's copy held, from the screen's own notes of its row count
+        // (`17282 rows` at each ask, each replay laid out and each place).
+        func rowsNoted(_ note: String) -> Int? {
+            var from = note.startIndex
+            while let found = note.range(of: " rows", range: from..<note.endIndex) {
+                let digits = String(note[..<found.lowerBound].reversed().prefix { $0.isNumber }.reversed())
+                if let rows = Int(digits) { return rows }
+                from = found.upperBound
+            }
+            return nil
+        }
+        let counted = timeline.filter { $0.contains("older rows asked") || $0.contains("replay laid out") || $0.contains("after the replay's report") }
+        let held = counted.compactMap(rowsNoted).max() ?? 0
+        XCTAssertGreaterThan(held, 2000, "no row count in the timeline: \(timeline.prefix(12))")
+        // A fetch that asks for more rows than the copy ever held cannot be kept. The first one
+        // finds the limit (nothing said so before it); every one after it was asked for in vain.
+        let over = fetches.filter { ($0["asked"] as? Int ?? 0) > held + 500 }
+        let full = timeline.filter { $0.contains("the mirror is full") }
+        let counts = "MIRROR_LIMIT held=\(held) fetches=\(fetches.count) over=\(over.count) asked=\(fetches.compactMap { $0["asked"] as? Int }) bytes=\(fetches.compactMap { $0["bytes"] as? Int }) omitted=\(fetches.last?["omitted"] ?? "-") \(full)"
+        print(counts)
+        let said = XCTAttachment(string: counts)
+        said.name = "mirror-limit-fetches"
+        said.lifetime = .keepAlways
+        add(said)
+        XCTAssertTrue(!over.isEmpty || !full.isEmpty, "the reader never got to where the phone's copy is full (\(held) rows held, fetches \(fetches.compactMap { $0["asked"] as? Int }))")
+        XCTAssertGreaterThan(fetches.last?["omitted"] as? Int ?? 0, 20000, "the Mac did not hold far more rows than the phone's copy: \(fetches.last ?? [:])")
+        XCTAssertLessThanOrEqual(over.count, 2, "\(over.count) fetches asked for more rows than the phone's copy holds (\(held)): fetch after fetch at its limit, asked \(over.compactMap { $0["asked"] as? Int }), replays of \(over.compactMap { $0["bytes"] as? Int }) bytes")
+        XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+        let rebuilt = scroll["rebuilt"] as? [String: Any] ?? [:]
+        XCTAssertEqual(rebuilt["bareFrames"] as? Int, 0, "frames with the rows being rebuilt and nothing over them: \(rebuilt)")
+        let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
+        XCTAssertFalse(phases.keys.filter { $0.hasPrefix("reading") }.isEmpty, "the page was never at rest above the prompt: \(phases.keys.sorted())")
+        for (key, stats) in phases {
+            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
+            XCTAssertEqual(stats["emptyFrames"] as? Int, 0, "\(key): frames mostly of background where the terminal has rows")
+            XCTAssertEqual(stats["topGapFrames"] as? Int, 0, "\(key): the first row rested below the top bar (at most \(stats["topGapMaxPt"] ?? "-") pt)")
+            if key.hasPrefix("reading") {
+                XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
+            }
+            if key.hasPrefix("following") {
+                XCTAssertEqual(stats["followBackFrames"] as? Int, 0, "\(key): a following page went back up: \(scroll["followBack"] ?? "-")")
+            }
+        }
+        // Jump to bottom from the oldest row held ends at the prompt, and the page rests on the last row.
+        XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page does not follow the prompt after Jump to bottom")
+        XCTAssertLessThanOrEqual((scroll["restBelowBottomPt"] as? NSNumber)?.doubleValue ?? 99, 0.5, "the page rests above the last row")
+    }
+
     /// "a weird large gap at the very top": the page of a terminal running Codex CLI started a
     /// screen or more above the first row written, and a reader could scroll up into it.
     ///
