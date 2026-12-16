@@ -353,7 +353,10 @@ import Testing
                 connects += 1
                 return ["connection": ["id": "fresh"], "authorize_url": "https://github.com/apps/cmux/installations/new?state=a.eyJleHAiOjQxMDI0NDQ4MDB9.b"]
             }
-            return ["connections": [["id": "stale", "provider": "github", "created_by": "user", "status": "pending"]], "providers": [["provider": "github", "configured": true]]]
+            // The API lists the connection it made as pending too; a page whose connection the list no longer shows pending is dropped.
+            let stale: JSONValue = ["id": "stale", "provider": "github", "created_by": "user", "status": "pending"]
+            let fresh: JSONValue = ["id": "fresh", "provider": "github", "created_by": "user", "status": "pending"]
+            return ["connections": .array(connects == 0 ? [stale] : [stale, fresh]), "providers": [["provider": "github", "configured": true]]]
         }, open: { _ in opened += 1 })
         await model.perform("githubRefresh")
         #expect(model.pageState["canConnect"] == true)
