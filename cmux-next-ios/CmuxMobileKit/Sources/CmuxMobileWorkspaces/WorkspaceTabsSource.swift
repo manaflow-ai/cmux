@@ -36,6 +36,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if selectedTabID != oldValue { noteUsage() }
             // The cards around the new tab are the ones the grid would show now.
             if selectedTabID != oldValue { scheduleCardsAhead() }
+            // A tab opens: a browser card's capture in flight ends at once (+BrowserCards).
+            if selectedTabID != oldValue { scheduleBrowserCards() }
         }
     }
     /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
@@ -46,6 +48,25 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var cardsAheadTask: Task<Void, Never>?
     @ObservationIgnored var cardsAheadDrawnAt: [String: Double] = [:]
     @ObservationIgnored var cardsAheadDraws = 0
+    /// Browser cards' pictures taken from the Mac for tabs never opened
+    /// (WorkspaceTabsSource+BrowserCards.swift): the pass, how many captures this visit of the
+    /// grid started, when a tab's capture last failed, and the browser cards built in the grid.
+    @ObservationIgnored var browserCardsTask: Task<Void, Never>?
+    @ObservationIgnored var browserCardsStarted = 0
+    @ObservationIgnored var browserCardFailures: [String: Double] = [:]
+    @ObservationIgnored var browserCardsBuilt: Set<String> = []
+    /// A zoom heads from the grid to a page.
+    @ObservationIgnored private var leavingGrid = false
+    /// The last picture of each page this iPhone shows itself, read from disk: its card shows it
+    /// until the page takes its own.
+    var phoneCardStills: [String: UIImage] = [:]
+    /// What a browser card's capture may do now.
+    var browserCardConditions: BrowserCardQueue {
+        BrowserCardQueue(onScreen: usageOnScreen, sceneActive: sceneActive, gridShown: gridShown, gridIdle: gridIdle,
+                         gridScrolling: gridScrolling, leavingGrid: leavingGrid,
+                         lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         hot: ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue)
+    }
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
     public var activeTabID: String? {
@@ -235,6 +256,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         rasterizer.kept?.quiet = { [weak self] in self.map { !$0.gridShown || $0.gridIdle } ?? false }
         preloadCardPictures()
         scheduleCardsAhead()
+        browserCardsStarted = 0
+        scheduleBrowserCards()
         // Only a listed choice is remembered: a stand-in shown while the chosen tab is missing
         // (a partial list after a lag) would replace it for good.
         if let selectedTabID, selectedTabID != Self.screenSharingTabID, isListed(selectedTabID) {
@@ -1392,6 +1415,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func localBrowser(_ tab: WorkspaceTab) -> BrowserTabModel {
         if let model = browsers[tab.id] { return model }
         let model = BrowserTabModel(url: tab.url)
+        watchPhoneCard(model, tabID: tab.id)
         browsers[tab.id] = model
         // Its title and progress feed the tab (`kitTab`), which was built without it.
         scheduleTabRefresh(tab.id)
@@ -1454,6 +1478,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if insets != lastInsets { lastInsets = insets }
         if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
+        // The page size is known: the browser cards' pictures kept for it are read (+BrowserCards).
+        loadBrowserCards()
     }
 
     /// The page size pages and cards are laid out at (a page's context, or a card's own
@@ -1588,6 +1614,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // The cards show their chats as they are now from the first frame.
         setCardsFollow(shown: true)
         stopCardsAhead()
+        // A new visit of the grid: its zoom runs with no capture, and its captures count from here.
+        stopBrowserCards()
+        browserCardsStarted = 0
+        leavingGrid = false
+        loadBrowserCards()
         holdActiveTranscript(true)
         // Nearest the open tab first (the grid opens scrolled to it): the order their cards
         // ask the Mac for a screen with no frame, one at a time.
@@ -1663,6 +1694,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Safari's is. Turned back to the grid, it holds a new picture. The streamed pages keep
     /// theirs until a page has settled (`freezeStreams`).
     public func overviewLeavingChanged(_ leaving: Bool) {
+        // A card opens: the capture in flight ends before its page asks the Mac for anything.
+        leavingGrid = leaving
+        if leaving { stopBrowserCards() }
         terminal.overviewLeavingChanged(leaving)
         guard freezesStreams else { return }
         if leaving {
@@ -1768,6 +1802,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             rasterizer.kept?.drain()
             preloadCardPictures()
             scheduleCardsAhead()
+            leavingGrid = false
+            scheduleBrowserCards()
         }
         prefetchPrograms(visible)
         terminal.overviewVisibilityChanged(visible) { [weak self] in
@@ -1783,6 +1819,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     public func overviewIdleChanged(_ idle: Bool) {
         gridIdle = idle
+        // Browser cards with no picture take one while the grid rests (+BrowserCards).
+        if idle { scheduleBrowserCards() } else if gridShown { stopBrowserCards() }
         if idle {
             flushHeldTabRefreshes()
             setCardsFollow()
@@ -1831,6 +1869,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         usageOnScreen = false
         noteUsage()
         stopCardsAhead()
+        stopBrowserCards()
         freezeStreams(false)
         closedScreenGone()
     }
@@ -1844,8 +1883,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             prefetchPrograms(gridShown)
             followCards(cardsFollowChats)
             scheduleCardsAhead()
+            scheduleBrowserCards()
         } else {
             stopCardsAhead()
+            stopBrowserCards()
             prefetchPrograms(false)
             // Programs may change unheard while away: only the Mac's answer counts after.
             programCache = TabProgramCache()
@@ -1857,6 +1898,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     public func overviewScrollingChanged(_ scrolling: Bool) {
         setCardsFollow(scrolling: scrolling)
+        if scrolling { stopBrowserCards() }
         // Chats that changed during the scroll catch up when it ends.
         if !scrolling, cardsFollowChats { followCards(true) }
         terminal.overviewScrollingChanged(scrolling)

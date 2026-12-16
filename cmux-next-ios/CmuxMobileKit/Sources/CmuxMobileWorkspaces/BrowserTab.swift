@@ -25,6 +25,8 @@ public final class BrowserTabModel: BrowserTabState {
     public private(set) var isLoading = false
     public private(set) var progress: Double = 1
     public private(set) var snapshot: UIImage?
+    /// Hears each picture the page takes for its card (kept on disk for the card after a relaunch).
+    @ObservationIgnored var snapshotTaken: (@MainActor (UIImage) -> Void)?
     /// Safari's still tab frame: the picture the page holds over its web view from the moment it
     /// starts shrinking into its card, through the grid, until it grows back (`holdFrame`). A
     /// playing video or a page that scrolls itself does not move inside the card. Nil while the
@@ -434,6 +436,7 @@ public final class BrowserTabModel: BrowserTabState {
             MainActor.assumeIsolated {
                 guard let self, let image else { return }
                 self.snapshot = image
+                self.snapshotTaken?(image)
                 if self.holdsFrame { self.heldFrame = image }
             }
         }
@@ -444,7 +447,9 @@ public final class BrowserTabModel: BrowserTabState {
         guard webView.window != nil else { return }
         webView.takeSnapshot(with: nil) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                if let image { self?.snapshot = image }
+                guard let self, let image else { return }
+                self.snapshot = image
+                self.snapshotTaken?(image)
             }
         }
     }
@@ -685,15 +690,17 @@ struct HeldBrowserFrame: View {
     }
 }
 
-/// A browser tab's grid card: its last snapshot, else a blank page.
+/// A browser tab's grid card: its last snapshot (`still`: the one kept on disk, until the page
+/// takes its own), else a blank page.
 struct BrowserCard: View {
     let model: BrowserTabModel?
+    var still: UIImage?
     var insets: EdgeInsets
 
     var body: some View {
         ZStack(alignment: .top) {
             Color(uiColor: .systemBackground)
-            if let image = model?.snapshot {
+            if let image = model?.snapshot ?? still {
                 GeometryReader { geo in
                     Image(uiImage: image).resizable().interpolation(.medium)
                         .frame(width: geo.size.width, height: geo.size.width * image.size.height / max(1, image.size.width))

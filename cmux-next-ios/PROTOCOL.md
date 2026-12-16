@@ -1826,6 +1826,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   it takes the lane back, starting at a keyframe (2026-10-20). An older hostd
   forwards it without moving the lane. A hostd without
   the lane, or an older one, ignores the field and streams on the channel.
+  **Card previews** (phone, 2026-12-15): a browser tab the phone has no picture of gets its
+  grid card's picture from one hidden page, only on a Mac that says `browser-preview-v1`
+  (a Mac that does not is never asked: its cards keep the pictures the phone already has).
+  The phone opens `browser {"tab": "cardpreview-<id>", "video": "channel", "preview": true}`
+  (a new name per capture; its video on the channel, so it never takes the media lane),
+  sends `rb.open` at the phone's page size with `max_fps` 10, `rb.visibility {visible: true}`
+  and `rb.navigate` to the tab's address, keeps one decoded frame once `rb.page` says the
+  load ended, and closes the channel. One capture at a time, closed at once when any page
+  opens (`BrowserCardQueue`). Each capture is one real load of the page from the Mac, also
+  when it is cancelled after `rb.navigate` went out. A close `no_room` or `evicted` ends the
+  phone's captures for that visit of the grid.
   `"video_tag": N` (u32, random per channel): hostd appends it to each of
   this tab's lane access units as an H.264 SEI NAL unit after the slices
   (user data unregistered, UUID `cmux-mobile-vid1` in ASCII (16 bytes), then N as 8

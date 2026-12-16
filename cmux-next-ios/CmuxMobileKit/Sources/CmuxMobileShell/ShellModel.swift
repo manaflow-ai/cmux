@@ -287,6 +287,12 @@ final class ShellModel {
         self.settings = settings
         self.sidebar = sidebar
         terminalTabs.accountUserIDProvider = { [weak auth] in auth?.user?.id }
+        // Browser cards' pictures are kept on disk per account.
+        StreamedBrowserDirectory.shared.cards.accountID = { [weak auth] in auth?.user?.id }
+        // Card previews only from a Mac whose `version` says it stops a preview's host itself.
+        StreamedBrowserDirectory.shared.cards.macTakesPreviews = { [store] macID in
+            macID.flatMap { store.macCapabilities[$0] }?.contains(BrowserCardPictures.previewCapability) ?? false
+        }
         // Mock content only in DEBUG mock mode (mock auth); a live account
         // never falls back to it.
         // The review demo (a DEBUG test forces it on the mock account too) has its own content.
