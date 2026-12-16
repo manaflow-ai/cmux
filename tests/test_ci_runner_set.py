@@ -270,7 +270,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'cmux-tui-artifacts.yml': {'publish'},
     'cmux-tui-release-delivery.yml': {'delivery'},
     'contributor-welcome.yml': {'welcome'},
-    'cu-driver-eval-dispatch.yml': {'dispatch'},
     'debug-labs-keys-dispatch.yml': {'dispatch'},
     'docs-deploy-reusable.yml': {'deploy'},
     'dogfood-artifact-publish.yml': {'capture-inputs', 'capture-report', 'publish'},

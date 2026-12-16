@@ -68,9 +68,6 @@ class DispatchTargets(unittest.TestCase):
         names = {next(g for g in m.groups() if g) for m in TARGET.finditer(text)}
         self.assertEqual(names, {"a.yml", "b.yml", "c.yml", "d.yml"})
 
-    def test_the_cu_driver_eval_dispatcher_is_seen(self) -> None:
-        self.assertIn("cu-driver-eval.yml", dispatch_targets())
-
     def test_every_dispatch_target_resolves_on_main(self) -> None:
         on_main = {path.name for path in WORKFLOWS.glob("*.y*ml")}
         missing = {

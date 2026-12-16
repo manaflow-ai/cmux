@@ -306,13 +306,46 @@ class SupersededTests(unittest.TestCase):
                     mock.patch.object(MODULE, "GitHub"):
                 self.assertEqual(MODULE.main(), 2)
 
-    def test_open_heads_pages_until_empty(self):
+    def test_superseded_pass_reads_only_the_prs_its_queued_runs_name(self):
+        # 2026-12-16 03:08Z (cmux run 49707499049): main had 9,701 open pull requests, the open-PR listing reached its
+        # 60-page cap and the scheduled pass failed with "more than 6,000 open pull requests".
         client = MODULE.GitHub("t", "test/repo")
-        pages = [[{"number": n, "head": {"sha": f"s{n}"}} for n in range(100)], [{"number": 100, "head": {"sha": "x"}}], []]
-        with mock.patch.object(client, "request", side_effect=pages) as request:
-            heads = client.open_heads()
-        self.assertEqual(len(heads), 101)
-        self.assertEqual(request.call_count, 3)
+        endless = [{"number": n, "head": {"sha": f"s{n}"}} for n in range(100)]
+        answer = {"data": {"repository": {"p5": {"number": 5, "state": "OPEN", "headRefOid": "new", "isDraft": False,
+                                                 "labels": {"nodes": []}},
+                                          "p9": None}},
+                  "errors": [{"type": "NOT_FOUND", "path": ["repository", "p9"]}]}
+
+        def request(method, path, **kwargs):
+            if path.startswith("/repos/test/repo/pulls?"):
+                return endless
+            if path == "/graphql":
+                return answer
+            raise AssertionError(path)
+
+        runs = [dict(SupersededTests.run_data, created_at="2026-12-15T00:00:00Z"),
+                dict(SupersededTests.run_data, id=8, created_at="2026-12-15T00:00:00Z", pull_requests=[{"number": 9}])]
+        with mock.patch.object(client, "request", side_effect=request) as sent, \
+                mock.patch.object(client, "queued_pull_request_runs", return_value=runs), \
+                mock.patch("sys.stdout") as out:
+            self.assertEqual(MODULE.superseded_pass(client, "test/repo", cleanup=False, limit=10), 0)
+        printed = "".join(str(call.args[0]) for call in out.write.call_args_list if call.args)
+        self.assertIn("would cancel run 7 ", printed)
+        self.assertNotIn("would cancel run 8 ", printed)
+        self.assertEqual(sent.call_count, 1)
+
+    def test_pull_requests_are_read_in_batches_of_100(self):
+        client = MODULE.GitHub("t", "test/repo")
+        with mock.patch.object(client, "request", return_value={"data": {"repository": {}}}) as sent:
+            self.assertEqual(client.open_heads(range(1, 251)), {})
+        self.assertEqual(sent.call_count, 3)
+
+    def test_a_graphql_error_other_than_not_found_fails_the_read(self):
+        client = MODULE.GitHub("t", "test/repo")
+        answer = {"data": None, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+        with mock.patch.object(client, "request", return_value=answer):
+            with self.assertRaises(RuntimeError):
+                client.open_heads([5])
 
 
 class QueuedListingTests(unittest.TestCase):

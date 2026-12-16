@@ -19,6 +19,39 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import stable_candidate_preview as preview  # noqa: E402
 
 
+class CandidateApi(unittest.TestCase):
+    def test_coloured_log_and_binary_zip_are_private_raw_reads(self):
+        flag = "--allow-escape-sequences"
+        log = b"\x1b[36;1msetup\x1b[0m\n2026-12-15T00:00:00Z build 321 was compiled from abc"
+        for modern in (True, False):
+            def run(argv, **kwargs):
+                if argv == ["gh", "api", "--help"]:
+                    return mock.Mock(stdout=flag.encode() if modern else b"usage")
+                self.assertIs(kwargs["stderr"], preview.subprocess.DEVNULL)
+                path = argv[-1]
+                raw = path.endswith(("/logs", "/zip"))
+                if (flag in argv) != (modern and raw):
+                    return mock.Mock(returncode=1)
+                if path.endswith("/zip"):
+                    kwargs["stdout"].write(b"PK\x1b")
+                    return mock.Mock(returncode=0, stdout=None)
+                self.assertIs(kwargs["stdout"], preview.subprocess.PIPE)
+                return mock.Mock(returncode=0, stdout=log if raw else b"{}")
+
+            with self.subTest(modern=modern), mock.patch.object(preview.subprocess, "run", side_effect=run):
+                self.assertEqual(preview.api("runs/99/attempts/2"), b"{}")
+                self.assertEqual(preview.api("jobs/123/logs"), log)
+                output = io.BytesIO()
+                preview.api("artifacts/77/zip", output)
+                self.assertEqual(output.getvalue(), b"PK\x1b")
+
+    def test_log_read_error_stays_fatal_and_private(self):
+        failure = mock.Mock(returncode=1, stdout=b"private redirect", stderr=b"private redirect")
+        with mock.patch.object(preview.subprocess, "run", return_value=failure):
+            with self.assertRaisesRegex(ValueError, "^cannot read jobs/123/logs$"):
+                preview.api("jobs/123/logs")
+
+
 class CandidatePreview(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

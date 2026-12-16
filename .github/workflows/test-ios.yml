@@ -568,6 +568,30 @@ jobs:
         continue-on-error: true
         run: python3 scripts/ci/owned_spm_scratch.py link "$GITHUB_WORKSPACE"
 
+      # Dependency resolution is not a test: a cold clone of swift-nio (87k
+      # objects) over a slow github.com route went quiet for 180 s inside the
+      # test hang watchdog and failed CmuxMobileShell with "no test was in
+      # flight" (cmux#84777, run 49606010912, 2026-12-15). Resolve here, with
+      # retries and its own step timeout, so the watchdog only times tests.
+      # A failure here is not fatal: the test step then resolves as before.
+      - name: Resolve Swift package dependencies
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          packages=(Packages/Shared/CMUXMobileCore Packages/Shared/CmuxSyncStore Packages/iOS/CmuxMobilePairedMac Packages/iOS/CmuxMobileChanges Packages/iOS/CmuxMobileBilling Packages/iOS/CmuxMobileShell Packages/iOS/CmuxMobileShellModel)
+          if [ -n "${FOCUSED_SWIFT_PACKAGE:-}" ]; then
+            packages=("$(printf '%s\n' "${packages[@]}" | awk -v n="/$FOCUSED_SWIFT_PACKAGE" 'substr($0, length($0) - length(n) + 1) == n')")
+          fi
+          for dir in "${packages[@]}"; do
+            [ -n "$dir" ] || continue
+            for attempt in 1 2 3; do
+              if swift package --package-path "$dir" resolve; then break; fi
+              [ "$attempt" -lt 3 ] || { echo "::warning::swift package resolve failed for $dir after 3 attempts"; break; }
+              sleep $((attempt * 5))
+            done
+          done
+
       - name: Run CMUXMobileCore package tests
         if: ${{ inputs.swift_package == '' || inputs.swift_package == 'CMUXMobileCore' }}
         run: |

@@ -328,7 +328,7 @@ jobs:
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
         run: |
           set -euo pipefail
-          # Only this verified 1.0.1 build may use the protected TestFlight
+          # Only this verified 1.0.2 build may use the protected TestFlight
           # credential. All other dispatches still require the shared team key.
           [[ "$ASC_API_ISSUER_ID" == "94d76068-119d-45cd-8700-86eb7a1a6235" &&
              "$ASC_API_KEY_ID" =~ ^[A-Z0-9]{10}$ &&
@@ -336,8 +336,8 @@ jobs:
             echo "::error::Missing release credential or incorrect issuer"; exit 1
           }
           if [[ "$ASC_API_KEY_ID" != "RUML2V4CW7" ]]; then
-            [[ "$VERSION" == "1.0.1" && "$FINAL_BUILD_NUMBER" == "20261215141542" &&
-               "$SHA" == "4df3826a8d5a0a2b37cb566597d9c75ac43dc31e" ]] || {
+            [[ "$VERSION" == "1.0.2" && "$FINAL_BUILD_NUMBER" == "20261216014911" &&
+               "$SHA" == "20fd573c6c50db9752cb042f688174b1a39fbedc" ]] || {
               echo "::error::This build requires the shared team key"; exit 1
             }
           fi
