@@ -44,6 +44,31 @@ class TaggedBacktraceTests(unittest.TestCase):
         xml = xml.replace(b"tagged-backtrace", b"kperf-bt")
         self.assertEqual(module.parse(xml, 11153), (self.samples, self.others, self.images))
 
+    def test_frames_directly_in_stack_columns(self):
+        for tag in ("tagged-backtrace", "kperf-bt"):
+            with self.subTest(tag=tag):
+                xml = f"""<root>
+                    <row><thread id="1" fmt="Main Thread (cmux, pid: 42)"/><sample-time>1</sample-time>
+                    <thread-state id="2">Running</thread-state><weight id="3">750000</weight>
+                    <{tag} id="4"><frame name="draw" addr="0x20"><binary name="App" load-addr="0x10"/></frame>
+                    <frame ref="5"/></{tag}></row>
+                    <row><thread ref="1"/><sample-time>2</sample-time><thread-state ref="2"/>
+                    <weight ref="3"/><{tag} ref="4"/></row>
+                    <frame id="5" name="caller" addr="0x30"/>
+                </root>"""
+                counts = {}
+                samples, _, images = module.parse(xml, 42, counts)
+                frames = [("draw", "App", "0x20"), ("caller", "?", "0x30")]
+                self.assertEqual(samples, [(1, 750000, frames), (2, 750000, frames)])
+                self.assertEqual(images["App"]["load"], "0x10")
+                self.assertEqual(counts["stacks"], 2)
+
+    def test_populated_nested_backtrace_takes_precedence(self):
+        xml = b"""<root><row><sample-time>1</sample-time><thread fmt="Main Thread (cmux, pid: 42)"/>
+            <tagged-backtrace><frame name="summary"/><backtrace><frame name="work"/></backtrace>
+            </tagged-backtrace></row></root>"""
+        self.assertEqual(module.parse(xml, 42)[0], [(1, 1000000, [("work", "?", "")])])
+
     def test_empty_direct_stack_does_not_shadow_wrapped_stack(self):
         xml = b"""<root><backtrace id="1"><frame name="work"/></backtrace>
             <row><sample-time>1</sample-time><thread fmt="Main Thread (cmux, pid: 42)"/>
