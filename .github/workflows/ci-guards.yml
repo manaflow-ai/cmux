@@ -2570,6 +2570,8 @@ jobs:
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_release_fast_linux_preflight_gate.py
           python3 tests/test_release_toolchain_preflight.py
+          python3 tests/test_release_pipeline_chaos.py
+          python3 tests/test_release_real_binary_canary.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
           python3 tests/test_session_move_test_threads.py
