@@ -101,6 +101,50 @@ import UIKit
         #expect(ChatNativeMarkdownBody.madeOnMain == made)
         #expect((steady.height("u-a", .init(revision: 1, fold: 0, hosted: true)) ?? 0) > 1_500)
     }
+
+    /// A long message's labels: the ones near the screen get their text before the frame commits, the far
+    /// ones a frame at a time, so a 16 KB message coming into view never draws all of its text in one frame.
+    @Test func aLongMessageDrawsNearTheScreenFirstThenAFrameAtATime() async throws {
+        let text = Self.report(bytes: 16_000)
+        let width: CGFloat = 322
+        let height = ChatNativeMarkdownBody.layout(text, width: width, category: .large).height
+        #expect(height > 3_000)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let view = ChatNativeMarkdownBodyView()
+        // Its top a third down the screen: most of it is below.
+        view.frame = CGRect(x: 34, y: 300, width: width, height: height)
+        window.addSubview(view)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        view.show(text, category: .large)
+        view.layoutIfNeeded()
+        let body = try #require(view.subviews.compactMap { $0 as? NativeMarkdownView }.first)
+        body.layoutIfNeeded()
+        let labels = body.subviews.compactMap { $0 as? UILabel }.filter { !$0.isHidden }
+        #expect(labels.count > 20)
+        // Every label on screen has its text; far below it, they wait.
+        for label in labels where label.convert(label.bounds, to: window).intersects(window.bounds) {
+            #expect((label.attributedText?.length ?? 0) > 0)
+        }
+        #expect(body.unfilledLabels > 0)
+        let far = try #require(labels.last)
+        #expect(far.attributedText == nil)
+        // Read aloud all the same.
+        #expect(far.accessibilityLabel?.isEmpty == false)
+        try await Self.waitUntil { body.unfilledLabels == 0 }
+        #expect(body.unfilledLabels == 0)
+        #expect(labels.allSatisfy { ($0.attributedText?.length ?? 0) > 0 })
+    }
+
+    /// The Feed's markdown (`fillsNearWindow` off) sets every label's text at once, as before.
+    @Test func theFeedsMarkdownSetsEveryLabelAtOnce() {
+        let layout = NativeMarkdownLayout.make(markdown: Self.report(bytes: 8_000), width: 322, styles: NativeTextStyles(category: .large), lineSpacing: 5)
+        let view = NativeMarkdownView()
+        view.frame = CGRect(x: 0, y: 0, width: 322, height: layout.height)
+        view.apply(layout)
+        #expect(view.unfilledLabels == 0)
+        #expect(view.selectableLabels.allSatisfy { ($0.attributedText?.length ?? 0) > 0 })
+    }
 }
 
 /// A source that sends nothing.
