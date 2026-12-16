@@ -15,8 +15,21 @@ struct TerminalHistoryPrune {
     /// asked for, or the history did not shrink), a `clear` (the history is
     /// gone), a viewport that followed the output, or a viewport that fell
     /// by far more than the history shrank.
+    ///
+    /// `appendedLately` (rows the last report without a prune added; nil: do not guess) allows
+    /// a prune to be read while a request is out. A page in motion asks for a new viewport
+    /// every frame or two, so the last report is seldom the viewport asked for, and a prune
+    /// in a fling went unread: Ghostty then took the next request as a row of its new
+    /// numbering and the page showed rows a pruned page (about 880 rows) from the reader's.
+    /// The report after such a prune is one of three: the old viewport moved up by the prune
+    /// (the request not yet in it), the requested one moved up by it (asked for before the
+    /// prune), or the requested row itself (asked for after it: the offsets say nothing, and
+    /// the prune is the shrink and the rows a report adds). The first two are told apart by
+    /// the rows each says were appended (the one nearer `appendedLately`). The caller checks
+    /// the answer against rows it read
+    /// (`TerminalViewController.verifiedPrune`).
     static func prunedRows(previousTotal: Int, previousOffset: Int, total: Int, offset: Int,
-                           requestedTop: Int, rows: Int) -> Int? {
+                           requestedTop: Int, rows: Int, appendedLately: Int? = nil, earlierTops: [Int] = []) -> Int? {
         // Following (VERIFY-round8 claim 1b): the viewport is the active area
         // before and after, so it moved with the end, not with the rows. The
         // frame on screen (the old end) is the total's shrink higher in the
@@ -26,14 +39,31 @@ struct TerminalHistoryPrune {
         if previousOffset == previousTotal - rows, offset == total - rows, total < previousTotal, total > rows {
             return previousTotal - total
         }
-        guard previousOffset == requestedTop, total < previousTotal, total > rows,
-              previousOffset < previousTotal - rows else { return nil }
-        let pruned = previousOffset - offset
-        guard pruned > 0 else { return nil }
+        guard total < previousTotal, total > rows, previousOffset < previousTotal - rows else { return nil }
+        let shrink = previousTotal - total
         // pruned = shrink + rows appended meanwhile: the prune dominates.
-        let appended = pruned - (previousTotal - total)
-        guard appended >= 0, appended * 2 <= pruned else { return nil }
-        return pruned
+        func rowsAppended(with pruned: Int) -> Int? {
+            let appended = pruned - shrink
+            return pruned > 0 && appended >= 0 && appended * 2 <= pruned ? appended : nil
+        }
+        if previousOffset == requestedTop {
+            let pruned = previousOffset - offset
+            return rowsAppended(with: pruned) == nil ? nil : pruned
+        }
+        // A request is out. (Not a clear and reprint: most of the rows went.)
+        guard let appendedLately, requestedTop >= 0, shrink < total else { return nil }
+        let byTheCounts = shrink + min(max(0, appendedLately), shrink)
+        if offset == requestedTop { return byTheCounts }
+        // (`earlierTops`: the requests before the last one; a report can be of any of them.)
+        var best: (pruned: Int, off: Int)?
+        for top in [previousOffset, requestedTop] + earlierTops {
+            guard let appended = rowsAppended(with: top - offset) else { continue }
+            let off = abs(appended - appendedLately)
+            if let found = best, found.off <= off { continue }
+            best = (top - offset, off)
+        }
+        // A viewport none of them explains (moved by something else): the rows were pruned all the same.
+        return best?.pruned ?? byTheCounts
     }
 }
 
