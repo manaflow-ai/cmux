@@ -176,6 +176,28 @@ class Take(unittest.TestCase):
             self.assertGreater(pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS, pb.DOWNLOAD_WAIT_SECONDS)
             self.assertIn("the signer does not compile", log.getvalue())
 
+class ServiceStall(unittest.TestCase):
+    def test_a_stalled_artifact_service_leaves_rest_most_of_the_budget(self):
+        seen = {}
+
+        def service(run_id, download, timeout):
+            seen["service"] = timeout
+            return False
+
+        def rest(command, *, check, timeout, env):
+            seen["rest"] = timeout
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(pb, "service_download", side_effect=service), \
+                patch.object(pb, "run_bounded", side_effect=rest), \
+                patch.object(pb, "stage_direct_archive", return_value=None):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                pb.stage_archive("1", Path(tmp) / "w", 900.0)
+        self.assertLessEqual(seen["service"], 900.0 / 3 + 1)
+        self.assertGreaterEqual(seen["rest"], 900.0 * 2 / 3 - 5)
+
+
 class SignerOnly(unittest.TestCase):
     """Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere."""
 

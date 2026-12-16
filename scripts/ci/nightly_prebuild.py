@@ -2058,6 +2058,19 @@ def unpack_verified_handoff(archive: Path, manifest: dict, products: Path, *,
               f"in {time.monotonic() - started:.2f}s")
 
 
+# The artifact service gets this share of the download budget (never under SERVICE_MIN_SECONDS); REST gets the rest.
+# Runs 49810287745, 49816207490 and 49824104010 (2026-12-16 13:40Z-15:00Z): the service download stalled at 0 bytes,
+# was given the whole 600 s, and left REST none, so the signer failed with a good app in the artifacts and the feed
+# went 274 min without a publish (24 h p95 lag 115 min against a 90 min SLO). A stalled service now costs a third.
+SERVICE_SHARE = 1 / 3
+SERVICE_MIN_SECONDS = 120.0
+
+
+def service_share(left: float) -> float:
+    """The part of LEFT seconds the artifact service download may spend before REST takes over."""
+    return min(left, max(SERVICE_MIN_SECONDS, left * SERVICE_SHARE))
+
+
 def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | None = None,
                   direct: Path | None = None) -> None:
     import nightly_release_product_reuse as reuse
@@ -2114,7 +2127,7 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                     shutil.rmtree(download, ignore_errors=True)
                     Path(download).mkdir()
             if not r2_ready:
-                if not service_download(run_id, Path(download), remaining("artifact service download")):
+                if not service_download(run_id, Path(download), service_share(remaining("artifact service download"))):
                     if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
                         shutil.rmtree(download, ignore_errors=True)
                         Path(download).mkdir()
