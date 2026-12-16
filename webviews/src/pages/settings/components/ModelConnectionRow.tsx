@@ -12,8 +12,8 @@ import {
   rememberAccountEmails,
   resolveAccountLabel,
   setAccountLabel,
-  stackAccountLabel,
   useAccountLabels,
+  stackAccountLabel,
 } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow, ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
@@ -203,7 +203,9 @@ export function ModelConnectionRow({
             : connection.kind === "subscription"
               ? connection.families[0] === "claude"
                 ? "claude-login"
-                : "codex-login"
+                : connection.families[0] === "antigravity"
+                  ? "antigravity"
+                  : "codex-login"
               : nativeReauthProvider;
   const reauthTarget =
     localAgy || (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
@@ -219,7 +221,7 @@ export function ModelConnectionRow({
     (members?.some((m) =>
       m.kind === "connection"
         ? m.connection.kind === "claude-login" || m.connection.kind === "native-login"
-        : m.account.id === "claude-login",
+        : m.account.id === "claude-login" || m.account.id === "antigravity-login",
     ) ??
       false);
   const disconnect = isMergedMulti
@@ -617,6 +619,17 @@ export function ModelConnectionRow({
                         .flatMap((raw) => parseAccountRow(raw) ?? [])
                         .find((account) => account.family === "claude" && account.builtin);
                       return signIn.begin("claude", own?.id ?? "claude-login", fallback);
+                    }
+                    if (
+                      !cloud &&
+                      (connection.id === "antigravity-login" ||
+                        (connection.kind === "subscription" && connection.families[0] === "antigravity"))
+                    ) {
+                      const fallback = () => {
+                        if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
+                      };
+                      if (!signIn.inPlace) return fallback();
+                      return signIn.begin("antigravity", connection.id, fallback);
                     }
                     if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
                   }}
