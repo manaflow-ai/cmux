@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49926587394",
+  "recorded_at": "2026-12-16T23:14:42Z",
+  "reason": "cmux-tui 36c218464708 changes the image's cmux-tui (pinned 8c817dda2771)",
+  "dry_run": false,
+  "cmux_tui": "36c218464708a7747f312c1db535dca146aa2b4a",
+  "fixes": [
+    {
+      "sha": "ce4be885591392e413c0fcc57663eb2ae3c8be76",
+      "mergedAt": "2026-12-16T22:25:28Z",
+      "subject": "tests: DEV vs NIGHTLY parity records each new DEBUG site at its gate line, not in a hand-kept total (#85946)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T23:14:42Z",
+    "snapshot_id": "sh-fb4e8f2c48074a3ca4270e8241c15017",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49926587394): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bfabef22b29d5c570b3e2a9c68349d184f3790a3",
+    "image": "cloud-native-auto-36c21846-49926587394-1",
+    "revision": "ci-49926587394-1",
+    "at": "2026-12-16T23:14:42Z"
+  },
+  "rolled_back": false
+}
