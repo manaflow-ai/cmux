@@ -97,43 +97,43 @@ extension WorkspaceTabsSource {
     }
 
     /// Runs one pane action on the Mac; a refusal shows in the toast ("Couldn't zoom Pane 2.").
-    private func onMac(_ verb: String, _ title: String, _ body: @MainActor (any WorkspacePaneBackend, Workspace) async throws -> Void) async {
-        guard let workspace, let paneBackend else { return show("Connect to \(macName) first.") }
+    private func onMac(_ failure: TabNotice.Action, _ body: @MainActor (any WorkspacePaneBackend, Workspace) async throws -> Void) async {
+        guard let workspace, let paneBackend else { return show(PlainCopy.connectFirst(macName)) }
         do {
             try await body(paneBackend, workspace)
         } catch {
-            show(error, doing: verb, title)
+            show(error, failing: failure)
         }
     }
 
     /// Split Right / Down / Left / Up: the new pane's terminal becomes this workspace's tab.
     public func split(_ pane: WorkspaceLayout.Pane, _ direction: PaneSplit) async {
-        await openInNewPane(pane, verb: "split") { try await $0.split(pane.id, direction, in: $1) }
+        await openInNewPane(pane, verb: .split) { try await $0.split(pane.id, direction, in: $1) }
     }
 
     /// New Pane (Auto Layout) or New Column, from `pane`'s column.
     public func newPane(from pane: WorkspaceLayout.Pane, column: Bool) async {
-        await openInNewPane(pane, verb: "open a pane beside") { try await $0.newPane(from: pane.id, column: column, in: $1) }
+        await openInNewPane(pane, verb: .openPaneBeside) { try await $0.newPane(from: pane.id, column: column, in: $1) }
     }
 
-    private func openInNewPane(_ pane: WorkspaceLayout.Pane, verb: String,
+    private func openInNewPane(_ pane: WorkspaceLayout.Pane, verb: TabNotice.Verb,
                                _ open: @MainActor (any WorkspacePaneBackend, Workspace) async throws -> WorkspaceTab) async {
         guard pendingTabTitle == nil else { return }
         pendingTabTitle = "New Terminal"
         defer { pendingTabTitle = nil }
         let title = self.title(of: pane)
-        await onMac(verb, title) { backend, workspace in
+        await onMac(.other(verb: verb, title: title)) { backend, workspace in
             let tab = try await open(backend, workspace)
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) == true { activate(tab.id) }
         }
     }
 
     public func toggleZoom(_ pane: WorkspaceLayout.Pane) async {
-        await onMac(pane.isZoomed ? "unzoom" : "zoom", title(of: pane)) { try await $0.toggleZoom(pane.id, in: $1) }
+        await onMac(.other(verb: pane.isZoomed ? .unzoom : .zoom, title: title(of: pane))) { try await $0.toggleZoom(pane.id, in: $1) }
     }
 
     public func swap(_ pane: WorkspaceLayout.Pane, _ direction: PaneSwap) async {
-        await onMac("swap", title(of: pane)) { try await $0.swap(pane.id, direction, in: $1) }
+        await onMac(.other(verb: .swap, title: title(of: pane))) { try await $0.swap(pane.id, direction, in: $1) }
     }
 
     /// Rename Pane…: an empty name clears the pane's name (the Mac then shows its place).
@@ -141,7 +141,7 @@ extension WorkspaceTabsSource {
         renamingPane = nil
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name != pane.name else { return }
-        await onMac("rename", title(of: pane)) { try await $0.renamePane(pane.id, to: name, in: $1) }
+        await onMac(.rename(title: title(of: pane))) { try await $0.renamePane(pane.id, to: name, in: $1) }
     }
 
     /// Close Pane: asks first when a tab in it runs a program or a working agent, as closing
@@ -149,11 +149,11 @@ extension WorkspaceTabsSource {
     public func closePane(_ pane: WorkspaceLayout.Pane) async {
         guard let workspace else { return }
         guard await confirmClose(tabs(of: pane), in: workspace) else { return }
-        await onMac("close", title(of: pane)) { try await $0.closePane(pane.id, in: $1) }
+        await onMac(.close(title: title(of: pane))) { try await $0.closePane(pane.id, in: $1) }
     }
 
     public func equalizeSplits() async {
-        await onMac("equalize", "the splits") { backend, workspace in
+        await onMac(.fixed(.equalizeSplits)) { backend, workspace in
             if try await backend.equalizeSplits(in: workspace) == 0 { show("The splits are already equal.", symbol: ToastSymbol.info) }
         }
     }
@@ -162,7 +162,7 @@ extension WorkspaceTabsSource {
     /// `confirmation`: the person's yes to that question; it undoes on the screen it was about.
     public func undoLayout(confirming confirmation: LayoutUndoConfirmation? = nil) async {
         pendingLayoutUndo = nil
-        await onMac("undo", "the layout change") { backend, workspace in
+        await onMac(.fixed(.undoLayoutChange)) { backend, workspace in
             switch try await backend.undoLayout(in: workspace, confirming: confirmation) {
             case .undone:
                 show("Undid the last layout change.", symbol: ToastSymbol.done)
@@ -174,33 +174,33 @@ extension WorkspaceTabsSource {
 
     /// Move Tab to New Split on `edge` of its pane.
     public func moveTab(_ tab: WorkspaceTab, toNewSplit edge: TabSplitEdge) async {
-        await onMac("move", tab.title) { try await $0.moveTab(tab, toNewSplit: edge, in: $1) }
+        await onMac(.move(title: tab.title)) { try await $0.moveTab(tab, toNewSplit: edge, in: $1) }
     }
 
     public func moveTabToNewColumn(_ tab: WorkspaceTab) async {
-        await onMac("move", tab.title) { try await $0.moveTabToNewColumn(tab, in: $1) }
+        await onMac(.move(title: tab.title)) { try await $0.moveTabToNewColumn(tab, in: $1) }
     }
 
     /// Move Tab to Pane…: the end of `pane`'s tabs.
     public func moveTab(_ tab: WorkspaceTab, to pane: WorkspaceLayout.Pane) async {
-        await onMac("move", tab.title) { try await $0.moveTab(tab, toPane: pane.id, in: $1) }
+        await onMac(.move(title: tab.title)) { try await $0.moveTab(tab, toPane: pane.id, in: $1) }
     }
 
     /// Resize Pane: the divider one step toward its second side (`+1`) or its first (`-1`).
     public func resize(_ split: WorkspaceLayout.ResizableSplit, _ direction: Int) async {
         guard let ratio = split.stepped(direction) else { return }
-        await onMac("resize", "the pane") { try await $0.setSplitRatio(split.split, to: ratio, in: $1) }
+        await onMac(.fixed(.resizePane)) { try await $0.setSplitRatio(split.split, to: ratio, in: $1) }
     }
 
     /// Move Tab to New Dock Column on `edge`.
     public func moveTab(_ tab: WorkspaceTab, toNewDock edge: DockEdge) async {
-        await onMac("move", tab.title) { try await $0.moveTab(tab, toNewDock: edge, in: $1) }
+        await onMac(.move(title: tab.title)) { try await $0.moveTab(tab, toNewDock: edge, in: $1) }
     }
 
     /// Move Pane to New Workspace: the toast says where its tabs went; the phone stays here.
     public func movePaneToNewWorkspace(_ pane: WorkspaceLayout.Pane) async {
         let title = self.title(of: pane)
-        await onMac("move", title) { backend, workspace in
+        await onMac(.move(title: title)) { backend, workspace in
             let created = try await backend.movePaneToNewWorkspace(pane.id, in: workspace)
             show("Moved \(title) to \(created.title).", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
@@ -225,7 +225,7 @@ extension WorkspaceTabsSource {
         guard let tab = workspaceTab(id), tab.kind == .agent, pendingTabTitle == nil else { return }
         pendingTabTitle = "Fork"
         defer { pendingTabTitle = nil }
-        await onMac("fork", tab.title) { backend, workspace in
+        await onMac(.other(verb: .fork, title: tab.title)) { backend, workspace in
             let copy = try await backend.forkAgentChat(tab, to: destination, in: workspace)
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == copy.id }) == true {
                 activate(copy.id)
