@@ -188,7 +188,13 @@ test("cached version grouping matches direct scans and invalidates for changed d
   ];
   const docs = finishedReplyDocuments(history);
   const live = { ...docs[0]!, code: "<title>Report</title><p>Live</p>", identity: "live" };
-  for (const opened of [docs[0]!, docs[2]!, live, { ...live, identity: undefined }, { ...live, code: "<p>Untitled</p>" }]) {
+  for (const opened of [
+    docs[0]!,
+    docs[2]!,
+    live,
+    { ...live, identity: undefined },
+    { ...live, code: "<p>Untitled</p>" },
+  ]) {
     expect(artifactVersions(docs, opened)).toEqual(artifactVersions([...docs], opened));
     expect(artifactVersions(docs, opened)).toEqual(artifactVersions([...docs], opened));
   }

@@ -1,0 +1,68 @@
+{
+  "name": "background-task-output",
+  "why": "Clicking a running background shell command in the composer hat should open the deduped Background tasks view focused on Background Task Output (command bar, copy action, live line-numbered output) rather than spawning duplicate blank Background task terminal tabs.",
+  "paths": [
+    "webviews/src/agent-session/acpmux/backgroundTasks/**",
+    "webviews/src/agent-session/acpmux/session-info/TasksSection.tsx",
+    "webviews/src/agent-session/acpmux/summary/SummaryTasks.tsx"
+  ],
+  "steps": [
+    {
+      "chat": {
+        "prompt": "dev-server: /tmp/cmux-look-bg-task.log 5173",
+        "expect": "dev server up",
+        "harness": "claude",
+        "show": true,
+        "timeout": 60
+      },
+      "name": "Start a running background shell command with live output"
+    },
+    {
+      "look": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "npm run dev"
+        },
+        "timeout": 10
+      },
+      "name": "Wait for the running command in the composer hat"
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "shot": "bg-tray-running"
+    },
+    {
+      "click": {
+        "element": {
+          "role": "AXButton",
+          "labelContains": "npm run dev"
+        },
+        "press": true
+      },
+      "name": "Click the background shell command in the composer hat"
+    },
+    {
+      "look": {
+        "element": {
+          "labelContains": "Background"
+        },
+        "timeout": 10
+      },
+      "name": "Wait for the opened background view or terminal tab"
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "shot": "bg-command-opened"
+    }
+  ],
+  "cleanup": [
+    {
+      "action": "closeTab",
+      "name": "Close the opened view"
+    }
+  ]
+}

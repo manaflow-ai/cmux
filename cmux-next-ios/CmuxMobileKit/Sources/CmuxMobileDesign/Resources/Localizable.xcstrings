@@ -1,6 +1,21 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.device.name": {
+      "comment": "Hardware name used in local actions, including pairing messages delivered outside the UI.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "iPad"}}, "other": {"stringUnit": {"state": "translated", "value": "iPhone"}}}}}
+      }
+    },
     "recovery.retry": {
       "localizations": {
         "en": {

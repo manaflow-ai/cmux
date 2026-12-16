@@ -39,8 +39,8 @@ pub struct RecordHead<'a> {
 }
 
 enum HeadBody<'a> {
-    /// A log line, not parsed yet.
-    Line(&'a [u8]),
+    /// A log line, not parsed yet, with its session folder for lazy blob hydration.
+    Line(&'a [u8], Option<&'a Path>),
     /// A record the store holds parsed, or a line whose head did not read.
     Parsed(&'a EventRecord),
 }
@@ -59,7 +59,12 @@ impl<'a> RecordHead<'a> {
 
     /// The head of a line the daemon wrote (`{"seq":N,"at":N,"dir":"..","kind":"..","msg":..}`,
     /// then `"hostSeq":N` when it has one); None for any other shape, which the caller parses.
+    #[cfg(test)]
     pub(super) fn read(line: &'a [u8]) -> Option<Self> {
+        Self::read_in(line, None)
+    }
+
+    pub(super) fn read_in(line: &'a [u8], session_dir: Option<&'a Path>) -> Option<Self> {
         let body = line.trim_ascii_end();
         if body.last() != Some(&b'}') {
             return None;
@@ -75,7 +80,7 @@ impl<'a> RecordHead<'a> {
                 dir: text(dir)?,
                 kind: text(kind)?,
                 host_seq,
-                body: HeadBody::Line(body),
+                body: HeadBody::Line(body, session_dir),
             });
         }
         // A `hostSeq` anywhere but last is not the daemon's field order.
@@ -90,14 +95,20 @@ impl<'a> RecordHead<'a> {
             dir: text(record_dir(body)?)?,
             kind: text(record_kind(body)?)?,
             host_seq,
-            body: HeadBody::Line(body),
+            body: HeadBody::Line(body, session_dir),
         })
     }
 
     /// The whole record (None for a line that does not parse, which `scan` passes too).
     pub fn record(&self) -> Option<EventRecord> {
         match self.body {
-            HeadBody::Line(line) => parse_record(line).ok(),
+            HeadBody::Line(line, Some(session_dir)) => {
+                match blob_offload::parse_record_hydrated(session_dir, line, None) {
+                    blob_offload::ParsedLine::Ok(rec) => Some(rec),
+                    _ => None,
+                }
+            }
+            HeadBody::Line(line, None) => parse_record(line).ok(),
             HeadBody::Parsed(rec) => Some(rec.clone()),
         }
     }
@@ -106,7 +117,7 @@ impl<'a> RecordHead<'a> {
     /// uses it only to pass a record it surely does not need.
     pub(crate) fn may_contain(&self, needle: &Needle) -> bool {
         match self.body {
-            HeadBody::Line(line) => needle.in_line(line),
+            HeadBody::Line(line, _) => needle.in_line(line),
             HeadBody::Parsed(_) => true,
         }
     }

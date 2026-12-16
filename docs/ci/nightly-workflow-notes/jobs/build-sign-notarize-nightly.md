@@ -33,3 +33,4 @@ nightly.yml carries one `# Why:` line per job, pointing here; each step's notes 
 - step `Notarize app ticket through final DMG`, `CMUX_DEFER_LAUNCH_SMOKES`: [2026-11-26-build-sign-notarize-nightly-notarize-app-ticket-through-fina-2.md](../2026-11-26-build-sign-notarize-nightly-notarize-app-ticket-through-fina-2.md)
 - step `Download the cmux-next source archive for recovery`: [2026-11-26-build-sign-notarize-nightly-download-the-cmux-next-source-ar.md](../2026-11-26-build-sign-notarize-nightly-download-the-cmux-next-source-ar.md)
 - step `&x71`, `SPARKLE_CHANNEL`: [2026-11-26-build-sign-notarize-nightly-5.md](../2026-11-26-build-sign-notarize-nightly-5.md)
+- step `Retain the encrypted Nightly checkpoint`: [2026-12-16-checkpoint-retain-bound.md](../2026-12-16-checkpoint-retain-bound.md)

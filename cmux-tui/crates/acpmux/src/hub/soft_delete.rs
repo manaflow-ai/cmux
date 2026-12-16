@@ -202,9 +202,9 @@ impl Hub {
                 ));
             }
             // A chat that took its name meanwhile keeps it: this one comes back as `NAME-2`.
-            meta.name = super::new_request::suffixed_name_among(
+            meta.name = super::new_request::suffixed_name_with_evicted(
                 &sessions,
-                &self.evicted.names(),
+                &self.evicted,
                 &meta.name,
             );
         }

@@ -280,6 +280,45 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased", json.loads(buf.getvalue())["error"])
 
+    def busy_wait_for(self, owner, holder, busy_owner):
+        """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": holder, "expires_at": time.time() + 600})
+        held = loop.load_state(self.p)
+        held.update(busy=True, owner=busy_owner, busy_pid=1, busy_since=time.time())
+        loop.save_state(self.p, held)
+        seen = []
+
+        class Stop(Exception):
+            pass
+
+        class FakeBusy:
+            def __init__(self, p, state, owner, wait_s=0, slot=None):
+                seen.append(wait_s)
+                raise Stop()
+
+        saved = {k: getattr(loop, k) for k in ("Busy", "preempt_keep_warm", "host_idle")}
+        try:
+            loop.Busy, loop.preempt_keep_warm, loop.host_idle = FakeBusy, (lambda p: None), (lambda state: True)
+            with redirect_stdout(io.StringIO()):
+                try:
+                    loop.remote_apply(argparse.Namespace(slot="a", sha="y", fetch=None, want_sha=None, branch="b",
+                                                         rebuild=False, background=False, json=True, lease="h:a:2",
+                                                         holder=holder, owner=owner))
+                except Stop:
+                    pass
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        return seen[0] if seen else None
+
+    def test_a_lease_waits_for_its_own_holders_earlier_setup(self):
+        """2026-12-16: a new lease by the same holder was refused "slot busy (lease NAME's setup)" while that
+        holder's earlier lease's setup still ran."""
+        self.assertEqual(self.busy_wait_for("lease x", "x", "lease x"), loop.HOLDER_WAIT_S)
+
+    def test_a_lease_still_refuses_behind_another_holders_setup(self):
+        self.assertEqual(self.busy_wait_for("lease x", "x", "lease other"), 0)
+
     def test_low_disk_lease_refusal_gives_back_the_claim(self):
         saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
         try:
@@ -305,6 +344,141 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertTrue(out["apply"]["disk_refused"])
         self.assertIsNone(out["lease"])
         self.assertIsNone(loop.read_lease(self.p))
+
+    def test_a_build_longer_than_the_ttl_keeps_its_own_lease(self):
+        """2026-12-16: a 1320 s build under a 1200 s TTL: keep-warm lapsed the claim mid-build and the lease failed
+        "initial lease lost or expired; lease again" on a build that succeeded. The claim now beats while it builds."""
+        saved = {k: getattr(loop, k) for k in ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply")}
+        ticks = []
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("sha", "branch")
+            loop.preempt_keep_warm = lambda p: None
+
+            def slow(args):
+                for _ in range(3):  # three TTLs long, with keep-warm ticking in between
+                    time.sleep(0.4)
+                    self.keep_warm()
+                    ticks.append(loop.read_lease(self.p))
+                print(json.dumps({"ok": False, "disk_refused": True, "error": "stop after the build"}))
+                return 1
+
+            loop.remote_apply = slow
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:long", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=0.4))
+            out = json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+        self.assertNotIn("lost or expired", out.get("error") or "")
+        self.assertEqual(out["apply"]["error"], "stop after the build")  # it got past the build with its claim
+        self.assertTrue(all(t and t["id"] == "h:a:long" for t in ticks), ticks)  # keep-warm never lapsed it
+        self.assertEqual(code, 1)
+
+    def lease_with_app(self, app, rung, changed):
+        """A lease whose apply says ok at `rung` while the running app's CMUXCommit is `app`."""
+        names = ("slot_unmet", "fetch_target", "preempt_keep_warm", "remote_apply", "health", "shot", "app_commit",
+                 "changed_files")
+        saved = {k: getattr(loop, k) for k in names}
+        try:
+            loop.slot_unmet = lambda p, state: []
+            loop.fetch_target = lambda p, args: ("6446f6fa", "branch")
+            loop.preempt_keep_warm = lambda p: None
+            loop.remote_apply = lambda args: print(json.dumps({"ok": True, "rung": rung})) or 0
+            loop.health = lambda p, slot: {"ok": True}
+            loop.shot = lambda p, slot, png: {"ok": True}
+            loop.app_commit = lambda p, slot: app
+            loop.changed_files = lambda p, old, new: changed
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = loop.remote_lease(argparse.Namespace(slot="a", id="h:a:sha", holder="x", branch="b",
+                                                            pr=None, sha=None, release=False, ttl=60))
+            return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+        finally:
+            for k, v in saved.items():
+                setattr(loop, k, v)
+
+    def test_applied_means_the_running_app_is_the_asked_sha(self):
+        """2026-12-16: a lease at 6446f6fa reported applied, rung none, while the app's --version said 5a62d4d4."""
+        code, out = self.lease_with_app("5a62d4d4", "none", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
+        self.assertEqual(code, 1)
+        self.assertFalse(out["ok"])
+        self.assertIn("the app runs 5a62d4d4, not the asked 6446f6fa", out["error"])
+
+    def test_rung_none_is_applied_when_only_unbuilt_files_differ_from_the_app(self):
+        code, out = self.lease_with_app("5a62d4d4", "none", [("M", "docs/notes.md")])
+        self.assertEqual((code, out["ok"]), (0, True), out)
+
+    def test_a_live_patch_on_an_older_build_is_applied(self):
+        code, out = self.lease_with_app("5a62d4d4", "swift-live", [("M", "Packages/x/Sources/CmuxNextA/A.swift")])
+        self.assertEqual((code, out["ok"]), (0, True), out)
+
+    def test_the_initial_beat_renews_only_its_own_live_claim_and_stops_at_hand_over(self):
+        now = time.time()
+        mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3}
+        loop.write_lease(self.p, dict(mine))
+        stop = loop.threading.Event()
+        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 0.3, stop), daemon=True)
+        beat.start()
+        time.sleep(1.0)
+        self.assertGreater(loop.read_lease(self.p)["expires_at"], time.time())  # three TTLs on, still held
+        stop.set()
+        beat.join(2)
+        self.assertFalse(beat.is_alive())
+        time.sleep(0.5)
+        self.assertLess(loop.read_lease(self.p)["expires_at"], time.time())  # no beat after hand-over
+        other = {"id": "h:a:2", "holder": "y", "taken_at": now, "expires_at": time.time() + 0.3}
+        loop.write_lease(self.p, dict(other))
+        stop = loop.threading.Event()
+        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 5, stop), daemon=True)
+        beat.start()
+        time.sleep(0.6)
+        stop.set()
+        self.assertEqual(loop.read_lease(self.p)["expires_at"], other["expires_at"])  # someone else's: untouched
+
+
+class ProbeTimeoutIsNotUnset(unittest.TestCase):
+    """2026-12-16: three set-up slots were refused "no slot a set up" because their busy host's 30 s status probe
+    timed out; the host's own lease record now decides, and the refusal says the host was unread."""
+
+    def setUp(self):
+        self.saved = {k: getattr(loop, k) for k in ("all_slots", "remote")}
+        self.calls = []
+        loop.all_slots = lambda hosts: [{"host": h, "slot": None, "error": "ssh busy: no answer in 30 s"} for h in hosts]
+
+        def remote(host, op, **kw):
+            self.calls.append((host, op))
+            return loop.subprocess.CompletedProcess(["ssh", host], loop.EXIT_NONE_FREE,
+                                                    json.dumps({"ok": False, "error": "leased to x"}) + "\n", "")
+        loop.remote = remote
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(loop, k, v)
+
+    def lease(self, **kw):
+        args = argparse.Namespace(**{"host": "busy", "slot": "a", "pr": None, "branch": "b", "sha": None,
+                                     "holder": "x", "ttl": 60, "release": False, "idle_release": None,
+                                     "json": True, **kw})
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.cmd_lease(args)
+        return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+
+    def test_a_named_slot_on_an_unread_host_is_asked_on_the_host(self):
+        code, out = self.lease()
+        self.assertEqual([(h, op[:3]) for h, op in self.calls], [("busy", ["lease", "--slot", "a"])])
+        self.assertEqual((code, out["error"]), (loop.EXIT_NONE_FREE, "leased to x"))  # the host's own answer
+
+    def test_an_unread_host_is_never_called_not_set_up(self):
+        code, out = self.lease(slot=None)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, loop.EXIT_NONE_FREE)
+        self.assertNotIn("set up", out["error"])
+        self.assertIn("did not answer the status probe", out["error"])
+        self.assertIn("did not answer", loop.no_free_error(loop.all_slots(["busy"]), "a", time.time()))
 
 
 class UnreachableHost(unittest.TestCase):

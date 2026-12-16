@@ -28,6 +28,9 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// `resolve-terminal` answers: terminal id to its surface (nil: the
     /// daemon does not know the command).
     var terminals: [String: Int]? = nil
+    /// `resolve-terminal {tab}` answers (`terminal-by-tab-v1`): `tab_resource_id` to the tab's
+    /// surface (nil: the daemon does not know the field).
+    var tabs: [String: Int]? = nil
     /// The next N `resolve-terminal` answers have a null surface (restoring).
     var restoring = 0
     /// Terminals whose process exited while no surface shows them:
@@ -119,6 +122,14 @@ final class FakeTerminalDaemon: @unchecked Sendable {
                 hostPolicy = policy
             }
             return [reply(["policy": policy])]
+        case "resolve-terminal" where object["tab"] != nil:
+            guard let tabs = lock.withLock({ self.tabs }) else {
+                return [Self.line(["id": id, "ok": false, "error": "bad request: missing field `terminal_id`"])]
+            }
+            guard let tab = object["tab"] as? String, let surface = tabs[tab] else {
+                return [Self.line(["id": id, "ok": false, "error": "terminal_not_found"])]
+            }
+            return [reply(["surface": surface, "tab": tab, "tabs": [tab], "terminal_id": NSNull()])]
         case "resolve-terminal":
             guard let terminals = lock.withLock({ self.terminals }) else {
                 return [Self.line(["id": id, "ok": false, "error": "unknown command resolve-terminal"])]

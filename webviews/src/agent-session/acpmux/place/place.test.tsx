@@ -11,8 +11,7 @@ import { translate } from "../i18n";
 import { resetHeaderStateForTests, setHeaderState, headerState } from "../header/headerState";
 import { EvacuateControl } from "./EvacuateControl";
 import { MoveProgress } from "./MoveProgress";
-import { PlaceControl } from "./PlaceControl";
-import { EVACUATES, MOVES, PLACES, at, evacuateAt } from "./fixtures";
+import { EVACUATES, MOVES, at, evacuateAt } from "./fixtures";
 import {
   elapsedNow,
   bringBackCount,
@@ -30,10 +29,9 @@ import {
   triggerKey,
 } from "./placeModel";
 import { evacuateActions, placeActions } from "./usePlace";
-import { ComputerStatusLine, MoveDock, PlaceChip, AutoSizeDock } from "./PlaceMounts";
+import { MoveDock, AutoSizeDock } from "./PlaceMounts";
 import { autoSizeRowsOf } from "../autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
-import { HybridChip } from "../hybrid/HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { setChatDisplay } from "../chatDisplay";
 
@@ -168,6 +166,11 @@ test("place carries Rust's blocked reason and slot holders, and drops ones it do
   expect(placeOf({ mode: "auto", at: "local" })?.keep).toBeUndefined();
 });
 
+test("placeOf parses offered place modes and drops unknown values", () => {
+  expect(placeOf({ mode: "local", at: "local", modes: ["auto", "bogus", "local"] })?.modes).toEqual(["local", "auto"]);
+  expect(placeOf({ mode: "local", at: "local" })?.modes).toBeUndefined();
+});
+
 test("the header state keeps the place until a push names it again", () => {
   setHeaderState({ place: { mode: "auto", at: "local" } });
   expect(headerState().place?.mode).toBe("auto");
@@ -177,101 +180,15 @@ test("the header state keeps the place until a push names it again", () => {
   expect(headerState().place).toBeUndefined();
 });
 
-test("the chat's cloud controls draw only while Settings > Experiments' Cloud Toggle is on", async () => {
+test("the chat's move dock draws only while Settings > Experiments' Cloud Toggle is on", async () => {
   setHeaderState({ place: { mode: "auto", at: "local", move: MOVES.moving } });
-  const mounts = (
-    <>
-      <PlaceChip session="s1" />
-      <HybridChip session="s1" />
-      <MoveDock session="s1" />
-    </>
-  );
   setExperimentSwitches({});
-  const off = await draw(mounts);
+  const off = await draw(<MoveDock session="s1" />);
   expect(off.textContent).toBe("");
   await act(async () => setExperimentSwitches({ cloudToggle: true }));
   expect(off.textContent).not.toBe("");
   await act(async () => setExperimentSwitches({}));
   expect(off.textContent).toBe("");
-});
-
-test("with Cloud Toggle off, the chip offers this chat AutoCloud off and on, both ways", async () => {
-  // Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud" and
-  // "we're not putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION."
-  expect(placeOf({ mode: "local", at: "local", modes: ["auto", "bogus", "local"] })?.modes).toEqual(["local", "auto"]);
-  expect(placeOf({ mode: "local", at: "local" })?.modes).toBeUndefined();
-  setExperimentSwitches({});
-  setHeaderState({ place: { mode: "local", at: "local" } });
-  const chip = await draw(<PlaceChip session="s1" />);
-  expect(chip.textContent).toBe("");
-  await act(async () => setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } }));
-  expect(chip.textContent).not.toBe("");
-  expect(chip.querySelector('button[data-menu="Place"]')?.textContent).toBe("Local");
-  await act(async () => root!.unmount());
-  root = undefined;
-  // The two choices, picked both ways: AutoCloud on, then off again.
-  const picks: string[] = [];
-  const two = await draw(<PlaceControl place={PLACES.twoLocal} look="segmented" onMode={(m) => picks.push(m)} />);
-  const radios = [...two.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-  expect(radios).toHaveLength(2);
-  await act(async () => radios[1]!.click());
-  await act(async () => radios[0]!.click());
-  expect(picks).toEqual(["auto", "local"]);
-  const calls: unknown[] = [];
-  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
-    "action.run": (params: unknown) => {
-      calls.push(params);
-      return Promise.resolve();
-    },
-  };
-  const actions = placeActions("s1");
-  actions.setMode("auto");
-  actions.setMode("local");
-  expect(calls).toEqual([
-    { id: "chatPlace.set", session: "s1", mode: "auto" },
-    { id: "chatPlace.set", session: "s1", mode: "local" },
-  ]);
-});
-
-test("the status line beside the place button says place.status, and runs only the actions the app has", async () => {
-  const status = {
-    session_id: "s1",
-    home: "this_mac",
-    phase: "staying_local_slots_full",
-    size: { mode: "auto" },
-    sleep: { mode: "auto" },
-  };
-  setHeaderState({ place: { mode: "auto", at: "local", status } });
-  setExperimentSwitches({});
-  const line = await draw(<ComputerStatusLine session="s1" />);
-  expect(text(line)).toBe("");
-  const calls: unknown[] = [];
-  (dom!.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = {
-    "action.run": (params: unknown) => {
-      calls.push(params);
-      return Promise.resolve();
-    },
-  };
-  await act(async () => setExperimentSwitches({ cloudToggle: true }));
-  // Pause one and Upgrade have no app action yet: the words, no buttons.
-  expect(text(line)).toBe(translate("computer.status.slotsFull", undefined, "en"));
-  expect(line.querySelectorAll("button")).toHaveLength(0);
-  const failed = { ...status, phase: "move_failed", move: { direction: "to_cloud", cancellable: false } };
-  await act(async () => setHeaderState({ place: { mode: "auto", at: "local", status: failed } }));
-  const retry = line.querySelector<HTMLButtonElement>('button[data-action="retry"]');
-  expect(retry).not.toBeNull();
-  await act(async () => retry!.click());
-  expect(calls).toEqual([{ id: "chatMove.retry", session: "s1" }]);
-  // Another chat's status, or the chat simply running: nothing.
-  await act(async () =>
-    setHeaderState({ place: { mode: "auto", at: "local", status: { ...failed, session_id: "s2" } } }),
-  );
-  expect(text(line)).toBe("");
-  await act(async () =>
-    setHeaderState({ place: { mode: "auto", at: "local", status: { ...status, phase: "running" } } }),
-  );
-  expect(text(line)).toBe("");
-  setExperimentSwitches({});
 });
 
 test("the clock ticks from the start while moving and stops at the app's time when it ended", () => {
@@ -394,55 +311,10 @@ test("every look draws the move and its state", async () => {
   }
 });
 
-test("the control offers Local, Cloud and Auto, marks the choice, and a pick calls onMode", async () => {
-  const picks: string[] = [];
-  const container = await draw(
-    <PlaceControl place={PLACES.autoLocal} look="segmented" onMode={(mode) => picks.push(mode)} />,
-  );
-  const radios = [...container.querySelectorAll<HTMLElement>('[role="radio"]')];
-  expect(radios.map((radio) => radio.textContent)).toEqual(["Local", "Cloud", "Auto"]);
-  expect(radios.map((radio) => radio.getAttribute("aria-checked"))).toEqual(["false", "false", "true"]);
-  expect(text(container)).toContain(translate("placeAuto.rule"));
-  await act(async () => container.querySelector<HTMLElement>('[data-testid="place-cloud"]')!.click());
-  expect(picks).toEqual(["cloud"]);
-});
-
-test("AutoCloud remains available when the legacy Labs value is absent", async () => {
-  setChatDisplay({});
-  setExperimentSwitches({});
-  // A chat whose app offers Local and AutoCloud still has a place chip.
-  setHeaderState({ place: { mode: "local", at: "local", modes: ["local", "auto"] } });
-  const chip = await draw(<PlaceChip session="s1" />);
-  expect(chip.textContent).not.toBe("");
-  await act(async () => root!.unmount());
-  root = undefined;
-  // The control itself still offers Auto for a chat whose app offers all three.
-  const container = await draw(<PlaceControl place={PLACES.autoLocal} look="segmented" onMode={() => {}} />);
-  const radios = [...container.querySelectorAll<HTMLElement>('[role="radio"]')];
-  expect(radios.map((radio) => radio.textContent)).toEqual(["Local", "Cloud", "Auto"]);
-  expect(container.querySelector('[data-testid="place-auto"]')).not.toBeNull();
-});
-
 test("the rule of Auto is one line and says what moves it", () => {
   const rule = translate("placeAuto.rule");
   expect(rule).not.toContain("\n");
   for (const word of ["sleeps", "runs low", "10 min", "15 min", "idle"]) expect(rule).toContain(word);
-});
-
-test("the chip's face says the choice, where Auto runs, and a move's destination", async () => {
-  const faces = new Map<(typeof PLACES)[keyof typeof PLACES], string>([
-    [PLACES.local, "Local"],
-    [PLACES.cloud, "Cloud"],
-    [PLACES.autoLocal, "Auto · This Mac"],
-    [PLACES.autoCloud, "Auto · Cloud"],
-    [PLACES.moving, "Moving to swift-otter"],
-  ]);
-  for (const [place, face] of faces) {
-    const container = await draw(<PlaceControl place={place} look="menu" onMode={noop} />);
-    expect(container.querySelector('button[data-menu="Place"]')?.textContent).toBe(face);
-    await act(async () => root!.unmount());
-    root = undefined;
-  }
 });
 
 test("the calls are the app's actions, bound to the session", async () => {
@@ -491,16 +363,6 @@ test("a failed or cancelled move lists no carries; a running one does", async ()
     <MoveProgress move={MOVES.failed} look="steps" now={at(MOVES.failed)} onCancel={noop} onRetry={noop} />,
   );
   expect(steps.querySelector(".acpmux-move-carries")).toBeNull();
-});
-
-test("the menu's Auto rule wraps and the rows' Cloud row says what it does", async () => {
-  const rows = await draw(<PlaceControl place={PLACES.local} look="rows" onMode={noop} />);
-  const cloud = rows.querySelector('[data-testid="place-cloud"]')!;
-  expect(cloud.textContent).toBe("CloudIts own Cloud VM");
-  await act(async () => root!.unmount());
-  root = undefined;
-  const named = await draw(<PlaceControl place={PLACES.cloud} look="rows" onMode={noop} />);
-  expect(named.querySelector('[data-testid="place-cloud"]')!.textContent).toBe("Cloudswift-otter");
 });
 
 test("evacuate is read leniently: per-chat entries, the clock, and counts from the chats", () => {

@@ -28,6 +28,7 @@
   /* Keep rail hover transforms and highlight opacity in their own compositing surface. The
      transcript scroller has an edge mask; without a stable boundary Chromium can re-raster the
      masked transcript whenever the rail's lit ticks or glass card changes (#25766). */
+  contain: layout style;
   isolation: isolate;
   will-change: transform;
   animation: acpmux-minimap-in var(--cmux-motion-micro) cubic-bezier(0.23, 1, 0.32, 1);
@@ -80,6 +81,7 @@
   height: 100%;
   overflow: hidden;
   scrollbar-width: none;
+  contain: layout style;
   /* An ordered list (each prompt's place for assistive tech), with none of a list's own spacing. */
   margin: 0;
   padding: 0;
@@ -145,7 +147,7 @@
   /* The rail reads like a scrollbar: it remains usable without turning the pointer into a hand. */
   cursor: default;
   outline: none;
-  contain: layout paint;
+  contain: layout style paint;
 }
 .acpmux-minimap__tick:focus-visible {
   /* shared agent-session styles suppress generic button outlines with !important; this rail owns

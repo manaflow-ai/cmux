@@ -17,6 +17,7 @@ mod lock;
 mod log_cap;
 #[cfg(unix)]
 mod open_file_limit;
+pub(crate) use lock::LockOwner;
 #[cfg(unix)]
 pub(crate) use lock::socket_held_by_other;
 use lock::{
@@ -24,7 +25,7 @@ use lock::{
     wait_for_lock_release_with_budget,
 };
 #[cfg(unix)]
-pub(crate) use lock::{holder_cgroup, live_holder_pid};
+pub(crate) use lock::{holder_cgroup, live_holder_owner, live_holder_pid};
 mod running;
 pub use running::connect_running;
 mod snapshot_clear;
@@ -879,6 +880,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         if memory_store { None } else { crate::place_pin::start(&home(), crate::store::now_ms()) };
     if !memory_store && let Err(e) = hub.open_forum(&home().join("forum")) {
         tracing::warn!("forum log unavailable, keeping posts in memory: {e:#}");
+    }
+    if !memory_store && let Err(e) = hub.open_artifacts(&home().join("artifacts")) {
+        tracing::warn!("artifact store unavailable, keeping artifacts in memory: {e:#}");
     }
     // Messages `send --no-wait` handed over (`hub/outbox.rs`): saved beside the sessions, and
     // what a restart left undelivered goes on.
@@ -1818,7 +1822,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
-    tracing::info!("stopped");
+    login_placement::stopped(handing_off);
     Ok(())
 }
 
@@ -1853,7 +1857,7 @@ pub(crate) use lock::Exited;
 /// Wait, at most [`EXIT_BUDGET`], for the daemon `old` (the lock's holder before the stop) to
 /// exit: the lock freed, or that process gone with a successor holding the lock already
 /// (`lock::wait_for_exit_of`).
-pub(crate) async fn wait_for_exit_of(old: Option<u32>) -> Exited {
+pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
     lock::wait_for_exit_of(home().join("daemon.lock"), old, EXIT_BUDGET).await
 }
 
