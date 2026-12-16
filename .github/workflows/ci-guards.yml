@@ -2578,6 +2578,7 @@ jobs:
           python3 tests/test_session_move_test_threads.py
           python3 tests/test_swift_linux_packages_checkout.py
           python3 tests/test_test_reds_counts_in_units.py
+          python3 tests/test_tui_binary_cas.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
           python3 tests/test_ui_proof_checked_outputs.py
           python3 tests/test_webviews_batch_half.py
