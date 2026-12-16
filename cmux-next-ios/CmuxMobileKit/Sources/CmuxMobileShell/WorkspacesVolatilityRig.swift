@@ -417,6 +417,8 @@ final class WorkspacesVolatilityRig: NSObject {
         /// Frames whose run-loop pass never reached its commit before the next frame (not judged).
         var motionUnmeasured = 0
         var motionExamples: [String] = []
+        /// The first frames whose reader drifted: why the row moved (bench diagnosis).
+        var driftExamples: [String] = []
         /// Main-thread ms by named step of a list update (`ListApplyProbe.phase`: `ws.inbox`,
         /// `ws.model`, `ws.cell`, `ws.plan`, `ws.ls.*`) and the store's own writes (`store.write`).
         var stepMs: [String: Double] = [:]
@@ -894,6 +896,8 @@ final class WorkspacesVolatilityRig: NSObject {
     private var lastPanState: UIGestureRecognizer.State = .possible
     private var lastInset: UIEdgeInsets?
     private var jumped = false
+    /// Last frame's list was dragged past one of its ends.
+    private var lastPastEdge = false
 
     /// How far the row being read moved on screen beyond what moved the list (the rig's step, or a
     /// finger's drag), each frame: the least of last frame's reader and the rows after it that are
@@ -911,6 +915,9 @@ final class WorkspacesVolatilityRig: NSObject {
         let pan = list.panGestureRecognizer
         let state = pan.state
         let translation = pan.translation(in: nil).y
+        let pastEdge = offset < -inset.top - 0.5
+            || offset > max(-inset.top, list.contentSize.height + inset.bottom - list.bounds.height) + 0.5
+        defer { lastPastEdge = pastEdge }
         var expected: CGFloat?
         var scrolling = false
         if let step = lastStep {
@@ -920,7 +927,9 @@ final class WorkspacesVolatilityRig: NSObject {
             quiet = 0
         } else if insetChanged || list.isDecelerating || jumped || toTopSince != nil {
             quiet = 0
-        } else if state == .changed, lastPanState == .changed {
+        } else if state == .changed, lastPanState == .changed, !pastEdge, !lastPastEdge {
+            // A drag past either end stretches: the list moves by a fraction of the finger's
+            // travel (burst-40's 40 rows, 207 pt read as drift on 2026-12-16), so it is not judged.
             expected = translation - lastTranslation
             scrolling = true
             quiet = 0
@@ -961,8 +970,12 @@ final class WorkspacesVolatilityRig: NSObject {
                 least = min(least ?? .infinity, Double(abs(moved - expected)))
             }
             if let shift = least {
+                let note = shift > 0.5 ? String(format: "%@ %@ %.1fpt expected %.1f offset %.1f of %.1f pan %ld", current?.name ?? "-",
+                                                 anchorIDs[readerAt], shift, Double(expected), Double(offset),
+                                                 Double(list.contentSize.height), state.rawValue) : nil
                 record { ledger in
                     if scrolling { ledger.scrolling.add(shift) } else { ledger.parked.add(shift) }
+                    if let note, ledger.driftExamples.count < 12 { ledger.driftExamples.append(note) }
                 }
             }
         }
@@ -1183,6 +1196,7 @@ final class WorkspacesVolatilityRig: NSObject {
             total.stepMs.merge(l.stepMs, uniquingKeysWith: +)
             total.stepMaxMs.merge(l.stepMaxMs, uniquingKeysWith: max)
             total.motionExamples += l.motionExamples.prefix(max(0, 12 - total.motionExamples.count))
+            total.driftExamples += l.driftExamples.prefix(max(0, 12 - total.driftExamples.count))
             total.applies += l.applies
             total.applyMs += l.applyMs
             total.writes += l.writes
@@ -1261,7 +1275,7 @@ final class WorkspacesVolatilityRig: NSObject {
             "staleFrames": l.staleFrames, "staleRows": l.staleRows, "placeholderFrames": l.placeholderFrames,
             "order": ["samples": l.orderSamples, "offFrames": l.orderFrames, "offWhileMoving": l.orderFramesMoving],
             "latencyMs": ["n": latency.n, "p50": round1(latency.p50), "p99": round1(latency.p99), "max": round1(latency.max)],
-            "drift": ["parked": l.parked.json, "scrolling": l.scrolling.json],
+            "drift": ["parked": l.parked.json, "scrolling": l.scrolling.json, "examples": l.driftExamples],
             "structure": ["shown": l.structure, "animated": l.structureAnimated, "unanimated": l.structureUnanimated,
                           "unanimatedWhileMoving": l.structureUnanimatedMoving, "reduceMotion": l.structureReduceMotion,
                           "heldWhileMoving": l.held],
