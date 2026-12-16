@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49786069815",
+  "recorded_at": "2026-12-16T11:40:26Z",
+  "reason": "cmux-tui d3e66a032257 changes the image's cmux-tui (pinned f4166e393ab6)",
+  "dry_run": false,
+  "cmux_tui": "d3e66a03225725fa9846ef68e400444275f4d169",
+  "fixes": [
+    {
+      "sha": "96047183a028c906ce7e40f318b7a6e5f849d58f",
+      "mergedAt": "2026-12-16T11:06:38Z",
+      "subject": "fix(acpmux): surface deduplicated structured hook failure diagnostics (#85515)"
+    },
+    {
+      "sha": "568fb24a976efdaf5c39256ff3cd9af8cbdfd816",
+      "mergedAt": "2026-12-16T11:05:14Z",
+      "subject": "Screen share host: name a stuck replayd when ScreenCaptureKit never answers (#85560)"
+    },
+    {
+      "sha": "ac13c06a7f86f11c747b29636171f19e67ee5585",
+      "mergedAt": "2026-12-16T03:04:04-08:00",
+      "subject": "fix(capabilities,hooks): frame unattached capabilities defaults and use on-demand peer list (#85551)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T11:40:26Z",
+    "snapshot_id": "sh-ea0c830fad8347afb92920c9bb16116b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49786069815): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "43126bf466cda3761cc94c367496b9261f47dde5",
+    "image": "cloud-native-auto-d3e66a03-49786069815-1",
+    "revision": "ci-49786069815-1",
+    "at": "2026-12-16T11:40:26Z"
+  },
+  "rolled_back": false
+}
