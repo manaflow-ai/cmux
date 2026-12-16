@@ -267,7 +267,7 @@ pub struct Gateway {
     port: u16,
     /// The earlier ports this gateway bound as well as `port`, all serving the same routes and
     /// tokens.
-    recovered: Vec<u16>,
+    recovered: Mutex<Vec<u16>>,
     key: Vec<u8>,
     home: PathBuf,
     /// The daemon socket the tool servers' calls go to.
@@ -545,7 +545,7 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
 pub async fn start(home: &Path) {
     match bind(home, IDLE_STOP, REAP_EVERY).await {
         Ok(gateway) => {
-            match gateway.recovered_ports() {
+            match gateway.recovered_ports().as_slice() {
                 [] => tracing::info!("mcp gateway on 127.0.0.1:{}", gateway.port),
                 ports => tracing::info!(
                     "mcp gateway on 127.0.0.1:{}, and on {ports:?} for the chats configured there \
@@ -644,7 +644,7 @@ pub async fn bind_at(
         .context("mcp gateway: keeping the port and key")?;
     let gateway = Arc::new(Gateway {
         port,
-        recovered,
+        recovered: Mutex::new(recovered),
         key,
         home: home.to_owned(),
         socket,
@@ -677,6 +677,7 @@ async fn rebind_later(gateway: Arc<Gateway>, port: u16) {
     loop {
         match TcpListener::bind(("127.0.0.1", port)).await {
             Ok(listener) => {
+                gateway.recovered.lock().unwrap_or_else(PoisonError::into_inner).push(port);
                 tracing::info!("mcp gateway: now also on 127.0.0.1:{port}, let go by its holder");
                 serve(gateway, listener).await;
                 return;
@@ -850,13 +851,13 @@ impl Gateway {
 
     /// The earlier ports it serves besides [`Gateway::port`], for the harnesses configured at
     /// them before a restart moved the gateway.
-    pub fn recovered_ports(&self) -> &[u16] {
-        &self.recovered
+    pub fn recovered_ports(&self) -> Vec<u16> {
+        self.recovered.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Every port it serves: `port` first, then the earlier ones it took back.
-    fn ports(&self) -> impl Iterator<Item = u16> + '_ {
-        std::iter::once(self.port).chain(self.recovered.iter().copied())
+    fn ports(&self) -> Vec<u16> {
+        std::iter::once(self.port).chain(self.recovered_ports()).collect()
     }
 
     pub fn endpoint(&self, session: &str) -> Endpoint {
