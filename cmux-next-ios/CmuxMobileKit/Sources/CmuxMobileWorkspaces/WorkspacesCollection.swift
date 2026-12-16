@@ -2821,7 +2821,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             guard abs(moved) > 0.5 || abs(grew) > 0.5 else { continue }
             // The cell takes its laid-out frame first (UIKit may move it a pass later).
             UIView.performWithoutAnimation { cell.frame = frame }
-            if abs(grew) > 0.5 { resize(cell.layer, from: grew) }
+            if abs(grew) > 0.5 { resize(cell, from: grew) }
             // The layer's center moves by the change of top and half the change of height.
             let centre = moved + grew / 2
             if abs(centre) > 0.5 { slide(cell.layer, from: centre, why: "grew") }
@@ -2834,7 +2834,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Draws `layer` `delta` pt taller than it is and shrinks it to its height (a negative delta
     /// grows it), its content clipped to the height drawn while it does.
-    private func resize(_ layer: CALayer, from delta: CGFloat) {
+    private func resize(_ view: UIView, from delta: CGFloat) {
+        let layer = view.layer
         let size = CABasicAnimation(keyPath: "bounds.size.height")
         size.isAdditive = true
         size.fromValue = delta
@@ -2846,9 +2847,9 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         layer.masksToBounds = true
         // Clipping only while it opens: a swipe's actions draw past the cell's bounds.
         let serial = liveAnimationSerial
-        let timer = Timer(timeInterval: Self.structureDuration + 0.02, repeats: false) { [weak layer] _ in
+        let timer = Timer(timeInterval: Self.structureDuration + 0.02, repeats: false) { [weak view] _ in
             MainActor.assumeIsolated {
-                guard let layer, !(layer.animationKeys() ?? []).contains(where: { $0.hasPrefix(WorkspacesListCell.liveAnimationPrefix + "resize.") && $0 != WorkspacesListCell.liveAnimationPrefix + "resize.\(serial)" }) else { return }
+                guard let layer = view?.layer, !(layer.animationKeys() ?? []).contains(where: { $0.hasPrefix(WorkspacesListCell.liveAnimationPrefix + "resize.") && $0 != WorkspacesListCell.liveAnimationPrefix + "resize.\(serial)" }) else { return }
                 layer.masksToBounds = false
             }
         }

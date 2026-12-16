@@ -1,0 +1,18 @@
+{
+  "id": "workspaces-volatility-motion",
+  "title": "Under a busy Mac (rows arriving, leaving, moving, growing, titles and badges changing) while the finger holds, drags, flings and taps the status bar, the Workspaces list draws no row a row off for a frame, animates every row that moves, grows, comes or goes, and keeps the row being read in place",
+  "source": ["regression:36"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/ListMotionAuditTests",
+    "CmuxMobileWorkspacesTests/WorkspacesLiveStructureTests",
+    "CmuxMobileWorkspacesTests/WorkspacesRowsGrowInPlaceTests"
+  ],
+  "ui": ["WorkspacesVolatilityUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspacesLiveStructure.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListMotionAudit.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/WorkspacesVolatilityRig.swift",
+    "cmux-next-ios/UITests/WorkspacesVolatilityUITests.swift"
+  ]
+}
