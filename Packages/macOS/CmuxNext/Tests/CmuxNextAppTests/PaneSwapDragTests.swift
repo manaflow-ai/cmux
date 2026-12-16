@@ -30,6 +30,7 @@ struct PaneSwapDragTests {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         private(set) var swaps: [(PaneID, PaneID)] = []
+        var emptyDock: (CGPoint) -> PaneSwapDrag.DockHit? = { _ in nil }
         private var drags: [PaneSwapDrag] = []
 
         init() {
@@ -40,6 +41,8 @@ struct PaneSwapDragTests {
             root.layoutSubtreeIfNeeded()
             for (pane, strip) in provider.strips {
                 drags.append(PaneSwapDrag(strip: strip, pane: pane, layout: { [root] in root },
+                                          dragKey: { "\(pane.rawValue)-tab" },
+                                          emptyDock: { [unowned self] in emptyDock($0) },
                                           swap: { [unowned self] in swaps.append(($0, $1)) }))
             }
         }
@@ -92,6 +95,35 @@ struct PaneSwapDragTests {
         defer { window.window.closeAfterTest() }
         window.drag(from: try window.emptyStripPoint("p1"), to: try window.center("p2"))
         #expect(window.swaps.map { [$0.0, $0.1] } == [["p1", "p2"]])
+    }
+
+    @Test func theEmptyDockTakesThePaneBeforeTheSourceLayoutCanClampTheDrop() throws {
+        let fixture = Window()
+        defer { fixture.window.closeAfterTest() }
+        let page = DockEmptyView()
+        page.frame = NSRect(x: 0, y: 0, width: 350, height: 600)
+        let before = page.subviews.count
+        var moves = 0
+        let start = try fixture.emptyStripPoint("p1")
+        let end = CGPoint(x: fixture.root.bounds.maxX + 100, y: 300)
+        let boundary = fixture.window.convertPoint(toScreen: end).x - 50
+        fixture.emptyDock = { point in
+            guard point.x >= boundary else { return nil }
+            return (page, { moves += 1 })
+        }
+        fixture.hold(from: start, to: end)
+        #expect(page.subviews.count > before)
+        #expect(moves == 0)
+        fixture.release()
+        #expect(moves == 1)
+        #expect(page.subviews.count == before)
+        #expect(fixture.swaps.isEmpty)
+        fixture.hold(from: start, to: end)
+        fixture.emptyDock = { _ in (page, nil) }
+        fixture.release()
+        #expect(moves == 1)
+        #expect(page.subviews.count == before)
+        #expect(fixture.swaps.isEmpty)
     }
 
     /// The press decides, not where the pan begins: a drag from a tab is the tab's own drag.

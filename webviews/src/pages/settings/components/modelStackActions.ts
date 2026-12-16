@@ -57,9 +57,10 @@ export function collectMemberIds(members: readonly StackItem[]): string[] {
 export function familyForSubscription(
   conn: ModelConnection,
   harnessAccount?: ProviderAccount,
-): "claude" | "codex" | null {
+): "claude" | "codex" | "antigravity" | null {
   if (conn.families[0] === "claude" || harnessAccount?.family === "claude") return "claude";
   if (conn.families[0] === "codex" || harnessAccount?.family === "codex") return "codex";
+  if (conn.families[0] === "antigravity" || harnessAccount?.family === "antigravity") return "antigravity";
   return null;
 }
 

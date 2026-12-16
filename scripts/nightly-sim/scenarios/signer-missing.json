@@ -5,6 +5,7 @@
    "cmux-need-*",
    "cmux-linux*",
    "glaeda-nightly-*",
+   "mac-nightly*",
    "ubuntu-*",
    "glaeda-trusted-light*",
    "signer-a"
