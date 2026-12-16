@@ -76,10 +76,13 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
                                   wrapCode: Bool = false) -> Drawn {
         let key = Key(text: text, width: (width * 3).rounded(), category: category.rawValue, code: code, wrapCode: code && wrapCode)
         if let layout = layouts[key] { return layout }
+        madeOnMain += 1
         let layout = makeLayout(text, width: width, category: category, code: code, wrapCode: wrapCode)
         keep(layout, key)
         return layout
     }
+    /// Layouts made here, on the main thread, because none was kept (tests).
+    @MainActor private(set) static var madeOnMain = 0
 
     /// Lines 5 pt apart, as the chat's SwiftUI `InlineText` sets them (not the Feed's 1.6 line height). Code blocks
     /// (`code`) as the transcript's code card, whole, 12 pt from the text around them.

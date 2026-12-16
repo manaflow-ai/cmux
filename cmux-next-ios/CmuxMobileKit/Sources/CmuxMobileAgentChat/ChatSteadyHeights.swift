@@ -221,8 +221,12 @@ final class ChatSteadyHeights {
     static let warmAhead = 16
     /// Frames a row waits for its body's layout before it is measured anyway (about half a second).
     static let bodyWaitFrames = 30
-    /// The text size the off-screen cells measure at (the transcript's).
-    private var category: UIContentSizeCategory { host.traitCollection.preferredContentSizeCategory }
+    /// Whether measuring `row` in a cell `width` wide lays out no long body on the main thread; when it
+    /// would, the body is laid out off it from now (`ChatNativeMarkdownBody.isReady`). At the text size
+    /// the off-screen cells measure at (the transcript's).
+    func bodyIsReady(_ row: ChatRow, width: CGFloat) -> Bool {
+        ChatNativeMarkdownBody.isReady(row, cellWidth: width, category: host.traitCollection.preferredContentSizeCategory)
+    }
 
     /// Milliseconds of each frame spent measuring: while the list rests, and while it scrolls.
     static let restBudget: Double = 0.006
@@ -236,7 +240,7 @@ final class ChatSteadyHeights {
         let width = width()
         if width > 0 {
             for id in ids.prefix(Self.warmAhead) {
-                if let job = pending(id) { _ = ChatNativeMarkdownBody.isReady(job.row, cellWidth: width, category: category) }
+                if let job = pending(id) { _ = bodyIsReady(job.row, width: width) }
             }
         }
         if queue.isEmpty {
@@ -265,12 +269,11 @@ final class ChatSteadyHeights {
             // Rows whose long body is still laid out off the main thread: measured in a later frame, so
             // a measure here lays out no long body (one took 13 to 17 ms, many times this budget).
             var later: [String] = []
-            let category = category
             while index < queue.count {
                 let id = queue[index]
                 index += 1
                 guard let job = pending(id) else { continue }
-                if !ChatNativeMarkdownBody.isReady(job.row, cellWidth: width, category: category) {
+                if !bodyIsReady(job.row, width: width) {
                     let waited = bodyWaits[id, default: 0] + 1
                     bodyWaits[id] = waited
                     // Not forever: a layout dropped from the cache before its row was measured.

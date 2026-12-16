@@ -1,0 +1,113 @@
+#if os(iOS)
+@testable import CmuxMobileAgentChat
+import CmuxMobileMarkdown
+import Foundation
+import Testing
+import UIKit
+
+/// While an older page goes in, its SwiftUI rows are measured off screen a few milliseconds a frame
+/// (`ChatSteadyHeights`). Another agent's long message (`ChatNativeMarkdownBody`) was laid out inside that
+/// measure, on the main thread: 13 to 17 ms of one frame for a 16 KB message, the stream pass's worst
+/// frames in the chat bench. Its layout is now made off the main thread first, and the row is measured
+/// once it is there.
+@MainActor
+@Suite struct ChatLongBodyAheadTests {
+    /// A long agent report: headings, paragraphs and a list, as the stress profile's agent messages.
+    static func report(bytes: Int) -> String {
+        var out = "## Delay window\n\n"
+        var line = 0
+        while out.utf8.count < bytes {
+            switch line % 4 {
+            case 0: out += "The relay answered in \(150 + line % 30) ms at p50 and the dialer kept its **backoff** capped at thirty seconds; `jitter(\(line))` stayed in bounds.\n\n"
+            case 1: out += "- run \(line): window \(line % 7) of 7, \(line % 97) ms, ok\n- retry \(line): none\n\n"
+            case 2: out += "### Step \(line)\n\n"
+            default: out += "Nothing else moved: the Mac kept its grid and the phone re-wrapped the lines itself, as before.\n\n"
+            }
+            line += 1
+        }
+        return out
+    }
+
+    static func row(_ text: String, notice: Bool = false, id: String = "u-long") -> ChatRow {
+        var incoming = AgentIncoming(messages: [.init(sender: "a12", text: text)], raw: text)
+        if notice { incoming.notice = true }
+        return ChatRow(id: id, turnID: "t", kind: .incoming(incoming, attachments: [], at: Date(timeIntervalSince1970: 0)), gap: 0)
+    }
+
+    static func waitUntil(_ done: () -> Bool) async throws {
+        for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func onlyAnotherAgentsLongMessageWaitsForItsLayout() {
+        let long = Self.report(bytes: 16_000)
+        #expect(ChatNativeMarkdownBody.longBody(of: Self.row(long)) == long)
+        // Short messages and notices (they fold, `ChatLongBody`) measure as before.
+        #expect(ChatNativeMarkdownBody.longBody(of: Self.row("Done: landed the fix.")) == nil)
+        #expect(ChatNativeMarkdownBody.longBody(of: Self.row(long, notice: true)) == nil)
+        #expect(ChatNativeMarkdownBody.isReady(Self.row("Done."), cellWidth: 390, category: .large))
+        // A steered card is the same card.
+        let steer = SteeredMessage(promptID: "p", text: long, at: Date(timeIntervalSince1970: 0),
+                                   incoming: AgentIncoming(messages: [.init(sender: "a1", text: long)], raw: long))
+        #expect(ChatNativeMarkdownBody.longBody(of: ChatRow(id: "s", turnID: "t", kind: .steer(steer), gap: 0)) == long)
+    }
+
+    /// The layout made ahead is the one the off-screen measure asks for: the card's body width
+    /// (`cardBodyInset`) and the transcript's text size, so the measure lays nothing out itself.
+    @Test func aLongAgentMessageIsLaidOutOffTheMainThreadBeforeItsMeasure() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let list = UIView(frame: window.bounds)
+        window.addSubview(list)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let steady = ChatSteadyHeights()
+        steady.attach(to: list)
+        let row = Self.row(Self.report(bytes: 16_000))
+        let width: CGFloat = 390
+
+        #expect(!steady.bodyIsReady(row, width: width))
+        try await Self.waitUntil { steady.bodyIsReady(row, width: width) }
+        #expect(steady.bodyIsReady(row, width: width))
+
+        let context = ChatRowContext(store: AgentChatStore(source: SilentSource()), surface: AgentChatSurface())
+        let made = ChatNativeMarkdownBody.madeOnMain
+        let height = steady.measure(row, context: context, width: width)
+        #expect(ChatNativeMarkdownBody.madeOnMain == made)
+        #expect(height > 1_500)
+    }
+
+    /// A row waiting in the measure queue is measured once its body is laid out, and lands with its height.
+    @Test func aQueuedRowWaitsForItsBodyThenLands() async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let list = UIView(frame: window.bounds)
+        window.addSubview(list)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let steady = ChatSteadyHeights()
+        steady.attach(to: list)
+        let rows = [Self.row(Self.report(bytes: 18_000), id: "u-a"), Self.row("Short note.", id: "u-b")]
+        let context = ChatRowContext(store: AgentChatStore(source: SilentSource()), surface: AgentChatSurface())
+        steady.width = { 390 }
+        steady.context = { context }
+        steady.pending = { id in
+            guard let row = rows.first(where: { $0.id == id }), steady.height(id, .init(revision: 1, fold: 0, hosted: true)) == nil else { return nil }
+            return (row, .init(revision: 1, fold: 0, hosted: true))
+        }
+        var landed: [String] = []
+        steady.landed = { landed += $0 }
+        let made = ChatNativeMarkdownBody.madeOnMain
+        steady.setQueue(rows.map(\.id))
+        try await Self.waitUntil { landed.count == 2 }
+        #expect(Set(landed) == ["u-a", "u-b"])
+        #expect(ChatNativeMarkdownBody.madeOnMain == made)
+        #expect((steady.height("u-a", .init(revision: 1, fold: 0, hosted: true)) ?? 0) > 1_500)
+    }
+}
+
+/// A source that sends nothing.
+private final class SilentSource: AgentSessionSource {
+    let summary = AgentSessionSummary(id: "s-long", name: "Long", harness: "claude", agentName: "Claude",
+                                      cwd: "/Users/me/cmux", workspaceTitle: "cmux", macName: "Mac")
+    func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { _ in } }
+    func send(_ intent: AgentClientIntent) {}
+}
+#endif
