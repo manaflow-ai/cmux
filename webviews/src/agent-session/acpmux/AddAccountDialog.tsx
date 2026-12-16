@@ -215,7 +215,13 @@ export function AddAccountPanel({
   const [error, setError] = useState<string>();
   const copilot = family === "copilot" || family === "github-copilot-cli";
   const muse = family === "muse" || family === "muse-code";
-  const brand = known ? t(known.brand) : copilot ? agentDisplayName("copilot") : muse ? agentDisplayName("muse") : (harnessName ?? family);
+  const brand = known
+    ? t(known.brand)
+    : copilot
+      ? agentDisplayName("copilot")
+      : muse
+        ? agentDisplayName("muse")
+        : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
   const cli = known ? t(known.cli) : brand;
@@ -244,11 +250,15 @@ export function AddAccountPanel({
     [],
   );
   const signedIn = session.running?.view.state === "signedIn";
-  // Antigravity's login is agy's own store, no route of cmux's: the daemon names it by the family.
-  const signedInRouteId =
-    session.running?.view.state === "signedIn" && !googleInPlace
+  // Older daemons returned the family for the native login. Only pass actual routes to the picker.
+  const finishedAccount =
+    session.running?.view.state === "signedIn"
       ? (session.running.view.account ?? session.running.account ?? undefined)
       : undefined;
+  const signedInRouteId =
+    googleInPlace && (finishedAccount === "antigravity" || finishedAccount === "antigravity-login")
+      ? undefined
+      : finishedAccount;
   const added = useRef(onAdded);
   added.current = onAdded;
   // Signed in: the account is listed now; the menu opens on it again.
@@ -406,11 +416,12 @@ export function AddAccountPanel({
       ? `Add ${brand} account`
       : t("picker.addAccount");
   const brandMark = family === "codex" ? "openai" : family;
-  // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its
-  // Cancel brings the form back.
-  const running = session.running && !signedIn ? session.running : undefined;
+  // The daemon's sign-in in progress (or finished, refused, expired): keep the card in place of
+  // the form (including while `onAdded` settles after `signedIn`) so it never flashes back to the
+  // initial form; Cancel brings the form back.
+  const running = session.running ?? undefined;
   const handleBackOrClose = () => {
-    if (running) {
+    if (running && !signedIn) {
       session.cancel();
       return;
     }

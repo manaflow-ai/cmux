@@ -263,9 +263,6 @@ fn deepseek_is_walked_and_lists_grouped_models() {
     })];
     assert_eq!(
         listed_models(&options),
-        [
-            "[\"deepseek-account\",\"deepseek-flash\"]",
-            "[\"deepseek-account\",\"deepseek-v4-pro\"]",
-        ]
+        ["[\"deepseek-account\",\"deepseek-flash\"]", "[\"deepseek-account\",\"deepseek-v4-pro\"]",]
     );
 }

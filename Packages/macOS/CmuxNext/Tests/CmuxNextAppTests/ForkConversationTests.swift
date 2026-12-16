@@ -52,15 +52,17 @@ struct ForkConversationTests {
         #expect(AgentHandlers.destination(of: try #require(family.parent)) == AgentForkDestination.default)
     }
 
-    @Test func emptySpaceOffersImmediateForkAndSeparateDestinationChoices() throws {
+    /// The chat's right-click menu forks at once; its ten destinations stay in the palette's step, not in a submenu
+    /// there (#76346 trimmed the pointer menus: `palette.forkAgentConversationTo` and the destinations are `pointerMenuTrim`).
+    @Test func emptySpaceOffersImmediateForkWithoutDestinationSubmenu() throws {
         let services = Self.services()
         AppActions.bind(services)
         let menu = services.registry.makeContextMenu(for: .agentChat, implied: [.agentPaneFocused])
         let title = try #require(ActionCatalog.all.first { $0.id == "palette.forkAgentConversation" }?.title)
         let primary = try #require(menu.items.first { $0.title == title })
         #expect(primary.submenu == nil)
-        let destinations = try #require(menu.items.first { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count }?.submenu)
-        #expect(destinations.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count)
+        #expect(!menu.items.contains { $0.submenu?.items.filter { !$0.isSeparatorItem }.count == Self.destinations.count },
+                "the chat menu has a Fork To… submenu again")
     }
 
     @Test func eachActionNamesItsDestination() {

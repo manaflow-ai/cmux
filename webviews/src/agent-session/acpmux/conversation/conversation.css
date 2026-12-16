@@ -252,7 +252,7 @@
   text-align: center;
   font-family: var(--cv-font);
   font-size: var(--cv-font-size);
-  line-height: 20px;
+  line-height: calc(var(--cv-font-size) * 20 / 14);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
@@ -267,15 +267,19 @@ article.acpmux-row.acpmux-date {
   inset-inline: 0;
   top: calc(var(--cv-date-gap, 0px) / 2);
   translate: 0 -50%;
+  line-height: min(calc(var(--cv-font-size) * 20 / 14), max(14px, calc(var(--cv-date-gap, 20px) - 2px)));
+  white-space: nowrap;
   pointer-events: none;
 }
-/* At the thread's top (above the first turn, gap 0): sit in the THREAD_TOP band above row 0. */
+/* At the thread's top (above the first turn, gap 0): center inside the THREAD_TOP (32 px) band
+   above row 0 so the label never clips against the top edge (y < 0) or collides with the first bubble. */
 .acpmux-row.acpmux-date[data-date-edge="top"] > .cv-date-line {
-  top: calc(-1 * var(--grid-base, 8px));
+  top: calc(var(--cv-thread-top, 32px) * -0.5);
+  line-height: min(calc(var(--cv-font-size) * 20 / 14), calc(var(--cv-thread-top, 32px) - 2px));
 }
 /* When a shown unread divider (not folded into a Worked-for line) shares the same gap with a
-   date line, nudge the date into the upper quarter and the unread line into the lower three-
-   quarters (unread.css) so neither overlaps and neither adds height. */
+   date line, seat the date cleanly in the upper half and the unread line in the lower half
+   (unread.css) so neither clips above the gap, overlaps the other, or adds height. */
 .acpmux-row.acpmux-sinceDivider:has(.cv-since[data-shown]:not([data-recap])):not(
     :has(.cv-since[data-look="worked"]):has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
   )
@@ -290,6 +294,8 @@ article.acpmux-row.acpmux-date {
   )
   > .cv-date-line {
   top: calc(var(--cv-date-gap, 0px) / 4);
+  font-size: var(--text-caption);
+  line-height: min(var(--text-caption--line-height, 14px), max(12px, calc(var(--cv-date-gap, 32px) / 2 - 2px)));
 }
 /* Machine / Cloud handoff divider (MovedDivider.tsx). */
 .cv-moved {
@@ -9233,9 +9239,22 @@ button.cv-user__file-open:focus-visible {
 .cv-user__bubble::after {
   content: "";
   position: absolute;
-  inset-inline: 0;
+  inset-inline: 0 calc(-1 * var(--cv-action-inset));
   top: 100%;
   height: var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2));
+}
+/* Bridge the gap above the action row across its full width (including where a short bubble is
+   narrower than `just now` + buttons and across the trailing --cv-action-inset overhang), so
+   moving slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
+.cv-user:not([data-steer-pending]) > .cv-user__actions::before,
+.cv-user > .cv-user__bubble ~ .cv-user__actions::before,
+.cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
+.cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: max(var(--grid-half-step), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* Over the live line the row sits in the block gap: the band stops where the gap does. */
 article.acpmux-row--before-indicator .cv-user__bubble {
@@ -9249,6 +9268,12 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__act
 article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
 article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   top: calc(100% + (var(--grid-gap-block) - var(--cv-meta-row)) / 2);
+}
+article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
+article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
+article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
+article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
+  height: max(var(--grid-half-step), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
@@ -9272,6 +9297,16 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
     right: anchor(left);
     margin: 0 var(--grid-gap-footer) calc((var(--cv-line-height) + 2 * var(--grid-gap-footer) - var(--cv-meta-row)) / 2) 0;
     position-try-fallbacks: flip-inline;
+  }
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
+  article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
+  article.acpmux-row--before-own-message .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
+    inset-inline: auto calc(-1 * var(--grid-gap-footer) - var(--grid-half-step));
+    top: 0;
+    bottom: 0;
+    width: calc(var(--grid-gap-footer) + var(--grid-half-step));
+    height: auto;
   }
 }
 
@@ -9789,6 +9824,9 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 :root[data-transcript-timestamps="always"] :is(.cv-user__actions, .cv-reply-actions),
 :root[data-transcript-timestamps="always"] :is(.cv-user__time, .cv-turn-time) {
   opacity: 1;
+}
+:root[data-transcript-timestamps="always"] .cv-user__actions .cv-message-footer-row > :not(.cv-user__time) {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* At rest the row carries --cv-footer-at-rest and its children's rule asks for it: a `:has()` before
    a subject that names nothing (`> :not(.cv-user__time)`) put "every element" in the restyle list

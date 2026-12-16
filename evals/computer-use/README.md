@@ -77,6 +77,10 @@ This tier uses two scripted agents, each with its own MCP client, plus two form 
 
 Each row of `out/multi-agent.jsonl` reports `interference` (pages with input from more than one agent), `throughput_tpm`, `person_undisturbed` (the `background_safe` check) and `wait_wake_ms` (from A's end to B's claim). The self-test runs the same tier against two fake servers that share one desktop (`CUEVAL_FAKE_LEASE_DIR`).
 
+`parallel-no-thrash` runs with leases only and is scored on its own. A and B fill their own forms at the same time while the person types. It passes when both finish with `thrash` 0. `thrash` sums `front_changes` (the frontmost app changed), `focus_lost`, `pointer_moved`, `lease_refusals` and `failed_calls`.
+
+The tool tier's `agent_cursor_visible` case runs with cmux on macOS. It checks that the person can see the agent cursor, the blue kite, at the point the agent acts on. It moves the pointer to one widget, then captures a region around a second widget before and after moving there, using `screencapture` (the screen the person sees). It counts the pixels that turned kite blue (`cueval/cursor_probe.py`). With any other arm the row is skipped.
+
 ## 3. Agent task evals (model, credentials)
 
 ```bash
@@ -122,6 +126,27 @@ An api_error trial is one the model API ended, not Computer Use: Claude Code gav
 before any model reply. It goes to `api-errors.jsonl` and runs again from a fresh reset
 after `CUEVAL_API_BACKOFF_S` (60 s, doubling), up to `CUEVAL_API_RETRIES` (2) times;
 `api_attempt` on the scored row counts the reruns. Only the last attempt is scored.
+
+## Incremental runs, partial credit, the scoreboard
+
+```sh
+python3 -m cueval plan --agent claude --model opus --trials 3 --incremental out/ledger.json   # dry run
+python3 -m cueval run  --agent claude --model opus --trials 3 --incremental --rev "$SHA"     # ledger: out/ledger.json
+python3 -m cueval scoreboard --out out --suite cueval --rev "$SHA" --board ~/cmuxterm-hq/docs/evals
+```
+
+`--incremental` hashes each case's (arm x task) inputs: the task spec, the arm, the agent and model, the system prompt, the harness files, the fixture programs, and the driver binary (or `CUEVAL_DRIVER_REV`). A case is carried, not run, when all of these hold:
+
+- its hash is unchanged;
+- every trial of its last run passed;
+- that run had at least as many trials as asked;
+- that verdict is under `CUEVAL_INCREMENTAL_MAX_AGE_DAYS` (7) days old.
+
+Carried cases go to `carried.jsonl`. Failed and partial cases always run again.
+
+Every row has `partial`, the share of its rubric steps that passed: each check, plus background safety when a person is present, plus the refusal when one is expected.
+
+`scoreboard` appends one row (date, rev, model, suite, score, partial, ran / carried, time, tokens, seconds saved) to the HQ page `docs/evals/computer-use.md` and its `computer-use.jsonl`.
 
 ## Arms
 
