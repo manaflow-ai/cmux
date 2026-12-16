@@ -53,16 +53,17 @@ def prepare_if(block: str) -> str | None:
     return condition
 
 
-def step(name: str) -> str:
+def step(name: str, *, expand_scripts: bool = True) -> str:
     """The text of the one step called `name` (dash line through the next step)."""
-    blocks = steps(name)
+    blocks = steps(name, expand_scripts=expand_scripts)
     assert len(blocks) == 1, f"expected one step {name!r}, found {len(blocks)}"
     return blocks[0]
 
 
-def steps(name: str) -> list[str]:
+def steps(name: str, *, expand_scripts: bool = True) -> list[str]:
     """The text of every step called `name` (dash line through the next step)."""
-    text = write_out_step_aliases(expand(WORKFLOW.read_text(encoding="utf-8")))
+    raw = WORKFLOW.read_text(encoding="utf-8")
+    text = write_out_step_aliases(expand(raw) if expand_scripts else raw)
     # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py),
     # and nightly-next-hedge (the unsigned hedge compile on the other signer Mac) and nightly-next-prebuild (#66768,
     # the compile a pick's guest runs ahead) alias nightly-next-one's.
@@ -197,7 +198,7 @@ def test_no_other_step_reads_the_soft_outcome() -> None:
 
 
 def _source_archive_script_path() -> Path:
-    build = step("Build the cmux-next source archive")
+    build = step("Build the cmux-next source archive", expand_scripts=False)
     match = re.search(r"(?:^|\s)bash (\.github/scripts/nightly/\S+\.sh|scripts/ci/nightly-steps/\S+\.sh)", build)
     assert match, f"Build the cmux-next source archive step must invoke a bash script: {build!r}"
     return ROOT / match.group(1)
