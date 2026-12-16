@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49920010895",
+  "recorded_at": "2026-12-16T22:33:27Z",
+  "reason": "cmux-tui faea88671838 changes the image's cmux-tui (pinned 927681352c40)",
+  "dry_run": false,
+  "cmux_tui": "faea886718381bb2344b446923be3d51ef9937ed",
+  "fixes": [
+    {
+      "sha": "faea886718381bb2344b446923be3d51ef9937ed",
+      "mergedAt": "2026-12-16T22:03:08Z",
+      "subject": "acpmux: cancel checkpoint folds during shutdown (#85094)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T22:33:27Z",
+    "snapshot_id": "sh-9bf2ba203d4a49e68ed598f412f83737",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49920010895): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ebe931812373dbf6c9b5662f6c5e515a515607e5",
+    "image": "cloud-native-auto-faea8867-49920010895-1",
+    "revision": "ci-49920010895-1",
+    "at": "2026-12-16T22:33:27Z"
+  },
+  "rolled_back": false
+}
