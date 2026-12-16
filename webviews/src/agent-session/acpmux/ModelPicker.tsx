@@ -2271,8 +2271,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const chipFace = (
     <>
       {/* One logo left of the model's name (cmux#38053), in its brand colors as the model menu draws it:
-          the harness that runs the chat when another brand makes the model (OpenCode, Antigravity, Grok on
-          Opus), else the model's provider (chipFace.ts `modelFace`). The chip's right-click hides it
+          the harness that runs the chat when another brand makes the model (OpenCode, Grok on Opus),
+          else the model's provider — including pure per-model icons under Antigravity (chipFace.ts `modelFace`). The chip's right-click hides it
           (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
       <span
