@@ -8,6 +8,7 @@ import { CloudClient } from "@cloud-ts/client";
 import { accountAuth } from "../apps/cmux-bridge/src/auth.ts";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { setIncludedVouch, includedBody, includedModel, includedUpstream, jwtExpiry } from "../server/control/src/features/model-route/upstream.ts";
+import { modelRouteFeature } from "../server/control/src/features/model-route.ts";
 import { start } from "../server/control/src/main.ts";
 
 // The models a cmux plan includes, on Cloud v2 (Austin, 2026-12-05: included inference is on by
@@ -256,17 +257,36 @@ test("the owner's Cloud route survives a settings change and machine headers nev
   const model = "particle-ai/particle-1";
   const client = new CloudClient({ baseUrl: app.url, token });
   const auth = { ...as(token), "x-cmux-account-token": token };
-  await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+  await (await fetch(`${app.url}/v1/model-route/inference`, { headers: auth })).json();
   // An echo session exercises the real machine-to-control model route without a provider credential.
   const started = await client.createThread({ agent: "echo", prompt: "route test", model, inferenceMode: "free_zdr" });
   const ready = await until(() => {
     const t = app.control.getThread(started.id);
     return t?.machineId && t.marks.turn_end !== undefined ? t : null;
   });
+  // All three chats use the same machine bearer. Exercise the HTTP handler directly so the
+  // machine's command socket can reconnect without losing a one-shot exec. The full-flow test
+  // above independently checks the actual boot environment and calls from the machine.
+  const routeToken = modelRouteFeature.of(app.control.ctx).mint(ready.machineId!);
+  const callRoute = (id: string | null) =>
+    fetch(`${app.url}/v1/model/anthropic/v1/messages`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${routeToken}`,
+        "content-type": "application/json",
+        "x-cmux-inference-mode": "credits",
+        ...(id === null ? {} : { [MODEL_ROUTE_THREAD_HEADER]: id }),
+      },
+      body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] }),
+      signal: AbortSignal.timeout(5000),
+    });
   try {
     const check = async (mode: string, thread = ready) => {
-      const out = await fromMachine(thread, "claude-opus-5-5");
-      expect(out.stdout.trim().endsWith("200")).toBe(true);
+      const before = seen.length;
+      const out = await callRoute(thread.id);
+      expect(out.status).toBe(200);
+      await out.text();
+      expect(seen).toHaveLength(before + 1);
       expect(seen.at(-1)).toMatchObject({ mode, body: { model } });
     };
     await check("free_zdr");
@@ -295,7 +315,7 @@ test("the owner's Cloud route survives a settings change and machine headers nev
     await check("free_zdr");
     // The trial is over and shared data has become active. Reopening the old chat cannot select that route.
     plan.sharedOnly = true;
-    await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+    await (await fetch(`${app.url}/v1/model-route/inference`, { headers: auth })).json();
     await client.configure(ready.id, { model });
     expect((await client.thread(ready.id)).inferenceMode).toBe("free_zdr");
     await check("free_zdr");
@@ -314,13 +334,14 @@ test("the owner's Cloud route survives a settings change and machine headers nev
     expect(sharedReady.machineId).toBe(ready.machineId);
     const count = seen.length;
     for (const id of [null, "unknown-thread"]) {
-      const result = await fromMachine(ready, "claude-opus-5-5", id);
-      expect(result.stdout.trim().endsWith("400")).toBe(true);
+      const result = await callRoute(id);
+      expect(result.status).toBe(400);
+      await result.text();
     }
     expect(seen.length).toBe(count);
     await check("free", sharedReady);
     plan.sharedOnly = false;
-    await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+    await (await fetch(`${app.url}/v1/model-route/inference`, { headers: auth })).json();
     await check("free", sharedReady);
     // A free chat cannot become chargeable through an in-place model change or a fork.
     for (const thread of [ready, sharedReady]) {
@@ -336,7 +357,7 @@ test("the owner's Cloud route survives a settings change and machine headers nev
       return t?.machineId && t.marks.turn_end !== undefined ? t : null;
     });
     plan.sharedOnly = true;
-    await fetch(`${app.url}/v1/model-route/inference`, { headers: auth });
+    await (await fetch(`${app.url}/v1/model-route/inference`, { headers: auth })).json();
     await expect(client.configure(paid.id, { model, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
     await client.configure(paid.id, { model: "particle-ai/another-model" });
     expect((await client.thread(paid.id)).inferenceMode).toBe("zdr");
