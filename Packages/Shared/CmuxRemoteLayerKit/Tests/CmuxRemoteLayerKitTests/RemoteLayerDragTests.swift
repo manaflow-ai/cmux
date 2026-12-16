@@ -4,13 +4,24 @@ import SwiftUI
 import Testing
 @testable import CmuxRemoteLayerKit
 
+/// A process outside the login's GUI session (a fleet CI step on some hosts) reaches no pasteboard server:
+/// `NSPasteboard(name:)` is then a null reference behind its non-optional type, the drag carries nothing, and a test
+/// that describes it takes the test process down ("Found a null pointer in a value of type 'NSPasteboard'").
+enum PasteboardServer {
+    static let reachable: Bool = {
+        let board = NSPasteboard(name: NSPasteboard.Name("cmux.remote-layer.drag-tests.probe"))
+        return unsafeBitCast(board, to: UInt.self) != 0
+    }()
+}
+
 /// 2026-12-15 app campaign: a file browser registered its own view for file drops without implementing any of the
 /// (optional) NSDraggingDestination methods, and the first file cmux dropped on it took the helper down
 /// (`-[FileBrowserView draggingEntered:]: unrecognized selector`). The SDK calls only what a view implements, and
 /// answers AppKit's own `draggingUpdated` (an editable image view's), which asks the dragging info for the last
 /// operation. A SwiftUI drop target (`.dropDestination`) is a subview no click hits, so the SDK finds the drop's view
 /// by frame, as AppKit does.
-@Suite("Drops on a helper's views")
+@Suite("Drops on a helper's views", .enabled(if: PasteboardServer.reachable,
+                                              "this session has no pasteboard server (a CI step outside the GUI login)"))
 @MainActor
 struct RemoteLayerDragTests {
     /// Registered for files, no destination method of its own: as the file browser's view. NSView's own
