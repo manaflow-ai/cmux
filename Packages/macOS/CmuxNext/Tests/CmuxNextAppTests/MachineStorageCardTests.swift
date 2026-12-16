@@ -56,7 +56,7 @@ import Testing
         let spec = MachineStorageCard.spec(state)
         #expect(reply.report.store?.cap == 21_474_836_480)
         #expect(reply.report.store?.used == 6_442_450_944)
-        #expect(reply.report.refused.count == 2)
+        #expect(reply.report.refused?.count == 2)
         #expect(spec.lines.contains(Self.line(MachineStorageStrings.store,
                                                MachineStorageStrings.storeUsage(
                                                    MachineStorageCard.bytes(6_442_450_944),
