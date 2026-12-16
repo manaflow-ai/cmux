@@ -1,0 +1,6 @@
+title: Pick your cmux icon on iPhone
+category: new
+platforms: ios
+docs: https://cmux.com/docs/ios
+
+Settings > Appearance > App Icon shows every cmux icon with a preview. Automatic follows your Home Screen's light, dark, tinted or clear look; Light, Dark, Mono and the channel badges stay as picked.

@@ -491,6 +491,7 @@ log "cmux-next-ios $config archive $sha -> $out"
 # #43444's device-glyph generator reads scripts/ and webviews/ files, and every INTERNAL archive
 # failed on them (run 46235967832). tests/test_ios_archive_inputs.py checks this list and ARCHIVE_PATHS.
 paths=(cmux-next-ios Packages vendor/stack-auth-swift-sdk-prerelease AppIcon.icon
+       AppIcon-Nightly.icon AppIcon-RC.icon AppIcon-Debug.icon
        cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples
        scripts/cmux-next/gen-device-glyph-swift.py webviews/src/ui/deviceGlyphKinds.json)
 if [[ ${CMUX_INTERNAL_SPARSE_ARCHIVE:-0} == 1 ]]; then
@@ -799,6 +800,7 @@ if [[ -z "$from_archive" && $unsigned == 1 ]]; then
   "$script_dir/stable-assets-car.sh" "$archived_app" "$cache/assets-car" \
     "config=$config" \
     "icon=$(git -C "$repo" rev-parse "$sha:AppIcon.icon" 2>/dev/null)" \
+    "alternates=$(for i in cmux-next-ios/AppIcons AppIcon-Nightly.icon AppIcon-RC.icon AppIcon-Debug.icon; do git -C "$repo" rev-parse "$sha:$i" 2>/dev/null; done | tr '\n' ' ')" \
     "catalog=$(git -C "$repo" rev-parse "$sha:cmux-next-ios/App/Assets.xcassets" 2>/dev/null)" \
     "settings=$(grep -E 'ASSETCATALOG|DEPLOYMENT_TARGET|DEVICE_FAMILY|^    iOS:' <<<"$project_yml" | shasum -a 256)" \
     | tee -a "$out/logs/assets-car.log" || true

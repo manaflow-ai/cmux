@@ -28,6 +28,10 @@ LAUNCH_MARK = ROOT / "cmux-next-ios/scripts/generate-launch-mark.swift"
 PROMO = ROOT / "cmux-next-ios/scripts/make_subscription_promo.py"
 EXPORT = ROOT / "cmux-next-ios/scripts/app-icon/export-app-icon.sh"
 STABLE_IDENTITY = ROOT / "scripts/ci/stable-next-identity.sh"
+PINNED = ROOT / "cmux-next-ios/AppIcons"
+SETTINGS = ROOT / "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings"
+CHOICE = SETTINGS / "AppIconChoice.swift"
+PREVIEWS = SETTINGS / "Resources/AppIconPreviews.xcassets"
 
 
 class AppIconWiringTests(unittest.TestCase):
@@ -94,6 +98,45 @@ class AppIconWiringTests(unittest.TestCase):
     def test_iphone_app_ships_the_shared_icon(self) -> None:
         self.assertRegex(IOS_PROJECT.read_text(), r"- path: \.\./AppIcon\.icon\n\s+buildPhase: resources")
         self.assertFalse((ROOT / "cmux-next-ios/AppIcon.icon").exists())
+
+    def test_iphone_alternate_icons_match_the_picker(self) -> None:
+        # Settings > App Icon (AppIconChoice.swift) offers each alternate project.yml compiles, in its order.
+        project = IOS_PROJECT.read_text()
+        names = re.search(r"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: (.+)", project).group(1).split()
+        cases = re.findall(r'^\s+case \w+ = "(AppIcon[^"]*)"', CHOICE.read_text(), re.M)
+        self.assertEqual(cases[0], "AppIcon", "Automatic is the primary icon")
+        self.assertEqual(cases[1:], names)
+        for name in names:
+            bundle = PINNED / f"{name}.icon" if (PINNED / f"{name}.icon").exists() else ROOT / f"{name}.icon"
+            self.assertTrue((bundle / "icon.json").is_file(), f"{name}.icon is missing")
+            rel = bundle.relative_to(ROOT / "cmux-next-ios") if bundle.is_relative_to(ROOT / "cmux-next-ios") \
+                else Path("..") / bundle.relative_to(ROOT)
+            self.assertRegex(project, rf"- path: {re.escape(str(rel))}\n\s+buildPhase: resources",
+                             f"{name}.icon is not in the app's resources")
+        for name in ["AppIcon", *names]:
+            preview = PREVIEWS / f"AppIconPreview-{name}.imageset"
+            self.assertTrue((preview / "light.png").is_file() and (preview / "dark.png").is_file(), name)
+        # Every archive route copies the badged icons the app compiles from the repo root.
+        for script in (ROOT / "cmux-next-ios/scripts/testflight-build.sh", ROOT / "cmux-next-ios/scripts/demo-build.sh"):
+            paths = re.search(r"^paths=\((.*?)\)", script.read_text(), re.S | re.M).group(1).split()
+            for name in BADGED:
+                self.assertIn(f"{name}.icon", paths, script.name)
+
+    def test_pinned_icons_hold_one_look_in_every_appearance(self) -> None:
+        base = json.loads((ICON / "icon.json").read_text())
+        for name, specular in (("AppIcon-Light", True), ("AppIcon-Dark", False)):
+            doc = json.loads((PINNED / f"{name}.icon/icon.json").read_text())
+            fills = doc["fill-specializations"]
+            self.assertNotIn("fill", doc, name)
+            self.assertEqual({f.get("appearance") for f in fills}, {None, "dark"}, name)
+            self.assertEqual(fills[0]["value"], fills[1]["value"], f"{name}'s dark fill differs from its light one")
+            chevron = next(g for g in doc["groups"] if g["name"] == "Chevron")
+            self.assertEqual([s["value"] for s in chevron["specular-specializations"]], [specular, specular], name)
+            self.assertEqual([g["layers"] for g in doc["groups"]], [g["layers"] for g in base["groups"]], name)
+            for layer in ("chevron.png", "glow.png"):
+                self.assertEqual((PINNED / f"{name}.icon/Assets" / layer).read_bytes(), (ICON / "Assets" / layer).read_bytes())
+        self.assertEqual((PINNED / "AppIcon-Mono.icon/icon.json").read_bytes(),
+                         (ROOT / "design/AppIcon-Mono.icon/icon.json").read_bytes())
 
     def test_artwork_readers_point_at_the_flat_artwork(self) -> None:
         self.assertTrue(ARTWORK.is_file())
