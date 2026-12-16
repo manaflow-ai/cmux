@@ -262,17 +262,23 @@ PY
 
 mirror() {
   # The same sparse checkout as unpack, with the objects lent by the host's git mirror (DIR) through
-  # objects/info/alternates, as .github/actions/mirror-checkout does: no 350 MB artifact download and no
-  # index-pack. On the owned Linux hosts on 2026-12-05 the download took up to 300 s and the unpack 17 s
-  # to over 5 min; this took 11 to 18 s on the same hosts and commit. The objects are the same by hash, so
-  # the tree is the same. Any failure removes what it made and leaves ok unset: the download and unpack run.
-  local m="$dir" ws="${GITHUB_WORKSPACE:-$PWD}" started=$SECONDS made_git=0
+  # objects/info/alternates, as .github/actions/mirror-checkout does: no ~386 MB artifact download and no
+  # index-pack. When the host mirror holds repository history but lacks this tip (for example an RC branch
+  # or a just-pushed commit), borrow its objects and seed its branch refs so git negotiates only the small
+  # commit delta from origin instead of falling back to the full source-pack zip download.
+  # Any failure removes what it made and leaves ok unset: the download and unpack run.
+  local m="$dir" ws="${GITHUB_WORKSPACE:-$PWD}" started=$SECONDS made_git=0 fetched_delta=0 mirror_has_sha=0 mirror_refs=""
   export GIT_NO_LAZY_FETCH=1
   mg() { git -c safe.directory="$m" --git-dir="$m" "$@"; }
-  mg cat-file -e "$sha^{commit}" 2>/dev/null || {
-    say "the host mirror lacks $sha; this run's pack serves it"
-    return 1
-  }
+  if mg cat-file -e "$sha^{commit}" 2>/dev/null; then
+    mirror_has_sha=1
+  else
+    mirror_refs="$(mg for-each-ref --format='update refs/nightly-mirror/%(refname:lstrip=2) %(objectname)' refs/heads 2>/dev/null || true)"
+    if [[ ! -d "$m/objects" || -z "$mirror_refs" ]]; then
+      say "the host mirror lacks $sha; this run's pack serves it"
+      return 1
+    fi
+  fi
   mkdir -p "$ws"
   cd "$ws"
   [[ -d .git ]] || made_git=1
@@ -283,20 +289,33 @@ mirror() {
     else
       git config --unset core.sparseCheckout 2>/dev/null || true
       git config --unset core.sparseCheckoutCone 2>/dev/null || true
+      rm -rf .git/refs/nightly-mirror
       rm -f .git/index.lock .git/info/sparse-checkout
     fi
   }
   trap 'mirror_undo' ERR
   trap 'say "stopped by a signal; undoing the checkout"; mirror_undo; exit 130' INT TERM
   git init -q .
+  git config --local gc.auto 0
   local url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
   git remote get-url origin >/dev/null 2>&1 && git remote set-url origin "$url" || git remote add origin "$url"
   rm -f .git/index.lock .git/shallow.lock
   mkdir -p .git/objects/info .git/info
   grep -qsx "$m/objects" .git/objects/info/alternates || echo "$m/objects" >>.git/objects/info/alternates
+  if (( ! mirror_has_sha )); then
+    printf '%s\n' "$mirror_refs" | git update-ref --stdin 2>/dev/null || true
+    local fetch_timeout="${NIGHTLY_SOURCE_MIRROR_FETCH_TIMEOUT:-90}"
+    if ! GIT_NO_LAZY_FETCH=0 GIT_TERMINAL_PROMPT=0       perl -e 'my $t = shift; alarm $t; exec @ARGV or exit 127' "$fetch_timeout"         git -c protocol.version=2 -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=30         fetch -q --no-tags --no-recurse-submodules origin "$sha" 2>/dev/null; then
+      say "the host mirror lacks $sha and incremental delta fetch failed; this run's pack serves it"
+      trap - ERR INT TERM
+      mirror_undo
+      return 1
+    fi
+    fetched_delta=1
+  fi
   git cat-file -e "$sha^{commit}"
   # The lean patterns of the build commit itself (the workspace has no checkout yet).
-  if ! mg show "$sha:.github/checkout-lean.json" 2>/dev/null |
+  if ! git show "$sha:.github/checkout-lean.json" 2>/dev/null |
     python3 -I -c 'import json,sys; print("\n".join(json.load(sys.stdin)["sparse_checkout"]))' >.git/info/sparse-checkout 2>/dev/null; then
     printf '%s\n' '/*' '!/cmux-next-ios/verify/' >.git/info/sparse-checkout
   fi
@@ -306,8 +325,13 @@ mirror() {
   git clean -ffdxq
   [[ "$(git rev-parse HEAD)" == "$sha" ]]
   trap - ERR INT TERM
-  say "checked out $sha from the host git mirror in $((SECONDS - started)) s"
-  echo "github.com git fetches this job: 0 (build source from the host git mirror)"
+  if (( fetched_delta )); then
+    say "checked out $sha from the host git mirror (+1 incremental delta fetch) in $((SECONDS - started)) s"
+    echo "github.com git fetches this job: 1 (incremental delta over host git mirror)"
+  else
+    say "checked out $sha from the host git mirror in $((SECONDS - started)) s"
+    echo "github.com git fetches this job: 0 (build source from the host git mirror)"
+  fi
   [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "ok=true" >>"$GITHUB_OUTPUT"
 }
 

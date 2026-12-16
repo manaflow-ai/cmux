@@ -779,32 +779,71 @@ def toolchain_identity() -> str:
 
 
 SHARED_HOST_CHANNELS = ('nightly-next', 'rc', 'release')
-ONE_JOB_HOST_CHANNELS = (ONE_JOB_STATE, f'rc-{ONE_JOB_STATE}', f'release-{ONE_JOB_STATE}')
+ONE_JOB_HOST_CHANNELS = (ONE_JOB_STATE, OVERLAP_STATE, f'rc-{ONE_JOB_STATE}', f'release-{ONE_JOB_STATE}')
+DEFAULT_SHARED_XCODE_ROOT = Path('/Users/Shared/cmux-build-fleet/xcode')
 
 
 def sibling_host_roots(root: Path) -> list[Path]:
-    """Other channel host roots beside ROOT (nightly-next <-> rc <-> release), newest mtime first."""
-    candidates: list[Path] = []
+    """Other channel host roots on this Mac (shared xcode/{nightly-next,rc,release} AND
+    $HOME/Library/Caches/cmux-nightly-next/{one-job,one-job-overlap,rc-one-job,release-one-job}/host),
+    newest mtime first. RC builds in /Users/Shared/.../xcode/rc while nightly-next-build/prebuild/one keep
+    warm state in one-job/host, so bridging both tiers lets RC APFS-clonefile-seed from nightly-next."""
+    raw: list[Path] = []
+    home = Path.home()
+    shared_base = Path(os.environ.get('CMUX_NIGHTLY_SHARED_XCODE_ROOT', str(DEFAULT_SHARED_XCODE_ROOT)))
     if root.name in SHARED_HOST_CHANNELS:
         for name in SHARED_HOST_CHANNELS:
             if name != root.name:
-                sib = root.parent / name
-                if sib.is_dir() and not sib.is_symlink():
-                    candidates.append(sib)
+                raw.append(root.parent / name)
+        for name in ONE_JOB_HOST_CHANNELS:
+            raw.append(home / STATE_ROOT / name / HOST_ROOT_NAME)
     elif root.name == HOST_ROOT_NAME and root.parent.name in ONE_JOB_HOST_CHANNELS:
         for name in ONE_JOB_HOST_CHANNELS:
             if name != root.parent.name:
-                sib = root.parent.parent / name / HOST_ROOT_NAME
-                if sib.is_dir() and not sib.is_symlink():
-                    candidates.append(sib)
+                raw.append(root.parent.parent / name / HOST_ROOT_NAME)
+        for name in SHARED_HOST_CHANNELS:
+            raw.append(shared_base / name)
+    seen: set[Path] = set()
+    try:
+        seen.add(root.resolve())
+    except OSError:
+        pass
     scored: list[tuple[float, Path]] = []
-    for sib in candidates:
+    for sib in raw:
         try:
+            if not sib.is_dir() or sib.is_symlink():
+                continue
+            resolved = sib.resolve()
+            if resolved in seen:
+                continue
+            seen.add(resolved)
             scored.append((last_write(sib), sib))
         except OSError:
             pass
     scored.sort(key=lambda item: (-item[0], item[1].name))
     return [sib for _, sib in scored]
+
+
+def _sibling_lock_handle(sib: Path):
+    """Try a non-blocking exclusive flock on SIB/lock so we never clone a sibling mid-compile.
+    Returns an open file handle (caller must close) when safe to clone, or None when busy."""
+    lock_path = sib / 'lock'
+    if not lock_path.exists():
+        return False  # no lock file: quiescent
+    import fcntl
+    try:
+        fh = open(lock_path, 'r+', encoding='utf-8')
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        return None
+    except OSError:
+        fh.close()
+        return None
+    return fh
 
 
 def _dir_has_entries(path: Path) -> bool:
@@ -827,18 +866,21 @@ def seed_packages(packages: Path, workspace: Path) -> None:
     (nightly-next <-> rc <-> release) as a clone so nothing is fetched again, without workspace-state.json."""
     if _dir_has_entries(packages):
         return
-    candidates = [workspace / '.spm-cache']
-    candidates.extend(sib / 'SourcePackages' for sib in sibling_host_roots(packages.parent))
-    for slot in candidates:
+    candidates: list[tuple[Path, Path | None]] = [(workspace / '.spm-cache', None)]
+    candidates.extend((sib / 'SourcePackages', sib) for sib in sibling_host_roots(packages.parent))
+    for slot, sib in candidates:
         if not slot.is_dir():
             continue
         resolved = slot.resolve()
         if not any(resolved.iterdir()):
             continue
+        lock_fh = _sibling_lock_handle(sib) if sib is not None else False
+        if lock_fh is None:
+            continue
         staging = packages.with_name(f'{packages.name}.seed.{os.getpid()}')
         remove(staging)
-        cloned = _apfs_clone_tree(resolved, staging)
         try:
+            cloned = _apfs_clone_tree(resolved, staging)
             if not cloned:
                 shutil.copytree(resolved, staging, symlinks=True)
             # workspace-state.json holds the slot's absolute artifact paths; kept, every slot of the Mac read
@@ -850,24 +892,30 @@ def seed_packages(packages: Path, workspace: Path) -> None:
         except OSError as error:
             print(f'::warning title=nightly host build root::package checkouts not seeded ({error})')
             remove(staging)
+        finally:
+            if lock_fh:
+                lock_fh.close()
     packages.mkdir(parents=True, exist_ok=True)
 
 
 def seed_compilation_cache(cache: Path, root: Path) -> str:
-    """APFS clonefile-seed ROOT's CompilationCache from the freshest warm sibling channel (0 extra disk blocks)."""
+    """APFS clonefile-seed ROOT's CompilationCache from the freshest quiescent warm sibling channel (0 extra disk blocks)."""
     if _dir_has_entries(cache):
         return ''
     for sib in sibling_host_roots(root):
         donor = sib / 'CompilationCache'
         if not _dir_has_entries(donor):
             continue
+        lock_fh = _sibling_lock_handle(sib)
+        if lock_fh is None:
+            continue
         staging = cache.with_name(f'{cache.name}.seed.{os.getpid()}')
         remove(staging)
         started = time.monotonic()
-        if not _apfs_clone_tree(donor, staging):
-            remove(staging)
-            return ''
         try:
+            if not _apfs_clone_tree(donor, staging):
+                remove(staging)
+                return ''
             remove(cache)
             staging.replace(cache)
             donor_label = sib.parent.name if sib.name == HOST_ROOT_NAME else sib.name
@@ -878,25 +926,32 @@ def seed_compilation_cache(cache: Path, root: Path) -> str:
             print(f'::warning title=nightly host build root::CompilationCache not seeded ({error})')
             remove(staging)
             return ''
+        finally:
+            if lock_fh:
+                lock_fh.close()
     return ''
 
 
 def seed_derived_data(derived_data: Path, root: Path) -> str:
-    """APFS clonefile-seed a missing ROOT/DerivedData from the freshest warm sibling channel (0 extra disk blocks).
-    Strips prior channel .app bundles, CompilationCache.noindex symlink, and XCBuildData so Xcode replans cleanly."""
+    """APFS clonefile-seed a missing ROOT/DerivedData from the freshest quiescent warm sibling channel
+    (0 extra disk blocks). Strips prior channel .app bundles, CompilationCache.noindex symlink, and XCBuildData
+    so Xcode replans cleanly."""
     if (derived_data / 'Build').is_dir():
         return ''
     for sib in sibling_host_roots(root):
         donor = sib / 'DerivedData'
         if not (donor / 'Build').is_dir() or donor.is_symlink():
             continue
+        lock_fh = _sibling_lock_handle(sib)
+        if lock_fh is None:
+            continue
         staging = derived_data.with_name(f'{derived_data.name}.seed.{os.getpid()}')
         remove(staging)
         started = time.monotonic()
-        if not _apfs_clone_tree(donor, staging):
-            remove(staging)
-            return ''
         try:
+            if not _apfs_clone_tree(donor, staging):
+                remove(staging)
+                return ''
             remove(staging / 'CompilationCache.noindex')
             for bundle in sorted((staging / 'Build' / 'Products').glob('*/*.app')):
                 remove(bundle)
@@ -912,6 +967,9 @@ def seed_derived_data(derived_data: Path, root: Path) -> str:
             print(f'::warning title=nightly host build root::DerivedData not seeded ({error})')
             remove(staging)
             return ''
+        finally:
+            if lock_fh:
+                lock_fh.close()
     return '' 
 
 

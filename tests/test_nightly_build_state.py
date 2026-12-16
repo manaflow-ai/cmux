@@ -929,6 +929,76 @@ class HostBuildRoot(unittest.TestCase):
             self.assertEqual((rel_root / 'SourcePackages' / 'checkouts' / 'pkg' / 'a.swift').read_text(), 'pkg-from-nn')
 
 
+class CrossTierHostSeeding(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_rc_shared_host_root_seeds_from_one_job_host_root_and_respects_lock(self):
+        """RC builds in /Users/Shared/.../xcode/rc while nightly-next-build/prebuild keep warm state in
+        $HOME/Library/Caches/cmux-nightly-next/one-job/host: cross-tier APFS seeding must bridge them,
+        and skip any sibling whose lock is currently held by a live compile."""
+        import fcntl, shutil
+        fake_home = self.root / "cross-tier-home"
+        one_job_host = fake_home / state.STATE_ROOT / state.ONE_JOB_STATE / state.HOST_ROOT_NAME
+        (one_job_host / "SourcePackages" / "checkouts" / "pkg").mkdir(parents=True)
+        (one_job_host / "SourcePackages" / "checkouts" / "pkg" / "a.swift").write_text("pkg-from-one-job")
+        (one_job_host / "CompilationCache" / "v1").mkdir(parents=True)
+        (one_job_host / "CompilationCache" / "v1" / "cas.bin").write_bytes(b"cas-one-job")
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData").mkdir(parents=True)
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData" / "build.db").write_text("stale")
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "App.build").mkdir(parents=True)
+        (one_job_host / "DerivedData" / "Build" / "Intermediates.noindex" / "App.build" / "main.o").write_bytes(b"obj-one-job")
+        (one_job_host / "DerivedData" / "Build" / "Products" / "Release" / "cmux.app").mkdir(parents=True)
+        (one_job_host / "DerivedData" / "Build" / "Products" / "Release" / "cmux.app" / "Info.plist").write_text("nn")
+        lock_file = one_job_host / "lock"
+        lock_file.write_text("")
+
+        def make_rc_root(name: str) -> Path:
+            rc_root = self.root / name / "rc"
+            (rc_root / "src").mkdir(parents=True)
+            subprocess.run(["git", "init", "-q"], cwd=rc_root / "src", check=True)
+            subprocess.run(["git", "config", "user.email", "ci@example.com"], cwd=rc_root / "src", check=True)
+            subprocess.run(["git", "config", "user.name", "CI"], cwd=rc_root / "src", check=True)
+            (rc_root / "src" / "README.md").write_text("hi")
+            subprocess.run(["git", "add", "README.md"], cwd=rc_root / "src", check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=rc_root / "src", check=True)
+            return rc_root
+
+        empty_ws = self.root / "empty-cross-tier-ws"
+        empty_ws.mkdir()
+        clone_patch = (
+            mock.patch.object(state, "_apfs_clone_tree", side_effect=lambda s, d: (shutil.copytree(s, d, symlinks=True), True)[1])
+            if sys.platform != "darwin"
+            else mock.patch.object(state, "prune_reason", return_value="")
+        )
+
+        # 1. When one-job/host lock is held by a live compile, RC skips it without blocking.
+        rc_locked = make_rc_root("shared-locked")
+        with open(lock_file, "r+", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                with mock.patch.dict(os.environ, {"HOME": str(fake_home)}),                      clone_patch, mock.patch.object(state, "prune_reason", return_value=""),                      mock.patch.object(state, "input_key", return_value="k-locked"):
+                    mode_locked, why_locked = state.prepare_host(rc_locked, empty_ws, "Xcode 27.2")
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+        self.assertEqual(mode_locked, "clean")
+        self.assertIn("no earlier build on this builder", why_locked)
+
+        # 2. When one-job/host is quiescent, RC seeds DerivedData, CompilationCache, and SourcePackages from it.
+        rc_seeded = make_rc_root("shared-seeded")
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}),              clone_patch, mock.patch.object(state, "prune_reason", return_value=""),              mock.patch.object(state, "input_key", return_value="k-seeded"):
+            mode, why = state.prepare_host(rc_seeded, empty_ws, "Xcode 27.2")
+        self.assertEqual(mode, "incremental", f"expected seeded RC build from one-job/host, got {mode}: {why}")
+        self.assertIn("seeded DerivedData from one-job", why)
+        self.assertEqual((rc_seeded / "DerivedData" / "Build" / "Intermediates.noindex" / "App.build" / "main.o").read_bytes(), b"obj-one-job")
+        self.assertEqual((rc_seeded / "CompilationCache" / "v1" / "cas.bin").read_bytes(), b"cas-one-job")
+        self.assertEqual((rc_seeded / "SourcePackages" / "checkouts" / "pkg" / "a.swift").read_text(), "pkg-from-one-job")
+        self.assertFalse((rc_seeded / "DerivedData" / "Build" / "Products" / "Release" / "cmux.app").exists())
+        self.assertFalse((rc_seeded / "DerivedData" / "Build" / "Intermediates.noindex" / "XCBuildData").exists())
+
+
 class EarlyOneJobRelease(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
