@@ -71,7 +71,8 @@ class Handoff(unittest.TestCase):
             if i == 0:
                 entries.update({name: name.encode() for name in p.COMMON})
                 steps.append("Attest SSH daemon release assets")
-            job = dict(name=f"build-sign-notarize ({arch}, {arch})", status="completed", conclusion="success",
+            cpu = "arm64 x86_64" if arch == "universal" else arch
+            job = dict(name=f"build-sign-notarize ({arch}, {cpu})", status="completed", conclusion="success",
                        run_id=24, run_attempt=2, head_sha="a"*40, steps=[dict(name=s, conclusion="success") for s in steps])
             self.jobs.append(job)
             assets = {k: pin(v) for k, v in entries.items()}
@@ -132,6 +133,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.writes[3:], [{"prerelease": False}, {"draft": False, "make_latest": "true"}])
         self.assertEqual(report["reused"], len(p.COMMON)+3)
         self.assertEqual(report["feeds_written"], 3)
+        self.assertEqual(report["fallback_packages"], [])
+        self.assertTrue(report["under_five_minutes"])
+        self.assertEqual(report["upload_bytes"], sum(self.files[n]["size"] for n in p.feeds.NAMES))
         self.assertGreaterEqual(report["verified_to_public_seconds"], 12)
         self.assertTrue(all(path.startswith("actions/artifacts/2") for path in self.downloads))
         self.assertEqual(len(self.downloads), 3)
@@ -144,7 +148,9 @@ class Handoff(unittest.TestCase):
     def test_check_is_read_only_and_fallback_downloads_only_missing_lane(self):
         self.lanes(["arm64", "x86_64"])
         del self.files[p.DMGS["x86_64"]]
-        self.assertIn(p.DMGS["x86_64"], self.promote(False)["missing"])
+        plan = self.promote(False)
+        self.assertIn(p.DMGS["x86_64"], plan["missing"])
+        self.assertEqual(plan["fallback_packages"], ["x86_64"])
         self.assertFalse(self.writes)
         self.publish.assert_not_called()
         self.promote()
@@ -169,6 +175,17 @@ class Handoff(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.promote()
         self.assertFalse(self.writes)
+        self.publish.assert_not_called()
+
+    def test_asset_changed_while_staging_stays_private(self):
+        def race(*args):
+            if self.writes:
+                self.files[p.DMGS["universal"]]["digest"] = "sha256:" + "b"*64
+        self.preflight.side_effect = race
+        with self.assertRaisesRegex(ValueError, "conflicting draft"):
+            self.promote()
+        self.assertCountEqual(self.writes, p.feeds.NAMES)
+        self.assertTrue(self.release["draft"])
         self.publish.assert_not_called()
 
     def test_corrupt_missing_asset_archive_never_reaches_upload(self):

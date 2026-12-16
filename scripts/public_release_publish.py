@@ -32,7 +32,7 @@ REF = "refs/heads/main"
 PRODUCER = ".github/workflows/release.yml"
 # Reviewed file blobs, never fetched as executable code.
 BLOBS = {PRODUCER: "9d982eaa6281c85c57519378b904a7205a141fb0",
-         ".github/scripts/public_release_prepare.py": "556e5d25a3085309128d5d854d73ad5064772524"}
+         ".github/scripts/public_release_prepare.py": "a4d2604cd1c071804f9038ab1edb4bf49e106961"}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
           "manifest.json", "checksums.txt", "THIRD_PARTY_LICENSES.txt")} | {
@@ -83,7 +83,8 @@ def producer(c, read):
     page = read(path + "/jobs?per_page=100")
     require(len(page["jobs"]) == page["total_count"] <= 100, "incomplete jobs")
     for arch in c["receipts"]:
-        pattern = rf"build-sign-notarize(?:-blacksmith)? \({arch}(?:, [a-z0-9_ ]+)?\)"
+        cpu = "arm64 x86_64" if arch == "universal" else arch
+        pattern = rf"build-sign-notarize(?:-blacksmith)? \((?:{arch}|{arch}, {cpu}|{cpu}, {arch})\)"
         job, = [j for j in page["jobs"] if re.fullmatch(pattern, j["name"]) and j["conclusion"] == "success"
                 and any(s["name"] == STEPS[-1] and s["conclusion"] == "success" for s in j["steps"])]
         require(job["run_id"] == run["id"] and job["run_attempt"] == run["run_attempt"]
@@ -113,8 +114,8 @@ def download(meta, read, folder):
     archive = folder / f"{meta['id']}.zip"
     with archive.open("xb") as out:
         read(f"actions/artifacts/{meta['id']}/zip", out)
-    require(publisher.Asset.read(archive).matches({**meta, "state": "uploaded", "size": meta["size_in_bytes"],
-                                                 "name": archive.name}), "ZIP changed")
+    file = publisher.Asset.read(archive)
+    require(file.digest == meta["digest"] and file.size == meta["size_in_bytes"], "ZIP changed")
     return zipfile.ZipFile(archive)
 
 
@@ -128,6 +129,9 @@ def receipts(c, read, folder):
             record = json.loads(z.read("release-receipt.json"))
         require(all(record[k] == c[k] for k in ("source", "tag", "run", "attempt", "build"))
                 and record["draft"] in ("", c["draft"]) and record["arch"] == arch, "wrong candidate")
+        require(type(record["verified_at"]) is int and 0 < record["verified_at"] <= time.time()
+                and type(record["stage_seconds"]) in (float, int) and 0 <= record["stage_seconds"] < 86400,
+                "invalid verification timing")
         package = {"id": record["artifact_id"], "digest": "sha256:" + record["artifact_digest"].removeprefix("sha256:")}
         packages[arch] = artifact(c, branch, "cmux-release-variant-" + arch, package, read, 2 * 1024**3)
         dmg = DMGS[arch]
@@ -141,6 +145,8 @@ def receipts(c, read, folder):
             assets[name] = asset
         item, = ET.fromstring(record["feed"]).iter("item")
         enclosure, = item.iter("enclosure")
+        requirements = [e.text for e in item.findall(feeds.SPARKLE + "hardwareRequirements")]
+        require(requirements == (["arm64"] if arch == "arm64" else []), "wrong hardware requirement")
         require(item.findtext(feeds.SPARKLE + "version") == c["build"]
                 and enclosure.get("url") == f"{feeds.RELEASES}download/{c['tag']}/{dmg}"
                 and enclosure.get("length") == str(assets[dmg]["size"])
@@ -193,7 +199,7 @@ def missing_assets(existing, wanted):
 
 def run(env, c, client, write, read=get):
     dispatch(env, c)
-    start = time.monotonic()
+    started, start = time.time(), time.monotonic()
     times = {}
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
@@ -203,12 +209,15 @@ def run(env, c, client, write, read=get):
             (folder / name).write_bytes(xml)
             assets[name] = dict(size=len(xml), digest="sha256:" + hashlib.sha256(xml).hexdigest())
         release = target(client, c, read)
-        rid = release["id"]
+        rid, draft = release["id"], release["draft"]
+        ready = max(r["verified_at"] for r in records.values())
         missing = missing_assets(client.assets(rid), assets)
         require(release["draft"] or not missing, "incomplete published release")
         feeds.preflight(data, c["previous"], c["tag"], c["build"])
         checked = time.monotonic()
-        times.update(preflight_seconds=checked-start, reused=len(assets)-len(missing),
+        times.update(ready_to_publisher_seconds=started-ready, preflight_seconds=checked-start,
+                     reused=len(assets)-len(missing), upload_bytes=sum(assets[n]["size"] for n in missing),
+                     fallback_packages=[a for a, r in records.items() if missing.intersection(r["assets"])],
                      missing=sorted(missing), preparation_staging={a: r["stage_seconds"] for a, r in records.items()})
         if not write:
             return times
@@ -228,19 +237,22 @@ def run(env, c, client, write, read=get):
             require(target(client, c, read)["draft"], "draft already published")
             client.upload(rid, publisher.Asset.read(folder/name))
         staged = time.monotonic()
-        require(not missing_assets(client.assets(rid), assets), "incomplete draft")
         feeds.preflight(data, c["previous"], c["tag"], c["build"])
-        if target(client, c, read)["draft"]:
+        require(target(client, c, read)["draft"] is draft, "release state changed")
+        require(not missing_assets(client.assets(rid), assets), "incomplete draft")
+        if draft:
             args = argparse.Namespace(release_id=rid, tag=c["tag"], expect_count=len(assets), expect_asset=list(assets),
                                       name=None, target_commitish=None, body_file=None, generate_notes=False,
                                       prerelease="false", make_latest="true")
             finalizer.publish(client, args)
         finalized = time.monotonic()
+        require(not target(client, c, read)["draft"], "draft still private")
         require(not missing_assets(client.assets(rid), assets), "published assets changed")
         times.update(feeds.publish(data, c["previous"], c["tag"], c["build"]))
         times.update(fallback_download_seconds=loaded-checked, upload_seconds=staged-loaded,
                      finalize_seconds=finalized-staged, total_seconds=time.monotonic()-start,
-                     verified_to_public_seconds=time.time()-max(r["verified_at"] for r in records.values()))
+                     verified_to_public_seconds=time.time()-ready)
+        times["under_five_minutes"] = times["verified_to_public_seconds"] < 300
         return times
 
 
