@@ -396,6 +396,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Taken outside this rebuild (an action), so the next open starts where this screen is left.
             Task { @MainActor [store] in store.takeRequestedTab(published.id) }
         }
+        // A terminal the Mac lists under another tab id is the same tab: before the hold reads it as closed.
+        followMovedTerminals(in: published)
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
@@ -558,7 +560,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         switch kind {
         case .agent(let start):
             let id = start == .macDefault ? "agent" : "agent:\(start.harness ?? "")|\(start.model ?? "")"
-            return TabsKitNewTabOption(id: id, title: newAgentChatTitle, systemImage: "sparkle", kind: TabsKitTabKind("agent"))
+            // An explicit agent draws its logo; the Mac's default agent, buddy.
+            return TabsKitNewTabOption(id: id, title: newAgentChatTitle,
+                                       systemImage: WorkspaceTab.agentMark(start.harness) ?? CmuxSymbol.agent, kind: TabsKitTabKind("agent"))
         case .terminal:
             return TabsKitNewTabOption(id: "terminal", title: "New Terminal", systemImage: "apple.terminal", kind: .terminal)
         case .browser:
@@ -615,7 +619,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let session = AgentSessionDirectory.shared.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle ?? tab.subtitle ?? tab.title
             return TabsKitTab(
                 id: tab.id, kind: TabsKitTabKind("agent"), title: session, subtitle: "\(tab.title) · \(workspace.title)",
-                systemImage: tab.isPinned ? "pin.fill" : "sparkle",
+                systemImage: tab.isPinned ? "pin.fill" : tab.systemImage,
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
@@ -628,7 +632,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             let status = terminal.statusSubtitle(for: tab)
             return TabsKitTab(
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
-                systemImage: tab.isPinned ? "pin.fill" : "apple.terminal",
+                systemImage: tab.isPinned ? "pin.fill" : tab.systemImage,
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
@@ -1656,6 +1660,23 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if defersWebView(tab) { return false }
         guard let model = streamModel(tab) else { return true }
         return !model.coversWithSnapshot
+    }
+
+    /// A web page on this iPhone (its own web view: opened here, or never the Mac's) that can still
+    /// zoom out keeps a pinch that starts on it, as Safari does; read as the fingers come down. The
+    /// Mac's mirrored page, a terminal and a chat answer false: their pinch keeps opening the grid.
+    public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool {
+        guard let tab = workspaceTab(id), tab.kind == .browser else { return false }
+        // The page on screen, picked as `kitFields` picks it: a tab opened here before its Mac made
+        // it has only its local page, even in a linked workspace.
+        let model = tab.isProvisional ? browsers[tab.id]
+            : nativeBrowser(tab) ?? (streamModel(tab) == nil ? browsers[tab.id] : nil)
+        guard let scroll = model?.webView.scrollView else { return false }
+        return Self.canZoomOut(scroll)
+    }
+
+    static func canZoomOut(_ scroll: UIScrollView) -> Bool {
+        TabsKitPageZoom.canZoomOut(zoomScale: scroll.zoomScale, minimumZoomScale: scroll.minimumZoomScale)
     }
 
     /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its

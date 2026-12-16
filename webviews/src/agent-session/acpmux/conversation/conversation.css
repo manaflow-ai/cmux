@@ -1227,6 +1227,8 @@ img.cv-user__image {
   margin-top: var(--cv-meta-gap);
   padding-right: 2px;
   opacity: 0;
+  /* Appears at once; goes after the hover grace (--cv-reveal-delay below). */
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* One footer rail for sent, received and answer rows. The timestamp and every control share the
    same center line and equally sized control slots. */
@@ -1272,13 +1274,21 @@ img.cv-user__image {
 }
 /* User actions appear instantly. Other footer hover ramps need a fine pointer;
    keyboard focus shows them at full at once. */
+/* Without the fade (Reduce Motion, a coarse pointer): they still wait out the hover grace. */
+.cv-received-actions,
+.cv-received__hover,
+.cv-reply-actions,
+.acpmux-turnSummary .cv-turn-actions,
+.cv-turn-actions .cv-turn-time {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
+}
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
   .cv-received-actions,
   .cv-received__hover,
   .cv-reply-actions,
   .acpmux-turnSummary .cv-turn-actions,
   .cv-turn-actions .cv-turn-time {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   .cv-received:hover .cv-received-actions,
   .cv-received > .cv-disclosure__line:hover .cv-received__hover,
@@ -1316,6 +1326,34 @@ img.cv-user__image {
 :root:not([data-page-inactive]) .cv-user__actions:has(:focus-visible),
 .cv-user__actions:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;
+}
+/* HOVER GRACE (desktop.css --cmux-hover-grace): each element whose hover reveals a row of controls
+   holds the wait its row takes to go once the pointer leaves it, and none while the pointer, a key or
+   an open menu is on it, so a row still appears at once. The pointer reaching another transcript row
+   ends the wait there: the row it left goes as it did, and two rows are never up together (Lawrence,
+   2026-12-04, user-prompt-hover-row-reach.test.ts). test/hover-reveal-reach-grace.browser.test.ts
+   walks every one of them. */
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+  --cv-reveal-delay: var(--cmux-hover-grace, 200ms);
+}
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):is(:hover, :focus-within, [data-popup-within], [data-turn-revealed]),
+.acpmux-row:focus-visible :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover) :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+  --cv-reveal-delay: 0s;
+}
+/* A revealed row's buttons keep Claude's 24 squares side by side, and take the pointer
+   --cv-reveal-target tall: the hit box reaches above and below the square, never into its neighbour. */
+:is(.cv-user__actions, .cv-turn-actions, .cv-received-actions, .cv-codeblock__actions, .cv-shell__actions, .cv-table-tools)
+  .cv-iconbtn {
+  position: relative;
+}
+:is(.cv-user__actions, .cv-turn-actions, .cv-received-actions, .cv-codeblock__actions, .cv-shell__actions, .cv-table-tools)
+  .cv-iconbtn::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - var(--cv-reveal-target, var(--ds-control-row))) / 2));
 }
 /* A rewind on its way or done (MessageActions.tsx RewindButton) keeps its prompt's row shown with the
    pointer elsewhere, as Read aloud keeps a reply's: the spinner and then its time stay in view, in
@@ -1836,9 +1874,12 @@ img.cv-user__image {
   width: var(--cmux-control-height, 24px);
   height: var(--cmux-control-height, 24px);
 }
+.cv-table-tools {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
+}
 @media (prefers-reduced-motion: no-preference) {
   .cv-table-tools {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   .cv-table-block:hover .cv-table-tools {
     transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
@@ -2199,6 +2240,7 @@ img.cv-user__image {
     .cv-shell__actions
   ) {
   opacity: 0;
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 :root[data-code-actions="block-hover"] .cv-codeblock:hover .cv-codeblock__actions,
 :root[data-code-actions="block-hover"] .cv-codeblock[data-popup-within] .cv-codeblock__actions,
@@ -2219,7 +2261,7 @@ img.cv-user__image {
       .cv-edit-diff__header > .cv-iconbtn,
       .cv-shell__actions
     ) {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   :root[data-code-actions="block-hover"] .cv-codeblock:hover .cv-codeblock__actions,
   :root[data-code-actions="block-hover"] .cv-codeblock[data-popup-within] .cv-codeblock__actions,

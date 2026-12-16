@@ -342,7 +342,7 @@ pub(super) fn attached(block: &Value) -> Vec<Attached> {
 /// The fingerprint of `a`'s file now, when it is still the blob the attachment showed.
 pub(super) fn attached_fingerprint(a: &Attached) -> Option<String> {
     let (fingerprint, bytes) = file_fingerprint_and_bytes(&a.path)?;
-    (crate::hub::prefetch::blob_hash(&bytes) == a.blob).then_some(fingerprint)
+    (crate::hub_parts::blob_hash(&bytes) == a.blob).then_some(fingerprint)
 }
 
 /// The fingerprint's stat part, to check a call's inputs did not move while it ran.
