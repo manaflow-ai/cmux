@@ -79,15 +79,6 @@ public final class TabStripView: NSView {
     /// strip's leading gap, at every density; the slot's trailing inset and the button's own leading inset (a
     /// `tabBackgroundInset` each) count toward it, so this can be negative where a density spaces its tabs wider.
     var newTabLeadingGap: CGFloat { metrics.endGap(scale: window?.backingScaleFactor ?? 2) - 2 * metrics.tabBackgroundInset }
-    var newTabControlsWidth: CGFloat {
-        guard showsTypeChooser else { return metrics.newTabButtonWidth }
-        // Circles: the ⌄ takes the +'s square, so both circles are one diameter. Split: classic's narrower segment.
-        switch trailingButtons {
-        case .circles: return metrics.newTabButtonWidth * 2
-        case .split: return metrics.newTabButtonWidth + TabTrailingButtons.splitChevronWidth(plusWidth: metrics.newTabButtonWidth)
-        case .plates, .glyphs, .merged: return metrics.newTabButtonWidth + Metrics.smallIconSize + Metrics.space2
-        }
-    }
     var windowControlsInset: CGFloat = 0
     var appliedEdgeLineCover: PaneEdgeLineCover.Insets = .zero
     /// ``naturalWidth`` as the last layout told the strip's superview (``noteNaturalWidth()``).

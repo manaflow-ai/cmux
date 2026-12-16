@@ -54,7 +54,10 @@ export function collectMemberIds(members: readonly StackItem[]): string[] {
   return [...ids];
 }
 
-export function familyForSubscription(conn: ModelConnection, harnessAccount?: ProviderAccount): "claude" | "codex" | null {
+export function familyForSubscription(
+  conn: ModelConnection,
+  harnessAccount?: ProviderAccount,
+): "claude" | "codex" | null {
   if (conn.families[0] === "claude" || harnessAccount?.family === "claude") return "claude";
   if (conn.families[0] === "codex" || harnessAccount?.family === "codex") return "codex";
   return null;
@@ -131,7 +134,10 @@ export async function disconnectStackMembers({
               if (reply.ok && !reply.value.reason && !reply.value.error) signedOut = true;
             }
             if (!signedOut) {
-              await store.runHarnesses({ action: "accountSignOut", account: conn.id });
+              await store.runHarnesses({
+                action: "accountSignOut",
+                account: conn.id,
+              });
             }
             if (!cloud && disableSignedOutBuiltin) {
               await run({ action: "enable", id: conn.id, on: false });
@@ -157,7 +163,10 @@ export async function disconnectStackMembers({
           }
         }
         if (!removed) {
-          const hReply = await store.runHarnesses({ action: "accountRemove", account: conn.id });
+          const hReply = await store.runHarnesses({
+            action: "accountRemove",
+            account: conn.id,
+          });
           if (hReply.ok) {
             removed = true;
           } else if (isNotFoundError(hReply.error)) {
@@ -171,7 +180,10 @@ export async function disconnectStackMembers({
             if (!ok) return { ok: false };
             removed = true;
           } else {
-            return { ok: false, error: userMessage(hReply.error, SETTINGS_SENTENCES) };
+            return {
+              ok: false,
+              error: userMessage(hReply.error, SETTINGS_SENTENCES),
+            };
           }
         }
         continue;
@@ -185,7 +197,10 @@ export async function disconnectStackMembers({
         });
         if (!reply.ok) {
           if (isMultiMember && isNotFoundError(reply.error)) continue;
-          return { ok: false, error: userMessage(reply.error, SETTINGS_SENTENCES) };
+          return {
+            ok: false,
+            error: userMessage(reply.error, SETTINGS_SENTENCES),
+          };
         }
         continue;
       }
@@ -209,16 +224,30 @@ export async function disconnectStackMembers({
             provider: "codex",
           });
           if (!reply.ok || reply.value.reason || reply.value.error) {
-            await store.runHarnesses({ action: "accountSignOut", account: account.id });
+            await store.runHarnesses({
+              action: "accountSignOut",
+              account: account.id,
+            });
           }
         } else {
-          await store.runHarnesses({ action: "accountSignOut", account: account.id });
+          await store.runHarnesses({
+            action: "accountSignOut",
+            account: account.id,
+          });
         }
         if (disableSignedOutBuiltin) {
-          await store.runHarnesses({ action: "accountEnable", account: account.id, on: false });
+          await store.runHarnesses({
+            action: "accountEnable",
+            account: account.id,
+            on: false,
+          });
         }
       } else if (!account.signedIn && account.enabled) {
-        await store.runHarnesses({ action: "accountEnable", account: account.id, on: false });
+        await store.runHarnesses({
+          action: "accountEnable",
+          account: account.id,
+          on: false,
+        });
       }
       continue;
     }
@@ -235,9 +264,15 @@ export async function disconnectStackMembers({
       }
     }
     if (!removed) {
-      const hReply = await store.runHarnesses({ action: "accountRemove", account: account.id });
+      const hReply = await store.runHarnesses({
+        action: "accountRemove",
+        account: account.id,
+      });
       if (!hReply.ok && !isNotFoundError(hReply.error)) {
-        return { ok: false, error: userMessage(hReply.error, SETTINGS_SENTENCES) };
+        return {
+          ok: false,
+          error: userMessage(hReply.error, SETTINGS_SENTENCES),
+        };
       }
     }
   }

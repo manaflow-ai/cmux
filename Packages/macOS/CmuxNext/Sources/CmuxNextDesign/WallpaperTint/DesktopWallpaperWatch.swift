@@ -212,7 +212,6 @@ public final class DesktopWallpaperWatch {
         self.defaults = defaults
         self.isHidden = isHidden
     }
-
     /// Starts following the desktop: one reading now, then one per event that could change it.
     /// Calling it again does nothing.
     public func start() {
