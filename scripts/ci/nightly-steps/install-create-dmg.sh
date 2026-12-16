@@ -4,7 +4,14 @@
 # workflow to keep nightly.yml under its size budget (tests/test_workflow_file_size.py); the step's env: still sets
 # every input.
 set -e  # the inline steps ran under bash -e
-CMUX_NODE_BIN="$(command -v node)"
+# Name the command that failed. Nightly run 49614684103 (2026-12-15, pack-nightly-dmg-kit, during a GitHub
+# connectivity outage) failed this step with exit 1 and no output at all: a bare
+# `x="$(command -v node)"` under set -e exits silently, so the log could not say which line died.
+trap 'echo "::error::install-create-dmg.sh line $LINENO: \`$BASH_COMMAND\` exited $?" >&2' ERR
+CMUX_NODE_BIN="$(command -v node)" || {
+  echo "::error::install-create-dmg.sh: no node on PATH (did Set up Node run and succeed?)" >&2
+  exit 1
+}
 export npm_config_prefix="$RUNNER_TEMP/npm-global"
 # create-dmg's native deps (fs-xattr, macos-alias) run node-gyp, which by default downloads this Node's headers from
 # nodejs.org. That fetch returned 403 (nightly run 47513595671, 2026-12-05) and failed the nightly. The Node that
