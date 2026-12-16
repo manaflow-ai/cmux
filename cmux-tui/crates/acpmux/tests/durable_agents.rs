@@ -1591,10 +1591,14 @@ async fn an_unproven_caller_token_is_refused_with_how_to_get_a_new_one() {
 /// A host of an older build records no caller token, so after an update
 /// restart its agent cannot prove its session and loses its sub-session
 /// tools. The daemon restarts that agent (same conversation) once its turn
-/// ends, never during it; an agent whose host kept its token runs on.
+/// ends and it is quiet (`restart_unproven`, cmux#58307: an automatic restart
+/// waits out `idle.rs` `quiet_respawn`, 30 s, with nothing logged), never during
+/// it; an agent whose host kept its token runs on. The quiet period is the
+/// integration tests' seam, so the restart is due well inside the 10 s bound.
 #[tokio::test]
 async fn an_adopted_agent_without_a_recorded_token_restarts_after_its_turn() {
-    let mut daemon = Daemon::new("callerold", "approve-all");
+    let mut daemon =
+        Daemon::with_env("callerold", "approve-all", &[("ACPMUX_TEST_QUIET_RESPAWN_MS", "300")]);
     let kept = new_session(&daemon).await;
     let kept_token = agent_env(&daemon, &kept, "ACPMUX_SESSION_TOKEN").await;
     let kept_harness = daemon.host_record(&kept)["harness_pid"].as_i64().unwrap();
