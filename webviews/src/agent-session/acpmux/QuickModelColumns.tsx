@@ -2291,10 +2291,11 @@ function Columns({
         aria-selected={running}
         aria-disabled={model.disabled ? true : undefined}
         className="acpmux-cols-row"
-        // A row with a note beside its name (the plan's included models): the name keeps one line and the note
-        // takes what is left, cut with an ellipsis (quickModelColumns.css).
+        // Short badges stay beside the name. Privacy and billing notes need a whole line even on a narrow menu.
         data-tagged={model.tag ? "" : undefined}
-        data-credit-choice={model.prepaidZdr || model.creditsRequired ? "" : undefined}
+        data-inference={
+          model.inferenceMode || model.prepaidZdr || model.creditsRequired || model.tagTitle ? "" : undefined
+        }
         data-hl={index === hl ? "" : undefined}
         // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
         aria-description={model.hint ?? model.provider}
@@ -2845,7 +2846,10 @@ function Columns({
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
                           {shown.setUp
-                            ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
+                            ? t("harnesses.notInstalledNamed", {
+                                agent:
+                                  shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+                              })
                             : shownAwaitsSignIn
                               ? t("picker.signInToUse", { harness: shownTab?.name ?? shown.name })
                               : (shownNote ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
@@ -2855,7 +2859,9 @@ function Columns({
                     {!query && shown?.note && rows.length > 0 && shown.setUp && (
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
-                          {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
+                          {t("harnesses.notInstalledNamed", {
+                            agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+                          })}
                         </span>
                       </div>
                     )}

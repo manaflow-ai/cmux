@@ -829,20 +829,28 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 }
 .acpmux-cols-detail { color: var(--agent-muted); font-size: var(--text-detail); }
 .acpmux-cols-tag { color: var(--agent-muted); font-size: var(--text-caption); }
-/* Give the opt-in its own line so neither the privacy note nor the model name competes with it. */
-.acpmux-cols-row[data-credit-choice] {
+/* A short, fixed width menu still has room for the entire price and privacy note below the name.
+   Leave the end column free for the check and the hover star, including next to a wrapped action. */
+.acpmux-cols-row[data-inference] {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   row-gap: 0.125em;
 }
-.acpmux-cols-row[data-credit-choice] > .acpmux-cols-check { grid-area: 1 / 3; }
+.acpmux-cols-row[data-inference] > .acpmux-cols-check { grid-area: 1 / 2; }
 .acpmux-cols-credits {
-  grid-area: 2 / 1 / 3 / 3;
+  grid-column: 1;
   justify-self: start;
   max-width: 100%;
+  margin-block-start: 0.125em;
+  padding: 0.125em 0.5em;
+  border: 0;
+  border-radius: var(--ui-row-radius, 4px);
+  background: var(--ds-surface-inset);
   color: var(--agent-accent, var(--agent-text));
+  font: inherit;
   font-size: var(--text-caption);
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: start;
   cursor: pointer;
 }
@@ -1180,7 +1188,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-star-cover="check"] > :is(.acpmux-cols-name, .acpmux-cols-text) {
   margin-inline-end: var(--acpmux-cols-mark);
 }
-/* A row with a note beside its name (the plan's included models, "Included · ZDR"). The name keeps one line and
+/* A row with a short badge beside its name. The name keeps one line and
    its own width; the note takes what the row has left and ends in an ellipsis, so a narrow menu cuts the note
    first and only then the name (Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside
    a note that never shrank: "if the model picker isn't that wide it needs to ellipsis"). The check keeps the
@@ -1193,13 +1201,19 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   white-space: nowrap;
   overflow-wrap: normal;
 }
-.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-tag {
+.acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged]:not([data-inference]) > .acpmux-cols-tag {
   contain: inline-size;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.acpmux-cols-row[data-inference] > .acpmux-cols-tag {
+  grid-area: 2 / 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-check {
   position: static;

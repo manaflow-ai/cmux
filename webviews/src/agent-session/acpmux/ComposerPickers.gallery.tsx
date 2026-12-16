@@ -43,9 +43,8 @@ type Props = {
   /// Settings > Model Picker Style set to Menu (#58140): the model button opens the compact menu.
   /// The default, List, opens the one shared columns picker every composer opens (#55848).
   menu?: boolean;
-  /// A new Cloud chat of a person whose plan includes Particle's models (cloudV2Inference.ts): the picker lists
-  /// them under Particle's own entry, first in the rail, and the chat starts on Particle-1.
-  cloudIncluded?: boolean | "shared";
+  /// A new chat on Particle-1 with the account's live offers. The Mac fixture has no Cloud bridge.
+  included?: "plan" | "shared" | "local-free" | "cloud-free";
 };
 
 const directAccounts: ChatAccounts = {
@@ -224,7 +223,7 @@ function GalleryComposerPickers(props: Props) {
     return () => setChatDisplay({});
   }, [props.menu]);
   if (props.newTabAfterChatPick) return <GalleryNewTabAfterChatPick />;
-  if (props.cloudIncluded) return <GalleryCloudIncluded shared={props.cloudIncluded === "shared"} />;
+  if (props.included) return <GalleryIncluded offer={props.included} />;
   if (props.effortUnfit) return <GalleryEffortUnfit place={props.effortUnfit} />;
   return props.newChat ? <GalleryNewChatPickers {...props.newChat} /> : <GalleryStartedPickers {...props} />;
 }
@@ -255,12 +254,13 @@ const includedStatus = {
   retention: null,
 };
 
-/// A new Cloud chat (Cloud v2) of a person on a plan with included models: Particle is the rail's first entry,
-/// with its own mark, and the chip names Particle-1 under it. Claude Code and Codex list their own models only.
-function GalleryCloudIncluded({ shared = false }: { shared?: boolean }) {
+/// Opening the same offer uses the local endpoint on this Mac and the machine's Claude launcher on Cloud.
+function GalleryIncluded({ offer }: { offer: NonNullable<Props["included"]> }) {
+  const local = offer === "local-free";
+  const free = local || offer === "cloud-free";
   const [heard, setHeard] = useState(false);
   useEffect(() => {
-    // `shared`: the person is in shared-data mode, which serves all four models with three times the usage.
+    // Only the paid shared-data plan earns a usage multiple.
     const retention = {
       available: true,
       providers: ["Particle"],
@@ -271,37 +271,52 @@ function GalleryCloudIncluded({ shared = false }: { shared?: boolean }) {
       can_manage_team: false,
       active: true,
       quota: [],
-      retained_multiplier: 3,
+      free,
+      retained_multiplier: free ? 1 : 3,
     };
-    const status = shared
-      ? {
-          ...includedStatus,
-          tier: "retained" as const,
-          offer: includedStatus.offer.map((offer, index) =>
-            index === 0 ? { ...offer, inference_mode: "free" as const, prepaid_zdr: true as const } : offer,
-          ),
-          retention,
-        }
-      : includedStatus;
+    const status =
+      offer === "plan"
+        ? includedStatus
+        : {
+            ...includedStatus,
+            tier: "retained",
+            default: { ...includedStatus.default, tier: "retained" },
+            ...(free ? { included: { plan: "free" } } : {}),
+            offer: includedStatus.offer.map((row, index) => ({
+              ...row,
+              tier: "retained",
+              ...(free ? { inference_mode: "free" } : {}),
+              ...(index === 0 ? { prepaid_zdr: true } : {}),
+            })),
+            retention,
+          };
     cloudInference.hear({ "cmux.cloud": { inference: status } });
     setHeard(true);
-  }, []);
+  }, [offer, free]);
   const snapshot: AcpmuxSnapshot = {
     ...codexSnapshot,
     origin: "local",
     catalog: [
       ...codexSnapshot.catalog,
-      { id: CLOUD_V2_HARNESS, name: "Cloud V2", models: [{ id: "claude/default", name: "Claude Code default" }] },
+      local
+        ? { id: "cmux", name: "cmux", endpoint: true, requiresInferenceMode: true, models: [] }
+        : { id: CLOUD_V2_HARNESS, name: "Cloud V2", models: [{ id: "claude/default", name: "Claude Code default" }] },
     ],
-    summary: { sessionId: "", harness: "claude", model: "particle-ai/particle-1", turnCount: 0, cwd: NEW_CHAT_FOLDER },
-    startsOnCloud: true,
+    summary: {
+      sessionId: "",
+      harness: local ? "cmux" : "claude",
+      model: "particle-ai/particle-1",
+      turnCount: 0,
+      cwd: NEW_CHAT_FOLDER,
+    },
+    ...(!local ? { startsOnCloud: true as const } : {}),
   };
   return (
     <ChatAccountsContext.Provider value={galleryAccounts}>
       <div className="acpmux-composer-gallery-shell">
         <div className="acpmux-composer-gallery-copy">
-          <strong>New Cloud chat, models included with the plan</strong>
-          <span>Particle is its own entry, first under the star; Claude Code runs its models on the machine.</span>
+          <strong>{local ? "New chat on this Mac" : "New Cloud chat"}</strong>
+          <span>{free ? "Free account with shared data enabled" : "Models included with the plan"}</span>
         </div>
         {heard && (
           <ComposerPickers
@@ -756,46 +771,41 @@ const morePicker: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector('[role="dialog"] [type="search"]') !== null);
 };
 
-/// Opens a new Cloud chat's picker on a plan with included models: Particle leads the rail and is the open tab,
-/// with its four models (Particle-1 checked) and none of them in Claude Code's list.
-const openIncluded: Play = async (ctx) => {
-  const chip = () => ctx.document.querySelector(".acpmux-chips")?.textContent ?? "";
-  await ctx.waitFor(() => chip().includes("Particle-1"));
-  await ctx.click(MODEL);
-  // Chips Style Columns' picker (the default): its rail's tabs after Starred, and the open tab's rows.
-  const tabs = () =>
-    [...ctx.document.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')].filter(
-      (tab) => tab.getAttribute("title") !== "Starred",
-    );
-  const rows = () =>
-    [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-cols-row")].map((row) => row.textContent?.trim() ?? "");
-  await ctx.waitFor(() => tabs().length > 0 && rows().length > 0);
-  if (tabs()[0]?.getAttribute("title") !== "cmux" || tabs()[0]?.getAttribute("aria-selected") !== "true")
-    throw new Error(`expected the cmux tab to be selected first, got ${tabs()[0]?.getAttribute("title")}`);
-  const expected = ["Particle-1", "DeepSeek V4.1 Flash", "Kimi K3.1 Pro", "GLM 5.3 Flash"];
-  if (rows().length !== expected.length || expected.some((name, index) => !rows()[index]!.startsWith(name)))
-    throw new Error(`Particle lists ${rows().join(" | ")}`);
-  if (!rows()[2]!.includes("Non-ZDR") || !rows()[0]!.includes("ZDR") || rows()[0]!.includes("Non-ZDR"))
-    throw new Error("each included row names its own data tier");
-  // The rail's first tab draws Particle's own mark, never a harness's of the same name.
-  if (!tabs()[0]?.querySelector("svg")) throw new Error("the Particle tab draws no mark");
-  const running = ctx.document.querySelector<HTMLElement>('.acpmux-cols-row[aria-selected="true"]')?.textContent ?? "";
-  if (!running.startsWith("Particle-1")) throw new Error(`the running row is ${running}`);
-};
-
-/// The same picker for a person in shared-data mode: every row says Non-ZDR with the usage multiple, in short.
-const openIncludedShared: Play = async (ctx) => {
-  await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
-  await ctx.click(MODEL);
-  const rows = () =>
-    [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-cols-row")].map((row) => row.textContent?.trim() ?? "");
-  await ctx.waitFor(() => rows().length > 0);
-  if (rows().length !== 4 || rows().some((row) => !row.includes("Included · Non-ZDR (3x)")))
-    throw new Error(`shared-data rows read ${rows().join(" | ")}`);
-  const actions = [...ctx.document.querySelectorAll<HTMLButtonElement>(".acpmux-cols-row .acpmux-cols-credits")];
-  if (actions.length !== 1 || !rows()[0]?.includes("Use credits · ZDR") || actions[0]!.disabled)
-    throw new Error("only the dual Particle row should expose the prepaid ZDR action");
-};
+/// Personal ordering can move the cmux tab. It must stay selected and list exactly the four live offers.
+/// Check the painted width too. An ellipsized privacy label still has the right textContent.
+const openIncluded =
+  (sharedNote?: string): Play =>
+  async (ctx) => {
+    await ctx.waitFor(() => (ctx.document.querySelector(".acpmux-chips")?.textContent ?? "").includes("Particle-1"));
+    await ctx.click(MODEL);
+    const selector = '.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"]';
+    await ctx.waitFor(() => !!ctx.document.querySelector(selector));
+    const tabs = ctx.document.querySelectorAll('.acpmux-cols-tab[role="tab"][aria-label="cmux"]');
+    if (tabs.length !== 1 || tabs[0]?.getAttribute("aria-selected") !== "true" || !tabs[0]?.querySelector("svg"))
+      throw new Error("expected the cmux tab and its mark to be selected");
+    const rows = [...ctx.document.querySelectorAll<HTMLElement>(selector)];
+    const expected = ["Particle-1", "DeepSeek V4.1 Flash", "Kimi K3.1 Pro", "GLM 5.3 Flash"];
+    const names = rows.map((row) => row.querySelector(".acpmux-cols-name")?.textContent);
+    if (rows.length !== expected.length || expected.some((name, index) => name !== names[index]))
+      throw new Error("Unexpected cmux models: " + names.join(" | "));
+    if (rows[0]?.getAttribute("aria-selected") !== "true") throw new Error("expected Particle-1 to be checked");
+    for (const [index, row] of rows.entries()) {
+      const note = row.querySelector<HTMLElement>(".acpmux-cols-tag");
+      const label = sharedNote ?? (index === 2 ? "Shared-data" : "Included · ZDR");
+      if (note?.textContent !== label || !note.clientWidth || note.scrollWidth > note.clientWidth + 1)
+        throw new Error("Missing or clipped privacy note on " + names[index] + ": " + note?.textContent);
+    }
+    const actions = [...ctx.document.querySelectorAll<HTMLButtonElement>(".acpmux-cols-row .acpmux-cols-credits")];
+    if (sharedNote) {
+      if (
+        actions.length !== 1 ||
+        !rows[0]?.contains(actions[0]!) ||
+        actions[0]!.textContent !== "Use credits · ZDR" ||
+        actions[0]!.disabled
+      )
+        throw new Error("only the dual Particle row should expose the prepaid ZDR action");
+    } else if (actions.length) throw new Error("included ZDR must not ask for credits");
+  };
 
 const openMode: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Mode" });
@@ -947,16 +957,28 @@ export default componentEntry<Props>({
       play: async (ctx) => expectModeChip(ctx, "Manual"),
     },
     "cloud-included": {
-      height: 420,
-      note: "A new Cloud chat on a plan with included models: Particle is its own entry, first in the rail under the star, with its four models and each one's data tier; the chip names Particle-1 under Particle's mark, and Claude Code lists only its own models (Austin 2026-12-05: \"particle should be its own harness ... it should not be categorized as inside of claude\").",
-      props: { cloudIncluded: true },
-      play: openIncluded,
+      height: 520,
+      note: "The cmux tab shows all four models and identifies the shared-data model on a mixed plan.",
+      props: { included: "plan" },
+      play: openIncluded(),
     },
     "cloud-included-shared": {
-      height: 420,
-      note: "The same picker for a person in shared-data mode: every model that mode serves says Non-ZDR and how many times more included usage it gives, never ZDR; the long form is the note's tooltip.",
-      props: { cloudIncluded: "shared" },
-      play: openIncludedShared,
+      height: 520,
+      note: "A shared-data plan shows its usage multiple and offers a separate credit action on Particle-1.",
+      props: { included: "shared" },
+      play: openIncluded("Included · Non-ZDR (3x)"),
+    },
+    "local-free": {
+      height: 520,
+      note: "A free account on this Mac sees all four shared-data models without the Cloud bridge.",
+      props: { included: "local-free" },
+      play: openIncluded("Free · Non-ZDR"),
+    },
+    "cloud-free": {
+      height: 520,
+      note: "The same free account on Cloud sees the same prices and data choices.",
+      props: { included: "cloud-free" },
+      play: openIncluded("Free · Non-ZDR"),
     },
     "pill-rail": {
       note: "The 400 px Codex rail keeps model, effort and access quiet; its reported collaboration mode has no footer control.",
