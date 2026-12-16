@@ -1945,6 +1945,7 @@ jobs:
           python3 tests/test_nightly_publication_marker.py
           python3 tests/test_publication_guard_release_read.py
           python3 tests/test_nightly_resume_tracks.py
+          python3 tests/test_nightly_sealed_checkpoint_rerun.py
 
       - name: Validate the nightly-next canary runs the installed app
         if: ${{ matrix.group == 'release-notary' }}
