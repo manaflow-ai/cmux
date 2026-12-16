@@ -94,3 +94,8 @@ swift-type	CmuxNextDaemon/DaemonConnection	1446	0
 swift-type	CmuxNextTabs/TabStripView	2046	0
 swift-type	CmuxNextTerminal/TerminalSurfaceView	1032	0
 rust-file	cmux-tui/crates/cmux-tui-hooks/src/lib.rs	3941	139
+
+rust-file	cmux-tui/crates/acpmux/src/hub/lifecycle_cold_start.rs	1003	10
+rust-file	cmux-tui/crates/acpmux/src/hub/spawn.rs	1145	16
+rust-file	cmux-tui/crates/acpmux/src/hub/transfer.rs	1165	22
+rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat.rs	1520	65
