@@ -220,6 +220,9 @@ jobs:
             local candidate="$1" shallow
             [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || return 1
             shallow="$(git -C pr-head rev-parse --git-path shallow)"
+            if [[ "$shallow" != /* ]]; then
+              shallow="pr-head/$shallow"
+            fi
             [[ ! -s "$shallow" ]] || ! grep -Fxq "$candidate" "$shallow"
           }
           merge_base=""
