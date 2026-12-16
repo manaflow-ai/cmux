@@ -33,5 +33,6 @@ describe("device hub API registry", () => {
     const routes = DEVICE_HUB_API.methods.map((route) => [route.method, route.path, route.name, route.auth]);
     expect(routes).toEqual(DEVICE_HUB_ROUTES.map((route) => [...route]));
     expect(new Set(routes.map((route) => `${route[0]} ${route[1]}`)).size).toBe(routes.length);
+    expect(routes).toContainEqual(["GET", "/v1/sessions/:id/ws", "sessions.websocket", "device+ticket"]);
   });
 });

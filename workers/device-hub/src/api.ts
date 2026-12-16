@@ -31,6 +31,7 @@ export const DEVICE_HUB_ROUTES = [
   ["POST", "/v1/sessions/:id/reattach", "sessions.reattach", "session+device"],
   ["POST", "/v1/sessions/:id/end", "sessions.end", "session+device"],
   ["POST", "/v1/sessions/:id/ice", "sessions.ice", "session+device"],
+  ["GET", "/v1/sessions/:id/ws", "sessions.websocket", "device+ticket"],
   ["GET", "/v1/relays", "relays.list", "session+device"],
   ["PUT", "/v1/relays/:id", "relays.put", "session+device"],
   ["DELETE", "/v1/relays/:id", "relays.delete", "session+device"],
