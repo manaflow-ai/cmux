@@ -216,19 +216,18 @@ pub fn waits_for_load(overloaded: bool, used_fraction: f64) -> bool {
 /// What a running automatic pass asks before each git it runs: whether it gives way to the host
 /// now. `None` outside an automatic pass (a clean someone asked for never waits).
 type GiveWay = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
-static GIVE_WAY: std::sync::Mutex<Option<GiveWay>> = std::sync::Mutex::new(None);
-/// Milliseconds the running pass has given way so far.
-static GIVEN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The running pass's hook and the instant past which it never gives way.
+static GIVE_WAY: std::sync::Mutex<Option<(GiveWay, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
 
 /// How long a pass that gives way sleeps before it asks again.
 const GIVE_WAY_NAP: std::time::Duration = std::time::Duration::from_secs(5);
-/// The most one pass gives way in all; past it, it reads on (and holds no clean back forever).
-pub const GIVE_WAY_MAX: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// While held, every git the pass runs first waits while `gives_way` says so, up to
-/// [`GIVE_WAY_MAX`] in all. [`waits_for_load`] gated only a pass's start: one started on a quiet
-/// host kept reading every worktree for hours while the load climbed past the cores, git the
-/// host's top system-time user, and it freed nothing.
+/// While held, every git the pass runs first waits while `gives_way` says so, never past the
+/// pass's [`crate::pass::BUDGET`] from now (one wall-clock end that all of the pass's workers
+/// share). [`waits_for_load`] gated only a pass's start: one started on a quiet host kept reading
+/// every worktree for hours while the load climbed past the cores, git the host's top
+/// system-time user, and it freed nothing.
 #[must_use = "the pass stops giving way when the guard is dropped"]
 pub struct GivingWay(());
 
@@ -240,42 +239,46 @@ impl Drop for GivingWay {
 
 /// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
 pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
-    GIVEN_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+    give_way_until(gives_way, std::time::Instant::now() + crate::pass::BUDGET)
+}
+
+fn give_way_until(
+    gives_way: impl Fn() -> bool + Send + Sync + 'static,
+    until: std::time::Instant,
+) -> GivingWay {
     *GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some(std::sync::Arc::new(gives_way));
+        Some((std::sync::Arc::new(gives_way), until));
     GivingWay(())
 }
 
-/// Waits while the running pass gives way, within what is left of [`GIVE_WAY_MAX`]. Returns how
-/// many naps it took.
+fn current_hook() -> Option<(GiveWay, std::time::Instant)> {
+    GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Waits while the running pass gives way, never past its end or after its guard drops. Returns
+/// how many naps it took.
 pub(crate) fn give_way() -> u32 {
-    give_way_up_to(GIVE_WAY_MAX)
+    let Some((gives_way, until)) = current_hook() else { return 0 };
+    let still_held = || {
+        current_hook().is_some_and(|(now_held, _)| std::sync::Arc::ptr_eq(&now_held, &gives_way))
+    };
+    wait_while(&*gives_way, &still_held, until, GIVE_WAY_NAP)
 }
 
-fn give_way_up_to(max: std::time::Duration) -> u32 {
-    let gives_way = GIVE_WAY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    let Some(gives_way) = gives_way else { return 0 };
-    wait_while(&*gives_way, &GIVEN_MS, max, GIVE_WAY_NAP)
-}
-
-/// Naps `nap` at a time while `gives_way` says so and `given_ms` is under `max`.
+/// Naps `nap` at a time while the guard is `still_held`, `gives_way` says so and `until` is ahead.
 fn wait_while(
     gives_way: &dyn Fn() -> bool,
-    given_ms: &std::sync::atomic::AtomicU64,
-    max: std::time::Duration,
+    still_held: &dyn Fn() -> bool,
+    until: std::time::Instant,
     nap: std::time::Duration,
 ) -> u32 {
-    use std::sync::atomic::Ordering::Relaxed;
-    let max_ms = u64::try_from(max.as_millis()).unwrap_or(u64::MAX);
     let mut naps = 0;
     loop {
-        let left = max_ms.saturating_sub(given_ms.load(Relaxed));
-        if left == 0 || !gives_way() {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !still_held() || !gives_way() {
             return naps;
         }
-        let nap = nap.min(std::time::Duration::from_millis(left));
-        std::thread::sleep(nap);
-        given_ms.fetch_add(u64::try_from(nap.as_millis()).unwrap_or(u64::MAX), Relaxed);
+        std::thread::sleep(nap.min(left));
         naps += 1;
     }
 }
