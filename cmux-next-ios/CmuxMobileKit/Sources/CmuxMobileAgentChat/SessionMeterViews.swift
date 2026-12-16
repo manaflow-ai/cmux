@@ -10,14 +10,13 @@ import SwiftUI
 struct ContextUsageRing: View {
     let usage: ContextUsage
     @State private var showsDetails = false
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .caption) private var pieSize: CGFloat = 16
 
     var body: some View {
         Button { showsDetails = true } label: {
-            HStack(spacing: 4) {
-                ContextUsagePie(fraction: usage.fraction, tint: tint)
-                    .frame(width: 16, height: 16)
-                if !typeSize.isAccessibilitySize {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    pie
                     Text("\(usage.percent)%")
                         .font(.caption.monospacedDigit().weight(.medium))
                         .foregroundStyle(usage.isNearlyFull ? Color.primary : .secondary)
@@ -25,6 +24,8 @@ struct ContextUsageRing: View {
                         .fixedSize()
                         .contentTransition(.numericText(value: Double(usage.percent)))
                 }
+                .fixedSize()
+                pie
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 44, minHeight: 44)
@@ -54,6 +55,12 @@ struct ContextUsageRing: View {
             .frame(width: 240, alignment: .leading)
             .presentationCompactAdaptation(.popover)
         }
+    }
+
+    private var pie: some View {
+        let size = min(pieSize, 24)
+        return ContextUsagePie(fraction: usage.fraction, tint: tint)
+            .frame(width: size, height: size)
     }
 
     /// The user's accent (Settings > Appearance > Accent color), never a fixed hue.

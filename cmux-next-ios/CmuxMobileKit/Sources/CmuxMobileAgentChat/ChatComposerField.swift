@@ -111,7 +111,7 @@ struct ChatComposerField: UIViewRepresentable {
     /// Grows a line at a time up to `maxLines`, then scrolls inside
     /// (`ComposerFieldHeight`); measuring changes nothing on the view.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatComposerTextView, context: Context) -> CGSize? {
-        uiView.fittingSize(proposedWidth: proposal.width)
+        uiView.draftSize(proposal)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -158,6 +158,19 @@ final class ChatComposerTextView: ComposerReturnTextView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Fit whole lines in the space above the keyboard, up to the normal
+    /// six-line limit. Keep one full line and an accessible touch target.
+    func draftSize(_ proposal: ProposedViewSize) -> CGSize {
+        var size = fittingSize(proposedWidth: proposal.width)
+        let rule = fieldHeight
+        if let room = proposal.height, room.isFinite, room < size.height {
+            let lines = max(1, ((room - rule.verticalInset) / rule.lineHeight).rounded(.down))
+            size.height = min(size.height, (lines * rule.lineHeight + rule.verticalInset).rounded(.up))
+        }
+        size.height = max(ChatComposerMetrics.target, size.height)
+        return size
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

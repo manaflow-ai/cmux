@@ -45,7 +45,8 @@ public enum CmuxSlashCommand: String, CaseIterable, Hashable, Sendable, Identifi
     public func refusal(args: String, canFork: Bool, isRunning: Bool, targets: [AgentHandoffTarget]?) -> String? {
         switch self {
         case .status:
-            return nil
+            return args.isEmpty ? nil : String(localized: "mobile.agentChat.status.noArguments",
+                                               defaultValue: "/status does not take arguments", bundle: .module)
         case .fork:
             if !args.isEmpty { return String(localized: "/fork does not take arguments") }
             return canFork && !isRunning ? nil : String(localized: "Fork is unavailable for this chat right now")

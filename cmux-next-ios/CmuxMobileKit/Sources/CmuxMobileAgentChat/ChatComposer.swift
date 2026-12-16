@@ -129,7 +129,7 @@ struct ChatComposer: View {
         .onChange(of: attachments.map(\.id), initial: true) { _, _ in syncUploads() }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
-            Task { await loadPhotos(items) }
+            loadPhotos(items)
         }
         .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: sendCount)
         .onChange(of: focus.wrappedValue) { _, focused in
@@ -243,20 +243,38 @@ struct ChatComposer: View {
             }
         } else if board.composerHoldsFileData {
             // A file copied in Files is its bytes on the pasteboard, not a path.
-            let providers = board.itemProviders
-            Task {
-                let pasted = await ComposerPastedFiles.load(providers)
-                attachments += pasted.files.map { file in
-                    let image = file.type.conforms(to: .image) ? file.data.flatMap { UIImage(data: $0) } : nil
-                    return AgentAttachment(kind: image == nil ? .file : .image, name: file.name,
-                                           data: file.data, fileURL: file.fileURL, byteCount: file.byteCount)
-                }
-                if let name = pasted.unreadable.first { store.clientError = "Couldn't read \(name)." }
-            }
+            pasteFiles(board.itemProviders)
         } else if let urls = board.urls?.filter(\.isFileURL), !urls.isEmpty {
             let (files, refused) = Self.readFiles(urls)
             attachments += files
+            for file in files { readVideo(file) }
             if let refused { store.clientError = refused }
+        }
+    }
+
+    /// Reserve every chip during Paste, before yielding to the item provider.
+    /// Otherwise Return can send the text alone and leave files in the next draft.
+    @discardableResult
+    func pasteFiles(_ providers: [NSItemProvider]) -> Task<Void, Never> {
+        let pending = providers.compactMap { provider -> (NSItemProvider, AgentAttachment)? in
+            guard let type = ComposerPastedFiles.fileType(of: provider) else { return nil }
+            let name = ComposerPastedFiles.fileName(provider.suggestedName, type: type)
+            let chip = AgentAttachment(kind: type.conforms(to: .image) ? .image : .file, name: name)
+            prepare(chip)
+            return (provider, chip)
+        }
+        return Task { @MainActor in
+            for (provider, chip) in pending {
+                guard attachments.contains(where: { $0.id == chip.id }) else { continue }
+                let pasted = await ComposerPastedFiles.load([provider])
+                guard let file = pasted.files.first else {
+                    dropPlaceholder(chip.id, error: "Couldn't read \(chip.name).")
+                    continue
+                }
+                let image = file.type.conforms(to: .image) ? file.data.flatMap { UIImage(data: $0) } : nil
+                finishPreparing(AgentAttachment(id: chip.id, kind: image == nil ? .file : .image, name: file.name,
+                                                data: file.data, fileURL: file.fileURL, byteCount: file.byteCount))
+            }
         }
     }
 
@@ -293,7 +311,7 @@ struct ChatComposer: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        ComposerCardColumn {
             if !collapsed {
                 if !attachments.isEmpty {
                     attachmentStrip
@@ -303,7 +321,8 @@ struct ChatComposer: View {
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
                                   onPasteAttachments: pasteAttachments, probe: fieldProbe)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
-                // At accessibility sizes the pill takes a row of its own over the controls: beside
+                    .layoutValue(key: TakesStackRoom.self, value: true)
+                // At accessibility sizes the model picker takes a row of its own over the controls: beside
                 // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
                 if pickerOwnRow {
                     pickerMenu
@@ -366,11 +385,6 @@ struct ChatComposer: View {
             .padding(.bottom, ChatComposerMetrics.edge)
             .padding(.top, collapsed ? ChatComposerMetrics.edge : 0)
         }
-        .frame(minHeight: collapsed ? ChatComposerMetrics.restHeight : ChatComposerMetrics.draftHeight, alignment: .bottom)
-        // Its own height whatever it is offered: a min-height frame offered
-        // less takes the offer, and the grown draft ran outside the rounded
-        // card (user report 2026-11-12, the same rule as the terminal composer).
-        .fixedSize(horizontal: false, vertical: true)
         // The card as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
         .chatSendTransitionMark(ChatSendTransitionMark.card)
         .glassEffect(.regular, in: .rect(cornerRadius: ChatComposerMetrics.cardRadius, style: .continuous))
@@ -413,10 +427,7 @@ struct ChatComposer: View {
         actions.camera = { showCamera = true }
         actions.photos = { showPhotos = true }
         actions.files = { showFiles = true }
-        actions.command = { name in
-            text = "/\(name) "
-            focus.wrappedValue = true
-        }
+        actions.command = insertCommand
         return ChatPlusMenu(store: store, commands: commands, actions: actions)
             .equatable()
     }
@@ -789,8 +800,8 @@ struct ChatComposer: View {
                 ForEach(attachments) { attachment in
                     AttachmentThumb(attachment: attachment, upload: store.uploads.phase(attachment.id), open: {
                         preview = FilePreviewRequest(files: attachments.map(\.localFile), startingAt: attachment.id)
-                    }, cancel: { store.uploads.cancel(attachment.id) }, retry: { store.uploads.retry(attachment.id) }) {
-                        attachments.removeAll { $0.id == attachment.id }
+                    }, cancel: { cancelUpload(attachment.id) }, retry: { store.uploads.retry(attachment.id) }) {
+                        removeAttachment(attachment.id)
                     }
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
@@ -809,8 +820,22 @@ struct ChatComposer: View {
         return own + store.availableCommands.filter { !names.contains($0.name.lowercased()) }
     }
 
+    private func insertCommand(_ name: String) {
+        text = Self.insertingCommand(name, into: text, completing: !slashMatches.isEmpty)
+        focus.wrappedValue = true
+    }
+
+    /// Add > Commands can also be opened over a draft. Only a slash query
+    /// being completed can be replaced. Keep prose, paths and line breaks.
+    static func insertingCommand(_ name: String, into draft: String, completing: Bool) -> String {
+        let prefix = "/\(name) "
+        if completing || draft.allSatisfy(\.isWhitespace) { return prefix }
+        if draft.hasPrefix(prefix) { return draft }
+        return prefix + draft
+    }
+
     private var slashMatches: [ACPAvailableCommand] {
-        guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
+        guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
         let query = text.dropFirst().lowercased()
         let commands = commands
         let prefix = commands.filter { $0.name.lowercased().hasPrefix(query) }
@@ -824,7 +849,7 @@ struct ChatComposer: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(slashMatches) { command in
                     Button {
-                        text = "/\(command.name) "
+                        insertCommand(command.name)
                     } label: {
                         slashRow(command)
                             .padding(.horizontal, 16)
@@ -894,16 +919,13 @@ struct ChatComposer: View {
 
     /// Each picked item shows at once as a waiting chip while Photos hands over its bytes (an
     /// iCloud original downloads first), then a video uploads and a photo is ready.
-    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+    private func loadPhotos(_ items: [PhotosPickerItem]) {
         photoItems = []
         let placeholders = items.map { item in
             let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
             return (item, AgentAttachment(kind: isMovie ? .file : .image, name: isMovie ? "Video" : "Photo"), isMovie)
         }
-        for (_, placeholder, _) in placeholders {
-            store.uploads.prepare(id: placeholder.id)
-            attachments.append(placeholder)
-        }
+        for (_, placeholder, _) in placeholders { prepare(placeholder) }
         // Each read on its own: a large iCloud video does not hold back the photos after it.
         for (item, placeholder, isMovie) in placeholders {
             Task { @MainActor in
@@ -921,18 +943,9 @@ struct ChatComposer: View {
             dropPlaceholder(id, error: String(localized: "Couldn't read the video."))
             return
         }
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
         let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-        attachments[index].name = movie.url.lastPathComponent
-        attachments[index].fileURL = movie.url
-        attachments[index].byteCount = size
-        let attachment = attachments[index]
-        if store.uploads.uploader != nil, let payload = attachment.uploadPayload {
-            store.uploads.start(id: id, payload: payload, name: attachment.name)
-        } else {
-            store.uploads.markReady(id)
-        }
-        readVideo(attachment)
+        finishPreparing(AgentAttachment(id: id, kind: .file, name: movie.url.lastPathComponent,
+                                        fileURL: movie.url, byteCount: size))
     }
 
     private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
@@ -945,10 +958,36 @@ struct ChatComposer: View {
            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
             data = jpeg
         }
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
-        attachments[index].data = data
-        // A photo goes inside the message: read is ready.
-        store.uploads.markReady(id)
+        finishPreparing(AgentAttachment(id: id, kind: .image, name: "Photo", data: data))
+    }
+
+    private func prepare(_ chip: AgentAttachment) {
+        store.uploads.prepare(id: chip.id)
+        attachments.append(chip)
+    }
+
+    /// Photos and Files may return after a removal. Fill only the original
+    /// slot, so another paste (even one with the same filename) stays intact.
+    private func finishPreparing(_ file: AgentAttachment) {
+        guard let index = attachments.firstIndex(where: { $0.id == file.id }) else { return }
+        attachments[index] = file
+        if store.uploads.uploader != nil, file.uploadsWhenAdded, let payload = file.uploadPayload {
+            store.uploads.start(id: file.id, payload: payload, name: file.name)
+        } else {
+            store.uploads.markReady(file.id)
+        }
+        readVideo(file)
+    }
+
+    func cancelUpload(_ id: String) {
+        guard let file = attachments.first(where: { $0.id == id }) else { return }
+        // During a provider read there are no bytes to retry. Once the upload
+        // has a payload, Cancel keeps the file and offers Retry as usual.
+        if file.uploadPayload == nil {
+            removeAttachment(id)
+        } else {
+            store.uploads.cancel(id)
+        }
     }
 
     #if DEBUG
@@ -971,9 +1010,14 @@ struct ChatComposer: View {
     }
     #endif
 
-    private func dropPlaceholder(_ id: String, error: String) {
+    private func removeAttachment(_ id: String) {
         attachments.removeAll { $0.id == id }
         store.uploads.remove(id)
+    }
+
+    private func dropPlaceholder(_ id: String, error: String) {
+        guard attachments.contains(where: { $0.id == id }) else { return }
+        removeAttachment(id)
         store.clientError = error
     }
 }
@@ -984,7 +1028,6 @@ enum ChatComposerMetrics {
     static let target: CGFloat = 44
     static let edge: CGFloat = 2
     static let restHeight: CGFloat = target + 2 * edge
-    static let draftHeight: CGFloat = target * 2 + edge
     static let cardRadius: CGFloat = restHeight / 2
     static let sideMargin: CGFloat = 12
     static let textInset: CGFloat = 16

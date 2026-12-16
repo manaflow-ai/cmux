@@ -79,14 +79,20 @@ public extension UIPasteboard {
 }
 
 public extension ComposerPastedFiles {
+    /// The same representation for a waiting chip and the file that fills it.
+    @MainActor
+    static func fileType(of provider: NSItemProvider) -> UTType? {
+        provider.registeredTypeIdentifiers.lazy.compactMap { UTType($0) }
+            .first(where: { UIPasteboard.isComposerFileType($0) })
+    }
+
     /// Reads the copied files of `providers` (take them from the pasteboard
     /// during the paste). Each arrives as a file the system wrote; it is copied while the provider grants access, off the main thread.
     @MainActor
     static func load(_ providers: [NSItemProvider]) async -> ComposerPastedFiles {
         var result = ComposerPastedFiles()
         for provider in providers {
-            guard let type = provider.registeredTypeIdentifiers.lazy.compactMap({ UTType($0) })
-                .first(where: { UIPasteboard.isComposerFileType($0) }) else { continue }
+            guard let type = fileType(of: provider) else { continue }
             let name = fileName(provider.suggestedName, type: type)
             let read: Read = await withCheckedContinuation { continuation in
                 _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
