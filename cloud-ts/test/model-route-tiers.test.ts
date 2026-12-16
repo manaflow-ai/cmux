@@ -562,6 +562,11 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
     // Buy credits: the payment page of one pack, https only; where nothing is sold the ask is refused in those words.
     const buy = async (value: string) => ((await peer.request<{ _meta: Record<string, any> }>("session/set_config_option", { sessionId, configId: "cloud_inference", value }))._meta["cmux.cloud"] as { checkout?: { url: string } }).checkout;
     state.shop = true;
+    // Limit cards name the exact pack so even a bridge that ignores wallet names preserves the choice.
+    for (const pack of ["pack_10", "pack_minutes_10"]) {
+      expect(await buy(`checkout:${pack}`)).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+      expect(state.checkouts.at(-1)).toMatchObject({ pack });
+    }
     expect(await buy("checkout")).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_1" });
     expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_10", kind: "inference" });
     await buy("checkout:inference");

@@ -207,7 +207,7 @@ test("Buy usage credits opens the checkout the backend names; where none is sold
   expect(first.actions()).toEqual(["buy-credits"]);
   await act(async () => first.button("buy-credits")!.click());
   await first.settle();
-  expect(sold.asked).toEqual([{ value: "checkout:inference" }]);
+  expect(sold.asked).toEqual([{ value: "checkout:pack_10" }]);
   expect(opened).toEqual(["https://pay.example/c/1"]);
   expect(first.doc.querySelector("[data-limit-changed]")).not.toBeNull();
   await act(async () => root!.unmount());
@@ -243,10 +243,10 @@ test("checkout follows the exhausted resource even when the balance omits or con
   }
   await handlers.run("buy-credits", { kind: "inference_retained", credits: { kind: "inference", canBuy: true } });
   expect(sold.asked.map((ask) => ask.value)).toEqual([
-    "checkout:machine_minutes",
-    "checkout:machine_minutes",
-    "checkout:inference",
-    "checkout:inference",
+    "checkout:pack_minutes_10",
+    "checkout:pack_minutes_10",
+    "checkout:pack_10",
+    "checkout:pack_10",
   ]);
   expect(opened).toEqual([...Array(4).fill("https://pay.example/c/1"), "settings"]);
 });

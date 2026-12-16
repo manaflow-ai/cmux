@@ -777,7 +777,9 @@ export class CloudInferenceStore {
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");
-    const answer = record(await bridge.ask(`checkout:${kind}`));
+    // Older bridges interpret every selector except an explicit pack ID as a model purchase.
+    const pack = kind === "machine_minutes" ? "pack_minutes_10" : "pack_10";
+    const answer = record(await bridge.ask(`checkout:${pack}`));
     const cloud = record((record(answer?._meta) ?? answer)?.["cmux.cloud"]);
     const url = record(cloud?.checkout)?.url;
     // Only a web page over TLS is ever handed to the host to open.
