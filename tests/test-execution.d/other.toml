@@ -1120,6 +1120,10 @@ path = "tests/test_one_agent_cursor.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_optchat_chief_arch_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_outbound_hosts.py"
 lane = "linux-guard"
 
