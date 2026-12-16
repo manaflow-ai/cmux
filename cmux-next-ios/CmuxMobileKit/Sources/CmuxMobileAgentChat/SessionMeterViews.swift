@@ -13,15 +13,21 @@ struct ContextUsageRing: View {
 
     var body: some View {
         Button { showsDetails = true } label: {
+            // The pie alone while there is room: the number is one tap away (the popover) and in
+            // VoiceOver's value. It joins the pie once the window is nearly full, the moment it
+            // matters, in the warning colour (the composer's calm row, 2026-12-16).
             HStack(spacing: 4) {
                 ContextUsagePie(fraction: usage.fraction, tint: tint)
                     .frame(width: 16, height: 16)
-                Text("\(usage.percent)%")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(usage.isNearlyFull ? Color.cmuxMobileWarning : .secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.numericText(value: Double(usage.percent)))
+                if usage.isNearlyFull {
+                    Text("\(usage.percent)%")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Color.cmuxMobileWarning)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .contentTransition(.numericText(value: Double(usage.percent)))
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .trailing)))
+                }
             }
             .padding(.horizontal, 6)
             .frame(minWidth: 44, minHeight: 44)

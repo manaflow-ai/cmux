@@ -479,13 +479,12 @@ struct ChatComposer: View {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary)
             .lineLimit(pillOwnRow ? 2 : 1)
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .frame(minHeight: 34)
-            .background(Color.cmuxMobileFill, in: .capsule)
-            // 44 pt high target around the 34 pt pill.
+            // Plain words on the card, no capsule of its own: the draft is the card's one
+            // figure, and the picker reads as a setting of it (the Claude app's model name).
+            // The chevron says it opens; the press fill shows the 44 pt target.
+            .padding(.horizontal, 8)
             .frame(minHeight: 44)
-            .contentShape(.rect)
+            .contentShape(.capsule)
         }
         .padding(.vertical, -5)
         // Ahead of the Spacer and the context ring: at large text sizes the button keeps its
@@ -1308,7 +1307,8 @@ struct ChatComposerUsageRing: View {
     let store: AgentChatStore
 
     var body: some View {
-        if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+        // Nothing used yet (a new chat's first reading): no ring, as nothing is there to watch.
+        if let usage = store.contextUsage, usage.used > 0 { ContextUsageRing(usage: usage) }
     }
 }
 
@@ -1323,11 +1323,12 @@ struct ChatComposerUsageRing: View {
     var command: @MainActor (String) -> Void = { _ in }
 }
 
-/// The chat composer's + menu: Camera, Photos, Files, then Plan Mode, Permission Mode and
-/// Commands. Equal to another for the same chat and commands, so the card's redraws (each letter
-/// typed, the queue, the running turn) leave it as it is: a menu rebuilt while it is open drops
-/// the finger's highlight and the tap with it. Its body reads the store's modes and the current
-/// one, so a mode list or a mode switch still rebuilds it.
+/// The chat composer's + menu: what a message can carry (Photos, Camera, Files) and the commands
+/// it can start with. The mode lives in one place, the picker beside + (``ChatComposer``'s
+/// `pickerMenu`), which names it on its pill; + used to repeat it as Plan Mode and Permission Mode.
+/// Equal to another for the same chat and commands, so the card's redraws (each letter typed,
+/// the queue, the running turn, a mode switch) leave it as it is: a menu rebuilt while it is
+/// open drops the finger's highlight and the tap with it.
 struct ChatPlusMenu: View, Equatable {
     let store: AgentChatStore
     let commands: [ACPAvailableCommand]
@@ -1342,44 +1343,18 @@ struct ChatPlusMenu: View, Equatable {
         #if DEBUG
         ChatPlusMenuProbe.builds[ObjectIdentifier(store), default: 0] += 1
         #endif
-        // Read here, not only in the toggle's and picker's getters, so a mode switch (from the
-        // Mac, the agent or the pill) rebuilds the menu with its check in the right place.
-        let current = store.currentModeID
         return Menu {
+            // What + adds to the message, nearest the thumb first (a menu opened near the bottom
+            // of the screen lists its rows from the bottom up): Photos, Camera, Files.
             Section {
+                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
+                // A device without a camera (a simulator) has no Camera row at all.
                 if CameraPicker.isAvailable {
                     Button("Camera", systemImage: "camera") { actions.camera() }
-                } else {
-                    // Simulators and devices without a camera: say why instead of failing on tap.
-                    Button {} label: {
-                        Label("Camera", systemImage: "camera")
-                        Text("No camera on this device")
-                    }
-                    .disabled(true)
                 }
-                Button("Photos", systemImage: "photo.on.rectangle") { actions.photos() }
                 Button("Files", systemImage: "paperclip") { actions.files() }
             }
             Section {
-                if let plan = store.planModeSwitch {
-                    Toggle("Plan Mode", systemImage: "checklist", isOn: Binding(
-                        get: { plan.isOn(currentModeID: current) },
-                        set: { store.setMode(plan.mode(on: $0)) }
-                    ))
-                }
-                if !store.modes.isEmpty {
-                    Menu {
-                        Picker("Permission mode", selection: Binding(
-                            get: { current ?? "" },
-                            set: { store.setMode($0) }
-                        )) {
-                            ForEach(store.modes) { Text($0.name).tag($0.id) }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Permission Mode", systemImage: "lock.shield")
-                    }
-                }
                 if !commands.isEmpty {
                     Menu {
                         ForEach(commands) { command in
