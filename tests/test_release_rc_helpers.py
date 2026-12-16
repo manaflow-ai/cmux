@@ -114,7 +114,8 @@ esac
         self.assertLess(names.index("Select Xcode"), names.index("Set up Node"))
         self.assertLess(names.index("Set up Node"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index("Install build deps"))
-        self.assertEqual(step["if"], "steps.guard_release_assets.outputs.skip_all != 'true'")
+        self.assertEqual(step["if"], "steps.checkpoint.outputs.restored != 'true' && "
+                                     "(steps.guard_release_assets.outputs.skip_all != 'true')")
         self.assertLessEqual(step["timeout-minutes"], 6)
         version = workflow["env"]["CREATE_DMG_VERSION"]
         node_version = "v" + (ROOT / ".node-version-22").read_text().strip()
@@ -267,6 +268,10 @@ esac
                                  CMUX_RELEASE_DMG_BIN="elsewhere" if fault == "shadow" else f"{tmp}/create-dmg",
                                  RELEASE_VARIANT=variant),
                     )
+                    if fault == "unreadable":
+                        self.assertIn("::error::Unreadable signed entry -rw-------", result.stderr)
+                        self.assertIn("Contents/embedded.provisionprofile", result.stderr)
+                        self.assertEqual(owner_only.stat().st_mode & 0o777, 0o600)
                     self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
                     self.assertFalse(list(root.glob("cmux-notary.*")))
                     self.assertEqual(stale.read_text(), "unrelated")

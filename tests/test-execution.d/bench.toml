@@ -19,7 +19,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_bench_cueval_coexistence.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_cueval_coexistence.py"
 
 [[test]]
 path = "tests/test_bench_hooks_guard.py"

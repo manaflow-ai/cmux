@@ -54,6 +54,7 @@ enum HandoffWindowMover {
 
     static func place(_ reason: OnboardingHandoffReason, on screen: NSScreen?, timeoutMs: Int) async -> Outcome {
         guard let screen else { return .placed(.pending) }
+        if isInApp(reason) { return .placed(.inApp) }
         // An agent's login opens its browser page a while after its terminal tab: wait longer for it.
         let bound = reason == .agentSignIn ? timeoutMs * 8 : timeoutMs
         var waited = 0
@@ -62,11 +63,11 @@ enum HandoffWindowMover {
             await OnboardingClock.pause(milliseconds: 100, reason: "handoff-window")
             waited += 100
         }
-        return .placed(Self.inApp(reason) ? .inApp : .pending)
+        return .placed(.pending)
     }
 
-    private static func inApp(_ reason: OnboardingHandoffReason) -> Bool {
-        reason == .folderAccess || reason == .passwordAuthorization || reason == .importFiles
+    static func isInApp(_ reason: OnboardingHandoffReason) -> Bool {
+        reason == .folderAccess || reason == .passwordAuthorization || reason == .importFiles || reason == .passwordCSV
     }
 
     /// System Settings' window for its reasons; else the front window of another app in front.

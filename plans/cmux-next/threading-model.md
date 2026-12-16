@@ -169,6 +169,10 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   launch (`AppEnvironment.output`) and hands it to what writes lines; the quit awaits what is queued as its last
   step, `output`, for at most 250 ms, holding no thread)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
+- Quit record: `cmux-next quit record` (AgentPaneStateLoss.deadlineEnd, user-interactive, one per quit deadline that
+  fires: writes the `agent-state-lost.json` record of the state files still saving; it blocks only on that write;
+  the deadline's thread waits for it at most `AgentPaneStateLoss.recordLimit` (500 ms), then ends the process
+  without it, so a stalled disk never holds the quit's end, cmux#85350)
 - Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:
   started by a user-data-or source the main thread signals at a sampled stall's end, no allocation on main; it
   blocks on nothing but dyld reads; at most 16 samples wait, more are dropped)

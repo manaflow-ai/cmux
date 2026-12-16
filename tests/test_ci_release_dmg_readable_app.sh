@@ -1,38 +1,73 @@
 #!/usr/bin/env bash
-# Every user on the Mac must be able to read the app in the release DMG, as nightly's
-# notarize-nightly-dmg.sh already makes it (cmux-infra#4423). verify-dmg-artifact.sh refuses an app
-# with owner-only entries: release run 49676786085 (rc/v2.0.0-latest, arm64 and universal) failed with
-# "Shipped app has entries other users cannot read, first: .../cmux.app/Contents/embedded.provisionprofile",
-# the profile copied from a mktemp (0600) file. create-dmg keeps the app's modes, and modes are not part of
-# the signature, so the step opens the bundle up after stapling and before create-dmg.
+# Exercise the Release workflow's actual permission step, without signing an app.
 set -euo pipefail
+cd "$(dirname "$0")/.."
+python3 - <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-WORKFLOW="$ROOT_DIR/.github/workflows/release.yml"
+import yaml
 
-line_of() {
-  { grep -n -F -- "$1" "$WORKFLOW" || true; } | head -1 | cut -d: -f1
-}
+jobs = yaml.safe_load(Path(".github/workflows/release.yml").read_text())["jobs"]
+steps = jobs["build-sign-notarize"]["steps"]
+assert steps == jobs["build-sign-notarize-blacksmith"]["steps"]
+names = [step.get("name") for step in steps]
+prepare = names.index("Prepare public app permissions")
+assert names.index("Strip release binaries") < prepare < names.index("Import signing cert") < names.index("Codesign app")
+assert steps[prepare]["if"] == steps[names.index("Codesign app")]["if"]
+assert "steps.checkpoint.outputs.restored != 'true'" in steps[prepare]["if"]
+profile = steps[names.index("Embed release provisioning profile")]["run"]
+assert 'install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"' in profile
+notary = steps[names.index("Notarize app")]["run"]
+assert notary.index("check the app is readable by every user") < notary.index("notarytool submit")
+assert 'chmod -R' not in notary
 
-staple_line="$(line_of 'xcrun stapler staple "$APP_PATH"')"
-chmod_line="$(line_of 'chmod -R u+rwX,go+rX,go-w "$APP_PATH"')"
-create_line="$(line_of 'create-dmg \')"
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "scripts").symlink_to(Path("scripts").resolve(), target_is_directory=True)
+    app = root / "build-universal/Build/Products/Release/cmux.app"
+    folder = app / "Contents/Resources/bin"
+    folder.mkdir(parents=True)
+    data = folder / "version with spaces"
+    binary = folder / "cmux"
+    outside = root / "private"
+    helper_plists = []
+    for kind in ("", " (GPU)", " (Renderer)", " (Plugin)", " (Alerts)"):
+        hp = app / f"Contents/Frameworks/cmux Helper{kind}.app/Contents/Info.plist"
+        hp.parent.mkdir(parents=True)
+        hp.write_bytes(b"plist")
+        hp.chmod(0o600)
+        helper_plists.append(hp)
+    for path, mode in [(data, 0o600), (binary, 0o700), (outside, 0o600)]:
+        path.write_bytes(b"fixture")
+        path.chmod(mode)
+    folder.chmod(0o700)
+    (folder / "alias").symlink_to(outside)
 
-if [ -z "$staple_line" ] || [ -z "$create_line" ]; then
-  echo "FAIL: release.yml no longer has the app staple and create-dmg lines this test expects" >&2
-  exit 1
-fi
-if [ -z "$chmod_line" ] || [ "$chmod_line" -le "$staple_line" ] || [ "$chmod_line" -ge "$create_line" ]; then
-  echo "FAIL: release.yml must make the stapled app readable by every user before create-dmg (staple=$staple_line chmod=${chmod_line:-none} create=$create_line)" >&2
-  exit 1
-fi
-if grep -Fq 'cp "$TMP_PROFILE" "$PROFILE_PATH"' "$WORKFLOW"; then
-  echo "FAIL: release.yml copies the provisioning profile with its mktemp mode (0600); install it 0644" >&2
-  exit 1
-fi
-if ! grep -Fq 'install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"' "$WORKFLOW"; then
-  echo "FAIL: release.yml must install the provisioning profile 0644" >&2
-  exit 1
-fi
+    def run():
+        return subprocess.run(["bash", "-eo", "pipefail", "-c", steps[prepare]["run"]],
+                              cwd=root, capture_output=True, text=True, timeout=10)
 
-echo "PASS: the release DMG's app is readable by every user"
+    seal = app / "Contents/_CodeSignature"
+    seal.mkdir()
+    assert run().returncode != 0
+    assert data.stat().st_mode & 0o777 == 0o600
+    seal.rmdir()
+    result = run()
+    assert result.returncode == 0, result.stderr
+    for path, mode in [(folder, 0o755), (data, 0o644), (binary, 0o755), (outside, 0o600)] + [(hp, 0o644) for hp in helper_plists]:
+        assert path.stat().st_mode & 0o777 == mode, path
+    embed_cef = Path("scripts/cmux-next/embed-cef.sh").read_text()
+    assert embed_cef.count("chmod 0644 \"$tmp_plist\"") == 2
+    assert "chmod 0644 \"$plist\"" in embed_cef
+    assert "chmod 0644 \"$host_app/Contents/Info.plist\"" in embed_cef
+    assert data.read_bytes() == binary.read_bytes() == b"fixture"
+    assert (folder / "alias").is_symlink()
+    os.link(outside, folder / "shared")
+    result = run()
+    assert result.returncode != 0 and "shared" in result.stderr, result
+    assert outside.stat().st_mode & 0o777 == 0o600
+PY
+echo "PASS: the release bundle is ready before signing"

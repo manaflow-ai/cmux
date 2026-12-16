@@ -1,4 +1,8 @@
 use super::*;
+
+#[path = "kept_keyring.rs"]
+mod kept_keyring;
+use kept_keyring::keyring_keeps;
 use std::os::unix::fs::PermissionsExt;
 
 #[tokio::test]
@@ -47,7 +51,9 @@ async fn api_key_withdrawal_refuses_until_the_recorded_host_is_adopted() {
     let method = "agent/credentials.update";
     let withdrawal = json!({"sessionId": session, "env": {}});
     let status = rpc.call(method, json!({"sessionId": session})).await;
-    assert_eq!(status["held"], false);
+    // Nothing is taken from the unadopted host; only a credential the user keyring kept for the
+    // chat is held (`restore_kept_credential`).
+    assert_eq!(status["held"], keyring_keeps(session));
     assert_eq!(status["connection"], connection);
     let result = rpc.reply(method, withdrawal.clone()).await;
     assert_eq!(result["error"]["data"]["reason"], "credentials.host_pending");
