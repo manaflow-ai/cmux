@@ -211,8 +211,27 @@ touch):
    fell to the rows at the end, which are addressed through the scrollbar's last report: a line
    that arrived since moved the place by its rows. A read with a row wider than the grid is cut
    into rows, and a mark near the end is read from it.
+4. **The frame was moved over rows no frame had drawn.** At the newest rows of a page that
+   follows, UIKit's rubber band has the page past the last row drawn, and rows parsed since are
+   in the document a display frame before their frame. Rule 1 took them for rows the page had
+   outrun and moved the frame down over them: every row on screen went down by them for one
+   frame and back (2 to 5 frames a run). When the document grew after the page's tick instead,
+   the probe counted the band's gap as blank rows (2 frames, in 2 of 12 runs). The frame stays
+   at its rows there (`surfaceTop`), and the probe counts such a frame by itself
+   (`bandAtEndFrames`).
+5. **A page that follows stayed with UIKit's deceleration.** After the indicator was let go at
+   the newest rows the end passed the page within a few frames and the deceleration ran on
+   short of it: 1 to 4 pt a frame for two seconds, 113 to 120 rows behind, then a jump there
+   (every run, also before rules 1 to 3). The deceleration ends once the page is short of the
+   end and the frame on screen covers it (`didScroll`), and the page follows.
 
-Open after these, both in the dark case's runs and marked a known, non-strict failure there:
+Rows that land while the page is in UIKit's spring at the oldest row held (older rows are asked
+for by where a gesture takes the page, so at a fast link they do) are placed under it: the page
+moves by the rows put above the reader's, to the point, and the row above them takes the
+spring's gap. The at-rest case's link is 900 ms so its rows land after the page stands;
+`testOlderRowsArriveWhileThePageIsPastTheOldestRow` keeps the 400 ms link and checks that move.
+
+Open after these, both in the dark case's runs and bounded there (16 frames):
 
 - **A frame on screen before the screen is told of it.** As a finger leaves the newest rows the
   first viewport is asked for, 25 rows up. In 3 of 5 dark runs (none of 5 light) the layer held
