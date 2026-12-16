@@ -224,7 +224,10 @@ public final class MockAgentSession: AgentSessionSource {
             ACPAvailableCommand(name: "init", description: "Create a CLAUDE.md for this project"),
             ACPAvailableCommand(name: "test", description: "Run the test suite", hint: "filter"),
         ])))
-        emit(.update(.usage(used: history ? 48_000 : 0, size: 200_000)))
+        // `CMUX_MOBILE_MOCK_CONTEXT_USED=TOKENS` (of 200K): the composer's context meter at another
+        // reading, e.g. 176000 for a nearly full window (ComposerTourUITests).
+        let used = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_CONTEXT_USED"].flatMap(Int.init)
+        emit(.update(.usage(used: used ?? (history ? 48_000 : 0), size: 200_000)))
         guard history else { return }
         // The demo chat's title, as acpmux names a chat on attach (`AcpmuxSession.chatName`).
         if !summary.name.isEmpty { emit(.update(.sessionInfo(title: summary.name))) }
