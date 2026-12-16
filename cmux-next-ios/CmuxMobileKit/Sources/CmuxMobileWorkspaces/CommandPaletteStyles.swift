@@ -363,7 +363,7 @@ struct DetentPaletteSheet: View {
                             .padding(.horizontal, 14)
                             .padding(.top, 6)
                             let rest = source.paletteActionRows.filter { row in !tiles.contains { $0.id == row.id } }
-                            PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: "This tab") { source.pick($0) }
+                            PaletteRowsStack(rows: rest, query: "", scope: scope, actionsTitle: String(localized: "This tab", bundle: .module)) { source.pick($0) }
                                 .padding(.horizontal, 6)
                         }
                     }
@@ -414,7 +414,7 @@ private struct PaletteScrim: View {
         .ignoresSafeArea()
         .contentShape(.rect)
         .onTapGesture(perform: close)
-        .accessibilityLabel("Close palette")
+        .accessibilityLabel(String(localized: "Close palette", bundle: .module))
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -434,7 +434,7 @@ private struct PaletteField: View {
             if icon {
                 Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.label2.color)
             }
-            TextField(scope == .tabs ? "Search tabs" : "Search actions, tabs, or a link", text: $query)
+            TextField(scope == .tabs ? String(localized: "Search tabs", bundle: .module) : String(localized: "Search actions, tabs, or a link", bundle: .module), text: $query)
                 .focused(focus)
                 .submitLabel(.go)
                 .autocorrectionDisabled()
@@ -479,7 +479,7 @@ struct PaletteResultsList: View {
                 top
                 Group {
                     if typed { ContentUnavailableView.search(text: query) }
-                    else { ContentUnavailableView("No tabs", systemImage: "square.on.square") }
+                    else { ContentUnavailableView(String(localized: "No tabs", bundle: .module), systemImage: "square.on.square") }
                 }
                 .frame(maxWidth: .infinity, minHeight: 180)
                 bottom
@@ -601,9 +601,9 @@ struct PaletteRowsStack: View {
 
     private func title(_ section: PaletteCommand.Section) -> String {
         switch section {
-        case .actions: actionsTitle ?? "Actions"
+        case .actions: actionsTitle ?? String(localized: "Actions", bundle: .module)
         case .text: WorkspaceTabsSource.newTabFromTextTitle
-        case .tabs: scope == .tabs ? "Tabs" : "Tabs in all workspaces"
+        case .tabs: scope == .tabs ? String(localized: "Tabs", bundle: .module) : String(localized: "Tabs in all workspaces", bundle: .module)
         }
     }
 }

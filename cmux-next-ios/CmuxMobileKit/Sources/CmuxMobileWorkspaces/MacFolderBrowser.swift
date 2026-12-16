@@ -207,8 +207,8 @@ struct MacFolderPage: View {
             .accessibilityIdentifier("folders.error.\(error.code)")
         case .loaded(let listing):
             if listing.entries.isEmpty {
-                ContentUnavailableView("Empty Folder", systemImage: "folder",
-                                       description: Text(showsHidden ? "This folder has no items." : "This folder has no visible items."))
+                ContentUnavailableView(String(localized: "Empty Folder", bundle: .module), systemImage: "folder",
+                                       description: Text(showsHidden ? String(localized: "This folder has no items.", bundle: .module) : String(localized: "This folder has no visible items.", bundle: .module)))
                     .accessibilityIdentifier("folders.empty")
             } else {
                 rows(listing)

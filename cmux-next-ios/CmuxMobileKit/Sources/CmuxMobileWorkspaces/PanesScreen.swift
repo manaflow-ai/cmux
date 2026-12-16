@@ -47,7 +47,7 @@ struct PanesScreen: View {
                 Button(String(localized: "Undo", bundle: .module), role: .destructive) { Task { await source.undoLayout(confirming: pending) } }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { pending in
-                Text(pending.closing == 1 ? "This closes 1 pane on the Mac." : "This closes \(pending.closing) panes on the Mac.")
+                Text(PlainCopy.closesPanes(pending.closing))
             }
             // Close Pane's question when a tab in it is busy (the workspace's own alert is hidden under this page).
             .alert(source.pendingClose?.title ?? "", isPresented: Binding(
@@ -97,7 +97,7 @@ struct PanesScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("panes.loading")
         } else {
-            ContentUnavailableView("No Panes Yet", systemImage: "rectangle.split.2x1",
+            ContentUnavailableView(String(localized: "No Panes Yet", bundle: .module), systemImage: "rectangle.split.2x1",
                                    description: Text("\(source.macName) hasn't listed this workspace's panes.", bundle: .module))
         }
     }
@@ -115,7 +115,7 @@ struct PanesScreen: View {
                 Stepper(onIncrement: more, onDecrement: less) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.resizeTitle(split)).lineLimit(1)
-                        Text(split.axis == .horizontal ? "Left side \(split.percent)%" : "Top side \(split.percent)%")
+                        Text(split.axis == .horizontal ? PlainCopy.leftSide(split.percent) : PlainCopy.topSide(split.percent))
                             .font(theme.type.meta)
                             .foregroundStyle(theme.colors.label2.color)
                     }
@@ -224,7 +224,7 @@ struct PanesScreen: View {
         }
         .buttonStyle(.cmuxPressFill)
         .accessibilityIdentifier("panes.tab.\(tab.id)")
-        .accessibilityHint("Opens the tab")
+        .accessibilityHint(String(localized: "Opens the tab", bundle: .module))
         .contextMenu { tabMenu(tab, in: pane, layout: layout) }
     }
 
@@ -364,9 +364,9 @@ struct PaneLayoutDiagram: View {
 
     private var summary: String {
         let names = screen.panes.map { pane in
-            layout.title(of: pane) + (pane.isFocused ? ", focused" : "") + (pane.isZoomed ? ", zoomed" : "")
+            layout.title(of: pane) + (pane.isFocused ? String(localized: ", focused", bundle: .module) : "") + (pane.isZoomed ? String(localized: ", zoomed", bundle: .module) : "")
         }
-        return "Layout of \(screen.panes.count) panes: " + names.joined(separator: "; ")
+        return PlainCopy.paneLayout(screen.panes.count, panes: names.joined(separator: "; "))
     }
 
     private func node(_ node: WorkspaceLayout.Node, size: CGSize) -> AnyView {

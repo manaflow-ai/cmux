@@ -28,7 +28,7 @@ struct TabGroupChip: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .background(Self.color(group.color), in: .capsule)
-            .accessibilityLabel("In tab group \(group.displayName)")
+            .accessibilityLabel(PlainCopy.inTabGroup(group.displayName))
     }
 
     /// The name's color on the chip: white, as before, unless white reads below 3:1 on the group's

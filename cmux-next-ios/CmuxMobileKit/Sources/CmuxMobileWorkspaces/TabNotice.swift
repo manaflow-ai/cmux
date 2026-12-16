@@ -66,15 +66,15 @@ public struct TabNotice: Equatable, Sendable {
                 // An older Mac that still refused the folder: the Mac's refusal, never a phone
                 // rule (T45, Aziz: "Everything should be allowed by default.").
                 return "\(macName) didn't open \(thing) in this folder."
-            case .offline: return "Connect to \(macName) first."
-            case .gone: return "This workspace is no longer on \(macName)."
+            case .offline: return PlainCopy.connectFirst(macName)
+            case .gone: return PlainCopy.workspaceGone(macName)
             case .notAllowed: return "\(macName) didn't open \(thing)."
             case .other: return "Couldn't open \(thing) on \(macName)."
             }
         case .group(let actionTitle):
             switch cause {
-            case .offline: return "Connect to \(macName) first."
-            case .gone: return "This workspace is no longer on \(macName)."
+            case .offline: return PlainCopy.connectFirst(macName)
+            case .gone: return PlainCopy.workspaceGone(macName)
             default: return "\(actionTitle.replacingOccurrences(of: "…", with: "")) didn't work on \(macName)."
             }
         case .close(let title), .rename(let title), .move(let title), .other(_, let title):
@@ -85,8 +85,8 @@ public struct TabNotice: Equatable, Sendable {
             default: "close"
             }
             switch cause {
-            case .offline: return "Connect to \(macName) first."
-            case .gone: return "This workspace is no longer on \(macName)."
+            case .offline: return PlainCopy.connectFirst(macName)
+            case .gone: return PlainCopy.workspaceGone(macName)
             default: return "Couldn't \(verb) \(title)."
             }
         }
