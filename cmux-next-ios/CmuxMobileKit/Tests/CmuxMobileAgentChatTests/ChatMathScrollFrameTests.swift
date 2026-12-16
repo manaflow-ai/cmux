@@ -390,9 +390,29 @@ import UIKit
             .min { abs($0.convert($0.bounds, to: rig.window).midY - middle) < abs($1.convert($1.bounds, to: rig.window).midY - middle) },
             "no math body on screen holds a web view")
         let web = try #require(host.heldWebView)
+        // The test is the page from here on: the real page's own reports are cut off, so only the height below
+        // reaches the body. Before, the real page could post a height of its own for the same render mid-drag (its
+        // layout settling on a busy simulator), and that one replaced the test's held height (pr pipeline / ios,
+        // cmux#83274 and base batch ticks 2026-12-13/14: waiting 82.0, expected 148.0).
+        let report = try #require(web.onHeight, "the body's web view has no height handler")
+        web.onHeight = nil
         let drawn = host.drawnBodyHeight ?? host.bounds.height
         let height = drawn + 40
-        // The reader moves the transcript: 2 pt a frame.
+        // What the body's owner is given, and whether the transcript moved in that turn: the moment the height goes
+        // in is the one that matters, not a later read (giving it resizes the row, which can move the offset again).
+        var given: [(height: CGFloat, moving: Bool)] = []
+        let owner = host.onHeight
+        host.onHeight = { value in
+            given.append((value, WebMarkdownPlaces.shared.isMoving(host.scroller)))
+            owner?(value)
+        }
+        // The reader's finger is on the transcript and moves it 2 pt a frame (`benchTracking`, as the scroll bench
+        // drags it): it reads as moving for as long as the finger is down. Before, only the offset's last change said
+        // so, for `WebMarkdownPlaces.rest` (0.15 s) of wall clock, and one late frame on a busy simulator outlasted
+        // that between two steps: "the transcript did not read as moving" (base, pr pipeline / ios 2026-12-15).
+        let transcript = try #require(rig.scroll as? ChatTranscriptCollectionView, "the transcript is not its own collection view")
+        transcript.benchTracking = true
+        defer { transcript.benchTracking = false }
         func step() async {
             rig.scroll.contentOffset.y -= 2
             await Self.frames(rig.window, 1)
@@ -400,14 +420,17 @@ import UIKit
         for _ in 0 ..< 3 { await step() }
         try #require(WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript did not read as moving")
         // The page reports its body's new height in a frame the transcript moves in.
-        web.onHeight?(height)
+        report(height)
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in at once (waiting: \(String(describing: host.waitingHeight)))")
         for _ in 0 ..< 3 { await step() }
         #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in before it rested")
-        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        #expect(given.isEmpty, "the body's owner was given a height while the transcript moved: \(given)")
+        // The finger lifts. Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        transcript.benchTracking = false
         await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
-        #expect(!WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript still read as moving")
+        #expect(given.count == 1 && given.first?.height == height, "the held height went in once: \(given)")
+        #expect(given.first?.moving == false, "the held height went in while the transcript still read as moving")
     }
 
     /// The renderer's whole cap in use and bodies on screen waiting for a web view, through drags at listperf's

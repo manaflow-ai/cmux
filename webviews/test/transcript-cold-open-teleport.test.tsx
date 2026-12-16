@@ -10,7 +10,7 @@
 // 4. A browser bottom-clamp scroll echo on layout shrink never falsely drops `following`.
 // 5. `heightLook` serializes `ChatDisplay` layout fields instead of `"[object Object]"` and
 //    `useHeightsSettledFor` resets cleanly across adopted sessions.
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
@@ -247,6 +247,7 @@ test("medium folded first page (2 to 3 viewports) with canLoadOlder does not fal
 });
 
 test("layout shrink bottom-clamp scroll echo stays followed while reader scroll-up disengages", async () => {
+  let clock: ReturnType<typeof spyOn> | undefined;
   const sessionId = "cold-bottom-clamp-follows";
   const rowsLong = turnView(turnsRange(1, 15), new Set());
   let following = true;
@@ -270,9 +271,11 @@ test("layout shrink bottom-clamp scroll echo stays followed while reader scroll-
     await nextFrame();
     await nextFrame();
     expect(following).toBe(true);
-    // Let OWN_WRITE_MS (240ms) elapse so `matchedOwnWrite` is false, then shrink the spacer directly
-    // (simulating native layout bottom-clamp without a programmatic write) and fire `scroll`.
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    // Move the clock the list reads past OWN_WRITE_MS (240ms) so `matchedOwnWrite` is false, then shrink
+    // the spacer directly (simulating native layout bottom-clamp without a programmatic write) and fire
+    // `scroll`. The window is the behavior under test, so the clock moves; the test does not sleep.
+    const realNow = performance.now.bind(performance);
+    clock = spyOn(performance, "now").mockImplementation(() => realNow() + 260);
     const el = scroller();
     const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer")!;
     const prevHeight = parseFloat(spacer.style.height);
@@ -292,6 +295,7 @@ test("layout shrink bottom-clamp scroll echo stays followed while reader scroll-
     await nextFrame();
     expect(following).toBe(false);
   } finally {
+    clock?.mockRestore();
     await act(async () => root.unmount());
   }
 });

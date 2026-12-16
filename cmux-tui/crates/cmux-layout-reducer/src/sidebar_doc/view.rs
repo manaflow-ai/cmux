@@ -64,7 +64,8 @@ pub struct ViewRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub key: String,
-    /// `section` for a header, else the body kind (`workspace`, `group`, ...).
+    /// `section` for a header, `app_section` for a titleless provider-owned section,
+    /// else the body kind (`workspace`, `group`, ...).
     pub kind: String,
     pub section: SectionId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,12 +112,44 @@ impl LiveIndex {
     pub fn new(list: Vec<LiveWorkspace>) -> Self {
         let mut at: HashMap<String, HashMap<String, usize>> = HashMap::new();
         for (index, live) in list.iter().enumerate() {
-            at.entry(live.session_id.clone())
-                .or_default()
-                .entry(live.workspace_id.clone())
-                .or_insert(index);
+            let inner = if let Some(inner) = at.get_mut(&live.session_id) {
+                inner
+            } else {
+                at.entry(live.session_id.clone()).or_default()
+            };
+            if !inner.contains_key(&live.workspace_id) {
+                inner.insert(live.workspace_id.clone(), index);
+            }
         }
         LiveIndex { list, at }
+    }
+
+    /// Appends one workspace whose `(session_id, workspace_id)` is not yet indexed, returning its index.
+    pub(super) fn push_unique(&mut self, live: LiveWorkspace) -> usize {
+        let index = self.list.len();
+        let inner = if let Some(inner) = self.at.get_mut(&live.session_id) {
+            inner
+        } else {
+            self.at.entry(live.session_id.clone()).or_default()
+        };
+        inner.insert(live.workspace_id.clone(), index);
+        self.list.push(live);
+        index
+    }
+
+    /// Pops the last workspace when its recorded index is the tail (unique key), returning `(index, live)`.
+    pub(super) fn pop_unique(&mut self) -> Option<(usize, LiveWorkspace)> {
+        let index = self.list.len().checked_sub(1)?;
+        let live = self.list.pop()?;
+        if let Some(inner) = self.at.get_mut(&live.session_id) {
+            if inner.get(&live.workspace_id).copied() == Some(index) {
+                inner.remove(&live.workspace_id);
+            }
+            if inner.is_empty() {
+                self.at.remove(&live.session_id);
+            }
+        }
+        Some((index, live))
     }
 
     pub fn list(&self) -> &[LiveWorkspace] {
@@ -357,9 +390,9 @@ pub(super) fn unplaced_row(section: &Section, live: &LiveWorkspace) -> Row {
     }
 }
 
-/// A section's header row, when it shows one: a titled section, a machine
-/// section only when more than one shows, and with a text filter only when
-/// a row of it shows.
+/// A section's header or provider-owned band anchor. A machine header shows
+/// only when more than one machine shows; a text filter needs a matching row.
+/// Titleless app sections still need their band anchor when unfiltered.
 pub(super) fn header_row(
     section: &Section,
     context: &Context<'_>,
@@ -369,18 +402,19 @@ pub(super) fn header_row(
     let header = section.shows_title
         && (section.kind.machine().is_none() || machine_count > 1)
         && (context.needle.is_none() || !body_empty);
-    header.then(|| {
+    let app_section = matches!(section.kind, SectionKind::App { .. }) && context.needle.is_none();
+    (header || app_section).then(|| {
         count_row();
         Row {
             key: section.id.clone(),
-            kind: "section".into(),
+            kind: if header { "section" } else { "app_section" }.into(),
             section: section.id.clone(),
             parent: None,
             depth: 0,
             item: None,
             dimmed: false,
             reference: None,
-            collapsed: context.is_collapsed(&section.id, false),
+            collapsed: header && context.is_collapsed(&section.id, false),
             archived: false,
         }
     })
@@ -392,14 +426,20 @@ pub(super) fn unplaced_by_session<'a>(
     live: &'a [LiveWorkspace],
 ) -> Vec<(String, Vec<&'a LiveWorkspace>)> {
     let mut unplaced: Vec<(String, Vec<&LiveWorkspace>)> = Vec::new();
+    let mut by_session: HashMap<&'a str, usize> = HashMap::new();
     for live in live {
         let reference = WorkspaceRef::new(&live.session_id, &live.workspace_id);
         if doc.workspace_item(&reference).is_some() {
             continue;
         }
-        match unplaced.iter_mut().find(|(session, _)| *session == live.session_id) {
-            Some((_, list)) => list.push(live),
-            None => unplaced.push((live.session_id.clone(), vec![live])),
+        if let Some(&idx) = by_session.get(live.session_id.as_str()) {
+            if let Some((_, list)) = unplaced.get_mut(idx) {
+                list.push(live);
+            }
+        } else {
+            let idx = unplaced.len();
+            by_session.insert(live.session_id.as_str(), idx);
+            unplaced.push((live.session_id.clone(), vec![live]));
         }
     }
     unplaced

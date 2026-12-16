@@ -7,6 +7,14 @@ import Foundation
 /// always answers, and acts only when that goes unanswered (the 2026-10-24
 /// freeze, cmux-next-ios/verify/browser-freeze.md).
 ///
+/// A Mac that says whether its browser host is talking (`host.heard`: the host
+/// sends a heartbeat on the stream at least every 1.1 s whatever the page
+/// shows) needs no such question on a still page: while it is heard the page
+/// is not probed (2026-12-13: the probe every 10 s cost a still page about
+/// 350 KB a minute), and when it goes silent for ``reopen`` the stream opens
+/// again without asking a host that is not answering. Input that brings no
+/// picture, and a decoder that asked for a keyframe, are watched either way.
+///
 /// Pure and clocked by the caller; ``StreamedBrowserModel`` feeds it and
 /// carries out what ``check(at:)`` returns.
 struct BrowserStallWatchdog {
@@ -33,6 +41,10 @@ struct BrowserStallWatchdog {
     /// The oldest keyframe request no picture has answered yet.
     private var asked: ContinuousClock.Instant?
     private var restarted = false
+    /// What the stream last said of its host: nil, nothing (an older Mac);
+    /// else whether it is heard, and since when it has been silent.
+    private var hostLive: Bool?
+    private var silentSince: ContinuousClock.Instant?
 
     var watching: Bool { watchingSince != nil }
 
@@ -61,6 +73,13 @@ struct BrowserStallWatchdog {
         lastInput = now
     }
 
+    /// The stream said whether its host is heard (`host.heard`).
+    mutating func hostHeard(_ live: Bool, at now: ContinuousClock.Instant) {
+        guard watching else { return }
+        hostLive = live
+        silentSince = live ? nil : (silentSince ?? now)
+    }
+
     mutating func check(at now: ContinuousClock.Instant) -> Action {
         guard let watchingSince else { return .none }
         if let asked {
@@ -74,9 +93,15 @@ struct BrowserStallWatchdog {
             }
             return .none
         }
+        // A silent host: nothing it is asked will be answered.
+        if let silentSince {
+            return silentSince.duration(to: now) >= Self.reopen ? .reopen : .none
+        }
         let last = lastPicture ?? watchingSince
         let inputUnanswered = lastInput.map { $0 > last && $0.duration(to: now) >= Self.inputProbe } ?? false
-        if inputUnanswered || last.duration(to: now) >= Self.idleProbe {
+        // A host that is heard and a page that shows nothing new: a still page.
+        let idle = hostLive != true && last.duration(to: now) >= Self.idleProbe
+        if inputUnanswered || idle {
             asked = now
             return .askKeyframe
         }

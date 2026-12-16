@@ -58,15 +58,15 @@ public final class SidebarPriorityFeed {
         public var rowAction: @MainActor (SidebarPriorityAction) -> Void
         /// Runs Toggle Priority View (the bell).
         public var toggleShown: @MainActor () -> Void
-        /// Whether an open tab shows a session id, read inside the panel observation: one session's answer, so the
-        /// panel never walks every tab (the App keeps a count per session, `AgentOpenedSessions`).
-        public var isOpened: @MainActor (String) -> Bool
+        /// Whether an open tab on `machine` shows a session id, read inside the panel observation: one session's
+        /// answer, so the panel never walks every tab (the App keeps a count per machine-qualified session).
+        public var isOpened: @MainActor (String, String?) -> Bool
         /// Opens a chat by its session id, for an archived chat no lane lists (a closed one).
         public var openSession: @MainActor (String) -> Void
 
         public init(shortcut: @escaping @MainActor () -> String?, open: @escaping @MainActor (AgentActivityLane) -> Void,
                     rowAction: @escaping @MainActor (SidebarPriorityAction) -> Void, toggleShown: @escaping @MainActor () -> Void,
-                    isOpened: @escaping @MainActor (String) -> Bool = { _ in false },
+                    isOpened: @escaping @MainActor (String, String?) -> Bool = { _, _ in false },
                     openSession: @escaping @MainActor (String) -> Void = { _ in }) {
             self.shortcut = shortcut
             self.open = open
@@ -118,9 +118,6 @@ public final class SidebarPriorityFeed {
         // task-owner: the sidebar bridge (cancelled in teardown); event-driven (Observation)
         // The task holds the feed: it lives as long as the window's sidebar shows it.
         return Task { [self, weak view] in
-            if initial == nil, !Task.isCancelled {
-                finishUpdate()
-            }
             for await panel in later {
                 apply(panel, to: view)
             }
@@ -129,6 +126,11 @@ public final class SidebarPriorityFeed {
 
     private func apply(_ panel: SidebarPriorityPanel?, to view: SidebarView?) {
         view?.showPriority(panel)
+        guard panel != nil else {
+            built = nil
+            nextChange.cancel()
+            return
+        }
         finishUpdate()
     }
 
@@ -140,7 +142,7 @@ public final class SidebarPriorityFeed {
         // A store is empty while its watch is down or not up yet (a machine's tree while it
         // is not connected): pruning then would drop the marks of every chat it reports, so
         // prune only while every one is live.
-        if chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
+        if marks.hasStoredIDs, chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
     }
 
     /// The chats the last `panel` built, for that change's next wake and prune.
@@ -156,7 +158,7 @@ public final class SidebarPriorityFeed {
         let built = chats.snapshot()
         self.built = built
         let visible = Set(built.lanes.filter {
-            !$0.sidebarRequiresOpen || state.pinned.contains($0.id) || hooks.isOpened($0.id)
+            !$0.sidebarRequiresOpen || state.pinned.contains($0.id) || hooks.isOpened($0.id, built.origins[$0.id])
         }.map(\.id))
         let answerable = approvals?.answerable ?? [:]
         let showIdle = settings.showIdle()

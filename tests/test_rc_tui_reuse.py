@@ -7,12 +7,15 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -153,6 +156,66 @@ class TestRcTuiReuseInspect(unittest.TestCase):
         self.assertEqual(out["commit_manifest_has_x86_64"], "true")
         self.assertEqual(out["rc_build_mode"], "skip")
 
+    def test_only_complete_base_sets_enable_supplement_at_both_stages(self) -> None:
+        manifests = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS)
+        for mask in range(8):
+            store = {url: doc for index, (url, doc) in enumerate(manifests.items()) if mask & (1 << index)}
+            with self.subTest(present=list(store)):
+                self._check_base_set(store, complete=mask == 7)
+
+        for url in manifests:
+            with self.subTest(missing_target=url):
+                store = dict(manifests)
+                store[url] = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS[:-1])[url]
+                self._check_base_set(store, complete=False)
+
+    def _check_base_set(self, store: dict[str, dict], *, complete: bool) -> None:
+        def download(uploader, endpoint_url, bucket, key, dest):
+            doc = store.get(f"https://files.cmux.com/{key}")
+            if doc is None:
+                return 22
+            dest.write_text(json.dumps(doc), encoding="utf-8")
+            return 0
+
+        out = rc_tui_reuse.inspect_rc_reuse(
+            tree_key=self.TREE_KEY, sha=self.RC_SHA, tree_ready=True, fetch_json=self._fetcher(store)
+        )
+        expected = "true" if complete else "false"
+        self.assertEqual(out["commit_manifest_ready"], expected)
+        self.assertEqual(out["rc_supplement_manifest"], expected)
+        self.assertEqual(out["rc_build_mode"], "x86_64-only" if complete else "full")
+        with mock.patch.object(rc_tui_reuse, "_r2_download", side_effect=download):
+            detected = rc_tui_reuse.detect_supplement_r2(
+                uploader=Path("unused"), endpoint_url="https://r2.invalid", bucket="cmux-binaries", sha=self.RC_SHA
+            )
+        self.assertEqual(detected["supplement"], expected)
+        self.assertEqual(detected["manifest_name"], "manifest-universal.json" if store else "manifest.json")
+        prefixes = [url.split("/")[3] for url in store]
+        self.assertEqual(detected.get("repair_prefixes", "").split(), [] if complete else prefixes)
+
+    def test_skip_requires_every_universal_prefix_and_intel_target(self) -> None:
+        for name in ("manifest.json", "manifest-universal.json"):
+            base = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS) if name != "manifest.json" else {}
+            universal = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.ALL_TARGETS, manifest_name=name)
+            for url in universal:
+                for missing in ("prefix", "intel", None):
+                    with self.subTest(name=name, url=url, missing=missing):
+                        store = {**base, **universal}
+                        if missing == "prefix":
+                            del store[url]
+                        elif missing == "intel":
+                            store[url] = _make_prefix_manifests(self.RC_SHA, rc_tui_reuse.BASE_TARGETS, manifest_name=name)[url]
+                        out = rc_tui_reuse.inspect_rc_reuse(
+                            tree_key=self.TREE_KEY, sha=self.RC_SHA, tree_ready=True, fetch_json=self._fetcher(store)
+                        )
+                        self.assertEqual(out["commit_manifest_has_x86_64"], "false" if missing else "true")
+                        if not missing:
+                            self.assertEqual(out["rc_build_mode"], "skip")
+                        elif missing == "prefix" and not base:
+                            self.assertEqual(out["rc_build_mode"], "full")
+                        else:
+                            self.assertEqual(out["rc_build_mode"], "x86_64-only")
+
 
 class TestRcTuiReuseR2Helpers(unittest.TestCase):
     def _make_fake_uploader(self, tmp: Path, bucket_dir: Path) -> Path:
@@ -192,6 +255,62 @@ sys.exit(2)
 """,
         )
         return uploader
+
+    def test_cancelled_after_tui_repairs_both_relays_without_replacing_tui(self) -> None:
+        commit = "a" * 40
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]
+        commands = {step.get("name"): step.get("run") for step in steps}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bucket = root / "r2"
+            uploader = self._make_fake_uploader(root, bucket)
+            _write_exec(root / "git", '#!/bin/sh\ncase "$1" in rev-parse) echo "$GITHUB_SHA";; show) echo 2026-12-11T08:00:00Z;; *) exit 1;; esac\n')
+            _write_exec(root / "curl", "#!/bin/sh\nexit 22\n")
+            _write_exec(root / "scripts/ci/ensure-gh-attestation.sh", 'gh_waiting_out_rate_limit() { echo "$3" >> verified; }\n')
+            (root / "scripts/ci/upload-r2-object.py").symlink_to(uploader)
+            (root / "scripts/cmux-next").symlink_to(ROOT / "scripts/cmux-next")
+            original = bucket / "cmux-tui" / commit
+            original.mkdir(parents=True)
+            base = next(iter(_make_prefix_manifests(commit, rc_tui_reuse.BASE_TARGETS).values()))
+            (original / "manifest.json").write_text(json.dumps(base))
+            for name in base["binaries"]:
+                (original / name).write_bytes(f"{commit}:{name}".encode())
+            for url, manifest in _make_prefix_manifests(commit, rc_tui_reuse.ALL_TARGETS).items():
+                directory = root / "assets" / url.split("/")[3]
+                directory.mkdir(parents=True)
+                names = manifest.get("binaries") or [entry["chatmux-relay"]["name"] for entry in manifest["artifacts"].values()]
+                for name in names:
+                    (directory / name).write_bytes(b"fresh build")
+
+            mode = rc_tui_reuse.detect_supplement_r2(uploader=uploader, endpoint_url="fake", bucket="fake", sha=commit)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=temp, R2_ENDPOINT="fake",
+                       GITHUB_SHA=commit, GITHUB_RUN_ID="42", GITHUB_SERVER_URL="https://github.com",
+                       GITHUB_REPOSITORY="manaflow-ai/cmux", SIGNER="fixture", CMUX_TUI_DARWIN_X86_64="1",
+                       RC_BUILD_MODE="full", RC_REUSE_COMMIT="", RC_REUSE_MANIFEST="manifest.json",
+                       RC_REUSE_X86_COMMIT="", RC_SUPPLEMENT=mode["supplement"], CMUX_R2_ADOPT_WAIT_SECONDS="0",
+                       RC_REPAIR_PREFIXES=mode["repair_prefixes"], MANIFEST_FILENAME=mode["manifest_name"])
+            for step in ("Fetch reused targets from R2 and verify source attestations", "Build manifest and checksums", "Upload to R2"):
+                result = subprocess.run(["bash", "-c", commands[step]], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, f"{step}: {result.stderr} {result.stdout[-500:]}")
+            self.assertIn("base-cmux-tui-manifest.json", (root / "verified").read_text())
+            self.assertEqual(json.loads((original / "manifest.json").read_text()), base)
+            for name, digest in base["binaries"].items():
+                self.assertEqual(_sha((original / name).read_bytes()), digest)
+            for prefix in rc_tui_reuse.PREFIXES:
+                directory = bucket / prefix / commit
+                published = json.loads((directory / "manifest-universal.json").read_text())
+                for name, digest in published.get("binaries", {}).items():
+                    self.assertEqual(_sha((directory / name).read_bytes()), digest)
+                for artifacts in published.get("artifacts", {}).values():
+                    for item in artifacts.values():
+                        self.assertEqual(_sha((directory / item["name"]).read_bytes()), item["sha256"])
+
+            def read_back(url):
+                path = bucket / url.removeprefix("https://files.cmux.com/").split("?", 1)[0]
+                return json.loads(path.read_text()) if path.is_file() else None
+
+            rerun = rc_tui_reuse.inspect_rc_reuse(tree_key="", sha=commit, tree_ready=False, fetch_json=read_back)
+            self.assertEqual(rerun["rc_build_mode"], "skip")
 
     def test_fetch_reused_and_detect_supplement_and_universal_marker(self) -> None:
         base_commit = "a" * 40
@@ -305,12 +424,23 @@ class TestPinAndInstallerUniversalSupplement(unittest.TestCase):
                 "GIT_CONFIG_NOSYSTEM": "1",
             }
             subprocess.run(["git", "init", "-q", "-b", "rc/v2.0.0"], cwd=repo, env=git_env, check=True)
-            for rel in (
+            rels = [
                 "scripts/cmux-next/pin-cmux-tui.sh",
                 "scripts/cmux-next/cmux-tui-build-profiles.json",
                 "scripts/ci/cmux_tui_tree_key.py",
                 "scripts/ci/cmux-tui-darwin-builder",
-            ):
+            ]
+            # The key script may import sibling scripts/ci modules (the ci-stable
+            # overlay's copy imports ci_process_tree): copy every one it reaches.
+            pending = ["scripts/ci/cmux_tui_tree_key.py"]
+            while pending:
+                text = (ROOT / pending.pop()).read_text(encoding="utf-8")
+                for mod in re.findall(r"^\s*(?:from\s+(\w+)\s+import|import\s+(\w+))", text, re.M):
+                    rel = f"scripts/ci/{mod[0] or mod[1]}.py"
+                    if rel not in rels and (ROOT / rel).is_file():
+                        rels.append(rel)
+                        pending.append(rel)
+            for rel in rels:
                 dst = repo / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / rel, dst)
@@ -425,6 +555,93 @@ class TestWorkflowRcWiring(unittest.TestCase):
         self.assertIn("needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal'", jobs["publish"]["if"])
         self.assertIn("needs.tree-preflight.outputs.rc_build_mode != 'x86_64-only'", jobs["publish-tree"]["if"])
         self.assertIn("manifest_name", jobs["publish"]["outputs"])
+
+    def test_rc_nightly_uses_pending_tree_and_early_sentry_upload(self) -> None:
+        nightly = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+        resolve_steps = {s.get("name"): s for s in nightly["jobs"]["resolve-nightly-cmux-tui-client"]["steps"]}
+        pending = resolve_steps["Build the tip while its tree publishes"]
+        self.assertIn("needs.decide.outputs.track == 'rc'", pending["if"])
+        self.assertIn("TRACK", pending["env"])
+        self.assertIn("NIGHTLY_COMPILE_ARCHS", pending["env"])
+
+        app_steps = nightly["jobs"]["build-nightly-app"]["steps"]
+        by_name = {s.get("name"): s for s in app_steps}
+        prefetch = by_name["Prefetch the cmux-tui client while the tree publishes"]
+        self.assertIn("needs.decide.outputs.track == 'rc'", prefetch["if"])
+        self.assertIn("TRACK", prefetch["env"])
+
+        names = [s.get("name") for s in app_steps]
+        self.assertLess(names.index("Upload dSYMs to Sentry"), names.index("Strip unsigned nightly app before transfer"))
+        self.assertLess(names.index("Upload dSYMs to Sentry"), names.index("Bundle the cmux-tui client"))
+
+    def test_await_tree_client_require_x86_64_rejects_arm64_only_manifest(self) -> None:
+        key, commit = "9" * 40, "8" * 40
+        arm_sha, x64_sha = "1" * 64, "2" * 64
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            scripts_dir = tmp / "scripts"
+            scripts_dir.mkdir()
+            shutil.copy2(ROOT / "scripts/cmux-next/await-tree-client.sh", scripts_dir / "await-tree-client.sh")
+            _write_exec(scripts_dir / "pin-cmux-tui.sh", "#!/usr/bin/env bash\nexit 1\n")
+            store = tmp / "store"
+            (store / commit).mkdir(parents=True)
+            (store / commit / "manifest.json").write_text(
+                json.dumps({"commit": commit, "binaries": {"cmux-tui-aarch64-apple-darwin": arm_sha}}),
+                encoding="utf-8",
+            )
+            stubs = tmp / "bin"
+            _write_exec(
+                stubs / "curl",
+                """#!/usr/bin/env python3
+import os, shutil, sys
+args = sys.argv[1:]
+url = next(a for a in args if a.startswith("https://"))
+out = args[args.index("-o") + 1] if "-o" in args else None
+rel = url[len("https://files.cmux.com/cmux-tui/"):].split("?", 1)[0]
+path = os.path.join(os.environ["FAKE_STORE"], rel)
+if not os.path.isfile(path):
+    sys.stdout.write("404")
+    sys.exit(0)
+if out and out != "/dev/null":
+    shutil.copyfile(path, out)
+sys.stdout.write("200")
+""",
+            )
+            env = {
+                **os.environ,
+                "PATH": f"{stubs}:{os.environ['PATH']}",
+                "FAKE_STORE": str(store),
+                "CMUX_TUI_TREE_CLIENT_WAIT_SECONDS": "0",
+                "CMUX_TUI_TREE_REQUIRE_X86_64": "1",
+            }
+            arm_only = subprocess.run(
+                ["bash", str(scripts_dir / "await-tree-client.sh"), key, commit],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(arm_only.returncode, 0, arm_only.stdout + arm_only.stderr)
+
+            (store / commit / "manifest-universal.json").write_text(
+                json.dumps(
+                    {
+                        "commit": commit,
+                        "binaries": {
+                            "cmux-tui-aarch64-apple-darwin": arm_sha,
+                            "cmux-tui-x86_64-apple-darwin": x64_sha,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            univ = subprocess.run(
+                ["bash", str(scripts_dir / "await-tree-client.sh"), key, commit],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(univ.stdout.strip(), commit)
 
 
 if __name__ == "__main__":

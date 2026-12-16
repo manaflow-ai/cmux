@@ -801,7 +801,7 @@ struct PagedTabStrip: View {
             HStack(spacing: m.stripChipIconGap) {
                 switch entry {
                 case .tab(let tab):
-                    Image(systemName: tab.systemImage)
+                    Image(tabsSymbol: tab.systemImage)
                         .font(.system(size: m.stripChipFont - 1, weight: .medium))
                         .opacity(0.75)
                     Text(tab.title.isEmpty ? "Untitled" : tab.title)
@@ -896,7 +896,7 @@ enum ChipMetrics {
         let key = "\(size)|\(weight.rawValue)|\(name)"
         if let width = symbols[key] { return width }
         let symbolWeight: UIImage.SymbolWeight = weight == .regular ? .regular : .medium
-        let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: symbolWeight))
+        let image = TabsKitSymbol.image(name, configuration: UIImage.SymbolConfiguration(pointSize: size, weight: symbolWeight))
         let width = image?.size.width ?? size * 1.2
         symbols[key] = width
         return width
@@ -959,7 +959,7 @@ struct NewTabChipMenu: ViewModifier {
                 if index > 0 { Divider().padding(.leading, 16 + iconColumn + 14) }
                 Button { onPick(option) } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: option.systemImage)
+                        Image(tabsSymbol: option.systemImage)
                             .font(.body)
                             .frame(width: iconColumn)
                         Text(option.title)

@@ -38,7 +38,7 @@ const steerControls = (row: AcpmuxRow) =>
 
 /// A prompt draws as the user typed it, in a bubble at the right; a reply as Markdown.
 export const MessageRow = memo(
-  function MessageRow({ row, replyActions, githubRepository }: RowProps) {
+  function MessageRow({ row, replyActions, githubRepository, sessionId }: RowProps) {
     const t = useT();
     const readOnly = useTranscriptReadOnly();
     if (isVisiblyEmptyMessage(row)) return null;
@@ -179,6 +179,7 @@ export const MessageRow = memo(
               <UserBubble
                 row={row}
                 text={row.text ?? ""}
+                sessionId={sessionId}
                 pending={
                   !readOnly && steerControls(row)
                     ? (actions, queued) => (

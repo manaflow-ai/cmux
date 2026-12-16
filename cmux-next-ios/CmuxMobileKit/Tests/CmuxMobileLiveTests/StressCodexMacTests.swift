@@ -154,7 +154,8 @@ import Testing
     /// seed the list, its Developer switch and control, the Workspaces volatility bench that measures
     /// the fleet's rows (DEBUG only, #74516), and the launch hooks (`ShellView` since the split layout,
     /// #73971). The chat scroll bench (DEBUG only, #74802) may name it in its comments, and its launch
-    /// hook only on its one line. Nothing that draws a chat, a list row or the Feed is among them.
+    /// hook only on its one line. Every bench here must open with `#if DEBUG` (``debugOnlyFiles``).
+    /// Nothing that draws a chat, a list row or the Feed is among them.
     static let stressFiles: [String: [String]] = [
         "CmuxMobileLive/StressCodexMac.swift": [],
         "CmuxMobileLive/StressCodexTurns.swift": [],
@@ -164,11 +165,19 @@ import Testing
         "CmuxMobileSettings/StressMockSection.swift": [],
         "CmuxMobileShell/WorkspacesVolatilityRig.swift": [],
         // Hooks: only these lines (comment lines are not checked).
-        "CmuxMobileShell/ChatBenchLaunch.swift": ["if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })"],
+        "CmuxMobileShell/ChatBenchLaunch.swift": [
+            "if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })",
+            // The bench's open-and-leave pass picks the nth seeded chat.
+            "let seeded = shell.store.workspaces.filter { StressMockPlan.isSeeded($0.id) }",
+        ],
         // Comments only: the chat scroll bench names the stress Mac's stream in its docs, never in code.
         "CmuxMobileAgentChat/ChatScrollBench.swift": ["(comments only)"],
         "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
         "CmuxMobileSettings/SettingsScreen.swift": ["StressMockFleet.switchName", "StressMockSection(store: store)"],
+    ]
+    /// The benches above: compiled out of Release, so a shipped build never names the stress path.
+    static let debugOnlyFiles: Set<String> = [
+        "CmuxMobileShell/WorkspacesVolatilityRig.swift", "CmuxMobileShell/ChatBenchLaunch.swift",
     ]
     static let stressNames = ["StressCodex", "StressMock", "MockCodex", "HarnessName", "codex-mock", "Codex (mock)", "stress.mockAgents"]
 
@@ -185,6 +194,10 @@ import Testing
                 let text = try String(contentsOf: url, encoding: .utf8)
                 let relative = url.path.replacingOccurrences(of: root.path + "/", with: "")
                 if text.contains(mockHarness) { problems.append("\(relative): branches on a mock harness") }
+                if Self.debugOnlyFiles.contains(relative),
+                   !text.split(separator: "\n").prefix(3).contains(where: { $0.hasPrefix("#if ") && $0.contains("DEBUG") }) {
+                    problems.append("\(relative): a bench that names the stress path must open with #if DEBUG")
+                }
                 let named = text.split(separator: "\n").filter { line in Self.stressNames.contains { line.contains($0) } }
                 guard !named.isEmpty else { continue }
                 guard let allowed = Self.stressFiles[relative] else {

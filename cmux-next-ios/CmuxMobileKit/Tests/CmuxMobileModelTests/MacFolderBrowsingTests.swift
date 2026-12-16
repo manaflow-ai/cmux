@@ -24,11 +24,27 @@ import Testing
         return (browsing, backend, access)
     }
 
+    /// T99 (Aziz, 2026-12-15: "the default for folder access on ios should be full"): a new phone's
+    /// first Browse Folders… opens the folders at once, and the Mac records the up-front Allow.
+    @Test func aNewPhoneBrowsesWithoutTheNote() async throws {
+        let (browsing, backend, access) = setUp()
+        #expect(access.choice(for: mac) == .allow)
+        browsing.browse(macID: mac, macName: "Studio")
+        #expect(browsing.asking == nil, "no note")
+        #expect(browsing.browsing == MacFolderBrowsing.Session(macID: mac, macName: "Studio"))
+        let home = try await browsing.open(on: mac, macName: "Studio")
+        #expect(home.path == MockMacFolderHost.home)
+        #expect(backend.folderHost.grants.map { $0.trigger } == [.allowedUpFront])
+        let outside = try await browsing.list("~/Projects/budget-app", on: mac, macName: "Studio")
+        #expect(outside.entries.map(\.name) == ["main.py"], "a folder no workspace is in opens")
+    }
+
     /// T45 (Aziz: "Everything should be allowed by default."): T14's first-use alert stays, as a
-    /// note; its only answer, OK, opens the folders.
+    /// note, once the person turned Allow All Macs off (T99); its only answer, OK, opens the folders.
     @Test func theFirstBrowseShowsTheNoteAndOKOpensTheBrowser() {
         let (browsing, backend, access) = setUp()
         defer { withExtendedLifetime(backend) {} }
+        access.setAllowsAllMacs(false)
         #expect(browsing.offersBrowsing(on: mac))
         browsing.browse(macID: mac, macName: "Studio")
         #expect(browsing.asking == MacFolderBrowsing.Ask(macID: mac, macName: "Studio"))
@@ -48,6 +64,7 @@ import Testing
     @Test func anOKAfterTheNoteClosedStillCounts() {
         let (browsing, backend, access) = setUp()
         defer { withExtendedLifetime(backend) {} }
+        access.setAllowsAllMacs(false)
         browsing.browse(macID: mac, macName: "Studio")
         let shown = browsing.asking
         browsing.asking = nil
@@ -68,7 +85,8 @@ import Testing
     }
 
     @Test func noGrantGoesToTheMacBeforeTheNote() async throws {
-        let (browsing, backend, _) = setUp()
+        let (browsing, backend, access) = setUp()
+        access.setAllowsAllMacs(false)
         await #expect(throws: MacFolderError.self) {
             _ = try await browsing.open(on: mac, macName: "Studio")
         }
@@ -189,7 +207,7 @@ import Testing
         browsing.knownMacs = { ["mac-a", "mac-b", "mac-c"] }
         access.setChoice(.allow, for: "mac-b")
         access.setChoice(.deny, for: "mac-c")
-        access.setAllowsAllMacs(true)
+        #expect(access.allowsAllMacs, "on by default")
         access.setAllowsAllMacs(false)
         await browsing.settleRevokes()
         #expect(Set(backend.folderHost.revokes) == ["mac-a", "mac-c"], "mac-b keeps its own Allow")

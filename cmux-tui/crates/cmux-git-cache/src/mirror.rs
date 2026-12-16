@@ -87,7 +87,7 @@ pub struct Mirrors {
     scope: Arc<cmux_scope::Scope>,
     /// Asks GitHub how big a repository is before its first fill (`expected_fill_bytes`).
     http: Option<reqwest::Client>,
-    /// Whether a first fill and a full repack wait for a quiet host (`quiet`, `Config::quiet_gate`).
+    /// Whether a first fill and all repacks wait for a quiet host (`quiet`, `Config::quiet_gate`).
     quiet_gate: bool,
 }
 
@@ -116,6 +116,11 @@ fn low_priority_git() -> Command {
 }
 
 fn isolated(mut cmd: Command) -> Command {
+    // Both upload-pack and repack launch pack-objects. Bound delta search even if the Mac
+    // becomes busy after admission. Git passes -c to its children, including index-pack.
+    if cfg!(target_os = "macos") {
+        cmd.args(["-c", "pack.threads=2"]);
+    }
     cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -343,42 +348,11 @@ fn clear_partial_writes_older(dir: &Path, older_than: Duration) -> (u64, u64) {
     removed
 }
 
-/// The `objects/pack/pack-*.keep` locks of fetches that ended without writing their refs.
-/// `git fetch` indexes the pack it downloaded under a `fetch-pack PID on HOST` lock and drops the
-/// lock once the refs are written; a fetch killed in between (the fill's 30-minute bound came
-/// during its connectivity walk) leaves the whole, indexed pack locked and no ref reaching it.
-/// fs-agent-lane-34, 2026-11-27: two such 16 GB packs of manaflow-ai/cmux, a mirror with no refs,
-/// 31 GiB of a 252 GB disk, and each fill downloaded the whole repository again. A lock is stale
-/// when its process is gone from this host or it names another host (a VM made from an image);
-/// any other `.keep` (an operator's, git's own) stays.
-fn stale_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects").join("pack")) else { return vec![] };
-    let here = this_host();
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| {
-            std::fs::read_to_string(p).is_ok_and(|text| keep_is_stale(&text, here.as_deref()))
-        })
-        .collect()
-}
-
-/// Whether a `.keep`'s text is a fetch's lock whose fetch is gone (`stale_fetch_keeps`).
-fn keep_is_stale(text: &str, here: Option<&str>) -> bool {
-    let mut words = text.split_whitespace();
-    let (Some("fetch-pack"), Some(pid), Some("on"), Some(host), None) =
-        (words.next(), words.next(), words.next(), words.next(), words.next())
-    else {
-        return false;
-    };
-    let Ok(pid) = pid.parse::<u32>() else { return false };
-    match here {
-        Some(here) if here == host => !process_alive(pid),
-        Some(_) => true,
-        None => false,
-    }
-}
+#[path = "mirror_keep.rs"]
+mod keep;
+#[cfg(test)]
+use keep::keep_is_stale;
+use keep::{cut_fetch_keeps, has_persistent_keep, stale_fetch_keeps};
 
 fn this_host() -> Option<String> {
     #[cfg(unix)]
@@ -598,20 +572,6 @@ impl Evictor {
         }
         (evicted_count, evicted_bytes)
     }
-}
-
-/// What `git fetch` writes in the `.keep` beside a pack until its refs are written.
-const FETCH_KEEP: &[u8] = b"fetch-pack ";
-
-/// The `.keep` files a `git fetch` left on the packs in `dir` (`Mirrors::adopt_cut_fetch_packs`).
-fn cut_fetch_keeps(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir.join("objects/pack")) else { return Vec::new() };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "keep"))
-        .filter(|p| std::fs::read(p).is_ok_and(|b| b.starts_with(FETCH_KEEP)))
-        .collect()
 }
 
 /// How a watched fetch ended.
@@ -1049,6 +1009,10 @@ impl Mirrors {
         limit: Duration,
     ) -> Fetched {
         with_auth(&mut cmd, authorization);
+        // `index-pack` inflates every blob under `core.bigFileThreshold` (512 MB by default) whole to
+        // hash it; on a 16 GB mini a whole-repository fill held a 3 GB footprint (2026-12-12,
+        // `quiet`). Streaming every blob over 64 MB bounds it; a background fill has no hurry.
+        cmd.args(["-c", "core.bigFileThreshold=64m"]);
         cmd.arg("-C").arg(dir).args(["fetch", "--quiet", "--no-write-fetch-head", "--prune"]);
         cmd.arg(url).args(REFSPECS);
         if !crate::room::has_room(dir) {
@@ -1231,6 +1195,11 @@ impl Mirrors {
         if Self::partial_only(&dir) {
             return;
         }
+        // A filled mirror's refresh is an optimisation (clones are served from what it holds and
+        // upstream for the rest): while the machine is busy it waits for the next miss.
+        if Self::filled(&dir) && busy() {
+            return;
+        }
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1267,11 +1236,13 @@ impl Mirrors {
         let gate = self.quiet_gate;
         self.scope.spawn_until_cancelled("fill mirror", async move {
             let mut refused = false;
-            // A first fill downloads and indexes the whole repository: on an interactive Mac it
-            // waits for a quiet host (`quiet`), and the wait is no cut fill.
-            if !Self::filled(&dir)
-                && let Err(why) = Self::host(gate).await.quiet()
-            {
+            // A deferred fill keeps its normal retry interval without counting as a failed fetch.
+            let admission = if Self::filled(&dir) {
+                crate::quiet::Host::refresh(gate)
+            } else {
+                Self::host(gate).await.quiet()
+            };
+            if let Err(why) = admission {
                 eprintln!("git-cache: fill {} waits for a quiet host: {why}", dir.display());
                 let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(f) = fills.get_mut(&dir) {
@@ -1349,13 +1320,16 @@ impl Mirrors {
                     let _ = std::fs::write(dir.join(FILLED), b"");
                     Self::touch(&dir);
                     Self::drop_kept_refs(&dir).await;
-                    let host = Self::host(gate).await;
-                    let plan = after_fill(fresh, &host, &pack_sizes(&dir));
-                    if plan != Consolidate::None {
-                        // No keep writes while git rewrites the packs: a failed keep clears every
-                        // partial write, the repack's own `.tmp-*` pack among them.
+                    let sizes = pack_sizes(&dir);
+                    if fresh || consolidation(&sizes) != Consolidate::None {
+                        // A failed keep clears partial writes, including a repack's temporary
+                        // pack. Sample the host after waiting for the keep to finish.
                         let _keeps = keep_lock.lock().await;
-                        Self::consolidate(&dir, plan, host.bitmaps()).await;
+                        let host = Self::host(gate).await;
+                        let plan = after_fill(fresh, &host, &sizes);
+                        if plan != Consolidate::None {
+                            Self::consolidate(&dir, plan, &host).await;
+                        }
                     }
                 }
                 (ok, fetched == Fetched::NoRoom)
@@ -1528,7 +1502,16 @@ impl Mirrors {
     /// clear the repack's `.tmp-*` pack mid-write. gcp-codex-lane-5, 2026-11-28 13:33: the only
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
-    async fn consolidate(dir: &Path, plan: Consolidate, bitmaps: bool) {
+    async fn consolidate(dir: &Path, plan: Consolidate, host: &crate::quiet::Host) {
+        let plan = if plan == Consolidate::Full && has_persistent_keep(dir) {
+            eprintln!(
+                "git-cache: {} downgrading Full repack to Geometric: persistent .keep pack present",
+                dir.display()
+            );
+            Consolidate::Geometric
+        } else {
+            plan
+        };
         let sizes = pack_sizes(dir);
         let largest = sizes.iter().copied().max().unwrap_or(0);
         // A repack writes its new pack beside the old ones before it drops them.
@@ -1541,11 +1524,22 @@ impl Mirrors {
             eprintln!("git-cache: repack not started: {}", crate::room::why_not_for(dir, need));
             return;
         }
+        // A repack is housekeeping: while the machine is busy (CPU busy or iowait high) it waits for
+        // the next fill. A `repack -a -d --write-bitmap-index` ran 20+ minutes beside 16 gits on a
+        // machine at load 65 on 15 cores.
+        if busy() {
+            eprintln!("git-cache: {} repack skipped: machine busy", dir.display());
+            return;
+        }
+        // On an interactive Mac even a failed or no-op roll-up must not repeat on every fill.
+        if host.interactive && !claim_repack(dir, SystemTime::now()) {
+            return;
+        }
         let before = pack_bytes(dir);
         let mut cmd = low_priority_git();
         cmd.arg("-C").arg(dir);
         match plan {
-            Consolidate::Full if bitmaps => {
+            Consolidate::Full if host.bitmaps() => {
                 cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"])
             }
             Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--no-write-bitmap-index"]),
@@ -1566,67 +1560,105 @@ impl Mirrors {
     }
 }
 
-/// How a filled mirror's packs are rewritten after a fill. Every fill of a filled mirror adds
-/// one increment pack (gcp-codex-lane-5, 2026-11-28: 72 in 8 hours, 3.5 GiB beside the 17 GiB
-/// pack), and `gc.auto=0` means git never rolls them up; a whole kept or refetched clone adds
-/// the repository again (fs-agent-lane-20: 77.7 GB for a 17 GiB repository).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Consolidate {
-    None,
-    /// Roll the small packs into one (`repack --geometric=2`); the big pack stays as it is.
-    Geometric,
-    /// One pack with a bitmap (`repack -a -d`): drops what several packs hold twice.
-    Full,
+/// CPU % (user+system, no iowait) above which background git waits; never a load average.
+const BUSY_CPU_PCT: f64 = 90.0;
+/// iowait % above which background git waits: the disk is the short resource, not the CPU.
+const BUSY_IOWAIT_PCT: f64 = 30.0;
+/// The shortest span a CPU reading covers; a call inside it reuses the last verdict.
+pub(crate) const BUSY_WINDOW: Duration = Duration::from_secs(2);
+
+pub(crate) fn is_busy(cpu_pct: f64, iowait_pct: f64) -> bool {
+    cpu_pct >= BUSY_CPU_PCT || iowait_pct >= BUSY_IOWAIT_PCT
 }
 
-/// Increment packs a mirror keeps before they are rolled up.
-const MAX_PACKS: usize = 16;
+/// How long the first reading waits for a second, so it judges a real span.
+const BUSY_FIRST_SETTLE: Duration = Duration::from_millis(200);
 
-/// What a mirror whose unkept packs are `sizes` bytes needs: `Full` once the packs beside the
-/// largest hold a quarter of its size (a second copy of the repository, or a day of increments),
-/// `Geometric` past `MAX_PACKS` packs, else nothing.
-fn consolidation(sizes: &[u64]) -> Consolidate {
-    let largest = sizes.iter().copied().max().unwrap_or(0);
-    let rest = sizes.iter().sum::<u64>().saturating_sub(largest);
-    if sizes.len() >= 2 && rest > largest / 4 {
-        Consolidate::Full
-    } else if sizes.len() > MAX_PACKS {
-        Consolidate::Geometric
-    } else {
-        Consolidate::None
+type BusyState = Option<(std::time::Instant, crate::cpu::Ticks, bool)>;
+
+/// The verdict from the kept reading and a new one; a call inside `BUSY_WINDOW` reuses the last.
+fn busy_step(
+    last: &mut BusyState,
+    at: std::time::Instant,
+    read: &mut dyn FnMut() -> Option<crate::cpu::Ticks>,
+    settle: Duration,
+) -> bool {
+    let Some(now) = read() else {
+        return false;
+    };
+    match *last {
+        Some((then, _, verdict)) if at.duration_since(then) < BUSY_WINDOW => verdict,
+        Some((_, ticks, _)) => {
+            let verdict = crate::cpu::split(&ticks, &now).is_some_and(|(c, io)| is_busy(c, io));
+            *last = Some((at, now, verdict));
+            verdict
+        }
+        None => {
+            std::thread::sleep(settle);
+            let verdict = read()
+                .and_then(|later| crate::cpu::split(&now, &later))
+                .is_some_and(|(c, io)| is_busy(c, io));
+            *last = Some((at, now, verdict));
+            verdict
+        }
     }
 }
 
-/// The rewrite after a finished fill. A server rewrites a first fill into one pack with a bitmap
-/// (`Full`). An interactive Mac does not: its first fill is already one pack, and rewriting every
-/// object of a 4.37M-object repository is the cost the person pays (`quiet`). There a needed
-/// `Full` runs only on a quiet host, and otherwise the increments are rolled up (`Geometric`),
-/// which rewrites only the small packs.
-fn after_fill(fresh: bool, host: &crate::quiet::Host, sizes: &[u64]) -> Consolidate {
-    let plan = if fresh && !host.interactive { Consolidate::Full } else { consolidation(sizes) };
-    if plan == Consolidate::Full && host.quiet().is_err() {
-        return if sizes.len() > MAX_PACKS { Consolidate::Geometric } else { Consolidate::None };
+/// Whether CPU, disk or RAM is short now (false when unreadable).
+pub(crate) fn busy() -> bool {
+    use std::sync::Mutex;
+    if cfg!(target_os = "macos") {
+        return crate::busy_mac::busy();
     }
-    plan
+    static LAST: Mutex<BusyState> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    busy_step(&mut last, std::time::Instant::now(), &mut crate::cpu::ticks, BUSY_FIRST_SETTLE)
+        || crate::busy_mac::short_of_memory(crate::cpu::free_memory_pct())
 }
 
-/// Sizes of the mirror's `objects/pack/*.pack` files git may rewrite (no `.keep` beside them).
-fn pack_sizes(dir: &Path) -> Vec<u64> {
-    let pack = dir.join("objects").join("pack");
-    let Ok(entries) = std::fs::read_dir(&pack) else { return vec![] };
-    entries
-        .flatten()
-        .filter_map(|e| {
-            let path = e.path();
-            let name = path.file_name()?.to_str()?;
-            (name.starts_with("pack-")
-                && name.ends_with(".pack")
-                && !path.with_extension("keep").exists())
-            .then(|| e.metadata().ok().map(|m| m.len()))
-            .flatten()
-        })
-        .collect()
+#[cfg(test)]
+mod busy_tests {
+    use super::{BusyState, busy_step, is_busy};
+    use std::time::{Duration, Instant};
+
+    /// F1: the first call must judge a real span, not say "not busy" because it has nothing to compare.
+    #[test]
+    fn the_first_sample_under_existing_load_is_busy() {
+        // idle ticks barely move, user ticks jump: a pinned CPU
+        let mut reads =
+            vec![[1000, 0, 1000, 5000, 0, 0, 0, 0], [1900, 0, 1100, 5010, 0, 0, 0, 0]].into_iter();
+        let mut last: BusyState = None;
+        assert!(busy_step(&mut last, Instant::now(), &mut || reads.next(), Duration::ZERO));
+        assert!(last.is_some(), "the verdict is kept for the next call");
+    }
+
+    #[test]
+    fn the_first_sample_on_an_idle_host_is_not_busy() {
+        let mut reads =
+            vec![[1000, 0, 1000, 5000, 0, 0, 0, 0], [1010, 0, 1010, 6000, 0, 0, 0, 0]].into_iter();
+        let mut last: BusyState = None;
+        assert!(!busy_step(&mut last, Instant::now(), &mut || reads.next(), Duration::ZERO));
+    }
+
+    #[test]
+    fn an_unreadable_host_is_never_busy() {
+        let mut last: BusyState = None;
+        assert!(!busy_step(&mut last, Instant::now(), &mut || None, Duration::ZERO));
+    }
+
+    #[test]
+    fn cpu_and_disk_are_judged_apart() {
+        assert!(is_busy(95.0, 0.0));
+        assert!(is_busy(10.0, 40.0));
+        assert!(!is_busy(89.0, 29.0));
+        // A machine at load 65 on 15 cores with idle CPU and quiet disk is not busy.
+        assert!(!is_busy(25.0, 1.0));
+    }
 }
+
+#[path = "mirror_repack.rs"]
+mod repack;
+use repack::{Consolidate, after_fill, claim_repack, consolidation, pack_sizes};
 
 #[cfg(test)]
 mod tests {
@@ -1773,8 +1805,8 @@ mod tests {
 
     /// Leo's Mac, 2026-12-10: a finished first fill of manaflow-ai/cmux was followed by a full
     /// repack with a bitmap over all 4.37M objects. On an interactive Mac a first fill is left as
-    /// the one pack it wrote; a needed full rewrite waits for a quiet host and rolls up only the
-    /// increments meanwhile. A server keeps its full repack with a bitmap.
+    /// the one pack it wrote; both kinds of rewrite wait for a quiet host.
+    /// A server keeps its full repack with a bitmap.
     #[test]
     fn an_interactive_mac_never_rewrites_the_whole_repository_while_in_use() {
         use crate::quiet::Host;
@@ -1783,14 +1815,16 @@ mod tests {
         let busy = Host {
             interactive: true,
             user_idle: Some(Duration::ZERO),
-            load1: Some(38.5),
+            cpu_pct: Some(97.0),
             cpus: 15,
+            free_memory_pct: Some(60),
         };
         let quiet = Host {
             interactive: true,
             user_idle: Some(Duration::from_secs(3600)),
-            load1: Some(1.0),
+            cpu_pct: Some(5.0),
             cpus: 15,
+            free_memory_pct: Some(60),
         };
         // Before: every first fill ended in `repack -a -d --write-bitmap-index`.
         assert_eq!(after_fill(true, &Host::SERVER, &[17 * G]), Consolidate::Full);
@@ -1802,18 +1836,20 @@ mod tests {
         assert_eq!(after_fill(false, &busy, &[17 * G, 17 * G]), Consolidate::None);
         assert_eq!(after_fill(false, &quiet, &[17 * G, 17 * G]), Consolidate::Full);
         assert!(!quiet.bitmaps());
-        // Many increments and a second copy on a busy Mac: only the small packs are rolled up.
+        // Many increments and a second copy on a busy Mac: defer the entire rewrite.
         let mut many = vec![17 * G, 6 * G];
         many.extend(std::iter::repeat_n(50 * M, 20));
-        assert_eq!(after_fill(false, &busy, &many), Consolidate::Geometric);
-        // The increments alone roll up as before, busy or not.
+        assert_eq!(after_fill(false, &busy, &many), Consolidate::None);
+        // The increments alone roll up only when quiet.
         let mut lane5 = vec![17 * G];
         lane5.extend(std::iter::repeat_n(50 * M, 72));
-        assert_eq!(after_fill(false, &busy, &lane5), Consolidate::Geometric);
+        assert_eq!(after_fill(false, &busy, &lane5), Consolidate::None);
+        assert_eq!(after_fill(false, &quiet, &lane5), Consolidate::Geometric);
+        assert_eq!(after_fill(false, &Host::SERVER, &lane5), Consolidate::Geometric);
     }
 
     #[tokio::test]
-    async fn a_full_rewrite_without_bitmaps_leaves_one_pack_and_no_bitmap() {
+    async fn a_full_rewrite_without_bitmaps_leaves_one_pack_and_no_bitmap() -> std::io::Result<()> {
         let up = tempfile::tempdir().unwrap();
         sh_git(up.path(), &["init", "-q", "-b", "main"]);
         std::fs::write(up.path().join("a"), "a").unwrap();
@@ -1854,7 +1890,13 @@ mod tests {
             ],
         );
         assert_eq!(packs(mirror.path()).len(), 2);
-        Mirrors::consolidate(mirror.path(), Consolidate::Full, false).await;
+        let mac = crate::quiet::Host { interactive: true, ..crate::quiet::Host::SERVER };
+        // A previous attempt left the same layout. Another fill must not rewrite it yet.
+        assert!(claim_repack(mirror.path(), SystemTime::now()));
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, &mac).await;
+        assert_eq!(packs(mirror.path()).len(), 2);
+        std::fs::remove_file(mirror.path().join(repack::LAST_REPACK))?;
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, &mac).await;
         assert_eq!(packs(mirror.path()).len(), 1);
         let bitmaps = std::fs::read_dir(mirror.path().join("objects/pack"))
             .unwrap()
@@ -1862,6 +1904,7 @@ mod tests {
             .filter(|e| e.path().extension().is_some_and(|x| x == "bitmap"))
             .count();
         assert_eq!(bitmaps, 0);
+        Ok(())
     }
 
     #[tokio::test]
@@ -1895,7 +1938,7 @@ mod tests {
         let n = packs(mirror.path()).len();
         assert!(n >= 3, "{n} packs");
         assert_eq!(pack_sizes(mirror.path()).len(), n);
-        Mirrors::consolidate(mirror.path(), Consolidate::Full, true).await;
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, &crate::quiet::Host::SERVER).await;
         assert_eq!(packs(mirror.path()).len(), 1);
         assert_eq!(sh_git(mirror.path(), &["rev-list", "--count", "main"]), "4");
         // A pack with a `.keep` beside it is not counted as one git may rewrite.
@@ -2309,3 +2352,7 @@ mod tests {
         assert!(!abandoned.exists());
     }
 }
+
+#[cfg(test)]
+#[path = "mirror_keep_tests.rs"]
+mod keep_tests;
