@@ -63,6 +63,7 @@ pub(super) const LEGACY_ALLOWED: [&str; 81] = [
     "api-describe",
     "api-list",
     "api-llms",
+    "describe-api",
     "cloud-attachment-read",
     "cloud-conversation-history",
     "cloud-conversation-run",
