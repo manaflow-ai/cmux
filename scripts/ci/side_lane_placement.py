@@ -307,7 +307,9 @@ def _live_role_label(label: str, runners: Sequence[Mapping[str, Any]] | None, ro
 # gui_overflow(): the largest Blacksmith macOS size that starts them now, this one last.
 GUI_OVERFLOW = cascade.SMALL
 # The jobs that take the GUI and session routes, and so gui_overflow (cmux-next.yml).
-GUI_JOBS = ("swift-test", "daemon-test", "generated-files")
+# cmux-scheme-compile runs the crash gate in the same job, so it needs the same
+# logged-in display session as the GUI suites.
+GUI_JOBS = ("cmux-scheme-compile", "swift-test", "daemon-test", "generated-files")
 
 
 def gui_overflow(env: Mapping[str, str], live: Mapping[str, int] | None, waiting: Mapping[str, int] | None,
@@ -424,7 +426,7 @@ SESSION_SPILL_JOBS = ("daemon-test", "generated-files")
 # These jobs need a logged-in GUI session for their Mac fallback. A packed side
 # runner can execute each run step through overmacd when the owned GUI and
 # session labels have no room.
-OVERMAC_JOBS = ("swift-test", "daemon-test", "generated-files")
+OVERMAC_JOBS = ("cmux-scheme-compile", "swift-test", "daemon-test", "generated-files")
 
 
 def _queue_depth(online: int, idle: int, queued: int) -> float:

@@ -47,7 +47,7 @@ SIDE = "glaeda-side-light-xcode-26.6"
 GUI = "glaeda-gui-std-xcode-26.6"
 CASCADED = ("fast-tier", "swift-canary", "cmux-scheme-compile", "release-compile")
 PROMOTE = "glaeda-promote-side-trusted-std-xcode-26.6"
-GUI_JOBS = ("swift-test", "daemon-test", "generated-files")
+GUI_JOBS = ("cmux-scheme-compile", "swift-test", "daemon-test", "generated-files")
 ALL_JOBS = "fast-tier swift-canary cmux-scheme-compile release-compile swift-test daemon-test generated-files"
 NOW = dt.datetime(2026, 10, 19, 22, 0, tzinfo=dt.timezone.utc)
 BOT = "github-actions[bot]"

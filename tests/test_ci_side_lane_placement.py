@@ -43,7 +43,7 @@ GUI = "glaeda-gui-std-xcode-26.6"
 # #61222 (RFD 0185): the workflow routes read the unified mac-* labels; the runners above keep the old ones too.
 SIDE_ROUTE = "mac-std"
 GUI_ROUTE = "mac-gui"
-GUI_JOBS = ("swift-test", "daemon-test", "generated-files")
+GUI_JOBS = ("cmux-scheme-compile", "swift-test", "daemon-test", "generated-files")
 # What fromJSON(vars.RUNNER_POOLS).macos_26_large reads (github_context takes each pool's first member).
 LARGE_POOL = json.loads((Path(__file__).resolve().parents[1] / ".github/runners.json").read_text())["pools"]["macos_26_large"]["members"][0]
 # glaeda#1530: jobs that need a logged-in session but not the console gui token. They take the
