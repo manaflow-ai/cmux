@@ -451,20 +451,51 @@ final class TerminalSurfaceView: UIView {
     /// twice: on demand only (a Copy).
     func screenRows() -> TerminalScreenRows? {
         guard let surface else { return nil }
-        func read(rectangle: Bool) -> String? {
-            let selection = ghostty_selection_s(
-                top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
-                bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
-                rectangle: rectangle
-            )
-            var text = ghostty_text_s()
-            guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
-            defer { ghostty_surface_free_text(surface, &text) }
-            guard let pointer = text.text, text.text_len > 0 else { return "" }
-            return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
-        }
-        guard let rectangle = read(rectangle: true), let logical = read(rectangle: false) else { return nil }
+        guard let rectangle = Self.screenText(surface, rectangle: true),
+              let logical = Self.screenText(surface, rectangle: false) else { return nil }
         return TerminalScreenRows(rectangle: rectangle, logical: logical, columns: grid.columns)
+    }
+
+    /// The whole screen as text, in one read under the surface lock (any thread).
+    private nonisolated static func screenText(_ surface: ghostty_surface_t, rectangle: Bool) -> String? {
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_SCREEN, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: rectangle
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let pointer = text.text, text.text_len > 0 else { return "" }
+        return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
+    }
+
+    /// Every row's text (`TerminalScreenRows` without its soft wraps), read on the output queue
+    /// behind every batch fed so far, never on the main thread: the read walks every row held
+    /// and splits the text into rows, so it takes as long as the history is. Read on the main
+    /// thread after a replay, it held the page still for longer with every older-rows fetch.
+    /// `completion` runs on the main thread; false (and no completion) without a surface.
+    func readScreenRows(completion: @escaping @MainActor (TerminalScreenRows?) -> Void) -> Bool {
+        guard let surface else { return false }
+        let ref = SurfaceRef(surface)
+        let done = RowsCallback(body: completion)
+        outputQueue.async {
+            #if DEBUG
+            let began = CACurrentMediaTime()
+            #endif
+            let rows = TerminalSurfaceView.screenText(ref.surface, rectangle: true).map { TerminalScreenRows(rectangle: $0) }
+            #if DEBUG
+            let ended = CACurrentMediaTime()
+            #endif
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                #if DEBUG
+                TerminalScrollProbe.shared?.worked("read-rows", start: began, end: ended, cpuMs: (ended - began) * 1000,
+                                                   at: rows?.count ?? 0, thread: "output queue")
+                #endif
+                done.body(rows)
+            } }
+        }
+        return true
     }
 
     /// The grid's padding inside the surface (points): where cell (0, 0) starts.
@@ -1039,6 +1070,11 @@ private struct MainCallback: @unchecked Sendable {
     let body: @MainActor () -> Void
     init(_ body: @escaping @MainActor () -> Void) { self.body = body }
     @MainActor func run() { body() }
+}
+
+/// The rows read on the output queue, carried back to the main thread.
+private struct RowsCallback: @unchecked Sendable {
+    let body: @MainActor (TerminalScreenRows?) -> Void
 }
 
 struct SurfaceRef: @unchecked Sendable {

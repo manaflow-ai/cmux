@@ -1736,6 +1736,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                     rebuildTouched = false
                 }
                 rebuildBroughtOlderRows = rebuild?.olderRows ?? olderFetchOut
+                replayRows = nil
+                replayRowsEpoch &+= 1
+                placeAwaitsRows = false
                 rebuildAwaitsReport = false
                 olderFetchOut = false
                 let held = !model.isTUI && document != nil && gestureOwnsPage && scroll.isInteracting
@@ -2226,7 +2229,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// document is measured again, and the offset moves by as much as those rows moved in
     /// it, under the finger. The still over them moves the same way and goes once a frame of
     /// the new rows covers the page.
-    private func placeRebuiltRows() {
+    private func placeRebuiltRows(late: Bool = false) {
+        // The reader's rows are looked for in every row of the replay: read off the main
+        // thread, and placed when the read is back (the still stays over the page meanwhile).
+        if !late, rebuild != nil, readingMark != nil, !model.isTUI, cell.height > 0, !replayRowsReady() {
+            placeAwaitsRows = true
+            return
+        }
         rebuildAwaitsReport = false
         readingMarkAwaitsReport = false
         guard let rebuild else { return }
@@ -2248,7 +2257,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         var found = "by the end"
         if let mark {
             let reader = rowReader
-            let screen = measured("place-read-rows") { surface.screenRows() }
+            let screen = takeReplayRows("place-read-rows")
             let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
             if let hit = measured("place-find", { placed.find(totalRows: total, rowText: { row in
                 if let screen, row < screen.count { return screen.rows[row] }
@@ -2310,13 +2319,60 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
     }
 
+    /// The replay's rows as text, for the search that puts a reader back on theirs: read off the
+    /// main thread (`TerminalSurfaceView.readScreenRows`). Nil: not asked for since the reset.
+    private var replayRows: (back: Bool, rows: TerminalScreenRows?)?
+    /// Counts resets: a read that comes back after the next one is the last mirror's.
+    private var replayRowsEpoch = 0
+    /// The place is due and waits for the rows alone.
+    private var placeAwaitsRows = false
+
+    /// Whether the replay's rows are at hand; asks for them otherwise (once), and the place
+    /// that waits for them (`placeAwaitsRows`) is put back when they come.
+    private func replayRowsReady() -> Bool {
+        if let asked = replayRows { return asked.back }
+        let epoch = replayRowsEpoch
+        replayRows = (false, nil)
+        let asked = surface.readScreenRows { [weak self] rows in
+            guard let self, self.replayRowsEpoch == epoch, self.replayRows?.back == false else { return }
+            self.replayRows = (true, rows)
+            guard self.placeAwaitsRows else { return }
+            if self.rebuildAwaitsReport {
+                self.placeRebuiltRows()
+            } else if self.readingMarkAwaitsReport {
+                self.restoreReadingMark()
+                self.updateDocument()
+                self.applyScroll()
+            }
+        }
+        if !asked { replayRows = (true, nil) }
+        return !asked
+    }
+
+    /// The rows read for this replay, once. `late` (a deadline places the reader now): the
+    /// rows are read here when the read is not back, as they were before it left the main thread.
+    private func takeReplayRows(_ late: StaticString) -> TerminalScreenRows? {
+        defer {
+            replayRows = nil
+            placeAwaitsRows = false
+        }
+        if let asked = replayRows, asked.back { return asked.rows }
+        return measured(late) { surface.screenRows() }
+    }
+
     /// The reset being replayed is an older-rows fetch's (its rows are counted from the end).
     private var rebuildBroughtOlderRows = false
     /// A place is waiting and the replay that places it is in (or overdue).
     private var restoreDue: Bool { readingMark != nil || (pendingRestore != nil && !olderRowsAsked) }
 
     /// The reset's replay is parsed: put a reader back on their rows.
-    private func restoreReadingMark() {
+    private func restoreReadingMark(late: Bool = false) {
+        // As `placeRebuiltRows`: a place inside the rows replayed waits for the rows' text.
+        if !late, !model.isTUI, !scrollView.isTracking, !scrollView.isDecelerating, let mark = pendingRestore?.mark ?? readingMark,
+           scrollbar.total >= mark.rowsFromEnd, !replayRowsReady() {
+            placeAwaitsRows = true
+            return
+        }
         let pending = pendingRestore ?? readingMark.map { TerminalScrollRestore(mark: $0, fromEnd: rebuildBroughtOlderRows) }
         readingMark = nil
         pendingRestore = nil
@@ -2332,7 +2388,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // clamped to the grid; round 9): the rows far from the end are found
         // by their text too, so output during the drop cannot push the reader
         // down (T-LIFE-09/15). Rows past the read's trimmed end use the reader.
-        let screen = measured("restore-read-rows") { surface.screenRows() }
+        let screen = total >= restore.mark.rowsFromEnd ? takeReplayRows("restore-read-rows") : nil
         let session = model.session
         guard let anchor = measured("restore-find", { restore.replayed(totalRows: total, rowText: { row in
             if let screen, row < screen.count { return screen.rows[row] }
@@ -2446,12 +2502,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             self.outputSinceProbe = true
             self.originScanDue = true
             if self.rebuildKeepsPage {
-                self.placeRebuiltRows()
+                self.placeRebuiltRows(late: true)
             } else {
                 self.rebuild = nil
                 self.updateDocument()
                 if self.restoreDue {
-                    self.restoreReadingMark()
+                    self.restoreReadingMark(late: true)
                     self.updateDocument()
                 }
             }
@@ -2513,6 +2569,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 updateDocument()
             }
             if rebuildAwaitsReport || readingMarkAwaitsReport { armReportFallback() }
+            // The rows' text for the search, asked for now: it is read while the report comes.
+            if (rebuildAwaitsReport && readingMark != nil) || readingMarkAwaitsReport { _ = replayRowsReady() }
             probeNote(String(format: "replay laid out: state=%@ off=%.0f of %.0f, %d rows, restore %@; %@", String(describing: scroll.state), scrollView.contentOffset.y, maxOffsetY, scrollbar.total, readingMarkAwaitsReport ? "at the next report" : "none", probeTopRow))
             // The mirror was reset and replayed: an open find searches the new rows.
             finder.rowsReplaced()
@@ -2684,9 +2742,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 }
             }
             if self.rebuildAwaitsReport {
-                self.placeRebuiltRows()
+                self.placeRebuiltRows(late: true)
             } else if self.restoreDue {
-                self.restoreReadingMark()
+                self.restoreReadingMark(late: true)
                 self.updateDocument()
                 self.applyScroll()
             }
