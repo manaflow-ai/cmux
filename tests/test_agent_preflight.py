@@ -354,6 +354,7 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="agent-preflight-fetch-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         work = self.tmp / "work"
+        self.work = work
         work.mkdir()
         _git(work, "init", "-q", "-b", "feat-cmux-next")
         for index in range(3):
@@ -439,6 +440,32 @@ class AgentPreflightHeadFetchTests(unittest.TestCase):
     def test_compare_api_failure_deepens_to_the_merge_base(self) -> None:
         self._assert_reaches_merge_base(None, self.head)
 
+    def test_head_that_merged_base_deepens_a_shallow_base_tip(self) -> None:
+        # A PR can merge the current base into its branch. The base then sits at
+        # the head's second parent, and the fast path's depth-one base fetch
+        # leaves that tip shallow. The parity step must deepen it before using
+        # BASE..HEAD, or old base commits are judged as part of the PR.
+        _git(self.work, "checkout", "-q", "pr")
+        _git(self.work, "merge", "--no-ff", "-q", "feat-cmux-next", "-m", "merge current base")
+        self.head = _git(self.work, "rev-parse", "HEAD")
+        _git(self.work, "push", "-q", str(self.remote), "HEAD:refs/pull/7/head")
+        proc, checkout, _ = self._run_step(f"{self.base} 1", self.head)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        reached = subprocess.run(
+            ["git", "-C", str(checkout), "merge-base", self.base, self.head],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(reached.stdout.strip(), self.base, reached.stderr)
+        self.assertEqual(
+            subprocess.run(
+                ["git", "-C", str(checkout), "rev-parse", "--verify", f"{self.base}^"],
+                capture_output=True,
+                text=True,
+            ).returncode,
+            0,
+        )
+
     def test_unrelated_history_fails_loudly_as_infra(self) -> None:
         other = self.tmp / "other"
         other.mkdir()
@@ -467,6 +494,8 @@ class AgentPreflightWorkflowContractTests(unittest.TestCase):
         self.assertIn('--deepen="$deepen"', run)
         self.assertIn('echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"', run)
         self.assertIn('diff --name-only --diff-filter=ACMRT "$merge_base" "$HEAD_SHA"', run)
+        self.assertIn('git -C pr-head rev-parse --git-path shallow', run)
+        self.assertIn('grep -Fqx "$1" "$shallow_file"', run)
         # The registry check reads every workflow and test, so a change that triggers it checks them out.
         self.assertIn("printf '%s/\\n' .github ci tests scripts", run)
         check = steps["Run parity checks and publish agent-preflight Check Run"]
