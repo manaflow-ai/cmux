@@ -5780,7 +5780,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [published-build, nightly-next-variant-from-r2]
+    needs: [decide, published-build, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
     permissions:
       contents: read
@@ -5885,7 +5885,7 @@ jobs:
   # Why: jobs/generate-nightly-deltas.md
   generate-nightly-deltas:
     environment: *release-environment
-    needs: [resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
+    needs: [decide, resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
       contents: read
