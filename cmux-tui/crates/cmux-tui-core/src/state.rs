@@ -33,6 +33,7 @@ pub(crate) mod classic_import_router;
 mod classic_import_tests;
 #[cfg(test)]
 mod closed_browser_history_tests;
+pub(crate) mod closed_frontend_browser;
 pub(crate) mod closed_history;
 pub(crate) mod closed_history_delete;
 pub(crate) mod closed_history_privacy;
@@ -178,6 +179,8 @@ pub(crate) mod tab_state_store;
 pub(crate) mod tabs;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod frontend_browser_owner_tests;
 pub(crate) mod values;
 #[cfg(test)]
 mod window_record_damaged_tests;

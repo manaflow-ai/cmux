@@ -376,7 +376,7 @@ impl Mux {
             let created = self.new_conversation_tab_as(actor, target, record, None, None, None)?;
             return Ok(Some(created.surface.id));
         }
-        let Some(record) = super::closed_history::frontend_browser_record(tab) else {
+        let Some(record) = super::closed_frontend_browser::frontend_browser_record(tab) else {
             return Ok(None);
         };
         let surface = self.new_frontend_browser_tab_split_as(actor, split, record, None)?.id;
