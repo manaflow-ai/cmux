@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import pr_router  # noqa: E402
+import ios_rust_route  # noqa: E402
 
 NAME = "ios-link-ffi-linux.yml"
 # Any source file of the FFI crate (pane_filter.rs itself went with the #56982 undo).
@@ -44,8 +45,14 @@ def _workspace_deps(crate: Path) -> dict:
         manifest = parent / "Cargo.toml"
         if manifest.is_file():
             data = tomllib.loads(manifest.read_text(encoding="utf-8"))
-            if "workspace" in data:
-                return {"root": parent, "deps": data["workspace"].get("dependencies", {})}
+            workspace = data.get("workspace")
+            if isinstance(workspace, dict):
+                return {"root": parent, "deps": workspace.get("dependencies", {})}
+            if isinstance(workspace, str):
+                root = (parent / workspace).resolve()
+                root_data = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+                if isinstance(root_data.get("workspace"), dict):
+                    return {"root": root, "deps": root_data["workspace"].get("dependencies", {})}
         if parent == ROOT:
             break
     return {"root": crate, "deps": {}}
@@ -161,7 +168,7 @@ class FfiClosureCovered(unittest.TestCase):
     def test_every_path_dependency_of_the_ffi_routes_it(self) -> None:
         config = pr_router.load_manifest()[NAME]
         closure = ffi_closure()
-        self.assertIn("cmux-tui/crates/cmux-cloud-handlers", closure)
+        self.assertIn("cmux-tui/crates/cmux-wg", closure)
         missing = {}
         for crate in closure:
             probe = [f"{crate}/src/lib.rs"]
@@ -171,6 +178,14 @@ class FfiClosureCovered(unittest.TestCase):
                 missing[crate] = gaps
         self.assertEqual(missing, {}, "add `<crate>/**` to ios-link-ffi-linux.yml's paths and affects in "
                                       "scripts/ci/pr_router.json")
+
+    def test_generated_joined_workspace_route_is_current(self) -> None:
+        self.assertEqual(ios_rust_route.diff(), {})
+        config = pr_router.load_manifest()[NAME]
+        for path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml"):
+            with self.subTest(path=path):
+                self.assertTrue(pr_router.matches_filter(config, [path]))
+                self.assertTrue(pr_router.affects(config, [path]))
 
 
 if __name__ == "__main__":
