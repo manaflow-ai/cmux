@@ -2,8 +2,9 @@
 //! WebUI, extension and DevTools pages (plans/cmux-next/passwords.md, section 2).
 //! `chrome://password-manager` can put a device-auth prompt in front of the person and then hand a
 //! saved password or a CSV export to its script; `chrome://extensions` and `chrome://settings`
-//! change the profile. One rule for every agent path: navigate, Back/Forward targets, reload and
-//! evaluate while one shows, and a commit that reaches one anyway.
+//! change the profile. Local files (`file://`) too: such a page would show a file of the person's
+//! to the agent's script with cmux's own access to it. One rule for every agent path: navigate,
+//! Back/Forward targets, reload and evaluate while one shows, and a commit that reaches one anyway.
 //!
 //! The same rule as the C++ `AgentRefusesURL` and cmux-browser-host's `policy::is_browser_page`;
 //! all read schemas/agent-url-policy/vectors.json.
@@ -21,6 +22,8 @@ pub const REFUSED_SCHEMES: &[&str] = &[
     "view-source",
     // cmux's internal pages (cmux://history, cmux://bookmarks, ...).
     "cmux",
+    // The person's files.
+    "file",
 ];
 
 /// Schemes whose inner URL names the origin.

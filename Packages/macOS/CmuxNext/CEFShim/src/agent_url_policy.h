@@ -56,7 +56,7 @@ inline bool AgentRefusesURL(std::string text, int wrappers = 0) {
     c = static_cast<char>(std::tolower(u));
   }
   static const char* const kRefused[] = {"chrome", "chrome-extension", "chrome-untrusted", "chrome-search",
-                                         "devtools", "chrome-devtools", "view-source", "cmux"};
+                                         "devtools", "chrome-devtools", "view-source", "cmux", "file"};
   for (const char* refused : kRefused) {
     if (scheme == refused) return true;
   }
