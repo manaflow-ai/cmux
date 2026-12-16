@@ -1222,9 +1222,11 @@ const AttachmentRow = memo(function AttachmentRow({
       ) : null}
       {note ? (
         // Wrapped, never clipped at the editor's edge; the whole text is its tooltip past the line cap.
-        <div className="cv-annotation-editor__file-note" style={{ height: noteHeight }} title={note}>
-          {note}
-        </div>
+        <Tooltip label={note}>
+          <div className="cv-annotation-editor__file-note" style={{ height: noteHeight }}>
+            {note}
+          </div>
+        </Tooltip>
       ) : null}
     </>
   );
