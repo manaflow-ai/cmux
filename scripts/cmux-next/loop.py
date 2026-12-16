@@ -244,6 +244,11 @@ KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 KEEP_WARM_STALE_COMMITS = int(os.environ.get("LOOP_KEEP_WARM_STALE_COMMITS", "2"))
 # After a tip build, a tip that moved during it is built again at once (at most this many builds a tick), instead of
 # waiting up to a whole 600 s tick with the slot behind.
+# A DEV build is served from a slot at most this many commits from its commit (WARM_SERVE_NEAR_COMMITS). keep-warm
+# builds the tip again after a build only when the slot is past it: inside it the slot is usable and a lease builds
+# the few commits that landed meanwhile. 2026-12-16: tip builds took 9-20 min, the tip moved 3, 8, 14, 16 commits
+# meanwhile, and each rebuild kept the slot busy and out of use. Leo, 2026-12-16: "these should all be warm and <1min!".
+CLAIM_NEAR_COMMITS = int(os.environ.get("WARM_SERVE_NEAR_COMMITS", "10"))
 KEEP_WARM_ROUNDS = int(os.environ.get("LOOP_KEEP_WARM_ROUNDS", "3"))
 
 
@@ -3533,6 +3538,15 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
+            built = built_app_commit(state)
+            if rung != "rebuild" and built and built != state.get("built_sha") and not state.get("rolled_back"):
+                # The slot's record said built_sha while its app was another commit's build, so a push read rung
+                # "none" and reported applied while the app ran the old base (2026-12-16, a lease at 6446f6fa served
+                # app 5a62d4d4). The app's own CMUXCommit decides: rebuild.
+                out["stale_built_sha"] = {"recorded": state.get("built_sha"), "app": built}
+                log(f"slot-{args.slot}: the app is {built[:12]}'s build, not {str(state.get('built_sha'))[:12]}: "
+                    f"rebuilding")
+                rung = "rebuild"
             if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
@@ -4330,6 +4344,15 @@ def commits_behind_tip(p, state) -> int | None:
     return int(out) if out.isdigit() else None
 
 
+def keep_warm_build_again(behind, capacity: dict) -> bool:
+    """Whether keep-warm builds the tip again after a build that the tip moved past: only a slot more than
+    CLAIM_NEAR_COMMITS behind (inside it the slot is claimable and a lease builds the small diff), and not under
+    swap pressure or, within KEEP_WARM_STALE_COMMITS, on a busy Mac."""
+    if not behind or behind <= CLAIM_NEAR_COMMITS or (capacity.get("swap") or {}).get("pressured"):
+        return False
+    return not (behind <= KEEP_WARM_STALE_COMMITS and not capacity["cpu"]["startable"])
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -4472,9 +4495,7 @@ def remote_keep_warm(args) -> int:
             # The tip moved while it built: build it again now, not a tick later (a lease arriving preempts this).
             state = load_state(p)
             behind = commits_behind_tip(p, state)
-            again = host_capacity()
-            if not behind or (again.get("swap") or {}).get("pressured") or (
-                    behind <= KEEP_WARM_STALE_COMMITS and not again["cpu"]["startable"]):
+            if not keep_warm_build_again(behind, host_capacity()):
                 break
             log(f"slot-{slot}: the tip moved {behind} commits during its build; building it again")
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
@@ -4741,6 +4762,19 @@ def shot(p, slot: str, out_png: str) -> dict:
     elif "screen_capture permission is not granted" in detail:
         write_capture(p, False, detail)
     return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
+
+
+def built_app_commit(state: dict) -> str | None:
+    """The CMUXCommit of the slot's build product (state["app"]), or None when there is none to read."""
+    app = state.get("app")
+    if not app or not Path(str(app)).is_dir():
+        return None
+    res = run(["/usr/libexec/PlistBuddy", "-c", "Print :CMUXCommit", f"{app}/Contents/Info.plist"], check=False)
+    return (res.stdout or "").strip() or None
+
+
+# Rungs that patch the running app in place: its CMUXCommit stays the build's commit.
+LIVE_RUNGS = ("swift-live", "web-live", "swift-web-live", "rust-swap")
 
 
 def app_commit(p, slot: str) -> str | None:
@@ -5078,6 +5112,19 @@ def _remote_lease(args, claimed: dict) -> int:
     out["first_pixel_remote_s"] = round(time.monotonic() - T, 2) if s["ok"] else None
     out["app_commit"] = app_commit(p, args.slot)
     out["shows_sha"] = out["app_commit"] == sha
+    if not out["shows_sha"] and applied.get("ok") and applied.get("rung") not in LIVE_RUNGS:
+        # Applied means the running app is the asked commit, read after the apply: a rebuild's app carries it, and
+        # rung "none" only when nothing a build reads changed between the app's commit and it.
+        try:
+            same = bool(out["app_commit"]) and applied.get("rung") == "none" and \
+                classify(changed_files(p, out["app_commit"], sha)) == "none"
+        except Exception:  # an app commit the checkout does not have: not shown to be the same
+            same = False
+        if not same:
+            applied["ok"] = False
+            applied["error"] = (f"the app runs {str(out['app_commit'])[:12]}, not the asked {sha[:12]} "
+                                f"(rung {applied.get('rung')})")
+            out["error"] = applied["error"]
     if not out["shows_sha"]:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
