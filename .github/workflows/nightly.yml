@@ -421,29 +421,6 @@ jobs:
       would_reuse: ${{ steps.app-input-digest.outputs.would_reuse }}
       push_like: ${{ (github.event_name == 'push' || inputs.nightly_next_loop_retry != '' || steps.decide.outputs.one_job == 'true') && 'true' || 'false' }}
     steps:
-      - name: Validate pinned RC preparation
-        id: prepare
-        if: inputs.rc_dry != '' && inputs.rc_dry != 'intel'
-        env:
-          DISPATCH: ${{ toJSON(inputs) }}
-        run: |
-          python3 - <<'PYTHON'
-          import json, os, re
-          inputs = json.loads(os.environ["DISPATCH"])
-          sha = os.environ["GITHUB_SHA"]
-          if (os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"
-              or not re.fullmatch(r"refs/heads/rc/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", os.environ["GITHUB_REF"])
-              or inputs.pop("rc_dry") != "prepare:" + sha):
-              raise SystemExit("Expected prepare:<exact SHA of the selected RC version branch>")
-          if inputs.get("variants") not in ("arm64", "x86_64", "universal", "all"):
-              raise SystemExit("Select arm64, x86_64, universal or all for RC preparation")
-          defaults = {"probe_mode": "off", "notary_test_import_part": "none", "cache_backend": "default"}
-          for name, value in inputs.items():
-              if name not in ("force", "variants") and value not in (None, "", False, defaults.get(name)):
-                  raise SystemExit(f"RC preparation cannot be combined with {name}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"pin={sha}", file=out)
-          PYTHON
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
       - *github-token-for-git
@@ -496,6 +473,8 @@ jobs:
             /.node-version-22
             /.gitmodules
             /scripts/ci/
+            /scripts/nightly/decide-rc-prepare-pin.py
+            /scripts/nightly/decide-ci-infra-ref.sh
           keep-git: true
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'
@@ -507,20 +486,19 @@ jobs:
           fetch-depth: 1
           sparse-checkout: *decision-files
           sparse-checkout-cone-mode: false
+      - name: Validate pinned RC preparation
+        id: prepare
+        if: inputs.rc_dry != '' && inputs.rc_dry != 'intel'
+        env:
+          DISPATCH: ${{ toJSON(inputs) }}
+        run: python3 scripts/nightly/decide-rc-prepare-pin.py
       - *ci-infra-scripts-local
       - name: Hand this run's ci-infra/stable commit to later jobs
         id: ci-infra-ref
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
-          sha=${CI_INFRA_REF_SHA:-}
-          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -z "${CI_INFRA_PIN:-}" ] && [ -d "$m" ]; then
-            sha=$(git --git-dir="$m" rev-parse --verify -q "refs/heads/ci-infra/stable^{commit}" 2>/dev/null) || sha=
-          fi
-          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "ci-infra/stable for this run: ${sha:0:12}"
-          else echo "no local ci-infra/stable commit: later jobs each resolve ci-infra/stable"; fi
+        run: bash scripts/nightly/decide-ci-infra-ref.sh
       - name: Read the Node pins
         id: node-pins
         run: bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
@@ -2512,21 +2490,7 @@ jobs:
           RC_PIN: ${{ needs.decide.outputs.rc_prepare }}
           RC_SELECTION: ${{ inputs.variants }}
           RC_MATRIX: ${{ needs.decide.outputs.variants }}
-        run: |
-          if [[ -n "$RC_PIN" && "${SOURCE_COMMIT:-$TIP_SHA}" != "$RC_PIN" ]]; then
-            echo "Resolved build differs from the pinned RC" >&2
-            exit 1
-          fi
-          if [[ -n "$RC_PIN" ]]; then
-            python3 - <<'PYTHON'
-          import json, os
-          choice = os.environ["RC_SELECTION"]
-          expected = ["arm64", "universal", "x86_64"] if choice == "all" else [choice]
-          if sorted(json.loads(os.environ["RC_MATRIX"])) != expected:
-              raise SystemExit("The decision helper did not select the requested RC variants")
-          PYTHON
-          fi
-          bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
+        run: bash scripts/nightly/resolve-choose-build.sh
       - name: Pack the build source for later jobs
         id: source-pack
         if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && needs.decide.outputs.one_job != 'true'
@@ -2555,16 +2519,7 @@ jobs:
         id: scripts-pack
         continue-on-error: true
         timeout-minutes: 2
-        run: |
-          # Why: 2026-12-14-signer-scripts-by-digest.md
-          t="$RUNNER_TEMP/nightly-scripts/scripts-ci.tar" && mkdir -p "${t%/*}"
-          # Why: docs/ci/nightly-workflow-notes.md#note-56
-          attrs=()
-          if [[ "$(git config --bool core.sparseCheckout || :)" == true && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
-            attrs=(--worktree-attributes)
-          fi
-          GIT_NO_LAZY_FETCH=1 git archive "${attrs[@]}" -o "$t" "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py scripts/cmux-next/pkg scripts/import-apple-developer-id-intermediates.sh scripts/apple-developer-id-certs scripts/sparkle_generate_appcast.sh scripts/prebuild_sparkle_deltas.sh scripts/derive_sparkle_public_key.swift
-          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: bash scripts/nightly/resolve-pack-workflow-scripts.sh
       - name: Upload this workflow commit's scripts
         if: steps.scripts-pack.outcome == 'success'
         continue-on-error: true
@@ -2618,32 +2573,7 @@ jobs:
         timeout-minutes: 10
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
-        run: |
-          set -euo pipefail
-          d="$(mktemp -d "$RUNNER_TEMP/signing-inputs.XXXXXX")"
-          t="$d/inputs.tar"
-          for rev in "$BUILD_SHA" "$GITHUB_SHA"; do
-            git cat-file -e "$rev^{commit}" 2>/dev/null || bash scripts/ci/nightly-steps/net-retry.sh -- git fetch --no-tags --no-recurse-submodules --depth=1 origin "$rev"
-          done
-          # Why: docs/ci/nightly-workflow-notes.md#note-56
-          orig="$(git rev-parse HEAD)"
-          trap 'git checkout -f --detach "$orig" >/dev/null 2>&1 || true' EXIT
-          git checkout --detach "$BUILD_SHA"
-          if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
-            bash scripts/ci/init-submodule.sh ghostty-next
-          fi
-          # Keep the workflow's controls separate even on a resume of an older build.
-          git archive --prefix=.nightly-signing-control/ "$GITHUB_SHA" scripts .github/workflows/nightly.yml | tar -xf - -C "$d"
-          git archive -o "$t" "$BUILD_SHA" LICENSE ':(top,glob)*.entitlements' cmux-tui/build-support/notices scripts \
-            ':(exclude)scripts/verify-app-bundle-licenses.sh' ':(exclude)scripts/perf-bench' ':(exclude)scripts/bench' \
-            ':(exclude)scripts/gallery-matrix' ':(exclude)scripts/fuzz' ':(exclude)scripts/nightly-sim' ':(exclude)scripts/journeys'
-          # An older build can predate --source-facts: run the current verifier against its pins.
-          cp "$d/.nightly-signing-control/scripts/verify-app-bundle-licenses.sh" scripts/
-          mkdir "$d/.signer"
-          bash scripts/verify-app-bundle-licenses.sh --source-facts "$d/.signer/license-source-facts.env"
-          tar -rf "$t" scripts/verify-app-bundle-licenses.sh -C "$d" .nightly-signing-control .signer/license-source-facts.env
-          echo "sha256=$({ sha256sum "$t" 2>/dev/null || shasum -a 256 "$t"; } | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "path=$t" >> "$GITHUB_OUTPUT"
+        run: bash scripts/nightly/resolve-pack-signing-inputs.sh
       - name: Upload signing inputs
         id: upload-signing-inputs
         if: steps.signing-inputs.outcome == 'success'
@@ -6807,13 +6737,7 @@ jobs:
       - *x59
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
-        run: |
-          set -eo pipefail
-          mkdir -p prepared-app-handoff
-          compressor=(gzip -1)
-          if command -v pigz >/dev/null 2>&1; then compressor=(pigz -p 8 -1); fi
-          tar -C "$(dirname "$CHANNEL_APP_PATH")" -cf - "$(basename "$CHANNEL_APP_PATH")" |
-            "${compressor[@]}" > prepared-app-handoff/cmux-prepared-app.tar.gz
+        run: bash "$PUBLISH_TOOLING/nightly/one-package-shadow-app.sh"
       - name: Record unsigned app digest for signer shadow
         if: *same-if-40
         env:
@@ -6934,15 +6858,7 @@ jobs:
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
           CMUX_POST_STAPLE_APP_HOOK: ${{ needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && '.publish-tooling/scripts/ci/nightly-steps/one-job.sh' || '' }}
-        run: |
-          set -eo pipefail
-          ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE" |
-            while IFS= read -r line; do
-              printf '%s\n' "$line"
-              if [[ "$line" =~ ^Apple\ accepted\ the\ DMG\ around\ the\ stapled\ app\ \(submission\ ([a-fA-F0-9-]+)\)$ ]]; then
-                printf '%s\n' "${BASH_REMATCH[1]}" > "$RUNNER_TEMP/accepted-dmg-$NIGHTLY_BUILD" || true
-              fi
-            done
+        run: bash "$PUBLISH_TOOLING/nightly/one-notarize-final-dmg.sh"
       - *x68
       - *x69
       - name: Seal the notarized Nightly checkpoint
