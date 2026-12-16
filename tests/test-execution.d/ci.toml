@@ -476,8 +476,7 @@ reason = "Red at feat-cmux-next b8a52340 (fork-reachable owned labels (pr-router
 
 [[test]]
 path = "tests/test_ci_fork_runner_routing.py"
-lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (fork runner routing assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_frame_pacing_app_rpc.py"
