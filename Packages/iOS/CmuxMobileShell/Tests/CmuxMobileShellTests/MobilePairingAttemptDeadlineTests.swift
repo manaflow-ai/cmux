@@ -37,17 +37,17 @@ import Testing
         let pairingURL = try Self.pairingURL()
         let first = await store.connectPairingURLResult(pairingURL)
         let second = await store.connectPairingURLResult(pairingURL)
-        // The first dial runs on a detached task and can still be on its way
-        // to `connect()` after its 1 ms attempt deadline fired: wait for it,
-        // then require that it is the only one.
-        await transport.waitForConnects(atLeast: 1)
+        // The 1 ms attempt deadline can cancel the first attempt before the
+        // session creates its dial task; the session then returns early and
+        // never calls `connect()`, which is correct. So the first attempt makes
+        // 0 or 1 connect calls, and the retry must make none: never wait for a
+        // connect that legitimately may not come (that hung mobile-core-package
+        // for 180 s in cmux#85801).
         let connectCount = await transport.connectCount()
         await transport.releaseStuckConnects()
 
         #expect(first == .failed)
         #expect(second == .failed)
-        // The point is that the retry did not start a second stuck dial; the
-        // first may have been cancelled before it dialed at all.
         #expect(connectCount <= 1)
         #expect(store.connectionState == .disconnected)
     }
