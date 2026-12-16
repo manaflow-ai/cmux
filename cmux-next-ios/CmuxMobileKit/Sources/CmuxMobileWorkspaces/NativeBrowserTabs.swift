@@ -267,8 +267,12 @@ public final class NativeBrowserTabs {
         // still shows it (a tab that was refused the port never holds it).
         let owner = forwarder?.forwardsElsewhere(port, than: macID) == true
         let shownThere = nativeKeys.contains { other in
-            other != key && Self.macID(ofKey: other) != macID && models[other]?.problem == nil
-                && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
+            guard other != key, Self.macID(ofKey: other) != macID else { return false }
+            // Keep a port reserved after its tab navigates away. The tab can return to
+            // the dev server, so another Mac must not retarget the listener meanwhile.
+            let reserved = tabPorts[other]?.contains(port) == true
+            let current = entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) == port
+            return (reserved || current) && (models[other]?.problem == nil || reserved)
         }
         if owner && shownThere {
             return .macOnly(detail: String(localized: "Another Mac's tab on this \(CmuxMobileDevice.name) shows localhost:\(port). Mirror this one, or close that tab first."))

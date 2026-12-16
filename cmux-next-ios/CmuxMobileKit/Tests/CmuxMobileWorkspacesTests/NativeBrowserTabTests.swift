@@ -290,6 +290,45 @@ final class DevServerChannel: LinkChannel, @unchecked Sendable {
         native.drop(tab: "s2", macID: "mac-b")
     }
 
+    /// A tab keeps its listener while it visits another page, so returning to the
+    /// dev server still reaches the original Mac. Another Mac must not retarget it.
+    @Test func aNavigatedTabKeepsItsLoopbackPortReserved() async throws {
+        let native = NativeBrowserTabs.unsaved()
+        native.forwarder = LocalhostForwarder { _, _ in DevServerChannel(page: "x") }
+        native.macForwardsLocalhost = { _ in true }
+        let port = try freePort()
+        await Self.warmWebKit()
+
+        let first = native.open(tab: "s1", macID: "mac-a", at: URL(string: "http://127.0.0.1:\(port)/"))
+        let firstWindow = UIWindow(frame: first.webView.frame)
+        firstWindow.addSubview(first.webView)
+        firstWindow.isHidden = false
+        defer { firstWindow.isHidden = true }
+        for _ in 0..<2000 where native.forwarder?.ports.contains(port) != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(native.forwarder?.ports.contains(port) == true, "the first Mac owns the listener")
+
+        native.open(tab: "s1", macID: "mac-a", at: URL(string: "https://example.com/"))
+        for _ in 0..<2000 where first.url?.host() != "example.com" {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(first.url?.host() == "example.com", "the tab navigated away while retaining its port")
+
+        let second = native.open(tab: "s2", macID: "mac-b", at: URL(string: "http://127.0.0.1:\(port)/"))
+        let secondWindow = UIWindow(frame: second.webView.frame)
+        secondWindow.addSubview(second.webView)
+        secondWindow.isHidden = false
+        defer { secondWindow.isHidden = true }
+        for _ in 0..<2000 where native.forwarder?.forwardsElsewhere(port, than: "mac-b") != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(native.forwarder?.forwardsElsewhere(port, than: "mac-b") == true,
+                "the retained port stays owned by mac-a")
+        native.drop(tab: "s1", macID: "mac-a")
+        native.drop(tab: "s2", macID: "mac-b")
+    }
+
     /// WebKit's first page in a freshly booted simulator waits for its web content and
     /// networking processes to launch, which on a busy fleet Mac took longer than this
     /// suite's 10 s waits: run alone, the forwarding test saw no navigation at all (no
