@@ -29,19 +29,15 @@ extension WorkspacesList {
 
     /// What the placeholder rows say while that Mac starts.
     func startingCaption(_ note: (mac: MacDevice, starting: MacStarting)) -> LocalizedStringKey {
-        let name = displayName(note.mac)
-        return switch note.starting.step {
-        case .starting: "Starting cmux on \(name)…"
-        case .restoring: "Restoring workspaces on \(name)…"
-        }
+        LocalizedStringKey(startingSubtitle(note))
     }
 
     /// The same words for the navigation subtitle.
     func startingSubtitle(_ note: (mac: MacDevice, starting: MacStarting)) -> String {
         let name = displayName(note.mac)
         return switch note.starting.step {
-        case .starting: "Starting cmux on \(name)…"
-        case .restoring: "Restoring workspaces on \(name)…"
+        case .starting: PlainCopy.startingCmux(name)
+        case .restoring: PlainCopy.restoringWorkspaces(name)
         }
     }
 

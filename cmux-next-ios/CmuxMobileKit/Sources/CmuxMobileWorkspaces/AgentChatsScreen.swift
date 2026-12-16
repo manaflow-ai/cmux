@@ -433,7 +433,7 @@ struct AgentChatsScreen: View {
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarOwned(.visible)
-            .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
+            .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search chats", bundle: .module))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -478,7 +478,7 @@ struct AgentChatsScreen: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"),
+            CmuxSpinner(label: Text(model.reconnecting ? String(localized: "Connecting to your Mac…", bundle: .module) : String(localized: "Loading chats…", bundle: .module)),
                         role: model.reconnecting ? .connecting : .page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChats.loading")
@@ -593,10 +593,10 @@ struct AgentChatsList: View {
         if !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
             ContentUnavailableView.search(text: model.query)
         } else if model.scope == .archived {
-            ContentUnavailableView("No Archived Chats", systemImage: "archivebox",
+            ContentUnavailableView(String(localized: "No Archived Chats", bundle: .module), systemImage: "archivebox",
                                    description: Text("Chats you archive show here.", bundle: .module))
         } else {
-            ContentUnavailableView("No Agent Chats", systemImage: "bubble.left.and.text.bubble.right",
+            ContentUnavailableView(String(localized: "No Agent Chats", bundle: .module), systemImage: "bubble.left.and.text.bubble.right",
                                    description: Text("Chats you start on \(macName) show here.", bundle: .module))
         }
     }

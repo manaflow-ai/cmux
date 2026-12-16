@@ -17,16 +17,16 @@ struct CommandPaletteSheet: View {
         let rows = visibleRows
         NavigationStack {
             List {
-                section(PaletteCommand.Section.actions, "Actions", rows)
+                section(PaletteCommand.Section.actions, String(localized: "Actions", bundle: .module), rows)
                 section(.text, WorkspaceTabsSource.newTabFromTextTitle, rows)
-                section(.tabs, scope == .tabs ? "Tabs" : "Tabs in all workspaces", rows)
+                section(.tabs, scope == .tabs ? String(localized: "Tabs", bundle: .module) : String(localized: "Tabs in all workspaces", bundle: .module), rows)
             }
             .listStyle(.insetGrouped)
             .overlay {
                 if rows.isEmpty {
                     if query.isEmpty {
                         if scope == .tabs {
-                            ContentUnavailableView("No tabs", systemImage: "square.on.square",
+                            ContentUnavailableView(String(localized: "No tabs", bundle: .module), systemImage: "square.on.square",
                                                    description: Text("This team's Macs list no tabs.", bundle: .module))
                         }
                     } else {
@@ -35,7 +35,7 @@ struct CommandPaletteSheet: View {
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: scope == .tabs ? "Search tabs" : "Search actions, tabs, or type a link")
+                        prompt: scope == .tabs ? String(localized: "Search tabs", bundle: .module) : String(localized: "Search actions, tabs, or type a link", bundle: .module))
             .searchFocused($searching)
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)

@@ -666,9 +666,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
             return TabsKitTab(
-                id: tab.id, kind: .web, title: tab.title, subtitle: "Simulator",
+                id: tab.id, kind: .web, title: tab.title, subtitle: String(localized: "Simulator", bundle: .module),
                 systemImage: tab.isPinned ? "pin.fill" : "iphone",
-                address: .title(tab.title, subtitle: "Simulator on \(macName)"),
+                address: .title(tab.title, subtitle: PlainCopy.simulatorOn(macName)),
                 navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
                 statusBarStyle: .lightContent,
@@ -2289,10 +2289,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return [
             // The Mac's Fork Conversation destinations (AgentActionCatalog): beside the chat,
             // in a new tab, or in a new workspace.
-            TabsKitMenuItem(id: "fork-conversation", title: "Fork Conversation…", systemImage: "arrow.triangle.branch") { [weak self] in
+            TabsKitMenuItem(id: "fork-conversation", title: String(localized: "Fork Conversation…", bundle: .module), systemImage: "arrow.triangle.branch") { [weak self] in
                 self?.forkingTab = tab
             },
-            TabsKitMenuItem(title: "Archive", systemImage: "archivebox") { [weak self] in Task { await self?.archive(tab.id) } },
+            TabsKitMenuItem(id: "Archive", title: String(localized: "Archive", bundle: .module), systemImage: "archivebox") { [weak self] in Task { await self?.archive(tab.id) } },
         ]
     }
 

@@ -135,15 +135,15 @@ extension WorkspaceTabsSource {
     func editItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs else { return [] }
         let clear = tab.hasCustomName == true
-            ? [TabsKitMenuItem(title: "Clear Tab Name", systemImage: "pencil.slash") { [weak self] in Task { await self?.clearName(tab.id) } }]
+            ? [TabsKitMenuItem(id: "Clear Tab Name", title: String(localized: "Clear Tab Name", bundle: .module), systemImage: "pencil.slash") { [weak self] in Task { await self?.clearName(tab.id) } }]
             : []
         return [
-            TabsKitMenuItem(title: "Rename Tab…", systemImage: "pencil") { [weak self] in self?.startRename(tab.id) },
+            TabsKitMenuItem(id: "Rename Tab…", title: String(localized: "Rename Tab…", bundle: .module), systemImage: "pencil") { [weak self] in self?.startRename(tab.id) },
         ] + clear + [
             TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: tab.isPinned ? "pin.slash" : "pin") { [weak self] in
                 Task { await self?.setPinned(tab.id, !tab.isPinned) }
             },
-            TabsKitMenuItem(title: "Duplicate Tab", systemImage: "plus.square.on.square") { [weak self] in
+            TabsKitMenuItem(id: "Duplicate Tab", title: String(localized: "Duplicate Tab", bundle: .module), systemImage: "plus.square.on.square") { [weak self] in
                 Task { await self?.duplicate(tab.id) }
             },
         ]
@@ -158,7 +158,7 @@ extension WorkspaceTabsSource {
             items.append(TabsKitMenuItem(title: TabGroupEdit.remove.title, systemImage: "rectangle.badge.minus") { [weak self] in
                 Task { await self?.editGroup(.remove, tab.id) }
             })
-            items.append(TabsKitMenuItem(id: "tab-group-actions", title: "Tab Group: \(group.displayName)…", systemImage: "folder") { [weak self] in
+            items.append(TabsKitMenuItem(id: "tab-group-actions", title: PlainCopy.tabGroupMenu(group.displayName), systemImage: "folder") { [weak self] in
                 self?.route = .tabGroup(group.id)
             })
         } else if !tab.isPinned {
@@ -181,12 +181,12 @@ extension WorkspaceTabsSource {
         guard canEditTabs else { return [] }
         var items: [TabsKitMenuItem] = []
         if !otherWorkspaces.isEmpty {
-            items.append(TabsKitMenuItem(title: "Move Tab to Workspace…", systemImage: "arrow.right.square") { [weak self] in
+            items.append(TabsKitMenuItem(id: "Move Tab to Workspace…", title: String(localized: "Move Tab to Workspace…", bundle: .module), systemImage: "arrow.right.square") { [weak self] in
                 self?.movingTab = tab
             })
         }
         if workspace?.isHome == true { return items }
-        items.append(TabsKitMenuItem(title: "Move Tab to New Workspace", systemImage: "rectangle.portrait.and.arrow.right") { [weak self] in
+        items.append(TabsKitMenuItem(id: "Move Tab to New Workspace", title: String(localized: "Move Tab to New Workspace", bundle: .module), systemImage: "rectangle.portrait.and.arrow.right") { [weak self] in
             Task { await self?.move(tab.id, to: nil) }
         })
         return items
@@ -251,11 +251,11 @@ extension WorkspaceTabsSource {
         // Command Palette…: every row of these menus, searchable (Cmd-Shift-P, Cmd-K).
         // No Panes or Screens rows: hidden until those pages are redesigned (Aziz, 2026-12-06).
         let layoutPages = paletteItems + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
-        let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
+        let close = TabsKitMenuItem(id: "Close Tab", title: String(localized: "Close Tab", bundle: .module), systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
         let closes = [close] + sideCloseItems(tab)
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
+        let leave = TabsKitMenuItem(id: "All Workspaces", title: String(localized: "All Workspaces", bundle: .module), systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         // The Mac's Reveal Workspace in Sidebar: back to the list, this workspace's row shown and flashed.
-        let reveal = TabsKitMenuItem(id: "workspace.reveal", title: "Reveal in Workspaces List", systemImage: "scope") { [weak self] in
+        let reveal = TabsKitMenuItem(id: "workspace.reveal", title: String(localized: "Reveal in Workspaces List", bundle: .module), systemImage: "scope") { [weak self] in
             guard let self else { return }
             self.store.requestReveal(self.workspaceID)
             self.leaveForList(.show)
@@ -267,42 +267,43 @@ extension WorkspaceTabsSource {
             return [
                 terminalChatItems(tab, in: workspace),
                 [
-                    TabsKitMenuItem(title: "Agent Edits", systemImage: "plus.forwardslash.minus",
+                    TabsKitMenuItem(id: "Agent Edits", title: String(localized: "Agent Edits", bundle: .module), systemImage: "plus.forwardslash.minus",
                                     isEnabled: AgentChatSurface.hasAgentEdits(store)) { surface.openAllChanges(of: store) },
-                    TabsKitMenuItem(title: "Files and Artifacts", systemImage: "folder") { surface.showArtifacts = true },
-                    TabsKitMenuItem(id: "chat.sessionInfo", title: "Session Info", systemImage: "info.circle") { surface.parityRoute = .sessionInfo },
+                    TabsKitMenuItem(id: "Files and Artifacts", title: String(localized: "Files and Artifacts", bundle: .module), systemImage: "folder") { surface.showArtifacts = true },
+                    TabsKitMenuItem(id: "chat.sessionInfo", title: String(localized: "Session Info", bundle: .module), systemImage: "info.circle") { surface.parityRoute = .sessionInfo },
                     // The Mac's Copy rows (Agent Name, Session ID, Harness Session ID, Conversation as
                     // Markdown, Session Details, Working Directory, Chat Host), one sheet for the menu.
-                    TabsKitMenuItem(id: "chat.copy", title: "Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true },
+                    TabsKitMenuItem(id: "chat.copy", title: String(localized: "Copy…", bundle: .module), systemImage: "doc.on.doc") { surface.showCopyChoices = true },
                 ],
                 [
-                    TabsKitMenuItem(id: Self.subagentsItemID, title: store.subagents.isEmpty ? "Subagents" : "Subagents (\(store.subagents.count))",
+                    TabsKitMenuItem(id: Self.subagentsItemID, title: store.subagents.isEmpty ? String(localized: "Subagents", bundle: .module)
+                                        : "\(String(localized: "Subagents", bundle: .module)) (\(store.subagents.count))",
                                     systemImage: "person.2.wave.2") { surface.parityRoute = .subagents },
                 ] + (store.source.supportsCheckpoints
-                    ? [TabsKitMenuItem(title: "Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
+                    ? [TabsKitMenuItem(id: "Checkpoints", title: String(localized: "Checkpoints", bundle: .module), systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
                     : []) + [
-                    TabsKitMenuItem(title: "Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff },
+                    TabsKitMenuItem(id: "Continue in…", title: String(localized: "Continue in…", bundle: .module), systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff },
                 ] + chatItems(tab) + muteItems(tab),
                 [
-                    TabsKitMenuItem(title: "Find in Chat…", systemImage: "magnifyingglass", isEnabled: !store.turns.isEmpty) {
+                    TabsKitMenuItem(id: "Find in Chat…", title: String(localized: "Find in Chat…", bundle: .module), systemImage: "magnifyingglass", isEnabled: !store.turns.isEmpty) {
                         surface.openFind()
                     },
-                    TabsKitMenuItem(id: "chat.jumpToTurn", title: "Jump to Turn…", systemImage: "arrow.up.arrow.down", isEnabled: !store.turns.isEmpty) {
+                    TabsKitMenuItem(id: "chat.jumpToTurn", title: String(localized: "Jump to Turn…", bundle: .module), systemImage: "arrow.up.arrow.down", isEnabled: !store.turns.isEmpty) {
                         surface.openTurnNavigator()
                     },
-                    TabsKitMenuItem(id: "chat.textAndWidth", title: "Text and Width…", systemImage: "textformat.size") {
+                    TabsKitMenuItem(id: "chat.textAndWidth", title: String(localized: "Text and Width…", bundle: .module), systemImage: "textformat.size") {
                         surface.showDisplaySettings = true
                     },
                     Self.queueingItem(),
                 ] + (canEditTabs && chatsBackend != nil
-                    ? [TabsKitMenuItem(title: "Open Chat Folder in Terminal", systemImage: "apple.terminal") { [weak self] in
+                    ? [TabsKitMenuItem(id: "Open Chat Folder in Terminal", title: String(localized: "Open Chat Folder in Terminal", bundle: .module), systemImage: "apple.terminal") { [weak self] in
                         Task { await self?.openChatFolderInTerminal(tab.id) }
                     }] : []) + chatsItems,
                 layoutPages,
                 edit,
                 [leave, reveal],
                 [
-                    TabsKitMenuItem(title: "Stop Agent", systemImage: "stop.circle", isEnabled: store.isRunning, isDestructive: true) { store.cancel() },
+                    TabsKitMenuItem(id: "Stop Agent", title: String(localized: "Stop Agent", bundle: .module), systemImage: "stop.circle", isEnabled: store.isRunning, isDestructive: true) { store.cancel() },
                 ] + closes,
             ].filter { !$0.isEmpty }
         case .terminal:
@@ -310,7 +311,7 @@ extension WorkspaceTabsSource {
                 TabsKitMenuItem(title: action.title, systemImage: action.systemImage, isEnabled: action.isEnabled,
                                 isDestructive: action.isDestructive) { action.perform() }
             }
-            let copy = TabsKitMenuItem(title: "Copy Directory", systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.subtitle ?? workspace.directory }
+            let copy = TabsKitMenuItem(id: "Copy Directory", title: String(localized: "Copy Directory", bundle: .module), systemImage: "doc.on.doc") { UIPasteboard.general.string = tab.subtitle ?? workspace.directory }
             // The Mac shows Restart Shell Here only on a tab whose shell ended.
             let restart = showsEndedShell(tab) && canEditTabs
                 ? [TabsKitMenuItem(title: Self.restartShellTitle, systemImage: "arrow.counterclockwise") { [weak self] in
@@ -329,26 +330,26 @@ extension WorkspaceTabsSource {
             let web = model.url.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
             // Linked: the page is the Mac's, mirrored; Open on iPhone loads it here instead.
             let placement: [TabsKitMenuItem] = nativeBrowser(tab) != nil
-                ? !canMirror(tab) ? [] : [TabsKitMenuItem(id: "browser.mirrorFromMac", title: "Mirror from \(macName)", systemImage: "macbook") { [weak self] in
+                ? !canMirror(tab) ? [] : [TabsKitMenuItem(id: "browser.mirrorFromMac", title: PlainCopy.mirrorFrom(macName), systemImage: "macbook") { [weak self] in
                     self?.mirrorFromMac(tab.id)
                 }]
                 : canOpenOnPhone(tab)
-                ? [TabsKitMenuItem(id: "browser.openOnPhone", title: "Open on \(CmuxMobileDevice.name)", systemImage: CmuxMobileDevice.symbol) { [weak self] in
+                ? [TabsKitMenuItem(id: "browser.openOnPhone", title: PlainCopy.openOn(CmuxMobileDevice.name), systemImage: CmuxMobileDevice.symbol) { [weak self] in
                     self?.openOnPhone(tab.id)
                 }]
                 : []
             return [
                 [
-                    TabsKitMenuItem(title: "Copy Link", systemImage: "link", isEnabled: model.url != nil) { UIPasteboard.general.url = model.url },
+                    TabsKitMenuItem(id: "Copy Link", title: String(localized: "Copy Link", bundle: .module), systemImage: "link", isEnabled: model.url != nil) { UIPasteboard.general.url = model.url },
                     TabsKitMenuItem(title: Self.reloadTitle, systemImage: "arrow.clockwise") { model.reloadOrStop() },
                 ] + (streamedPage.map { page in
                     [
-                        TabsKitMenuItem(title: "Hard Reload", systemImage: "arrow.clockwise.circle") { page.hardReload() },
+                        TabsKitMenuItem(id: "Hard Reload", title: String(localized: "Hard Reload", bundle: .module), systemImage: "arrow.clockwise.circle") { page.hardReload() },
                         // The Mac's Find… (Cmd-F): the find bar over the page; the Mac's browser finds.
-                        TabsKitMenuItem(id: "browser.find", title: "Find…", systemImage: "magnifyingglass") { page.showFind() },
+                        TabsKitMenuItem(id: "browser.find", title: String(localized: "Find…", bundle: .module), systemImage: "magnifyingglass") { page.showFind() },
                     ]
                 } ?? []) + [
-                    TabsKitMenuItem(title: "Open in Safari", systemImage: "safari", isEnabled: web != nil) {
+                    TabsKitMenuItem(id: "Open in Safari", title: String(localized: "Open in Safari", bundle: .module), systemImage: "safari", isEnabled: web != nil) {
                         if let web { UIApplication.shared.open(web) }
                     },
                 ],
@@ -363,8 +364,8 @@ extension WorkspaceTabsSource {
             let model = simulator(tab)
             return [
                 [
-                    TabsKitMenuItem(title: "Home", systemImage: "circle", isEnabled: model != nil) { model?.pressButton("home") },
-                    TabsKitMenuItem(title: "Lock", systemImage: "lock", isEnabled: model != nil) { model?.pressButton("lock") },
+                    TabsKitMenuItem(id: "Home", title: String(localized: "Home", bundle: .module), systemImage: "circle", isEnabled: model != nil) { model?.pressButton("home") },
+                    TabsKitMenuItem(id: "Lock", title: String(localized: "Lock", bundle: .module), systemImage: "lock", isEnabled: model != nil) { model?.pressButton("lock") },
                 ],
                 layoutPages,
                 edit,

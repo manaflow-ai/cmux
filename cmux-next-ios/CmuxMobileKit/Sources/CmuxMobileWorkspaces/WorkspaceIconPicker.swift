@@ -22,7 +22,7 @@ struct WorkspaceIconPicker: View {
             content
                 .navigationTitle("Set Icon")
                 .navigationBarTitleDisplayMode(.inline)
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search symbols")
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: String(localized: "Search symbols", bundle: .module))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .toolbar {
@@ -51,7 +51,7 @@ struct WorkspaceIconPicker: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if query.isEmpty { emojiRow }
                     if catalog.names.isEmpty {
-                        ContentUnavailableView("No Symbols", systemImage: "questionmark.square.dashed",
+                        ContentUnavailableView(String(localized: "No Symbols", bundle: .module), systemImage: "questionmark.square.dashed",
                                                description: Text("This \(CmuxMobileDevice.name) didn't list its symbols. Type an emoji above.", bundle: .module))
                     } else if names.isEmpty {
                         ContentUnavailableView.search(text: query)

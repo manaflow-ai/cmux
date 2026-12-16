@@ -369,8 +369,8 @@ public struct WorkspacesList: View {
 
     /// The Mac keeps the workspaces (Delete Group is not Close All Workspaces in Group).
     private func deleteGroupMessage(_ target: GroupTarget) -> String {
-        let name = mac(target.macID).map(displayName) ?? "the Mac"
-        return "Its workspaces stay open on \(name)."
+        let name = mac(target.macID).map(displayName) ?? String(localized: "the Mac", bundle: .module)
+        return PlainCopy.groupStaysOpen(name)
     }
 
     /// Filtered: the Mac and its presence. Else "2 need you", or with several Macs how many are
@@ -420,9 +420,9 @@ public struct WorkspacesList: View {
             let copy = offlineCopy(mac, name: name, now: now)
             return (copy.title, copy.message)
         }
-        let title = name.map { "\($0) is offline" } ?? "Mac is offline"
-        let seen = mac.map { RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: $0.lastSeenAt) } ?? "Offline"
-        let message = workspace.map { "\(seen). \u{201C}\($0.title)\u{201D} opens when the Mac is awake with cmux running." } ?? seen
+        let title = name.map { PlainCopy.macOffline($0) } ?? String(localized: "Mac is offline", bundle: .module)
+        let seen = mac.map { RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: $0.lastSeenAt) } ?? String(localized: "Offline", bundle: .module)
+        let message = workspace.map { PlainCopy.opensWhenAwake(seen, workspace: $0.title) } ?? seen
         return (title, message)
     }
 
@@ -618,7 +618,7 @@ public struct WorkspacesList: View {
         let shows = showsSkeleton(inbox)
         return Group {
             if shows {
-                skeleton(store.isOffline ? "Waiting for a connection…" : startingMac.map(startingCaption) ?? "Loading workspaces…")
+                skeleton(store.isOffline ? LocalizedStringKey(String(localized: "Waiting for a connection…", bundle: .module)) : startingMac.map(startingCaption) ?? LocalizedStringKey(String(localized: "Loading workspaces…", bundle: .module)))
             }
         }
         .onChange(of: shows || inbox?.isLoading == true, initial: true) { _, loading in
@@ -632,9 +632,9 @@ public struct WorkspacesList: View {
             Color.clear
                 .navigationSubtitle(subtitle(nil))
         case .failed(let offline):
-            EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
-                       message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
-                           : "cmux couldn't reach the service. It tries again on its own.",
+            EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: LocalizedStringKey(String(localized: "Couldn't load workspaces", bundle: .module)),
+                       message: LocalizedStringKey(offline ? PlainCopy.deviceOfflineLoad(CmuxMobileDevice.name)
+                           : String(localized: "cmux couldn't reach the service. It tries again on its own.", bundle: .module)),
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
@@ -1253,8 +1253,8 @@ public struct WorkspacesList: View {
         case .offline:
             (RelativeStamp(now: now).presence(isOnline: false, lastSeenAt: fold.mac.lastSeenAt, reason: fold.mac.offlineReason),
              fold.mac.offlineReason?.symbol ?? MacOfflineCopy.symbol)
-        case .notConnected: ("Not connected", "bolt.horizontal.circle")
-        case .failed: ("Can't connect", "bolt.horizontal.circle")
+        case .notConnected: (String(localized: "Not connected", bundle: .module), "bolt.horizontal.circle")
+        case .failed: (String(localized: "Can't connect", bundle: .module), "bolt.horizontal.circle")
         }
     }
 
@@ -1369,10 +1369,10 @@ public struct WorkspacesList: View {
         // so never claim a Mac sleeps (Aziz, 2026-11-25: "it says mac is asleep incorrect").
         return AllOfflineNote(
             symbol: MacOfflineCopy.symbol,
-            title: "Your Macs are offline",
+            title: String(localized: "Your Macs are offline", bundle: .module),
             message: overRows
-                ? "Open cmux on a Mac and make sure it's awake and online to open its workspaces."
-                : "Open cmux on a Mac and make sure it's awake and online to see its workspaces."
+                ? String(localized: "Open cmux on a Mac and make sure it's awake and online to open its workspaces.", bundle: .module)
+                : String(localized: "Open cmux on a Mac and make sure it's awake and online to see its workspaces.", bundle: .module)
         )
     }
 
@@ -1417,9 +1417,9 @@ public struct WorkspacesList: View {
         } else if let target {
             EmptyState(
                 symbol: "macwindow",
-                title: "No workspaces",
-                message: "New workspaces open right away on \(displayName(target)).",
-                primaryTitle: "New Workspace",
+                verbatimTitle: String(localized: "No workspaces", bundle: .module),
+                verbatimMessage: PlainCopy.newWorkspacesOpenOn(displayName(target)),
+                primaryTitle: LocalizedStringKey(String(localized: "New Workspace", bundle: .module)),
                 primary: { createTapStart(on: target.id) }
             )
             .accessibilityIdentifier("workspaces.empty.all")
@@ -1429,12 +1429,12 @@ public struct WorkspacesList: View {
         } else if inbox.asleepNote == .emptyPage {
             // Same words as the note over rows (``allOfflineNote``).
             let note = allOfflineNote(inbox, overRows: false)
-            EmptyState(symbol: note.symbol, title: "\(note.title)", message: "\(note.message)")
+            EmptyState(symbol: note.symbol, verbatimTitle: note.title, verbatimMessage: note.message)
                 .accessibilityIdentifier("workspaces.empty.asleep")
         } else {
             // A Mac is online, nothing is listed and no Mac takes a new workspace from here: never
             // "offline" for an online Mac.
-            EmptyState(symbol: "macwindow", title: "No workspaces")
+            EmptyState(symbol: "macwindow", verbatimTitle: String(localized: "No workspaces", bundle: .module))
                 .accessibilityIdentifier("workspaces.empty.all")
         }
     }
@@ -1471,26 +1471,26 @@ public struct WorkspacesList: View {
         case .failed:
             EmptyState(
                 symbol: "bolt.horizontal.circle",
-                title: "Can't connect to \(displayName(mac))",
-                message: "\(displayName(mac)) is online, but this \(CmuxMobileDevice.name) can't reach it.",
-                primaryTitle: reconnect == nil ? nil : "Retry",
+                verbatimTitle: PlainCopy.cantConnectTo(displayName(mac)),
+                verbatimMessage: PlainCopy.onlineButUnreachable(displayName(mac), device: CmuxMobileDevice.name),
+                primaryTitle: reconnect == nil ? nil : LocalizedStringKey(String(localized: "Retry", bundle: .module)),
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
             .accessibilityIdentifier("workspaces.failed")
         case .notConnected:
             EmptyState(
                 symbol: "link",
-                title: "\(displayName(mac)) isn't connected",
-                message: "Connect to this Mac to view its workspaces.",
-                primaryTitle: reconnect == nil ? nil : "Connect",
+                verbatimTitle: PlainCopy.notConnected(displayName(mac)),
+                verbatimMessage: String(localized: "Connect to this Mac to view its workspaces.", bundle: .module),
+                primaryTitle: reconnect == nil ? nil : LocalizedStringKey(String(localized: "Connect", bundle: .module)),
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
             .accessibilityIdentifier("workspaces.empty.not-connected")
         case .othersMac:
             EmptyState(
                 symbol: "person.crop.circle.badge.questionmark",
-                title: "\(displayName(mac)) belongs to a teammate",
-                message: "Only the account that added \(displayName(mac)) can open its workspaces."
+                verbatimTitle: PlainCopy.teammatesMac(displayName(mac)),
+                verbatimMessage: PlainCopy.onlyOwnerOpens(displayName(mac))
             )
             .accessibilityIdentifier("workspaces.empty.others-mac")
         case .connecting:
@@ -1506,9 +1506,9 @@ public struct WorkspacesList: View {
         case .empty(let canCreate):
             EmptyState(
                 symbol: "macwindow",
-                title: "No workspaces on \(displayName(mac))",
-                message: canCreate ? "New workspaces open right away." : "\(displayName(mac)) can't take new workspaces yet. Update cmux on the Mac.",
-                primaryTitle: canCreate ? "New Workspace" : nil,
+                verbatimTitle: PlainCopy.noWorkspacesOn(displayName(mac)),
+                verbatimMessage: canCreate ? String(localized: "New workspaces open right away.", bundle: .module) : PlainCopy.cantTakeNewYet(displayName(mac)),
+                primaryTitle: canCreate ? LocalizedStringKey(String(localized: "New Workspace", bundle: .module)) : nil,
                 primary: canCreate ? { createTapStart(on: mac.id) } : nil
             )
             .accessibilityIdentifier("workspaces.empty.mac")

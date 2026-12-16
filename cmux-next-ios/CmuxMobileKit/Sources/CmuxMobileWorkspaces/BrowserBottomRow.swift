@@ -158,7 +158,7 @@ struct BrowserBottomRow: View {
         .frame(width: m.historyWidth, height: m.control)
         .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Page history")
+        .accessibilityLabel(String(localized: "Page history", bundle: .module))
     }
 
     /// The address capsule: the old bar's. The page menu at its leading end, the host (or a
@@ -184,7 +184,7 @@ struct BrowserBottomRow: View {
             // The label owns the middle; the slots at either end are the menu's and reload's.
             .padding(.horizontal, m.labelInset(slots: slots))
             .accessibilityIdentifier("browser.addressLabel")
-            .accessibilityLabel(isPlaceholder ? "Search or enter website" : "Address, \(label)")
+            .accessibilityLabel(isPlaceholder ? String(localized: "Search or enter website", bundle: .module) : PlainCopy.addressLabel(label))
 
             if slots {
                 // Leading page-menu slot (48 pt): the menu grows up out of this capsule.
@@ -284,7 +284,7 @@ struct BrowserBottomRow: View {
         switch tab.address {
         case .url(let display, _, _): display
         case .placeholder(let text): text
-        case .title: "Search or enter website"
+        case .title: String(localized: "Search or enter website", bundle: .module)
         }
     }
 

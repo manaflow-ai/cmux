@@ -244,13 +244,13 @@ struct WorkspaceComposeButton: View, Equatable {
     }
 
     private var pillHint: String {
-        guard let mac = target else { return "No Mac can take a new workspace now" }
+        guard let mac = target else { return String(localized: "No Mac can take a new workspace now", bundle: .module) }
         guard isOpen else {
             return String(localized: "mobile.workspaces.new.hint", defaultValue: "Shows the ways to start a workspace", bundle: .module)
         }
         return tap?.opensAgentChat == true
-            ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
-            : "Creates a workspace with a terminal on \(displayName(mac))"
+            ? PlainCopy.createsAgentChat(in: Self.folderName(tap?.directory ?? ""), on: displayName(mac))
+            : PlainCopy.createsTerminal(on: displayName(mac))
     }
 
     /// The options at their natural height, measured so the panel grows to it; past its tallest (a

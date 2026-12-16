@@ -214,7 +214,7 @@ public final class BrowserTabModel: BrowserTabState {
         let refusal = PhoneReach(target) == .macLoopback ? loopbackRefusal?(target) : nil
         problem = Problem(url: target, isMacOnly: false, isPrivateNetwork: PhoneReach(target) == .privateNetwork,
                           isInsecure: (error as NSError).domain == NSURLErrorDomain && code == NSURLErrorAppTransportSecurityRequiresSecureConnection,
-                          message: UserFacingError.message(error, fallback: "This page couldn't load."),
+                          message: UserFacingError.message(error, fallback: String(localized: "This page couldn't load.", bundle: .module)),
                           detail: refusal?.detail, macRefused: refusal?.serverDown == true)
     }
 

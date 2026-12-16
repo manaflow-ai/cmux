@@ -40,7 +40,7 @@ public struct ListStatusRow: View {
             } else {
                 CmuxSpinner(role: state == .reconnecting ? .connecting : .inline).controlSize(.small)
             }
-            Text(text)
+            Text(text, bundle: .module)
                 .font(.footnote)
                 .foregroundStyle(theme.colors.label2.color)
         }

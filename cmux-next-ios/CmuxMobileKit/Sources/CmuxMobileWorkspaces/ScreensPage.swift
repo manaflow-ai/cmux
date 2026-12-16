@@ -82,7 +82,7 @@ struct ScreensPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("screens.loading")
         } else {
-            ContentUnavailableView("No Screens Yet", systemImage: "rectangle.stack",
+            ContentUnavailableView(String(localized: "No Screens Yet", bundle: .module), systemImage: "rectangle.stack",
                                    description: Text("\(source.macName) hasn't listed this workspace's screens.", bundle: .module))
         }
     }
@@ -143,7 +143,7 @@ struct ScreensPage: View {
             }
         }
         .accessibilityIdentifier("screens.tab.\(tab.id)")
-        .accessibilityHint("Opens the tab")
+        .accessibilityHint(String(localized: "Opens the tab", bundle: .module))
     }
 }
 #endif
