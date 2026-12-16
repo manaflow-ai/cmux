@@ -119,6 +119,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "harnessFrom",
     "host",
     "ifNameTaken",
+    "inferenceMode",
     "inlineParts",
     "interrupt",
     "linkWaitMs",

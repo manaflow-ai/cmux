@@ -3709,6 +3709,7 @@
         "harnessFrom": true,
         "host": true,
         "ifNameTaken": true,
+        "inferenceMode": true,
         "inlineParts": true,
         "interrupt": true,
         "linkWaitMs": true,
