@@ -25,6 +25,7 @@ class SigningInputs(unittest.TestCase):
     def setUpClass(cls):
         jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
         steps = jobs["build-sign-notarize-nightly"]["steps"]
+        cls.initial = jobs["build-sign-notarize-nightly"]["env"]["CMUX_SIGNER_INPUTS_ADMITTED"]
         cls.admit = next(step["run"] for step in steps if step.get("id") == "signer-scripts")
         cls.cleanup = [step["if"] for step in steps if "signing-keychain.sh delete" in step.get("run", "")]
 
@@ -42,7 +43,8 @@ class SigningInputs(unittest.TestCase):
         self.tar.parent.mkdir()
         (root / "script").write_text("verified")
         subprocess.run(["tar", "-cf", self.tar, "script"], cwd=root, check=True)
-        self.env = dict(PATH=os.environ["PATH"], HOME=str(root), GITHUB_WORKSPACE=str(self.alias),
+        self.marker = root / "env"
+        self.env = dict(GITHUB_ENV=str(self.marker), PATH=os.environ["PATH"], HOME=str(root), GITHUB_WORKSPACE=str(self.alias),
                         RUNNER_TEMP=str(root), DOWNLOADED="success",
                         WANT_SHA256=hashlib.sha256(self.tar.read_bytes()).hexdigest())
 
@@ -56,6 +58,7 @@ class SigningInputs(unittest.TestCase):
         (self.ws / "link").symlink_to(outside)
         result = self.run_step()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(self.marker.read_text(), "CMUX_SIGNER_INPUTS_ADMITTED=true\n")
         self.assertTrue(outside.exists())
         self.assertFalse(self.stale.exists())
         self.assertEqual((self.ws / "script").read_text(), "verified")
@@ -65,10 +68,12 @@ class SigningInputs(unittest.TestCase):
                     dict(HOME=str(self.alias), GITHUB_WORKSPACE=str(self.ws))):
             self.assertNotEqual(self.run_step(**env).returncode, 0)
             self.assertTrue(self.stale.exists())
+            self.assertFalse(self.marker.exists())
 
     def test_cleanup_only_runs_admitted_scripts_on_the_no_checkout_signer(self):
+        self.assertEqual(self.initial, "false")
         self.assertEqual(self.cleanup, [
-            "always() && steps.signer-scripts.outcome == 'success'"
+            "always() && (github.job == 'nightly-next-one' || env.CMUX_SIGNER_INPUTS_ADMITTED == 'true')"
         ] * 3)
 
     def test_no_old_scripts_or_extraction_after_failed_input_checks(self):
@@ -78,6 +83,7 @@ class SigningInputs(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(self.stale.exists())
             self.assertFalse((self.ws / "script").exists())
+            self.assertFalse(self.marker.exists())
         self.tar.unlink()
         self.assertNotEqual(self.run_step().returncode, 0)
 
