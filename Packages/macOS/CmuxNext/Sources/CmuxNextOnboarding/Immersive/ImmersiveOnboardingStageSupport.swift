@@ -15,7 +15,6 @@ final class LanguageMenuHandler: NSObject {
     }
 }
 
-
 final class ImmersiveStageWindow: NSWindow {
     var acceptsKey: Bool
     var onResignKey: (@MainActor () -> Void)?

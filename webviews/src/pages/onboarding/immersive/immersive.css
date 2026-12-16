@@ -82,6 +82,11 @@ html.cmux-immersive #root {
     inset 0 0 0 1px color-mix(in srgb, white 22%, transparent),
     0 10px 28px color-mix(in srgb, black 28%, transparent);
   --imm-plan-cta-shadow: 0 2px 10px color-mix(in srgb, black 25%, transparent);
+  --imm-splash-icon-size: 42px;
+  --imm-splash-icon-shadow: 0 10px 24px color-mix(in srgb, black 52%, transparent);
+  --imm-splash-icon-vessel-shadow:
+    inset 0 0 0 0.5px color-mix(in srgb, white 14%, transparent),
+    var(--imm-splash-icon-shadow);
   --imm-ease-sheet: var(--cmux-ease-settle, cubic-bezier(0.16, 1, 0.3, 1));
   --imm-gap-3: 3px;
   --imm-gap-5: 5px;

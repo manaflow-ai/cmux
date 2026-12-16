@@ -512,7 +512,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # never the warm builder label, which only its idle pick names (test_ci_runs_on_fallback.py).
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': ''}), NIGHTLY_ONLY)
         self.assertEqual(select(**{**picked, 'needs.pick-nightly-build-runner.outputs.owned': '',
-                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'glaeda-nightly-only-m4pro-builder'}),
+                                   'vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER': 'mac-nightly-only-builder'}),
                          NIGHTLY_ONLY)
 
     def test_main_keeps_its_worker_and_writer_environment(self):
@@ -1080,10 +1080,10 @@ class NightlyTrustedRouting(unittest.TestCase):
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('glaeda-nightly-only-m4pro', 'glaeda-unregistered')):
+                             ('mac-nightly-only', 'mac-nightly-only-unregistered')):
                 with self.subTest(mutation=new):
                     self.assertNotEqual(check(route.replace(old, new)), 0)
-            self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
+            self.assertNotEqual(check('mac-nightly-only'), 0)
 
             # The reusable handoff also checks repository identity. Neither
             # runner operand may hide a bare label behind that predicate.

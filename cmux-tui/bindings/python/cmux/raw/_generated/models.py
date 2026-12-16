@@ -2827,6 +2827,24 @@ class AddTabsToTabGroupRequest:
 
 
 @dataclass(frozen=True)
+class ApiDescribeRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-describe/request'
+    method: str
+
+
+@dataclass(frozen=True)
+class ApiListRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-list/request'
+    pass
+
+
+@dataclass(frozen=True)
+class ApiLlmsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-llms/request'
+    pass
+
+
+@dataclass(frozen=True)
 class ApplyLayoutRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/apply-layout/request'
     layout: DeclarativeLayout
@@ -4089,6 +4107,12 @@ class DeleteTerminalCommandsRequest:
 class DeleteWorkspaceGroupRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/delete-workspace-group/request'
     group: str
+
+
+@dataclass(frozen=True)
+class DescribeApiRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/describe-api/request'
+    pass
 
 
 @dataclass(frozen=True)
@@ -7424,6 +7448,9 @@ __all__ = [
     'AckTabNotificationsRequest',
     'AddScreensToScreenGroupRequest',
     'AddTabsToTabGroupRequest',
+    'ApiDescribeRequest',
+    'ApiListRequest',
+    'ApiLlmsRequest',
     'ApplyLayoutRequest',
     'AttachSurfaceRequest',
     'BindConversationTabSessionRequest',
@@ -7572,6 +7599,7 @@ __all__ = [
     'DeleteSavedTabGroupResult',
     'DeleteTerminalCommandsRequest',
     'DeleteWorkspaceGroupRequest',
+    'DescribeApiRequest',
     'DetachAttachedViewRequest',
     'DetachClientRequest',
     'DeviceSetupRequest',

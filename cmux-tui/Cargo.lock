@@ -22,6 +22,7 @@ dependencies = [
  "backtrace",
  "base64",
  "blake2",
+ "blake3",
  "bytes",
  "chrono",
  "chrono-tz",
@@ -1780,6 +1781,7 @@ dependencies = [
 name = "cmux-chat-markdown"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "serde_json",
  "unicode-general-category",
  "unicode-normalization",
@@ -3355,6 +3357,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "blake3",
+ "libc",
  "memchr",
  "serde",
  "serde_json",
