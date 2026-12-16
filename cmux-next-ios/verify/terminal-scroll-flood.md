@@ -180,6 +180,38 @@ What the simulator did not give: synthesized touch records (`XCSynthesizedEventR
 this page on some runs and not on others and never left it a fling, and a faster XCUITest stroke
 (16,000 against 10,000 pt/s) left the page no faster. A reader at 37,000 pt/s is a phone's.
 
+### The page moved by its indicator, and rows rebuilt under a reader at rest
+
+Aziz, 2026-12-15, a recording with the fix above installed: "a blinking-ish effect". Frame by
+frame it is three things, and `TerminalRowsOnScreenWhileStreamingUITests` has a case for each
+(the fake Mac writes a build log whose lines wrap to three rows, `-CmuxMobileFloodBenchAgentStyle
+wide`; the indicator's thumb is found through `-CmuxMobileFloodBenchThumb 1` and held with a real
+touch):
+
+| What | Before (simulator, iPhone 17 Pro) | After |
+| --- | --- | --- |
+| the scroll indicator held and dragged through 4,000 rows | 37 frames with background where the terminal has rows (the page moved up to 313 rows a frame; the frame holds 53 beyond the page) | 0; the frame stood off its rows in 40 to 45 frames, with the page |
+| older rows arriving under a reader at rest | Jump to bottom hidden and shown again inside every rebuild | stays |
+| the line at the top of the page after a rebuild of wrapped lines | another line (48 pt) in 1 or 2 of 7 rebuilds | the same line in 9 of 9 |
+
+1. **UIKit's own moves had no gate.** A move the screen makes waits for the frame that covers
+   it (`TerminalScrollGate`). The indicator's drag is UIKit's: it sets the offset, a hundred
+   rows or more per display frame, and the frame for the new viewport is presented a display
+   frame later, at rows the page has left. While a gesture moves the page past the rows the
+   frame holds, the frame now stands where it covers the page (`coveringTop`), and goes back to
+   its rows' place with the first frame that covers them. The reader sees the last rows drawn
+   under a moving thumb, never the background. The probe counts those frames
+   (`displacedFrames`) and counts one as blank unless the page outran the frame.
+2. **A reset under a reader at rest goes through following.** The scroll model is reset until
+   the reader's place is put back, and the page's still stands below the composer, so Jump to
+   bottom left and came back. It keeps its state while a reading place waits.
+3. **The whole-screen read did not number rows.** `TerminalScreenRows` took Ghostty's rectangle
+   read for one line per row; it comes back with soft-wrapped rows joined (1,652 lines for 4,657
+   rows). With wrapped lines the reader's rows were never found by their text, and the place
+   fell to the rows at the end, which are addressed through the scrollbar's last report: a line
+   that arrived since moved the place by its rows. A read with a row wider than the grid is cut
+   into rows, and a mark near the end is read from it.
+
 ### Not found on the simulator
 
 - No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600
