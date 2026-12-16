@@ -23,6 +23,11 @@ from pathlib import Path
 
 import yaml
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "Packages" / "macOS" / "CmuxNext"
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next.yml"
@@ -258,8 +263,8 @@ class Overrun(unittest.TestCase):
 
     def gone(self) -> None:
         for pid in (self.tmp / "pids").read_text().split():
-            with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
-                os.kill(int(pid), 0)
+            with self.subTest(pid=pid):
+                self.assertTrue(process_gone.died(int(pid)), f"shard process {pid} outlived the run")
 
     def run_until(self, left: float, spill: Path | None) -> tuple[int, float]:
         began = time.time()
