@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49716016933",
+  "recorded_at": "2026-12-16T04:24:45Z",
+  "reason": "cmux-tui 498185027fba changes the image's cmux-tui (pinned fdcd81e9d9fa)",
+  "dry_run": false,
+  "cmux_tui": "498185027fbae5457adc972199f8e671d04147ea",
+  "fixes": [
+    {
+      "sha": "9d95510632f2aa47ab85c041cab4de0c9971aff0",
+      "mergedAt": "2026-12-15T19:37:31-08:00",
+      "subject": "Avoid blocking CEF restore on Dock reopen (#85189)"
+    },
+    {
+      "sha": "58f4a05d1c5a3f1a9e4de8a228746afb3e03f4d5",
+      "mergedAt": "2026-12-15T19:30:15-08:00",
+      "subject": "perf(rd-core): SIMD GF(2^8) split-nibble FEC, O(r^3) systematic inversion, and zero-clone reconstruct (#85115)"
+    },
+    {
+      "sha": "f38c1fdb1528a0bc5387e2ddf75fb714288d0010",
+      "mergedAt": "2026-12-15T19:23:38-08:00",
+      "subject": "perf(remote-browser): negotiate 120 Hz refresh rate and enable input-immediate frame pacing (#85163)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T04:24:45Z",
+    "snapshot_id": "sh-3ebd831abaed44f5b2ddf195b223fac3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49716016933): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6e01c34b27e90dfd0d52bc835e1f1d8f95c9a26e",
+    "image": "cloud-native-auto-49818502-49716016933-1",
+    "revision": "ci-49716016933-1",
+    "at": "2026-12-16T04:24:45Z"
+  },
+  "rolled_back": false
+}
