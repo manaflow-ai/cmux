@@ -1777,21 +1777,32 @@ def _fetch_basis_via_peer(basis: dict, dest: Path) -> Path | None:
             producer_run_id=int(basis_run_id),
             producer_run_attempt=int(basis_attempt),
         )
+        # Only the parent exists: materialize_nightly and lan_fetch_exact each claim the destination themselves
+        # and refuse one that is already there. Creating peer_dir here made every lookup a miss
+        # ("destination-occupied"), so each cold signer of a zstd-patch handoff read its basis from GitHub's
+        # artifact store, which stalled and failed the signer at 600 s (runs 49819472092, 49827796963, 2026-12-16).
         peer_dir = dest / "peer"
-        peer_dir.mkdir(parents=True, exist_ok=True)
+        dest.mkdir(parents=True, exist_ok=True)
         store = cache.configured_existing_store()
         local = store is not None and cache.materialize_nightly(store, identity, peer_dir)
         if not local:
             helper = peer.lan_helper()
             if helper is None:
+                print(f"::notice title=nightly prebuild::cold delta basis run {basis_run_id}: no LAN helper", flush=True)
                 return None
             result = peer.lan_fetch_exact(identity, peer_dir, helper)
             if not result.get("hit"):
+                detail = result.get("miss_detail")
+                print(f"::notice title=nightly prebuild::cold delta basis run {basis_run_id} LAN miss "
+                      f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s"
+                      f"{', ' + str(detail) if detail else ''})", flush=True)
                 return None
         candidate = peer_dir / cache.ARCHIVE_NAME
         if candidate.is_file() and sha256_file(candidate) == basis_sha.lower():
             return candidate
-    except (OSError, ValueError, TypeError, ImportError):
+    except (OSError, ValueError, TypeError, ImportError) as error:
+        print(f"::warning title=nightly prebuild::cold delta basis LAN lookup failed ({type(error).__name__}: {error})",
+              file=sys.stderr, flush=True)
         return None
     return None
 

@@ -340,6 +340,26 @@ class NightlyPrebuildDeltaHandoffTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertLessEqual(calls[0], self.pb.BASIS_TRY_SECONDS)
 
+    def test_cold_basis_lan_fetch_hits_through_the_real_destination_claim(self) -> None:
+        """The basis lookup must leave the destination for lan_fetch_exact to claim (it refuses an existing one)."""
+        from unittest.mock import patch
+        import node_product_cache as cache
+        import peer_product_source as peer
+
+        payload = b"basis-archive-over-lan"
+        source = self.dir / "served.bin"
+        source.write_bytes(payload)
+        helper = self.dir / "fake-lan-helper"
+        helper.write_text(f'#!/bin/sh\n/bin/cp "{source}" "$3"\n')
+        helper.chmod(0o755)
+        basis = {"archive_sha256": hashlib.sha256(payload).hexdigest(), "source_sha": "a" * 40,
+                 "run_id": "49784878368", "run_attempt": "1", "artifact": "a"}
+        with patch.object(cache, "configured_existing_store", return_value=None), \
+                patch.object(peer, "lan_helper", return_value=helper):
+            got = self.pb._fetch_basis_via_peer(basis, self.dir / "basis-fetch")
+        self.assertIsNotNone(got)
+        self.assertEqual(got.read_bytes(), payload)
+
     def test_builder_falls_back_to_full_on_unconfirmed_basis_high_ratio_or_opt_out(self) -> None:
         from unittest.mock import patch
 
