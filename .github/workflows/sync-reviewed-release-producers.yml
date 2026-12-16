@@ -38,6 +38,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /.github/workflows/release.yml
             /scripts/cmux-next/appcast-require-arm64.py
             /.github/scripts/public_release_prepare.py
