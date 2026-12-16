@@ -1,6 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-app",
-  "step": "Sanitize Swift package cache",
-  "plumbing": true
-}

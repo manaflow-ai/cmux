@@ -760,6 +760,15 @@ jobs:
         run: git clean -ffd
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       - name: Run the kit's macOS swift test (ci/steps.toml ios-kit-macos)
         run: ci/run run --job ios ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only ios-kit-macos
 

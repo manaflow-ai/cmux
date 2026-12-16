@@ -77,7 +77,15 @@ def load_yaml(path: Path) -> dict:
     sys.path.insert(0, str(REPO / "scripts" / "ci" / "_vendor"))
     import yaml  # noqa: PLC0415
 
-    return yaml.safe_load(path.read_text())
+    text = path.read_text()
+    if path.name == "nightly.yml":
+        # The jobs nightly.yml calls from their own file (build-nightly-app) are walked as the jobs they are, not as an
+        # instant `uses:` success (scripts/ci/nightly_called_jobs.py).
+        sys.path.insert(0, str(REPO / "scripts" / "ci"))
+        from nightly_called_jobs import inline_moved_jobs  # noqa: PLC0415
+
+        text = inline_moved_jobs(text, path.parent)
+    return yaml.safe_load(text)
 
 
 def deep_merge(base: Any, over: Any) -> Any:
