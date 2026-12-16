@@ -31,7 +31,7 @@ const baseUrl = `http://127.0.0.1:${address.port}`;
 const variants = ["loops", "springs", "transitions", "shapes", "particles"];
 const size = { width: 560, height: 380 };
 try {
-  const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
     const context = await browser.newContext({
       viewport: size,

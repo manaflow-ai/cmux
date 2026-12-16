@@ -11,7 +11,7 @@ const vite = await createServer({
 });
 await vite.listen();
 const { port } = vite.httpServer.address();
-const b = await chromium.launch();
+const b = await chromium.launch({ channel: "chrome" });
 for (const motion of ["no-preference", "reduce"])
   for (const slow of ["initialize", "session/load", "session/resume", "none"])
     for (const width of [470, 420]) {

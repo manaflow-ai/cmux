@@ -345,13 +345,14 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
 
-      - name: Playwright (the repository's pin) and its Chromium
+      - name: Playwright (the repository's pin) and system Chrome
         run: |
           set -euo pipefail
           cd scripts/gallery-matrix
           bun install --frozen-lockfile
-          # The bundled Chromium; a runner without it uses its installed Chrome (cloud-flows.ts falls back).
-          bunx playwright install chromium || echo "::warning::no bundled Chromium; the installed Chrome is used"
+          # System Chrome (or its patched headless shell), never Playwright's bundled Chromium, which lags Chrome's
+          # security fixes (tests/test_playwright_system_chrome.py); cloud-flows.ts launches what this installs.
+          "$GITHUB_WORKSPACE/scripts/ci/ensure-system-chrome.sh"
           # The video needs Playwright's own ffmpeg; without it the flow runs with stills only.
           bunx playwright install ffmpeg || echo "::warning::no Playwright ffmpeg; the flow records no video"
 

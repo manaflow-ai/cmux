@@ -38,7 +38,7 @@ const shots = [
 ];
 try {
   // Chrome where the runner has it (as the other capture scripts), else Playwright's own Chromium.
-  const browser = await chromium.launch({ channel: "chrome" }).catch(() => chromium.launch());
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
     for (const scheme of ["dark", "light"]) {
       const context = await browser.newContext({

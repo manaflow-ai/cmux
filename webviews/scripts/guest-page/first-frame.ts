@@ -157,7 +157,7 @@ async function main() {
   const options = parse(process.argv.slice(2));
   const server = serve(options);
   const origin = `http://127.0.0.1:${server.port}`;
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const runs: Record<string, number>[] = [];
   try {
     for (let run = 0; run < options.runs; run += 1) {

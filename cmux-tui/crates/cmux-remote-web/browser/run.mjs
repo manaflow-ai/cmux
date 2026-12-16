@@ -70,7 +70,7 @@ const check = (ok, what, got) => {
 let browser;
 try {
   const [granting, refusing] = await Promise.all([daemon(), daemon("--refuse", "device revoked")]);
-  browser = await chromium.launch();
+  browser = await chromium.launch({ channel: "chrome" });
   const page = await browser.newPage();
   page.on("console", (message) => console.log(`page: ${message.text()}`));
   page.on("pageerror", (error) => console.log(`page error: ${error.message}`));
