@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49691091899",
+  "recorded_at": "2026-12-16T01:28:08Z",
+  "reason": "cmux-tui 2d4c29a7c18e changes the image's cmux-tui (pinned 8ccca81b441b)",
+  "dry_run": false,
+  "cmux_tui": "2d4c29a7c18e0679350aa2f88841e48ceee1a107",
+  "fixes": [
+    {
+      "sha": "ba902a23f45b2fc85a3246eab6112de030b5fd93",
+      "mergedAt": "2026-12-16T00:50:24Z",
+      "subject": "acpmux task-wait: run the standalone task-wait tool (#85010)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T01:28:08Z",
+    "snapshot_id": "sh-bbf077a696b24791b5e13c4c0a582c9a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49691091899): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fafe4e45acb3c75006d11757a5e10e4ceb91974f",
+    "image": "cloud-native-auto-2d4c29a7-49691091899-1",
+    "revision": "ci-49691091899-1",
+    "at": "2026-12-16T01:28:08Z"
+  },
+  "rolled_back": false
+}
