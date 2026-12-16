@@ -208,7 +208,8 @@ mod tests {
         let list = list();
         let methods = list["surfaces"][0]["methods"].as_array().map_or(&[][..], |v| v.as_slice());
         for method in methods {
-            assert!(text.contains(&format!("`{}`", method["name"])), "missing {method}");
+            let name = method["name"].as_str().unwrap_or_default();
+            assert!(text.contains(&format!("`{name}`")), "missing {name}");
         }
     }
 }
