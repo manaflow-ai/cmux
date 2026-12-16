@@ -66,9 +66,47 @@ export function drawnHeightOf(node: HTMLElement): number | undefined {
   return height > 0 || node.getClientRects().length > 0 ? height : undefined;
 }
 
+/// Reads a row's drawn border-box height directly from its `ResizeObserverEntry` without forcing a
+/// synchronous `getBoundingClientRect()` / `getClientRects()` layout read. Falls back to
+/// `drawnHeightOf` only when `borderBoxSize` is unavailable (e.g. synthetic test entries) or when
+/// both `blockSize` and `inlineSize` are 0 (to distinguish `display: none` from a laid-out 0px row).
+export function drawnHeightFromEntry(
+  entry: Pick<ResizeObserverEntry, "target"> & { borderBoxSize?: ResizeObserverEntry["borderBoxSize"] },
+): number | undefined {
+  const node = entry.target as HTMLElement;
+  if (skippedRow(node) || shelvedRow(node)) return undefined;
+  const raw = entry.borderBoxSize;
+  const box = Array.isArray(raw) ? raw[0] : (raw as ResizeObserverSize | undefined);
+  if (box && typeof box.blockSize === "number" && Number.isFinite(box.blockSize)) {
+    if (box.blockSize > 0) return box.blockSize;
+    if (typeof box.inlineSize === "number" && box.inlineSize > 0) return 0;
+  }
+  return drawnHeightOf(node);
+}
+
+/// Batches drawn-height reads across a set of row elements in a single read-only pass, reusing
+/// `premeasured` entries (such as those from `drawnHeightFromEntry`) with zero DOM layout reads.
+export function readDrawnHeights(
+  nodes: Iterable<HTMLElement>,
+  premeasured?: ReadonlyMap<HTMLElement, number | undefined>,
+): Map<HTMLElement, number | undefined> {
+  const heights = new Map<HTMLElement, number | undefined>();
+  for (const node of nodes) {
+    if (heights.has(node)) continue;
+    if (premeasured?.has(node)) {
+      heights.set(node, premeasured.get(node));
+    } else {
+      heights.set(node, drawnHeightOf(node));
+    }
+  }
+  return heights;
+}
+
 /// Whether a drawn row is collapsing to nothing (a read "New since you looked" line shrinking on the
 /// motion step, SinceDivider.tsx): the layout shrinks its gaps with it (model.ts `collapsingHeight`).
-export function collapsingRow(node: HTMLElement): boolean {
+/// When `rowKind` is provided, non-divider rows skip the full DOM subtree `querySelector` scan in O(1).
+export function collapsingRow(node: HTMLElement, rowKind?: string): boolean {
+  if (rowKind !== undefined && rowKind !== "sinceDivider") return false;
   return node.querySelector("[data-row-collapsing]") !== null;
 }
 

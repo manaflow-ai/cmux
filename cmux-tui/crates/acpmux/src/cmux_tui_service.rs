@@ -393,6 +393,13 @@ pub(crate) async fn serve_pipe<R, W, H>(
             )
             .with_data(json!({"reason": "carrier.off"}))
         })?;
+        // `fresh: true` (the broker forward after repeated unanswered pings): the kept circuit to the
+        // machine is cut so this dial opens a new one, not another stream on a dead one.
+        if params.get("fresh").and_then(Value::as_bool) == Some(true)
+            && carrier.cut_kept(&daemon).await
+        {
+            tracing::info!("remote.pipe: cut the kept circuit to {daemon} on the caller's word it is dead");
+        }
         // The far machine's refusal keeps its own reason (`consent_required`, ...): the CLI
         // ends on one no redial cures and redials the rest (`machine.unreachable`).
         // `service: "lane-gh-broker"`: the far machine's lane-gh broker (RFD 0127 cut 2).

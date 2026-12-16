@@ -65,6 +65,50 @@ fn rect() -> Rect {
 }
 
 #[test]
+fn native_size_preview_passes_original_pixels_to_encoder() {
+    for (width, height, max_edge) in [(40, 20, 40), (20, 40, 40), (40, 20, 960)] {
+        let frame = RawFrame {
+            width,
+            height,
+            rgba: vec![90; (width * height * 4) as usize],
+            scale: 1.0,
+            origin: Point { x: 0.0, y: 0.0 },
+        };
+        let (hash, _) = super::encode_with(&frame, max_edge, None, |w, h, rgba| {
+            assert_eq!((u32::from(w), u32::from(h)), (width, height));
+            assert_eq!(rgba, frame.rgba.as_slice());
+            assert_eq!(
+                rgba.as_ptr(),
+                frame.rgba.as_ptr(),
+                "preview must borrow native-size pixels"
+            );
+            Some(vec![1])
+        })
+        .unwrap();
+        assert_eq!(hash, super::digest(width as u16, height as u16, &frame.rgba));
+    }
+}
+
+#[test]
+fn resized_preview_preserves_owned_downscale_pixels_and_digest() {
+    let frame = RawFrame {
+        width: 40,
+        height: 20,
+        rgba: (0..40 * 20 * 4).map(|i| (i % 251) as u8).collect(),
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+    };
+    let (width, height, expected) = crate::frame::downscale(&frame, 20);
+    let (hash, _) = super::encode_with(&frame, 20, None, |w, h, rgba| {
+        assert_eq!((u32::from(w), u32::from(h)), (width, height));
+        assert_eq!(rgba, expected.as_slice());
+        Some(vec![1])
+    })
+    .unwrap();
+    assert_eq!(hash, super::digest(width as u16, height as u16, &expected));
+}
+
+#[test]
 fn a_running_card_gets_a_jpeg_frame_and_a_still_window_sends_no_more() {
     let (hub, frames, lines) = rig();
     frames.windows.lock().unwrap().insert("7".into(), Some(90));
@@ -120,6 +164,80 @@ fn nothing_is_captured_without_a_running_card() {
 }
 
 #[test]
+fn replacing_a_preview_pass_discards_inflight_work_and_skips_remaining_windows() {
+    // A manually driven stream source avoids background threads. Changing a
+    // card's window updates the same generation that the polling loop sees.
+    struct ManualSource(Arc<super::Shared>);
+    impl crate::preview::PreviewSource for ManualSource {
+        fn stream(&self, _: &[String], _: u32, _: u32, generation: u64) {
+            self.0.wanted.lock().unwrap().generation = generation;
+        }
+    }
+
+    struct ReplacingFrames<'a> {
+        hub: &'a PreviewHub,
+        calls: Mutex<usize>,
+    }
+    impl FrameSource for ReplacingFrames<'_> {
+        fn preview_capture(&self, _: &str) -> Capture {
+            let first = {
+                let mut calls = self.calls.lock().unwrap();
+                *calls += 1;
+                *calls == 1
+            };
+            if first {
+                self.hub.note_window("s0", "Fixture", "replacement", rect(), "Fixture");
+            }
+            Capture::Frame(RawFrame {
+                width: 40,
+                height: 20,
+                rgba: vec![90; 40 * 20 * 4],
+                scale: 1.0,
+                origin: Point { x: 0.0, y: 0.0 },
+            })
+        }
+        fn window_open(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let shared = Arc::new(super::Shared::default());
+        let hub = PreviewHub::new(Arc::new(ManualSource(shared.clone())), true);
+        hub.watch(Arc::new(|_| true));
+        for i in 0..count {
+            let session = format!("s{i}");
+            hub.activate(&session, "Fixture");
+            hub.note_window(&session, "Fixture", &format!("w{i:02}"), rect(), "Fixture");
+        }
+        let generation = shared.wanted.lock().unwrap().generation;
+        let windows = hub.streaming();
+        let frames = ReplacingFrames { hub: &hub, calls: Mutex::new(0) };
+        let mut last = HashMap::new();
+        // The first capture replaces its own target. All results from this
+        // snapshot are now obsolete, including the frame just captured.
+        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, &mut last);
+        assert_eq!(*frames.calls.lock().unwrap(), 1);
+        assert!(last.is_empty(), "obsolete capture must not reach the encoder cache");
+        assert!(hub.card("s0").is_none());
+
+        // An already superseded pass performs no more captures.
+        super::poll_windows(&shared, &hub, &frames, &windows, 960, generation, &mut last);
+        assert_eq!(*frames.calls.lock().unwrap(), 1);
+
+        // The replacement pass proceeds normally for all current windows.
+        let current = shared.wanted.lock().unwrap().generation;
+        assert_ne!(current, generation);
+        super::poll_windows(&shared, &hub, &frames, &hub.streaming(), 960, current, &mut last);
+        assert_eq!(*frames.calls.lock().unwrap(), 1 + count);
+        assert_eq!(last.len(), count);
+        for i in 0..count {
+            assert!(hub.card(&format!("s{i}")).is_some());
+        }
+    }
+}
+
+#[test]
 fn encode_scales_the_long_side_down() {
     let frame = RawFrame {
         width: 2000,
@@ -135,4 +253,126 @@ fn encode_scales_the_long_side_down() {
     let height = u16::from_be_bytes([jpeg[sof + 5], jpeg[sof + 6]]);
     let width = u16::from_be_bytes([jpeg[sof + 7], jpeg[sof + 8]]);
     assert_eq!((width, height), (960, 480));
+}
+
+#[test]
+fn unchanged_preview_never_invokes_jpeg_encoder() {
+    let mut frame = RawFrame {
+        width: 40,
+        height: 20,
+        rgba: vec![90; 40 * 20 * 4],
+        scale: 1.0,
+        origin: Point { x: 0.0, y: 0.0 },
+    };
+    let (hash, _) = super::encode(&frame, 960).unwrap();
+    assert!(
+        super::encode_with(&frame, 960, Some(hash), |_, _, _| {
+            panic!("an unchanged preview must not invoke the JPEG encoder")
+        })
+        .is_none()
+    );
+
+    // Identical bytes with a different width/height still need a new JPEG.
+    frame.width = 20;
+    frame.height = 40;
+    let (rotated, _) = super::encode_with(&frame, 960, Some(hash), |w, h, _| {
+        assert_eq!((w, h), (20, 40));
+        Some(vec![1])
+    })
+    .unwrap();
+    assert_ne!(rotated, hash);
+
+    // A changed image invokes the encoder even with the same dimensions.
+    frame.rgba[0] = 100;
+    let (changed, _) =
+        super::encode_with(&frame, 960, Some(rotated), |_, _, _| Some(vec![2])).unwrap();
+    assert_ne!(changed, rotated);
+    assert!(super::encode_with(&frame, 960, Some(rotated), |_, _, _| None).is_none());
+}
+
+#[test]
+fn preview_poller_exits_when_its_owner_is_dropped() {
+    use std::sync::mpsc;
+
+    // Exercise both idle wait predicates: no requested windows, and a
+    // request made before the frame source and hub have been attached.
+    for requested in [false, true] {
+        let poll = PollingPreview::new();
+        if requested {
+            poll.shared.wanted.lock().unwrap().windows.push("fixture".into());
+        }
+        let shared = Arc::clone(&poll.shared);
+        let (exited, done) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            super::run(&shared);
+            let _ = exited.send(());
+        });
+        drop(poll);
+        // A deadline is only a deadlock watchdog; successful shutdown is
+        // observed through the exit event, independent of thread timing.
+        done.recv_timeout(Duration::from_secs(5)).expect("preview poller did not exit");
+        thread.join().expect("preview poller panicked");
+    }
+}
+
+#[test]
+fn delayed_stream_requests_cannot_replace_newer_windows_or_restart_stopped_preview() {
+    use crate::preview::PreviewSource;
+    use std::sync::atomic::Ordering;
+
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let poll = PollingPreview::new();
+        // Exercise the real request admission path without starting a thread.
+        poll.shared.started.store(true, Ordering::SeqCst);
+        let previous: Vec<String> = (0..count).map(|i| format!("previous-{i}")).collect();
+        let current: Vec<String> = (0..count).map(|i| format!("current-{i}")).collect();
+
+        poll.stream(&current, 1600, 4, 3);
+        poll.stream(&previous, 960, 2, 2);
+        poll.stream(&[], 640, 1, 1);
+        {
+            let wanted = poll.shared.wanted.lock().unwrap();
+            assert_eq!(wanted.generation, 3);
+            assert_eq!(wanted.windows, current);
+            assert_eq!((wanted.long_side, wanted.fps), (1600, 4));
+        }
+
+        poll.stream(&[], 1600, 4, 4);
+        poll.stream(&current, 960, 2, 3);
+        {
+            let wanted = poll.shared.wanted.lock().unwrap();
+            assert_eq!(wanted.generation, 4);
+            assert!(wanted.windows.is_empty());
+        }
+
+        // A genuinely newer request can still resume preview.
+        poll.stream(&previous, 960, 2, 5);
+        let wanted = poll.shared.wanted.lock().unwrap();
+        assert_eq!(wanted.generation, 5);
+        assert_eq!(wanted.windows, previous);
+        assert_eq!((wanted.long_side, wanted.fps), (960, 2));
+    }
+}
+
+#[test]
+fn preview_stream_request_order_survives_generation_wrap() {
+    use crate::preview::PreviewSource;
+    use std::sync::atomic::Ordering;
+
+    let poll = PollingPreview::new();
+    poll.shared.started.store(true, Ordering::SeqCst);
+    poll.shared.wanted.lock().unwrap().generation = u64::MAX - 1;
+    let windows = vec!["fixture".to_string()];
+    poll.stream(&windows, 1600, 4, u64::MAX);
+    poll.stream(&[], 1600, 4, 0);
+    poll.stream(&windows, 960, 2, u64::MAX);
+    {
+        let wanted = poll.shared.wanted.lock().unwrap();
+        assert_eq!(wanted.generation, 0);
+        assert!(wanted.windows.is_empty());
+    }
+    poll.stream(&windows, 960, 2, 1);
+    let wanted = poll.shared.wanted.lock().unwrap();
+    assert_eq!(wanted.generation, 1);
+    assert_eq!(wanted.windows, windows);
 }

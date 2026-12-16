@@ -10,6 +10,12 @@ mod send_expect_foreground;
 #[path = "history_clear_prompts.rs"]
 mod history_clear_prompts;
 
+#[path = "resource_layout_checks.rs"]
+mod resource_layout_checks;
+
+#[path = "resource_terminal_checks.rs"]
+mod resource_terminal_checks;
+
 #[cfg(unix)]
 #[test]
 fn host_terminal_disconnect_exits_frontend_without_stopping_server() {
@@ -551,152 +557,8 @@ fn noun_first_cli_covers_resources_output_errors_and_private_raw_escape() {
         .to_string();
     assert_ne!(focused_tab, projected_tab);
 
-    let new_pane = json_cli(
-        &server,
-        &["screen", &screen_id, "pane", "create", "--cols", "80", "--rows", "24"],
-    );
-    assert_success(&new_pane);
-
-    let exported = json_cli(&server, &["screen", &screen_id, "layout", "export"]);
-    assert_success(&exported);
-    let exported_json = json_output(&exported);
-    assert_eq!(exported_json["root"]["kind"].as_str(), Some("split"));
-    assert_eq!(layout_leaf_count(&exported_json["root"]), 3);
-    let split_id = first_layout_split_id(&exported_json["root"]).unwrap();
-
-    let exact_ratio = json_cli(
-        &server,
-        &["pane", &pane0, "split", "ratio", "set", "--split", split_id, "--ratio", "0.7"],
-    );
-    assert_success(&exact_ratio);
-    let exported = json_cli(&server, &["screen", &screen_id, "layout", "export"]);
-    let exported_json = json_output(&exported);
-    let ratio = layout_split_ratio(&exported_json["root"], split_id).unwrap();
-    assert!((ratio - 0.7).abs() < 0.0001, "layout ratio was {ratio}");
-
-    let neighbor = json_cli(&server, &["pane", &pane0, "neighbor", "right"]);
-    assert_success(&neighbor);
-    let neighbor_json = json_output(&neighbor);
-    let neighboring_pane = neighbor_json["pane"]["id"].as_str().unwrap();
-    assert_ne!(pane0, neighboring_pane);
-
-    let focus = json_cli(&server, &["pane", &pane0, "focus", "direction", "right"]);
-    assert_success(&focus);
-    let focus_json = json_output(&focus);
-    assert_ne!(focus_json["value"]["id"].as_str(), Some(pane0.as_str()));
-
-    let zoom = json_cli(&server, &["pane", &pane1, "zoom", "--enabled", "true"]);
-    assert_success(&zoom);
-    let zoom_json = json_output(&zoom);
-    assert_eq!(zoom_json["value"]["zoomed"].as_bool(), Some(true));
-    assert_eq!(zoom_json["value"]["id"].as_str(), Some(pane1.as_str()));
-
-    let raw_tree =
-        raw_json(&server, serde_json::json!({"id":"pre-viewport-tree","cmd":"list-workspaces"}));
-    let raw_screen = &raw_tree["workspaces"][0]["screens"][0];
-    let raw_pane = raw_screen["active_pane"].as_u64().unwrap();
-    let viewport_pane = raw_json(
-        &server,
-        serde_json::json!({
-            "id":"new-viewport-pane",
-            "cmd":"new-pane-right",
-            "pane":raw_pane,
-            "cols":51,
-            "rows":22,
-        }),
-    );
-    let viewport_surface = viewport_pane["surface"].as_u64().unwrap();
-    assert!(viewport_surface > 0);
-    let tree = raw_json(&server, serde_json::json!({"id":"viewport-tree","cmd":"list-workspaces"}));
-    let viewport_splits =
-        tree["workspaces"][0]["screens"][0]["viewport_splits"].as_array().unwrap();
-    assert_eq!(viewport_splits.len(), 1);
-    let width = viewport_splits[0]["width"].as_f64().unwrap();
-    assert!((width - 2.0 / 3.0).abs() < 0.0001);
-    let viewport_pane = tree["workspaces"][0]["screens"][0]["active_pane"].as_u64().unwrap();
-    raw_json(
-        &server,
-        serde_json::json!({
-            "id":"resize-viewport",
-            "cmd":"set-viewport-pane-width",
-            "pane":viewport_pane,
-            "width":0.5,
-        }),
-    );
-    let base_pane = tree["workspaces"][0]["screens"][0]["panes"][0]["id"].as_u64().unwrap();
-    raw_json(
-        &server,
-        serde_json::json!({
-            "id":"resize-base",
-            "cmd":"set-viewport-pane-width",
-            "pane":base_pane,
-            "width":0.75,
-        }),
-    );
-    let tree = raw_json(&server, serde_json::json!({"id":"resized-tree","cmd":"list-workspaces"}));
-    let screen = &tree["workspaces"][0]["screens"][0];
-    assert_eq!(screen["viewport_base_width"].as_f64(), Some(0.75));
-    assert_eq!(screen["viewport_splits"][0]["width"].as_f64(), Some(0.5));
-
-    let marker = format!("cmux_cli_marker_{}", std::process::id());
-    let send = cli(
-        &server,
-        &["--quiet", "terminal", &terminal, "write", "--text", &format!("echo {marker}\r")],
-    );
-    assert_success(&send);
-    assert!(send.stdout.is_empty(), "--quiet mutation wrote output");
-    let screen = wait_for_screen(&server, &terminal, &marker);
-    assert!(screen.contains(&marker), "screen did not contain marker; got {screen:?}");
-
-    let ids =
-        raw_json(&server, serde_json::json!({"id":"surface-ids","cmd":"ids","kind":"surface"}));
-    assert!(ids["ids"].as_array().unwrap().iter().any(|item| item["id"].as_u64() == Some(surface)));
-
-    let copied = json_cli(&server, &["terminal", &terminal, "copy", "--mode", "screen"]);
-    assert_success(&copied);
-    assert!(json_output(&copied)["text"].as_str().unwrap().contains(&marker));
-
-    let notify = json_cli(&server, &["notification", "create", "--title", "Build", "--body", "ok"]);
-    assert_success(&notify);
-    assert!(json_output(&notify)["value"]["id"].as_str().unwrap().starts_with("notification_"));
-
-    let report = json_cli(
-        &server,
-        &[
-            "agent",
-            "report",
-            "--terminal",
-            &terminal,
-            "--state",
-            "idle",
-            "--source",
-            "socket",
-            "--source-session",
-            "cli",
-        ],
-    );
-    assert_success(&report);
-    let agents = json_cli(&server, &["agent", "list", "--terminal", &terminal]);
-    assert_success(&agents);
-    let agents = json_output(&agents);
-    assert_eq!(agents[0]["state"].as_str(), Some("idle"));
-    let counted = json_cli(&server, &["agent", "list", "--terminal", &terminal, "--counts"]);
-    assert_success(&counted);
-    let counted = json_output(&counted);
-    assert_eq!(counted["agents"][0]["state"].as_str(), Some("idle"));
-    assert_eq!(counted["counts"]["idle"], 1);
-
-    let send_key = cli(&server, &["--quiet", "terminal", &terminal, "keys", "enter"]);
-    if !send_key.status.success() {
-        assert_eq!(send_key.status.code(), Some(1));
-        assert!(
-            String::from_utf8_lossy(&send_key.stderr)
-                .contains("the external effect may have run before its outcome was recorded"),
-            "unexpected key delivery failure: {}",
-            String::from_utf8_lossy(&send_key.stderr)
-        );
-    }
-    assert!(send_key.stdout.is_empty(), "--quiet key delivery wrote output");
+    resource_layout_checks::check(&server, &screen_id, &pane0, &pane1);
+    resource_terminal_checks::check(&server, &terminal, surface);
 
     let select_bare = cli(&server, &["tab"]);
     assert_eq!(select_bare.status.code(), Some(2));

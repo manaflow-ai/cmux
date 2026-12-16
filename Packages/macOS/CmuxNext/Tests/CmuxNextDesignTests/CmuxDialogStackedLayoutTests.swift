@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesignTokens
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// A request with several ways to say yes (Lawrence 2026-11-17, a device asking to control this Mac: "improve this UI,
@@ -8,7 +9,7 @@ import Testing
 /// the other answers under it, and the cancel answer last as quiet red text with its Escape keycap; a code to compare
 /// on an inset well; a failed answer in the danger ink. The card is the one cmux dialog card on its glass.
 @MainActor
-struct CmuxDialogStackedLayoutTests {
+@Suite(.closesItsWindows) struct CmuxDialogStackedLayoutTests {
     static let spec = CmuxDialogSpec(
         title: "iPhone wants to control this Mac", lines: ["Asks for Full Control."],
         fields: [.code(label: "Device key fingerprint", text: "78BE 18E0 C08C 9C4D\n7443 D95E 2DB6 8074")],
@@ -142,7 +143,7 @@ struct CmuxDialogStackedLayoutTests {
 /// The window of a prompt over every app (``CmuxFloatingDialogPanel``): the cmux dialog card at the top right of the
 /// screen, shown without taking the keyboard or activating cmux; gone at once when answered.
 @MainActor
-struct CmuxFloatingDialogPanelTests {
+@Suite(.closesItsWindows) struct CmuxFloatingDialogPanelTests {
     @Test func theCardFloatsTopRightWithoutTakingTheKeyboard() throws {
         let panel = CmuxFloatingDialogPanel(identifier: "test.floating")
         defer { panel.close() }

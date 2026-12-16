@@ -85,6 +85,28 @@ class Manifests(unittest.TestCase):
         self.assertEqual(lf.problems({**good, "steps": [{"click": {"x": 3, "y": 4}}, {"look": target},
                                                         {"shot": "x"}]}), [])
 
+    def test_an_nth_click_waits_with_an_nth_less_look_that_the_kit_takes(self):
+        """The planner (click_problems) and the capture kit (nightly_steps.check_look) agree on an nth click: its
+        look waits for the element without the nth, since a look counts every match and takes no nth. cmux#83647's
+        look passed the planner with an nth look, then the kit refused it at capture."""
+        good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
+        para = {"role": "AXStaticText", "labelContains": "Retry uploads"}
+        after = {"look": {"element": {"role": "AXButton", "labelContains": "Add to chat"}, "timeout": 10}}
+        nth_click = {"click": {"element": {**para, "nth": 1}, "count": 3}}
+        ok = [{"look": {"element": para, "timeout": 10}}, nth_click, after, {"shot": "x"}]
+        self.assertEqual(lf.problems({**good, "steps": ok}), [])
+        nth_look = [{"look": {"element": {**para, "nth": 1}, "timeout": 10}}, nth_click, after, {"shot": "x"}]
+        self.assertTrue(any("takes no nth" in p for p in lf.problems({**good, "steps": nth_look})))
+        other = [{"look": {"element": {**para, "labelContains": "Other"}}}, nth_click, after, {"shot": "x"}]
+        self.assertTrue(any("waits for" in p for p in lf.problems({**good, "steps": other})))
+        kit = kit_dir()
+        if kit is None:
+            self.skipTest("no capture kit on this Mac (CMUX_CAPTURE_KIT)")
+        kit_steps = load("nightly_steps_for_nth", kit / "nightly_steps.py")
+        kit_steps.validate({"steps": ok})
+        with self.assertRaisesRegex(ValueError, "takes no nth"):
+            kit_steps.validate({"steps": nth_look})
+
     def test_a_broken_file_or_a_name_that_is_not_its_stem_raises_naming_the_file(self):
         good = json.loads((lf.FLOW_DIR / "composer-attachment.json").read_text())
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,6 +141,36 @@ class Selection(unittest.TestCase):
         flow, paths = lf.select(lf.load_flows(), ["README.md", *COMPOSER])
         self.assertEqual(flow["name"], "composer-attachment")
         self.assertEqual(paths, COMPOSER)
+
+    def test_a_transcript_change_looks_at_a_reply_while_it_streams(self):
+        # cmux#81198 (transcript height estimates while streaming) got the generic walk: a New Tab and Settings,
+        # its dark frame byte-identical before and after, so the gate could not judge it. A transcript change
+        # gets a chat with history and a scripted reply (the fake agent's "ticking": a word every few ms) shot
+        # while it streams and once it is in, the same on NIGHTLY's copy and with the change.
+        changed = ["webviews/src/agent-session/acpmux/conversation/TurnRows.tsx",
+                   "webviews/src/agent-session/acpmux/conversation/turnRowsModel.ts",
+                   "webviews/src/agent-session/acpmux/model.ts"]
+        flow, paths = lf.select(lf.load_flows(), ["README.md", *changed])
+        self.assertIsNotNone(flow, "a transcript change picks a flow, not the generic walk")
+        self.assertEqual(flow["name"], "transcript-streaming")
+        self.assertEqual(paths, changed)
+        steps = flow["steps"]
+        sent = next(i for i, s in enumerate(steps) if s.get("type", {}).get("text", "").startswith("ticking:"))
+        self.assertEqual(steps[sent + 1].get("key"), "return")
+        count, ms = (int(v) for v in steps[sent]["type"]["text"][len("ticking:"):].split(":"))
+        streamed = count * ms / 1000
+        clock, mid = 0.0, []
+        for step in steps[sent + 2:]:
+            clock += float(step.get("wait", 0))
+            if "shot" in step and clock < streamed:
+                mid.append(step["shot"])
+            elif "shot" in step:
+                self.assertIn(f"tick{count - 1}", step.get("with", []))
+                break
+        else:
+            self.fail("no shot once the scripted reply is in")
+        self.assertGreaterEqual(len(mid), 2, "shots while the reply streams")
+        self.assertGreaterEqual(next(s["chat"] for s in steps if "chat" in s).get("history", 0), 8)
 
     def test_no_match_is_no_flow(self):
         self.assertEqual(lf.select(lf.load_flows(), ["README.md", "rust/x.rs"]), (None, []))
@@ -160,6 +212,16 @@ class Choosing(unittest.TestCase):
         self.assertEqual(info["matched_paths"], COMPOSER)
         self.assertEqual(info["errors"], [])
         self.assertNotIn(lf.FIXTURE_TOKEN, json.dumps(steps))
+
+    def test_stop_and_send_follows_the_prompt_from_queue_to_transcript(self):
+        for source in ("ComposerQueue.tsx", "conversation/PendingSteer.tsx", "conversation/pendingSteerModel.ts"):
+            with self.subTest(source=source):
+                path = "webviews/src/agent-session/acpmux/" + source
+                flow, steps, info = self.choose([path], kit=self.validating_kit())
+                self.assertEqual(info["errors"], [])
+                self.assertEqual(flow["name"], "stop-and-send")
+                self.assertEqual([s["key"] for s in steps if "key" in s], ["return", "cmd+return"])
+                self.assertFalse(next(s["chat"] for s in steps if "chat" in s)["reply"])
 
     def test_no_match_is_the_generic_walk(self):
         flow, steps, info = self.choose(["README.md"], kit=self.validating_kit())
@@ -249,6 +311,14 @@ class PressAndVideo(unittest.TestCase):
             # A broken flow file the change does not touch stays the generic walk (choose_flow names it).
             with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
                 self.assertIsNone(hv.planned_flow(COMPOSER))
+
+    def test_the_plan_names_the_flow_steps_so_the_client_routes_typing_to_the_console(self):
+        # cmux#82919 (2026-12-14): chat-picture-rail types into the composer; the client saw only the flow's name,
+        # queued it on an off-console session, and the look stopped at its input preflight, 1 of 36 steps.
+        steps = hv.planned_flow_steps("chat-picture-rail")
+        self.assertTrue(any("type" in s or "key" in s for s in steps))
+        self.assertEqual(hv.planned_flow_steps(None), [])
+        self.assertEqual(hv.planned_flow_steps("no-such-flow"), [])
 
     def test_a_flow_with_click_problems_the_change_picks_fails_the_plan_naming_them(self):
         # cmux#81349 (2026-12-13): annotation-scroll.json clicked with no look step reading the click back; the plan

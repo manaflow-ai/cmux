@@ -67,9 +67,15 @@ type Field = {
   flatAt: Uint16Array | Uint32Array;
   /** The word (counted from 0) each `flat` character is in. */
   wordOf: Uint16Array | Uint32Array;
+  /** 32-bit mask of letters and digits in this field. */
+  mask: number;
+  /** 32-bit mask of letters and digits that start a word in this field. */
+  startMask: number;
 };
 
 const HISTORY = 32;
+/** A posting list this close to the current scan costs more to set up than it saves. */
+const CANDIDATE_MAX_FRACTION = 0.75;
 
 // Tier scores. A weaker tier never outranks a stronger one in the same field.
 const EXACT = 1000;
@@ -125,7 +131,8 @@ function prepareField(text: string): { field: Field; mask: number; startMask: nu
   const flatAt = length > 0xffff ? new Uint32Array(length) : new Uint16Array(length);
   const wordOf = length > 0xffff ? new Uint32Array(length) : new Uint16Array(length);
   let word = -1;
-  const parts: string[] = [];
+  let flat = "";
+  let runStart = -1;
   let next = 0;
   let mask = 0;
   let startMask = 0;
@@ -133,13 +140,16 @@ function prepareField(text: string): { field: Field; mask: number; startMask: nu
   let previousDigit = false;
   let previousUpper = false;
   for (let at = 0; at < length;) {
-    const code = folded.codePointAt(at)!;
+    const unit = folded.charCodeAt(at);
+    const surrogate = unit >= 0xd800 && unit <= 0xdfff;
+    const code = surrogate ? folded.codePointAt(at)! : unit;
     const size = code > 0xffff ? 2 : 1;
     const alnum = isAlnum(code);
     // Changed by folding: an upper-case letter in the original (compared by code point, so a letter
     // past U+FFFF counts too; folding keeps every offset, find/fold.ts).
-    const upper = text.codePointAt(at) !== code;
+    const upper = (size === 2 ? text.codePointAt(at) : text.charCodeAt(at)) !== code;
     if (alnum) {
+      if (runStart < 0) runStart = at;
       const digit = code >= 48 && code <= 57;
       // A word starts after a non-letter, at a letter-digit change ("gpt5": "5"), and at a case
       // change in the original ("camelCase": "C").
@@ -149,23 +159,37 @@ function prepareField(text: string): { field: Field; mask: number; startMask: nu
         word += 1;
       }
       // Each UTF-16 unit of the letter maps to its own offset, so `flat` and `flatAt` stay in step.
-      for (let unit = 0; unit < size; unit += 1) {
+      wordOf[next] = word;
+      flatAt[next++] = at;
+      if (size === 2) {
         wordOf[next] = word;
-        flatAt[next++] = at + unit;
+        flatAt[next++] = at + 1;
       }
-      parts.push(size === 2 ? folded.slice(at, at + 2) : folded[at]!);
       mask |= bit(code);
       previousDigit = digit;
+    } else if (runStart >= 0) {
+      flat += folded.slice(runStart, at);
+      runStart = -1;
     }
     previousAlnum = alnum;
     previousUpper = upper;
     at += size;
   }
-  const flat = parts.join("");
+  if (runStart >= 0) flat = runStart === 0 && flat === "" ? folded : flat + folded.slice(runStart);
+  const uMask = mask >>> 0;
+  const uStartMask = startMask >>> 0;
   return {
-    field: { folded, flat, starts, flatAt: flatAt.subarray(0, next), wordOf: wordOf.subarray(0, next) },
-    mask: mask >>> 0,
-    startMask: startMask >>> 0,
+    field: {
+      folded,
+      flat,
+      starts,
+      flatAt: flatAt.subarray(0, next),
+      wordOf: wordOf.subarray(0, next),
+      mask: uMask,
+      startMask: uStartMask,
+    },
+    mask: uMask,
+    startMask: uStartMask,
   };
 }
 
@@ -229,12 +253,17 @@ function typedScore(word: Word, field: Field): number {
 }
 
 /** The score of `word` in `field` by letters in order or (the typo pass) one typo, or 0. Read only
- * when no field holds the word as typed. */
+ * when no field holds the word as typed. Caller checks `(field.startMask & word.first) !== 0`. */
 function fuzzyScore(word: Word, field: Field, typos: boolean): number {
-  const ordered = inOrder(word.flat, field);
-  if (ordered > 0) return ordered;
-  // The typo pass (only when the strict one found nothing).
-  return typos && word.flat.length >= TYPO_MIN ? typo(word.flat, field) : 0;
+  if ((field.mask & word.mask) >>> 0 === word.mask) {
+    const ordered = inOrder(word.flat, field);
+    if (ordered > 0) return ordered;
+  }
+  // The typo pass (only when the strict one found nothing). At most one bit of `word.mask` may be missing.
+  if (!typos || word.flat.length < TYPO_MIN) return 0;
+  const missing = (word.mask & ~field.mask) >>> 0;
+  if (missing !== 0 && (missing & (missing - 1)) !== 0) return 0;
+  return typo(word.flat, field);
 }
 
 /** Letters in order from a word's start, in `flat`, as a person abbreviates: the next letter is
@@ -243,24 +272,91 @@ function fuzzyScore(word: Word, field: Field, typos: boolean): number {
  * one before scores higher, then one at a word's start; a gap inside a word costs. Prefix-closed (a
  * prefix of a matching word matches), so typing on can narrow. The best run, not the first. */
 function inOrder(word: string, field: Field): number {
-  return inOrderRun(word, field, false).score;
+  return inOrderScore(word, field, false);
 }
 
-// Scratch for `inOrderRun`, grown as needed: one slot per (letter of the word, letter of the field).
+// Scratch for `inOrderScore`, grown as needed: one slot per (letter of the word, letter of the field).
 let runBest = new Float64Array(256);
 let runNext = new Int32Array(256);
 let runSeen = new Uint32Array(256);
 let runStamp = 0;
+let runFrom = -1;
 const NO_RUN = -1e9;
 
-/** `inOrder`'s score and (when `path`) the `flat` offsets of its best run. Each (letter of the word,
- * letter of the field) pair is solved once, so a field's cost is bounded by its letters times the
- * word's, whatever its words. */
-function inOrderRun(word: string, field: Field, path: boolean): { score: number; run: number[] } {
+/** The best score `word`'s letters after `index` add from `at` (NO_RUN: they don't fit). Module-level
+ * to avoid a closure allocation per `inOrderScore` call. */
+function inOrderRest(
+  word: string,
+  flat: string,
+  flatAt: Uint16Array | Uint32Array,
+  starts: Uint8Array,
+  wordOf: Uint16Array | Uint32Array,
+  length: number,
+  last: number,
+  index: number,
+  at: number,
+): number {
+  if (index === last) return 0;
+  const slot = index * length + at;
+  if (runSeen[slot] === runStamp) return runBest[slot]!;
+  const letter = word[index + 1]!;
+  // The second half of a letter past U+FFFF follows its first half, never another letter's.
+  const half = letter >= "\udc00" && letter <= "\udfff";
+  let best = NO_RUN;
+  let choice = -1;
+  let sameWordTried = false;
+  const wordAt = wordOf[at];
+  for (let next = flat.indexOf(letter, at + 1); next >= 0; next = flat.indexOf(letter, next + 1)) {
+    if (half && next !== at + 1) break;
+    const start = starts[flatAt[next]!] === 1;
+    const same = wordOf[next] === wordAt;
+    // Later in the same word: only the first (a later one leaves less room and a longer gap).
+    if (same && !start) {
+      if (sameWordTried) continue;
+      sameWordTried = true;
+    } else if (!start) continue;
+    const after = inOrderRest(word, flat, flatAt, starts, wordOf, length, last, index + 1, next);
+    if (after === NO_RUN) continue;
+    const gain = next === at + 1 ? 6 : start ? 4 : -Math.min(next - at, 8);
+    if (gain + after > best) {
+      best = gain + after;
+      choice = next;
+    }
+  }
+  runSeen[slot] = runStamp;
+  runBest[slot] = best;
+  runNext[slot] = choice;
+  return best;
+}
+
+/** `inOrder`'s score (and `runFrom` when `path` is true), with a fast greedy feasibility check so
+ * fields that cannot hold `word`'s letters in order exit without touching the DP tables. */
+function inOrderScore(word: string, field: Field, path: boolean): number {
   const { flat, flatAt, starts, wordOf } = field;
   const length = flat.length;
-  const last = word.length - 1;
-  const slots = word.length * length;
+  const wordLen = word.length;
+  if (wordLen === 0 || wordLen > length) {
+    if (path) runFrom = -1;
+    return 0;
+  }
+  const firstLetter = word[0]!;
+  let first = flat.indexOf(firstLetter);
+  while (first >= 0 && !starts[flatAt[first]!]) first = flat.indexOf(firstLetter, first + 1);
+  if (first < 0 || first + wordLen > length) {
+    if (path) runFrom = -1;
+    return 0;
+  }
+  // Necessary condition: every subsequent code unit must appear in `flat` in order after `first`.
+  let scan = first;
+  for (let k = 1; k < wordLen; k += 1) {
+    scan = flat.indexOf(word[k]!, scan + 1);
+    if (scan < 0) {
+      if (path) runFrom = -1;
+      return 0;
+    }
+  }
+  const last = wordLen - 1;
+  const slots = wordLen * length;
   if (slots > runBest.length) {
     const size = Math.max(slots, runBest.length * 2);
     runBest = new Float64Array(size);
@@ -272,44 +368,11 @@ function inOrderRun(word: string, field: Field, path: boolean): { score: number;
     runSeen.fill(0);
     runStamp = 1;
   }
-  // The best score the word's letters after `index` add from `at` (NO_RUN: they don't fit).
-  const rest = (index: number, at: number): number => {
-    if (index === last) return 0;
-    const slot = index * length + at;
-    if (runSeen[slot] === runStamp) return runBest[slot]!;
-    const letter = word[index + 1]!;
-    // The second half of a letter past U+FFFF follows its first half, never another letter's.
-    const half = letter >= "\udc00" && letter <= "\udfff";
-    let best = NO_RUN;
-    let choice = -1;
-    let sameWordTried = false;
-    for (let next = flat.indexOf(letter, at + 1); next >= 0; next = flat.indexOf(letter, next + 1)) {
-      if (half && next !== at + 1) break;
-      const start = starts[flatAt[next]!] === 1;
-      const same = wordOf[next] === wordOf[at];
-      // Later in the same word: only the first (a later one leaves less room and a longer gap).
-      if (same && !start) {
-        if (sameWordTried) continue;
-        sameWordTried = true;
-      } else if (!start) continue;
-      const after = rest(index + 1, next);
-      if (after === NO_RUN) continue;
-      const gain = next === at + 1 ? 6 : start ? 4 : -Math.min(next - at, 8);
-      if (gain + after > best) {
-        best = gain + after;
-        choice = next;
-      }
-    }
-    runSeen[slot] = runStamp;
-    runBest[slot] = best;
-    runNext[slot] = choice;
-    return best;
-  };
   let best = 0;
   let from = -1;
-  for (let start = flat.indexOf(word[0]!); start >= 0; start = flat.indexOf(word[0]!, start + 1)) {
+  for (let start = first; start >= 0 && start + wordLen <= length; start = flat.indexOf(firstLetter, start + 1)) {
     if (!starts[flatAt[start]!]) continue;
-    const after = rest(0, start);
+    const after = inOrderRest(word, flat, flatAt, starts, wordOf, length, last, 0, start);
     if (after === NO_RUN) continue;
     // Any match scores in [IN_ORDER - 99, FLAT_INSIDE - 1]: a gap never makes a match no match (that
     // would break narrowing), and no run of letters in order outranks letters found together.
@@ -322,13 +385,25 @@ function inOrderRun(word: string, field: Field, path: boolean): { score: number;
       from = start;
     }
   }
+  if (path) runFrom = from;
+  return best;
+}
+
+/** `inOrder`'s score and (when `path`) the `flat` offsets of its best run. Each (letter of the word,
+ * letter of the field) pair is solved once, so a field's cost is bounded by its letters times the
+ * word's, whatever its words. */
+function inOrderRun(word: string, field: Field, path: boolean): { score: number; run: number[] } {
+  const score = inOrderScore(word, field, path);
   const run: number[] = [];
-  if (path && from >= 0)
-    for (let index = 0, at = from; at >= 0 && index <= last; index += 1) {
+  if (path && runFrom >= 0) {
+    const length = field.flat.length;
+    const last = word.length - 1;
+    for (let index = 0, at = runFrom; at >= 0 && index <= last; index += 1) {
       run.push(at);
       at = index < last ? runNext[index * length + at]! : -1;
     }
-  return { score: best, run };
+  }
+  return { score, run };
 }
 
 /** One edit (a letter wrong, missing, extra, or two swapped) from the start of a word of `flat`. */
@@ -376,13 +451,15 @@ function withinOneEdit(word: string, text: string, from: number): boolean {
   );
 }
 
-/** One query's answer: the matching item positions in list order, their scores, and (once asked)
- * the hits best first. `typos`: found by the typo pass (the strict one found nothing). */
+/** One query's answer: the matching item positions in list order, whether every word matched as typed
+ * (`held`, 1 = typed, 0 = fuzzy), their scores (computed lazily on `search`), and (once asked) the
+ * hits best first. `typos`: found by the typo pass (the strict one found nothing). */
 type Answer<T> = {
   query: Query;
   typos: boolean;
   rows: Uint32Array;
-  scores: Float64Array;
+  held: Uint8Array;
+  scores?: Float64Array;
   hits?: readonly SearchHit<T>[];
 };
 
@@ -401,6 +478,8 @@ export class SearchIndex<T> {
   /** The letters that start a word of the item: both fuzzy tiers start at a word's start. */
   private readonly startMasks: Uint32Array;
   private readonly signatures: string[];
+  /** Rows containing each letter/digit bit, used to seed a first query without history. */
+  private readonly rowsByBit: readonly Uint32Array[];
   private readonly boosts: Float64Array | undefined;
   private readonly weights: Float64Array;
   private readonly typos: boolean;
@@ -418,6 +497,7 @@ export class SearchIndex<T> {
     this.masks = new Uint32Array(count);
     this.startMasks = new Uint32Array(count);
     this.signatures = [];
+    const rowsByBit = Array.from({ length: 32 }, () => [] as number[]);
     let widest = 0;
     for (let index = 0; index < count; index += 1) {
       const item = items[index]!;
@@ -445,8 +525,15 @@ export class SearchIndex<T> {
       }
       this.signatures[index] = signature;
       this.byKey.set(key, index);
+      let bits = this.masks[index]!;
+      while (bits !== 0) {
+        const least = bits & -bits;
+        rowsByBit[31 - Math.clz32(least)]!.push(index);
+        bits = (bits & (bits - 1)) >>> 0;
+      }
       if (texts.length > widest) widest = texts.length;
     }
+    this.rowsByBit = rowsByBit.map((rows) => Uint32Array.from(rows));
     const given = config.weights ?? [];
     this.weights = new Float64Array(widest);
     for (let at = 0; at < widest; at += 1) this.weights[at] = given[at] ?? given[given.length - 1] ?? 1;
@@ -480,8 +567,21 @@ export class SearchIndex<T> {
   filter(text: string, strict = false): readonly T[] {
     const query = this.parsed(text);
     if (query.words.length === 0) return this.items;
-    const { rows } = strict ? this.pass(query, false) : this.answer(query);
-    return Array.from(rows, (row) => this.items[row]!);
+    const { rows } = strict ? this.pass(query, false, false) : this.answer(query, false);
+    const out: T[] = [];
+    for (let at = 0; at < rows.length; at += 1) out.push(this.items[rows[at]!]!);
+    return out;
+  }
+
+  /** Like `filter`, also returning per-match `held` flags (1 when every query word matched as typed,
+   * 0 when any word fell back to fuzzy; `undefined` for an empty query where all items hold). */
+  filterWithHolds(text: string, strict = false): { items: readonly T[]; held: Uint8Array | undefined } {
+    const query = this.parsed(text);
+    if (query.words.length === 0) return { items: this.items, held: undefined };
+    const { rows, held } = strict ? this.pass(query, false, false) : this.answer(query, false);
+    const out: T[] = [];
+    for (let at = 0; at < rows.length; at += 1) out.push(this.items[rows[at]!]!);
+    return { items: out, held };
   }
 
   /** The score `text` gives the item at `index` (0: no match), for a caller that ranks its own rows. */
@@ -497,9 +597,21 @@ export class SearchIndex<T> {
   holdsWords(index: number, text: string): boolean {
     const fields = this.fields[index];
     if (!fields) return false;
-    return this.parsed(text).words.every((word) =>
-      fields.some((field) => field.folded.includes(word.text) || (word.flat !== "" && field.flat.includes(word.flat))),
-    );
+    const words = this.parsed(text).words;
+    for (let w = 0; w < words.length; w += 1) {
+      const word = words[w]!;
+      let matched = false;
+      for (let f = 0; f < fields.length; f += 1) {
+        const field = fields[f]!;
+        if ((field.mask & word.mask) >>> 0 !== word.mask) continue;
+        if (field.folded.includes(word.text) || (word.flat !== "" && field.flat.includes(word.flat))) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) return false;
+    }
+    return true;
   }
 
   /** The last query parsed: a list asks for the same text many times (its rows, then each row). */
@@ -516,57 +628,158 @@ export class SearchIndex<T> {
   }
 
   /** The strict pass's answer, or the typo pass's when the strict one found nothing. */
-  private answer(query: Query): Answer<T> {
-    const strict = this.pass(query, false);
+  private answer(query: Query, needScores = true): Answer<T> {
+    const strict = this.pass(query, false, needScores);
     if (strict.rows.length > 0 || !this.typos || !query.words.some((word) => word.flat.length >= TYPO_MIN))
       return strict;
-    return this.pass(query, true);
+    return this.pass(query, true, needScores);
   }
 
-  private pass(query: Query, typos: boolean): Answer<T> {
+  private pass(query: Query, typos: boolean, needScores = true): Answer<T> {
     const key = typos ? `~${query.key}` : query.key;
     const kept = this.history.get(key);
     if (kept) {
       this.history.delete(key);
       this.history.set(key, kept);
+      if (needScores && !kept.scores) this.fillScores(kept);
       return kept;
     }
-    // The fewest rows an earlier answer of the same pass holds every match of this one in.
-    let from: Uint32Array | undefined;
-    for (const result of this.history.values())
-      if (result.typos === typos && (!from || result.rows.length < from.length) && narrows(result.query, query, typos))
-        from = result.rows;
-    const count = from ? from.length : this.items.length;
-    const rows = new Uint32Array(count);
-    const scores = new Float64Array(count);
-    let found = 0;
-    // Strict: every letter of every word. Typo pass: every letter of each word too short for a typo
-    // (those match only as in the strict pass), so a typo pass is not a test of every row.
+    // The strict pass's mask is also a cheap candidate index. Seed a first query from the rarest
+    // letter it needs, then score only those rows. This keeps a large catalog from paying a full
+    // scan for the first key, while preserving the mask test below for the remaining letters.
     let queryMask = 0;
     for (const word of query.words) if (!typos || word.flat.length < TYPO_MIN) queryMask |= word.mask;
     queryMask >>>= 0;
+    // The fewest rows an earlier answer of the same pass holds every match of this one in.
+    let fromAnswer: Answer<T> | undefined;
+    for (const result of this.history.values())
+      if (
+        result.typos === typos &&
+        (!fromAnswer || result.rows.length < fromAnswer.rows.length) &&
+        narrows(result.query, query, typos)
+      )
+        fromAnswer = result;
+    let from: Uint32Array | undefined = fromAnswer?.rows;
+    // Parallel to `from`: the earlier answer's rows that held its words as typed.
+    let fromHeld: Uint8Array | undefined = fromAnswer?.held;
+    let rarest: Uint32Array | undefined;
+    if (queryMask !== 0) {
+      for (let bitIndex = 0; bitIndex < 32; bitIndex += 1) {
+        if ((queryMask & (1 << bitIndex)) === 0) continue;
+        const candidates = this.rowsByBit[bitIndex]!;
+        if (!rarest || candidates.length < rarest.length) rarest = candidates;
+      }
+    }
+    const scan = from?.length ?? this.items.length;
+    if (rarest && rarest.length < scan * CANDIDATE_MAX_FRACTION) {
+      if (!from) from = rarest;
+      else {
+        // Both lists are in item order. Intersecting the smaller posting list avoids rescoring
+        // rows retained by a broad prefix query while keeping the narrowing result sorted.
+        const intersection = new Uint32Array(Math.min(from.length, rarest.length));
+        const heldIntersection = fromHeld ? new Uint8Array(intersection.length) : undefined;
+        let left = 0;
+        let right = 0;
+        let found = 0;
+        while (left < from.length && right < rarest.length) {
+          const a = from[left]!;
+          const b = rarest[right]!;
+          if (a === b) {
+            if (heldIntersection) heldIntersection[found] = fromHeld![left]!;
+            intersection[found++] = a;
+            left += 1;
+            right += 1;
+          } else if (a < b) left += 1;
+          else right += 1;
+        }
+        from = intersection.slice(0, found);
+        fromHeld = heldIntersection?.slice(0, found);
+      }
+    }
+    const count = from ? from.length : this.items.length;
+    const rows = new Uint32Array(count);
+    const scores = needScores ? new Float64Array(count) : undefined;
+    const held = new Uint8Array(count);
+    let found = 0;
+    // Strict: every letter of every word. Typo pass: every letter of each word too short for a typo
+    // (those match only as in the strict pass), so a typo pass is not a test of every row.
     const masks = this.masks;
     const boosts = this.boosts;
-    for (let at = 0; at < count; at += 1) {
-      const index = from ? from[at]! : at;
-      // One AND. The typo pass allows a typo word one missing letter, tested per word in `scoreOf`.
-      if ((masks[index]! & queryMask) >>> 0 !== queryMask) continue;
-      const score = this.scoreOf(index, query, typos);
-      if (score <= 0) continue;
-      rows[found] = index;
-      scores[found] = boosts ? score + boosts[index]! : score;
-      found += 1;
+    if (needScores) {
+      for (let at = 0; at < count; at += 1) {
+        const index = from ? from[at]! : at;
+        // One AND. The typo pass allows a typo word one missing letter, tested per word in `scoreOf`.
+        if ((masks[index]! & queryMask) >>> 0 !== queryMask) continue;
+        const score = this.scoreOf(index, query, typos);
+        if (score <= 0) continue;
+        rows[found] = index;
+        scores![found] = boosts ? score + boosts[index]! : score;
+        held[found] = this.lastHeld ? 1 : 0;
+        found += 1;
+      }
+    } else {
+      // Unscored match-only path (`filter`, `filterWithHolds`): stop on the first field that holds
+      // each word, skip phrase checks, and when narrowing from an earlier answer whose row held all
+      // earlier words as typed, skip re-checking words unchanged from that earlier query.
+      let deltaWords: readonly Word[] = query.words;
+      if (fromAnswer) {
+        const prevWords = fromAnswer.query.words;
+        const changed: Word[] = [];
+        for (let w = 0; w < query.words.length; w += 1) {
+          const word = query.words[w]!;
+          let same = false;
+          for (let p = 0; p < prevWords.length; p += 1) {
+            if (prevWords[p]!.text === word.text) {
+              same = true;
+              break;
+            }
+          }
+          if (!same) changed.push(word);
+        }
+        deltaWords = changed;
+      }
+      for (let at = 0; at < count; at += 1) {
+        const index = from ? from[at]! : at;
+        if ((masks[index]! & queryMask) >>> 0 !== queryMask) continue;
+        const wordsToCheck = fromHeld && fromHeld[at] === 1 ? deltaWords : query.words;
+        if (!this.matchesWords(index, wordsToCheck, typos)) continue;
+        rows[found] = index;
+        held[found] = this.lastHeld ? 1 : 0;
+        found += 1;
+      }
     }
-    const answer: Answer<T> = { query, typos, rows: rows.slice(0, found), scores: scores.slice(0, found) };
+    const answer: Answer<T> = {
+      query,
+      typos,
+      rows: rows.slice(0, found),
+      held: held.slice(0, found),
+      ...(scores && { scores: scores.slice(0, found) }),
+    };
     this.history.set(key, answer);
     if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
     return answer;
   }
 
+  /** Lazily fills `answer.scores` when `search()` is called after a `filter()` pass cached it. */
+  private fillScores(answer: Answer<T>): Float64Array {
+    if (answer.scores) return answer.scores;
+    const { rows, query, typos } = answer;
+    const scores = new Float64Array(rows.length);
+    const boosts = this.boosts;
+    for (let at = 0; at < rows.length; at += 1) {
+      const index = rows[at]!;
+      const score = this.scoreOf(index, query, typos);
+      scores[at] = boosts ? score + boosts[index]! : score;
+    }
+    answer.scores = scores;
+    return scores;
+  }
+
   /** `answer`'s hits best first, made once. */
   private ranked(answer: Answer<T>): readonly SearchHit<T>[] {
     if (answer.hits) return answer.hits;
-    const { rows, scores } = answer;
+    const rows = answer.rows;
+    const scores = this.fillScores(answer);
     const order = new Uint32Array(rows.length);
     if (this.items.length < POSITIONS) {
       // Score and slot in one double; one native numeric sort. Higher score first is a smaller key;
@@ -591,42 +804,103 @@ export class SearchIndex<T> {
     return hits;
   }
 
+  private lastHeld = true;
+
+  /** Boolean match check for `filter`/`filterWithHolds`: stops on the first matching field per word
+   * and records whether every checked word matched as typed in `this.lastHeld`. */
+  private matchesWords(index: number, words: readonly Word[], typos: boolean): boolean {
+    const fields = this.fields[index]!;
+    const mask = this.masks[index]!;
+    const startMask = this.startMasks[index]!;
+    const fieldCount = fields.length;
+    let allTyped = true;
+    for (let w = 0; w < words.length; w += 1) {
+      const word = words[w]!;
+      const wordMask = word.mask;
+      if (typos) {
+        const missing = (wordMask & ~mask) >>> 0;
+        if (missing !== 0 && (missing & (missing - 1)) !== 0) return false;
+      }
+      let matched = false;
+      const text = word.text;
+      const flatWord = word.flat;
+      for (let at = 0; at < fieldCount; at += 1) {
+        const field = fields[at]!;
+        if ((field.mask & wordMask) >>> 0 !== wordMask) continue;
+        if (field.folded.includes(text) || (flatWord !== "" && field.flat.includes(flatWord))) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        allTyped = false;
+        if (word.first !== 0 && (startMask & word.first) !== 0) {
+          for (let at = 0; at < fieldCount; at += 1) {
+            const field = fields[at]!;
+            if ((field.startMask & word.first) === 0) continue;
+            if (fuzzyScore(word, field, typos) > 0) {
+              matched = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!matched) return false;
+    }
+    this.lastHeld = allTyped;
+    return true;
+  }
+
   private scoreOf(index: number, query: Query, typos: boolean): number {
     const fields = this.fields[index]!;
     const mask = this.masks[index]!;
     const startMask = this.startMasks[index]!;
     const weights = this.weights;
+    const words = query.words;
+    const fieldCount = fields.length;
     let total = 0;
-    for (const word of query.words) {
+    let allTyped = true;
+    for (let w = 0; w < words.length; w += 1) {
+      const word = words[w]!;
+      const wordMask = word.mask;
       if (typos) {
         // One letter of the word the item lacks is the most a typo allows.
-        const missing = (word.mask & ~mask) >>> 0;
+        const missing = (wordMask & ~mask) >>> 0;
         if (missing !== 0 && (missing & (missing - 1)) !== 0) return 0;
       }
       let best = 0;
-      for (let at = 0; at < fields.length; at += 1) {
+      for (let at = 0; at < fieldCount; at += 1) {
+        const field = fields[at]!;
+        if ((field.mask & wordMask) >>> 0 !== wordMask) continue;
         const weight = weights[at]!;
         // A field can't beat the best so far when its weight caps it below.
         if (best >= EXACT * weight) continue;
-        const score = typedScore(word, fields[at]!) * weight;
+        const score = typedScore(word, field) * weight;
         if (score > best) best = score;
       }
       // The fuzzy tiers only for a word no field holds as typed (the match set is the same: a word
       // found as typed matches anyway), and only when a word of the item starts with its first letter.
-      if (best === 0 && word.first !== 0 && (startMask & word.first) !== 0)
-        for (let at = 0; at < fields.length; at += 1) {
-          const score = fuzzyScore(word, fields[at]!, typos) * weights[at]!;
-          if (score > best) best = score;
+      if (best === 0) {
+        allTyped = false;
+        if (word.first !== 0 && (startMask & word.first) !== 0) {
+          for (let at = 0; at < fieldCount; at += 1) {
+            const field = fields[at]!;
+            if ((field.startMask & word.first) === 0) continue;
+            const score = fuzzyScore(word, field, typos) * weights[at]!;
+            if (score > best) best = score;
+          }
         }
+      }
       if (best <= 0) return 0;
       total += best;
     }
     if (query.phrase !== "")
-      for (const field of fields)
-        if (field.folded.includes(query.phrase)) {
+      for (let at = 0; at < fieldCount; at += 1)
+        if (fields[at]!.folded.includes(query.phrase)) {
           total += PHRASE_BONUS;
           break;
         }
+    this.lastHeld = allTyped;
     return total;
   }
 }
