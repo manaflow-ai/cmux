@@ -13,7 +13,7 @@ import { useT, type StringKey } from "./i18n";
 import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
 import { agentDisplayName } from "./agents";
-import { signsInInPlace } from "./localAccountSignIn";
+import { signsInInPlace, type InPlaceFamily } from "./localAccountSignIn";
 
 type Kind = "direct-subscription" | "direct-api-key";
 /** new: a fresh login folder of its own; cli: the CLI's own login on this Mac; login: the CLI's own
@@ -192,11 +192,12 @@ export function AddAccountPanel({
   const t = useT();
   const group = useId();
   const known = BRANDS[family];
+  const multiAccount = !!known || family === "antigravity";
   // A CLI that keeps one login has no second folder to add: its "login on this Mac" was the login
   // the harness already runs on, so adding it changed nothing (cmux#68911). Its own sign-in instead.
   const ways: Way[] = [
     ...(kinds.includes("direct-subscription")
-      ? known
+      ? multiAccount
         ? (["new", "cli"] as const)
         : logIn
           ? (["login"] as const)
@@ -217,19 +218,18 @@ export function AddAccountPanel({
   const muse = family === "muse" || family === "muse-code";
   const brand = known
     ? t(known.brand)
-    : copilot
-      ? agentDisplayName("copilot")
-      : muse
-        ? agentDisplayName("muse")
-        : (harnessName ?? family);
+    : family === "antigravity"
+      ? (harnessName ?? agentDisplayName("antigravity"))
+      : copilot
+        ? agentDisplayName("copilot")
+        : muse
+          ? agentDisplayName("muse")
+          : (harnessName ?? family);
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
   const cli = known ? t(known.cli) : brand;
-  // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
+  // A new Claude, ChatGPT, or Antigravity login signs in right here, in the daemon's own sign-in.
   const inPlace = !!signIn && signsInInPlace(family);
-  // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
-  // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
-  const googleInPlace = !!signIn && family === "antigravity";
   const signInVia = useMemo<AccountSignInTransport>(
     () => signIn ?? { run: async () => ({ ok: true, value: {} }) },
     [signIn],
@@ -256,7 +256,7 @@ export function AddAccountPanel({
       ? (session.running.view.account ?? session.running.account ?? undefined)
       : undefined;
   const signedInRouteId =
-    googleInPlace && (finishedAccount === "antigravity" || finishedAccount === "antigravity-login")
+    family === "antigravity" && (finishedAccount === "antigravity" || finishedAccount === "antigravity-login")
       ? undefined
       : finishedAccount;
   const added = useRef(onAdded);
@@ -290,13 +290,13 @@ export function AddAccountPanel({
         ? {
             way: value,
             title: t("picker.addWay.cli", { cli }),
-            detail: t(known ? "picker.addWay.cliDetail" : "picker.addWay.cliDetailAny"),
+            detail: t(multiAccount ? "picker.addWay.cliDetail" : "picker.addWay.cliDetailAny"),
           }
         : value === "login"
           ? {
               way: value,
               title: t("picker.addWay.login", { cli }),
-              detail: googleInPlace ? t("picker.addWay.loginDetailBrowser") : t("picker.addWay.loginDetail", { cli }),
+              detail: t("picker.addWay.loginDetail", { cli }),
             }
           : value === "token"
             ? { way: value, title: t("picker.addWay.token"), detail: t("picker.addWay.tokenDetail") }
@@ -306,17 +306,6 @@ export function AddAccountPanel({
   const ready = way === "key" ? !!secret.trim() : way === "token" ? tokenCheck === "valid" : true;
   const submit = () => {
     if (sending.current || !ready) return;
-    if (way === "login" && googleInPlace) {
-      setError(undefined);
-      // An older daemon with no in-place sign-in runs the terminal login it ran before.
-      session.start("antigravity", null, undefined, () => {
-        void logIn?.().then((opened) => {
-          if (opened === "opened") onClose();
-          else setError(t(opened === "none" ? "picker.loginNone" : "picker.loginRefused", { cli }));
-        });
-      });
-      return;
-    }
     if (way === "login" && logIn) {
       sending.current = true;
       setPendingState(true);
@@ -353,7 +342,7 @@ export function AddAccountPanel({
       // the in-place sign-in gets the route this sheet added before.
       // Codex signs in with ChatGPT in the browser (`codex login`): an org can turn off device codes.
       session.start(
-        family as "claude" | "codex",
+        family as InPlaceFamily,
         null,
         name.trim() || defaultName,
         () => addRoute(),
@@ -409,10 +398,10 @@ export function AddAccountPanel({
         setPendingState(false);
       });
   };
-  const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
+  const title = multiAccount ? t("picker.addTitle", { brand }) : t("picker.addAccount");
   const inlineTitle = copilot
     ? `${t("composer.add")} ${brand}`
-    : known || harnessName
+    : multiAccount || harnessName
       ? `Add ${brand} account`
       : t("picker.addAccount");
   const brandMark = family === "codex" ? "openai" : family;
@@ -756,8 +745,13 @@ export function AddAccountDialog(props: AddAccountProps) {
   const t = useT();
   const [pending, setPending] = useState(false);
   const known = BRANDS[props.family];
-  const brand = known ? t(known.brand) : (props.harnessName ?? props.family);
-  const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
+  const multiAccount = !!known || props.family === "antigravity";
+  const brand = known
+    ? t(known.brand)
+    : props.family === "antigravity"
+      ? (props.harnessName ?? agentDisplayName("antigravity"))
+      : (props.harnessName ?? props.family);
+  const title = multiAccount ? t("picker.addTitle", { brand }) : t("picker.addAccount");
   return (
     <Dialog
       open
