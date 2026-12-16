@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "build": "4966531969801",
+  "notes": "notes/4966531969801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 84951,
+      "title": "iPhone sign-in: Continue opens Check your email at once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83127,
+      "title": "iOS Workspaces: follow the Mac's sidebar by its changed rows instead of rereading it per change",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/83127/hv-f9e66e1ed217-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84974,
+      "title": "acpmux bg: warn when a command backgrounds a job with & and ends on a foreground command",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
