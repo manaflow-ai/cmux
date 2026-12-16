@@ -17,7 +17,8 @@ fn is_prompt_answer(answer: &Result<Value, RpcError>) -> bool {
 
 impl Orphans {
     pub(super) fn push(&mut self, id: &Id, answer: Result<Value, RpcError>) {
-        if let (true, Some(tx)) = (is_prompt_answer(&answer), self.claimer.take())
+        if is_prompt_answer(&answer)
+            && let Some(tx) = self.claimer.take()
             && let Ok(v) = &answer
         {
             let _ = tx.send(v.clone());
