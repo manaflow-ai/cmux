@@ -127,7 +127,7 @@ fi
 
 # release.yml must select the mode from the ref: enforce on tags, warn otherwise.
 RELEASE_WORKFLOW="$ROOT_DIR/.github/workflows/release.yml"
-if ! grep -Fq "CMUX_SPARKLE_MONOTONIC_MODE: \${{ startsWith(github.ref, 'refs/tags/') && 'enforce' || 'warn' }}" "$RELEASE_WORKFLOW"; then
+if ! grep -Fq "CMUX_SPARKLE_MONOTONIC_MODE: \${{ (startsWith(github.ref, 'refs/tags/') || inputs.prepare_tag) && 'enforce' || 'warn' }}" "$RELEASE_WORKFLOW"; then
   echo "FAIL: release.yml must run the monotonic guard in enforce mode for tags and warn mode for dry runs" >&2
   exit 1
 fi
