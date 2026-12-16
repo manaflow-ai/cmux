@@ -167,6 +167,13 @@ extension UpdateController {
         driver.stagedCancel != nil
     }
 
+    /// Whether the staged update's automatic install waits for a busy agent or the host's hold
+    /// (``UpdateActionDelegate/updaterDefersAutomaticInstall(until:)``). Replacing it then only
+    /// downloads the next build again while this one still waits.
+    public var isHoldingAutomaticInstall: Bool {
+        driver.heldAutomaticRelaunch != nil || driver.relaunchGate.isWaiting
+    }
+
     /// With ``installsUpdatesInBackground``: whether a found update downloads at once (true,
     /// the default) or waits as ``UpdateState/updateAvailable(_:)`` for ``acceptAvailableUpdate(byPerson:)``.
     public var downloadsUpdatesInBackground: Bool {

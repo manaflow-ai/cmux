@@ -36,6 +36,11 @@ final class StagedUpdateRefresh {
     /// Whether this app's driver holds the staged installer, so the install click can cancel it;
     /// nil reads the driver (``UpdateController/canCancelStagedUpdate``).
     var cancellable: (() -> Bool)?
+    /// Whether the staged build's automatic install is held (busy person or agents); nil reads the
+    /// moment hold and the driver. A held build is kept until the hold clears: replacing it would
+    /// cancel its installer and download the whole newer build again, once per release, while the
+    /// person is still busy.
+    var installHeld: (() -> Bool)?
     /// Starts the check that stages the newer build; nil runs the driver's ``UpdateController/checkForUpdates()``.
     var startCheck: (() -> Void)?
     /// `updates.checkAutomatically` and `updates.checkIntervalSeconds` (``reschedule(automatic:interval:updater:)``).
@@ -316,6 +321,11 @@ final class StagedUpdateRefresh {
         return updater.controller?.canCancelStagedUpdate ?? false
     }
 
+    private func isHeld(_ updater: UpdaterService) -> Bool {
+        if let installHeld { return installHeld() }
+        return updater.relaunchMomentHold.isHolding || (updater.controller?.isHoldingAutomaticInstall ?? false)
+    }
+
     private func isReplaceable(_ updater: UpdaterService) -> Bool {
         if let replaceable { return replaceable() }
         guard let controller = updater.controller else { return false }
@@ -361,6 +371,10 @@ final class StagedUpdateRefresh {
         guard case .updateAvailable(let item)? = updater.lastProbe?.outcome,
               AppcastSelector.isOlder(staged, than: item.version) else {
             updater.log.append("staged build \(staged) is the newest \(updater.ring.rawValue) build")
+            return nil
+        }
+        if !asked, isHeld(updater) {
+            updater.log.append("build \(item.version) is newer than staged build \(staged), but its install is held; keeping it until the hold ends")
             return nil
         }
         return item.version
