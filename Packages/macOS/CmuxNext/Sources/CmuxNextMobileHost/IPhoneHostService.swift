@@ -109,17 +109,8 @@ public final class IPhoneHostService {
     }
 
     /// Where this app's Chief owner listens (``Dependencies/chief``).
-    public struct ChiefPlacement: Equatable, Sendable {
-        /// `ChiefHome.session` of the app's Chief home.
-        public var session: String
-        /// The owner's socket, once the app is connected to it.
-        public var socket: String?
-
-        public init(session: String, socket: String?) {
-            self.session = session
-            self.socket = socket
-        }
-    }
+    public typealias ChiefPlacement = MobileHostChiefPlacement
+    public typealias DaemonSocketBlocked = MobileHostDaemonSocketBlocked
 
     /// `mobile.allowIPhoneConnections`, as the settings file has it.
     private(set) var allowed = false
@@ -230,6 +221,7 @@ public final class IPhoneHostService {
     @ObservationIgnored var hostSocket: String?
     /// Counts the reads of the daemon's state sent to hostd (``sendDaemonReadiness()``).
     @ObservationIgnored var daemonReadinessSerial: UInt64 = 0
+    @ObservationIgnored let chiefFollow = MobileHostChiefFollow() // hostd hears where the Chief owner listens
     /// The next try at this Mac's identity key after the Keychain refused the read, and how many
     /// were refused in a row (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``).
     @ObservationIgnored private var identityRetry: Task<Void, Never>?
@@ -606,6 +598,7 @@ public final class IPhoneHostService {
         followingAppearance?.cancel()
         followingAutoApprove?.cancel()
         followingDaemon?.cancel()
+        chiefFollow.stop()
         approverSync?.stop()
         quietAttention()
         let supervisor = supervisor
@@ -638,13 +631,6 @@ public final class IPhoneHostService {
             do { try await wait.wait(owner: "iphone-host.identity", clock: clock) } catch { return }
             self?.reconcile()
         }
-    }
-
-    /// What `Dependencies.daemonSocket` throws when policy turned cmux-tui's endpoint off: the one
-    /// socket failure the start does not wait out.
-    public nonisolated struct DaemonSocketBlocked: Error, Sendable {
-        public let reason: String
-        public init(reason: String) { self.reason = reason }
     }
 
     /// Starts hostd again after cmux-tui's socket was not there for `key`, after the next
@@ -773,6 +759,7 @@ public final class IPhoneHostService {
                 guard !Task.isCancelled, self?.running == key else { return }
                 self?.hostSocket = cold.socket
                 await self?.sendDaemonReadiness()
+                await self?.chiefFollow.send(dependencies.chief, to: supervisor)
                 let launch = MobileHostLaunch.iPhoneHost(dependencies, executable: executable, account: want, deviceID: deviceID,
                                                          deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(

@@ -21,7 +21,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var didSplitTerminalForTour = false
     var didSendTerminalWelcome = false
     var didOpenComputerUseTab = false
-    var didSetupCheckoutApiLayout = false
+    var didSetupCheckoutApiLayout = false; var beat4JumpRequested = false
     var didSendCheckoutApiTerminal = false
     var splashPreStaged = false
     var beat1ReplayStartedDuringZoom = false
@@ -58,15 +58,10 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         self.tourSettingsStore = ImmersiveTourSettingsStore(defaults: defaults)
     }
 
-    public func realAppWindow() -> NSWindow? {
-        adapter.realAppWindow()
-    }
-
-    public var ownsDedicatedOnboardingWindow: Bool {
-        adapter.ownsDedicatedOnboardingWindow
-    }
-
+    public func realAppWindow() -> NSWindow? { adapter.realAppWindow() }
+    public var ownsDedicatedOnboardingWindow: Bool { adapter.ownsDedicatedOnboardingWindow }
     public var onDedicatedWindowReady: (@MainActor () -> Void)?
+    public var onNewMessageSpotlight: (@MainActor (NewMessageSpotlightCircle?) -> Void)?
     private var didNotifyDedicatedWindowReady = false
 
     public func restoreUserWindowAfterDedicatedExit() {
@@ -145,7 +140,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         apiReplayTask?.cancel()
         apiReplayTask = nil
         jumpWatchTask?.cancel()
-        jumpWatchTask = nil
+        jumpWatchTask = nil; beat4JumpRequested = false
         shortcutTask?.cancel()
         shortcutTask = nil
         urlWatchTask?.cancel()
@@ -473,7 +468,7 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.setActionLock(
             active: active,
             allowedActionIDs: allowedActionIDs,
-            isInternalAllowed: { [weak self] in self?.allowingInternalAction == true },
+            isInternalAllowed: { [weak self] in self?.allowingInternalAction == true || OnboardingWindowLock.allowsExternalWindowAction(featuredWindow: self?.adapter.realAppWindow()) },
             onBlocked: onBlockedAction
         )
     }

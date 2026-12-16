@@ -37,8 +37,8 @@ export type QuickMenu = {
     slider?: boolean;
     sliderStyle?: ReasoningSliderStyle;
   };
-  /// The chat's accounts (acpmux routes); absent for a chat with no session yet or off this Mac.
-  account?: { sessionId: string; accounts: ChatAccounts };
+  /// The chat's or family's accounts (acpmux routes); absent off this Mac or on Cloud.
+  account?: { sessionId?: string; family?: string; accounts: ChatAccounts };
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
   /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
@@ -60,9 +60,9 @@ export type QuickMenu = {
   widthLook?: "fit" | "stable" | "snug" | "wide";
   /// Auth for the selected session/route only, as acpmux last verified it.
   auth?: { verdict: SessionAuth; onLogin?(): void; onRefresh?(): void };
-  /// A picked model's harness being set up (harnessSetup.ts): a strip over the lists says what it is
-  /// doing (`busy`: a spinner), with the last installer line under it and its actions (Sign In,
-  /// Try Again, Cancel). It shows whatever tab or search the menu shows.
+  /// A harness being set up (harnessSetup.ts) with no tab to show it under (a menu with no rail): a
+  /// strip over the lists says what it is doing (`busy`: a spinner), with the last installer line
+  /// under it and its actions (Sign In, Try Again, Cancel). With a rail, each tab's `setup` shows.
   setup?: QuickSetup;
   /// Fast mode: the menu's last checkbox row, its one place. Absent where the running model has
   /// none; the model button owns it for every harness.
@@ -72,7 +72,7 @@ export type QuickMenu = {
   families?: QuickFamilies;
   /// The chat's agent CLI has an update (hq#2569 #12): a quiet footer under the list starts it, apart
   /// from the model choices and their held height.
-  update?: { text: string; run(): void };
+  update?: { text: string; run(): void; skip?(): void };
   /// Every agent CLI on this Mac with an update, the chat's own first (harnessUpdateList.ts): drawn
   /// in `update`'s place as Harness updates available.
   updates?: HarnessUpdates;
@@ -201,9 +201,22 @@ export type QuickFamily = {
   cloudReason?: string;
   /// Runs a signed-out harness's login (its Log In row).
   logIn?(): void;
+  /// The terminal login command resolved from the full catalog (including ACP Registry agents).
+  loginCommand?: string;
   logInLabel?: string;
-  /// Sets up a harness this machine does not have (its Install… row).
+  /// The row runs in place and keeps the menu open (Refresh models: its result shows in the same tab).
+  logInKeepsOpen?: true;
+  /// Its models have not come (check pending or never answered): showing its tab runs `logIn`
+  /// (Refresh models) once per opening, so the check runs as a person's ask, not in the queue.
+  checksOnShow?: true;
+  /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
+  /// menu stays open and shows its progress (`setup`).
   setUp?(): void;
+  /// This harness's own setup (harnessSetup.ts): its strip shows only under this tab.
+  setup?: QuickSetup;
+  /// Its Install… row installs in place (harnessSetup.ts), not on the Harnesses page.
+  setUpInPlace?: boolean;
+  setUpLabel?: string;
   /// True when the harness is not installed on this machine (hidden from "Other accounts" when
   /// another installed route already serves the tab).
   notInstalled?: boolean;
@@ -239,14 +252,14 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   if (family.starred) return family.id;
   if (family.group) return family.group;
   const brand = agentBrand(family.mark ?? family.id);
-  return tabOfAgent(family.id) ?? brand ?? family.id;
+  const mappedBrand = brand && Object.hasOwn(TAB_OF_AGENT, brand) ? TAB_OF_AGENT[brand] : brand;
+  return tabOfAgent(family.id) ?? mappedBrand ?? family.id;
 };
 
-/// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
-/// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
-/// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
-/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
-/// and GPT-OSS models offered by `agy`).
+/// Harnesses that share the Antigravity rail tab (`GEMINI_TAB`): Antigravity and legacy Gemini CLI
+/// stay routes of one family tab, never a second tab. Keyed by agent (`agy`, `antigravity`,
+/// `antigravity-acp`) or brand (`antigravity`). Each route still lists every model its harness
+/// reports (including Claude and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
 const tabOfAgent = (id: string | undefined) => {
@@ -291,12 +304,11 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
-    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
-    // logo everywhere instead of the antigravity logo").
+    // The Gemini/Antigravity family tab shows as Antigravity under the Antigravity mark, while
+    // Gemini models themselves (chipFace.ts) and Gemini CLI keep the Gemini icon.
     if (tab.key === GEMINI_TAB) {
       tab.name = "Antigravity";
-      tab.mark = GEMINI_TAB;
+      tab.mark = "antigravity";
     }
   }
   return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
@@ -355,26 +367,40 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     !route.note &&
     !route.unavailable &&
     [...route.models, ...route.more].some((model) => !model.disabled);
-  // A tab that lists nothing says "<tab name> not installed" over its shown route's Install…, so that
-  // route is the one the tab names: the Antigravity tab installed Gemini CLI, its first route (Leo
-  // 2026-11-30: "it says gemini cli instead of antigravity cli").
+  const isLegacyGemini = (route: QuickFamily) => route.id === "gemini";
+  // A tab that lists nothing says "<tab name> not installed" or "Signed out" over its shown route's
+  // Install…/Log In, so that route must be the one the tab represents: in the Antigravity tab both
+  // `gemini` and `antigravity` display the name "Antigravity", so matching by `route.name === tab.name`
+  // falsely selected legacy `gemini` whenever Antigravity was signed out, checking, or uninstalled.
   const runningRoute = tab.routes.find((route) => route.id === running);
-  const named =
-    !runningRoute || runningRoute.notInstalled
-      ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+  const installedAntigravity =
+    tab.key === GEMINI_TAB
+      ? tab.routes.find((route) => !route.launch && !isLegacyGemini(route) && !route.notInstalled)
       : undefined;
+  const named =
+    tab.key === GEMINI_TAB
+      ? !runningRoute || runningRoute.notInstalled
+        ? (installedAntigravity ?? tab.routes.find((route) => !route.launch && !isLegacyGemini(route)))
+        : isLegacyGemini(runningRoute) && (runningRoute.note || runningRoute.unavailable)
+          ? installedAntigravity
+          : undefined
+      : !runningRoute || runningRoute.notInstalled
+        ? tab.routes.find((route) => !route.launch && route.name === tab.name)
+        : undefined;
   // In the Gemini/Antigravity tab, Antigravity is the preferred route over legacy Gemini CLI
   // (`gemini`). Even before Gemini CLI's background probe finishes failing (while its bundled
   // catalog models are still listed), a working Antigravity route takes precedence unless the
-  // current chat is already running on Gemini CLI.
+  // current chat is already running on a working Gemini CLI.
   const hasWorkingAntigravity =
-    tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
+    tab.key === GEMINI_TAB && tab.routes.some((route) => !isLegacyGemini(route) && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => !isLegacyGemini(route)) : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
   return (
-    tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
+    tab.routes.find(
+      (route) => route.id === running && !route.unavailable && !route.notInstalled && !(isLegacyGemini(route) && route.note),
+    ) ??
     (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
     preferredRoutes.find(listsModels) ??
     tab.routes.find(listsModels) ??
@@ -385,25 +411,39 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   );
 }
 
-/// Sibling routes of `tab` that can be switched to beside `ownerId`: excludes uninstalled and
-/// unavailable sibling routes, and legacy Gemini CLI (`gemini`) when Antigravity is available in
-/// the same tab. Installed signed-out sibling routes stay visible so the person can switch to or
-/// sign in to them from the account card.
+const INTERNAL_TRANSPORT_ROUTE = /(?:^|[-_])(?:acp|app-server|stdio)$|\((?:acp|app-server|stdio)\)\s*$/i;
+const SR2_ROUTE = /(?:^|[-_])sr2(?:$|[-_])|\bsr2\b/i;
+
+const isInternalTransportRoute = (route: QuickFamily): boolean =>
+  INTERNAL_TRANSPORT_ROUTE.test(route.id) || INTERNAL_TRANSPORT_ROUTE.test(route.name);
+
+const isSr2Route = (route: QuickFamily): boolean => SR2_ROUTE.test(route.id) || SR2_ROUTE.test(route.name);
+
+/// Sibling routes of `tab` that can be switched to beside `ownerId`: only exposed for SR2 setups
+/// (hiding internal protocol transports such as `(acp)` and `(app-server)` and non-SR2 sibling
+/// harnesses so the accounts view stays focused on accounts). A named launch entry whose probe
+/// failed stays: it keeps its one-click launch (review of #27692), only its stale rows are hidden.
 export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | undefined): QuickFamily[] {
   if (!tab || tab.routes.length <= 1) return [];
+  const owner = tab.routes.find((route) => route.id === ownerId);
   const hasWorkingAntigravity =
     tab.key === GEMINI_TAB &&
     tab.routes.some(
       (route) => route.id !== "gemini" && !route.unavailable && !route.notInstalled && !route.setUp && !route.logIn,
     );
-  return tab.routes.filter(
+  const candidates = tab.routes.filter(
     (route) =>
       route.id !== ownerId &&
       !route.notInstalled &&
       !route.setUp &&
-      !route.unavailable &&
-      !(hasWorkingAntigravity && route.id === "gemini"),
+      (!route.unavailable || route.launch) &&
+      !route.logIn &&
+      !(hasWorkingAntigravity && route.id === "gemini") &&
+      !isInternalTransportRoute(route),
   );
+  const hasSr2 = (owner ? isSr2Route(owner) : false) || candidates.some(isSr2Route);
+  if (!hasSr2) return [];
+  return candidates;
 }
 
 /// How the menus mark what a started chat ran, beside a held pick of another harness's model
@@ -418,7 +458,8 @@ export type QuickFamilies = {
   onPick(model: QuickModel): boolean | void;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
-  onLaunch?(id: string): void;
+  /// False when the harness refused the launch (signed out, needs setup): the menu stays open.
+  onLaunch?(id: string): boolean | void;
   /// A started chat's pick of another harness's model (or launch route, `id` absent), held as its
   /// next message's target (forkHold.ts): its row is the checked one and its tab opens first, and
   /// the columns' settings show its `effort` and `fast`.
@@ -530,67 +571,155 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
 export const runsOffers = (model: Pick<QuickModel, "id" | "offers">, current: string | undefined) =>
   !!model.offers?.some((offer) => offer.id === current);
 
-/// The chat's accounts, read each time the menu opens (acpmux holds them; nothing polls), and a
-/// pick that switches the chat. A refused switch (acpmux's route.unavailable, a route of another
-/// family) stays named on the Account row until a switch succeeds or the chat changes.
-export function useAccountList(open: boolean, account: QuickMenu["account"]) {
+export async function applySessionAccountPick(
+  accounts: ChatAccounts,
+  sessionId: string,
+  routeId: string | null,
+  targetFamily: string | undefined,
+): Promise<boolean> {
+  try {
+    await accounts.set(sessionId, routeId);
+    if (targetFamily && accounts.setDefault) {
+      await accounts.setDefault(targetFamily, routeId).catch(() => undefined);
+    }
+    return true;
+  } catch (error) {
+    console.warn("account menu: switching the chat's account failed", error);
+    // The chat may run on it already: an account just signed in becomes its family's default
+    // (acpmux account_sign_in.rs), so a chat with no route of its own is on it. Not a failure then.
+    const now = await accounts.list(sessionId).catch(() => undefined);
+    return routeId !== null && now?.active === routeId;
+  }
+}
+
+async function applyFamilyAccountPick(
+  accounts: ChatAccounts,
+  targetFamily: string,
+  routeId: string | null,
+): Promise<boolean> {
+  if (!accounts.setDefault) return false;
+  try {
+    await accounts.setDefault(targetFamily, routeId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/// The chat's (or family's) accounts, read each time the menu opens (acpmux holds them; nothing
+/// polls), and a pick that switches the chat or family default. A refused switch (acpmux's
+/// route.unavailable, a route of another family) stays named on the Account row until a switch
+/// succeeds or the chat/family changes.
+export function useAccountList(open: boolean, account: QuickMenu["account"], requestedFamily?: string) {
   const [list, setList] = useState<ChatAccountList>();
   const [failed, setFailed] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
+  const [reloadTick, setReloadTick] = useState(0);
   // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
   // one before the switch until its agent restarts on the new one.
   const [picked, setPicked] = useState(false);
   const sessionId = account?.sessionId;
   const accounts = account?.accounts;
+  const family = sessionId ? undefined : (requestedFamily ?? account?.family);
+  const scopeKey = sessionId ? `s:${sessionId}` : family ? `f:${family}` : undefined;
   useEffect(() => {
-    if (!open || !sessionId || !accounts) return;
-    let live = true;
-    setFailed(false);
-    accounts.list(sessionId).then(
-      (next) => live && setList(next),
-      () => live && setFailed(true),
-    );
-    return () => {
-      live = false;
-    };
-  }, [open, sessionId, accounts]);
-  // The chat the latest pick was for: a late answer for another chat changes nothing here.
-  const pickFor = useRef(sessionId);
-  // Another chat's accounts never show for this one.
+    if (!open || !accounts) return;
+    if (sessionId) {
+      let live = true;
+      setFailed(false);
+      accounts.list(sessionId).then(
+        (next) => live && setList(next),
+        () => live && setFailed(true),
+      );
+      return () => {
+        live = false;
+      };
+    }
+    if (family && accounts.listFamily) {
+      let live = true;
+      setFailed(false);
+      accounts.listFamily(family).then(
+        (next) => live && setList(next),
+        () => live && setFailed(true),
+      );
+      return () => {
+        live = false;
+      };
+    }
+    return undefined;
+  }, [open, sessionId, family, accounts, reloadTick]);
+  const reload = () => setReloadTick((tick) => tick + 1);
+  // The chat/family the latest pick was for: a late answer for another chat changes nothing here.
+  const pickFor = useRef(scopeKey);
+  // Another chat's or family's accounts never show for this one.
   useEffect(() => {
-    pickFor.current = sessionId;
+    pickFor.current = scopeKey;
     setList(undefined);
     setSwitchFailed(false);
     setPicked(false);
-  }, [sessionId]);
-  const pick = (routeId: string | null) => {
-    if (!sessionId || !accounts) return;
-    const forSession = sessionId;
+  }, [scopeKey]);
+  const pick = async (routeId: string | null): Promise<boolean> => {
+    if (!accounts) return false;
+    const forScope = scopeKey;
+    if (sessionId) {
+      setPicked(true);
+      setList((old) =>
+        old
+          ? {
+              ...old,
+              ...(routeId ? { active: routeId, scope: "chat" } : { active: undefined, scope: undefined }),
+            }
+          : old,
+      );
+      // The account picked last on a harness is the one its next chat starts on (cmux#74125: a New
+      // Tab, a switch back from another harness, a relaunch): acpmux's family binding, once this
+      // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
+      // override the built-in CLI login.
+      const targetFamily = list?.family ?? requestedFamily ?? account?.family;
+      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
+      if (pickFor.current === forScope) {
+        if (ok) {
+          setSwitchFailed(false);
+        } else {
+          setSwitchFailed(true);
+          // Read where the chat really is at once, so the rows never fall back to the CLI login alone.
+          setReloadTick((tick) => tick + 1);
+        }
+      }
+      return ok;
+    }
+    const targetFamily = list?.family ?? family;
+    if (!targetFamily || !accounts.setDefault) return false;
     setPicked(true);
+    // Shown as picked at once; a failed switch reads the list again below.
     setList((old) =>
       old
         ? {
             ...old,
-            ...(routeId ? { active: routeId, scope: "chat" } : { active: undefined, scope: undefined }),
+            ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
           }
         : old,
     );
-    // The account picked last on a harness is the one its next chat starts on (cmux#74125: a New
-    // Tab, a switch back from another harness, a relaunch): acpmux's family binding, once this chat
-    // moved. Back on the default needs no binding.
-    const family = list?.family;
-    accounts.set(sessionId, routeId).then(
-      () => {
-        if (routeId && family) void accounts.setDefault?.(family, routeId).catch(() => undefined);
-        if (pickFor.current === forSession) setSwitchFailed(false);
-      },
-      () => {
-        if (pickFor.current !== forSession) return;
+    const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
+    if (pickFor.current === forScope) {
+      if (ok) {
+        setSwitchFailed(false);
+        // Again after the switch: a list read that was running when the person picked can land in
+        // between with the old account active.
+        setList((old) =>
+          old
+            ? {
+                ...old,
+                ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
+              }
+            : old,
+        );
+      } else {
         setSwitchFailed(true);
-        // The next open reads where the chat really is.
-        setList(undefined);
-      },
-    );
+        setReloadTick((tick) => tick + 1);
+      }
+    }
+    return ok;
   };
-  return { list, failed, switchFailed, picked, pick };
+  return { list, failed, switchFailed, picked, pick, reload };
 }

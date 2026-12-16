@@ -10,7 +10,7 @@
 #![cfg(unix)]
 
 /// One module, so `cargo nextest run agent_interop_cli` selects these tests.
-mod agent_interop_cli {
+mod tests {
     use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;

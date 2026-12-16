@@ -118,13 +118,6 @@ pub(super) fn logged_harness_beat(e: &crate::store::EventRecord) -> bool {
     }
 }
 
-/// Whether a logged record shows its turn alive (`hosts/journal.rs`, an adopted turn's stalled
-/// count): a sign of the model ([`logged_from_the_model`]) or a beat of its harness on the model
-/// request ([`logged_harness_beat`]).
-pub(super) fn logged_alive_sign(e: &crate::store::EventRecord) -> bool {
-    logged_from_the_model(e) || logged_harness_beat(e)
-}
-
 /// Whether a logged record shows the model at work, as `from_the_model` judged it when it came
 /// in (`stalled_turn.rs` reads an adopted turn's last one): the update and line kinds above, or a
 /// request the agent made. A history replay (`*.replay`) is not.
@@ -199,11 +192,7 @@ impl Hub {
             // The sign of work is published before a tool call's end can bring the stalled
             // deadline nearer and wake the reaper (`stalled_turn.rs`).
             if !muted && matches!(dir, Direction::In) && from_the_model(msg) {
-                let before = tap_session.heard.fetch_add(1, Ordering::SeqCst);
-                if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
-                    tap_hub.model_answered(&tap_session);
-                }
-                tap_hub.heard_now(&tap_session);
+                tap_hub.model_heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
                 // The running turn's first answer (not its harness's own API error) ends a
                 // capacity wait (`capacity_wait.rs`).
@@ -508,6 +497,11 @@ impl Hub {
                     tap_hub.touch(&tap_session);
                     return true;
                 }
+                if let Some(opts) = params.pointer_mut("/update/configOptions") {
+                    tap_session.read_meta(|meta| {
+                        super::meta_effort::synthetic_options(meta, opts);
+                    });
+                }
                 // Gemini's plan approval names its plan file only: the update carries the plan
                 // (`gemini_plan.rs`), in the log every client reads.
                 if params.get("update").is_some_and(super::gemini_plan::names_plan) {
@@ -693,6 +687,9 @@ impl Hub {
                     tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner()).running_count();
                 tap_hub.subagents_running(&tap_session, count);
             }
+            if background_changed && tap_session.read_meta(super::stream::is_antigravity_meta) {
+                tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
+            }
             // A background shell, a subagent's too (`processes.rs`).
             if d == "in" && kind == "background_task_update" {
                 let ended = tap_hub.note_process(&tap_session, &rec, output.as_deref());
@@ -710,6 +707,9 @@ impl Hub {
                     rec.msg.pointer("/params/_meta/acpmux/subagents").and_then(Value::as_array)
             {
                 tap_hub.observe_subagents(&tap_session, events);
+                if tap_session.read_meta(super::stream::is_antigravity_meta) {
+                    tap_hub.ensure_antigravity_subagent_tailer(&tap_session);
+                }
             }
             // A subagent quiet past its bound ages out (`subagents::expiry`), checked at most
             // once a minute as the chat's lines arrive.

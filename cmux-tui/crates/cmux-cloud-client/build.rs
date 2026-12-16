@@ -19,6 +19,7 @@ const NORMALIZE: &str = "../../../workers/cmux-vm/cli/crates/cmux-vm-codegen/src
 
 #[cfg(feature = "http")]
 fn main() -> Result<(), String> {
+    println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=openapi.json");
     println!("cargo::rerun-if-changed={NORMALIZE}");
     let text = std::fs::read_to_string("openapi.json").map_err(|e| format!("openapi.json: {e}"))?;
@@ -32,8 +33,12 @@ fn main() -> Result<(), String> {
     let tokens = generator.generate_tokens(&spec).map_err(|e| format!("progenitor: {e}"))?;
     let file: syn::File = syn::parse2(tokens).map_err(|e| format!("generated code: {e}"))?;
     let out = PathBuf::from(std::env::var("OUT_DIR").map_err(|e| format!("OUT_DIR: {e}"))?);
-    std::fs::write(out.join("generated.rs"), prettyplease::unparse(&file))
-        .map_err(|e| format!("write generated.rs: {e}"))
+    let generated = prettyplease::unparse(&file);
+    let dest = out.join("generated.rs");
+    if std::fs::read(&dest).ok().as_deref() == Some(generated.as_bytes()) {
+        return Ok(());
+    }
+    std::fs::write(&dest, generated).map_err(|e| format!("write generated.rs: {e}"))
 }
 
 /// The request bodies whose `capabilities` list is always sent, an empty one too: the platform

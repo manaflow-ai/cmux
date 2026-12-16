@@ -7,8 +7,8 @@
 // wheelPassThrough.ts)
 //
 // One chat with every part the stack can show at once: a question waiting for an answer (the asks
-// stack), an error card (the chat menu's Edit CLAUDE.md, which
-// the browser host refuses), the tray of running work (two subagents), the queued prompts and the
+// stack), an error card (the palette's Edit CLAUDE.md, which
+// the browser host refuses), the tray of running work (two subagents), and the
 // composer's card; then the dictation notice in the error card's place (the mic, which the browser
 // host refuses too). The page is the pane's dev entry with its browser host, talking JSON-RPC to a
 // stand-in acpmux (support/papercutChat.ts). Real Chromium and WebKit (the app's engine) with real
@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { papercutPane, type PapercutStep } from "./support/papercutChat";
+import { PAPERCUT_CHAT, papercutPane, type PapercutStep } from "./support/papercutChat";
 
 await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
   setDefaultTimeout(300_000);
@@ -65,7 +65,10 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
           toolCallId: id,
           status: "completed",
           content: [
-            { type: "content", content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` } },
+            {
+              type: "content",
+              content: { type: "text", text: `https://github.com/acme/uploader/pull/${number}\n` },
+            },
           ],
           rawOutput: { exit_code: 0 },
         }),
@@ -198,7 +201,13 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
     const card = (await page.locator(`.acpmux-main > .acpmux-dock ${surface}`).first().boundingBox())!;
     const top = Math.max(band.y, card.y);
     const bottom = Math.min(band.y + band.height, card.y + card.height);
-    return { band, card, y: (top + bottom) / 2, gutter: card.x - 8, middle: card.x + Math.min(card.width / 2, 24) };
+    return {
+      band,
+      card,
+      y: (top + bottom) / 2,
+      gutter: card.x - 8,
+      middle: card.x + Math.min(card.width / 2, 24),
+    };
   }
 
   /// The wheel in the gutter beside `surface` scrolls the transcript either way; the gutter is the
@@ -210,7 +219,10 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
     // The part is a band with its surface inset: there is a gutter to test.
     expect({ name, inset: card.x - band.x > 12 }).toEqual({ name, inset: true });
     expect({ name, gutter: await reaches(page, gutter, y, part) }).toEqual({ name, gutter: reach });
-    expect({ name, surface: await reaches(page, middle, y, part) }).toEqual({ name, surface: "part" });
+    expect({ name, surface: await reaches(page, middle, y, part) }).toEqual({
+      name,
+      surface: "part",
+    });
     const up = await wheelAt(page, gutter, y, -300);
     expect({ name, gutterScrollsUp: up < -100 }).toEqual({ name, gutterScrollsUp: true });
     const down = await wheelAt(page, gutter, y, 300);
@@ -226,8 +238,14 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
   async function expectInsetBox(page: Page, name: string, part: string) {
     const box = (await page.locator(`.acpmux-dock > ${part}`).boundingBox())!;
     const y = box.y + box.height / 2;
-    expect({ name, gutter: await reaches(page, box.x - 8, y, part) }).toEqual({ name, gutter: "transcript" });
-    expect({ name, box: ["band", "part"].includes(await reaches(page, box.x + 4, y, part)) }).toEqual({
+    expect({ name, gutter: await reaches(page, box.x - 8, y, part) }).toEqual({
+      name,
+      gutter: "transcript",
+    });
+    expect({
+      name,
+      box: ["band", "part"].includes(await reaches(page, box.x + 4, y, part)),
+    }).toEqual({
       name,
       box: true,
     });
@@ -241,7 +259,7 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
     const page = await pane!.open({ width: 900, height });
     await page.locator(".acpmux-asks-stack").waitFor({ timeout: 20_000 });
     await page.locator(".acpmux-running-tray").waitFor({ timeout: 20_000 });
-    await page.locator(".acpmux-composer-queue").waitFor({ timeout: 20_000 });
+    await page.locator(".acpmux-transcript-queue").waitFor({ timeout: 20_000 });
     // Up from the latest message, so the transcript can scroll either way.
     expect(await wheelAt(page, 450, 80, -1500)).toBeLessThan(0);
     return page;
@@ -253,8 +271,9 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
         current = browsers.get(name);
         const page = await open();
         // An error card: the browser host refuses to open CLAUDE.md.
-        await page.getByRole("button", { name: "Chat actions" }).click();
-        await page.locator(".acpmux-chat-menu-item", { hasText: "Edit CLAUDE.md" }).click();
+        await page.evaluate((sessionId) => {
+          window.cmuxAcpmuxBridge!.command!(`menu:editInstructions|${sessionId}`, sessionId);
+        }, PAPERCUT_CHAT);
         await page.locator(".acpmux-dock > .acpmux-instructions-notice").waitFor({ timeout: 10_000 });
         await page.mouse.move(450, 80);
 
@@ -272,13 +291,6 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
           "error card",
           ".acpmux-instructions-notice",
           ".acpmux-instructions-notice > .acpmux-host-error-card",
-        );
-        await expectGutter(
-          page,
-          "queue",
-          ".acpmux-composer",
-          ".acpmux-composer > .acpmux-composer-queue",
-          "transcript",
         );
         await expectGutter(page, "card", ".acpmux-composer", ".acpmux-composer > .acpmux-composer-box", "transcript");
 
@@ -311,7 +323,10 @@ await requireBrowserLane("agent-pane-dock-gutters.test.ts", async () => {
           const moved = await wheelAt(page, row.x + 12, y, 60);
           expect({ list, transcript: Math.abs(moved) < 2 }).toEqual({ list, transcript: true });
           // The question may scroll within its own short card; it must not scroll the transcript.
-          expect({ list, scrollbar: await reaches(page, band.x + band.width - 3, y, list) }).toEqual({
+          expect({
+            list,
+            scrollbar: await reaches(page, band.x + band.width - 3, y, list),
+          }).toEqual({
             list,
             scrollbar: "band",
           });

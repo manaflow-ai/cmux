@@ -7,9 +7,11 @@
 #include <string>
 
 #include "../src/download_state.h"
+#include "../src/navigation_guard_policy.h"
 
 using cmux_shim::DownloadTable;
 using cmux_shim::IsDownloadableUrl;
+using cmux_shim::NavigationGuardTable;
 using cmux_shim::PendingPopup;
 using cmux_shim::PendingPopups;
 using cmux_shim::TakeCreatedBy;
@@ -325,6 +327,43 @@ static void APopupTabTakesItsPopupBeforeTheLinkOpen() {
   Check(link >> 32 == 5 && (link & 0xffff) == 4, "the link's tab still takes the link open");
 }
 
+static void PeekLinkOpenOpenerFindsWithoutConsuming() {
+  PendingPopups popups;
+  popups.Remember(7, Popup(1, "https://popup.example/", 3, true, 1000));
+  popups.Remember(9, Popup(PendingPopups::kLinkOpen, "http://localhost:3000/", 4, true, 1000));
+  Check(popups.PeekLinkOpenOpener("https://popup.example/", 1100) == 0, "ignores non-link popups");
+  Check(popups.PeekLinkOpenOpener("http://localhost:3000/", 1100) == 9, "finds link-open opener");
+  Check(popups.PeekLinkOpenOpener("http://localhost:3000/", 1100) == 9, "non-destructive");
+  std::map<int, int64_t> unmatched{{42, 1050}};
+  std::string features, url;
+  const int64_t taken = TakeInsertedCreatedBy(popups, unmatched, 42, 0, "http://localhost:3000/", 1100, &features, &url);
+  Check(taken >> 32 == 9, "TakeInsertedCreatedBy still consumes the link open");
+  Check(popups.PeekLinkOpenOpener("http://localhost:3000/", 1100) == 0, "gone after take");
+  popups.Remember(11, Popup(PendingPopups::kLinkOpen, "http://localhost:4000/", 4, true, 1000));
+  Check(popups.PeekLinkOpenOpener("http://localhost:4000/", 1000 + PendingPopups::kLifetimeMs + 1) == 0,
+        "expired link open is ignored");
+}
+
+static void NavigationGuardInheritsSynchronouslyWithoutOverwriting() {
+  NavigationGuardTable table;
+  table.Set(10, 1 | cmux_shim::kAgentGuardBit);  // loopbackOnly + agent-driven
+  table.Set(20, 2);                              // noLoopback
+  Check(table.Inherit(11, 10), "child inherits loopbackOnly + agent bits");
+  Check(table.StoreMode(11) == 1 && table.IsAgentDriven(11), "inherited mode matches opener");
+  Check(table.Inherit(21, 20), "child inherits noLoopback");
+  Check(table.StoreMode(21) == 2 && !table.IsAgentDriven(21), "noLoopback inherited without agent bit");
+  // Never overwrites an explicit guard already set on the child.
+  table.Set(30, 3);
+  Check(!table.Inherit(30, 10), "does not overwrite existing child guard");
+  Check(table.StoreMode(30) == 3 && !table.IsAgentDriven(30), "child keeps its explicit guard");
+  // Unguarded, self, and invalid ids inherit nothing.
+  Check(!table.Inherit(40, 99), "unguarded opener inherits nothing");
+  Check(!table.Inherit(10, 10), "self inherit refused");
+  Check(!table.Inherit(0, 10) && !table.Inherit(12, 0), "non-positive ids refused");
+  table.Forget(11);
+  Check(table.Mode(11) == 0, "forget clears child guard");
+}
+
 int main() {
   TokensAreUniqueAcrossProfiles();
   TokensAreNeverReused();
@@ -346,6 +385,8 @@ int main() {
   TwoPopupsAndNoURLTakeNothing();
   AStaleNoteTakesNothing();
   APopupTabTakesItsPopupBeforeTheLinkOpen();
+  PeekLinkOpenOpenerFindsWithoutConsuming();
+  NavigationGuardInheritsSynchronouslyWithoutOverwriting();
   std::printf("%d/%d cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }

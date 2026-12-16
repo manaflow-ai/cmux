@@ -114,11 +114,11 @@ final class ProfileBarView: NSView {
     /// The strip never starts before this x (nil: the sidebar's horizontal
     /// inset). In the footer row the bar itself starts after the profile
     /// control, so the row passes 0.
-    var leadingInset: CGFloat? { didSet { if leadingInset != oldValue { relayout() } } }
+    var leadingInset: CGFloat? { didSet { if leadingInset != oldValue { noteGeometryChange() } } }
     /// The x the strip centers on, in this bar's coordinates (nil: the bar's
     /// middle). The sidebar passes its own middle, so the strip is centered
     /// on the sidebar even when the bar starts after the profile control.
-    var centerX: CGFloat? { didSet { if centerX != oldValue { relayout() } } }
+    var centerX: CGFloat? { didSet { if centerX != oldValue { noteGeometryChange() } } }
 
     /// Where every space and the "+" sit now.
     var strip: SpaceStrip {
@@ -148,7 +148,42 @@ final class ProfileBarView: NSView {
     /// The dots as layers of their own while a new or removed space moves them; nil otherwise.
     var stripChange: StripChange?
 
+    /// Suppresses per-property `relayout()` calls while ``place(frame:leadingInset:centerX:refresh:)``
+    /// updates `leadingInset`, `frame`, and `centerX` together in one pass.
+    private var batchingPlacement = false
+    private var placementChanged = false
+    /// Count of `relayout()` passes run (tests verify batched placement does not repeat work).
+    private(set) var relayoutCount = 0
+
+    private func noteGeometryChange() {
+        if batchingPlacement {
+            placementChanged = true
+        } else {
+            relayout()
+        }
+    }
+
+    /// Updates `leadingInset`, `frame`, and `centerX` together so a sidebar layout pass triggers at
+    /// most one `relayout()` (or one `refresh()` when `needsRefresh` is true) instead of up to four.
+    func place(frame newFrame: NSRect, leadingInset newLeading: CGFloat?, centerX newCenterX: CGFloat?, refresh needsRefresh: Bool) {
+        batchingPlacement = true
+        placementChanged = false
+        leadingInset = newLeading
+        if frame != newFrame { frame = newFrame }
+        centerX = newCenterX
+        let changed = placementChanged
+        batchingPlacement = false
+        placementChanged = false
+        if needsRefresh {
+            if changed { slotCache = nil }
+            refresh()
+        } else if changed {
+            relayout()
+        }
+    }
+
     private func relayout() {
+        relayoutCount &+= 1
         slotCache = nil
         // A size or inset change places the same spaces anew: nothing to move them from.
         if shownStrip.map({ $0.profiles.map(\.id) == model.profiles.map(\.id) }) ?? false {
@@ -177,7 +212,7 @@ final class ProfileBarView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let old = frame.size
         super.setFrameSize(newSize)
-        if frame.size != old { relayout() }
+        if frame.size != old { noteGeometryChange() }
     }
 
     /// The slots the tooltips and the accessibility elements were last made for.

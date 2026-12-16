@@ -14,7 +14,7 @@ import {
   parseSignInFinish,
   parseSignInStart,
   signInFailure,
-  type AccountFamily,
+  type SignInFamily,
   type AccountRowWire,
   type AccountRunParams,
   type AccountRunResult,
@@ -32,7 +32,7 @@ export type AccountSignInTransport = {
   run(params: AccountRunParams): Promise<AccountRunResult>;
   /** A host that answers a start without a sign-in (and without `terminal`): the page's older
    * (terminal) sign-in, when the start brought no fallback of its own. */
-  fallback?(family: AccountFamily, account: string | null): void;
+  fallback?(family: SignInFamily, account: string | null): void;
 };
 
 export type AccountSignInController = {
@@ -44,7 +44,7 @@ export type AccountSignInController = {
    * terminal sign-in, for a host that answers it without a sign-in; it stays with this start only.
    * A start while one for the same account (or the same family's new account) is starting or
    * waiting does nothing; a start for another one cancels the first. */
-  start(family: AccountFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow): void;
+  start(family: SignInFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow): void;
   cancel(): void;
   gesture(action: string, account: AccountRowWire): void;
   /** The card's gestures for `running`. */
@@ -54,13 +54,16 @@ export type AccountSignInController = {
 type Running = ActiveSignIn & {
   loginId: string | null;
   started: SignInStarted | null;
+  /** The `account` originally passed to `start()` (null for a new account or one-login family),
+   * so Retry does not resend a temporary id the daemon already abandoned on failure or expiry. */
+  requestedAccount: string | null;
   name?: string;
   fallback?: () => void;
   flow?: SignInFlow;
 };
 
 /** The start in flight or the sign-in waiting: what a second click on the same row finds. */
-type Target = { family: AccountFamily; account: string | null };
+type Target = { family: SignInFamily; account: string | null };
 
 export function useAccountSignIn(transport: AccountSignInTransport): AccountSignInController {
   const [running, setRunning] = useState<Running | null>(null);
@@ -96,10 +99,10 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
 
   const failed = useCallback(
     (
-      family: AccountFamily,
+      family: SignInFamily,
       account: string | null,
       reply: AccountRunResult,
-      kept: Pick<Running, "name" | "fallback" | "flow">,
+      kept: Pick<Running, "requestedAccount" | "name" | "fallback" | "flow">,
     ) => {
       const failure = reply.ok ? signInFailure({ reason: reply.value.reason }) : signInFailure(reply.error);
       setRunning({ family, account, loginId: null, started: null, view: failedView(failure), ...kept });
@@ -119,6 +122,7 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
       const finished = reply.ok ? parseSignInFinish(reply.value.finished) : undefined;
       if (!reply.ok || !finished || !finished.signedIn || reply.value.reason) {
         failed(run.family, run.account, reply, {
+          requestedAccount: run.requestedAccount,
           ...(run.name ? { name: run.name } : {}),
           ...(run.fallback ? { fallback: run.fallback } : {}),
           ...(run.flow ? { flow: run.flow } : {}),
@@ -140,7 +144,7 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
   );
 
   const start = useCallback(
-    async (family: AccountFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow) => {
+    async (family: SignInFamily, account: string | null, name?: string, fallback?: () => void, flow?: SignInFlow) => {
       const same = target.current;
       if (same && same.family === family && same.account === account) return;
       clearTimer();
@@ -150,7 +154,12 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
       const mine = ++generation.current;
       target.current = { family, account };
       const named = !account && name?.trim() ? name.trim() : undefined;
-      const kept = { ...(named ? { name: named } : {}), ...(fallback ? { fallback } : {}), ...(flow ? { flow } : {}) };
+      const kept = {
+        requestedAccount: account,
+        ...(named ? { name: named } : {}),
+        ...(fallback ? { fallback } : {}),
+        ...(flow ? { flow } : {}),
+      };
       setRunning({ family, account, loginId: null, started: null, view: { state: "starting" }, ...kept });
       const reply = await via.current.run({
         action: ACCOUNT_ACTIONS.start,
@@ -243,14 +252,14 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
       },
       onCancel: cancel,
       onRetry: () =>
-        running && void start(running.family, running.account, running.name, running.fallback, running.flow),
+        running && void start(running.family, running.requestedAccount, running.name, running.fallback, running.flow),
       onDone: () => {
         clearTimer();
         target.current = null;
         setRunning(null);
       },
       onSubmitCode: (code) => {
-        if (!running || running.view.state !== "waiting") return;
+        if (!running || running.view.state !== "waiting" || running.view.busy) return;
         setRunning({ ...running, view: { ...running.view, busy: true } });
         void finish(running, code);
       },

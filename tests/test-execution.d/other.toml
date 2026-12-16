@@ -10,6 +10,10 @@ path = "tests/test_accounts_nightly_transport.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_accounts_nightly_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_acpmux_layers.py"
 lane = "linux-guard"
 
@@ -53,9 +57,17 @@ path = "tests/test_agent_instructions.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_agent_scan_guard.py"
+path = "tests/test_agent_pane_live_state.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_agent_preflight.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Guards that agent hooks refuse find/rg/du walks of ~, / and the worktree farm (cmux#74402). Run it yourself: python3 tests/test_agent_scan_guard.py"
+reason = "Runs automatically via python-tests-reading-changes when agent-preflight files change; run locally with python3 tests/test_agent_preflight.py"
+
+[[test]]
+path = "tests/test_agent_scan_guard.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_algo_stays_private.py"
@@ -123,6 +135,10 @@ path = "tests/test_base_coalesce_direct_push.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_coalesce_failed_lookup.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_base_coalesce_record_dir.py"
 lane = "linux-guard"
 
@@ -140,6 +156,61 @@ path = "tests/test_base_red_excuse.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_red_excuse_cancelled_need.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_cancelled_need.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_deterministic_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_deterministic_guard.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_gate_moved_need.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_gate_moved_need.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_own_file.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_own_file.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_own_red_hint.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_own_red_hint.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_prefetch.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_prefetch.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_property.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_property.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_runner_hook_lost.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_runner_hook_lost.py"
+
+[[test]]
+path = "tests/test_base_red_excuse_test_name_match.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_excuse_test_name_match.py"
+
+[[test]]
+path = "tests/test_base_red_fast_gates.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_red_fast_gates.py"
+
+[[test]]
+path = "tests/test_bash32_case_in_substitution.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bash32_case_in_substitution.py"
+
+[[test]]
 path = "tests/test_bash32_linux_job.py"
 lane = "linux-guard"
 
@@ -149,23 +220,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_bead_autoclose.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_bench_baselines.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_bench_coverage_map.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_bench_hooks_guard.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_hooks_guard.py"
-
-[[test]]
-path = "tests/test_bench_relevance_map.py"
 lane = "linux-guard"
 
 [[test]]
@@ -199,13 +253,12 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cargo_lock_new_versions.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/cmux-next/cargo-lock-new-versions.py and the pre-push gate's Cargo.lock new-crate-versions check; run python3 tests/test_cargo_lock_new_versions.py yourself after changing either (about a second, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cargo_locks_explain.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/cmux-next/cargo-locks.py explain and the CI wrappers that hand it cargo's output (fake cargo, no build), and lists every cargo --locked wrapper; run python3 -m unittest tests/test_cargo_locks_explain.py yourself after changing cargo-locks.py or a wrapper that runs cargo with --locked (about 10 s)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_cargo_locks_explain.py"
 
 [[test]]
 path = "tests/test_cargo_proc_macros_unstripped.py"
@@ -241,8 +294,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cef_cache_key_checkout_independent.py"
-lane = "manual"
-reason = "Shell-script unit test (no app, no network): run it with python3 -I before a change to merge-cef-universal.sh, build-cef-shim.sh or embed-cef.sh; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cef_sandbox_guard.py"
@@ -278,12 +330,16 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cli_swap.py"
-lane = "manual"
-reason = "Run by the lane that changes cli-swap.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_cli_swap.py; needs only python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_clippy_base_seed_due.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_code_index_module_maps.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_code_index_module_maps.py"
 
 [[test]]
 path = "tests/test_commit_authors.py"
@@ -329,17 +385,35 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_desktop_visual_diff.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Pins scripts/ci/desktop_visual_diff.py, the nightly visual gate's warn-only diff of desktop states against the previous nightly (unchanged, changed justified and unjustified, new, removed, no baseline, a fenced example); run python3 tests/test_desktop_visual_diff.py yourself after changing it or scripts/ci/ios_gate_screen_diff.py (under a second, no build, no network)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_devbox_bubblewrap.py"
 lane = "manual"
-reason = "Run by hand (cmux-ci) before changing the devbox bubblewrap recipe: it builds the Dockerfile's devtools and bubblewrap layers in Docker and runs an unprivileged sandbox; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_devbox_bubblewrap.py"
+
+[[test]]
+path = "tests/test_device_glyph_generator.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_dhat_top.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dhat_top.py"
+
+[[test]]
+path = "tests/test_dict_literals_no_repeated_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
 
 [[test]]
 path = "tests/test_docs_deploy_auth_guard.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_download_run_artifact_modes.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_download_run_artifact_modes.py"
 
 [[test]]
 path = "tests/test_download_run_artifact_retries.py"
@@ -407,11 +481,24 @@ path = "tests/test_fast_checks_concurrency.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fast_gate_webviews_temp_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fast_gate_webviews_temp_keys.py"
+
+[[test]]
 path = "tests/test_fast_gates_lanes.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fast_gates_queued_max.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fast_gates_sparse_covers_check_inputs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fast_tier_cargo_key.py"
 lane = "linux-guard"
 
 [[test]]
@@ -422,6 +509,11 @@ reason = "No workflow step runs this focused receipt regression test. Run python
 [[test]]
 path = "tests/test_feat_ci_guard_group.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_feat_parity_land_gates_base_tip.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_feat_parity_land_gates_base_tip.py"
 
 [[test]]
 path = "tests/test_feature_flag_review_drift_issue.py"
@@ -445,6 +537,16 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Proves cmux Files (dev) never reaches a shipped build (docs/cmux-files-host.md, Production): runs the real embed-files-host-dev.sh for every Release configuration and shipped bundle id against a stub asset, and checks FilesHost's #if DEBUG gate. Run python3 tests/test_files_host_dev_only.py on a fleet Mac after changing the embed phase, FilesHost or the pin (seconds; macOS ditto and codesign, no build)."
 
 [[test]]
+path = "tests/test_fleet_client_no_route.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_client_no_route.py"
+
+[[test]]
+path = "tests/test_fleet_config.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_config.py"
+
+[[test]]
 path = "tests/test_fleet_down_verdict_infra.py"
 lane = "linux-guard"
 
@@ -453,9 +555,18 @@ path = "tests/test_fleet_fallback.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_fleet_launch_tailnet_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fleet_test_host.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_fleet_test_host.py"
+
+[[test]]
+path = "tests/test_formal_rows_tlc.py"
+lane = "manual"
+reason = "Run python3 tests/test_formal_rows_tlc.py after changing plans/cmux-next/formal/run-rows-tlc.sh. The changed-test gate exercises edits to this test; permanent affected-source routing is pending."
 
 [[test]]
 path = "tests/test_format_post_edit.py"
@@ -471,6 +582,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_gate_read_errors.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_generate_stays_on_signer.py"
 lane = "linux-guard"
 
 [[test]]
@@ -499,6 +614,16 @@ path = "tests/test_github_git_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_github_refs_wasm_cache.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_cache.py"
+
+[[test]]
+path = "tests/test_github_refs_wasm_sparse.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_sparse.py"
+
+[[test]]
 path = "tests/test_github_release_publication.py"
 lane = "linux-guard"
 
@@ -513,12 +638,16 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_group_kill_without_leader.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a cleanup owning a process group kills the group whatever its leader's state (cmux#41767 review F1): a behaviour row on rust-live.py's Builder.cancel() and an AST scan of scripts/; run python3 tests/test_group_kill_without_leader.py yourself after adding or changing a script that starts a process in its own session or kills a process group (about 5 s; python3, sh, sleep and ps)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_group_kill_without_leader.py"
 
 [[test]]
 path = "tests/test_group_reaper.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_group_reaper.py"
+
+[[test]]
+path = "tests/test_guard_base_lays_tests_over_tests.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_guard_delta.py"
@@ -531,12 +660,12 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_guard_logs_survive_closed_pipe.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a shell guard's message before its kill never skips the kill when nobody reads its output (SIGPIPE), and scans scripts/ for a message before a kill not in the safe form; run python3 -I tests/test_guard_logs_survive_closed_pipe.py yourself after adding or changing a shell guard that logs before it kills (about 30 s; bash, curl and procps)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_guard_logs_survive_closed_pipe.py"
 
 [[test]]
 path = "tests/test_guard_step_inputs.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). Pins scripts/ci/guard_step_inputs.py, run_ci_guards.py --affected's per-diff guard step selection (imports, run scripts, named and walked folders, whole-tree reasons); run python3 tests/test_guard_step_inputs.py yourself after changing either, and guard_step_inputs.py --verify for the traced check over every real step (about 5 min)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_guard_step_inputs.py"
 
 [[test]]
 path = "tests/test_guards_new_reds.py"
@@ -550,7 +679,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_head_tier.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 -m unittest tests/test_head_tier.py yourself after adding a pull_request workflow to its GATED set or editing a gated workflow's job conditions."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_head_tier.py"
+
+[[test]]
+path = "tests/test_head_tier_git_reads.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_hook_context_dedup_bound.py"
@@ -563,7 +696,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_hook_python.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/git-hooks/hook_python.sh, the hooks' per-host Python pick, and scans scripts/ and .github/ for per-host interpreter paths; run python3 tests/test_hook_python.py yourself after changing the hooks' interpreter handling (about a second, no build)."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_hook_python.py"
 
 [[test]]
 path = "tests/test_hosted_queue_wait.py"
@@ -576,8 +709,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_hot_verify_readback_look.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_hot_verify_readback_look.py after changing command_look --readback in scripts/cmux-next/hot-verify.py (seconds, no Mac)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_hung_test_watchdog.py"
@@ -593,8 +725,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_install_axe_ci.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/install-axe-ci.sh (the sha256 refusal) and ios-e2e.yml's use of it instead of the Homebrew tap; run python3 tests/test_install_axe_ci.py yourself after changing either (under a second, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_install_git_hooks.py"
@@ -613,6 +744,11 @@ path = "tests/test_intent_familiar_warning.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_invalidation_cases.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_invalidation_cases.py"
+
+[[test]]
 path = "tests/test_iphone_clips_priority.py"
 lane = "linux-guard"
 
@@ -624,6 +760,11 @@ lane = "legacy"
 path = "tests/test_iroh_transport_lock_pins_iroh_ffi.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_iroh_transport_lock_pins_iroh_ffi.py"
+
+[[test]]
+path = "tests/test_job_deadline_ledger_scoped.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_job_deadline_ledger_scoped.py"
 
 [[test]]
 path = "tests/test_job_input_fingerprint.py"
@@ -644,6 +785,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_lan_product_source.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_lane_host_attempt_spill.py"
 lane = "linux-guard"
 
 [[test]]
@@ -700,13 +845,11 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_live_code_cost.py"
-lane = "manual"
-reason = "Run by the lane that changes scripts/measure/live-code-cost.* (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_cost.py; needs only python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_live_code_hot_optimize.py"
-lane = "manual"
-reason = "Run by the lane that changes scripts/live-code/patch.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_hot_optimize.py; needs only python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_live_code_keeps_swift_exports.py"
@@ -715,8 +858,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_live_code_ldflags_quoting.py"
-lane = "manual"
-reason = "Run by the lane that changes the live code xcodebuild args (scripts/live-code/lib/xcodebuild-args.sh; kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_ldflags_quoting.py; needs only bash and python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_live_code_patch_commands.py"
@@ -725,18 +867,16 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_live_code_patch_tree.py"
-lane = "manual"
-reason = "Run by the lane that changes scripts/live-code/patch.py's --tree mapping (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_patch_tree.py; needs only python3 and git."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_live_code_switch.py"
 lane = "manual"
-reason = "Run by the lane that changes scripts/live-code/switch.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_switch.py; needs only bash and python3."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_live_code_switch.py"
 
 [[test]]
 path = "tests/test_live_code_two_pass.py"
-lane = "manual"
-reason = "Run by the lane that changes scripts/live-code/lib/two-pass.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_code_two_pass.py; needs only python3 and bash."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_live_code_why_unexported.py"
@@ -751,7 +891,7 @@ reason = "Run by the lane that changes scripts/cmux-next/live_frames.py or a liv
 [[test]]
 path = "tests/test_live_mode.py"
 lane = "manual"
-reason = "Run by the lane that changes scripts/live-code/live-mode.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_live_mode.py; needs only python3 (a fake control socket stands in for the app)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_live_mode.py"
 
 [[test]]
 path = "tests/test_local_build_cache_policy.py"
@@ -771,6 +911,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_localize_changes.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_loop_initial_lease.py"
 lane = "linux-guard"
 
 [[test]]
@@ -850,6 +994,11 @@ path = "tests/test_merge_freeze.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merge_gating_checks.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_merge_gating_checks.py"
+
+[[test]]
 path = "tests/test_merge_pbxproj.py"
 lane = "linux-guard"
 
@@ -895,6 +1044,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_mobilekit_linux_os_import_guarded.py"
 
 [[test]]
+path = "tests/test_mobilekit_linux_projection_imports.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_mobilekit_linux_projection_imports.py"
+
+[[test]]
 path = "tests/test_move_inline_tests.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_move_inline_tests.py"
@@ -905,6 +1059,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_network_allowlist.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_new_red_only.py"
 lane = "linux-guard"
 
 [[test]]
@@ -953,9 +1111,13 @@ path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
 
 [[test]]
-path = "tests/test_one_agent_cursor.py"
+path = "tests/test_onboarding_splash_lead_in_parity.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Guards that browser use, Computer Use and the Cloud desktop viewer draw the one shared AgentCursorKite (no second cursor comes back). Run it yourself: python3 tests/test_one_agent_cursor.py"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_onboarding_splash_lead_in_parity.py"
+
+[[test]]
+path = "tests/test_one_agent_cursor.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_outbound_hosts.py"
@@ -964,7 +1126,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_owned_label_checkouts_use_mirror.py"
 lane = "manual"
-reason = "No new CI tests. Checks that every actions/checkout on an owned runner label is served from the host's git mirror first, or is listed as pending with a reason; run python3 tests/test_owned_label_checkouts_use_mirror.py yourself after adding or changing a checkout on those labels (under a second, no build)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_owned_label_checkouts_use_mirror.py"
 
 [[test]]
 path = "tests/test_pack_webviews_chunks.py"
@@ -1009,7 +1171,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_playwright_system_chrome.py"
 lane = "manual"
-reason = "Static check run by the author on the fleet; kept manual under the 2026-10-23 no-new-CI rule, since lifted."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_playwright_system_chrome.py"
 
 [[test]]
 path = "tests/test_plist_edit.py"
@@ -1052,14 +1214,9 @@ lane = "manual"
 reason = "Bounded pre-push tier: cmux-ci test -- python3 tests/test_prepush_fast_tier.py; sandbox behavior needs warm Bun and Linux bubblewrap."
 
 [[test]]
-path = "tests/test_prepush_infra_copy.py"
-lane = "manual"
-reason = "Pins the pre-push gate layer that refuses an edit to the cmux-infra copy under scripts/ci before the push. Run python3 tests/test_prepush_infra_copy.py after changing infra_copy_drift (under a second)."
-
-[[test]]
 path = "tests/test_prepush_no_verdict_never_subtracts.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each layer of scripts/cmux-next/prepush-gate.py that subtracts the base's findings never subtracts a run that gave no verdict (a crash or a timeout alike on both sides); run python3 tests/test_prepush_no_verdict_never_subtracts.py yourself after changing one (a few seconds, no build)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_prepush_no_verdict_never_subtracts.py"
 
 [[test]]
 path = "tests/test_privacy_hosts_from_gate.py"
@@ -1103,9 +1260,14 @@ path = "tests/test_published_in_comments.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_push_runs_never_cancelled.py"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (a push run's cancel assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_push_runs_never_cancelled.py"
+
+[[test]]
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a Python script's line right before it stops a process never skips the kill on a closed stdout (BrokenPipeError): behaviour rows on three cmux-next cleanups and an AST scan of scripts/; run python3 -I tests/test_python_guard_logs_survive_closed_pipe.py yourself after adding or changing a script that prints right before it stops a process (about 20 s; python3 and ps)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_python_guard_logs_survive_closed_pipe.py"
 
 [[test]]
 path = "tests/test_python_http_server_no_lookup.py"
@@ -1144,6 +1306,18 @@ path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rc_intel_mac_support.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_tui_reuse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_react_apps_shard_fail_fast.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_react_doctor_gate.py"
 lane = "linux-guard"
 
@@ -1178,20 +1352,6 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks scripts/ci/refuse_stray_processes.py, which nightly-next-one runs before its signing and publication secrets: the runner, the processes of the job hooks its Runner.Worker was started with and the check's own tree pass, a detached process with the job's RUNNER_TRACKING_ID or a cwd under the runner fails; run python3 tests/test_refuse_stray_processes.py yourself after changing it (under 1 s, no Mac)."
 
 [[test]]
-path = "tests/test_release_resolve_cmux_tui_client.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_release_resolve_cmux_tui_client.py"
-
-[[test]]
-path = "tests/test_reload_build_only_app_path_readers.py"
-lane = "manual"
-reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that every workflow or script that reads reload.sh's App path after --build-only passes --keep-app (without it the bundle is deleted and no App path is printed); run python3 tests/test_reload_build_only_app_path_readers.py yourself after adding such a caller (under 1 s, no build)."
-
-[[test]]
-path = "tests/test_reload_tag_lock.py"
-lane = "legacy"
-
-[[test]]
 path = "tests/test_relocate_package_framework_rpaths.py"
 lane = "linux-guard"
 
@@ -1213,8 +1373,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_report_debug_labs_keys.py"
-lane = "manual"
-reason = "Run by the lane that changes the Debug and Labs key report or its case ledger (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_report_debug_labs_keys.py; needs only git and python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_resources_plist_unique_keys.py"
@@ -1263,13 +1422,18 @@ path = "tests/test_runner_label_policy.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_runner_routing_table.py"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (1 of 37 routing table cases); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_runner_routing_table.py"
+
+[[test]]
 path = "tests/test_runs_on_labels.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_rust_live_app_handoff.py"
 lane = "manual"
-reason = "Run by the lane that changes rust-live.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_rust_live_app_handoff.py; needs only python3 and sleep."
+reason = "Skips cases on macOS, so its Linux result is unknown. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_rust_live_app_handoff.py"
 
 [[test]]
 path = "tests/test_rust_panic_ratchet_base_broken.py"
@@ -1283,7 +1447,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_same_tree_reuse.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). Checks that every pull-request job in scripts/ci/same_tree_reuse.json reuses a same-tree pass or is denied with a reason, and that scripts/ci/same_tree_reuse.py keys, decides and writes receipts as the workflows call it; run python3 tests/test_same_tree_reuse.py yourself after changing same_tree_reuse.py, its map or a workflow it covers (a few seconds, no build)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_same_tree_reuse.py"
 
 [[test]]
 path = "tests/test_sans_io_guard.py"
@@ -1302,9 +1466,13 @@ path = "tests/test_screen_sharing_helper_release.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_screen_stream_eval_host_class.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_script_module_loads.py"
 lane = "manual"
-reason = "Kept manual under the 2026-10-23 no-new-CI rule, since lifted: run python3 tests/test_script_module_loads.py after a test loads a scripts/ module by path or imports a new one by name (static scan plus two subprocess import orders; needs pytest for the route pair)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_script_module_loads.py"
 
 [[test]]
 path = "tests/test_scripts_ci_moved_to_cmux_infra.py"
@@ -1312,8 +1480,16 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_scroll_measurement_metrics.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only.py"
 lane = "manual"
-reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
+reason = "Red at feat-cmux-next 2026-12-11 (secret-holding jobs list differs (app-quota-reading.yml read, bench-base, ...)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_secret_jobs_owned_only.py"
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only_overflow.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_seed_decide.py"
@@ -1328,9 +1504,13 @@ path = "tests/test_send_path_caps.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_session_move_test_threads.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_settings_export_key_drift.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins scripts/cmux-next/settings-export-key-drift.py and the pre-push gate's settings export keys check; run python3 tests/test_settings_export_key_drift.py yourself after changing either (a few seconds, no build)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_settings_export_key_drift.py"
 
 [[test]]
 path = "tests/test_settings_stamp_not_committed.py"
@@ -1340,6 +1520,11 @@ reason = "Kept out of CI under Lawrence's 2026-10-23 rule (\"not to add gates/te
 [[test]]
 path = "tests/test_short_timeout_guard.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_short_timeout_guard_runs_on_every_pr.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_short_timeout_guard_runs_on_every_pr.py"
 
 [[test]]
 path = "tests/test_shortcut_alternates_documented.py"
@@ -1358,18 +1543,17 @@ reason = "Run by the lane that changes side-instance.sh launch or stop (kept wit
 
 [[test]]
 path = "tests/test_side_instance_protected_root.py"
-lane = "manual"
-reason = "Run by the lane that changes side-instance.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_side_instance_protected_root.py; needs only bash and python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_side_instance_remake_clears_old_identity.py"
 lane = "manual"
-reason = "Run by the lane that changes side-instance.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_side_instance_remake_clears_old_identity.py; needs only bash and python3."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_side_instance_remake_clears_old_identity.py"
 
 [[test]]
 path = "tests/test_side_instance_stale_default.py"
 lane = "manual"
-reason = "Run by the lane that changes side-instance.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_side_instance_stale_default.py; needs only bash and python3."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_side_instance_stale_default.py"
 
 [[test]]
 path = "tests/test_sidebar_conformance.py"
@@ -1377,9 +1561,23 @@ lane = "manual"
 reason = "No workflow step runs it. The pure parts of scripts/cmux-next/sidebar_conformance.py (a lane result's summary, the A/B pass lines); run python3 tests/test_sidebar_conformance.py yourself after changing them (under 1 s, no app, no build)."
 
 [[test]]
+path = "tests/test_sidebar_row_model.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_sidebar_row_oracle.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Synthetic films for scripts/cmux-next/sidebar_row_oracle.py, the independent judge of sidebar row insert and remove (cmux-ad m23); run python3 -I tests/test_sidebar_row_oracle.py yourself after changing the oracle (under 2 s, no app, no build)."
+
+[[test]]
+path = "tests/test_sign_fetch_published_chromium.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_sign_fetch_published_chromium.py"
+
+[[test]]
+path = "tests/test_signed_app_canary_new_page.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_signed_app_canary_new_page.py"
 
 [[test]]
 path = "tests/test_signer_admission_twin.py"
@@ -1394,8 +1592,18 @@ path = "tests/test_signing_keychain_real_import_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_sim_proc_bound.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_sim_proc_bound.py"
+
+[[test]]
 path = "tests/test_socket_control_schema.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sparse_checkout_imports.py"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (sparse checkouts leave out scripts/ci/test_execution_registry.py, which their scripts import); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_sparse_checkout_imports.py"
 
 [[test]]
 path = "tests/test_sparse_checkout_keeps_gitmodules.py"
@@ -1404,6 +1612,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_spawn_owner_ratchet.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_spm_artifact_preflight_checksum.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_spm_artifact_preflight_checksum.py"
 
 [[test]]
 path = "tests/test_ssh_relay_report_tty_retry.py"
@@ -1418,6 +1631,11 @@ reason = "Run by the lane that changes screen-share-vs-pair.sh: python3 tests/te
 path = "tests/test_ssvp_launch_refused_half.py"
 lane = "manual"
 reason = "Run by the lane that changes screen-share-vs-pair-launch.sh: python3 tests/test_ssvp_launch_refused_half.py; needs only bash, git, openssl and python3 (a second)."
+
+[[test]]
+path = "tests/test_ssvp_side_hub.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ssvp_side_hub.py"
 
 [[test]]
 path = "tests/test_stage_table_signin.py"
@@ -1436,12 +1654,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_stale_base_readers.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each tool measuring a branch's own change from where HEAD meets origin/feat-cmux-next (affected tests, the Rust panic ratchet, build_class, gate-plan, the test-determinism scan, codebase-health, a manual arch-ratchet run) fetches that base first; run python3 -I tests/test_stale_base_readers.py yourself after changing one (a few seconds, no build)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_stale_base_readers.py"
 
 [[test]]
 path = "tests/test_static_analysis_daily_findings.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_static_analysis_ratchet.py"
@@ -1482,11 +1699,19 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_swap_classify.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_swiftpm_pin_checkouts.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/test_swap_classify.py"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_swiftpm_pin_checkouts.py"
 
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sync_reviewed_release_producers.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1534,6 +1759,40 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds.py"
 
 [[test]]
+path = "tests/test_test_reds_bun_cut_short_cause.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_bun_cut_short_cause.py"
+
+[[test]]
+path = "tests/test_test_reds_counts_in_units.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_test_reds_go_build_failed.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_go_build_failed.py"
+
+[[test]]
+path = "tests/test_test_reds_go_timeout.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_go_timeout.py"
+
+[[test]]
+path = "tests/test_test_reds_offender_units.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_offender_units.py"
+
+[[test]]
+path = "tests/test_test_reds_runner_hook_start.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_runner_hook_start.py"
+
+[[test]]
+path = "tests/test_test_reds_unit_exit.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_test_reds_unit_exit.py"
+
+[[test]]
 path = "tests/test_testbox_source_mtimes.py"
 lane = "linux-guard"
 
@@ -1556,17 +1815,21 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_try_pr_daemon.py"
 lane = "manual"
-reason = "Run by the lane that changes try-pr.sh's daemon path or hot-apply.py --branch (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_try_pr_daemon.py; needs only bash, git and python3."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_try_pr_daemon.py"
 
 [[test]]
 path = "tests/test_try_pr_live_code.py"
 lane = "manual"
-reason = "Run by the lane that changes try-pr.sh or scripts/live-code/patch.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_try_pr_live_code.py; needs only bash, git and python3."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_try_pr_live_code.py"
 
 [[test]]
 path = "tests/test_two_mac_viewer_bye.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_two_mac_viewer_bye.py"
+
+[[test]]
+path = "tests/test_ui_edit_to_see.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ui_font.py"
@@ -1579,6 +1842,15 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ui_preview_worker.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ui_proof_checked_outputs.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ui_proof_post_refused.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ui_proof_post_refused.py"
 
 [[test]]
 path = "tests/test_ui_review_advisory.py"
@@ -1595,8 +1867,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_unittest_shard.py"
-lane = "manual"
-reason = "Run by the lane that changes tests/unittest_shard.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 -I tests/test_unittest_shard.py; needs only python3."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_user_visible_defaults.py"
@@ -1623,6 +1894,10 @@ path = "tests/test_verify_cmux_tui_hosted.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_verify_final_dmg_staple_modes.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_verify_local.py"
 lane = "linux-guard"
 
@@ -1634,6 +1909,11 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 [[test]]
 path = "tests/test_vm_scp.py"
 lane = "legacy"
+
+[[test]]
+path = "tests/test_warm_checkout_relays_infra_overlay.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_warm_checkout_relays_infra_overlay.py"
 
 [[test]]
 path = "tests/test_warm_verdict_worker.py"
@@ -1691,7 +1971,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_xcstrings_symbol_collisions.py"
 lane = "manual"
-reason = "Kept manual under the 2026-10-23 no-new-CI rule, since lifted: run python3 tests/test_xcstrings_symbol_collisions.py after adding string catalog keys (under 1 s, no build); two keys with one generated symbol fail the Release build (#37724)."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_xcstrings_symbol_collisions.py"
 
 [[test]]
 path = "tests/test_zig_fetch_all.py"

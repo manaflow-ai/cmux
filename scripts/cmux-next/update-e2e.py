@@ -15,8 +15,8 @@ is staged (downloaded and verified, delta when the feed has one), then:
      relaunch, then streams "after-gate"; two prompts queued behind that turn
      run after it in order, each prompt reaches the agent exactly once, and
      the chat's unsent draft is kept;
-  2. (--click) a second older build, staged the same way, installs with the
-     one-click action and Sparkle relaunches it by itself.
+  2. (--click) an older build, preferably distinct from the first leg's source, installs
+     with the one-click action and Sparkle relaunches it by itself.
   3. (--idle) an older build with the nightly-next idle-install policy stages
      and replaces itself without a click, while its daemon terminal survives.
 
@@ -35,13 +35,13 @@ people on the stable release run. The stable run installs the second-newest Stab
 on the live Stable appcast and relaunch into it. Both only READ their feed (GET appcast, GET DMG); nothing is
 published or written to either feed.
 
-After every relaunch the run reads the build back three ways (the bundle's CFBundleVersion on disk, the running
-app's `updates.status` build, the feed's expected build) and fails unless all three agree; the line
-"[PASS] <leg>: relaunched build N is the new build" carries N.
+After every relaunch the installed bundle and running app must agree. By default a newer build listed on the live
+feed can also pass. For an exact-build receipt, use `--exact-to BUILD`: the feed must offer BUILD when the run
+starts, and every relaunch must report BUILD. The line "[PASS] <leg>: relaunched build N is the new build" carries N.
 
-  scripts/cmux-next/update-e2e.py [--channel nightly|stable] [--feed URL] [--from BUILD] [--to BUILD] [--click] [--idle] [--keep]
+  scripts/cmux-next/update-e2e.py [--channel nightly|stable] [--feed URL] [--from BUILD] [--to BUILD | --exact-to BUILD] [--click] [--idle] [--keep]
 """
-import argparse, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, http.client, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from collections import deque
 
 # nightly-next ships as cmux NIGHTLY (.github/workflows/nightly.yml, track nightly-next: bundleId
@@ -91,11 +91,18 @@ parser.add_argument("--channel", choices=("nightly", "stable"), default="nightly
 # The one Nightly feed (#36287), the one nightly-next-launch-smoke.yml reads; the /next/ appcast froze on 2026-11-05.
 parser.add_argument("--feed", default=None, help="appcast to read (default: the channel's live feed)")
 parser.add_argument("--from", dest="from_build", help="installed build (default: the second newest build Nightly apps are offered)")
-parser.add_argument("--to", dest="to_build", help="expected build after the update (default: the newest build Nightly apps are offered)")
+target = parser.add_mutually_exclusive_group()
+target.add_argument("--to", dest="to_build", help="expected build after the update (default: the newest build Nightly apps are offered)")
+target.add_argument("--exact-to", dest="exact_to_build", metavar="BUILD", help="require this build on disk and running after every relaunch")
 parser.add_argument("--click", action="store_true", help="also prove the one-click install with an older build")
 parser.add_argument("--idle", action="store_true", help="also prove automatic install after a quiet idle window")
 parser.add_argument("--keep", action="store_true", help="keep the scratch folder (debugging)")
 opts = parser.parse_args()
+if opts.exact_to_build is not None and not re.fullmatch(r"[0-9]+", opts.exact_to_build):
+    parser.error("--exact-to requires a numeric build")
+if opts.exact_to_build and opts.from_build and (
+        not re.fullmatch(r"[0-9]+", opts.from_build) or int(opts.from_build) >= int(opts.exact_to_build)):
+    parser.error("--from must be a numeric build older than --exact-to")
 opts.feed = opts.feed or (STABLE_FEED if opts.channel == "stable" else NIGHTLY_FEED)
 use_channel(opts.channel)
 CHANNEL_LABEL = "cmux NEXT Stable" if opts.channel == "stable" else "cmux NIGHTLY"
@@ -211,6 +218,46 @@ def fetch(url, timeout=600):
     return urllib.request.urlopen(urllib.request.Request(url, headers=USER_AGENT), timeout=timeout)
 
 
+# A feed or DMG GET that fails in transport (a connect or read timeout, a reset, a refused or dropped connection,
+# a failed name lookup) or with a 5xx is tried again: run 48686913014 lost a whole 40-minute stable e2e to one
+# 30 s connect timeout to the appcast. A 4xx, or any other error, is the answer and fails at once. FETCH_TRIES
+# tries with FETCH_BACKOFF s, then 2 x FETCH_BACKOFF s between them, so the feed read ends within 3 x 30 s + 15 s.
+# (scripts/ci/deadline_http.py bounds one call but does not retry, and this step checks out only this file.)
+FETCH_TRIES = 3
+FETCH_BACKOFF = 5
+_TRANSIENT = (TimeoutError, socket.timeout, ConnectionError, socket.gaierror, http.client.IncompleteRead,
+              http.client.RemoteDisconnected)
+
+
+def transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, _TRANSIENT)
+    return isinstance(error, _TRANSIENT)
+
+
+def with_retry(what, call):
+    """call(), tried again (printed) after a transient failure, at most FETCH_TRIES times in all."""
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            return call()
+        except Exception as error:
+            if attempt == FETCH_TRIES or not transient(error):
+                raise
+            pause = FETCH_BACKOFF * attempt
+            print(f"fetch retry: {what}: {error!r} (try {attempt} of {FETCH_TRIES}); trying again in {pause} s",
+                  flush=True)
+            time.sleep(pause)
+
+
+def fetch_bytes(url, timeout):
+    def get():
+        with fetch(url, timeout=timeout) as response:
+            return response.read()
+    return with_retry(url, get)
+
+
 # The channels a Nightly app accepts (scripts/ci/nightly_next_launch_smoke.py NIGHTLY_CHANNELS): no channel,
 # cmux-next-stable or cmux-next. A Dev-ring (cmux-next-dev) or Canary-only item is never offered to a Nightly app,
 # so it is never the build an update is expected to reach, nor the one installed before it.
@@ -218,7 +265,7 @@ NIGHTLY_CHANNELS = (None, "cmux-next-stable", "cmux-next")
 
 
 def feed_items():
-    xml = fetch(opts.feed, timeout=30).read().decode()
+    xml = fetch_bytes(opts.feed, timeout=30).decode()
     items = []
     for item in re.findall(r"<item>.*?</item>", xml, re.S):
         channel = re.search(r"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>", item)
@@ -238,8 +285,12 @@ def feed_items():
 def install(item, folder):
     dmg = os.path.join(folder, "build.dmg")
     print(f"downloading {item['url']}")
-    with fetch(item["url"]) as response, open(dmg, "wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
+
+    def download():
+        # "wb": a retry starts the file over.
+        with fetch(item["url"]) as response, open(dmg, "wb") as out:
+            shutil.copyfileobj(response, out, 1 << 20)
+    with_retry(item["url"], download)
     mount = os.path.join(folder, "mnt")
     os.makedirs(mount, exist_ok=True)
     attach = run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg, timeout=300)
@@ -301,14 +352,14 @@ def reached_build(build, expected):
 
 
 def check_relaunched_build(app, path, expected, leg):
-    """The relaunched app is the new build: the bundle on disk and the running app's own `updates.status` build are
-    one number, and it is the feed's expected build or a newer one the feed published during the run
-    (reached_build). Prints "relaunched build N" so a run log names what was read back."""
+    """Record the installed and running build, requiring an exact match when requested."""
     on_disk = bundle_build(path)
     running = wait(lambda: app.status().get("build"), 60)
-    ok = on_disk == running and reached_build(running, expected)
+    exact = opts.exact_to_build
+    ok = on_disk == running and (running == exact if exact else reached_build(running, expected))
+    target = f"requested exact build {exact}" if exact else f"feed expects {expected}"
     record(f"{leg}: relaunched build {running} is the new build", ok,
-           f"running {running}, bundle {on_disk}, feed expects {expected}")
+           f"running {running}, bundle {on_disk}, {target}")
     print(f"relaunched build ({leg}): {running}", flush=True)
     return ok
 
@@ -678,8 +729,28 @@ def stable_click_leg(app, path, to_item):
     raise StableDone()
 
 
+def click_start_item(items, from_item, to_item):
+    target = int(to_item["build"])
+    other = next(
+        (item for item in items if item["build"] != from_item["build"] and int(item["build"]) < target),
+        None,
+    )
+    if other is not None:
+        return other
+    if int(from_item["build"]) < target:
+        return from_item
+    raise ValueError(f"no older build available for the one-click update to {target}")
+
+
 def main():
     preflight()
+    items = feed_items()
+    if opts.exact_to_build:
+        offered = items[0]["build"] if items else "no eligible build"
+        if offered != opts.exact_to_build:
+            raise SystemExit(f"[FAIL] requested exact build {opts.exact_to_build}, but the feed offers {offered}")
+        if not opts.from_build and len(items) == 1:
+            raise SystemExit(f"[FAIL] the feed only offers {offered}; pass --from with an older published build")
     before = snapshot()
     work = tempfile.mkdtemp(prefix="cmux-update-e2e-")
     config = os.path.join(work, "cmux.json")
@@ -688,7 +759,6 @@ def main():
     log = open(os.path.join(work, "app.log"), "a")
     acpmux_config = add_fake_harness(work)
     try:
-        items = feed_items()
         by_build = {i["build"]: i for i in items}
         to_item = by_build[opts.to_build] if opts.to_build else items[0]
         from_item = by_build.get(opts.from_build) if opts.from_build else items[1]
@@ -812,9 +882,9 @@ def main():
             record("each prompt reached the agent exactly once", expected <= set(sent) and all(sent[k] == 1 for k in expected), str(sent))
             record("draft kept across the update", draft(acp, agent_session) == DRAFT, repr(draft(acp, agent_session)))
 
-        if opts.click and len(items) > 2:
+        old = click_start_item(items, from_item, to_item) if opts.click else None
+        if old is not None:
             app.quit()
-            old = next(i for i in items if i["build"] not in (to_item["build"], from_item["build"]))
             shutil.rmtree(path)
             path = install(old, apps)
             app = App(path, config)

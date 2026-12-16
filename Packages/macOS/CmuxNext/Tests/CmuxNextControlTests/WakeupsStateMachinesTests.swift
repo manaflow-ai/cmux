@@ -146,6 +146,18 @@ import Testing
         #expect(active.phaseLabel == "done")
     }
 
+    /// Returns once `condition` holds, woken by each change of the observed values it reads: no poll and no count of
+    /// yields. 200 yields were a guess at how many main-actor turns the work line needs to reach its second wait; with
+    /// this suite's other tests on the main actor too it needed more, and the test failed on its own
+    /// (`targetsHiddenAtTheirTurn` is observed so that a test waits for it this way, `WorkLine`).
+    static func untilObserved(_ condition: @escaping @MainActor () -> Bool) async {
+        while !condition() {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                withObservationTracking { _ = condition() } onChange: { continuation.resume() }
+            }
+        }
+    }
+
     @Test func observationDeadlineAndWorkLinePreserveUncancellableWaitWithoutBusySpinning() async {
         let flag = DeadlineFlag()
         let deadline = ObservationDeadline(owner: "test.deadline.uncancellable", clock: ManualClock())
@@ -164,15 +176,20 @@ import Testing
         let line = WorkLine<Int>()
         let listed = DeadlineFlag()
         listed.ready = true
+        // The earlier work hides the target only after the line has first read it. Main-actor tasks start in the
+        // order they were made, so the earlier one ran first and hid it before the line looked: the wait then never
+        // reached its hidden-at-its-turn loop and targetsHiddenAtTheirTurn stayed 0 (red at feat-cmux-next 21fdf690).
+        let asked = DeadlineFlag()
         let earlier = Task { @MainActor in
+            while !asked.ready { await Task.yield() }
             listed.ready = false
             return 0
         }
         let lineTask = Task { @MainActor in
-            await line.waitForTarget(after: earlier, listed: { listed.ready }, mayReturn: { true },
+            await line.waitForTarget(after: earlier, listed: { asked.ready = true; return listed.ready }, mayReturn: { true },
                                      limit: .seconds(600), owner: "test.workline.cancelled")
         }
-        for _ in 0..<200 where line.targetsHiddenAtTheirTurn == 0 { await Task.yield() }
+        await Self.untilObserved { line.targetsHiddenAtTheirTurn > 0 }
         #expect(line.targetsHiddenAtTheirTurn == 1)
         lineTask.cancel()
         for _ in 0..<10 { await Task.yield() }

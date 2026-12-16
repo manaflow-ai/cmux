@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Stop when no prebuilt app arrived (the signer does not compile)",
+  "plumbing": true,
+  "note": "Actions requires the verified builder output. Only the standalone publisher builds from source in this job."
+}

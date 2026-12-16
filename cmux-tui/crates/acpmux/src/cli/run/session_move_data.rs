@@ -210,16 +210,13 @@ fn secret_reason(_top: &Path, _relative: &[u8]) -> Option<&'static str> {
 }
 
 fn check_path(top: &Path, relative: &[u8]) -> Result<()> {
-    for part in relative.split(|b| *b == b'/') {
-        if [b".git".as_slice(), b".ssh", b".aws", b".gnupg", b".docker"].contains(&part) {
+    for part in relative.split(|b| *b == b'/').chain([relative]) {
+        if matches!(part, b".git" | b".ssh" | b".aws" | b".gnupg" | b".docker" | b".codex") {
             bail!("lane-data contains repository metadata or a credential directory");
         }
         if let Some(why) = secret_reason(top, part) {
             bail!("lane-data contains a path excluded by the secret-file rule: {why}");
         }
-    }
-    if let Some(why) = secret_reason(top, relative) {
-        bail!("lane-data contains a path excluded by the secret-file rule: {why}");
     }
     Ok(())
 }
@@ -929,6 +926,7 @@ impl Data {
         let source_top = plain_top(source_top)?;
         let target_top = plain_top(target_top)?;
         if manifest(source_ssh, source_top).await?.as_deref() != Some(self.manifest.as_slice()) {
+            // retry-prompt-ok: a lane move copies data between hosts; re-running it is the operator's choice
             bail!("lane-data registration changed before the freeze; retry the move");
         }
         validate(source_ssh, source_top, &self.roots).await?;

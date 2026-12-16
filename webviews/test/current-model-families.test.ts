@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
+import { BUNDLED_MODEL_CATALOG } from "../src/agent-session/acpmux/bundledModelCatalog";
 import { relevantModelSections } from "../src/agent-session/acpmux/relevantModels";
 import { retryModelSections } from "../src/agent-session/acpmux/conversation/retryModelSections";
 import { topModelsFor } from "../src/agent-session/acpmux/topModels";

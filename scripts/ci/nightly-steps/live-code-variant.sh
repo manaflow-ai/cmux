@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The NIGHTLY's opt-in live code variant (Leo's design, 2026-11-04: "The opt-in injectable nightly"), made by
-# nightly.yml's build-live-code-variant and sign-live-code-variant after a nightly-next build reaches the feed. The default nightly does not change: the variant is
+# nightly.yml's build-live-code-variant, prepare-, sign- and publish-live-code-variant after a nightly-next build reaches the feed. The default nightly does not change: the variant is
 # a copy of that build's own signed app with only the executable and the package resource bundles replaced by the
 # same commit's live code build (scripts/cmux-next/swap-binary.sh build --live-code: -Onone CmuxNext, its exports
 # interposable, linked -no_fixup_chains), then re-sealed with the team identity, hardened runtime and the nightly's
@@ -16,22 +16,24 @@
 #                                                         in (APP_OUT ending in / is a directory: the app keeps its
 #                                                         own name in it); prints the nightly's entitlements file
 #                                                         path. Runs no bundle code.
-#   live-code-variant.sh prepare PREFIX BUILD ARTIFACT  (sign-live-code-variant, no secret) the published nightly DMG
+#   live-code-variant.sh prepare PREFIX BUILD ARTIFACT  (no secret) the published nightly DMG
 #                                                         grafted with ARTIFACT/overlay.tar.gz into ./variant, the app
 #                                                         keeping its name (cmux NIGHTLY.app); writes
 #                                                         VARIANT_APP, VARIANT_ENTITLEMENTS and the names to GITHUB_ENV
+#   live-code-variant.sh pack PREFIX BUILD ARTIFACT OUT  (prepare-live-code-variant, pool Mac, no secret) prepare,
+#                                                         then ./variant (the app and its entitlements) as the tar OUT
+#                                                         for the signer; writes app=<name> to GITHUB_OUTPUT
+#   live-code-variant.sh unpack-sign TAR PREFIX BUILD     (sign-live-code-variant) TAR into ./variant, sign as below,
+#                                                         and VARIANT_APP, VARIANT_ENTITLEMENTS and the names to
+#                                                         GITHUB_ENV for the notarize step
 #   live-code-variant.sh sign APP ENTITLEMENTS            (signing keychain open, APPLE_SIGNING_IDENTITY) frameworks
 #                                                         the overlay added, then the main bundle (main-only)
 #   live-code-variant.sh names PREFIX BUILD               the published names, as KEY=VALUE lines for GITHUB_ENV
-#   live-code-variant.sh upload-start FILE STATE          (the nightly-next R2 keys) starts FILE's write-once upload
-#                                                         and readback in the background and returns; STATE/rc is its
-#                                                         exit status once it ends, STATE/log its output
 #   live-code-variant.sh publish BUILD COMMIT DMG MODULES RUN_URL
 #                                                         (the nightly-next R2 keys) uploads DMG and MODULES write-once,
 #                                                         then live-code-<commit>.json naming both (sizes, SHA-256s).
-#                                                         With LIVE_CODE_MODULES_UPLOAD=STATE (upload-start's), MODULES
-#                                                         went up beside Apple's wait: publish takes its result, and
-#                                                         uploads MODULES itself only when that upload did not pass
+#                                                         With LIVE_CODE_MODULES_UPLOADED=true, upload-live-code-modules
+#                                                         already put MODULES up beside Apple's wait: only DMG goes up
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 die() { echo "live-code-variant: $*" >&2; exit 1; }
@@ -100,6 +102,27 @@ case "$cmd" in
     { echo "VARIANT_APP=$app"; echo "VARIANT_ENTITLEMENTS=$ents"
       bash "$0" names "$prefix" "$build"; } >> "${GITHUB_ENV:?}"
     ;;
+  pack)
+    prefix="${1:?PREFIX}" build="${2:?BUILD}" art="${3:?ARTIFACT}" out="${4:?OUT}"
+    GITHUB_ENV=/dev/null bash "$0" prepare "$prefix" "$build" "$art"
+    app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
+    mkdir -p "$(dirname "$out")"
+    # tar keeps the bundle's symlinks and modes; the signer re-seals exactly this tree.
+    tar -C "$PWD/variant" -czf "$out" .
+    echo "app=$(basename "$app")" >> "${GITHUB_OUTPUT:?}"
+    ;;
+  unpack-sign)
+    tarball="${1:?TAR}" prefix="${2:?PREFIX}" build="${3:?BUILD}"
+    [[ ! -e "$PWD/variant" ]] || die "$PWD/variant exists"
+    mkdir "$PWD/variant" && tar -C "$PWD/variant" -xzf "$tarball"
+    app="$(find "$PWD/variant" -mindepth 1 -maxdepth 1 -name '*.app' -type d)"
+    [[ -n "$app" && "$app" != *$'\n'* ]] || die "$tarball holds not exactly one app"
+    ents="$PWD/variant/nightly.entitlements"
+    [[ -s "$ents" ]] || die "$tarball holds no nightly.entitlements"
+    bash "$0" sign "$app" "$ents"
+    { echo "VARIANT_APP=$app"; echo "VARIANT_ENTITLEMENTS=$ents"
+      bash "$0" names "$prefix" "$build"; } >> "${GITHUB_ENV:?}"
+    ;;
   sign)
     app="${1:?APP}" ents="${2:?ENTITLEMENTS}"
     [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] || die "no APPLE_SIGNING_IDENTITY"
@@ -123,37 +146,12 @@ case "$cmd" in
     echo "LIVE_CODE_DMG_IMMUTABLE=$prefix-arm64-$build-live-code.dmg"
     echo "LIVE_CODE_DMG_RELEASE=$prefix-arm64-live-code.dmg"
     ;;
-  upload-start)
-    # The module outputs do not depend on the signature or Apple's answer, so they go up while Apple notarizes
-    # (sign-live-code-variant spent 81-1694 s publishing them after it). The record that names them is still
-    # written last, by publish, only after the notarized DMG is up.
-    file="${1:?FILE}" state="${2:?STATE}"
-    [[ -s "$file" ]] || die "no $file"
-    mkdir -p "$state"
-    rm -f "$state/rc" "$state/rc.tmp" "$state/pid"
-    nohup bash -c 'python3 "$1" upload --file "$2"; echo $? > "$3/rc.tmp"; mv -f "$3/rc.tmp" "$3/rc"' _ \
-      "$root/scripts/ci/publish-nightly-next-r2.py" "$file" "$state" > "$state/log" 2>&1 < /dev/null &
-    echo "$!" > "$state/pid"
-    echo "live-code-variant: uploading $(basename "$file") in the background (pid $!)"
-    ;;
   publish)
     build="${1:?BUILD}" commit="${2:?COMMIT}" dmg="${3:?DMG}" modules="${4:?MODULES}" run_url="${5:?RUN_URL}"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "COMMIT must be a full 40-hex sha, not '$commit'"
     r2=("$root/scripts/ci/publish-nightly-next-r2.py" upload)
-    early="${LIVE_CODE_MODULES_UPLOAD:-}"
-    if [[ -n "$early" && -f "$early/pid" ]]; then
+    if [[ "${LIVE_CODE_MODULES_UPLOADED:-}" == true ]]; then
       python3 "${r2[@]}" --file "$dmg"
-      # The background upload is not this step's child: its rc file says when it ended. A dead process with no
-      # rc (killed) counts as failed, and so does one still running after LIVE_CODE_MODULES_WAIT_SECONDS (40 min),
-      # which also bounds a reused pid.
-      pid="$(cat "$early/pid")" deadline=$((SECONDS + ${LIVE_CODE_MODULES_WAIT_SECONDS:-2400}))
-      while [[ ! -f "$early/rc" ]] && kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do sleep 2; done
-      rc="$(cat "$early/rc" 2>/dev/null || echo none)"
-      cat "$early/log" >&2 || true
-      if [[ "$rc" != 0 ]]; then
-        echo "live-code-variant: the background upload of $(basename "$modules") ended with ${rc}; uploading it now" >&2
-        python3 "${r2[@]}" --file "$modules"
-      fi
     else
       python3 "${r2[@]}" --file "$dmg" --file "$modules"
     fi
