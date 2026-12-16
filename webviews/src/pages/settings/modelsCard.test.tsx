@@ -2173,7 +2173,11 @@ test("A CLI without an account uses one sign-in action and hides raw probe outpu
     setup: (provider) => {
       provider.models = structuredClone(mockModels.empty);
       provider.harnesses.harnesses.push({
-        id: "kiro", name: "Kiro", kind: "acp", source: "path", problem: "Raw probe output",
+        id: "kiro",
+        name: "Kiro",
+        kind: "acp",
+        source: "path",
+        problem: "Raw probe output",
       });
     },
   });
@@ -2183,6 +2187,27 @@ test("A CLI without an account uses one sign-in action and hides raw probe outpu
   expect(entry.textContent).not.toContain("Raw probe output");
   await click(entry.querySelector('[data-harness-action="signIn"]')!);
   expect(ops(page.provider, "cmux.settings.harnesses.run")).toContainEqual({ action: "signIn", id: "kiro" });
+});
+
+test("A CLI that reports its own sign-in shows no Sign In", async () => {
+  page = await renderPage({
+    path: "/settings/models",
+    setup: (provider) => {
+      provider.models = structuredClone(mockModels.empty);
+      provider.harnesses.harnesses.push({
+        id: "kiro",
+        name: "Kiro",
+        kind: "acp",
+        source: "path",
+        problem: null,
+        auth: "signedIn",
+      });
+    },
+  });
+  await settle();
+  const entry = card(page).querySelector('[data-model-harness="kiro"]')!;
+  expect(entry.querySelector("button, a")).toBeNull();
+  expect(entry.querySelector("[data-harness-signed-in]")?.textContent).toBe("Authenticated");
 });
 
 test("Cloud connections do not request local picker harnesses", async () => {

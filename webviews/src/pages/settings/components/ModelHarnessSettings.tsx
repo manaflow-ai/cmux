@@ -107,9 +107,12 @@ export function ModelHarnessRow({
   const [running, setRunning] = useState(false);
   const title = useId();
   const provider = stackById(harness.id)?.catalogId ?? (harness.id === "endpoint:vercel" ? "vercel" : undefined);
-  const installed = harness.routes
-    .map((route) => route.acpmuxHarness ?? route.id)
-    .find((id) => state?.harnesses.some((row) => row.id === id && isPickerHarness(row)));
+  const installed = harness.routes.flatMap((route) => {
+    const id = route.acpmuxHarness ?? route.id;
+    return state?.harnesses.filter((row) => row.id === id && isPickerHarness(row)) ?? [];
+  });
+  // A CLI that reports its own sign-in needs no action here; Agents keeps its health checks.
+  const signedIn = installed.some((row) => row.auth === "signedIn");
   const docs = harness.routes.find((route) => route.docsUrl?.startsWith("https://"))?.docsUrl;
   const signIn = async (id: string) => {
     setRunning(true);
@@ -144,14 +147,18 @@ export function ModelHarnessRow({
             >
               {t("settingsWindow.models.connect")}
             </Button>
-          ) : installed ? (
+          ) : signedIn ? (
+            <span className="row-help" data-harness-signed-in="">
+              {t("settingsWindow.harnesses.authenticated")}
+            </span>
+          ) : installed[0] ? (
             <Button
               size="sm"
               disabled={running || busy}
-              data-model-route={installed}
+              data-model-route={installed[0].id}
               data-harness-action="signIn"
               aria-describedby={title}
-              onClick={() => void signIn(installed)}
+              onClick={() => void signIn(installed[0]!.id)}
             >
               {t("settingsWindow.harnesses.signIn")}
             </Button>
