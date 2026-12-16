@@ -4040,12 +4040,8 @@ jobs:
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
         if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Install Rust targets (sidebar layout reducer)
-        if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
-        working-directory: cmux-tui
-        run: |
-          "$CMUX_TUI_RUSTUP" target add aarch64-apple-darwin
+        with:
+          targets: aarch64-apple-darwin
 
       # Why: 2026-11-29-layout-reducer-warm-target.md
       - name: Test sidebar layout reducer
