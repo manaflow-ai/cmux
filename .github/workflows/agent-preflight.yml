@@ -3,7 +3,7 @@ name: agent-preflight
 # Fast, machine-readable pre-commit/pre-push parity and merge-readiness Check Run for
 # hookless/MCP-only agents (e.g., GitHub MCP connectors without local git hooks or CLIs).
 # Publishes one structured GitHub Check Run (`agent-preflight`) with title verdict
-# (PASS / NEEDS_FIX / BLOCKED / MERGED), compact Markdown + fenced JSON summary, and
+# (PASS / NEEDS_FIX / BLOCKED / MERGED / INFRA), compact Markdown + fenced JSON summary, and
 # native file/line annotations — zero PR comment spam.
 #
 # Trusted boundary: scripts always come from the base branch (`base/`), never the PR tree.
@@ -105,7 +105,9 @@ jobs:
         timeout-minutes: 3
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # The base branch's tip, not the event's base.sha: GitHub runs this yaml from the merge ref,
+          # and base.sha can be older than it, which pairs this yaml with older scripts.
+          ref: ${{ github.event.pull_request.base.ref || github.sha }}
           path: base
           persist-credentials: false
           fetch-depth: 1
@@ -164,7 +166,6 @@ jobs:
           PR_INPUT: ${{ inputs.pr }}
           PR_NUM_EVENT: ${{ github.event.pull_request.number }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
@@ -173,7 +174,7 @@ jobs:
             {
               echo "pr=$PR_NUM_EVENT"
               echo "base_ref=$PR_BASE_REF"
-              echo "base_sha=$PR_BASE_SHA"
+              echo "base_sha=$(git -C base rev-parse HEAD)"
               echo "head_sha=$PR_HEAD_SHA"
               echo "draft=$PR_DRAFT"
             } >> "$GITHUB_OUTPUT"
