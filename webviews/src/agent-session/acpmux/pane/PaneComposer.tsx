@@ -302,6 +302,7 @@ export type PaneComposerDeps = {
   switchView: SwitchView;
   handshaken: boolean;
   newSession: boolean;
+  injectedNewSession?: boolean;
   ComposerChips: React.ComponentType<{ snapshot: AcpmuxSnapshot }> | typeof DefaultComposerChips;
   reconnectPeer: (peer: string) => Promise<unknown>;
   sessionInfo: ReturnType<typeof useSessionInfo>;
@@ -570,6 +571,7 @@ export function drawPaneComposer({
   switchView,
   handshaken,
   newSession,
+  injectedNewSession,
   ComposerChips,
   reconnectPeer,
   sessionInfo,
@@ -1116,7 +1118,7 @@ export function drawPaneComposer({
             switching={Boolean(switchView.intent)}
             // A chat being restored or opened (no handshake yet, or session not attached) draws no new-chat
             // folder and environment strip.
-            chatKnown={paneKnowsNewChat({ handshaken, newSession }, composerSnapshot)}
+            chatKnown={paneKnowsNewChat({ handshaken, newSession, injectedNewSession }, composerSnapshot)}
             stackAbove={
               (trayPlacement === "tray" && (trayNode !== null || (trayTucked && hatBandKept))) ||
               goalNode !== null ||
