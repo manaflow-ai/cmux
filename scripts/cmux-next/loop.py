@@ -3542,6 +3542,15 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
+            built = built_app_commit(state)
+            if rung != "rebuild" and built and built != state.get("built_sha") and not state.get("rolled_back"):
+                # The slot's record said built_sha while its app was another commit's build, so a push read rung
+                # "none" and reported applied while the app ran the old base (2026-12-16, a lease at 6446f6fa served
+                # app 5a62d4d4). The app's own CMUXCommit decides: rebuild.
+                out["stale_built_sha"] = {"recorded": state.get("built_sha"), "app": built}
+                log(f"slot-{args.slot}: the app is {built[:12]}'s build, not {str(state.get('built_sha'))[:12]}: "
+                    f"rebuilding")
+                rung = "rebuild"
             if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
@@ -4752,6 +4761,19 @@ def shot(p, slot: str, out_png: str) -> dict:
     return {"ok": ok, "path": out_png, "seconds": round(time.monotonic() - t, 2), "detail": detail}
 
 
+def built_app_commit(state: dict) -> str | None:
+    """The CMUXCommit of the slot's build product (state["app"]), or None when there is none to read."""
+    app = state.get("app")
+    if not app or not Path(str(app)).is_dir():
+        return None
+    res = run(["/usr/libexec/PlistBuddy", "-c", "Print :CMUXCommit", f"{app}/Contents/Info.plist"], check=False)
+    return (res.stdout or "").strip() or None
+
+
+# Rungs that patch the running app in place: its CMUXCommit stays the build's commit.
+LIVE_RUNGS = ("swift-live", "web-live", "swift-web-live", "rust-swap")
+
+
 def app_commit(p, slot: str) -> str | None:
     path = side(p, "path", side_name(slot), check=False).stdout.strip()
     if not path:
@@ -5087,6 +5109,19 @@ def _remote_lease(args, claimed: dict) -> int:
     out["first_pixel_remote_s"] = round(time.monotonic() - T, 2) if s["ok"] else None
     out["app_commit"] = app_commit(p, args.slot)
     out["shows_sha"] = out["app_commit"] == sha
+    if not out["shows_sha"] and applied.get("ok") and applied.get("rung") not in LIVE_RUNGS:
+        # Applied means the running app is the asked commit, read after the apply: a rebuild's app carries it, and
+        # rung "none" only when nothing a build reads changed between the app's commit and it.
+        try:
+            same = bool(out["app_commit"]) and applied.get("rung") == "none" and \
+                classify(changed_files(p, out["app_commit"], sha)) == "none"
+        except Exception:  # an app commit the checkout does not have: not shown to be the same
+            same = False
+        if not same:
+            applied["ok"] = False
+            applied["error"] = (f"the app runs {str(out['app_commit'])[:12]}, not the asked {sha[:12]} "
+                                f"(rung {applied.get('rung')})")
+            out["error"] = applied["error"]
     if not out["shows_sha"]:
         out["shows_note"] = ("the app runs an older build with this commit's live patches or web code on top"
                              if applied.get("rung") in ("swift-live", "web-live", "rust-swap", "none") else
