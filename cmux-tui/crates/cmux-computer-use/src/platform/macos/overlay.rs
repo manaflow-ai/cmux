@@ -364,9 +364,15 @@ pub(super) fn placement_for(
     if !contains_tip(target, tip) {
         return Placement::Hidden;
     }
+    // Only a window on the target's own layer hides the cursor. The panel is
+    // ordered right above the target at the target's level, so the window
+    // server already draws every higher layer over it: the Dock, the menu
+    // bar, floating panels. On macOS 27 the Dock's layer-20 window spans the
+    // whole main display (mostly transparent), so counting higher layers hid
+    // the cursor on every window of that display.
     let occluded = on_screen[..idx]
         .iter()
-        .any(|w| w.pid != own_pid && w.layer >= target.layer && contains_tip(w, tip));
+        .any(|w| w.pid != own_pid && w.layer == target.layer && contains_tip(w, tip));
     if occluded {
         Placement::Hidden
     } else {
