@@ -83,9 +83,12 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// the page took over (false): deferred card work (rendering a card's
     /// snapshot) runs only while this is true. Default: nothing.
     func overviewIdleChanged(_ idle: Bool)
-    /// Select Tabs began (true) or ended (false): its Close | More group takes
-    /// the grid's top-leading slot, so hide a header drawn over it there.
-    /// Default: nothing.
+    /// Select Tabs began (true) or ended (false): its controls and its title
+    /// (the count) take the grid's whole top row, so show nothing of the
+    /// host's there meanwhile: a header drawn over the grid, or a host bar's
+    /// title and items (`TabsKitTheme.Metrics.hostBar`). The kit lays its row
+    /// out by itself and cannot make room for what it does not draw. Called
+    /// in the update that starts or ends the mode. Default: nothing.
     func overviewSelectingChanged(_ selecting: Bool)
     /// The grid settled with `id` active. Return true after making the
     /// tab's card show the live content's current frame (`thumbnail` or

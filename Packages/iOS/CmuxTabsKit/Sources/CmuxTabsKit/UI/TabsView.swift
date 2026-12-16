@@ -186,17 +186,23 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var activeChangedOnGrid = false
     /// The card a long press owns (lifted for its menu, or being dragged).
     @State private var pressedCard: String?
+    /// The grid is in Select Tabs (`TabOverview`).
+    @State private var selectingTabs = false
     /// On the settled grid the active card is drawn by the grid, not by the
     /// live page above it, whenever the grid must stack or animate it with
     /// the others: its tab changed, it is long-pressed, a card is being
     /// swiped (the flung card passed under the live page of its neighbour),
     /// or it is being closed (its removal fades and shrinks the card).
+    /// In Select Tabs too: the live page is drawn over the whole grid, so it
+    /// covered the open tab's mark, kept its close button there, and hid what
+    /// the grid drew near it; as a card of the grid the open tab is marked and
+    /// toggled like every other.
     private var gridDrawsActive: Bool {
         // The iPad detail can extend beneath the sidebar. Once the zoom lands,
         // use the grid's preview and selection badge for every card. A scaled
         // live chat lays out at window width and clips its leading text.
         UIDevice.current.userInterfaceIdiom == .pad || activeChangedOnGrid
-            || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty
+            || (pressedCard != nil && pressedCard == activeID) || !cardSwipes.raisedCards.isEmpty || selectingTabs
     }
     /// The pinch that drives the zoom (page -> grid, card -> page, or grabbing a running zoom).
     @State private var pinchSession = ZoomPinchSession()
@@ -717,7 +723,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // tab's title) does not re-run it (`DormantGate`).
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
         DormantGate(dormant: !overviewVisible) {
-        TabOverview(source: source, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
+        TabOverview(source: source, selecting: $selectingTabs, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome,
+                    swipes: cardSwipes,
                     // On phones the page layer normally draws the active
                     // tab's card live on the settled grid. On the
                     // page and in the zoom it is the page itself, so its
@@ -900,7 +907,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Not on a settled page: it is invisible there (opacity 0) and
             // its `accessibilityHidden` did not keep it out of the page's
             // accessibility tree (full verify 2026-10-19 D7, T-TABS-14).
-            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID {
+            // Nor in Select Tabs: a card has the mode's mark there, and no close button.
+            if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, !selectingTabs, let id = activeID {
                 Button {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
                     Task { _ = await closeFromGrid(id) }

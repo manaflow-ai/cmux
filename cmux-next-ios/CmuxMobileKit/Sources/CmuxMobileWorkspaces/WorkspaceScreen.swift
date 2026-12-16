@@ -23,6 +23,10 @@ extension TabsKitTheme {
         tabs.colors.overviewTop = TabsKitTheme.Colors.pair(0xF2F2F7, 0x1C1C1E)
         tabs.colors.overviewBottom = TabsKitTheme.Colors.pair(0xE5E5EA, 0x000000)
         tabs.colors.accent = TabsKitTheme.Colors.pair(0x1C1C1E, 0x636366)
+        // Select Tabs' mark and outline: the label's own contrast, not the quiet accent (a mid gray
+        // mark and outline on the dark grid read much like an unselected card's).
+        tabs.colors.selectionFill = TabsKitTheme.Colors.pair(0x1C1C1E, 0xFFFFFF)
+        tabs.colors.selectionGlyph = TabsKitTheme.Colors.pair(0xFFFFFF, 0x000000)
         // The bar under the status bar (Leo 2026-11-23: "we keep the "safari" esque thing. but we
         // move it to the top"): the bottom is the composer's, and Back stays one tap away with
         // the keyboard up.
@@ -458,7 +462,8 @@ public final class WorkspaceDemoDirector {
 /// morphs out of the Workspaces list's leading item and back into it, and Tabs on the trailing side,
 /// out of the list's filter and New Workspace. On the page the kit's strip sits between them in the
 /// bar's row, so the bar shows no title; in the grid the bar's title is the workspace and its subtitle
-/// the Mac and tab count (the old grid header's two lines), and Select Tabs' Close | More take Back's place.
+/// the Mac and tab count (the old grid header's two lines). In Select Tabs the row is the kit's alone
+/// (Close and More, the count, Done): the bar shows no Back, no title and no More then.
 struct WorkspaceHostBar: ViewModifier {
     let source: WorkspaceTabsSource
     let shown: Bool
@@ -468,13 +473,13 @@ struct WorkspaceHostBar: ViewModifier {
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
 
-    /// Select Tabs supplies its own controls and selection count across the row.
-    func showsGridTitle(idiom: UIUserInterfaceIdiom) -> Bool {
-        showsGrid && (idiom != .pad || !source.isSelectingTabs)
-    }
+    /// Select Tabs supplies its own controls and selection count across the row, on every device:
+    /// the bar cannot lay its title out round controls it does not draw, so a title left in the
+    /// row ran under them (on iPhone the workspace's Mac line showed through Close and More).
+    var showsGridTitle: Bool { showsGrid && !source.isSelectingTabs }
 
     func body(content: Content) -> some View {
-        let showTitle = showsGridTitle(idiom: UIDevice.current.userInterfaceIdiom)
+        let showTitle = showsGridTitle
         if shown {
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or

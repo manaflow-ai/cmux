@@ -110,8 +110,17 @@ transport or models.
   Tabs, Close Tab and, after a separator, Close Other Tabs. With
   `supportsPinning`, pinned tabs (`pinnedTabIDs`, listed first in `tabs`)
   sit as capsules above the grid and `setPinned(_:_:)` pins or unpins.
-  Select Tabs puts checkmarks on the cards and the bar offers Close (Close N
-  Tabs), Pin N Tabs, Copy N Links (`links(for:)`) and Done. With
+  Select Tabs takes the grid's top row: Close (Close N Tabs) and, for a
+  source with rows for it, More (Pin N Tabs, Copy N Links from
+  `links(for:)`) on the leading side, the count as the row's title ("Select
+  Tabs", "3 Selected"; on iPad the bottom bar's label has it) and Done. The row is one layout (`SelectBarLayout`):
+  each part has its own span, the title truncates, and no two overlap at any
+  width or text size. Draw nothing of yours in that row meanwhile
+  (`overviewSelectingChanged(_:)`). Every card, the open tab's too, has one
+  mark in its top trailing corner (an empty ring, or a filled check with an
+  outline round the card, in `theme.colors.selectionFill`, the accent by
+  default) and no close button; a tap anywhere on a card toggles it, and
+  VoiceOver reads Selected or Not Selected on each. With
   `supportsReordering`, dragging from the lifted card moves it to another
   slot (`moveTab(_:to:)`). The swipe and the menu share one UIKit view, so a
   swipe past the slop moves at once and never opens the menu.
