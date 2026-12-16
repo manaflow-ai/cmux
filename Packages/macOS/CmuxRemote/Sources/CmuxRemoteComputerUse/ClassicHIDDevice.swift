@@ -96,11 +96,8 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
                     }
                     serviceHandle = handle
                     ObjC.setBool(manager, "setBTConnectable:", true)
-                    // Listen for every paired phone, so one that connects on its own gets its channels.
-                    for peer in ObjC.array(manager, "retrievePairedPeersWithOptions:") {
-                        if let address = Self.address(of: peer) { attach(peer, address: address) }
-                    }
-                    logger.info("HID record published, handle \(handle, privacy: .public)")
+                    let listening = listenForPairedPhones(manager)
+                    logger.notice("HID record published, handle \(handle, privacy: .public); listening for \(listening, privacy: .public) paired phone(s)")
                     continuation.resume()
                 }
             }
@@ -161,6 +158,31 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
         }
     }
 
+    /// Knows every paired iPhone before it connects, so a phone that connects on its own (the person taps this Mac
+    /// in its Bluetooth settings) has its channels taken instead of closed ("No known channel": 2026-12-15, a peer
+    /// CoreBluetooth was never asked about has no address on this side). The list comes from the manager with an
+    /// options dictionary (with nil it never reached bluetoothd), else from the pairing agent, as the system's
+    /// own Bluetooth settings read it; each phone is then retrieved by address, which bluetoothd answers. Only
+    /// iPhones (or peers whose model isn't known): never a paired keyboard or headphones. Returns how many.
+    private func listenForPairedPhones(_ manager: NSObject) -> Int {
+        var paired = ObjC.array(manager, "retrievePairedPeersWithOptions:", NSDictionary())
+        if paired.isEmpty { paired = ObjC.array(ObjC.object(manager, "sharedPairingAgent"), "retrievePairedPeers") }
+        var count = 0
+        for candidate in paired where Self.mayBePhone(model: ObjC.object(candidate, "appleModelIdentifier") as? NSString as String?) {
+            guard let address = Self.address(of: candidate) else { continue }
+            let peer = ObjC.object(manager, "retrievePeerWithAddress:", address as NSString, nil) ?? candidate
+            attach(peer, address: address)
+            count += 1
+        }
+        return count
+    }
+
+    /// Whether a paired device with this Apple model id may be an iPhone: an `iPhone…` id, or none known.
+    static func mayBePhone(model: String?) -> Bool {
+        guard let model, !model.isEmpty else { return true }
+        return model.hasPrefix("iPhone")
+    }
+
     /// `address`'s open interrupt channel; nil `address`: the only open one (none when two are open).
     private func channel(for address: String?) -> NSObject? {
         Self.pick(links.compactMapValues(\.interrupt), for: address)
@@ -190,7 +212,12 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
                 logger.error("a phone connected with no address")
                 return
             }
-            // A phone that connected on its own opens no channel: open them, as after our own connect.
+            // Only a phone this side dialed or listens for (never another paired device): a phone that connected on its
+            // own opens no channel, so open them, as after our own connect.
+            guard links[Self.key(address)] != nil else {
+                logger.notice("a device that is not a known phone connected; its channels are left alone")
+                return
+            }
             if attach(peer, address: address).interrupt == nil { openChannels(peer) }
         }
         let disconnected: @convention(block) (NSObject?, NSError?) -> Void = { [weak self] peer, _ in
@@ -337,9 +364,10 @@ enum ObjC {
         return unsafeBitCast(fn, to: Fn.self)(target, sel, a, b)?.takeUnretainedValue()
     }
 
-    /// An NSArray-returning call with one nil argument (`retrievePairedPeersWithOptions:`), as its objects.
-    static func array(_ target: NSObject?, _ name: String) -> [NSObject] {
-        (object(target, name) as? NSArray)?.compactMap { $0 as? NSObject } ?? []
+    /// An NSArray-returning call (`retrievePairedPeersWithOptions:` with its options, `retrievePairedPeers`), as its
+    /// objects.
+    static func array(_ target: NSObject?, _ name: String, _ argument: AnyObject? = nil) -> [NSObject] {
+        (object(target, name, argument) as? NSArray)?.compactMap { $0 as? NSObject } ?? []
     }
 
     static func objectCall(_ target: NSObject?, _ name: String, _ a: AnyObject?, _ b: AnyObject? = nil) {

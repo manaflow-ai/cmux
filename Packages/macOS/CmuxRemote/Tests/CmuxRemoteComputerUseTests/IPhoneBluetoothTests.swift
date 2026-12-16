@@ -82,6 +82,15 @@ import Testing
         #expect(ClassicHIDDevice.pick([String: String](), for: nil) == nil)
     }
 
+    /// The helper listens for paired iPhones only: never a paired keyboard, mouse or headphones (2026-12-15).
+    @Test func onlyPhonesAreListenedFor() {
+        #expect(ClassicHIDDevice.mayBePhone(model: "iPhone17,4"))
+        #expect(ClassicHIDDevice.mayBePhone(model: "iPhone19,4"))
+        #expect(ClassicHIDDevice.mayBePhone(model: nil), "a peer whose model isn't known may be the phone")
+        #expect(!ClassicHIDDevice.mayBePhone(model: "AirPods3,4"))
+        #expect(!ClassicHIDDevice.mayBePhone(model: "MagicKeyboard1,1"))
+    }
+
     @Test func addressesAreSixHexPairs() {
         #expect(IPhoneBluetooth.isAddress("AA:BB:CC:DD:EE:FF"))
         #expect(IPhoneBluetooth.isAddress("0a:1b:2c:3d:4e:5f"))
