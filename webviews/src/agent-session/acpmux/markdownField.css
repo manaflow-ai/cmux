@@ -591,6 +591,15 @@
     calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
   );
 }
+/* A loading image in the text whose header answered after the paste's frame (attachmentIntakeModel.ts
+   SHAPE_WAIT_MS): a square at the thumbnail's height, as `[data-glyph]` draws one, never the 48 px
+   file chip. Every picture up to 8:3 wide lands at that height, so the header answering changes only
+   the width and the composer rises once. The chip's 48 px stand-in made it rise 15.7 px, stop, and
+   rise 25.3 px more (test/composer-moves-as-one-browser.test.ts, late header, Chromium). */
+.acpmux-md .acpmux-md-inline-chip[data-state="loading"][data-image]:not([data-sized], [data-sizing]) {
+  width: min(var(--acpmux-inline-image-height), var(--acpmux-inline-image-width));
+  height: min(var(--acpmux-inline-image-height), var(--acpmux-inline-image-width));
+}
 /* A text file's page card in the text: as tall as a thumbnail there, two lines over its label. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-text-card {
   --acpmux-attach-height: calc(var(--cmux-control-height, 24px) * 2);

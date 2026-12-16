@@ -100,6 +100,8 @@ export const InlineChip = memo(function InlineChip({
         // A video is the box its chip, poster and sent tile keep (videoShape.ts), loading or failed.
         {...(pending!.video ? { "data-video-shape": "", style: videoShapeStyle(ratio ?? pending!.videoShape) } : {})}
         {...(!pending!.failed && pending!.sizing ? { "data-sizing": "" } : {})}
+        // An image whose header has not answered yet still takes an image's box (markdownField.css).
+        {...(!pending!.failed && pending!.image && !pending!.video ? { "data-image": "" } : {})}
         {...(!pending!.failed && pending!.image && pending!.preview ? { "data-instant": "" } : {})}
         aria-busy={pending!.failed ? undefined : "true"}
         aria-label={name}
