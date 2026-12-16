@@ -6,6 +6,7 @@ use anyhow::{Result, anyhow};
 use std::process::Stdio;
 use tokio::process::Command;
 
+#[path = "command_helpers.rs"]
 mod command_helpers;
 #[cfg(unix)]
 mod grok_key;
