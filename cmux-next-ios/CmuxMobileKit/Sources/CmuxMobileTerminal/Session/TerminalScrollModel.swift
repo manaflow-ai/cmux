@@ -48,6 +48,8 @@ public struct TerminalScrollModel: Equatable, Sendable {
     /// (V5-2: a fling up from the live bottom is not a fling into it).
     private var movedUp = false
     private var lastOffsetY: CGFloat?
+    /// Where the page stood at the gesture's first move: a pull up is a rest above it.
+    private var firstOffsetY: CGFloat?
 
     public init() {}
 
