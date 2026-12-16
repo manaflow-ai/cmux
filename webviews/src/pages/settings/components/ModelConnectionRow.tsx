@@ -9,10 +9,10 @@ import { useSettingsSelector, useStore } from "../context";
 import { Tooltip } from "../../../ui/Tooltip";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import {
-  defaultAccountLabel,
   rememberAccountEmails,
   resolveAccountLabel,
   setAccountLabel,
+  stackAccountLabel,
   useAccountLabels,
 } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
@@ -39,6 +39,7 @@ import {
   modelEndpointBackend,
 } from "./modelConnections";
 import { connectionMethodLabel, type StackItem } from "./modelStacks";
+import { NATIVE_SIGN_OUT_IDS } from "./modelStackActions";
 
 export type RowAction =
   | {
@@ -72,6 +73,7 @@ export function ModelConnectionRow({
   onAction,
   onCloudChange,
   stackChild,
+  accountNumber,
   harnessAccount,
   members,
   mergedPlan,
@@ -112,6 +114,8 @@ export function ModelConnectionRow({
   onDisconnectMerged?(): void;
   /** The row's plan usage at rest (a stack child's account), drawn under its email. */
   usage?: AcpmuxUsageLimits | null;
+  /** The row's place in its stack, from 1: "Account N" names an account with no email. */
+  accountNumber?: number;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const nameId = useId();
@@ -222,7 +226,8 @@ export function ModelConnectionRow({
     ? true
     : cloud
       ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
-      : (localAgy && effectiveSignedIn) || (!nativeLogin && !builtin && (!endpoint || !!connection.endpoint));
+      : ((localAgy || (nativeLogin && NATIVE_SIGN_OUT_IDS.has(connection.id))) && effectiveSignedIn) ||
+        (!nativeLogin && !builtin && (!endpoint || !!connection.endpoint));
   const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !effectiveEnabled;
   const status =
     !effectiveEnabled && connection.kind === "claude-token"
@@ -248,7 +253,13 @@ export function ModelConnectionRow({
     emailSuffix && connection.label.endsWith(emailSuffix)
       ? connection.label.slice(0, -emailSuffix.length)
       : connection.label;
-  const defaultLabel = defaultAccountLabel(connection.id, baseLabel, effectiveEmail);
+  const defaultLabel = stackAccountLabel(
+    connection.id,
+    baseLabel,
+    effectiveEmail,
+    stackChild ? accountNumber : undefined,
+    (n) => t("settingsWindow.models.account.numbered", String(n)),
+  );
   const label = resolveAccountLabel(connection.id, defaultLabel, accountLabels);
   const showEmail = Boolean(effectiveEmail && effectiveEmail.toLowerCase() !== label.toLowerCase());
   const details = [

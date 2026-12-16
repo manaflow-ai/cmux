@@ -462,8 +462,40 @@ class TagPreparedReuseBridge(unittest.TestCase):
         self.assertIn("--restore-plan", "\n".join(s.get("run", "") for s in jobs["publish-release"]["steps"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class ReleasePostNotarizeOverlapTests(unittest.TestCase):
+    def test_sentry_dsym_upload_starts_in_background_and_joins_after_sparkle_and_upload(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+
+        notarize_idx = names.index("Notarize app")
+        sentry_start_idx = names.index("Upload dSYMs to Sentry")
+        syspolicy_idx = names.index("Gate distribution with syspolicy_check")
+        appcast_idx = names.index("Generate Sparkle appcast")
+        upload_idx = names.index("Upload signed variant bundle")
+        sentry_finish_idx = names.index("Finish uploading dSYMs to Sentry")
+        cleanup_idx = names.index("Cleanup keychain")
+
+        self.assertLess(notarize_idx, sentry_start_idx)
+        self.assertLess(sentry_start_idx, syspolicy_idx)
+        self.assertLess(syspolicy_idx, appcast_idx)
+        self.assertLess(appcast_idx, upload_idx)
+        self.assertLess(upload_idx, sentry_finish_idx)
+        self.assertLess(sentry_finish_idx, cleanup_idx)
+
+        start_step = steps[sentry_start_idx]
+        self.assertIn("background_build.py start", start_step["run"])
+        self.assertIn("./scripts/upload-sentry-dsyms.sh", start_step["run"])
+        self.assertIn("sentry-dsyms", start_step["run"])
+
+        finish_step = steps[sentry_finish_idx]
+        self.assertTrue(finish_step.get("continue-on-error"))
+        self.assertIn("background_build.py join", finish_step["run"])
+        self.assertIn("sentry-dsyms", finish_step["run"])
+
+        cleanup_step = steps[cleanup_idx]
+        self.assertIn("background_build.py stop", cleanup_step["run"])
+        self.assertIn("sentry-dsyms", cleanup_step["run"])
 
 
 class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
@@ -480,3 +512,42 @@ class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
         self.assertIn("run_build YES", script)
         self.assertIn("run_build NO", script)
         self.assertIn("name '*.app' -exec rm -rf", script)
+
+
+class ReleaseWebBundleCacheTests(unittest.TestCase):
+    def test_release_checks_shared_r2_and_local_web_bundle_cache_before_building(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        key_idx = names.index("Source key of the cmux-next web bundles")
+        r2_idx = names.index("Restore the published web bundles from R2")
+        provide_idx = names.index("Provide the cmux-next web bundles")
+        self.assertLess(key_idx, r2_idx)
+        self.assertLess(r2_idx, provide_idx)
+        r2_step = steps[r2_idx]
+        self.assertEqual(r2_step["uses"], "./.github/actions/cache-restore")
+        self.assertEqual(r2_step["with"]["backend"], "r2")
+        self.assertIn("cmux-next-web-bundles-v1-", r2_step["with"]["key"])
+        provide_run = steps[provide_idx]["run"]
+        self.assertIn("build-web-bundles.sh --from web-bundles-out", provide_run)
+        self.assertIn("CMUX_WEB_BUNDLE_CACHE_DIR", provide_run)
+        self.assertIn("build-web-bundles.sh --force --out-root", provide_run)
+
+
+class ReleaseRestorePinnedGoTests(unittest.TestCase):
+    def test_release_restores_pinned_go_from_toolchain_cache_before_setup_go(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        restore_idx = names.index("Restore pinned Go from the CI cache bucket")
+        setup_idx = names.index("Set up Go for bundled daemons")
+        self.assertLess(restore_idx, setup_idx)
+        restore_step = steps[restore_idx]
+        self.assertTrue(restore_step.get("continue-on-error"))
+        self.assertEqual((restore_step.get("env") or {}).get("TOOLCHAIN_R2_ALL"), "1")
+        self.assertIn("toolchain-r2.sh", restore_step["run"])
+        self.assertIn("daemon/remote/go.mod", restore_step["run"])
+
+
+if __name__ == "__main__":
+    unittest.main()
