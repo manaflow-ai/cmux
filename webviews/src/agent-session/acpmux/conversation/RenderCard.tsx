@@ -162,6 +162,23 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   // keep the original card and escaped source without granting Run or reading files.
   if (!endpoint && call.html && artifactGallery())
     return <InlinePreview key={call.html} kind="html" code={call.html} lang="html" label={title} actions={actions} />;
+  // A paired page in the gallery draws as two passive previews side by side, as a single one does above,
+  // so `gallery:card` and the gallery's looks show the pair instead of a Run that cannot start.
+  if (!endpoint && call.pair && call.pair.every((pane) => pane.html) && artifactGallery())
+    return (
+      <div className="acpmux-render-card-pair">
+        {call.pair.map((pane, index) => (
+          <InlinePreview
+            key={`${index}:${pane.html}`}
+            kind="html"
+            code={pane.html}
+            lang="html"
+            label={pane.label ?? title}
+            actions={index === 1 ? actions : undefined}
+          />
+        ))}
+      </div>
+    );
   return (
     <div className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
       <div className="acpmux-render-card-head cv-fit-row">
