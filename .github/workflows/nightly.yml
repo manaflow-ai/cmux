@@ -1334,6 +1334,7 @@ jobs:
   # Why: jobs/build-nightly-app.md
   build-nightly-app:
     # The job body is in nightly-build-app.yml; this caller keeps the job id, so needs.build-nightly-app reads the same outputs.
+    # Keep this thin caller in the main workflow so downstream dependency graphs remain unchanged.
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-build-runner]
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
     permissions:
