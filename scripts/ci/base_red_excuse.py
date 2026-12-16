@@ -6810,7 +6810,20 @@ def last_real_jobs(repo: str, run: int, github) -> list[dict]:
     newest: dict[str, int] = {}
     for job in jobs:
         newest[job.get("name", "")] = max(newest.get(job.get("name", ""), 0), job.get("run_attempt") or 1)
-    return [job for job in jobs if (job.get("run_attempt") or 1) == newest[job.get("name", "")]]
+    kept = [job for job in jobs if (job.get("run_attempt") or 1) == newest[job.get("name", "")]]
+    top = max((job.get("run_attempt") or 1) for job in jobs) if jobs else 0
+
+    # A matrix job cancelled before it expanded keeps its template name ('ios-simulator'); the rerun runs it expanded
+    # ('ios-simulator (iphone)'), so the template name never recurs in a newer attempt (cmux#85468, 2026-12-16). Such
+    # a cancelled job of an older attempt is superseded once its expansion in the newest attempt has all passed.
+    def superseded(job: dict) -> bool:
+        name = job.get("name", "")
+        if job.get("conclusion") != "cancelled" or (job.get("run_attempt") or 1) >= top:
+            return False
+        sibs = [other for other in kept if (other.get("run_attempt") or 1) == top
+                and other.get("name", "").startswith(name + " (")]
+        return bool(sibs) and all(other.get("conclusion") in ("success", "skipped", "neutral") for other in sibs)
+    return [job for job in kept if not superseded(job)]
 
 
 # The sweep limit (2026-11-06, cmux#36958). glaeda-gh refuses a caller that reads the jobs of more than 30 different
