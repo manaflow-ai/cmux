@@ -644,6 +644,9 @@ final class ShellModel {
             terminalTabs.sessionProvider = { [weak live] tab, macID in
                 live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID)
             }
+            terminalTabs.previewSessionProvider = { [weak live] tab, macID in
+                live?.terminalSession(tabID: tab.id, programName: tab.title, macID: macID, preview: true)
+            }
             terminalTabs.showConnectedDevices = { [weak self] session, macID in
                 self?.connectedDevices = ConnectedDevicesItem(live: session.sizing, macID: macID, surface: session.surface)
             }
@@ -730,6 +733,7 @@ final class ShellModel {
             terminalTabs.reconnect = nil
             AgentSessionDirectory.shared.reconnect = nil
             terminalTabs.sessionProvider = nil
+            terminalTabs.previewSessionProvider = nil
             terminalTabs.showConnectedDevices = nil
             terminalTabs.hasLiveSession = nil
             terminalTabs.macLinkUp = nil

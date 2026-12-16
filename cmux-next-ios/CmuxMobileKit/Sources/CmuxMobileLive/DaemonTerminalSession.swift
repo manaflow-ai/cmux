@@ -633,7 +633,20 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// background). Leaving releases the phone's size on the Mac at once, so
     /// the Mac's pane gets its own size back; coming back claims the last
     /// size again.
+    /// This session only draws a preview of its terminal (`TerminalPreviewCapture`): it never
+    /// claims a size, whatever asks, so the Mac's terminal is never resized for a card. Before
+    /// ``start(_:)``.
+    public func makePreviewOnly() {
+        previewOnly = true
+        setClaimsSize(false)
+    }
+
+    public private(set) var previewOnly = false
+    /// Sizes this session sent the Mac (`attach-surface` with a size, `resize-surface`).
+    public private(set) var sizesSent = 0
+
     public func setClaimsSize(_ claims: Bool) {
+        let claims = claims && !previewOnly
         // Waiting for its page: nothing is claimed; the page's wish applies when it adopts it.
         if ahead != nil {
             aheadWantsClaim = claims
@@ -1134,8 +1147,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                         params["hybrid_frame"] = resume.frame
                     }
                     if let size {
+                        assert(!previewOnly, "a preview session never sends a size")
                         params["cols"] = size.columns
                         params["rows"] = size.rows
+                        sizesSent += 1
                     }
                     if let historyRows { params["replay_history_rows"] = historyRows }
                     if let fence {
@@ -1566,6 +1581,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         lastClaimAt = .now
         reclaimsSent += 1
         let generation = claimGeneration
+        assert(!previewOnly, "a preview session never sends a size")
+        sizesSent += 1
         Task { [weak self] in
             guard let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]) else { return }
             self?.claimAnswered(reply, generation: generation, client: client)
@@ -1721,6 +1738,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                         drain()
                         return
                     }
+                    assert(!previewOnly, "a preview session never sends a size")
+                    sizesSent += 1
                     cmd = "resize-surface"
                     log.notice("surface \(surface, privacy: .public): resize-surface sent \(columns, privacy: .public)x\(rows, privacy: .public) cause=\(self.everAttached && self.attachRetries == 0 ? "requested" : "attach", privacy: .public)")
                     sizeClaimed = true

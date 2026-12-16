@@ -220,6 +220,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     func setAppActive(_ active: Bool) {
         if active, !appActive { returnedFromBackground = true }
         appActive = active
+        previewSweeper.wake()
         // In the background no page opens: attaches started ahead go now, not after their grace.
         if !active { ahead.reset() }
         for host in hosts.values { host.model.setAppActive(active) }
@@ -328,6 +329,9 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// or nil while there is none yet (the tab then shows "Connecting…").
     var reconnect: (@MainActor (String) -> Void)?
     var sessionProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (any TerminalSession)?)?
+    /// Live mode: a session that only draws a tab's card frame and never claims a size
+    /// (`TerminalPreviewSweeper`). Nil: no frames are drawn ahead.
+    var previewSessionProvider: (@MainActor (WorkspaceTab, _ macID: String) -> (any TerminalSession)?)?
     /// Live mode: the Mac's screen as text for a tab's grid card (D5).
     var screenTextProvider: (@MainActor (WorkspaceTab, _ macID: String?) async -> String?)?
     /// When each card's screen text is asked for.
@@ -664,6 +668,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         screenAsks = [:]
         cardsBuilt = []
         keptFrameStamps = [:]
+        previewSweeper.stop()
+        outputSeenAt = [:]
+        cardsOnGrid = []
+        frameDates = [:]
     }
 
     func page(for tab: WorkspaceTab, in workspace: Workspace, context: TerminalTabContext) -> AnyView {
@@ -834,6 +842,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     /// Mac's screen ahead of cards the grid has not built, once per grid opening, after this
     /// view update (nothing observed changes here).
     private func cardBuilt(_ tab: WorkspaceTab) {
+        cardsOnGrid.insert(tab.id)
         guard cardsBuilt.insert(tab.id).inserted else { return }
         Task { @MainActor [weak self] in
             guard let self, let model = self.hosts[tab.id]?.model else { return }
@@ -902,6 +911,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         if let loaded = keptFrameStamps[id] {
             guard loaded != stamp else { return }
             keptFrameStamps[id] = nil
+            frameDates[id] = nil
             model.dropKeptFrame()
         }
         guard model.snapshot == nil, let data = frameStore.load(key, stamp: stamp), let image = UIImage(data: data) else { return }
@@ -964,6 +974,7 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     }
 
     func overviewWillAppear(active tab: WorkspaceTab) {
+        gridActiveTab = tab.id
         hosts[tab.id]?.prepareCard()
     }
 
@@ -1000,18 +1011,104 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     private var outputObservers: [(owner: Weak, handler: @MainActor (String?, String) -> Void)] = []
     private struct Weak { weak var object: AnyObject? }
 
+    // MARK: Frames drawn ahead
+
+    /// The tab whose page the grid opened over.
+    private var gridActiveTab: String?
+    private var gridLeaving = false
+    private var gridScrolling = false
+    /// Cards the grid built while it shows (it builds them as they near the screen): their
+    /// frames are drawn first. `cardsBuilt` starts over as the grid opens, after its first cards.
+    private var cardsOnGrid: Set<String> = []
+    /// The scene is active (`sceneActiveChanged`).
+    private var gridSceneActive = true
+    /// When the Mac last said each terminal drew output.
+    private var outputSeenAt: [String: Date] = [:]
+    /// When each tab's kept frame was drawn (read from its file once).
+    private var frameDates: [String: Date] = [:]
+    /// Frames of terminals not opened in this launch, drawn while the grid rests.
+    private lazy var previewSweeper: TerminalPreviewSweeper = {
+        let sweeper = TerminalPreviewSweeper()
+        sweeper.conditions = { [weak self] in
+            guard let self, self.previewSessionProvider != nil else { return .init() }
+            return .init(gridShown: self.gridHasScreen, scrolling: self.gridScrolling, zooming: self.gridLeaving,
+                         sceneActive: self.gridSceneActive && self.appActive, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         hot: ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue)
+        }
+        sweeper.tabs = { [weak self] in self?.previewTabs() ?? ([], 0) }
+        sweeper.source = { [weak self] id in
+            guard let self, let tab = self.gridTabs?().first(where: { $0.id == id }), let macID = self.previewMac(id),
+                  let session = self.previewSessionProvider?(tab, macID) else { return nil }
+            return (session, macID)
+        }
+        sweeper.took = { [weak self] id, image in self?.previewTook(id, image: image) }
+        return sweeper
+    }()
+
+    private func previewMac(_ id: String) -> String? {
+        hostMacs[id] ?? workspaceOwner[id].flatMap { workspaceLookup?($0) }?.macID
+    }
+
+    /// The grid's tabs as the sweep reads them, and the open tab's index (the page under the grid).
+    private func previewTabs() -> (tabs: [TerminalPreviewSweeper.Sweep.Tab], active: Int) {
+        let tabs = gridTabs?() ?? []
+        let now = Date()
+        let rows = tabs.map { tab -> TerminalPreviewSweeper.Sweep.Tab in
+            let model = hosts[tab.id]?.model
+            let capturable = tab.kind == .terminal && !tab.hasEndedShell && !tab.isProvisional && !tab.isParked
+            let drawn = frameDate(tab.id)
+            return .init(id: tab.id, capturable: capturable, started: model?.pageStarted == true,
+                         built: cardsOnGrid.contains(tab.id), frameAge: drawn.map { max(0, now.timeIntervalSince($0)) },
+                         outputSince: drawn.flatMap { drawn in outputSeenAt[tab.id].map { $0 > drawn } } ?? false)
+        }
+        return (rows, tabs.firstIndex { $0.id == gridActiveTab } ?? 0)
+    }
+
+    /// When the frame kept of `id`'s page was drawn; nil with none drawn as the page is now.
+    private func frameDate(_ id: String) -> Date? {
+        if let date = frameDates[id] { return date }
+        guard let frameStore, let key = hostFrameKeys[id] ?? frameKey(surfaceID: id, macID: previewMac(id)),
+              frameStore.has(key, stamp: frameStamp(macID: key.macID)) else { return nil }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: frameStore.url(for: key).path)
+        let date = attributes?[.modificationDate] as? Date ?? .distantPast
+        frameDates[id] = date
+        return date
+    }
+
+    /// A frame of `id`'s page was drawn ahead: it is the tab's kept frame now, on disk for the
+    /// next launch and on its card at once. A page opened meanwhile keeps its own frames.
+    private func previewTook(_ id: String, image: UIImage) {
+        guard let key = hostFrameKeys[id] ?? frameKey(surfaceID: id, macID: previewMac(id)) else { return }
+        if let model = hosts[id]?.model {
+            guard !model.pageStarted else { return }
+            model.dropKeptFrame()
+            model.restoreLastFrame(image)
+            keptFrameStamps[id] = frameStamp(macID: key.macID)
+        }
+        frameDates[id] = Date()
+        if let frameStore { writeFrame(image, to: frameStore, key: key) }
+    }
+
     func overviewVisibilityChanged(_ visible: Bool, tabs: @escaping @MainActor () -> [WorkspaceTab]) {
         liveRefresh.setVisible(visible, now: CACurrentMediaTime())
         liveRefreshTask?.cancel()
         liveRefreshTask = nil
         gridTabs = visible ? tabs : nil
         gridHasScreen = visible
+        if !visible {
+            gridLeaving = false
+            cardsOnGrid = []
+        }
         wakeLiveRefresh()
+        previewSweeper.wake()
         // A page covers the grid: every page has its dock (`TerminalZoomDock`).
         if !visible { for host in hosts.values { host.zoomDock(.gridCovered) } }
     }
 
     func overviewLeavingChanged(_ leaving: Bool) {
+        // The person opened a tab: a frame being drawn ahead is given up at once.
+        gridLeaving = leaving
+        previewSweeper.wake()
         // Whichever page the zoom shows grows with its dock coming in; turned back, every page
         // is its card's still again.
         for host in hosts.values { host.zoomDock(leaving ? .headsToPage : .turnedBackToGrid) }
@@ -1020,10 +1117,14 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
     func overviewScrollingChanged(_ scrolling: Bool) {
         liveRefresh.setScrolling(scrolling, now: CACurrentMediaTime())
         wakeLiveRefresh()
+        gridScrolling = scrolling
+        previewSweeper.wake()
     }
 
     func sceneActiveChanged(_ active: Bool) {
         liveRefresh.setAppActive(active, now: CACurrentMediaTime())
+        gridSceneActive = active
+        previewSweeper.wake()
         if !active {
             liveRefreshTask?.cancel()
             liveRefreshTask = nil
@@ -1047,6 +1148,10 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
             for (id, mac) in hostMacs where mac == macID && hosts[id] != nil { liveRefresh.macOutput(id, now: now) }
         }
         wakeLiveRefresh()
+        // A terminal with a frame drawn ahead gets a newer one (`TerminalPreviewSweep.redraw`).
+        let seen = Date()
+        if let tabID { outputSeenAt[tabID] = seen } else { for (id, mac) in hostMacs where mac == macID { outputSeenAt[id] = seen } }
+        previewSweeper.wake()
         outputObservers.removeAll { $0.owner.object == nil }
         for observer in outputObservers { observer.handler(tabID, macID) }
     }

@@ -1370,6 +1370,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                                           surfaceClip: rows.isNull ? .zero : rows, surfaceFrame: .null, cursor: cursor,
                                           background: terminalBackground)
         guard !rows.isNull, !rows.isEmpty, surface.isDescendant(of: host) else { return capture }
+        // Where a page puts its rows with the keyboard down: a frame drawn without a page is
+        // composed the same way (`TerminalPreviewCapture`).
+        if !model.keyboardVisible {
+            TerminalPageGeometry.last = TerminalPageGeometry(bounds: view.bounds, rows: rows,
+                                                             surfaceMinX: surface.convert(surface.bounds, to: view).minX,
+                                                             surfaceWidth: surface.bounds.width)
+        }
         let clip = view.convert(rows, to: surface)
         if let copy = surface.presentedCopy(clip: clip) {
             // The surface drawn from the frame Ghostty presented: the render

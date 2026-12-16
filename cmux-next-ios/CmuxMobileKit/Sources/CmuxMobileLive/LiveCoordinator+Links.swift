@@ -1249,7 +1249,10 @@ extension LiveCoordinator {
     /// soon as the link serves, beside the list's read, once the Mac confirms the kept terminal
     /// is still on the tab's surface (`DaemonTerminalSession.fromKept`). Before, the session
     /// waited for the tree, which comes with the list's last page.
-    public func terminalSession(tabID: String, programName: String, macID: String? = nil) -> DaemonTerminalSession? {
+    ///
+    /// `preview`: a session that only draws the tab's card frame (`TerminalPreviewCapture`). It
+    /// never claims a size, and the tab is not kept as opened or its Mac dialled for it.
+    public func terminalSession(tabID: String, programName: String, macID: String? = nil, preview: Bool = false) -> DaemonTerminalSession? {
         guard let owner = session(tabID: tabID, macID: macID), let place = terminalPlace(tabID: tabID, owner: owner) else { return nil }
         let surface = place.surface
         // The daemon titles a shell tab with its folder; the composer says "Send to <program>".
@@ -1258,7 +1261,7 @@ extension LiveCoordinator {
         let terminalID = place.terminalID
         let account = userID
         // A tab opened from the list is kept for the next launch, which attaches it before the list.
-        keptTerminals.opened(place, tabID: tabID, account: account, macID: owner.macID, tree: owner.tree)
+        if !preview { keptTerminals.opened(place, tabID: tabID, account: account, macID: owner.macID, tree: owner.tree) }
         // Each open reads the Mac's session now, not the one this tab was made on: a
         // session closed and made again (a team reload) serves the same tab.
         let macID = owner.macID
@@ -1278,6 +1281,11 @@ extension LiveCoordinator {
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }, fromKept: place.kept, generation: place.generation)
+        if preview {
+            terminal.makePreviewOnly()
+            terminal.macName = owner.name
+            return terminal
+        }
         if place.kept {
             // The Mac did not confirm it: the next launch does not try it again.
             terminal.onKeptStale = { [weak self] in self?.keptTerminals.forget(account: account, macID: macID, tabID: tabID) }
