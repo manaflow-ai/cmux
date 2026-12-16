@@ -119,6 +119,8 @@ await requireBrowserLane("agent-pane-wheel-up-releases-follow.test.ts", async ()
                       target.dispatchEvent(wheel);
                     }
                     frame++;
+                    // One scroll step per frame, as the scrolling thread lands it; the view is read afterwards.
+                    // raf-read: drives input only, reads nothing
                     if (frame < steps + Math.max(0, lag) + 2) requestAnimationFrame(tick);
                     else resolve();
                   };
