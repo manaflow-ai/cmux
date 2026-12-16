@@ -168,7 +168,7 @@ fn a_refusal_of_the_request_is_the_callers_not_the_hosts() {
     let args = "args: only Claude Code harnesses take preset args; this harness takes none";
     assert_eq!(refused_start(&old_host(args.into())), None);
     let named = RpcError::invalid_params("preset \"p\" carries harness args")
-        .with_data(json!({"reason": crate::rpc::BAD_REQUEST}));
+        .with_data(json!({"reason": crate::placement::reach::BAD_REQUEST}));
     assert_eq!(refused_start(&named), None);
     // The host's own trouble still counts.
     let folder = old_host("/home/cmux/chats is not a directory".into());

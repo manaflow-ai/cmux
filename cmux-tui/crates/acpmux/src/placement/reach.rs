@@ -61,18 +61,23 @@ pub fn row_unreachable(row: &Value, now: u64) -> Option<String> {
 /// The `kind` of an entry a refused session start recorded ([`Failures::record_refused`]).
 const REFUSED_KIND: &str = "refused";
 
+/// `data.reason` of a `session/new` refusal of what the request asked for (a harness or preset no
+/// one by that name, a preset a start cannot use): the caller's mistake on any host, which keeps
+/// the host in the pick ([`refused_start`]).
+pub const BAD_REQUEST: &str = "session_new.bad_request";
+
 /// Why a placed host's refusal of a session start says the host cannot take work now, or
 /// `None` when the refusal is about the start itself. Counted: the host's own faults (its chat
 /// folder, `server/remote_guard/chat_folder.rs`; no harness; an agent that would not start; a
 /// start it never answered) and any refusal with no reason a caller caused. Not counted: the
 /// caller's folder, policy, trust and full-access refusals (`remote.*`, `policy*`, `trust*`),
-/// a request the host refused as malformed ([`crate::rpc::BAD_REQUEST`]: an unknown harness or
+/// a request the host refused as malformed ([`BAD_REQUEST`]: an unknown harness or
 /// preset), a refused or oversized request, and a link that is down, which the peer row already
 /// says. A wrong guess costs one host for at most [`COOLDOWN_MS`], and only for the pick.
 pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
     // A refusal of the request itself (a harness or preset no one by that name, bad preset args)
     // is the caller's mistake on any host: the host stays in the pick. A host names it with
-    // [`crate::rpc::BAD_REQUEST`]; one from before that reason is read by its message
+    // [`BAD_REQUEST`]; one from before that reason is read by its message
     // (`hub/resolve.rs`: an unknown harness or preset, preset args, a preset a remote start
     // never takes).
     // 2026-12-16: one start that asked for `gpt-6.2-sol` as a harness took the only lane host
@@ -95,7 +100,7 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
             || matches!(
                 r,
                 crate::rpc::NO_PEER
-                    | crate::rpc::BAD_REQUEST
+                    | BAD_REQUEST
                     | "session_new.not_allowed"
                     | "session_new.method_not_found"
                     | "message.too_large"

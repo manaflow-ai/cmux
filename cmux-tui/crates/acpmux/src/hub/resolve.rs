@@ -319,7 +319,8 @@ pub(super) fn session_profile_checked(
 /// start cannot use): the caller's mistake on any host, so placement keeps the host
 /// (`placement::reach::refused_start`).
 fn bad_request(message: impl Into<String>) -> RpcError {
-    RpcError::invalid_params(message.into()).with_data(json!({"reason": crate::rpc::BAD_REQUEST}))
+    RpcError::invalid_params(message.into())
+        .with_data(json!({"reason": crate::placement::reach::BAD_REQUEST}))
 }
 
 /// A folder profile refusal as session/new answers it: invalid params with
