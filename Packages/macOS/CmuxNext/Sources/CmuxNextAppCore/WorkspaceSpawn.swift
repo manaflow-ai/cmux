@@ -55,7 +55,7 @@ public struct WorkspaceSpawn: Sendable {
     public var onBrowserTab: (@Sendable (DaemonConnection, Int, NewFrontendBrowserTabRequest.Response) async throws -> Void)?
 
     public init(cwd: String? = nil, name: String? = nil, command: String? = nil, env: [String: String] = [:], keep: Bool = false,
-                profile: ProfileID? = nil, newTabPage: Bool = false, key: WorkspaceKey? = nil) {
+                profile: ProfileID? = nil, newTabPage: Bool = false, key: WorkspaceKey? = nil, placesBySetting: Bool = true) {
         opensNewTabPage = newTabPage
         self.key = key
         self.cwd = cwd
@@ -64,6 +64,7 @@ public struct WorkspaceSpawn: Sendable {
         self.env = env
         self.keep = keep
         self.profile = profile
+        self.placesBySetting = placesBySetting
     }
 
     public init(opening directory: String?) {
