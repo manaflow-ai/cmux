@@ -14,11 +14,12 @@ public nonisolated final class CmuxRemoteDevices: Sendable {
     let open: @Sendable () async throws -> Int32
     private let control = Mutex<RemoteDeviceChannel?>(nil)
     /// One subscription channel's pushes, for this app's hub socket.
-    private let subscription = Mutex(SubscriptionState())
+    private let subscription: Mutex<SubscriptionState>
     private let subscriptionHandshake = RemoteSubscriptionLock()
 
     init(open: @escaping @Sendable () async throws -> Int32) {
         self.open = open
+        self.subscription = Mutex(SubscriptionState(owner: nil, channel: nil))
     }
 
     /// This Mac's join consent now (the App sets it): sent first on every new channel, so a
