@@ -659,6 +659,11 @@ path = "tests/test_ci_ios_link_ffi_inputs_key.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_link_ffi_route.py"
+lane = "manual"
+reason = "The route guard runs with cmux-infra's ci-stable copy. Run it yourself: python3 tests/test_ci_ios_link_ffi_route.py"
+
+[[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
 lane = "linux-guard"
 
@@ -2027,4 +2032,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_public_release_preparation.py"
 lane = "linux-guard"

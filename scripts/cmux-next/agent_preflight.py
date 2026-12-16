@@ -959,7 +959,9 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base
     argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
     if base:
         argv.extend(["--base-sha", base])
-    code, out, err = _run(argv, cwd=repo, timeout=30.0)
+    # The validator walks every test and workflow and attributes unregistered tests through git history; on
+    # hosted runners that took over 30 s after #84913, turning valid registries into NEEDS_FIX "timed out".
+    code, out, err = _run(argv, cwd=repo, timeout=180.0)
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
