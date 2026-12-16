@@ -320,6 +320,49 @@ SWIFT_GRACE_S = 20
 PULL = "pull"  # worker.swift_peer under --swift-pull: a pulling Mac shoots the Swift scenes
 REACH_SECONDS = PEER_SECONDS + 120  # --swift-reach: the reach's connect and lease on top of the peer's own bound
 
+PROFILE_TOKEN_DEFAULT = "~/.config/cmux-ci/profile-token"
+
+
+def profile_token_admission(path: str | None = None, host: str | None = None, run=subprocess.run,
+                           environ=os.environ) -> tuple[bool, str]:
+    """Return whether this display worker may enter the look pool.
+
+    The file checks prevent an absent or malformed token from registering.  The read-only
+    ``cmux-ci workers`` probe is the controller-side check, so a token minted for another
+    host, expired, or revoked is refused before the worker starts its follow/claim loops.
+    The probe command is injectable for tests and for fleet hosts that wrap the client.
+    """
+    token_path = Path(os.path.expanduser(path or environ.get("CMUX_CI_PROFILE_TOKEN_FILE", PROFILE_TOKEN_DEFAULT)))
+    try:
+        st = token_path.stat()
+    except OSError:
+        return False, f"host-bound profile token missing at {token_path}"
+    if not token_path.is_file():
+        return False, f"host-bound profile token path is not a regular file: {token_path}"
+    if st.st_uid != os.getuid():
+        return False, f"host-bound profile token is owned by another user: {token_path}"
+    if st.st_mode & 0o777 != 0o600:
+        return False, f"host-bound profile token must be mode 0600: {token_path}"
+    try:
+        token = token_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False, f"host-bound profile token is unreadable: {token_path}"
+    if not re.fullmatch(r"cmuxpt_[A-Za-z0-9_-]+", token):
+        return False, f"host-bound profile token is malformed: {token_path}"
+    command = shlex.split(environ.get("CMUX_CI_PROFILE_TOKEN_PROBE", "cmux-ci workers --online"))
+    if "{host}" in command:
+        command = [host if part == "{host}" else part for part in command]
+    elif host:
+        command.extend(["--name", host])
+    try:
+        result = run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return False, f"host-bound profile token probe failed: {err}"
+    if result.returncode:
+        detail = (result.stderr or "").strip().splitlines()[-1:] or [f"exit {result.returncode}"]
+        return False, f"host-bound profile token was not admitted by cmux-ci: {detail[0]}"
+    return True, "host-bound profile token admitted by cmux-ci"
+
 
 class SwiftPulls:
     """serve --swift-pull: the Swift asks waiting for a display Mac's `pull` (GET /swift/next) and their answers
@@ -3117,6 +3160,11 @@ def command_serve(args) -> int:
     worker = Worker(Path(args.state), args.public, args.send, args.publish_receipts)
     worker.drop_old_web_shots()
     worker.swift_on = not args.no_swift
+    if worker.swift_on:
+        admitted, reason = profile_token_admission(host=worker.host)
+        if not admitted:
+            log(f"refusing display-worker registration: {reason}")
+            return 3
     worker.swift_peer = PULL if args.swift_pull else (args.swift_peer or "")
     worker.swift_reach = (args.swift_reach or "") if args.swift_pull else ""
     bind = args.bind or tailnet_address() or "127.0.0.1"
