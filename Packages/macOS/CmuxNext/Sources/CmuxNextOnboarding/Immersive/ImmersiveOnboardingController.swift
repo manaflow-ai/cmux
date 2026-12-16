@@ -1285,10 +1285,11 @@ public final class ImmersiveOnboardingController {
 
         case .jumpBack:
             if state.isBeat4WorkspaceRevealed {
-                // Once clicked, reveal the entire finished workspace cleanly and unlock sidebar
-                // so the user can freely explore `checkout-api` or click back to `webapp`.
+                // Keep the entire window bright under the Beat 4 spotlight veil; block clicks across
+                // `appRect` while the spotlight plays so clicking cannot interrupt it or switch away
+                // from `checkout-api`, then unlock workspace switching once the spotlight finishes.
                 spotlightRect = NSRect(origin: .zero, size: size)
-                blockedScreenRect = nil
+                blockedScreenRect = state.tourBeatInteractiveComplete ? nil : appRect
             } else {
                 // Spotlight ONLY the left sidebar: clickBlocker covers ONLY x >= sidebarW so the
                 // left sidebar has ZERO mouse-blocking window over it -> instant 1st-click native response!
@@ -1515,7 +1516,7 @@ public final class ImmersiveOnboardingController {
     }
 
     private func handleBlockedClick() {
-        guard isPresented, state.stage == .tour else { return }
+        guard isPresented, state.stage == .tour, !isBeat4SpotlightInProgress else { return }
         if state.isCurrentBeatGated {
             let now = CFAbsoluteTimeGetCurrent()
             let minGap: CFAbsoluteTime = state.tourBeat == .jumpBack ? 0.38 : 0.65
@@ -1527,10 +1528,11 @@ public final class ImmersiveOnboardingController {
         }
     }
 
-    func dismissNewMessageSpotlightIfActive() {
-        if spotlightMaskView?.isNewMessageSpotlightActive == true {
-            spotlightMaskView?.dismissNewMessageSpotlight(animated: true)
-        }
+    var isBeat4SpotlightInProgress: Bool {
+        state.stage == .tour
+            && state.tourBeat == .jumpBack
+            && ((state.isBeat4WorkspaceRevealed && !state.tourBeatInteractiveComplete)
+                || spotlightMaskView?.isNewMessageSpotlightActive == true)
     }
 
     func handleContinueAttentionClick() {
@@ -1949,7 +1951,6 @@ public final class ImmersiveOnboardingController {
     private func removeKeyMonitor() { if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil } }
 
     private func handleKey(_ event: NSEvent) -> Bool {
-        if spotlightMaskView?.isNewMessageSpotlightActive == true { spotlightMaskView?.dismissNewMessageSpotlight(animated: true) }
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased()
 

@@ -59,9 +59,10 @@ enum OnboardingPointerPolicy {
         stage: ImmersiveStage,
         beat: TourBeat,
         nextRequiredShortcutID: String?,
-        isAnimatingSplashExpansion: Bool
+        isAnimatingSplashExpansion: Bool,
+        isBeat4SpotlightInProgress: Bool = false
     ) -> Bool {
-        guard !isAnimatingSplashExpansion, stage == .tour else { return false }
+        guard !isAnimatingSplashExpansion, !isBeat4SpotlightInProgress, stage == .tour else { return false }
         switch beat {
         case .shortcuts:
             return nextRequiredShortcutID == "visitWebsite"
@@ -79,7 +80,8 @@ enum OnboardingPointerPolicy {
         stage: ImmersiveStage,
         beat: TourBeat,
         nextRequiredShortcutID: String?,
-        isAnimatingSplashExpansion: Bool
+        isAnimatingSplashExpansion: Bool,
+        isBeat4SpotlightInProgress: Bool = false
     ) -> Bool {
         switch target {
         case .unrelatedWindow:
@@ -88,6 +90,9 @@ enum OnboardingPointerPolicy {
             if allowContextMenu { return false }
             return isContextOrAuxButtonEvent(type) || isControlClick(type: type, modifiers: modifiers)
         case .featuredAppWindow, .featuredChildWindow:
+            if isBeat4SpotlightInProgress && (type == .scrollWheel || isLeftMouseEvent(type)) {
+                return true
+            }
             if isContextOrAuxButtonEvent(type) || isControlClick(type: type, modifiers: modifiers) {
                 return true
             }
@@ -105,7 +110,8 @@ enum OnboardingPointerPolicy {
                     stage: stage,
                     beat: beat,
                     nextRequiredShortcutID: nextRequiredShortcutID,
-                    isAnimatingSplashExpansion: isAnimatingSplashExpansion
+                    isAnimatingSplashExpansion: isAnimatingSplashExpansion,
+                    isBeat4SpotlightInProgress: isBeat4SpotlightInProgress
                 )
             }
             return false
@@ -128,7 +134,8 @@ extension ImmersiveWindowLockCoordinator {
             stage: c.state.stage,
             beat: c.state.tourBeat,
             nextRequiredShortcutID: c.state.nextRequiredShortcutID,
-            isAnimatingSplashExpansion: c.isAnimatingSplashExpansion
+            isAnimatingSplashExpansion: c.isAnimatingSplashExpansion,
+            isBeat4SpotlightInProgress: c.isBeat4SpotlightInProgress
         ) {
             return true
         }
@@ -145,19 +152,19 @@ extension ImmersiveWindowLockCoordinator {
               !c.isLanguageMenuOpen,
               c.handoff.isIdle,
               !hasOpenAuxiliaryPanelOrDialog() else { return event }
-        c.dismissNewMessageSpotlightIfActive()
-        if event.type == .scrollWheel { return event }
         guard let win = event.window else { return event }
         if blocksMouseEvent(event, in: win) {
             if event.type == .leftMouseDown, c.state.stage == .tour, c.state.isReadyToContinueTour,
-               win === c.featuredAppWindow {
+               !c.isBeat4SpotlightInProgress, win === c.featuredAppWindow {
                 c.handleContinueAttentionClick()
             }
             return nil
         }
+        if event.type == .scrollWheel { return event }
         // Left-click outside the HUD controls when a Tour beat is ready to Continue:
         // give the Continue / Next button a minimal attention hop without blocking app interaction.
-        if event.type == .leftMouseDown, c.state.stage == .tour, c.state.isReadyToContinueTour {
+        if event.type == .leftMouseDown, c.state.stage == .tour, c.state.isReadyToContinueTour,
+           !c.isBeat4SpotlightInProgress {
             if win === c.backdropWindow
                 || win === c.clickBlockerWindow
                 || win === c.sidebarHeaderBlockerWindow

@@ -170,6 +170,24 @@ import Testing
             type: .leftMouseDown, modifiers: [.capsLock], target: .featuredAppWindow,
             stage: .tour, beat: .jumpBack, nextRequiredShortcutID: nil, isAnimatingSplashExpansion: false
         ))
+        // While the Beat 4 "1 new message" spotlight is playing, clicks and scrolls on the featured
+        // window are swallowed so they cannot interrupt the spotlight or switch away from checkout-api,
+        // while HUD buttons (Skip/Back/Mute) on stage windows stay clickable.
+        #expect(OnboardingPointerPolicy.shouldBlock(
+            type: .leftMouseDown, modifiers: [], target: .featuredAppWindow,
+            stage: .tour, beat: .jumpBack, nextRequiredShortcutID: nil, isAnimatingSplashExpansion: false,
+            isBeat4SpotlightInProgress: true
+        ))
+        #expect(OnboardingPointerPolicy.shouldBlock(
+            type: .scrollWheel, modifiers: [], target: .featuredAppWindow,
+            stage: .tour, beat: .jumpBack, nextRequiredShortcutID: nil, isAnimatingSplashExpansion: false,
+            isBeat4SpotlightInProgress: true
+        ))
+        #expect(!OnboardingPointerPolicy.shouldBlock(
+            type: .leftMouseDown, modifiers: [], target: .stageWindow(allowContextMenu: false),
+            stage: .tour, beat: .jumpBack, nextRequiredShortcutID: nil, isAnimatingSplashExpansion: false,
+            isBeat4SpotlightInProgress: true
+        ))
         // Adjacent modifier clicks on Beat 4 (Cmd/Option/Shift/Control) are blocked.
         for mods in [NSEvent.ModifierFlags.command, .option, .shift, .control] {
             #expect(OnboardingPointerPolicy.shouldBlock(
