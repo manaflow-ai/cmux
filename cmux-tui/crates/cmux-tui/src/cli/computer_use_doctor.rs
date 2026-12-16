@@ -347,10 +347,9 @@ pub(super) fn helper(body: &Value, marker: &dyn Fn(&str) -> Marker) -> Check {
         (Some(bundle), Marker::Matches) if !bundle.is_empty() => {
             pass("helper", format!("{exe} (staged, verified copy for {bundle})"))
         }
-        (Some(bundle), Marker::Unread) if !bundle.is_empty() => pass(
-            "helper",
-            format!("{exe} (staged path for {bundle}; digest not checked)"),
-        ),
+        (Some(bundle), Marker::Unread) if !bundle.is_empty() => {
+            pass("helper", format!("{exe} (staged path for {bundle}; digest not checked)"))
+        }
         (Some(bundle), Marker::Missing) if !bundle.is_empty() => fail(
             "helper",
             format!("{exe} is missing its folder's {MARKER} marker for {bundle}"),

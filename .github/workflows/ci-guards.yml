@@ -2617,6 +2617,7 @@ jobs:
           python3 tests/test_nightly_rc_dry_publishes_nothing.py || status=1
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
           python3 tests/test_nightly_rc_resume_selector.py || status=1
+          python3 tests/test_release_stage_resume.py || status=1
           python3 tests/test_nightly_sealed_checkpoint_rerun.py || status=1
           python3 tests/test_nightly_signed_checkpoint.py || status=1
           python3 tests/test_nightly_source_pack.py || status=1
@@ -3082,6 +3083,10 @@ jobs:
       - name: Validate release DMG LZMA encoding
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_ci_release_dmg_lzma.sh
+
+      - name: Validate release DMG app is readable by every user
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: ./tests/test_ci_release_dmg_readable_app.sh
 
       - name: Validate the stable appcast composer
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

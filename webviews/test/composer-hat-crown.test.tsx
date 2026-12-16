@@ -432,9 +432,7 @@ describe("Leading Pair composer crown", () => {
     try {
       await render(true);
       const bar = () => host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
-      expect(bar().querySelector(".acpmux-crown__name")?.textContent).toBe(
-        "1 subagent finished, 5 subagents stopped",
-      );
+      expect(bar().querySelector(".acpmux-crown__name")?.textContent).toBe("1 subagent finished, 5 subagents stopped");
       // The turn runs: the bar says so, never done.
       expect(bar().querySelector("[data-done-check]")).toBeNull();
       expect(bar().hasAttribute("data-done")).toBe(false);
