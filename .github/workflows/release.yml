@@ -1130,7 +1130,8 @@ jobs:
             echo "Release provisioning profile is not a Developer ID all-devices profile" >&2
             exit 1
           fi
-          cp "$TMP_PROFILE" "$PROFILE_PATH"
+          # mktemp made the file 0600; the shipped app must be readable by every user on the Mac.
+          install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
 
       - name: Strip release binaries
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1245,6 +1246,10 @@ jobs:
           xcrun stapler validate "$APP_PATH"
           spctl -a -vv --type execute "$APP_PATH"
           rm -f "$ZIP_SUBMIT"
+          # create-dmg keeps the app's modes. Every user on the Mac must be able to read it (verify-dmg-artifact.sh
+          # refuses owner-only entries; release run 49676786085 failed on a 0600 embedded.provisionprofile), as
+          # notarize-nightly-dmg.sh makes nightly's. Modes are not part of the signature, so this keeps the seal.
+          chmod -R u+rwX,go+rX,go-w "$APP_PATH"
           # create-dmg generates a styled drag-to-install DMG
           create-dmg \
             --no-code-sign \
