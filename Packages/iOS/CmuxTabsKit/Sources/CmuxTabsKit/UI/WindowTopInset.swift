@@ -30,19 +30,21 @@ struct WindowTopInsetProbe: UIViewRepresentable {
         view.report()
     }
 
-    /// The host bar row's top inset before the probe has a window to read: on iPhone the active
-    /// scene's key window's status bar inset, the value `Probe.report()` reads there; nil on iPad,
-    /// where the row is measured from the navigation bar's frame, and with no window yet.
+    /// The host bar row's top inset before the probe has a window to read: on iPhone the app's
+    /// active window scene's key window's status bar inset (0 in landscape), the value
+    /// `Probe.report()` reads there; nil on iPad, where the row is measured from the navigation
+    /// bar's frame, and with no laid-out window yet.
     @MainActor static func seed() -> CGFloat? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         let window = scene?.keyWindow ?? scene?.windows.first
-        return seed(idiom: UIDevice.current.userInterfaceIdiom, windowSafeTop: window?.safeAreaInsets.top)
+        let laidOut = window.map { !$0.bounds.isEmpty } ?? false
+        return seed(idiom: UIDevice.current.userInterfaceIdiom, windowSafeTop: laidOut ? window?.safeAreaInsets.top : nil)
     }
 
     static func seed(idiom: UIUserInterfaceIdiom, windowSafeTop: CGFloat?) -> CGFloat? {
-        guard idiom != .pad, let windowSafeTop, windowSafeTop > 0 else { return nil }
-        return windowSafeTop
+        idiom == .pad ? nil : windowSafeTop
     }
 
     /// The inline items occupy the first 44 points. On iPadOS 26 and 27 the

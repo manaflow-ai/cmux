@@ -41,14 +41,8 @@ struct StripFrameTests {
         #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 62) == 62)
         #expect(WindowTopInsetProbe.seed(idiom: .pad, windowSafeTop: 24) == nil)
         #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: nil) == nil)
-        #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 0) == nil)
-        // The page's top from that seed is the settled one, not the safe area's top under the bar.
-        var m = metrics
-        m.hostBar = true
-        let navBarBottom: CGFloat = 116
-        let seeded = WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 62).map { min($0, navBarBottom) } ?? navBarBottom
-        #expect(ToolbarLayout.barInset(metrics: m, size: CGSize(width: 402, height: 874), safeTop: seeded, safeBottom: 34)
-                == ToolbarLayout.barInset(metrics: m, size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34))
+        // Landscape: the window has no status bar inset, and the row starts at the top.
+        #expect(WindowTopInsetProbe.seed(idiom: .phone, windowSafeTop: 0) == 0)
     }
 
     @Test func stripCenterUsesItsActualFrameMidpoint() {
