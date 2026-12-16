@@ -134,7 +134,7 @@ class ReleaseGhosttyStage(unittest.TestCase):
 
     def test_wrong_signer_never_installs(self):
         doc = json.loads(stage.MANIFEST.read_bytes())
-        doc["producer"] = "other"
+        doc["producer"] = "release"
         stage.MANIFEST.write_text(json.dumps(doc))
         with self.assertRaises(ValueError):
             stage.restore(self.inputs)
@@ -146,7 +146,8 @@ class ReleaseGhosttyStage(unittest.TestCase):
         self.assertLess(names.index("Stage the unstripped RC helper"), names.index("Strip the Ghostty CLI helper"))
         release = steps("release", "build-ghostty-cli-helper")
         self.assertNotIn("Restore the exact RC helper", release)
-        self.assertIn("steps.rc-verify.outputs.hit != 'true'", release["Stage the freshly built Release helper"]["if"])
+        self.assertNotIn("Stage the freshly built Release helper", release)
+        self.assertNotIn("stage-rc-ghostty", str(release))
         build = release["Build universal Ghostty CLI helper"]
         Path("scripts").mkdir()
         fake_build = ('test "$CMUX_SKIP_ZIG_BUILD" = 0 || exit 1\n'
