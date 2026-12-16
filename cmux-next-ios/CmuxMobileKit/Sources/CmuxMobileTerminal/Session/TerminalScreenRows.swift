@@ -16,6 +16,25 @@ public struct TerminalScreenRows: Equatable, Sendable {
 
     public init(rectangle: String, logical: String, columns: Int) {
         rows = rectangle.split(separator: "\n", omittingEmptySubsequences: false).map(Self.trimmed)
+        // The rectangle read can come back with soft-wrapped rows joined, as the plain read's are
+        // (measured 2026-12-16: 1,652 lines for a mirror of 4,657 rows of three-row lines). Row i
+        // was then line i, every row below a wrapped line was numbered too low, and a reader's
+        // rows were never found in a replay of wrapped lines (`TerminalReadingMark`). A row wider
+        // than the grid says so: each line is cut into the grid's rows.
+        if rows.contains(where: { Self.exceeds($0, columns: max(1, columns)) }) {
+            let joined = rows
+            rows = []
+            wraps = []
+            rows.reserveCapacity(joined.count * 2)
+            wraps.reserveCapacity(joined.count * 2)
+            for line in joined {
+                let pieces = Self.gridRows(of: line, columns: max(1, columns))
+                rows.append(contentsOf: pieces)
+                wraps.append(contentsOf: Array(repeating: true, count: pieces.count - 1))
+                wraps.append(false)
+            }
+            return
+        }
         wraps = Array(repeating: false, count: rows.count)
         let lines = logical.split(separator: "\n", omittingEmptySubsequences: false).map(Self.trimmed)
         // Align each logical line with the rows it spans. A row continues
@@ -61,6 +80,43 @@ public struct TerminalScreenRows: Equatable, Sendable {
             if !wraps[index] { out += "\n" }
         }
         return out
+    }
+
+    /// More characters than the grid has columns: not one row.
+    private static func exceeds(_ row: String, columns: Int) -> Bool {
+        let bytes = row.utf8
+        guard bytes.count > columns else { return false }
+        return bytes.allSatisfy { $0 < 0x80 } || row.count > columns
+    }
+
+    /// A line cut into the grid's rows as the terminal wrapped it: `columns` cells a row, a
+    /// character that takes two cells going whole to the next row.
+    private static func gridRows(of line: String, columns: Int) -> [String] {
+        let bytes = line.utf8
+        guard bytes.count > columns else { return [line] }
+        var pieces: [String] = []
+        if bytes.allSatisfy({ $0 < 0x80 }) {
+            var start = bytes.startIndex
+            while let end = bytes.index(start, offsetBy: columns, limitedBy: bytes.endIndex), end < bytes.endIndex {
+                pieces.append(String(line[start..<end]))
+                start = end
+            }
+            pieces.append(String(line[start...]))
+            return pieces
+        }
+        var piece = "", cells = 0
+        for character in line {
+            let width = TerminalCellRow.width(of: character)
+            if cells + width > columns, !piece.isEmpty {
+                pieces.append(piece)
+                piece = ""
+                cells = 0
+            }
+            piece.append(character)
+            cells += width
+        }
+        pieces.append(piece)
+        return pieces
     }
 
     private static func trimmed(_ line: Substring) -> String {

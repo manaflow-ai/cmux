@@ -2460,6 +2460,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // Nothing moved since the last restore: the same rows, not the
             // ones a misplaced restore put on screen.
             readingMark = restored.mark
+        } else if anchor.row + TerminalReadingMark.rowsAfter > scrollbar.total - surface.grid.rows, let screen = surface.screenRows() {
+            // Rows near the end are addressed from the end, by the scrollbar's last report: output
+            // parsed since that report has moved them, and each read as a row further down (a
+            // line of three rows arrived, and the reader came back from the rebuild one line
+            // off). The whole-screen read numbers every row from the first.
+            readingMark = TerminalReadingMark(anchor: anchor, totalRows: scrollbar.total) { $0 < screen.count ? screen.rows[$0] : "" }
         } else {
             let reader = rowReader
             readingMark = TerminalReadingMark(anchor: anchor, totalRows: scrollbar.total) { reader.text(TerminalAbsoluteRow($0)) }
