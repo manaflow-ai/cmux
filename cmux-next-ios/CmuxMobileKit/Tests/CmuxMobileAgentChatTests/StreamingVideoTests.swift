@@ -1,0 +1,241 @@
+import AVFoundation
+import CmuxStreamingVideo
+import Foundation
+import Testing
+
+/// A source over bytes in memory that counts its reads and fails on cue.
+final class MemorySource: StreamingVideoSource, @unchecked Sendable {
+    let bytes: Data
+    let cacheKey: String
+    let contentType = "public.mpeg-4"
+    private let lock = NSLock()
+    private var _reads: [Range<Int64>] = []
+    /// Fail this many reads first with a link error (a drop that comes back).
+    var failuresLeft = 0
+    /// Every read fails with this.
+    var alwaysFail: StreamingVideoError?
+    var delay: Duration = .zero
+
+    init(count: Int, key: String = UUID().uuidString) {
+        bytes = Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+        cacheKey = key
+    }
+
+    var byteCount: Int64 { Int64(bytes.count) }
+    var reads: [Range<Int64>] { lock.withLock { _reads } }
+
+    func read(offset: Int64, length: Int) async throws -> Data {
+        if delay > .zero { try await Task.sleep(for: delay) }
+        let fail = lock.withLock { () -> Bool in
+            if failuresLeft > 0 { failuresLeft -= 1; return true }
+            return false
+        }
+        if let alwaysFail { throw alwaysFail }
+        if fail { throw URLError(.networkConnectionLost) }
+        let end = min(byteCount, offset + Int64(length))
+        lock.withLock { _reads.append(offset..<end) }
+        return bytes.subdata(in: Int(offset)..<Int(end))
+    }
+}
+
+private func tempDirectory() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("streaming-video-tests-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+@Suite struct ByteRangesTests {
+    @Test func mergesTouchingAndOverlappingRanges() {
+        var ranges = ByteRanges()
+        ranges.insert(10..<20)
+        ranges.insert(30..<40)
+        ranges.insert(20..<25)
+        #expect(ranges.ranges == [10..<25, 30..<40])
+        ranges.insert(24..<31)
+        #expect(ranges.ranges == [10..<40])
+        #expect(ranges.byteCount == 30)
+    }
+
+    @Test func missingListsTheGapsInOrder() {
+        let ranges = ByteRanges([10..<20, 30..<40])
+        #expect(ranges.missing(in: 0..<50) == [0..<10, 20..<30, 40..<50])
+        #expect(ranges.missing(in: 12..<18) == [])
+        #expect(ranges.missing(in: 15..<35) == [20..<30])
+        #expect(ranges.contains(31..<39))
+        #expect(!ranges.contains(19..<21))
+    }
+}
+
+@Suite struct StreamingVideoCacheTests {
+    @Test func readsOnlyTheChunksARangeTouches() async throws {
+        let source = MemorySource(count: 1_000_000)
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory())
+        // A seek to the middle reads the chunk there, nothing before it.
+        let data = try await cache.data(offset: 500_000, length: 1000)
+        #expect(data == source.bytes.subdata(in: 500_000..<501_000))
+        #expect(source.reads == [458_752..<524_288])
+        // Read again: from disk, no new read.
+        _ = try await cache.data(offset: 500_100, length: 100)
+        #expect(source.reads.count == 1)
+        await cache.discard()
+    }
+
+    @Test func theFileEndIsCutAndAShortLastChunkReads() async throws {
+        let source = MemorySource(count: 100_000)
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory())
+        let tail = try await cache.data(offset: 99_000, length: 10_000)
+        #expect(tail == source.bytes.subdata(in: 99_000..<100_000))
+        #expect(try await cache.data(offset: 100_000, length: 10).isEmpty)
+        await cache.discard()
+    }
+
+    @Test func twoReadsOfOneChunkAtOnceReadItOnce() async throws {
+        let source = MemorySource(count: 300_000)
+        source.delay = .milliseconds(50)
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory())
+        async let first = cache.data(offset: 0, length: 1000)
+        async let second = cache.data(offset: 2000, length: 1000)
+        let (a, b) = try await (first, second)
+        #expect(a == source.bytes.subdata(in: 0..<1000))
+        #expect(b == source.bytes.subdata(in: 2000..<3000))
+        #expect(source.reads == [0..<65_536])
+        await cache.discard()
+    }
+
+    @Test func aLinkThatDropsIsReadAgain() async throws {
+        let source = MemorySource(count: 100_000)
+        source.failuresLeft = 3
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        retryWindow: .seconds(20), sleep: { _ in })
+        let data = try await cache.data(offset: 0, length: 10)
+        #expect(data == source.bytes.prefix(10))
+        #expect(await cache.failures == 3)
+        await cache.discard()
+    }
+
+    @Test func aLinkGoneForGoodFailsAfterTheWindow() async throws {
+        let source = MemorySource(count: 100_000)
+        source.failuresLeft = .max
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        retryWindow: .milliseconds(300), sleep: { try await Task.sleep(for: $0) })
+        await #expect(throws: URLError.self) { try await cache.data(offset: 0, length: 10) }
+        await cache.discard()
+    }
+
+    @Test func aChangedFileFailsAtOnce() async throws {
+        let source = MemorySource(count: 100_000)
+        source.alwaysFail = .changed
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        retryWindow: .seconds(20), sleep: { _ in Issue.record("a changed file is never retried") })
+        await #expect(throws: StreamingVideoError.changed) { try await cache.data(offset: 0, length: 10) }
+        await cache.discard()
+    }
+}
+
+@Suite struct StreamingVideoPolicyTests {
+    @Test func streamsOnlyPastFourMebibytes() {
+        #expect(StreamingVideoPolicy.defaultMinimumBytes == 4 * 1024 * 1024)
+        #expect(!StreamingVideoPolicy.streams(byteCount: nil))
+        #expect(!StreamingVideoPolicy.streams(byteCount: 0))
+        #expect(!StreamingVideoPolicy.streams(byteCount: 4 * 1024 * 1024))
+        #expect(StreamingVideoPolicy.streams(byteCount: 4 * 1024 * 1024 + 1))
+    }
+}
+
+@Suite struct StreamingVideoRegistryTests {
+    @Test func aStreamIsACmuxStreamURLAndTheSameSourceGetsTheSameURL() {
+        let source = MemorySource(count: 10, key: "same-\(UUID().uuidString)")
+        let first = StreamingVideo.register(source, fileExtension: "mov")
+        let again = StreamingVideo.register(source, fileExtension: "mov")
+        #expect(first.scheme == StreamingVideo.scheme)
+        #expect(first.pathExtension == "mov")
+        #expect(first == again)
+        #expect(StreamingVideo.isStream(first))
+        #expect(!StreamingVideo.isStream(URL(fileURLWithPath: "/tmp/a.mp4")))
+    }
+
+    @Test func aStreamAssetReadsThroughItsLoaderAndOtherURLsDoNot() {
+        let url = StreamingVideo.register(MemorySource(count: 10))
+        #expect(StreamingVideo.asset(for: url).resourceLoader.delegate != nil)
+        #expect(StreamingVideo.asset(for: URL(fileURLWithPath: "/tmp/a.mp4")).resourceLoader.delegate == nil)
+    }
+
+    /// A real movie played through the loader: AVFoundation reads its length and a frame from the
+    /// ranges it asks for, and reads no more of a large file than those.
+    @Test func avFoundationReadsAMovieThroughTheLoader() async throws {
+        let movie = try await writeMovie(seconds: 4)
+        let source = FileSource(url: movie)
+        let url = StreamingVideo.register(source)
+        let asset = StreamingVideo.asset(for: url)
+        let duration = try await asset.load(.duration)
+        #expect(abs(duration.seconds - 4) < 0.2)
+        let generator = AVAssetImageGenerator(asset: asset)
+        let frame = try await generator.image(at: CMTime(seconds: 3, preferredTimescale: 600)).image
+        #expect(frame.width == 320)
+        let stats = try #require(await StreamingVideo.stats(for: url))
+        #expect(stats.fetchedBytes > 0)
+        #expect(stats.byteCount == source.byteCount)
+    }
+}
+
+@Suite struct StreamingVideoBufferTests {
+    @Test func loadedRangesBecomeMergedFractions() {
+        let duration = CMTime(seconds: 100, preferredTimescale: 600)
+        let ranges = [
+            CMTimeRange(start: CMTime(seconds: 50, preferredTimescale: 600), duration: CMTime(seconds: 10, preferredTimescale: 600)),
+            CMTimeRange(start: .zero, duration: CMTime(seconds: 20, preferredTimescale: 600)),
+            CMTimeRange(start: CMTime(seconds: 15, preferredTimescale: 600), duration: CMTime(seconds: 10, preferredTimescale: 600)),
+        ]
+        let fractions = StreamingVideoBuffer.fractions(loaded: ranges, duration: duration)
+        #expect(fractions.count == 2)
+        #expect(abs(fractions[0].lowerBound - 0) < 0.001 && abs(fractions[0].upperBound - 0.25) < 0.001)
+        #expect(abs(fractions[1].lowerBound - 0.5) < 0.001 && abs(fractions[1].upperBound - 0.6) < 0.001)
+        #expect(StreamingVideoBuffer.fractions(loaded: ranges, duration: .indefinite).isEmpty)
+    }
+}
+
+/// A file on disk read in parts.
+struct FileSource: StreamingVideoSource {
+    let url: URL
+    var byteCount: Int64 { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0 }
+    var contentType: String { "public.mpeg-4" }
+    var cacheKey: String { "file:\(url.path)" }
+
+    func read(offset: Int64, length: Int) async throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        return try handle.read(upToCount: length) ?? Data()
+    }
+}
+
+/// A small H.264 movie, its index at the end (as a Mac recording's is).
+func writeMovie(seconds: Int) async throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("stream-test-\(UUID().uuidString).mp4")
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 240,
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 240,
+    ])
+    writer.add(input)
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+    for frame in 0..<(seconds * 10) {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_32BGRA, nil, &buffer)
+        guard let buffer else { continue }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            memset(base, Int32(frame * 5 % 255), CVPixelBufferGetBytesPerRow(buffer) * 240)
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10))
+    }
+    input.markAsFinished()
+    await writer.finishWriting()
+    return url
+}

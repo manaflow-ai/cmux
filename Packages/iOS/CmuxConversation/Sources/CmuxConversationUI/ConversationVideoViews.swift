@@ -2,6 +2,7 @@
 import AVKit
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxStreamingVideo
 import UIKit
 
 enum ConversationVideoStrings {
@@ -287,7 +288,7 @@ extension UIViewController {
     /// fly out of its bubble (one with a poster opens in the viewer, as a photo does).
     func presentVideoPlayer(url: URL) {
         let player = AVPlayerViewController()
-        player.player = AVPlayer(url: url)
+        player.player = StreamingVideo.player(for: url)
         player.view.accessibilityIdentifier = "conversation.video.player"
         present(player, animated: true) { player.player?.play() }
     }

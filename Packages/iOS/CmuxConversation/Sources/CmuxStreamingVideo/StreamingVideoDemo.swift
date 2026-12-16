@@ -1,0 +1,81 @@
+#if DEBUG
+import Foundation
+
+/// DEBUG: the demo scenes' slow Mac, for the streaming runs (`-cmux-mobile-video-stream-demo`,
+/// VideoStreamingUITests). A local file served at a link's speed, so a whole read and a stream
+/// pay the same bytes per second and their first frames compare fairly, and a link that drops
+/// mid-stream on cue.
+///
+/// Defaults (launch arguments): `cmux-mobile-video-kbps` the link's speed in kbit/s (4000, a relayed
+/// link); `cmux-mobile-video-drop-at-bytes` drop the link once that many bytes were served;
+/// `cmux-mobile-video-drop-seconds` for that long (0: for good).
+public enum StreamingVideoDemo {
+    public static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-cmux-mobile-video-stream-demo") }
+
+    public static var bytesPerSecond: Int {
+        let kbps = UserDefaults.standard.integer(forKey: "cmux-mobile-video-kbps")
+        return (kbps > 0 ? kbps : 4000) * 1000 / 8
+    }
+
+    /// Waits as long as `byteCount` bytes take on the demo link (a whole read), through its drops.
+    public static func wholeRead(byteCount: Int64) async throws {
+        var sent: Int64 = 0
+        let step: Int64 = 256 * 1024
+        while sent < byteCount {
+            let piece = min(step, byteCount - sent)
+            try await DemoLink.shared.pass(Int(piece))
+            sent += piece
+        }
+    }
+
+    /// The demo Mac's file at `url`, read in parts at the demo link's speed.
+    public struct ThrottledFileSource: StreamingVideoSource {
+        public let url: URL
+        public let byteCount: Int64
+        public let contentType: String
+        public var cacheKey: String { "demo:\(url.path):\(byteCount)" }
+
+        public init(url: URL) {
+            self.url = url
+            byteCount = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            contentType = url.pathExtension.lowercased() == "mov" ? "com.apple.quicktime-movie" : "public.mpeg-4"
+        }
+
+        public func read(offset: Int64, length: Int) async throws -> Data {
+            let count = Int(min(Int64(length), byteCount - offset))
+            guard count > 0 else { return Data() }
+            try await DemoLink.shared.pass(count)
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: UInt64(offset))
+            return try handle.read(upToCount: count) ?? Data()
+        }
+    }
+
+    /// The demo link: one byte budget for every read, and its drop.
+    actor DemoLink {
+        static let shared = DemoLink()
+        private var served: Int64 = 0
+        private var droppedAt: ContinuousClock.Instant?
+        private var nextFree = ContinuousClock.now
+
+        func pass(_ count: Int) async throws {
+            let defaults = UserDefaults.standard
+            let dropAt = Int64(defaults.integer(forKey: "cmux-mobile-video-drop-at-bytes"))
+            let dropSeconds = defaults.integer(forKey: "cmux-mobile-video-drop-seconds")
+            if dropAt > 0, served >= dropAt {
+                let started = droppedAt ?? .now
+                droppedAt = started
+                if dropSeconds == 0 || ContinuousClock.now - started < .seconds(dropSeconds) {
+                    throw StreamingVideoError.unavailable("The demo Mac went offline.")
+                }
+            }
+            served += Int64(count)
+            // One link: reads share its speed, each waiting for the ones before it.
+            let start = max(ContinuousClock.now, nextFree)
+            nextFree = start + .milliseconds(count * 1000 / max(1, StreamingVideoDemo.bytesPerSecond))
+            try await Task.sleep(until: nextFree, clock: .continuous)
+        }
+    }
+}
+#endif

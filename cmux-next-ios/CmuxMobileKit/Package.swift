@@ -117,7 +117,9 @@ let package = Package(
         .target(name: "CmuxMobileDiff", dependencies: ["CmuxMobileDesign"]),
         // Session artifacts: the reference model and extractor, sources (mock, inline, the Mac's `file`
         // link service), the browser and previews. Shared by the terminal and agent sessions.
-        .target(name: "CmuxMobileArtifacts", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime"]),
+        .target(name: "CmuxMobileArtifacts", dependencies: [.product(name: "CmuxSpinner", package: "CmuxSpinner"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"), "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime",
+            // Every video the previews play: a large one streams in byte ranges over the link.
+            .product(name: "CmuxStreamingVideo", package: "CmuxConversation")]),
         // ACP agent session model, AgentSessionSource (mock now, acpmux over the link later), chat screen.
         .target(name: "CmuxMobileAgentChat", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),
@@ -183,6 +185,7 @@ let package = Package(
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxConversationCore", package: "CmuxConversation"),
             .product(name: "CmuxConversationUI", package: "CmuxConversation", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxStreamingVideo", package: "CmuxConversation"),
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
             .product(name: "CMUXAuthCore", package: "CMUXAuthCore"),
             .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
@@ -332,7 +335,7 @@ let package = Package(
         ]),
         .testTarget(name: "CmuxMobileNotificationsTests", dependencies: ["CmuxMobileNotifications"]),
         .testTarget(name: "CmuxMobileTransportTests", dependencies: ["CmuxMobileTransport", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
-        .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
+        .testTarget(name: "CmuxMobileAgentChatTests", dependencies: ["CmuxMobileAgentChat", "CmuxMobileDiff", "CmuxMobileMarkdown", "CmuxMobileArtifacts", "CmuxMobileDesign", "CmuxMobileTransport", "CmuxMobileRealtime", .product(name: "CmuxStreamingVideo", package: "CmuxConversation"), .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"), .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink")]),
         .testTarget(name: "CmuxMobileTerminalTests", dependencies: [
             "CmuxMobileTerminal", "CmuxMobileDesign",
             .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),

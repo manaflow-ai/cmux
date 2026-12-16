@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxStreamingVideo
 import Photos
 import UIKit
 import UniformTypeIdentifiers
@@ -644,6 +645,7 @@ extension ConversationViewController {
         }
         guard presentedViewController == nil else { return }
         view.endEditing(true)
+        StreamingVideo.markOpen()
         if let url = attachment.directVideoURL {
             openVideo(url, from: sourceView)
             return
@@ -652,7 +654,13 @@ extension ConversationViewController {
         let tile = sourceView as? ConversationPhotoView
         tile?.setVideoLoading(true)
         Task { @MainActor [weak self, weak tile] in
-            var file = await ConversationImageLoader.shared.fileURL(for: attachment)
+            // A copy read whole before plays from disk; a large video streams as it plays
+            // (``ConversationStore/videoStreamURL(for:)``); a small one is read whole, as before.
+            var file = ConversationImageLoader.shared.cachedFileURL(for: attachment)
+            if file == nil, let stream = await self?.store.videoStreamURL(for: attachment) {
+                file = stream
+            }
+            if file == nil { file = await ConversationImageLoader.shared.fileURL(for: attachment) }
             if file == nil, let data = try? await self?.store.videoData(for: attachment) {
                 file = await ConversationImageLoader.shared.fileURL(for: attachment, data: data)
             }

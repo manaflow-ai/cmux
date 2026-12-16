@@ -1,0 +1,197 @@
+import AVFoundation
+import Foundation
+import os
+
+/// The one way every video in the app is played: chat attachments, Chief's recordings, file and
+/// artifact previews, and their thumbnails.
+///
+/// A small video keeps its plain URL (a local copy read whole, or a web address AVFoundation
+/// reads itself). A large one (``StreamingVideoPolicy``) is registered here with the source its
+/// bytes come from and gets a `cmux-stream:` URL; ``asset(for:)`` makes that URL an asset whose
+/// reads go through ``StreamingVideoLoader``, so the native player plays it as it arrives, shows
+/// the bytes come in on its scrubber, and reads the part a seek needs. Because a stream is a URL,
+/// it travels through every surface the way a file URL does (an attachment's `url`, an artifact's
+/// `.file`), and each surface opens it with ``asset(for:)`` / ``player(for:)``, never
+/// `AVPlayer(url:)` or `AVURLAsset(url:)` directly.
+public enum StreamingVideo {
+    public static let scheme = "cmux-stream"
+
+    static let log = Logger(subsystem: "dev.cmux.mobile", category: "streaming-video")
+    private static let registry = Registry()
+
+    /// A `cmux-stream:` URL that plays `source`. The same source (by ``StreamingVideoSource/cacheKey``)
+    /// gets the URL and bytes it already has.
+    public static func register(_ source: any StreamingVideoSource, fileExtension: String = "mp4",
+                                chunkBytes: Int = 512 * 1024) -> URL {
+        registry.register(source, fileExtension: fileExtension, chunkBytes: chunkBytes)
+    }
+
+    public static func isStream(_ url: URL) -> Bool { url.scheme == scheme }
+
+    /// The asset for any video URL: a stream's reads through its loader, any other URL as AVFoundation reads it.
+    public static func asset(for url: URL) -> AVURLAsset {
+        let asset = AVURLAsset(url: url)
+        if let stream = registry.stream(for: url) {
+            asset.resourceLoader.setDelegate(stream.loader, queue: stream.loader.queue)
+            // The asset holds its loader (AVFoundation keeps its delegate weak): a stream evicted
+            // from the registry still plays where it is open.
+            objc_setAssociatedObject(asset, &loaderKey, stream, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        return asset
+    }
+
+    public static func playerItem(for url: URL) -> AVPlayerItem {
+        let item = AVPlayerItem(asset: asset(for: url))
+        if isStream(url) {
+            // Start on the first frames: a stream's bytes come at the link's speed, and playback
+            // that waits to buffer "enough" waits on bytes the person may never watch.
+            item.preferredForwardBufferDuration = 8
+        }
+        return item
+    }
+
+    /// A player for any video URL (``asset(for:)``), timed from the person's tap (``markOpen()``)
+    /// to its first frame playing, into the log.
+    @MainActor
+    public static func player(for url: URL) -> AVPlayer {
+        let player = AVPlayer(playerItem: playerItem(for: url))
+        StartTiming.watch(player, mode: isStream(url) ? "stream" : "whole", openedAt: StartTiming.takeOpen())
+        return player
+    }
+
+    /// The person asked for a video (a tap on its tile): the next player's start is timed from now,
+    /// so a video read whole first counts its read.
+    @MainActor
+    public static func markOpen() { StartTiming.open = .now }
+
+    /// Bytes read from the source and held so far for a stream (DEBUG stats, the report).
+    public static func stats(for url: URL) async -> Stats? {
+        guard let stream = registry.stream(for: url) else { return nil }
+        let cache = stream.cache
+        return Stats(byteCount: cache.source.byteCount, heldBytes: await cache.heldRanges.byteCount,
+                     fetchedBytes: await cache.fetchedBytes, fetches: await cache.fetches, failures: await cache.failures)
+    }
+
+    public struct Stats: Sendable, Equatable {
+        public var byteCount: Int64
+        public var heldBytes: Int64
+        public var fetchedBytes: Int64
+        public var fetches: Int
+        public var failures: Int
+    }
+
+    /// Forgets every stream and its cached bytes (tests, sign-out).
+    public static func removeAll() { registry.removeAll() }
+
+    nonisolated(unsafe) private static var loaderKey: UInt8 = 0
+
+    /// One registered stream: its bytes and the loader that serves them.
+    final class Stream: @unchecked Sendable {
+        let cache: StreamingVideoCache
+        let loader: StreamingVideoLoader
+        init(cache: StreamingVideoCache) {
+            self.cache = cache
+            self.loader = StreamingVideoLoader(cache: cache)
+        }
+    }
+
+    /// The streams registered this run, newest last. Each stays (a transcript's bubble may play
+    /// it again), but only the newest ``limit`` keep their bytes on disk: an older one's cache is
+    /// emptied when another comes, and it reads again if it plays again.
+    final class Registry: @unchecked Sendable {
+        static let limit = 8
+        private let lock = NSLock()
+        private var streams: [(id: String, key: String, stream: Stream)] = []
+
+        func register(_ source: any StreamingVideoSource, fileExtension: String, chunkBytes: Int) -> URL {
+            let safeExtension = fileExtension.filter { $0.isLetter || $0.isNumber }.prefix(8)
+            let (id, evicted) = lock.withLock { () -> (String, Stream?) in
+                if let index = streams.firstIndex(where: { $0.key == source.cacheKey && $0.stream.cache.source.byteCount == source.byteCount }) {
+                    let entry = streams.remove(at: index)
+                    streams.append(entry)
+                    return (entry.id, nil)
+                }
+                let id = UUID().uuidString.lowercased()
+                streams.append((id, source.cacheKey, Stream(cache: StreamingVideoCache(source: source, chunkBytes: chunkBytes))))
+                return (id, streams.count > Self.limit ? streams[streams.count - Self.limit - 1].stream : nil)
+            }
+            if let evicted { Task { await evicted.cache.discard() } }
+            return URL(string: "\(StreamingVideo.scheme)://\(id)/video.\(safeExtension.isEmpty ? "mp4" : String(safeExtension))")!
+        }
+
+        func stream(for url: URL) -> Stream? {
+            guard url.scheme == StreamingVideo.scheme, let id = url.host?.lowercased() else { return nil }
+            return lock.withLock { streams.first { $0.id == id }?.stream }
+        }
+
+        func removeAll() {
+            let all = lock.withLock { () -> [Stream] in
+                defer { streams = [] }
+                return streams.map(\.stream)
+            }
+            for stream in all {
+                stream.loader.cancelAll()
+                Task { await stream.cache.discard() }
+            }
+        }
+    }
+}
+
+/// Logs how long a player took from its open to its first frame playing, per mode (`stream`:
+/// read as it plays; `whole`: a copy read before the player was made, whose read the caller's
+/// `openedAt` covers).
+@MainActor
+enum StartTiming {
+    private static var observations: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    static var open: ContinuousClock.Instant?
+
+    /// The last tap's instant if it was recent (else now), used once.
+    static func takeOpen() -> ContinuousClock.Instant {
+        defer { open = nil }
+        guard let open, ContinuousClock.now - open < .seconds(300) else { return .now }
+        return open
+    }
+
+    static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant) {
+        let key = ObjectIdentifier(player)
+        observations[key] = player.observe(\.timeControlStatus, options: [.new]) { player, _ in
+            guard player.timeControlStatus == .playing else { return }
+            let elapsed = ContinuousClock.now - openedAt
+            let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+            StreamingVideo.log.info("video.first_frame mode=\(mode, privacy: .public) ms=\(ms, privacy: .public)")
+            Task { @MainActor in observations[key] = nil }
+        }
+    }
+}
+
+/// What part of a video has arrived, as fractions of its length: the lighter bar a scrubber draws
+/// behind its played part (``AVPlayerItem/loadedTimeRanges``).
+public enum StreamingVideoBuffer {
+    /// The item's loaded ranges as sorted, merged fractions of `duration` in 0...1.
+    public static func fractions(loaded: [CMTimeRange], duration: CMTime) -> [ClosedRange<Double>] {
+        let total = duration.seconds
+        guard total.isFinite, total > 0 else { return [] }
+        var spans = loaded.compactMap { range -> ClosedRange<Double>? in
+            let start = range.start.seconds, length = range.duration.seconds
+            guard start.isFinite, length.isFinite, length > 0 else { return nil }
+            let lower = min(1, max(0, start / total)), upper = min(1, max(0, (start + length) / total))
+            return lower < upper ? lower...upper : nil
+        }.sorted { $0.lowerBound < $1.lowerBound }
+        var merged: [ClosedRange<Double>] = []
+        for span in spans {
+            if let last = merged.last, span.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, span.upperBound)
+            } else {
+                merged.append(span)
+            }
+        }
+        spans = merged
+        return spans
+    }
+
+    @MainActor
+    public static func fractions(of item: AVPlayerItem?) -> [ClosedRange<Double>] {
+        guard let item else { return [] }
+        return fractions(loaded: item.loadedTimeRanges.map(\.timeRangeValue), duration: item.duration)
+    }
+}

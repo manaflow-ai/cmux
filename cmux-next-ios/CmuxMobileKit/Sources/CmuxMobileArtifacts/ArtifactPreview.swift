@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVKit
+import CmuxStreamingVideo
 import CmuxMobileDesign
 import CmuxSpinner
 import PDFKit
@@ -299,7 +300,9 @@ public struct ArtifactPreview: View {
     /// text get a local copy), the page for a link; nothing for folders.
     nonisolated static func shareItem(for content: ArtifactContent, artifact: TerminalArtifact) -> URL? {
         switch content {
-        case .file(let url), .quickLook(let url): return url
+        // A streamed video has no file to share until it is read whole.
+        case .file(let url): return StreamingVideo.isStream(url) ? nil : url
+        case .quickLook(let url): return url
         case .ownedFile(let file, _): return file.url
         case .web(let url): return url
         case .image(let data), .pdf(let data): return try? ArtifactLocalCopy.write(data, for: artifact)
@@ -425,7 +428,8 @@ struct AutoplayVideo: View {
         VideoPlayer(player: player)
             .background(.black)
             .onAppear {
-                let player = AVPlayer(url: url)
+                // Every video plays through CmuxStreamingVideo: a large one streams as it plays.
+                let player = StreamingVideo.player(for: url)
                 self.player = player
                 player.play()
             }
