@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49722104341",
+  "recorded_at": "2026-12-16T05:10:25Z",
+  "reason": "cmux-tui 2eaf1ecfb905 changes the image's cmux-tui (pinned 9e542a175d16)",
+  "dry_run": false,
+  "cmux_tui": "2eaf1ecfb905389f150bb2c50702af4cfaaa878d",
+  "fixes": [
+    {
+      "sha": "695070ad50b2cf5d3467319f63c399b116374620",
+      "mergedAt": "2026-12-16T04:42:11Z",
+      "subject": "cmux-tui-core: cut the kept shown title without a string slice (#85202)"
+    },
+    {
+      "sha": "0e857aed6f69722a3b816e217fb6e56e9adc0a8d",
+      "mergedAt": "2026-12-16T04:35:29Z",
+      "subject": "acpmux placement: a CI runner takes no agent session (#85167)"
+    },
+    {
+      "sha": "f8a9b60cf246d86a795ab71be7a4ac97f9c69e94",
+      "mergedAt": "2026-12-16T04:27:10Z",
+      "subject": "acpmux claude_keep: append to the kept transcript through home_fs (#85060)"
+    },
+    {
+      "sha": "5c65fb40484bc2909055c061891990de9d62f213",
+      "mergedAt": "2026-12-15T20:15:54-08:00",
+      "subject": "perf(sidebar-doc): O(log B) B-tree block index and O(1) section/tail-live patching in ViewCache (#85138)"
+    },
+    {
+      "sha": "05e4ae20d9cc7807784587cc7a5b4aada4d89d47",
+      "mergedAt": "2026-12-16T04:14:09Z",
+      "subject": "acpmux: picker contract's reply-path rows for pi and grok carry a sign-in on file (#85170)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T05:10:25Z",
+    "snapshot_id": "sh-ed4065b38847487fb2da31568d294fd5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49722104341): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4b92296e1ad5c37b9efd6b22cb6e95ca667d6a32",
+    "image": "cloud-native-auto-2eaf1ecf-49722104341-1",
+    "revision": "ci-49722104341-1",
+    "at": "2026-12-16T05:10:25Z"
+  },
+  "rolled_back": false
+}
