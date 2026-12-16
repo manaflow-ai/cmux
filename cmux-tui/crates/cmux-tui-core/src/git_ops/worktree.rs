@@ -54,7 +54,7 @@ const MAX_SUFFIX: usize = 99;
 const DEFAULT_ADMISSION_BUDGET_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 
 /// A started create, as the journal keeps it.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Attempt {
     pub(super) root: PathBuf,
     pub(super) branch: String,
