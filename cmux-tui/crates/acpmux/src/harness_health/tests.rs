@@ -98,7 +98,7 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
     assert_eq!(
         login(subject("agy-work", "antigravity", &[("GEMINI_HOME", "/Users/me/agy work")], None)),
         Some(
-            "GEMINI_HOME='/Users/me/agy work' agy acp --login --gemini-dir '/Users/me/agy work'"
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 GEMINI_HOME='/Users/me/agy work' agy acp --login --gemini-dir '/Users/me/agy work'"
                 .into()
         )
     );

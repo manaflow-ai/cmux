@@ -27,7 +27,10 @@ pub(crate) fn signed_in(_cli: &Cli, agent: Agent, store: &Path) -> bool {
         std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
     };
     match agent {
-        Agent::Antigravity => antigravity_token_paths(store).iter().any(|path| has_file(path)),
+        Agent::Antigravity => {
+            antigravity_token_paths(store).iter().any(|path| has_file(path))
+                || super::antigravity_keychain::present(store)
+        }
         Agent::Gemini => has_file(&store.join("oauth_creds.json")),
         _ => false,
     }
@@ -41,7 +44,14 @@ pub(crate) fn read(_cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
         .unwrap_or(Value::Null);
     let active = text(listed.get("active"));
     let own = match agent {
-        Agent::Antigravity => antigravity_token_paths(store).iter().find_map(|f| token_email(f)),
+        Agent::Antigravity => antigravity_token_paths(store)
+            .iter()
+            .find_map(|f| token_email(f))
+            .or_else(|| {
+                super::antigravity_keychain::present(store)
+                    .then(|| super::antigravity_keychain::email(store))
+                    .flatten()
+            }),
         _ => token_email(&store.join("oauth_creds.json")),
     };
     let email = own.or_else(|| active.clone());

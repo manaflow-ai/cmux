@@ -24,6 +24,7 @@ import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./lazyScreens";
 import { signsInInPlace } from "./localAccountSignIn";
 import { mergeScopedTargetAuth, resolveQuickTabAuth } from "./modelPickerState";
+import { resolveBuiltinAccountDisplay, resolveRouteAccountDisplay } from "./modelPickerAccountsState";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -1646,8 +1647,15 @@ function Columns({
   const canAdd = !!addAccount && !!addFamily;
   const builtinId = builtinConnectionIdForFamily(addFamily);
   const builtinMeta = addFamily ? accounts.list?.builtins?.[addFamily] : undefined;
-  const customBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
+  const rawCustomBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
   const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
+  const builtinFallbackDisplay = resolveBuiltinAccountDisplay({
+    customLabel: rawCustomBuiltinLabel,
+    email: builtinEmail,
+    signIn,
+    fallbackName: hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"),
+  });
+  const customBuiltinLabel = builtinFallbackDisplay.effectiveCustom;
   const login = customBuiltinLabel || builtinEmail || t("picker.harnessLogin");
   const builtinFace: Face | undefined =
     (customBuiltinLabel || builtinEmail) && builtinId
@@ -1694,37 +1702,41 @@ function Columns({
       undefined;
     if (group.primary.kind === "route") {
       const choice = group.primary.account;
-      const name = custom || defaultAccountLabel(choice.id, choice.name, email);
-      const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
       const kind =
         choice.kind === "direct-api-key" || choice.kind === "claude-token"
           ? kindLabel(choice.kind)
           : kindLabel(choice.kind) === "Subscription"
             ? undefined
             : kindLabel(choice.kind);
+      const resolved = resolveRouteAccountDisplay({
+        defaultLabel: defaultAccountLabel(choice.id, choice.name, email),
+        customLabel: custom,
+        email,
+        kindLabel: kind,
+      });
       return {
-        name,
-        detail: emailDiffers ? email : kind,
+        name: resolved.name,
+        detail: resolved.detail,
         kind,
-        face: faceOf({ ...choice, name }, name),
+        face: faceOf({ ...choice, name: resolved.name }, resolved.name),
         apiKey: choice.kind === "direct-api-key",
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
-    const name = custom || defaultBuiltin;
-    const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
-    const signInDiffers = !!signIn && name.trim().toLowerCase() !== signIn.trim().toLowerCase();
-    // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : (custom || email) && signInDiffers ? signIn : undefined;
+    const resolved = resolveBuiltinAccountDisplay({
+      customLabel: custom,
+      email,
+      signIn,
+      fallbackName: hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"),
+    });
     const groupFace: Face =
-      custom || email
-        ? { id: builtinId ?? name, name }
+      resolved.effectiveCustom || email
+        ? { id: builtinId ?? resolved.name, name: resolved.name }
         : signIn
           ? faceOf(undefined, signIn)
           : (routeFace ?? faceOf(undefined, login));
     return {
-      name,
-      detail,
+      name: resolved.name,
+      detail: resolved.detail,
       kind: undefined,
       face: groupFace,
       apiKey: false,
@@ -1734,10 +1746,15 @@ function Columns({
   const fallbackRouteEmail = activeAccount
     ? activeAccount.email?.trim() || accountEmails[activeAccount.id]?.trim() || undefined
     : undefined;
-  const fallbackActiveLabel = activeAccount
-    ? accountLabels[activeAccount.id]?.trim() ||
-      defaultAccountLabel(activeAccount.id, activeAccount.name, fallbackRouteEmail)
+  const fallbackRouteDisplay = activeAccount
+    ? resolveRouteAccountDisplay({
+        defaultLabel: defaultAccountLabel(activeAccount.id, activeAccount.name, fallbackRouteEmail),
+        customLabel: accountLabels[activeAccount.id]?.trim(),
+        email: fallbackRouteEmail,
+        kindLabel: kindLabel(activeAccount.kind),
+      })
     : undefined;
+  const fallbackActiveLabel = fallbackRouteDisplay?.name;
   const shortAccountBrand = addFamily === "claude" ? "Claude" : addFamily === "codex" ? "Codex" : ownerName;
   const emptyAccountLabel = shortAccountBrand ? `No ${shortAccountBrand} account` : t("picker.notSignedIn");
   const face: Face | undefined = planAccount
@@ -1769,21 +1786,13 @@ function Columns({
     : showAccountsForOwner && activeAccount
       ? kindLabel(activeAccount.kind)
       : undefined;
-  const fallbackEmailDiffers =
-    !!fallbackRouteEmail && faceName.trim().toLowerCase() !== fallbackRouteEmail.trim().toLowerCase();
   const activeSub = planAccount
     ? undefined
     : activeGroupInfo
       ? activeGroupInfo.detail
       : showAccountsForOwner && activeAccount
-        ? fallbackEmailDiffers
-          ? fallbackRouteEmail
-          : activeKind
-        : customBuiltinLabel
-          ? (builtinEmail ?? signIn)
-          : builtinEmail
-            ? signIn
-            : undefined;
+        ? fallbackRouteDisplay?.detail
+        : builtinFallbackDisplay.detail;
   const activeApiKey = activeGroupInfo
     ? activeGroupInfo.apiKey
     : showAccountsForOwner && activeAccount?.kind === "direct-api-key";

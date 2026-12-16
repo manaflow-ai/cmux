@@ -87,14 +87,17 @@ pub(crate) fn login_command(
     let home = home.display().to_string();
     let safe = home.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c));
     let home = if safe { home } else { format!("'{}'", home.replace('\'', r"'\''")) };
-    // agy ignores the environment setting alone. The built-in terminal sign-in must
-    // use the same store as account/sign_in and the chat launch.
+    // agy ignores GEMINI_HOME alone and prefers macOS Keychain over --gemini-dir unless
+    // file token storage is forced, so terminal sign-in for an added account must set both
+    // to write into that account's store instead of clobbering the default login's keychain.
     if var == "GEMINI_HOME"
         && command.starts_with("agy acp")
         && !command.contains("--gemini-dir")
         && !command.contains("--gemini_dir")
     {
-        return Some(format!("{var}={home} {command} --gemini-dir {home}"));
+        return Some(format!(
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 {var}={home} {command} --gemini-dir {home}"
+        ));
     }
     Some(format!("{var}={home} {command}"))
 }
