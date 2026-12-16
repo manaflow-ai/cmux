@@ -22,6 +22,7 @@ from . import incremental as inc
 from . import metrics
 from . import platform_env as penv
 from . import waterfall as wf
+from .arms import PolicyRefused
 from .mcp import McpClient
 from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
 
@@ -566,7 +567,7 @@ def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, tria
         tr = Transcript(error=f"{type(e).__name__}: {e}")
         verdict = {"success": False, "checks": [], "refused": False,
                    "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
-        if isinstance(e, armsmod.PolicyRefused):
+        if isinstance(e, PolicyRefused):
             policy_refused = str(e).splitlines()[0][:200]
     finally:
         for stage, cleanup in (("fixture_cleanup", env.teardown), ("policy_restore", armsmod.restore_policy)):
