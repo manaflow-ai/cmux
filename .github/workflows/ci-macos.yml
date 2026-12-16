@@ -4715,14 +4715,21 @@ jobs:
       # the same helper identity a fresh build would install.
       - name: Resolve Release cmux-tui producer identity
         id: release-tui
+        # The two attestation reads are the release's own provenance check, so they spend the job-token
+        # reserve the gh shim (scripts/ci/api_call_log/gh) holds back from routine jobs, and a spent hour
+        # waits for its reset (gh_budget_wait.sh, at most 20 minutes in this 60-minute job) instead of
+        # failing: run 49763534014's release-build failed here at once with "this token's hour has 0 core
+        # calls left, held for NIGHTLY attest and publish".
         env:
           GH_TOKEN: ${{ github.token }}
+          API_CALL_LOG_RESERVE: "on"
+          GH_BUDGET_WAIT_MAX_SECONDS: "1200"
         run: |
           set -euo pipefail
           latest_url="https://files.cmux.com/cmux-tui/latest/manifest.json"
           latest_manifest="$RUNNER_TEMP/cmux-tui-release-latest-manifest.json"
           curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 3 --retry-all-errors --retry-connrefused "$latest_url" -o "$latest_manifest"
-          gh attestation verify "$latest_manifest" \
+          bash scripts/ci/gh_budget_wait.sh attestation verify "$latest_manifest" \
             --repo manaflow-ai/cmux \
             --signer-workflow manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml >&2
           commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$latest_manifest")"
@@ -4730,7 +4737,7 @@ jobs:
           manifest_url="https://files.cmux.com/cmux-tui/$commit/manifest.json"
           manifest="$RUNNER_TEMP/cmux-tui-release-manifest.json"
           curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 3 --retry-all-errors --retry-connrefused "$manifest_url" -o "$manifest"
-          gh attestation verify "$manifest" \
+          bash scripts/ci/gh_budget_wait.sh attestation verify "$manifest" \
             --repo manaflow-ai/cmux \
             --signer-workflow manaflow-ai/cmux/.github/workflows/cmux-tui-artifacts.yml \
             --source-digest "$commit" >&2
