@@ -8,6 +8,10 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      reuse_rc_helper:
+        description: "Use an attested universal helper from this RC branch on an exact build-input match"
+        type: boolean
+        default: false
       prepare_tag:
         description: "Optional intended public tag (vX.Y.Z) for a signed, unpublished handoff"
         type: string
@@ -89,11 +93,13 @@ jobs:
   build-ghostty-cli-helper:
     needs: pick-sign-runner
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    # The pinned Ghostty uses Zig 0.16.0, which links both slices on the same Xcode
+    # as the RC build. Request that capability without a size restriction. Keep
+    # the explicit override and use the original pool on a rerun. The stable
+    # repository ID scopes this to manaflow-ai/cmux, even among sibling forks.
     permissions:
-      contents: write
-      attestations: write
-      id-token: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+      contents: read
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || github.repository_id == '1144115288' && github.run_attempt == 1 && fromJSON('["cmux-mac","xcode-27.2"]') || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     timeout-minutes: 20
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -115,6 +121,7 @@ jobs:
           # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
           # Pin the helper source to the release event, even for a branch dispatch.
           ref: ${{ github.sha }}
+          persist-credentials: false
           submodules: recursive
 
       - name: Install zig
@@ -136,11 +143,26 @@ jobs:
           key: zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}
           restore-keys: zig-packages-
 
+      - name: Verify the RC helper inputs, attestation and slices
+        id: rc-verify
+        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/')
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/cmux-next/release_ghostty_stage.py restore
+
       - name: Build universal Ghostty CLI helper
+        env:
+          CMUX_SKIP_ZIG_BUILD: "0"
+          CMUX_DISABLE_GHOSTTY_HELPER_CACHE: "1"
         run: |
           set -euo pipefail
           mkdir -p ghostty-cli-helper
-          ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
+          if [[ '${{ steps.rc-verify.outputs.hit }}' != true ]]; then
+            CMUX_SKIP_ZIG_BUILD=0 CMUX_DISABLE_GHOSTTY_HELPER_CACHE=1 \
+              ./scripts/build-ghostty-cli-helper.sh --universal --output ghostty-cli-helper/ghostty
+          fi
           # One arch per -verify_arch call: the cv2 VM images ship llvm-lipo, even as /usr/bin/lipo, and it
           # reads a second arch as a second input ("-verify_arch requires exactly one input file", runs
           # 48169577968 and 48193442812). Apple lipo takes the same one-arch form.
@@ -363,8 +385,8 @@ jobs:
       RELEASE_VARIANT: ${{ matrix.variant }}
       NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
     # Build the app on macOS 26 so SDK-gated SwiftUI Liquid Glass code compiles
-    # into stable releases. The real universal Ghostty CLI helper is built on
-    # macOS 15 above because Zig 0.15.2 cannot link it on macOS 26.
+    # into stable releases. All variants install the same verified universal
+    # Ghostty CLI helper built above at the release SHA.
     # Import the Apple Developer ID intermediate chain into the build keychain
     # below so signing does not depend on mutable runner login-keychain state.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
