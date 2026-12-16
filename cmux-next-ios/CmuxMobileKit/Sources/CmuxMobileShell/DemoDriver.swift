@@ -408,6 +408,12 @@ struct DemoDriver {
             shell.tab = .chief
             let codex = ProcessInfo.processInfo.environment["CMUX_MOBILE_START_TAB"] == "t-codex"
             shell.chiefPath.append(AgentChatDestination(workspaceID: codex ? "ws-web" : "ws-cmux", tabID: codex ? "t-codex" : "t-claude"))
+        case "new-chat-workspaces":
+            // The same agent tabs no one sent a message in, opened from the Workspaces list: each
+            // workspace's agent page is a new chat ("What should Claude do?"; NewChatOpenShiftUITests).
+            let script = DemoStartScript("bound")
+            AgentSessionDirectory.shared.makeSource = { summary in script.source(for: summary) }
+            shell.tab = .workspaces
         case "harness-switch":
             // What's New clip (2026-12-05-iphone-switch-agent-and-fork): an empty Claude Code tab on a
             // Mac that also offers Codex; its picker's pick of Codex's model makes Codex the chat's agent.

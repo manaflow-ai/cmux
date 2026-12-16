@@ -88,7 +88,9 @@ if os.environ.get("FAKE_AGY_NO_LOG") != "1":
         f.write("I1210 server.go:1486] Language server listening on random port at %d for HTTP\n"
                 % server.server_port)
 
+STEER_MODE = os.environ.get("FAKE_AGY_STEER") == "1"
 pending = []
+seen = []
 for line in sys.stdin:
     try:
         msg = json.loads(line)
@@ -102,10 +104,27 @@ for line in sys.stdin:
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-1"}})
     elif method == "session/prompt":
+        blocks = msg.get("params", {}).get("prompt", [])
+        text = " ".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+        seen.append(text)
+        if STEER_MODE and pending:
+            # Mirror real `agy acp` mid-turn steering: immediately resolve the earlier open
+            # prompt with `end_turn` and keep the running turn open under the newest prompt.
+            while pending:
+                send({"jsonrpc": "2.0", "id": pending.pop(0), "result": {"stopReason": "end_turn"}})
+            record("steer " + text)
         pending.append(mid)
-        update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
-        send({"jsonrpc": "2.0", "method": "session/update",
-              "params": {"sessionId": "agy-1", "update": update}})
+        if STEER_MODE and "FINISH" in text:
+            reply = "done:" + ",".join(seen)
+            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}}
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
+            send({"jsonrpc": "2.0", "id": pending.pop(), "result": {"stopReason": "end_turn"}})
+            seen.clear()
+        else:
+            update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working"}}
+            send({"jsonrpc": "2.0", "method": "session/update",
+                  "params": {"sessionId": "agy-1", "update": update}})
     elif method == "session/cancel":
         record("session/cancel")
         if IGNORE_SESSION_CANCEL:

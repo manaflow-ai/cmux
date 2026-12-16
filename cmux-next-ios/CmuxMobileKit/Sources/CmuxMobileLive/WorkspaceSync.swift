@@ -790,6 +790,12 @@ public final class WorkspaceSync {
                     await closeFailedClient(client)
                     return
                 }
+                // A Mac that could not answer the place (it restarted) is told which rows are held.
+                if case .stale = caught, let before { caught = await caughtUpHolding(client, before, at: "bind") }
+                guard self.client === client, !Task.isCancelled else {
+                    await closeFailedClient(client)
+                    return
+                }
                 switch caught {
                 // `behind`: the rows held, in the Mac's order; the refresh after this bind asks the rest.
                 case .whole(let merged, _), .behind(let merged, _):
@@ -1696,6 +1702,9 @@ public final class WorkspaceSync {
                     // A phone that holds the Mac's rows and a place in its changes asks what changed
                     // past it (`catchUp`): a few rows, not the whole list again.
                     var caught: WorkspaceProjection.CaughtUp = snapshots ? try await catchUp(client, projection) : .stale
+                    // A place the Mac cannot answer (it restarted): told which rows are held, it
+                    // sends the ones that differ (`caughtUpHolding`), not the list.
+                    if snapshots, case .stale = caught { caught = await caughtUpHolding(client, projection, at: "refresh") }
                     // A row the Mac's order names and the next catch-up does not bring either is
                     // not one on its way: the list is read whole.
                     if case .behind = caught, behind {
@@ -2038,7 +2047,14 @@ public final class WorkspaceSync {
     nonisolated static func listCapabilities(_ defaults: UserDefaults = .standard) -> [String] {
         var words: [String] = []
         if defaults.string(forKey: "devswitch.workspaces.omitEmpty") != "off" { words.append(omitEmptyCapability) }
-        if defaults.string(forKey: "devswitch.workspaces.slim") != "off" { words.append(slimRowsCapability) }
+        let slim = defaults.string(forKey: "devswitch.workspaces.slim")
+        if slim != "off" { words.append(slimRowsCapability) }
+        // Both: a daemon that knows the second answers it, an older one the first.
+        if slim != "off", slim != "v1" {
+            words.append(slimRowsV2Capability)
+            // Its rows with their digests (`WorkspaceSync+Held.swift`), unless `workspaces.have` is off.
+            if defaults.string(forKey: "devswitch.workspaces.have") != "off" { words.append(rowDigestCapability) }
+        }
         return words
     }
 
@@ -2052,6 +2068,14 @@ public final class WorkspaceSync {
     /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
     /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
     nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
+    /// The second slim row (cmux-tui `tree_json::slim2_fields`): the slim row without each terminal's identity
+    /// (`terminal_id`, `terminal_incarnation`, `terminal_resource_id`), `short_id` and `content_resource_id`, and with
+    /// a parked tab as the tab it becomes. A terminal the Mac starts lazily changes no row of it (after a daemon
+    /// restart those rows were 249 KB of catch-up for 1,002 workspaces). The phone names a tab's terminal by the
+    /// tab instead (`DaemonTree.terminalTabs`, `terminalByTabCapability`).
+    nonisolated static let slimRowsV2Capability = "list-workspaces-slim-v2"
+    /// The daemon's capability for `resolve-terminal {tab}`: where a tab is now and the terminal it shows.
+    nonisolated static let terminalByTabCapability = "terminal-by-tab-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"

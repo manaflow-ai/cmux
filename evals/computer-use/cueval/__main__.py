@@ -34,7 +34,9 @@ def main(argv=None) -> int:
     for name in ("run", "prereg"):
         r = sub.add_parser(name, help="run agent task evals" if name == "run" else "write a pre-registration file")
         r.add_argument("--arms", default="cmux-cu,cua-driver-0.38.0")
-        r.add_argument("--agent", choices=["claude", "codex"], default="claude")
+        # claude and codex are driven from here; any other name is an agent that does each trial itself
+        # (runner.run_external: it reads OUT/logs/external/task.json and writes done.json)
+        r.add_argument("--agent", default="claude")
         r.add_argument("--model", required=True)
         r.add_argument("--trials", type=int, default=5)
         r.add_argument("--tasks", help="comma list of task ids (default: every task of the split on this platform)")
