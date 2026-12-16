@@ -360,7 +360,7 @@ impl Cli {
             .filter(|v| !v.is_empty())
     }
 
-    fn home(&self) -> PathBuf {
+    pub(crate) fn home(&self) -> PathBuf {
         self.var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default()
     }
 
