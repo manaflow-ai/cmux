@@ -819,7 +819,6 @@
 		};
 		CE7A00000000000000000049 /* Pack markdown-viewer libraries */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -827,15 +826,18 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/scripts/cmux-next/pack-markdown-libraries.py",
+				"$(SRCROOT)/Resources/markdown-viewer",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/markdown-viewer",
 			);
 			name = "Pack markdown-viewer libraries";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_TEMP_DIR)/pack-markdown-libraries.stamp",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Mermaid, Ondine and Vega stored xz-packed in the app, unpacked on first use (CMUX-570; PackedResource.swift).\n# After Resources: Xcode copies the markdown-viewer folder whole, then this replaces those files with <name>.xz.\nexec /usr/bin/env python3 \"${SRCROOT}/scripts/cmux-next/pack-markdown-libraries.py\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/markdown-viewer\" --cache \"${TARGET_TEMP_DIR}/packed-markdown-libraries\"\n";
+			shellScript = "# Mermaid, Ondine and Vega stored xz-packed in the app, unpacked on first use (CMUX-570; PackedResource.swift).\n# After Resources: Xcode copies the markdown-viewer folder whole, then this replaces those files with <name>.xz.\n# Runs when the script, the source folder or the copied folder changes (a re-copy brings raw files back); the stamp records the run.\nset -e\nrm -f \"${TARGET_TEMP_DIR}/pack-markdown-libraries.stamp\"\n/usr/bin/env python3 \"${SRCROOT}/scripts/cmux-next/pack-markdown-libraries.py\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/markdown-viewer\" --cache \"${TARGET_TEMP_DIR}/packed-markdown-libraries\"\nmkdir -p \"${TARGET_TEMP_DIR}\"\ntouch \"${TARGET_TEMP_DIR}/pack-markdown-libraries.stamp\"\n";
 		};
 		CE7A00000000000000000018 /* Bundle Ghostty resources */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -906,7 +908,6 @@
 		};
 		CE7A0000000000000000004A /* Pack webviews-app chunks */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -914,15 +915,20 @@
 			);
 			inputPaths = (
 				"$(SRCROOT)/scripts/cmux-next/pack-webviews-chunks.py",
+				"$(SRCROOT)/Resources/markdown-viewer/webviews-app",
+				"$(SRCROOT)/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/markdown-viewer/webviews-app",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane",
 			);
 			name = "Pack webviews-app chunks";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_TEMP_DIR)/pack-webviews-chunks.stamp",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\n# The viewers' lazy chunks stored raw-deflated in the app, inflated in memory when a page asks (CMUX-570).\n# After Resources: Xcode copies webviews-app whole, then this replaces each chunk with <name>.deflate\n# (CEFShim cmux_page_packed.h for Chromium, CmuxNextPages PagePackedFile.swift for WebKit and the live loop).\n/usr/bin/env python3 -I \"${SRCROOT}/scripts/cmux-next/pack-webviews-chunks.py\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/markdown-viewer/webviews-app\"\n# The agent pane's chunks too (KaTeX, emoji data, the editors), loaded when used; its own handler, Chromium's and acpmux's read the packed copy.\nexec /usr/bin/env python3 -I \"${SRCROOT}/scripts/cmux-next/pack-webviews-chunks.py\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane\"\n";
+			shellScript = "set -e\n# Runs when the script, a source folder or a copied folder changes (a re-copy brings raw chunks back); the stamp records the run.\nrm -f \"${TARGET_TEMP_DIR}/pack-webviews-chunks.stamp\"\n# The viewers' lazy chunks stored raw-deflated in the app, inflated in memory when a page asks (CMUX-570).\n# After Resources: Xcode copies webviews-app whole, then this replaces each chunk with <name>.deflate\n# (CEFShim cmux_page_packed.h for Chromium, CmuxNextPages PagePackedFile.swift for WebKit and the live loop).\n/usr/bin/env python3 -I \"${SRCROOT}/scripts/cmux-next/pack-webviews-chunks.py\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/markdown-viewer/webviews-app\"\n# The agent pane's chunks too (KaTeX, emoji data, the editors), loaded when used; its own handler, Chromium's and acpmux's read the packed copy.\n/usr/bin/env python3 -I \"${SRCROOT}/scripts/cmux-next/pack-webviews-chunks.py\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane\"\nmkdir -p \"${TARGET_TEMP_DIR}\"\ntouch \"${TARGET_TEMP_DIR}/pack-webviews-chunks.stamp\"\n";
 		};
 		CE7A00000000000000000043 /* Bundle MediaRemote adapter */ = {
 			isa = PBXShellScriptBuildPhase;
