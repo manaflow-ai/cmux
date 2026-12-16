@@ -30,7 +30,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 
 SCHEMA_VERSION = "cmux-release-toolchain-preflight/v1"
-DEFAULT_BUDGET_SECONDS = 4.5
+DEFAULT_BUDGET_SECONDS = 15.0
 REQUIRED_RUST_TARGETS: tuple[str, ...] = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 
@@ -500,12 +500,23 @@ def _check_xcode_notary_stapler(
         if found.returncode != 0 or not tool_path:
             missing_tools.append(tool)
             continue
-        ver = run_cmd([xcrun, tool, "--version"], remaining_fn())
-        ver_line = (ver.stdout.strip() or ver.stderr.strip()).splitlines()[0] if (ver.stdout.strip() or ver.stderr.strip()) else ""
-        if ver.returncode != 0:
-            missing_tools.append(f"{tool} (unrunnable: {ver_line or ver.returncode})")
+        if tool == "stapler":
+            # Apple stapler has no --version flag: invoking it without args prints
+            # "Usage: stapler staple ..." and exits 64 (EX_USAGE) without calling Apple.
+            ver = run_cmd([xcrun, "stapler"], remaining_fn())
+            combined = f"{ver.stdout}\n{ver.stderr}".strip()
+            ver_line = combined.splitlines()[0] if combined else ""
+            if ver.returncode == 0 or (ver.returncode == 64 and "usage: stapler" in combined.lower()):
+                versions.append("stapler=ok")
+            else:
+                missing_tools.append(f"{tool} (unrunnable: {ver_line or ver.returncode})")
         else:
-            versions.append(f"{tool}={ver_line or 'ok'}")
+            ver = run_cmd([xcrun, tool, "--version"], remaining_fn())
+            ver_line = (ver.stdout.strip() or ver.stderr.strip()).splitlines()[0] if (ver.stdout.strip() or ver.stderr.strip()) else ""
+            if ver.returncode != 0:
+                missing_tools.append(f"{tool} (unrunnable: {ver_line or ver.returncode})")
+            else:
+                versions.append(f"{tool}={ver_line or 'ok'}")
 
     for sys_tool in ("hdiutil", "spctl", "codesign"):
         if not which(sys_tool):

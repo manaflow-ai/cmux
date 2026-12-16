@@ -1568,9 +1568,10 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
   expect(btn!.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter");
   expect(btn!.querySelector("span")?.textContent?.trim()).toBe("composer.queueStopAndSend");
+  expect(btn!.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
   const hint = btn!.querySelector("kbd.ui-key-hint");
   expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
-  expect(hint?.textContent).toBe("⌘↩");
+  expect(hint?.textContent).toBe("⌘return");
   // The action and what it stops are separate parts of the wrapping hover card.
   expect(btn!.hasAttribute("title")).toBe(false);
   expect(await tooltipOn(btn!)).toEqual({
@@ -1590,7 +1591,7 @@ test("when the harness cannot steer mid-turn, the row action says Stop & send wh
   const menuItems = await openMenu(container, "p-1");
   expect(menuItems[0]).toBe("composer.queueStopAndSend");
   const stopMenuShortcut = dom!.window.document.querySelector('[role="menuitem"] .ui-menu-shortcut kbd.ui-key-hint');
-  expect(stopMenuShortcut?.textContent).toBe("⌘↩");
+  expect(stopMenuShortcut?.textContent).toBe("⌘return");
 
   // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer: its
   // tooltip goes at once, and the button stays the same element.
@@ -1888,4 +1889,44 @@ test("Stop & send stays pending across the queue-to-transcript handoff before th
   expect(edits).toEqual([{ op: "steer" }]);
   await act(async () => finish(true));
   expect(host.querySelector(".cv-user__send-now")).toBeNull();
+});
+
+test("transcript-rendered Stop & send omits the clashing steer arrow and uses unified KeyHint text beside copy/edit/delete", async () => {
+  const container = installDom();
+  const target = dom!.window.document.createElement("div");
+  dom!.window.document.body.appendChild(target);
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={[{ id: "p-tx", prompt: "follow up" }]}
+          chat="c"
+          running={true}
+          canSteer={false}
+          transcriptTarget={target}
+          t={t}
+          onChange={async () => true}
+          onCancelEdit={async () => true}
+          onRemove={async () => true}
+        />,
+      );
+    });
+    const stopBtn = target.querySelector<HTMLButtonElement>(".cv-user__stop-send")!;
+    expect(stopBtn).not.toBeNull();
+    expect(stopBtn.querySelector('svg[data-icon="composer.steer"]')).toBeNull();
+    const hint = stopBtn.querySelector("kbd.ui-key-hint");
+    expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
+    expect(hint?.textContent).toBe("⌘return");
+    const hoverIcons = [...target.querySelectorAll<SVGSVGElement>(".cv-user__queued-hover svg[data-icon]")].map(
+      (svg) => [svg.dataset.icon, svg.getAttribute("width")],
+    );
+    expect(hoverIcons).toEqual([
+      ["action.copy", "16"],
+      ["action.edit", "16"],
+      ["action.delete", "16"],
+    ]);
+  } finally {
+    target.remove();
+  }
 });
