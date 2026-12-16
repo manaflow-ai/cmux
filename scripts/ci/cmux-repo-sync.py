@@ -25,7 +25,12 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-POINTER_PATH = ROOT / "scripts" / "cmux-next" / "web-ota-pointer.py"
+POINTER_CANDIDATES = (
+    ROOT / "scripts" / "cmux-next" / "web-ota-pointer.py",
+    pathlib.Path("/usr/lib/cmux/web-ota-pointer.py"),
+    pathlib.Path(__file__).resolve().with_name("web-ota-pointer.py"),
+)
+POINTER_PATH = next((path for path in POINTER_CANDIDATES if path.is_file()), POINTER_CANDIDATES[0])
 PURPOSE = "cmux-linux-repository"
 CHANNELS = ("stable", "nightly", "feat-cmux-next")
 FILES_HOST = "files.cmux.com"
@@ -402,8 +407,8 @@ def _default_pointer(channel):
     return f"https://{FILES_HOST}/linux/rpm/{channel}/repository.json"
 
 
-def _next_line(channel, cache):
-    return f"run cmux-repo-sync.py --channel {channel} --cache {cache}"
+def _next_line(channel, keys, cache):
+    return f"run cmux-repo-sync.py --channel {channel} --keys {keys} --cache {cache}"
 
 
 def main(argv=None):
@@ -424,7 +429,7 @@ def main(argv=None):
         return 0
     except SyncError as error:
         print(f"cmux-repo-sync: {error}", file=sys.stderr)
-        print(f"next: {_next_line(args.channel, args.cache)}", file=sys.stderr)
+        print(f"next: {_next_line(args.channel, args.keys, args.cache)}", file=sys.stderr)
         return 1
 
 

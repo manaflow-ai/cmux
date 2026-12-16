@@ -86,6 +86,13 @@ REPO_SYNC_SERVICE_PATH = "/usr/lib/systemd/system/cmux-repo-sync.service"
 REPO_SYNC_TIMER_PATH = "/usr/lib/systemd/system/cmux-repo-sync.timer"
 DNF4_PLUGIN_PATH = "/etc/dnf/plugins/cmux-repo-sync.py"
 DNF5_ACTION_PATH = "/etc/dnf/libdnf5-plugins/actions.d/cmux-repo-sync.conf"
+REPO_SYNC_BIN_PATH = "/usr/bin/cmux-repo-sync"
+REPO_SYNC_POINTER_PATH = "/usr/lib/cmux/web-ota-pointer.py"
+REPO_SYNC_KEYS_PATH = "/usr/share/cmux/web-update-keys.json"
+REPO_SYNC_SOURCE = os.path.join(ROOT, "scripts", "ci", "cmux-repo-sync.py")
+REPO_SYNC_POINTER_SOURCE = os.path.join(ROOT, "scripts", "cmux-next", "web-ota-pointer.py")
+REPO_SYNC_KEYS_SOURCE = os.path.join(ROOT, "Packages", "macOS", "CmuxNext", "Sources", "CmuxNextUpdater",
+                                     "Resources", "web-update-keys.json")
 # The package entries a release file names per target, beside the binaries (design section 2).
 PACKAGES = ("deb", "rpm")
 FILES = "https://files.cmux.com/cmux-tui/"
@@ -194,7 +201,7 @@ def package_resources(release, out):
          "After=network-online.target\n\n"
          "[Service]\n"
          "Type=oneshot\n"
-         "ExecStart=/usr/bin/cmux-repo-sync\n", 0o644),
+         f"ExecStart={REPO_SYNC_BIN_PATH} --channel {channel} --keys {REPO_SYNC_KEYS_PATH}\n", 0o644),
         ("cmux-repo-sync.timer", REPO_SYNC_TIMER_PATH,
          "[Unit]\n"
          "Description=Refresh the signed cmux RPM repository daily\n\n"
@@ -212,7 +219,7 @@ def package_resources(release, out):
          "class CmuxRepoSync(dnf.Plugin):\n"
          "    name = \"cmux-repo-sync\"\n\n"
          "    def config(self):\n"
-         "        result = subprocess.run([\"/usr/bin/cmux-repo-sync\", \"--check\"],\n"
+         f"        result = subprocess.run([\"{REPO_SYNC_BIN_PATH}\", \"--channel\", \"{channel}\", \"--keys\", \"{REPO_SYNC_KEYS_PATH}\", \"--check\"],\n"
          "                                capture_output=True, text=True)\n"
          "        if result.returncode:\n"
          "            message = (result.stderr or result.stdout).strip()\n"
@@ -220,7 +227,7 @@ def package_resources(release, out):
         ("cmux-repo-sync.conf", DNF5_ACTION_PATH,
          "[cmux-repo-sync]\n"
          "when=repos_configured\n"
-         "command=/usr/bin/cmux-repo-sync --check\n"
+         f"command={REPO_SYNC_BIN_PATH} --channel {channel} --keys {REPO_SYNC_KEYS_PATH} --check\n"
          "raise_error=1\n", 0o644),
     ]
     rendered = []
@@ -230,6 +237,11 @@ def package_resources(release, out):
             f.write(body)
         os.chmod(source, mode)
         rendered.append({"src": source, "dst": destination, "type": "config", "file_info": {"mode": mode}})
+    rendered.extend([
+        {"src": REPO_SYNC_SOURCE, "dst": REPO_SYNC_BIN_PATH, "file_info": {"mode": 0o755}},
+        {"src": REPO_SYNC_POINTER_SOURCE, "dst": REPO_SYNC_POINTER_PATH, "file_info": {"mode": 0o644}},
+        {"src": REPO_SYNC_KEYS_SOURCE, "dst": REPO_SYNC_KEYS_PATH, "file_info": {"mode": 0o644}},
+    ])
     return rendered
 
 

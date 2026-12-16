@@ -98,7 +98,8 @@ class NfpmConfig(Base):
             "/etc/apt/sources.list.d/cmux.list", "/etc/yum.repos.d/cmux.repo",
             "/var/lib/cmux/rpm/.cmux-cache", "/usr/lib/systemd/system/cmux-repo-sync.service",
             "/usr/lib/systemd/system/cmux-repo-sync.timer", "/etc/dnf/plugins/cmux-repo-sync.py",
-            "/etc/dnf/libdnf5-plugins/actions.d/cmux-repo-sync.conf",
+            "/etc/dnf/libdnf5-plugins/actions.d/cmux-repo-sync.conf", "/usr/bin/cmux-repo-sync",
+            "/usr/lib/cmux/web-ota-pointer.py", "/usr/share/cmux/web-update-keys.json",
         })
         unit = open(dst["/usr/lib/systemd/system/cmux-host.service"]["src"]).read()
         self.assertIn("ExecStart=/usr/bin/cmux host run", unit)
@@ -112,26 +113,37 @@ class NfpmConfig(Base):
         self.assertIn("gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-cmux", rpm_repo)
         self.assertEqual(open(dst["/var/lib/cmux/rpm/.cmux-cache"]["src"]).read(), "channel=feat-cmux-next\n")
         service = open(dst["/usr/lib/systemd/system/cmux-repo-sync.service"]["src"]).read()
-        self.assertIn("ExecStart=/usr/bin/cmux-repo-sync", service)
+        self.assertIn("ExecStart=/usr/bin/cmux-repo-sync --channel feat-cmux-next --keys "
+                      "/usr/share/cmux/web-update-keys.json", service)
         timer = open(dst["/usr/lib/systemd/system/cmux-repo-sync.timer"]["src"]).read()
         self.assertIn("OnUnitActiveSec=1d", timer)
         dnf4 = open(dst["/etc/dnf/plugins/cmux-repo-sync.py"]["src"]).read()
-        self.assertIn('"/usr/bin/cmux-repo-sync", "--check"', dnf4)
+        self.assertIn('"/usr/bin/cmux-repo-sync", "--channel", "feat-cmux-next", "--keys", '
+                      '"/usr/share/cmux/web-update-keys.json", "--check"', dnf4)
         self.assertIn("raise dnf.exceptions.Error", dnf4)
         dnf5 = open(dst["/etc/dnf/libdnf5-plugins/actions.d/cmux-repo-sync.conf"]["src"]).read()
         self.assertIn("when=repos_configured", dnf5)
+        self.assertIn("command=/usr/bin/cmux-repo-sync --channel feat-cmux-next --keys "
+                      "/usr/share/cmux/web-update-keys.json --check", dnf5)
         self.assertIn("raise_error=1", dnf5)
         self.assertNotIn("/usr/share/keyrings/cmux-archive-keyring.gpg", dst)
+        self.assertEqual(dst["/usr/bin/cmux-repo-sync"]["file_info"]["mode"], 0o755)
+        self.assertEqual(open(dst["/usr/bin/cmux-repo-sync"]["src"]).read(),
+                         open(os.path.join(ROOT, "scripts", "ci", "cmux-repo-sync.py")).read())
+        self.assertEqual(open(dst["/usr/lib/cmux/web-ota-pointer.py"]["src"]).read(),
+                         open(POINTER).read())
+        self.assertEqual(open(dst["/usr/share/cmux/web-update-keys.json"]["src"]).read(),
+                         open(os.path.join(ROOT, "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json")).read())
         for resource in dst.values():
             if resource["dst"].startswith(("/etc/", "/usr/lib/systemd/system/", "/var/lib/")):
                 self.assertEqual(resource["file_info"]["mode"], 0o644, resource["dst"])
-        # The one maintainer script only launches the upgrade drain (Postinst below); nothing enables the unit.
+        self.assertIn("systemctl enable cmux-repo-sync.timer", open(POSTINST).read())
         self.assertEqual(set(config["scripts"]), {"postinstall"})
         script = open(config["scripts"]["postinstall"]).read()
         self.assertIn(f"package-upgraded --version '{VERSION}'", script)  # the version it marks pending
         self.assertNotIn("@VERSION@", script)
         self.assertEqual(script, open(POSTINST).read().replace("@VERSION@", VERSION))
-        self.assertNotIn("enable", script.replace("disabled", ""))
+        self.assertNotIn("enable cmux-host", script)
         self.assertEqual(config["mtime"], "2026-11-22T12:00:00Z")  # reruns build the same bytes
         if os.environ.get("NFPM"):
             for packager in ("deb", "rpm"):
@@ -195,6 +207,7 @@ class Postinst(unittest.TestCase):
         os.makedirs(self.stub)
         os.makedirs(self.systemd)
         self.calls = os.path.join(self.tmp, "calls")
+        self.systemctl_calls = os.path.join(self.tmp, "systemctl-calls")
         # What linux-archive.py's render_postinst writes for a package version.
         self.script = os.path.join(self.tmp, "postinst.sh")
         with open(self.script, "w") as f:
@@ -204,6 +217,12 @@ class Postinst(unittest.TestCase):
         path = os.path.join(self.stub, "systemd-run")
         with open(path, "w") as f:
             f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.calls}"\nexit {exit_code}\n')
+        os.chmod(path, 0o755)
+
+    def stub_systemctl(self, exit_code=0):
+        path = os.path.join(self.stub, "systemctl")
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.systemctl_calls}"\nexit {exit_code}\n')
         os.chmod(path, 0o755)
 
     def postinst(self, *args, systemd=True):
@@ -227,9 +246,13 @@ class Postinst(unittest.TestCase):
 
     def test_a_fresh_install_starts_nothing(self):
         self.stub_systemd_run()
+        self.stub_systemctl()
         for args in (("configure", ""), ("configure",), ("1",)):  # deb install, rpm install
             self.assertEqual(self.postinst(*args).returncode, 0)
         self.assertEqual(self.launched(), [])
+        self.assertEqual(open(self.systemctl_calls).read().splitlines(), [
+            "enable cmux-repo-sync.timer", "enable cmux-repo-sync.timer", "enable cmux-repo-sync.timer",
+        ])
 
     def test_no_systemd_or_a_failed_launch_never_fails_the_install(self):
         self.stub_systemd_run(exit_code=1)
