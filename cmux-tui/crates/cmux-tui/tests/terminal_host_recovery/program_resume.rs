@@ -983,25 +983,6 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
     kill_pane_shell_and_host(&harness, &pane.terminal_id);
     wait_for_new_incarnation(&harness, &pane.terminal_id, &pane.incarnation);
     let surface = new_surface_of(&harness, &pane.terminal_id);
-    let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
-    loop {
-        let text = screen(&harness, surface);
-        let after = text.rsplit_once("session restored").map(|(_, tail)| tail).unwrap_or_default();
-        if after.contains("first-buffer-marker") && after.contains("second-buffer-marker") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Neovim did not come back with both buffers (prefilled {:?}): {text}\ndaemon: {}",
-            respawn_prefills(&harness, &pane.terminal_id),
-            daemon_stderr(&harness)
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(
-        respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str),
-        Some("program")
-    );
     // The resumed Neovim reports again, for its own new pid and the same
     // session file.
     let held =
@@ -1011,6 +992,32 @@ fn neovim_reports_resumes_after_a_crash_and_clears_on_quit() {
                 && held[0]["owner_pid"].as_u64() != Some(nvim_pid)
         });
     assert_eq!(argv_of(&held[0]), argv, "the resumed Neovim changed its session file");
+    assert_eq!(
+        respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str),
+        Some("program")
+    );
+    // Ask the resumed Neovim itself which files it has open. Its full-screen
+    // UI covers the restore banner, and the restored screen still shows the
+    // old Neovim's text, so the screen alone proves nothing.
+    send_line(
+        &harness.socket,
+        surface,
+        "\u{1b}:echo 'open=' . join(sort(map(getbufinfo({'buflisted':1}), {_, b -> fnamemodify(b.name, ':t')})), ',') . ' windows=' . winnr('$')",
+    );
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
+    loop {
+        let text = screen(&harness, surface);
+        if text.contains("open=first.txt,second.txt windows=2") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Neovim did not come back with both buffers in a split (prefilled {:?}): {text}\ndaemon: {}",
+            respawn_prefills(&harness, &pane.terminal_id),
+            daemon_stderr(&harness)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     // A quit the person asks for clears the record and removes the session.
     send_line(&harness.socket, surface, "\u{1b}:qa!");
