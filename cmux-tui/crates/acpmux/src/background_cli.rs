@@ -11,8 +11,11 @@
 //!
 //! Work a person waits on never queues here: [`Asker::Person`] takes no slot, and a background
 //! run a person then waits on (a check or an update already holding its lock) stops queueing
-//! once [`PersonWaits`] counts a waiter ([`Gate::slot_unless`]). Order is by events only: a slot
-//! frees when the run before it ends, never after a fixed wait.
+//! once [`PersonWaits`] counts a waiter ([`Gate::slot_unless`]). A slot frees when the run before
+//! it ends; an ACP model probe gives its slot back sooner, after [`STARTUP_WINDOW`]
+//! ([`hold_for_startup`]): past its start a probe that has not answered waits on the network, and
+//! one that hung to its 60 s bound kept every probe queued behind it waiting too (about 25
+//! harnesses at a launch, four of them hanging: Antigravity's list came 7 minutes late).
 
 use std::sync::LazyLock;
 
@@ -76,6 +79,33 @@ impl Gate {
             biased;
             () = person.arrived() => None,
             slot = self.slots.acquire() => slot.ok(),
+        }
+    }
+}
+
+/// How long a run under [`hold_for_startup`] keeps its slot at most: an agent CLI's busy start
+/// (node or bun loading, its first config and auth reads) is over within a few seconds, and
+/// Antigravity's `agy acp` answers its whole probe in about 11 s.
+pub const STARTUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Runs `run` holding `slot` until it ends or `window` passes, whichever is first; then it goes
+/// on without the slot, so the next queued start begins. `None` (a person's run) runs as it is.
+/// A run dropped early (its caller's own bound) drops the slot with it.
+pub async fn hold_for_startup<F: std::future::Future>(
+    slot: Option<tokio::sync::SemaphorePermit<'_>>,
+    window: std::time::Duration,
+    run: F,
+) -> F::Output {
+    let Some(slot) = slot else {
+        return run.await;
+    };
+    tokio::pin!(run);
+    tokio::select! {
+        biased;
+        out = &mut run => out,
+        () = tokio::time::sleep(window) => {
+            drop(slot);
+            run.await
         }
     }
 }

@@ -90,6 +90,42 @@ async fn a_queued_background_start_runs_once_a_person_waits_on_it() {
     assert!(gate.slot_unless(Asker::Background, &person).now_or_never().flatten().is_some());
 }
 
+/// A launch queued about 25 model probes on one slot; four hung to their 60 s bound, and
+/// Antigravity's waited 7 minutes for its turn. A hung CLI now keeps its slot only for the
+/// startup window: the next queued start begins then, not when the hung one ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_cli_frees_its_slot_after_the_startup_window() {
+    use std::time::{Duration, Instant};
+    let gate: &'static Gate = Box::leak(Box::new(Gate::new(1)));
+    let window = Duration::from_millis(400);
+    let held = gate.slot(Asker::Background).await;
+    let began = Instant::now();
+    // A CLI that never answers (a harness hanging on the network).
+    let mut hung_cli = tokio::process::Command::new("sleep");
+    hung_cli.arg("30").kill_on_drop(true);
+    let mut child = hung_cli.spawn().expect("sleep starts");
+    let hung = tokio::spawn(async move {
+        hold_for_startup(held, window, async move { child.wait().await }).await
+    });
+    let next = tokio::time::timeout(Duration::from_secs(10), gate.slot(Asker::Background))
+        .await
+        .expect("the next start waited on the hung CLI past the startup window");
+    let waited = began.elapsed();
+    assert!(next.is_some());
+    assert!(waited >= window, "the slot was given back before the startup window: {waited:?}");
+    assert!(!hung.is_finished(), "the hung CLI still runs, without the slot");
+    // A run that ends inside the window gives its slot back at its end.
+    let quick_began = Instant::now();
+    let out = hold_for_startup(next, Duration::from_secs(30), async { 7 }).await;
+    assert_eq!(out, 7);
+    assert!(gate.slot(Asker::Background).now_or_never().flatten().is_some());
+    assert!(quick_began.elapsed() < Duration::from_secs(5));
+    // A person's run holds nothing.
+    assert_eq!(hold_for_startup(None, window, async { 1 }).await, 1);
+    hung.abort();
+}
+
 #[test]
 fn the_background_mark_is_this_threads_and_ends_with_the_job() {
     assert!(!on_background_thread());
