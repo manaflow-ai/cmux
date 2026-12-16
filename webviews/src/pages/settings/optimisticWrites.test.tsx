@@ -174,6 +174,13 @@ test("every control on every Settings page shows its new value before the host a
     }
   }
   for (const sample of samples) report(sample);
+  // CMUX_SETTINGS_SWEEP_OUT: also write the samples there (the audit's before/after table).
+  if (process.env.CMUX_SETTINGS_SWEEP_OUT) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(process.env.CMUX_SETTINGS_SWEEP_OUT, JSON.stringify(samples));
+  }
+  // CMUX_SETTINGS_SWEEP_REPORT_ONLY=1: measure a tree without asserting (a base build's numbers).
+  if (process.env.CMUX_SETTINGS_SWEEP_REPORT_ONLY === "1") return;
   // The sweep reached the page's controls (a page that stopped drawing them would pass vacuously).
   expect(samples.length).toBeGreaterThan(60);
   for (const kind of ["switch", "menu", "slider", "radio"])
@@ -272,6 +279,11 @@ test("every schema row's write is in the page state when set returns, history re
     if (!Object.is(store.getSnapshot().rows.get(row.key)?.value, value)) slow.push(row.key);
     if (tracksAppearance(row.key)) tracked += 1;
   }
+  if (process.env.CMUX_SETTINGS_STORE_OUT) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(process.env.CMUX_SETTINGS_STORE_OUT, JSON.stringify({ rows: schema.rows.length, slow }));
+  }
+  if (process.env.CMUX_SETTINGS_SWEEP_REPORT_ONLY === "1") return store.dispose();
   expect(tracked).toBeGreaterThan(20);
   expect(slow).toEqual([]);
   store.dispose();
