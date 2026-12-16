@@ -103,7 +103,7 @@ struct ShellView: View {
             if let tab = options.initialTab.flatMap(RootTab.init(launchName:)) { shell.tab = RootTab.available(tab, feedEnabled: shell.feedEnabled) }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
                 shell.tab = .settings
-                shell.settingsPath = [page]
+                shell.settingsPath = page.launchPath
             }
             return shell
         }
