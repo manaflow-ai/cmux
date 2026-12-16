@@ -18,7 +18,10 @@ SOURCES = ROOT / "cmux-next-ios" / "CmuxMobileKit" / "Sources"
 # A literal key with nothing after it: `String(localized: "Devices")`, `Text("Devices")`.
 BARE = (
     re.compile(r'String\(localized: "(?:[^"\\]|\\.)*"\)'),
-    re.compile(r'(?<![A-Za-z.])Text\("(?:[^"\\]|\\.)*"\)'),
+    # A Text literal, also with an interpolation that holds quotes of its own (`Text("Turn on \(Text("Settings",
+    # bundle: .module).bold()).")`): the plain pattern stops at the inner quote, so Connect your Mac's
+    # steps 2 and 3 read English on every phone. Two levels of parentheses inside `\( )`.
+    re.compile(r'(?<![A-Za-z.])Text\("(?:[^"\\]|\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|\\.)*"\)'),
     # A literal title is a LocalizedStringKey, looked up in Bundle.main; these take a String instead
     # (`Button(String(localized: "Done", bundle: .module))`). Section and Menu are left out: modules
     # declare nested types of those names.
@@ -140,6 +143,9 @@ def test_patterns() -> None:
     assert bare_lookups('TabsKitMenuItem(title: tab.isPinned ? "Unpin Tab" : "Pin Tab", systemImage: "pin")') != []
     assert bare_lookups('Image(systemName: ws.isPinned ? "pin.slash" : "pin")') == []
     assert bare_lookups('Text(verbatim: isMock ? "Mock" : "None")') == []
+    assert bare_lookups('step(2, Text("Turn on \\(Text("Settings", bundle: .module).fontWeight(.semibold))."))') != []
+    assert bare_lookups('step(2, Text("Turn on \\(Text("Settings", bundle: .module).fontWeight(.semibold)).", bundle: .module))') == []
+    assert bare_lookups('Text("Its tabs close on \\(mac(id).map(name) ?? "the Mac").")') != []
     assert bare_lookups('element.accessibilityValue = "Collapsed"') != []
     assert bare_lookups('element.accessibilityHint = "Shows details"') != []
     assert bare_lookups('hit: hit, label: ["Copy", "Share", "Retry"][index]))') != []

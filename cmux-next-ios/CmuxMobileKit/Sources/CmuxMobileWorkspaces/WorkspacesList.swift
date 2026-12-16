@@ -1203,7 +1203,11 @@ public struct WorkspacesList: View {
                 }
                 Button(String(localized: "Cancel", bundle: .module), role: .cancel) {}
             } message: { ws in
-                Text("Its tabs close on \(mac(ws.macID).map(displayName) ?? "the Mac").")
+                if let name = mac(ws.macID).map(displayName) {
+                    Text("Its tabs close on \(name).", bundle: .module)
+                } else {
+                    Text("Its tabs close on the Mac.", bundle: .module)
+                }
             }
     }
 
