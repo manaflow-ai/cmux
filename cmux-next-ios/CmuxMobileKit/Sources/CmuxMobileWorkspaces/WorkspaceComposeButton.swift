@@ -292,13 +292,13 @@ struct WorkspaceComposeButton: View, Equatable {
             if let mac = target, let options {
                 // 1. Start something new: an agent chat, a terminal, an agent, a browser.
                 newAgentChat
-                ComposeOptionButton(symbol: "apple.terminal", title: "New Terminal Workspace",
-                                    detail: "A shell on \(displayName(mac))") { run { create(.terminal, nil) } }
+                ComposeOptionButton(symbol: "apple.terminal", title: ComposeText.newTerminal,
+                                    detail: ComposeText.newTerminalDetail(displayName(mac))) { run { create(.terminal, nil) } }
                     .accessibilityIdentifier("workspaces.newTerminal")
                 newAgentWorkspace(options)
                 if options.browser {
-                    ComposeOptionButton(symbol: "globe", title: "New Browser Workspace",
-                                        detail: "A web page on \(displayName(mac))") { run { create(.browser, nil) } }
+                    ComposeOptionButton(symbol: "globe", title: ComposeText.newBrowser,
+                                        detail: ComposeText.newBrowserDetail(displayName(mac))) { run { create(.browser, nil) } }
                         .accessibilityIdentifier("workspaces.newBrowser")
                 }
                 // 2. Open a place: a recent folder, or the Mac's folders (where a typed path goes too).
@@ -307,8 +307,8 @@ struct WorkspaceComposeButton: View, Equatable {
                     if !recents.isEmpty { openRecent }
                     if browsesFolders {
                         // Any folder cmux can open on the Mac, after the person's Allow (MacFolderBrowsing).
-                        ComposeOptionButton(symbol: "folder", title: "Browse Folders…",
-                                            detail: "Any folder on \(displayName(mac))") {
+                        ComposeOptionButton(symbol: "folder", title: ComposeText.browseFolders,
+                                            detail: ComposeText.browseFoldersDetail(displayName(mac))) {
                             run { creator.folders.browse(macID: mac.id, macName: displayName(mac)) }
                         }
                         .accessibilityIdentifier("workspaces.browseFolders")
@@ -317,7 +317,7 @@ struct WorkspaceComposeButton: View, Equatable {
                         // The Mac's Open Folder… (⌘O), a typed path: only where the Mac's folders can't
                         // be browsed (Don't Allow, an older Mac). Otherwise it is Browse Folders…'s Go to
                         // Folder…, not a row of its own (Aziz, 2026-12-10).
-                        ComposeOptionButton(symbol: "folder.badge.plus", title: "Open Folder…", detail: "Type a path") {
+                        ComposeOptionButton(symbol: "folder.badge.plus", title: ComposeText.openFolder, detail: ComposeText.openFolderDetail) {
                             run {
                                 folderText = ""
                                 openingFolder = true
@@ -330,8 +330,8 @@ struct WorkspaceComposeButton: View, Equatable {
                 let picksMac = showsMacPicker && macs.count > 1
                 if canNewGroup || picksMac { ComposeOptionDivider() }
                 if canNewGroup {
-                    ComposeOptionButton(symbol: "rectangle.stack.badge.plus", title: "New Workspace Group…",
-                                        detail: "Keep workspaces together") { run(newGroup) }
+                    ComposeOptionButton(symbol: "rectangle.stack.badge.plus", title: ComposeText.newGroup,
+                                        detail: ComposeText.newGroupDetail) { run(newGroup) }
                         .accessibilityIdentifier("workspaces.newGroup")
                 }
                 if picksMac { macPicker(mac) }
@@ -346,9 +346,9 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private var newAgentChat: some View {
         let destinations = Self.ordered(agentDestinations, first: target?.id)
         if !destinations.isEmpty {
-            ComposeDisclosureRow(symbol: "bubble.left.and.bubble.right", title: "New Agent Chat",
-                                 detail: destinations.count == 1 ? "In a folder on \(displayName(destinations[0].mac))"
-                                     : "In a folder on one of your Macs",
+            ComposeDisclosureRow(symbol: "bubble.left.and.bubble.right", title: ComposeText.newAgentChat,
+                                 detail: destinations.count == 1 ? ComposeText.newAgentChatDetail(displayName(destinations[0].mac))
+                                     : ComposeText.newAgentChatDetailAnyMac,
                                  isExpanded: expanded == .agentChat) { toggle(.agentChat) }
                 .accessibilityIdentifier("workspaces.newAgentChatOn")
                 .id(ComposeSection.agentChat)
@@ -382,11 +382,11 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func newAgentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
-            ComposeOptionButton(symbol: CmuxSymbol.agent, title: "New \(Self.agentName(harness)) Workspace",
-                                detail: "\(Self.agentName(harness)) in a terminal", agent: harness) { run { create(.agent(harness), nil) } }
+            ComposeOptionButton(symbol: CmuxSymbol.agent, title: ComposeText.newAgentWorkspace(Self.agentName(harness)),
+                                detail: ComposeText.agentInTerminal(Self.agentName(harness)), agent: harness) { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
-            ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: "New Agent Workspace",
+            ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: ComposeText.newAgentWorkspaceAny,
                                  detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
                                  isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace")
@@ -394,7 +394,7 @@ struct WorkspaceComposeButton: View, Equatable {
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
-                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal", agent: harness) {
+                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: ComposeText.inTerminal, agent: harness) {
                             run { create(.agent(harness), nil) }
                         }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
@@ -408,7 +408,7 @@ struct WorkspaceComposeButton: View, Equatable {
     /// Open Recent: the target Mac's workspace folders, opening in place; each opens as a terminal
     /// workspace there (`cd`), as the Mac's File ▸ Open Recent.
     @ViewBuilder private var openRecent: some View {
-        ComposeDisclosureRow(symbol: "clock.arrow.circlepath", title: "Open Recent",
+        ComposeDisclosureRow(symbol: "clock.arrow.circlepath", title: ComposeText.openRecent,
                              detail: recents.prefix(3).map(Self.folderName).joined(separator: ", "),
                              isExpanded: expanded == .recent) { toggle(.recent) }
             .accessibilityIdentifier("workspaces.openRecent")
@@ -429,7 +429,7 @@ struct WorkspaceComposeButton: View, Equatable {
     /// Where New Workspace creates, under All Macs with several Macs: the row opens in place to the
     /// Macs, the chosen one checked. A pick closes the row, not the panel.
     @ViewBuilder private func macPicker(_ mac: MacDevice) -> some View {
-        ComposeDisclosureRow(symbol: "desktopcomputer", title: "Mac", detail: displayName(mac),
+        ComposeDisclosureRow(symbol: "desktopcomputer", title: ComposeText.mac, detail: displayName(mac),
                              isExpanded: expanded == .mac) { toggle(.mac) }
             .accessibilityIdentifier("workspaces.compose.mac")
             .id(ComposeSection.mac)
@@ -628,8 +628,8 @@ private struct ComposeDisclosureRow: View {
             ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: isExpanded)
         }
         .buttonStyle(ComposeOptionStyle())
-        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-        .accessibilityHint(isExpanded ? "Hides the choices" : "Shows the choices")
+        .accessibilityValue(isExpanded ? ComposeText.expanded : ComposeText.collapsed)
+        .accessibilityHint(isExpanded ? ComposeText.hidesChoices : ComposeText.showsChoices)
     }
 }
 
@@ -933,5 +933,33 @@ struct WorkspaceComposeHost: View {
 /// Code and Codex icons"): a harness with a mark draws it; any other keeps buddy.
 enum ComposeAgentMark {
     static func has(_ harness: String) -> Bool { AgentBrandCatalog.spec(forAgent: harness, pointSize: 16) != nil }
+}
+
+/// The compose panel's words, from the Workspaces catalog. `ComposeOptionLabel` draws a `String`
+/// verbatim, so a literal passed to it never reached any catalog and stayed English in every language.
+enum ComposeText {
+    static var newTerminal: String { String(localized: "mobile.workspaces.compose.newTerminal", defaultValue: "New Terminal Workspace", bundle: .module) }
+    static func newTerminalDetail(_ mac: String) -> String { String(localized: "mobile.workspaces.compose.newTerminal.detail \(mac)", bundle: .module) }
+    static var newBrowser: String { String(localized: "mobile.workspaces.compose.newBrowser", defaultValue: "New Browser Workspace", bundle: .module) }
+    static func newBrowserDetail(_ mac: String) -> String { String(localized: "mobile.workspaces.compose.newBrowser.detail \(mac)", bundle: .module) }
+    static var browseFolders: String { String(localized: "mobile.workspaces.compose.browseFolders", defaultValue: "Browse Folders…", bundle: .module) }
+    static func browseFoldersDetail(_ mac: String) -> String { String(localized: "mobile.workspaces.compose.browseFolders.detail \(mac)", bundle: .module) }
+    static var openFolder: String { String(localized: "mobile.workspaces.compose.openFolder", defaultValue: "Open Folder…", bundle: .module) }
+    static var openFolderDetail: String { String(localized: "mobile.workspaces.compose.openFolder.detail", defaultValue: "Type a path", bundle: .module) }
+    static var newGroup: String { String(localized: "mobile.workspaces.compose.newGroup", defaultValue: "New Workspace Group…", bundle: .module) }
+    static var newGroupDetail: String { String(localized: "mobile.workspaces.compose.newGroup.detail", defaultValue: "Keep workspaces together", bundle: .module) }
+    static var newAgentChat: String { String(localized: "mobile.workspaces.compose.newAgentChat", defaultValue: "New Agent Chat", bundle: .module) }
+    static func newAgentChatDetail(_ mac: String) -> String { String(localized: "mobile.workspaces.compose.newAgentChat.detail \(mac)", bundle: .module) }
+    static var newAgentChatDetailAnyMac: String { String(localized: "mobile.workspaces.compose.newAgentChat.detailAnyMac", defaultValue: "In a folder on one of your Macs", bundle: .module) }
+    static func newAgentWorkspace(_ agent: String) -> String { String(localized: "mobile.workspaces.compose.newAgentWorkspace \(agent)", bundle: .module) }
+    static func agentInTerminal(_ agent: String) -> String { String(localized: "mobile.workspaces.compose.agentInTerminal \(agent)", bundle: .module) }
+    static var newAgentWorkspaceAny: String { String(localized: "mobile.workspaces.compose.newAgentWorkspaceAny", defaultValue: "New Agent Workspace", bundle: .module) }
+    static var inTerminal: String { String(localized: "mobile.workspaces.compose.inTerminal", defaultValue: "In a terminal", bundle: .module) }
+    static var openRecent: String { String(localized: "mobile.workspaces.compose.openRecent", defaultValue: "Open Recent", bundle: .module) }
+    static var mac: String { String(localized: "mobile.workspaces.compose.mac", defaultValue: "Mac", bundle: .module) }
+    static var expanded: String { String(localized: "mobile.workspaces.compose.expanded", defaultValue: "Expanded", bundle: .module) }
+    static var collapsed: String { String(localized: "mobile.workspaces.compose.collapsed", defaultValue: "Collapsed", bundle: .module) }
+    static var hidesChoices: String { String(localized: "mobile.workspaces.compose.hidesChoices", defaultValue: "Hides the choices", bundle: .module) }
+    static var showsChoices: String { String(localized: "mobile.workspaces.compose.showsChoices", defaultValue: "Shows the choices", bundle: .module) }
 }
 #endif
