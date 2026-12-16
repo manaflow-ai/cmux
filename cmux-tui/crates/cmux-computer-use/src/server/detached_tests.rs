@@ -131,7 +131,11 @@ fn attached_only_calls_never_allocate_detached_entries() {
             assert!(d.touch(&format!("attached-{session}"), now, |_| true).is_empty());
         }
         assert!(d.last.is_empty());
-        assert_eq!(d.last.capacity(), 0, "attached calls should leave the detached map unallocated");
+        assert_eq!(
+            d.last.capacity(),
+            0,
+            "attached calls should leave the detached map unallocated"
+        );
         assert!(d.pending.is_empty());
     }
 }

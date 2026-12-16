@@ -260,7 +260,7 @@ fn turning_computer_use_off_or_stopping_the_session_ends_the_recording() {
     assert!(!started.is_error, "{:?}", started.body);
     let id = started.body["recording_id"].as_str().unwrap().to_string();
     let mut config = e.config();
-    config.mode = policy::Mode::Off;
+    config.mode = Mode::Off;
     e.set_config(config);
     let summary = e.recorder.wait(&id).unwrap();
     assert_eq!(summary.ended, "computer_use_off");
@@ -329,11 +329,7 @@ fn recording_readback_respects_session_ownership_and_current_policy() {
     let (_d, e) = rig();
     let owner = ctx();
     let peer = ctx_of("s2");
-    let finished = e.call(
-        &owner,
-        "record",
-        &json!({"seconds": 0.2, "fps": 20, "max_edge": 320}),
-    );
+    let finished = e.call(&owner, "record", &json!({"seconds": 0.2, "fps": 20, "max_edge": 320}));
     assert!(!finished.is_error, "{:?}", finished.body);
     let id = finished.body["recording_id"].as_str().unwrap();
     let read = json!({"action": "read", "recording_id": id});

@@ -54,7 +54,10 @@ export function collectMemberIds(members: readonly StackItem[]): string[] {
   return [...ids];
 }
 
-export function familyForSubscription(conn: ModelConnection, harnessAccount?: ProviderAccount): "claude" | "codex" | null {
+export function familyForSubscription(
+  conn: ModelConnection,
+  harnessAccount?: ProviderAccount,
+): "claude" | "codex" | null {
   if (conn.families[0] === "claude" || harnessAccount?.family === "claude") return "claude";
   if (conn.families[0] === "codex" || harnessAccount?.family === "codex") return "codex";
   return null;
@@ -67,6 +70,15 @@ export function familyForSubscription(conn: ModelConnection, harnessAccount?: Pr
  * accounts remain or a merged group is disconnected, clears local labels/emails, and refreshes
  * both models and harnesses.
  */
+/** Native sign-ins the daemon signs out (`sign_out`): the CLI's own logout, or Gemini CLI's OAuth
+ * file. Antigravity's goes through its own branch above. */
+export const NATIVE_SIGN_OUT_IDS: ReadonlySet<string> = new Set([
+  "grok-native-login",
+  "cursor-native-login",
+  "gemini-login",
+  "muse-native-login",
+]);
+
 export async function disconnectStackMembers({
   store,
   run,
@@ -86,9 +98,44 @@ export async function disconnectStackMembers({
   const allIds = collectMemberIds(members);
 
   for (const member of members) {
+    const row = member.kind === "connection" ? member.connection : member.account;
+    const agy =
+      member.kind === "connection"
+        ? member.connection.id === "antigravity-login" ||
+          (member.connection.kind === "subscription" && member.connection.families.includes("antigravity"))
+        : member.account.family === "antigravity" && !member.account.key;
+    if (!cloud && agy) {
+      const reply = await store.runAccountSignIn({
+        action: row.id === "antigravity-login" ? ACCOUNT_ACTIONS.signOut : ACCOUNT_ACTIONS.remove,
+        account: row.id,
+        provider: "antigravity",
+      });
+      if (!reply.ok || reply.value.error || reply.value.reason) {
+        return {
+          ok: false,
+          error: userMessage(reply.ok ? (reply.value.error ?? reply.value.reason) : reply.error, SETTINGS_SENTENCES),
+        };
+      }
+      continue;
+    }
     if (member.kind === "connection") {
       const conn = member.connection;
-      if (conn.kind === "native-login") continue;
+      if (conn.kind === "native-login") {
+        // The CLI's own sign-in: the daemon runs its logout (`grok logout`, ...).
+        if (cloud || !NATIVE_SIGN_OUT_IDS.has(conn.id) || !conn.signedIn) continue;
+        const reply = await store.runAccountSignIn({
+          action: ACCOUNT_ACTIONS.signOut,
+          account: conn.id,
+          provider: conn.families[0] ?? conn.provider,
+        });
+        if (!reply.ok || reply.value.error || reply.value.reason) {
+          return {
+            ok: false,
+            error: userMessage(reply.ok ? (reply.value.error ?? reply.value.reason) : reply.error, SETTINGS_SENTENCES),
+          };
+        }
+        continue;
+      }
       const live = store.getSnapshot().models?.personal.connections.find((c) => c.id === conn.id);
       const instance = conn.credentialInstance ?? live?.credentialInstance ?? null;
 
