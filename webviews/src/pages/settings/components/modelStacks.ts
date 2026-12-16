@@ -4,6 +4,7 @@ import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
 import type { ModelConnection, ModelDeviceProvider, ProviderAccount } from "../ops";
 import { ENDPOINT_MARK, endpointPresetId, providerById, providerName, type CatalogProvider } from "../providerCatalog";
 import { markOf } from "./modelConnections";
+import { isCloudMachineLogin } from "./modelPlaces";
 
 export type StackLoginMethodId = "browser" | "device" | "token" | "cli" | "key" | "endpoint";
 
@@ -361,7 +362,8 @@ function matchHarnessAccounts(
 
   // Pass 2: structural matches for built-in CLI logins and OpenRouter API keys.
   for (const c of connections) {
-    if (matched.has(c)) continue;
+    // A Cloud machine's sign-in is not an account on this Mac, whatever its kind.
+    if (matched.has(c) || isCloudMachineLogin(c)) continue;
     let found: ProviderAccount | undefined;
     if (c.kind === "claude-login") {
       found = accounts.find((a) => !used.has(a.id) && a.family === "claude" && a.builtin);

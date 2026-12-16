@@ -1,7 +1,7 @@
 import { useSearch } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Skeleton } from "../../../ui/Skeleton";
-import { shallowEqual, useSettingsSelector, useStore } from "../context";
+import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrands.generated";
 import { CLOUD_CHATGPT_SIGN_IN_READY } from "../../../agent-session/shared/cloudModelConnections";
 import {
@@ -13,7 +13,13 @@ import {
 } from "../providerCatalog";
 import type { ModelConnection } from "../ops";
 import { revealRow } from "../keyboard";
-import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
+import {
+  CLOUD_MODELS_ADD_FOCUS,
+  CLOUD_MODELS_FOCUS,
+  MODELS_ADD_FOCUS,
+  type SettingsSearch,
+  sectionHref,
+} from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { IncludedModelsSection } from "./IncludedModelsSection";
@@ -37,6 +43,7 @@ import {
 } from "./modelConnections";
 import { rememberAccountEmails } from "../../shared/accountLabels";
 import { buildProviderStacks, stackRouteForCatalogId, type StackItem, type StackLoginMethodId } from "./modelStacks";
+import { bridgeRoute, allModelConnections, cloudMachineLogins, isCloudMachineLogin, modelPlace } from "./modelPlaces";
 
 type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
@@ -52,11 +59,17 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
   const { models, modelsSettled, harnesses } = useSettingsSelector(
-    (state) => ({ models: state.models, modelsSettled: state.modelsSettled, harnesses: state.harnesses }),
+    (state) => ({
+      models: state.models,
+      modelsSettled: state.modelsSettled,
+      harnesses: state.harnesses,
+    }),
     shallowEqual,
   );
   // Particle is left out while its release flag is off: the Included models section, and every connection
   // that runs Particle's inference (an endpoint the person added at Particle's API; experiments/particleGate.ts).
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const bridge = harnesses?.harnesses.some((h) => h.id === "cloud-v2") ?? false;
   const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
@@ -73,6 +86,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const available = models?.personal.available === true;
   const loading = !available && !modelsSettled;
   const store = useStore();
+  const router = useSettingsRouter();
   const { busy, error, run, clearError } = useModelsRun();
   const [saving, setSaving] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -81,20 +95,30 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [setupVisit, setSetupVisit] = useState<SetupVisit | null>(null);
   const [checkedNamedVisit, setCheckedNamedVisit] = useState<string | null>(null);
   const [formError, setFormError] = useState(false);
-  const [hiddenChatGPTError, setHiddenChatGPTError] = useState<{ code: string; target?: string } | null>(null);
+  const [hiddenChatGPTError, setHiddenChatGPTError] = useState<{
+    code: string;
+    target?: string;
+  } | null>(null);
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const startingDevice = useRef(false);
-  const startingAlternative = useRef<{ cancel: "cancelChatGPT" | "cancelClaudeToken"; dismissed: boolean }>(null);
+  const startingAlternative = useRef<{
+    cancel: "cancelChatGPT" | "cancelClaudeToken";
+    dismissed: boolean;
+  }>(null);
   const locked = busy || saving;
   const allConnections = models?.personal.connections;
   const connections = useMemo(
-    () => (allConnections ?? []).filter((c) => particleOn || !isParticle(c)),
-    [allConnections, particleOn],
+    () =>
+      (allConnections ?? [])
+        .filter((c) => particleOn || !isParticle(c))
+        .map((c) => (bridge && !bridgeRoute(c) ? { ...c, canServeCloud: false, servesCloud: false } : c)),
+    [allConnections, particleOn, bridge],
   );
   const cloudRows = connections.filter(
     (c) =>
+      (!bridge || bridgeRoute(c)) &&
       c.kind !== "native-login" &&
       (isCloudSubscription(c) ||
         (c.canServeCloud ?? c.servesCloud) ||
@@ -116,52 +140,16 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       : undefined
     : models?.claudeLogin;
   const claudeConnected = cloud && claudeLogin?.phase === "connected" && !!claudeLogin.machine;
-  const nativeCloud: ModelConnection | undefined =
-    claudeConnected || (cloud && claudeLogin?.phase === "failed" && claudeLogin.signedIn && claudeLogin.machine)
-      ? {
-          id: "claude-cloud-login",
-          kind: "claude-login",
-          provider: "anthropic",
-          families: ["claude"],
-          label: "Claude Code",
-          signedIn: true,
-          servesCloud: true,
-          enabled: true,
-          email: null,
-          plan: null,
-          defaultFor: [],
-        }
-      : undefined;
-  const nativeGoogleRows: ModelConnection[] = cloud
-    ? (
-        [
-          ["antigravity", "Antigravity", models?.cloudAntigravityLogin],
-          ["gemini", "Gemini", models?.cloudGeminiLogin],
-        ] as const
-      )
-        .filter(([, , login]) => login?.phase === "connected" && !!login.machine)
-        .map(([agent, label]) => ({
-          id: `${agent}-cloud-login`,
-          kind: "subscription",
-          provider: "google",
-          families: [agent],
-          label,
-          signedIn: true,
-          servesCloud: true,
-          enabled: true,
-          email: null,
-          plan: null,
-          defaultFor: [],
-        }))
-    : [];
+  // One list from one source (modelPlaces.ts): Cloud shows the rows that serve Cloud chats, Models every row.
   const displayed = cloud
-    ? [...(nativeCloud ? [nativeCloud] : []), ...nativeGoogleRows, ...routeRows]
-    : [...routeRows, ...connections.filter((c) => c.kind === "native-login")];
+    ? [...cloudMachineLogins(models, claudeLogin), ...routeRows]
+    : allModelConnections(models, connections, cloudOn);
+  const cloudLoginMachine = (cloud ? claudeLogin : models?.cloudClaudeLogin)?.machine;
   const claudeAvailable = models?.claudeCodeAvailable;
   const cloudClaudeMachine = cloud && !namedVisit && claudeLogin?.machineName;
   useEffect(() => {
-    if (!cloud) void store.runHarnesses({ action: "refresh" });
-  }, [cloud, store]);
+    if (!cloud || cloudOn) void store.runHarnesses({ action: "refresh" });
+  }, [cloud, cloudOn, store]);
 
   useEffect(() => {
     if (available && (cloud || claudeAvailable !== false)) {
@@ -196,11 +184,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     store,
   ]);
   useEffect(() => {
-    if (available && cloud) {
+    if (available && cloudOn) {
+      // Models lists the Cloud machine's sign-ins too; the Cloud card checks its Claude one above, for its visit.
+      if (!cloud) void store.runModels({ action: "checkClaudeLogin", cloud: true });
       void store.runModels({ action: "checkGoogleLogin", agent: "antigravity" });
       void store.runModels({ action: "checkGoogleLogin", agent: "gemini" });
     }
-  }, [available, cloud, store]);
+  }, [available, cloud, cloudOn, store]);
   useEffect(() => {
     const discovered: Record<string, string | null> = {};
     for (const c of connections) {
@@ -269,7 +259,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setPickerOpen((focus === add && !family) || !!requestedDisabled);
     const resume = !family && (!focus || (cloud && focus === CLOUD_MODELS_FOCUS));
     const id =
-      !cloudOff && requested && !requestedDisabled && canAddProvider(requested, cloud)
+      !cloudOff && requested && !requestedDisabled && canAddProvider(requested, cloud, bridge)
         ? requested.id
         : resume && devicePending && (!cloud || deviceProvider === "chatgpt")
           ? devicePreset
@@ -424,10 +414,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   };
   const rowRun: Run = (gesture) => {
     setFormError(false);
-    if (gesture.action === "signOutClaude" && cloud && claudeLogin?.machine) {
-      return run({ ...gesture, machine: claudeLogin.machine });
+    // A Cloud machine's sign-in signs out there, from either card.
+    if (gesture.action === "signOutClaude" && gesture.cloud && cloudLoginMachine) {
+      return run({ ...gesture, machine: cloudLoginMachine });
     }
-    if (gesture.action === "signOutGoogleLogin" && cloud) {
+    if (gesture.action === "signOutGoogleLogin") {
       const login = gesture.agent === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
       if (login?.machine) return run({ ...gesture, machine: login.machine });
     }
@@ -496,7 +487,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
 
   const unsupported =
     cloud &&
-    (!requested || !canAddProvider(requested, true)) &&
+    (!requested || !canAddProvider(requested, true, bridge)) &&
     (!family || !cloudRows.some((connection) => servesFamily(connection, family)))
       ? (family ?? requested?.id)
       : undefined;
@@ -577,7 +568,11 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 rowRun={rowRun}
                 panelRun={panelRun}
                 onMove={(connectionId, to) => order(moveId(ids, connectionId, to))}
-                onSetup={pick}
+                onSetup={(next, trigger) =>
+                  next.target && isCloudMachineLogin({ id: next.target })
+                    ? router.history.push(sectionHref("cloud", CLOUD_MODELS_FOCUS))
+                    : pick(next, trigger)
+                }
                 onAction={pick}
               />
             ))}
@@ -596,6 +591,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 <ModelConnectionRow
                   key={key}
                   connection={connection}
+                  place={modelPlace(connection)}
                   index={ids.indexOf(connection.id) >= 0 ? ids.indexOf(connection.id) : index}
                   count={ids.length}
                   tools={models.connectionTools === true}
@@ -635,6 +631,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
             })}
           {available && (
             <ModelProviderPicker
+              bridge={bridge}
               cloud={cloud}
               open={pickerOpen}
               setOpen={setPickerOpen}
