@@ -114,15 +114,24 @@ pub(crate) fn apply(
     harness: &str,
     profile: &mut HarnessProfile,
 ) -> Result<(), RpcError> {
-    let Some(mode) = env.get(KEY) else { return Ok(()) };
-    let mode = checked(Some(mode))?;
-    if harness == CLOUD_V2_PROFILE {
-        return Ok(());
-    }
     // Check the resolved destination after applying account, chat and workspace routes.
     // A custom profile may have the same name as the builtin one.
     let unavailable =
         || RpcError::invalid_params("the selected cmux inference route is unavailable");
+    let builtin_cmux_endpoint = harness == CMUX_MODELS_PROFILE
+        && profile
+            .env
+            .get("ANTHROPIC_BASE_URL")
+            .is_some_and(|url| is_cmux_models_url(url));
+    let Some(mode) = env.get(KEY) else {
+        // The built-in signed endpoint must never fall back to its server default. That default
+        // can select a paid or retained route when a status read was stale or unavailable.
+        return if builtin_cmux_endpoint { Err(unavailable()) } else { Ok(()) };
+    };
+    let mode = checked(Some(mode))?;
+    if harness == CLOUD_V2_PROFILE {
+        return Ok(());
+    }
     if !matches!(harness, CMUX_MODELS_PROFILE | "cmux-models")
         || profile.kind != HarnessKind::ClaudeStdio
         || Kind::of_env(&profile.env) != Some(Kind::Anthropic)

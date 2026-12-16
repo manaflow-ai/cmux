@@ -74,8 +74,7 @@ fn local_route_survives_a_restart_and_reaches_every_claude_launch() {
 fn a_reroute_or_untrusted_profile_cannot_take_a_cmux_mode() {
     let mut env = Env::new();
     let mut p = profile();
-    apply(&env, "cmux", &mut p).unwrap();
-    assert!(!p.env.contains_key("ANTHROPIC_CUSTOM_HEADERS"));
+    assert!(apply(&env, "cmux", &mut p).is_err());
     record(&mut env, Some("cmux-models"), Some(&json!({"inferenceMode": "free"}))).unwrap();
     apply(&env, "cmux-models", &mut p).unwrap();
     assert!(apply(&env, "claude", &mut p).is_err());
