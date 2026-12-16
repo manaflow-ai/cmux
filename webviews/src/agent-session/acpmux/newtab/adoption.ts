@@ -215,8 +215,9 @@ export function useLostSharedPart(
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
   // Start folder is the chat's: an adopt applies it in place (App adoptNewTab).
-  const { inputToken: _a1, omnibar: _a2, start: _a3, ...left } = a;
-  const { inputToken: _b1, omnibar: _b2, start: _b3, ...right } = b;
+  // `parked` only gates `#nt-boot` while in the spare pool and does not change the hydrated screen.
+  const { inputToken: _a1, omnibar: _a2, start: _a3, parked: _a4, ...left } = a;
+  const { inputToken: _b1, omnibar: _b2, start: _b3, parked: _b4, ...right } = b;
   return sameValue(left, right);
 }
 

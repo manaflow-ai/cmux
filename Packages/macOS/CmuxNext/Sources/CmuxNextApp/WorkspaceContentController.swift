@@ -190,7 +190,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         // Observation applies the first snapshot synchronously, including the empty-state view.
         observe()
         for pane in panes.values {
-            if case .agent(let view)? = pane.currentContent, view.model.newTab != nil, view.pageDrawsOverCovers { view.placeMovedChromiumPage(requiringFrame: true) }
+            if case .agent(let view)? = pane.currentContent, view.model.newTab != nil, view.model.hasPainted, view.pageDrawsOverCovers { view.placeMovedChromiumPage(requiringFrame: true) }
         }
         // A Home with no pane yet stays clear until its page is in its dock (HomeDock.revealWhenDocked), never in pieces.
         if workspace.kind == "home", layoutModel.screens.allSatisfy({ $0.panes.isEmpty }) { services.launchReveal.hold(contentView, until: .home) }
