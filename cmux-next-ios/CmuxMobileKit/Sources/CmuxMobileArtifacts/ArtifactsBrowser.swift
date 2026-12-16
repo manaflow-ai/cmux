@@ -205,7 +205,7 @@ public struct ArtifactRow: View {
                 HStack(spacing: 4) {
                     if let detail = artifact.detail, !detail.isEmpty {
                         Text(detail).foregroundStyle(.secondary)
-                        Text("·").foregroundStyle(.tertiary)
+                        Text(verbatim: "·").foregroundStyle(.tertiary)
                     }
                     Text(artifact.reference + (artifact.line.map { ":\($0)" } ?? ""))
                         .foregroundStyle(.secondary)
