@@ -43,6 +43,7 @@ struct TerminalFindOpenFocusTests {
         let window = NSWindow(contentRect: container.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = container
+        window.orderFrontRegardless()
         container.layoutSubtreeIfNeeded()
         return Harness(terminals: terminals, window: window)
     }
