@@ -51,6 +51,7 @@ pub(super) struct KnownTree {
 /// current. With `limit` (`list-workspaces-limit-v1`), the first `limit` workspaces in sidebar
 /// order and `total`, up to a byte budget, from `after` with `next` (`list-workspaces-page-v1`).
 /// Without either, the reply is the same as before they existed, byte for byte.
+#[allow(clippy::too_many_arguments)] // one argument per field of the list-workspaces request
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
     client: u64,
@@ -135,7 +136,7 @@ pub(super) fn cap_whole_list_reply_at(reply: Value, maximum: usize) -> Value {
 /// entries that changed past the client's cursor, or the whole tree with a fresh cursor. A
 /// remote device that must not see some workspaces gets its whole pruned tree with no cursor
 /// (the ring is the daemon's whole tree), so it never holds one to send.
-pub(super) fn list_workspaces_delta(
+fn list_workspaces_delta(
     mux: &Arc<Mux>,
     client: u64,
     lines_written: Option<u64>,
@@ -154,6 +155,74 @@ pub(super) fn list_workspaces_delta(
                 // The catch-up after a snapshot's pages: its order is the pages' (sidebar) order.
                 super::list_workspaces_snapshot::catch_up_order(mux, snapshots, since, &mut reply)?;
             }
+            Ok(reply)
+        }
+    })?;
+    if let Some(lines) = lines_written {
+        reply.set("lines_written_before_read", json!(lines));
+    }
+    Ok(reply)
+}
+
+/// What a `list-workspaces` catch-up is asked from: a cursor (`since`), or the rows the client
+/// holds (`have` with `limit`, which takes precedence).
+pub(super) enum CatchUp<'a> {
+    Since(&'a super::list_workspaces_delta::DeltaCursor),
+    Have(&'a super::list_workspaces_delta::have::Have),
+}
+
+impl<'a> CatchUp<'a> {
+    pub(super) fn of(
+        since: &'a Option<super::list_workspaces_delta::DeltaCursor>,
+        have: &'a Option<super::list_workspaces_delta::have::Have>,
+        limit: Option<usize>,
+    ) -> Option<Self> {
+        match (have, limit) {
+            (Some(have), Some(_)) => Some(Self::Have(have)),
+            _ => since.as_ref().map(Self::Since),
+        }
+    }
+}
+
+/// A catch-up, by what it is asked from. `limit`: the request is a paged one.
+pub(super) fn list_workspaces_catch_up(
+    mux: &Arc<Mux>,
+    client: u64,
+    lines_written: Option<u64>,
+    asked: CatchUp<'_>,
+    limit: bool,
+    shape: super::tree_json::RowShape,
+    snapshots: &super::list_workspaces_snapshot::ListSnapshots,
+) -> anyhow::Result<Value> {
+    match asked {
+        CatchUp::Since(since) => {
+            list_workspaces_delta(mux, client, lines_written, since, limit, shape, snapshots)
+        }
+        CatchUp::Have(have) => {
+            list_workspaces_have(mux, client, lines_written, have, shape, snapshots)
+        }
+    }
+}
+
+/// `list-workspaces {have, limit}` (`list-workspaces-have-v1`, list_workspaces_have.rs): the
+/// rows that differ from the ones the client holds, with the sidebar order and a cursor. A remote
+/// device that must not see some workspaces is answered `since_stale` and reads its pages.
+fn list_workspaces_have(
+    mux: &Arc<Mux>,
+    client: u64,
+    lines_written: Option<u64>,
+    have: &super::list_workspaces_delta::have::Have,
+    shape: super::tree_json::RowShape,
+    snapshots: &super::list_workspaces_snapshot::ListSnapshots,
+) -> anyhow::Result<Value> {
+    let mut reply = super::incognito_remote::list_with_one_view(mux, client, |view| match view {
+        Some(_) => Ok(crate::workspace_delta::stale_reply("", 0)),
+        None => {
+            let mut reply =
+                super::list_workspaces_delta::have::list_workspaces_reply_have(mux, have, shape)?;
+            // The sidebar order, always: no snapshot gave these rows their order.
+            let none = super::list_workspaces_delta::DeltaCursor { epoch: String::new(), seq: 0 };
+            super::list_workspaces_snapshot::catch_up_order(mux, snapshots, &none, &mut reply)?;
             Ok(reply)
         }
     })?;

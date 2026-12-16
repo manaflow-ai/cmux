@@ -30,7 +30,24 @@ export function readPaneNotices(value: unknown): readonly PaneNotice[] {
 }
 
 export function setPaneNotices(value: unknown, view: string | null = null): void {
-  store.set(readPaneNotices(value), view);
+  const next = readPaneNotices(value);
+  const previous = store.get(view);
+  // The host can resend the same normalized notices. Keep the snapshot and wake no reader.
+  if (
+    next.length === previous.length &&
+    next.every((notice, index) => {
+      const old = previous[index]!;
+      return (
+        notice.id === old.id &&
+        notice.title === old.title &&
+        notice.detail === old.detail &&
+        notice.button === old.button &&
+        notice.enabled === old.enabled
+      );
+    })
+  )
+    return;
+  store.set(next, view);
 }
 
 export function paneNotices(view: string | null = null): readonly PaneNotice[] {

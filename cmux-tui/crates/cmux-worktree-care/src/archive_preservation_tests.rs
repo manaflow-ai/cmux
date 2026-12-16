@@ -34,6 +34,7 @@ fn trim_checks_each_output_before_deleting_it() {
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
@@ -82,4 +83,44 @@ fn preservation_refusal_after_archival_keeps_worktree_and_discards_archive() {
     assert_eq!(std::fs::read_to_string(path.join("data")).unwrap(), "uncommitted");
     assert!(store.list().is_empty(), "refused removal must discard its manifest");
     assert!(git(&main, &["for-each-ref", "refs/cmux/archive/"]).is_empty());
+}
+
+#[test]
+fn archive_add_refuses_irreversible_line_endings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "core.safecrlf", "false"]);
+    git(&root, &["config", "core.autocrlf", "false"]);
+    std::fs::write(root.join(".gitignore"), "local.*\n").unwrap();
+    std::fs::write(root.join(".gitattributes"), "*.txt text eol=lf\n*.bin -text\n").unwrap();
+    git(&root, &["add", ".gitignore", ".gitattributes"]);
+    let store = Store::open(tmp.path().join("store")).unwrap();
+    let hooks = empty_hooks(&store).unwrap();
+    let wt = WriteGit { root: &root, overrides: &[], hooks: &hooks };
+    let index = root.join(".git/index");
+    let before = std::fs::read(&index).unwrap();
+    let capture = |name: &str, bytes: &[u8]| {
+        let path = root.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let facts = Facts {
+            git_dir: root.join(".git"),
+            ignored_data: if name.starts_with("local.") { vec![name.into()] } else { Vec::new() },
+            ..Facts::default()
+        };
+        let result = trees(&wt, &facts, &store, "line-endings");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read(&index).unwrap(), before);
+        std::fs::remove_file(path).unwrap();
+        result
+    };
+
+    for name in ["local.txt", "draft.txt"] {
+        let error = capture(name, b"one\r\ntwo\r\n").unwrap_err();
+        assert!(error.contains(name), "{error}");
+    }
+    capture("local.txt", b"one\ntwo\n").unwrap();
+    capture("local.bin", b"one\r\ntwo\r\n").unwrap();
+    assert_eq!(git(&root, &["config", "core.safecrlf"]), "false");
 }

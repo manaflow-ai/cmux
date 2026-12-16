@@ -23,6 +23,7 @@ import { receiveNativeRowToolInvocation } from "./header/nativeRowTools";
 import { setFloatingState } from "./floatingState";
 import { configureNativeSidebarPreviewVariant } from "./sidebarPreview";
 import { setExperimentSwitches } from "../../experiments/switches";
+import { setSuggestedTasks } from "./offer/offersShown";
 import { receivePromptUploadState } from "./promptUploadState";
 import { setComputerUsePreview } from "./computerUse/computerUsePreview";
 import { setComputerUseState } from "./computerUse/computerUseState";
@@ -34,7 +35,21 @@ import { addCloudPreviewPort, seedCloudPreviewPorts } from "./cloudPreviewPorts"
 import { noteChatTheme, SNAPSHOT_WRITE_EVENT } from "./chatSnapshot/live";
 
 import { scopedPageClient } from "./paneView";
-import { bridgeFor } from "./pane/viewBridges";
+import { bridgeFor, queuePendingReveal, type PendingRevealTurn } from "./pane/viewBridges";
+
+function parseRevealTurnEvent(value: unknown): PendingRevealTurn | undefined {
+  if (typeof value === "string") return value.length > 0 ? { turn: value } : undefined;
+  if (typeof value === "object" && value !== null) {
+    const raw = value as { turn?: unknown; tone?: unknown; session?: unknown };
+    if (typeof raw.turn !== "string" || raw.turn.length === 0) return undefined;
+    const tone = typeof raw.tone === "number" && Number.isFinite(raw.tone) ? raw.tone : undefined;
+    const session = typeof raw.session === "string" && raw.session.length > 0 ? raw.session : undefined;
+    return { turn: raw.turn, tone, session };
+  }
+  if (value === undefined || value === null) return undefined;
+  const text = String(value);
+  return text.length > 0 ? { turn: text } : undefined;
+}
 
 export { agentPageOp, callPageHost, pageHostClient, resetPageHostClientForTests } from "./pageHostClient";
 
@@ -108,6 +123,9 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return bridge?.applyPreview?.(event.value === true);
     case "liveTree":
       return bridge?.applyLiveTree?.(event.value === true);
+    case "suggestedTasks":
+      // Direct, like experiments: a push before the chat mounts is kept, and every mounted view redraws.
+      return void setSuggestedTasks(event.value === true);
     case "workflowLabs":
       // Separate from the existing preview environment toggle. The host can opt the
       // experimental workflow summary in without changing preview semantics.
@@ -190,8 +208,13 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
     case "cloudStartProgress":
       // How a Cloud start goes (cloudStartProgress.ts): the page checks every field.
       return chat?.cloudStartProgress?.(event.value);
-    case "revealTurn":
-      return chat?.revealTurn?.(String(event.value));
+    case "revealTurn": {
+      const parsed = parseRevealTurnEvent(event.value);
+      if (!parsed) return;
+      if (chat?.revealTurn) return chat.revealTurn(parsed.turn, parsed.tone, parsed.session);
+      queuePendingReveal(view, parsed);
+      return;
+    }
     case "command":
       return chat?.command?.(String(event.value));
     case "stopTurn":

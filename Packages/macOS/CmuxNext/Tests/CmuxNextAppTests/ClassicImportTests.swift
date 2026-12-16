@@ -33,11 +33,11 @@ struct ClassicImportTests {
     @Test func previewIncludesInterruptedWorkspacesThatWillBeReplaced() {
         let plan = ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 0, cleanupWorkspaces: 2),
                                         bundleID: "com.cmuxterm.app", savedAt: 1, classicRunning: false)
-        let lines = plan.promptLines(atLaunch: false)
+        let lines = plan.promptLines()
         #expect(lines.last == ClassicImportPreviewStrings.interruptedClose(2), "\(lines)")
-        // The launch's prompt says where the import waits; its Cancel reads Not Now.
-        let launch = plan.dialogSpec(atLaunch: true)
-        #expect(launch.lines.last == ClassicImportPreviewStrings.later && launch.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        // One prompt for the launch and Settings › Import: the same lines, and its Cancel reads Not Now.
+        let spec = plan.dialogSpec()
+        #expect(spec.lines == lines && spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
     }
 
     /// What the import left: each workspace's pane trees by name, the SSH
@@ -206,7 +206,8 @@ struct ClassicImportTests {
             return session
         }
         for (tab, name) in [("logs", "api/logs"), ("web", "web"), ("db", "db")] {
-            let screen = imported.probes["split api/\(tab)"] ?? ""
+            let screen = try #require(imported.probes["split api/\(tab)"],
+                                      "missing \(tab); shapes: \(imported.shapes); probes: \(imported.probes); notice: \(imported.notice ?? "none")")
             #expect(screen.contains("saved in \(name)"), "\(tab): \(screen)")
             #expect(screen.components(separatedBy: "saved in ").count == 2, "\(tab) printed another terminal's scrollback: \(screen)")
         }
@@ -261,7 +262,11 @@ struct ClassicImportTests {
                                  stateDirectory: root.appendingPathComponent("state"), installKey: key),
             environment: { home.daemonEnvironment() })
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
+        var environment = AppEnvironment.current([:])
+        // Replay terminals have their own env, supplied by the app rather than the daemon.
+        // Keep their shell and home identical to the daemon's fixture, not the runner's login shell.
+        environment.terminalEnvironment.merge(home.daemonEnvironment()) { _, fixture in fixture }
+        let services = AppServices(environment: environment)
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.onboarding.classicMigrationAtLaunch = false

@@ -93,6 +93,7 @@ final class SidebarUpdateButton: NSView {
     private var isKeyFocused = false { didSet { if isKeyFocused != oldValue { needsDisplay = true } } }
     private var showsKeyFocus: Bool { KeyWindowRepaint.showsFocus(self, focused: isKeyFocused) }
     private lazy var keyRepaint = KeyWindowRepaint(self)
+    private var trackingArea: NSTrackingArea?
     /// A pointer press before this moment (`NSEvent.timestamp`, seconds since boot) is ignored:
     /// the button just took the place of another card's (``ignorePointer(for:)``). Keys and
     /// VoiceOver are never ignored. A stored deadline, no timer: nothing to stop or clean up.
@@ -224,8 +225,7 @@ final class SidebarUpdateButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&trackingArea, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }

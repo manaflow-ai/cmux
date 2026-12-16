@@ -101,6 +101,7 @@ import {
   railEntries,
   sameEntries,
   railShowsOffered,
+  railVisibility,
   type RowTops,
 } from "./model";
 import { type Anchor, type TickRef, tickIndex, prependedBy } from "./threadMinimapModel";
@@ -619,6 +620,9 @@ function ThreadMinimapView({
   /// or two late (React schedules a scroll's render), so the lit band reads it here and follows on
   /// the scroll's own frame. Another session's transcript starts from its own offset.
   const domTop = useRef<{ sessionId?: string; top: number } | undefined>(undefined);
+  /// The offset read at a scroll event, placed by that frame's callback without reading layout again.
+  /// A placement by the transcript in between (`placed` below) is newer and replaces it.
+  const scrollSeenTop = useRef<number | undefined>(undefined);
   /// The band's first turn as of the last commit (kept by the older-turns effect below).
   const anchor = useRef<Anchor | undefined>(undefined);
   /// When a commit adds turns above the anchored one, offsets move by how far its prompt did, and
@@ -704,7 +708,8 @@ function ThreadMinimapView({
   const placement = useRailPlacement(scroller, width, columnWidth, side);
   const edge = placement.reserve + placement.left;
   const [cardFocus, setCardFocus] = useState(false);
-  const railVisible = !placement.overlapsText || railRevealed || domFocus !== undefined || cardFocus || scrubbing;
+  const railState = railVisibility(placement.overlapsText, railRevealed, domFocus !== undefined, cardFocus, scrubbing);
+  const railVisible = railState.interactive;
   // A rail narrower than a magnified tick and its dot (TICK_BOX + 4 px) widens over the text while
   // in use (hovered, focused, scrubbed, revealed) so ticks draw whole; at rest it keeps its gutter.
   const inUse = railRevealed || hovered !== undefined || domFocus !== undefined || cardFocus || scrubbing;
@@ -805,7 +810,8 @@ function ThreadMinimapView({
     const place = () => {
       frame = undefined;
       const { turns: all, tops, total, viewportHeight: height, onScreen: drawn, sessionId: session } = live.current;
-      const top = layoutScrollTop(node);
+      const top = scrollSeenTop.current ?? layoutScrollTop(node);
+      scrollSeenTop.current = undefined;
       domTop.current = { sessionId: session, top };
       restoring.current = undefined;
       if (!live.current.shown) return;
@@ -823,17 +829,19 @@ function ThreadMinimapView({
       // frame paints. Only a scroll that moves the band renders.
       if (!sameBand(next, drawn)) flushSync(() => setBandMoves((count) => count + 1));
     };
-    // One read per frame, in the frame's callbacks, not per scroll event: a trackpad sends several a
-    // frame, and each offset read laid the transcript out again (Leo,
-    // 2026-11-11: "scrolling up is slow and it layout shift and everythng lag"). Asked in the event,
-    // this callback precedes the transcript's own (scrollPacer.ts), so the band draws before that
-    // frame's rows mount. A motion's frame callback has already run: it places at once.
+    // Capture scrollTop once per frame on the capture-phase scroll event (before bubble-phase
+    // virtualizer commits mount new rows and dirty layout), then update the band in rAF without
+    // forcing a synchronous layout read inside the animation frame callback.
     let frame: number | undefined;
     const scrolled = () => {
-      if (frame === undefined) frame = requestAnimationFrame(place);
+      if (frame === undefined) {
+        scrollSeenTop.current = layoutScrollTop(node);
+        frame = requestAnimationFrame(place);
+      }
     };
     const moved = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
+      scrollSeenTop.current = undefined;
       place();
     };
     // Captured, so it runs before the transcript's scroll handler and that render finds the band
@@ -894,6 +902,9 @@ function ThreadMinimapView({
       const node = scroller.current;
       if (!node) return;
       const top = settled ?? layoutScrollTop(node);
+      // This placement is newer than the offset a scroll event saved for the coming frame: that frame
+      // places from it, still with no layout read (the transcript calls this on each of its scroll events).
+      scrollSeenTop.current = top;
       // The chat's height as this commit laid it out; a token the rail did not render for changed it.
       const layoutNow = sourceNow.current.current?.layout;
       if (layoutNow) live.current.total = layoutNow.totalHeight;
@@ -1884,12 +1895,13 @@ function ThreadMinimapView({
               "--acpmux-minimap-lit": lit,
               "--acpmux-minimap-mark": mark.bar,
               "--acpmux-minimap-mark-dot": mark.dot,
+              visibility: railState.rendered ? "visible" : "hidden",
               ...(incomingLook.dim === false ? {} : { "--acpmux-minimap-incoming": incomingLook.dim }),
             } as React.CSSProperties
           }
           data-hovering={hovered !== undefined || undefined}
           data-text-press={textPress || undefined}
-          data-occluded={!railVisible || undefined}
+          data-occluded={railState.occluded || undefined}
           // The `dimmed` gutter arm (gutter.experiment.ts) draws the occluded rail faint, not hidden.
           data-dim={(placement.gutterArm === "dimmed" && !railVisible) || undefined}
           // Whether a short gutter shortens resting ticks (restTick.experiment.ts, threadMinimap.css).

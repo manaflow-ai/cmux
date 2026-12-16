@@ -8,7 +8,7 @@ public import CoreGraphics
 /// row and steps the inset from `space3` to `space4`. Pure, so a test lays out every density.
 public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     /// The app density's tokens the sidebar builds on.
-    public struct Base: Equatable, Sendable, Encodable {
+    public struct Base: Hashable, Sendable, Encodable {
         public var rowHeight: CGFloat
         public var space1: CGFloat
         public var space2: CGFloat
@@ -44,11 +44,22 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     public let density: SidebarDensity
     public let textSize: SidebarTextSize
     public let base: Base
+    /// Pure `DesignCore` reply cache (`Metrics.memo.core` for ``current``); nil falls back to direct calls.
+    let cache: DesignCore.Cache?
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.density == rhs.density && lhs.textSize == rhs.textSize && lhs.base == rhs.base
+    }
 
     public init(density: SidebarDensity, textSize: SidebarTextSize, base: Base) {
+        self.init(density: density, textSize: textSize, base: base, cache: nil)
+    }
+
+    init(density: SidebarDensity, textSize: SidebarTextSize, base: Base, cache: DesignCore.Cache?) {
         self.density = density
         self.textSize = textSize
         self.base = base
+        self.cache = cache
     }
 
     public var isComfortable: Bool { density == .comfortable }
@@ -74,7 +85,7 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     /// workspace rows by a detail line (pinned rows were too short, Lawrence 2026-11-04). Compact and
     /// Comfortable keep their own.
     public var band: SidebarRowTokens {
-        density == .expanded ? SidebarRowTokens(density: .comfortable, textSize: textSize, base: base) : self
+        density == .expanded ? SidebarRowTokens(density: .comfortable, textSize: textSize, base: base, cache: cache) : self
     }
     /// Rows inset from the sidebar edge (and, outside ``matchesCodex``, their content from the row edge).
     public var horizontalInset: CGFloat { isComfortable ? base.space4 : base.space3 }
@@ -109,9 +120,13 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     /// The sidebar's cards at this density: the rows' inset and text, a title line's room above and
     /// below it as a row gives its text, a button one row tall less the rows' gap, the rows' corner
     /// on the button and that corner plus the padding on the card (nested radii; `tokens.chrome_sidebar_row`).
-    public var card: SidebarCardMetrics { row(pageZoom: 1)?.card ?? SidebarCardMetrics(paddingX: horizontalInset, paddingY: base.space2,
-        gap: base.space1, cornerRadius: base.cornerRadius, titleSize: titleSize, noteSize: captionSize, buttonHeight: rowHeight,
-        buttonPaddingX: horizontalInset, buttonRadius: base.cornerRadius, closeSide: rowHeight) } // radius-allow: the row's own corner
+    public var card: SidebarCardMetrics {
+        var metrics = row(pageZoom: 1)?.card ?? SidebarCardMetrics(paddingX: horizontalInset, paddingY: base.space2,
+            gap: base.space1, cornerRadius: base.cornerRadius, titleSize: titleSize, noteSize: captionSize, buttonHeight: rowHeight,
+            buttonPaddingX: horizontalInset, buttonRadius: base.cornerRadius, closeSide: rowHeight) // radius-allow: the row's own corner
+        metrics.pxCache = cache
+        return metrics
+    }
 
     /// The gap between two list rows as the sidebar stacks them: ``rowGap`` at every density
     /// (`SidebarDensityTokens.rowSpacing`, plans/cmux-next/sidebar-owner.md "2 pt between list rows").
@@ -126,7 +141,7 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
     }
 
     /// The `tokens.chrome_sidebar_*` request: these tokens (and the page zoom the row's CSS reads).
-    struct Ask: Encodable {
+    struct Ask: Encodable, Hashable, Sendable {
         var density, textSize: String
         var base: Base
         var pageZoom: CGFloat = 1
@@ -134,9 +149,13 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
 
     func ask(pageZoom: CGFloat = 1) -> Ask { Ask(density: density.rawValue, textSize: textSize.rawValue, base: base, pageZoom: pageZoom) }
 
-    private struct Row: Decodable { var card: SidebarCardMetrics, rowCss: [[String]] }
+    private struct Row: Decodable, Sendable { var card: SidebarCardMetrics, rowCss: [[String]] }
 
-    private func row(pageZoom: CGFloat) -> Row? { DesignCore.value("tokens.chrome_sidebar_row", ask(pageZoom: pageZoom), as: Row?.self, else: nil) }
+    private func row(pageZoom: CGFloat) -> Row? {
+        let request = ask(pageZoom: pageZoom)
+        if let cache { return cache.value("tokens.chrome_sidebar_row", request, as: Row?.self, else: nil) }
+        return DesignCore.value("tokens.chrome_sidebar_row", request, as: Row?.self, else: nil)
+    }
 
     /// The app's tokens now (`Metrics`, `Typography`) under the sidebar's settings.
     @MainActor public static var current: SidebarRowTokens { Metrics.memo.sidebarRow.value { uncachedCurrent } }
@@ -147,7 +166,7 @@ public nonisolated struct SidebarRowTokens: Equatable, Sendable {
                         body: Typography.sidebarTitle.pointSize, caption: Typography.caption.pointSize,
                         isCodexDensity: Metrics.tokens.usesDefaultRowFill,
                         rowCornerRadius: Metrics.tokens.tokens["rowCornerRadius"].map { Metrics.scale(CGFloat($0)) })
-        return SidebarRowTokens(density: sections.density, textSize: sections.textSize, base: base)
+        return SidebarRowTokens(density: sections.density, textSize: sections.textSize, base: base, cache: Metrics.memo.core)
     }
 }
 
@@ -166,6 +185,18 @@ public nonisolated struct SidebarCardMetrics: Equatable, Sendable, Decodable {
     public var buttonRadius: CGFloat
     /// The native x's side.
     public var closeSide: CGFloat
+    var pxCache: DesignCore.Cache?
+
+    private enum CodingKeys: String, CodingKey {
+        case paddingX, paddingY, gap, cornerRadius, titleSize, noteSize, buttonHeight, buttonPaddingX, buttonRadius, closeSide
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.paddingX == rhs.paddingX && lhs.paddingY == rhs.paddingY && lhs.gap == rhs.gap
+            && lhs.cornerRadius == rhs.cornerRadius && lhs.titleSize == rhs.titleSize && lhs.noteSize == rhs.noteSize
+            && lhs.buttonHeight == rhs.buttonHeight && lhs.buttonPaddingX == rhs.buttonPaddingX
+            && lhs.buttonRadius == rhs.buttonRadius && lhs.closeSide == rhs.closeSide
+    }
 
     public init(paddingX: CGFloat, paddingY: CGFloat, gap: CGFloat, cornerRadius: CGFloat, titleSize: CGFloat, noteSize: CGFloat,
                 buttonHeight: CGFloat, buttonPaddingX: CGFloat, buttonRadius: CGFloat, closeSide: CGFloat) {
@@ -179,6 +210,7 @@ public nonisolated struct SidebarCardMetrics: Equatable, Sendable, Decodable {
         self.buttonPaddingX = buttonPaddingX
         self.buttonRadius = buttonRadius
         self.closeSide = closeSide
+        self.pxCache = nil
     }
 
     public static let cssKeys = [
@@ -191,13 +223,23 @@ public nonisolated struct SidebarCardMetrics: Equatable, Sendable, Decodable {
     /// The sizes in CSS px of a page zoomed by `pageZoom` (the interface scale: a CSS px is
     /// `pageZoom` points), so the page draws the rows' point sizes at any zoom.
     public func cssVariables(pageZoom: CGFloat) -> [String: String] {
-        let zoom = max(pageZoom, 0.01)
-        let values = [paddingX, paddingY, gap, cornerRadius, titleSize, noteSize, buttonHeight, buttonPaddingX, buttonRadius, closeSide]
-        return Dictionary(uniqueKeysWithValues: zip(Self.cssKeys, values.map { Self.px($0 / zoom) }))
+        cssVariables(pageZoom: pageZoom, cache: pxCache)
     }
 
+    /// ``cssVariables(pageZoom:)`` through `cache` (nil: this card's own ``pxCache``).
+    func cssVariables(pageZoom: CGFloat, cache: DesignCore.Cache?) -> [String: String] {
+        let zoom = max(pageZoom, 0.01)
+        let values = [paddingX, paddingY, gap, cornerRadius, titleSize, noteSize, buttonHeight, buttonPaddingX, buttonRadius, closeSide]
+        let cache = cache ?? pxCache
+        return Dictionary(uniqueKeysWithValues: zip(Self.cssKeys, values.map { Self.px($0 / zoom, cache: cache) }))
+    }
+
+    private struct PxAsk: Encodable, Hashable, Sendable { let value: CGFloat }
+
     /// "6px", "10.5px": at most two decimals, no trailing zeros (`tokens.chrome_sidebar_px`).
-    static func px(_ value: CGFloat) -> String {
-        DesignCore.value("tokens.chrome_sidebar_px", ["value": value], else: "\(value)px")
+    static func px(_ value: CGFloat, cache: DesignCore.Cache? = nil) -> String {
+        let request = PxAsk(value: value)
+        if let cache { return cache.value("tokens.chrome_sidebar_px", request, else: "\(value)px") }
+        return DesignCore.value("tokens.chrome_sidebar_px", request, else: "\(value)px")
     }
 }

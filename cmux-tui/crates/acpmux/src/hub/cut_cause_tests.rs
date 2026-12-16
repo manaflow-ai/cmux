@@ -71,7 +71,7 @@ fn the_next_prompt_after_an_api_error_says_so_once() {
     let said = texts(&first);
     assert_eq!(said.len(), 2, "{said:?}");
     assert_eq!(said[0], "go on");
-    assert!(said[1].contains("an API error (429 model pool exhausted)"), "{said:?}");
+    assert!(said[1].contains("(HTTP 429) (its words: \"429 model pool exhausted\")"), "{said:?}");
     let mut second = prompt("next");
     cut_cause::add_note(&session, &mut second);
     assert_eq!(texts(&second), ["next"]);
@@ -94,6 +94,26 @@ fn a_carried_or_empty_prompt_leaves_the_note_for_the_next() {
     let mut next = prompt("y");
     cut_cause::add_note(&session, &mut next);
     assert_eq!(texts(&next).len(), 2);
+}
+
+/// The agent's process ending mid-turn after acpmux's own cancel keeps the first cause; alone,
+/// it names the exit.
+#[test]
+fn a_process_exit_keeps_an_earlier_cause_and_names_itself_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hub = hub(tmp.path());
+    let session = chat(&hub);
+    cut_cause::set(&session, cut_cause::stalled(120_000));
+    cut_cause::set_unless_said(&session, cut_cause::harness_exited(Some(1), None));
+    let mut first = prompt("a");
+    cut_cause::add_note(&session, &mut first);
+    assert!(texts(&first)[1].contains("no sign of work for 120 s"), "{:?}", texts(&first));
+    cut_cause::set_unless_said(&session, cut_cause::harness_exited(Some(137), None));
+    let mut second = prompt("b");
+    cut_cause::add_note(&session, &mut second);
+    let said = texts(&second);
+    assert!(said[1].contains("process ending on its own mid-turn (exit code 137"), "{said:?}");
+    assert!(!said[1].contains("429"), "{said:?}");
 }
 
 /// The person's Stop after acpmux's: the newest stop is theirs, so its text stays as it is.

@@ -31,7 +31,7 @@ extension ConversationViewController {
     @inline(__always)
     func probeClock() -> CFTimeInterval {
         #if DEBUG
-        return scrollProbe == nil ? 0 : CACurrentMediaTime()
+        return scrollProbe == nil && ConversationBenchSections.record == nil ? 0 : CACurrentMediaTime()
         #else
         return 0
         #endif
@@ -41,6 +41,8 @@ extension ConversationViewController {
     func probeSection(_ section: ConversationProbeSection, since start: CFTimeInterval) {
         #if DEBUG
         scrollProbe?.noteSection(section, start: start)
+        // The conversation bench sums the same sections per phase.
+        if start > 0, let record = ConversationBenchSections.record { record("transcript \(section.rawValue)", CACurrentMediaTime() - start) }
         #endif
     }
 

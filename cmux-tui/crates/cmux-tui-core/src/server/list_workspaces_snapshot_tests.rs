@@ -461,17 +461,19 @@ fn a_whole_tree_reply_past_the_cap_is_too_large_only_for_a_client_that_pages() {
     let (mux, _) = session("snapshot-whole-cap", 40);
     let whole = run(&mux, json!({"cmd": "list-workspaces"}));
     let bytes = whole.to_string().len();
-    let capped = crate::server::cmd_workspaces::cap_whole_list_reply_at(whole.clone(), bytes / 2);
+    let capped = cmd_workspaces::cap_whole_list_reply_at(whole.clone(), bytes / 2);
     assert_eq!(capped["too_large"], json!(true), "{capped}");
     assert_eq!(capped["total"], json!(40));
     assert_eq!(capped["workspaces"], json!([]), "{capped}");
     assert!(capped.to_string().len() < 256);
-    let fits = crate::server::cmd_workspaces::cap_whole_list_reply_at(whole.clone(), bytes + 1);
+    let fits = cmd_workspaces::cap_whole_list_reply_at(whole.clone(), bytes + 1);
     assert_eq!(fits, whole);
-    assert!(
-        crate::server::cmd_workspaces::LIST_WORKSPACES_WHOLE_REPLY_BYTES < 4 * 1024 * 1024,
-        "under the frame cap"
-    );
+    const {
+        assert!(
+            cmd_workspaces::LIST_WORKSPACES_WHOLE_REPLY_BYTES < 4 * 1024 * 1024,
+            "under the frame cap"
+        );
+    }
 
     // Dispatch: a capped connection's small whole tree, `known` and `since` forms pass as they are.
     let (writer, _) = captured_writer();

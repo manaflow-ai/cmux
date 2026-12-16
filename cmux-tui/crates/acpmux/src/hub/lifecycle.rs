@@ -5,13 +5,17 @@ use super::policy_mode::refusal_record;
 use super::*;
 
 use super::adoption::{Adoption, adopted_in, start_folder};
-use super::new_request::{claude_resume_refusal, suffixed_name_among, unique_name_among};
+use super::new_request::{
+    claude_resume_refusal, suffixed_name_with_evicted, unique_name_with_evicted,
+};
 // `turns.rs` names it here.
 pub(super) use super::new_request::profile_takes_model_at_spawn;
 use super::resolve::{Draft, Resolved, draft_meta};
 use super::start_watch::{StartWatch, start_deadline_exceeded, start_hung};
 #[path = "lifecycle_cold_start.rs"]
 mod cold_start;
+#[path = "start_config_fast_path.rs"]
+mod start_config_fast_path;
 
 /// How often the person's agent start that is still under way says so (`person_start`).
 const START_PROGRESS: std::time::Duration = std::time::Duration::from_secs(10);
@@ -329,10 +333,11 @@ impl Hub {
         // the model: set after `initialize` it cost one `apply_flag_settings` round trip
         // (213-271 ms on a Linux lane VM) before the chat could take its first prompt. Anything
         // else (another harness, "default", Ultracode) is still set live below.
-        meta.effort_request = effort
-            .clone()
-            .filter(|_| profile.kind == crate::config::HarnessKind::ClaudeStdio)
-            .filter(|e| crate::claude_stdio::takes_effort_at_spawn(e));
+        meta.effort_request = effort.clone().filter(|e| {
+            (profile.kind == crate::config::HarnessKind::ClaudeStdio
+                && crate::claude_stdio::takes_effort_at_spawn(e))
+                || super::muse_effort::start(&profile.argv, model.as_deref(), e)
+        });
         meta.credential_connection =
             credential.as_ref().and_then(|c| c.connection().map(str::to_owned));
         if meta.credential_connection.is_some() {
@@ -369,6 +374,10 @@ impl Hub {
         // at start. Each unmet rule is named (`startPoolWhy`: what kept a Cloud start off it).
         let failed: Vec<&str> = [
             (fixed_id.is_some(), "fixed_id"),
+            (
+                meta.effort_request.is_some() && super::muse_effort::native(&profile.argv),
+                "muse_effort",
+            ),
             (adopt.is_some(), "adopt"),
             (starter.is_some() && !opened_for_person, "agent_starter"),
             (
@@ -439,14 +448,12 @@ impl Hub {
         let stores = super::adoption::store_families(&*self.config.read().await);
         // An evicted chat this create may meet (its id, key, name, or adopted agent session) is
         // back in memory first, so the checks below see it as they did (`evict.rs`).
-        self.rehydrate_where(|m| {
-            m.id == id
-                || (create_key.is_some() && m.create_key == create_key)
-                || name.as_deref().is_some_and(|n| m.name == n)
-                || adopt.as_ref().is_some_and(|a| {
-                    m.agent_session_id.as_deref() == Some(a.agent_session_id.as_str())
-                })
-        });
+        self.rehydrate_for_create(
+            &id,
+            create_key.as_deref(),
+            name.as_deref(),
+            adopt.as_ref().map(|a| a.agent_session_id.as_str()),
+        );
         // Pick or check the name and insert under one lock, so concurrent
         // creations can never publish the same name twice.
         let session = {
@@ -485,7 +492,7 @@ impl Hub {
                     // A placed or forwarded start keeps its name, suffixed (`NAME-2`), never the
                     // agent's; any other start is refused, so `new --reuse` finds the one running.
                     let n = if taken && suffix_taken_name {
-                        suffixed_name_among(&sessions, &self.evicted.names(), &n)
+                        suffixed_name_with_evicted(&sessions, &self.evicted, &n)
                     } else if taken {
                         return Err(RpcError::invalid_params(format!(
                             "session name {n:?} is taken"
@@ -502,10 +509,10 @@ impl Hub {
                 None => match self
                     .pool_claimed_name(&id)
                     .filter(|n| !sessions.values().any(|s| s.read_meta(|m| m.name == *n)))
-                    .filter(|n| !self.evicted.any_keys(|m| m.name == *n))
+                    .filter(|n| !self.evicted.has_name(n))
                 {
                     Some(n) => n,
-                    None => unique_name_among(&sessions, &self.evicted.names(), agent),
+                    None => unique_name_with_evicted(&sessions, &self.evicted, agent),
                 },
             };
             meta.wait_start = wait_start;
@@ -662,54 +669,21 @@ impl Hub {
         // stop meanwhile fails the step and starts nothing again (`REQUEST_STOPS`).
         let request = (session.id.clone(), created_stops);
         let applied: Result<(), RpcError> = REQUEST_STOPS.scope(request, async {
-            if let Some(m) = &model
-                && !spawn_model {
-                    // `opencode/big-pickle` was written as `-m opencode/big-pickle`:
-                    // the harness lacks `big-pickle` but lists `opencode/big-pickle`.
-                    let catalog = self.catalog_ids(agent).await;
-                    let full = format!("{head}/{m}");
-                    let m = if !catalog.is_empty() && !catalog.iter().any(|id| id == m) && catalog.contains(&full) { full } else { m.clone() };
-                    // A start value this session's harness does not list (its account
-                    // lacks it): the harness accepts set_model, then fails every prompt.
-                    if model_from_catalog && !self.harness_offers(agent, &profile, &m) {
-                        tracing::warn!(harness = agent, model = %m, "start model skipped: not offered by the harness");
-                        self.append(&session, "mux", "start_default_skipped", json!({"modelId": m, "error": "the harness does not offer this model"}));
-                    } else if let Err(e) = self.set_model(&session, &m).await {
-                        // A start value the harness refuses (start_defaults.rs): the
-                        // chat runs the harness's own default instead.
-                        if model_soft {
-                            tracing::warn!(harness = agent, model = %m, "start model skipped: {}", e.message);
-                            self.append(&session, "mux", "start_default_skipped", json!({"modelId": m, "error": e.message}));
-                        } else if e.message.contains("Method not found") {
-                            return Err(RpcError::invalid_params(format!(
-                                "harness {agent} takes no model over ACP (no session/set_model); choose it in the harness's own settings, or give its profile a `${{model}}` argv or env entry in config.json"
-                            )));
-                        } else {
-                            let hint = if catalog.is_empty() { String::new() } else { format!("; models: {}", catalog.join(", ")) };
-                            return Err(RpcError::invalid_params(format!("model {m:?} for {agent}: {}{hint}", e.message)));
-                        }
-                    }
-                }
-            // A process spawned on this effort (`effort_request`), as it reported it, is not
-            // asked again; one that runs another (a pooled agent, which starts on the harness's
-            // own level) is switched live.
-            let spawned_on = |e: &str| {
-                let m = session.meta();
-                m.effort_request.as_deref() == Some(e) && current_effort(&m).as_deref() == Some(e)
-            };
-            if let Some(e) = effort.as_deref().filter(|e| spawned_on(e)) {
-                session.applied.lock().unwrap_or_else(std::sync::PoisonError::into_inner).effort =
-                    Some(e.to_owned());
-            } else if let Some(e) = &effort {
-                match self.set_config(&session, "effort", json!(e)).await {
-                    Ok(_) => {}
-                    Err(err) if effort_soft => {
-                        tracing::warn!(harness = agent, effort = %e, "start effort skipped: {}", err.message);
-                        self.append(&session, "mux", "start_default_skipped", json!({"effort": e, "error": err.message}));
-                    }
-                    Err(err) => return Err(RpcError::invalid_params(format!("effort {e:?} for {agent}: {}", err.message))),
-                }
-            }
+            self.apply_start_model_and_effort(
+                &session,
+                start_config_fast_path::StartConfig {
+                    agent,
+                    head: &head,
+                    profile: &profile,
+                    model: model.as_deref(),
+                    spawn_model,
+                    model_from_catalog,
+                    model_soft,
+                    effort: effort.as_deref(),
+                    effort_soft,
+                },
+            )
+            .await?;
             // The person's level the model lacks: the chat names it where it starts, so the
             // level it runs on instead is never a silent change (start_defaults.rs UnfitEffort).
             if let Some(u) = &unfit_effort {
@@ -809,7 +783,16 @@ impl Hub {
     }
 
     pub(super) fn unique_name(&self, agent: &str) -> String {
-        unique_name_among(&self.sessions.lock().unwrap(), &self.evicted.names(), agent)
+        // The resident names first, then the tier's index with the map unlocked: one lock is
+        // never held while waiting on the other (`Hub::session_count`).
+        let resident: std::collections::HashSet<String> = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .map(|s| s.read_meta(|m| m.name.clone()))
+            .collect();
+        self.evicted.first_free_agent_name(&resident, agent)
     }
 
     /// The session's agent, for a request that came when the session had been stopped `stops`

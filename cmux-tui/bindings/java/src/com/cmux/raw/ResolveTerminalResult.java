@@ -20,6 +20,7 @@ public final class ResolveTerminalResult implements WireValue {
     private final Field<String> screenId;
     private final UInt64 surface;
     private final Field<String> tabId;
+    private final Field<List<String>> tabs;
     private final String terminalId;
     private final String terminalIncarnation;
     private final Field<String> terminalResourceId;
@@ -43,6 +44,7 @@ public final class ResolveTerminalResult implements WireValue {
         if (!builder.surfaceSet) throw new IllegalArgumentException("surface is required");
         this.surface = builder.surface;
         this.tabId = builder.tabId;
+        this.tabs = builder.tabs.map(value -> List.copyOf(value));
         if (!builder.terminalIdSet) throw new IllegalArgumentException("terminal_id is required");
         this.terminalId = Wire.nonNull(builder.terminalId, "terminal_id");
         if (!builder.terminalIncarnationSet) throw new IllegalArgumentException("terminal_incarnation is required");
@@ -66,6 +68,7 @@ public final class ResolveTerminalResult implements WireValue {
     public Field<String> screenId() { return screenId; }
     public UInt64 surface() { return surface; }
     public Field<String> tabId() { return tabId; }
+    public Field<List<String>> tabs() { return tabs; }
     public String terminalId() { return terminalId; }
     public String terminalIncarnation() { return terminalIncarnation; }
     public Field<String> terminalResourceId() { return terminalResourceId; }
@@ -100,6 +103,10 @@ public final class ResolveTerminalResult implements WireValue {
         if (!Wire.isMissing(rawTabId)) {
             builder.tabId(Wire.string(rawTabId, "ResolveTerminalResult.tab_id"));
         }
+        Object rawTabs = Wire.optional(object, "tabs");
+        if (!Wire.isMissing(rawTabs)) {
+            builder.tabs(Wire.array(rawTabs, "ResolveTerminalResult.tabs", item -> Wire.string(item, "ResolveTerminalResult.tabs item")));
+        }
         Object rawTerminalId = Wire.required(object, "terminal_id");
         builder.terminalId(Wire.string(rawTerminalId, "ResolveTerminalResult.terminal_id"));
         Object rawTerminalIncarnation = Wire.required(object, "terminal_incarnation");
@@ -131,6 +138,7 @@ public final class ResolveTerminalResult implements WireValue {
         Wire.put(object, "screen_id", screenId);
         Wire.put(object, "surface", surface);
         Wire.put(object, "tab_id", tabId);
+        Wire.put(object, "tabs", tabs);
         Wire.put(object, "terminal_id", terminalId);
         Wire.put(object, "terminal_incarnation", terminalIncarnation);
         Wire.put(object, "terminal_resource_id", terminalResourceId);
@@ -143,11 +151,11 @@ public final class ResolveTerminalResult implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ResolveTerminalResult that)) return false;
-        return Objects.equals(exit, that.exit) && Objects.equals(generation, that.generation) && Objects.equals(launchSpec, that.launchSpec) && Objects.equals(lifecycle, that.lifecycle) && Objects.equals(paneId, that.paneId) && Objects.equals(registryId, that.registryId) && Objects.equals(screenId, that.screenId) && Objects.equals(surface, that.surface) && Objects.equals(tabId, that.tabId) && Objects.equals(terminalId, that.terminalId) && Objects.equals(terminalIncarnation, that.terminalIncarnation) && Objects.equals(terminalResourceId, that.terminalResourceId) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(workspaceId, that.workspaceId) && Objects.equals(workspaceKey, that.workspaceKey);
+        return Objects.equals(exit, that.exit) && Objects.equals(generation, that.generation) && Objects.equals(launchSpec, that.launchSpec) && Objects.equals(lifecycle, that.lifecycle) && Objects.equals(paneId, that.paneId) && Objects.equals(registryId, that.registryId) && Objects.equals(screenId, that.screenId) && Objects.equals(surface, that.surface) && Objects.equals(tabId, that.tabId) && Objects.equals(tabs, that.tabs) && Objects.equals(terminalId, that.terminalId) && Objects.equals(terminalIncarnation, that.terminalIncarnation) && Objects.equals(terminalResourceId, that.terminalResourceId) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(workspaceId, that.workspaceId) && Objects.equals(workspaceKey, that.workspaceKey);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(exit, generation, launchSpec, lifecycle, paneId, registryId, screenId, surface, tabId, terminalId, terminalIncarnation, terminalResourceId, terminalRevision, workspaceId, workspaceKey); }
+    public int hashCode() { return Objects.hash(exit, generation, launchSpec, lifecycle, paneId, registryId, screenId, surface, tabId, tabs, terminalId, terminalIncarnation, terminalResourceId, terminalRevision, workspaceId, workspaceKey); }
 
     @Override
     public String toString() { return "ResolveTerminalResult" + toWire(); }
@@ -168,6 +176,7 @@ public final class ResolveTerminalResult implements WireValue {
         private UInt64 surface;
         private boolean surfaceSet;
         private Field<String> tabId = Field.omitted();
+        private Field<List<String>> tabs = Field.omitted();
         private String terminalId;
         private boolean terminalIdSet;
         private String terminalIncarnation;
@@ -219,6 +228,10 @@ public final class ResolveTerminalResult implements WireValue {
         }
         public Builder tabId(String value) {
             this.tabId = Field.of(value);
+            return this;
+        }
+        public Builder tabs(List<String> value) {
+            this.tabs = Field.of(value);
             return this;
         }
         public Builder terminalId(String value) {

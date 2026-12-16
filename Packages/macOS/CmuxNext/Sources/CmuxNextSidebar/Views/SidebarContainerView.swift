@@ -172,7 +172,7 @@ public final class SidebarContainerView: NSView {
     public init(model: SidebarModel) {
         self.model = model
         sidebarView = SidebarView(model: model)
-        handle = SidebarResizeHandle()
+        handle = SidebarResizeHandle(isLocked: { [weak model] in model?.isOnboardingLocked == true })
         targetWidth = model.displayWidth + (model.isFloating ? Self.floatInset : 0)
         targetCollapseMotion = SidebarTunables.collapseMotion.value
         widthCompletedGeneration = nil

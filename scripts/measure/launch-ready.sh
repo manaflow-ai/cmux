@@ -102,6 +102,8 @@
 #                VIDEO_START_EPOCH_MS; each LR-RUN row's start_epoch_ms places its launch in it. Default video=0.
 #   preflight_wait=S  a hot host is checked again every 60 s for up to S s (default 900) before it fails the step: an
 #                indexer's batch (mediaanalysisd at 70-200 %) often ends in minutes, and the builds before it took ~20.
+#                A cmux-ci host_noisy=1 mark fails promptly after its diagnostics because that host condition cannot
+#                clear during this step.
 #   guest=1      a run on a person's own Mac while they work on it, beside their running NIGHTLY (Leo, 2026-11-20: "why
 #                havent breakdowns of startup times ran on my cosmic things"). The copy gets its own bundle id
 #                (<id>.launch-ready, re-signed ad hoc with no entitlements, its URL schemes and document types removed,
@@ -151,11 +153,38 @@
 # arms differ there prints LR-SURFACE-DIFF ...: not like for like.
 set -uo pipefail
 
+# preflight_host SCRIPT THRESHOLD WAIT_S: run the launch preflight, retrying transient system-indexer pressure while
+# stopping immediately when cmux-ci marks the host noisy. The preflight output is printed before either decision so the
+# rejection keeps its diagnostics.
+preflight_host() {
+  local script="$1" threshold="$2" limit="$3" waited=0 output status
+  while :; do
+    if output="$(bash "$script" "$threshold" 2>&1)"; then
+      status=0
+    else
+      status=$?
+    fi
+    printf '%s\n' "$output"
+    if (( status == 0 )); then return 0; fi
+    if [[ "$output" == *"host_noisy=1"* ]]; then
+      echo "LR-FAIL noisy host: cmux-ci marked this host loaded (preflight=0 skips this check)"
+      return 5
+    fi
+    (( waited + 60 <= limit )) || {
+      echo "LR-FAIL hot host: a system indexer above ${threshold}% CPU still after ${waited} s (preflight=0 skips this check)"
+      return 5
+    }
+    sleep 60
+    waited=$((waited + 60))
+    echo "LR-PREFLIGHT waited ${waited} s"
+  done
+}
+
 main() {
   cd "$(dirname "$0")/../.." || exit 3
   local out="$PWD/.build/launch-ready" other="" dmg=nightly nightly="" base="" headsha="" runs=5 profile=0 session=small workspaces="" windows=3 prerun=0 copy=same machines=0 late=0 engines="" labs="" config=release arg rc=0 i side floor=0
 
-  local preflight=1 preflight_cpu=30 preflight_wait=900 waited=0
+  local preflight=1 preflight_cpu=30 preflight_wait=900
   rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
   LR_PURGE=0 LR_STATE=kept LR_CASE="" LR_DAEMON=warm LR_SNAPSHOT=own LR_FRONT="" LR_KEYS=0 LR_VIDEO=0 LR_LAYOUT=0 LR_TYPE=0 LR_RECORD=0
   # Each side's control socket (SIDE.sock). A socket path must fit sun_path (104 bytes with its NUL), and on a fleet
@@ -258,6 +287,7 @@ main() {
   cp scripts/cmux-next/launch_shift.py "$out/launch_shift.py" # summary.py's PERCEIVED numbers (record=1)
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
   cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
+  cp scripts/ci/ci_process_tree.py "$out/ci_process_tree.py" # and this one (run_bounded)
   cp scripts/measure/launch-ready-cef.py "$out/cef.py"
   cp scripts/measure/launch-ready-applog.py "$out/applog.py"
   echo "LR session $session workspaces ${workspaces:-add60} windows $windows prerun $prerun copy $copy machines $machines engines ${engines:-none}"
@@ -331,11 +361,7 @@ main() {
 
   # A system indexer busy now (mediaanalysisd, Spotlight) voids every launch: fail in ~10 s, not after the run.
   if [[ "$preflight" == 1 ]]; then
-    until bash "$out/preflight.sh" "$preflight_cpu"; do
-      (( waited + 60 <= preflight_wait )) || { echo "LR-FAIL hot host: a system indexer above ${preflight_cpu}% CPU or cmux-ci's noisy mark, still after ${waited} s (preflight=0 skips this check)"; exit 5; }
-      sleep 60 # a bounded wait (preflight_wait) for the indexer's batch to end
-      waited=$((waited + 60)); echo "LR-PREFLIGHT waited ${waited} s"
-    done
+    preflight_host "$out/preflight.sh" "$preflight_cpu" "$preflight_wait" || exit $?
   fi
   for side in "${sides[@]}"; do
     local mount="$out/mnt-$side" image="$side"

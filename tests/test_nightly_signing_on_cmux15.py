@@ -54,7 +54,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 from signing_runner import SIGNING_JOBS  # noqa: E402
 
 DRIFTED = ("glaeda-nightly-std-xcode-26.6", "glaeda-side-std-xcode-26.6")
-LABEL = "glaeda-trusted-next-signing"
+LABELS = ("glaeda-trusted-next-signing", "mac-trusted-signing")
+LABEL = ("mac-trusted-signing" if "'mac-trusted-signing'" in manaflow_route("build-sign-notarize-nightly")
+         else "glaeda-trusted-next-signing")
 # Upload-only publisher: it holds the release App key and signs nothing, so it runs on the nightly's reserved Linux
 # label, off the signer (5; #75351 moved it there from the JIT label).
 UPLOADS = ("publish-nightly-next-github",)
@@ -65,7 +67,7 @@ REPUBLISH = "republish-nightly-deltas"
 JOBS = tuple(SIGNING_JOBS["nightly.yml"])
 # The push branch these routes had: it came before the pick, so a push never used the pick's pin.
 PREFIX = "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
-PIN = '["glaeda-trusted-next-signing","glaeda-runner-cmux15-glaeda-2"]'
+PIN = f'["{LABEL}","glaeda-runner-test-host-1-glaeda-2"]'
 
 
 def route(name: str, context: dict) -> object:
@@ -81,7 +83,9 @@ class SigningOnCmux15Test(unittest.TestCase):
         # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool;
         # seven (eight less the hedge) since #78479, when the hedge left the signers (signing_runner.SIGNING_JOBS from the cmux-infra pin).
         # Eight: #79999 returned generate-nightly-deltas and nightly-next-deltas to the signer; #78479 moved nightly-next-hedge off it.
-        self.assertEqual(len(JOBS), 8)
+        # Seven since cmux#80769: publish-nightly publishes from the one-job secret Linux VM, off the signer.
+        self.assertEqual(len(JOBS), 7)
+        self.assertNotIn("publish-nightly", JOBS)
         self.assertNotIn(REPUBLISH, JOBS)
         self.assertNotIn("nightly-next-hedge", JOBS)
         rng = random.Random(15)
@@ -172,7 +176,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                 context = never_blacksmith.sample(source, rng)
                 for ref in context:
                     if ref.endswith((".outputs.sign_owned", ".outputs.pin")):
-                        context[ref] = rng.choice((PIN, PIN.replace("cmux15", "ultra1"), '["glaeda-trusted-next-signing"]', ""))
+                        context[ref] = rng.choice((PIN, PIN.replace("test-host-1", "test-host-2"), f'["{LABEL}"]', ""))
                     elif ref.endswith(".outputs.sign_owned_pool"):
                         context[ref] = rng.choice((LABEL, ""))
                 # A stale or drifted variable must not choose the label: both may hold a shared one.
@@ -196,17 +200,17 @@ class SigningOnCmux15Test(unittest.TestCase):
                     for label in labels:
                         self.assertFalse(shared.match(str(label)), label)
                         # A signer runner: cmux15's, or ultra1's (nightly-next-one's second signer, note-33).
-                        self.assertTrue(label == LABEL or str(label).startswith(("glaeda-runner-cmux15-",
-                                                                                  "glaeda-runner-ultra1-")), label)
+                        self.assertTrue(label == LABEL or str(label).startswith(("glaeda-runner-test-host-1-",
+                                                                                  "glaeda-runner-test-host-2-")), label)
 
     def test_nightly_next_and_deltas_use_only_the_current_trusted_signer_pick(self) -> None:
         pick = "needs.pick-nightly-next-signer.outputs"
-        ultra1 = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        secondary = f'["{LABEL}","glaeda-runner-test-host-2-glaeda"]'
         cases = (
-            ("current trusted pick", ultra1, 2, json.loads(ultra1)),
-            ("stale trusted pick", ultra1, 1, LABEL),
+            ("current trusted pick", secondary, 2, json.loads(secondary)),
+            ("stale trusted pick", secondary, 1, LABEL),
             ("missing pick", "", 2, LABEL),
-            ("signer label alone", '["glaeda-trusted-next-signing"]', 2, LABEL),
+            ("signer label alone", f'["{LABEL}"]', 2, LABEL),
             ("foreign label", '["glaeda-side-std-xcode-26.6"]', 2, LABEL),
         )
         for case, pin, attempt, expected in cases:

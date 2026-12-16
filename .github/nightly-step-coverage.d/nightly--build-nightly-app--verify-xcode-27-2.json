@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Verify Xcode 27.2",
+  "nightly_only": "checks xcodebuild -version is Xcode 27.2 (27B52) on the Mac a verify_xcode_27_2 NIGHTLY NEXT dispatch picked (#69631); a pull request has no dispatch inputs and builds no nightly app"
+}
