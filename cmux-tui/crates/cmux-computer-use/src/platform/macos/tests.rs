@@ -3706,3 +3706,19 @@ fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
         Placement::AlwaysOnTop
     );
 }
+
+/// A background press is addressed to its window for web content, any
+/// modifier and any button but the left one; a plain left click on anything
+/// else keeps the unaddressed press that AppKit controls take
+/// (cmuxterm-hq#57118: Cmd-click and middle-click on a page link, right click
+/// on Back, reached no mouse event).
+#[test]
+fn background_presses_on_web_content_modifiers_and_other_buttons_are_addressed() {
+    use roles::{Web, press_addressed_in_background as addressed};
+    assert!(addressed(Web::In, true, false), "a plain click on a page");
+    assert!(addressed(Web::Out, true, true), "Cmd-click anywhere");
+    assert!(addressed(Web::Unknown, false, false), "middle or right button");
+    assert!(addressed(Web::In, false, true));
+    assert!(!addressed(Web::Out, true, false), "a plain click on a control");
+    assert!(!addressed(Web::Unknown, true, false), "an unread hit stays unaddressed");
+}

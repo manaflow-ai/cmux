@@ -1204,7 +1204,15 @@ impl MacDesktop {
         let start = Instant::now();
         let route = Route::Pid { pid, window: t.window.id };
         super::activation::post_unprimed(route, |p| {
-            input::click(p, at, Button::Right, 1, 0, Duration::ZERO, super::aimed(pid)?)
+            input::click(
+                p,
+                at,
+                Button::Right,
+                1,
+                0,
+                Duration::ZERO,
+                super::aimed_or(pid, roles::press_addressed_in_background(roles::Web::Unknown, false, false))?,
+            )
         })
         .unwrap_or_else(|| {
             Err(DesktopError::Unsupported(super::activation::PRIMED_KEYS_REFUSAL.into()))

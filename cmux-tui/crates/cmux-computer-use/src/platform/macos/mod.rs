@@ -400,6 +400,13 @@ pub(super) fn aimed(pid: i32) -> DResult<bool> {
     }
 }
 
+/// [`aimed`], or addressed anyway when `address` is set
+/// ([`roles::press_addressed_in_background`]). A refusal stays a refusal.
+pub(super) fn aimed_or(pid: i32, address: bool) -> DResult<bool> {
+    let front = aimed(pid)?;
+    Ok(front || address)
+}
+
 fn post_event_granted() -> bool {
     // SAFETY: no arguments.
     unsafe { sys::CGPreflightPostEventAccess() }
