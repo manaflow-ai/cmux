@@ -157,7 +157,8 @@ import Testing
         access.setAllowsAllMacs(false)
         access.setAllowsAllMacs(false)
         access.setAllowsAllMacs(true)
-        #expect(heard == ["mac-a=allow", "mac-a=deny", "*=ask", "*=allow"])
+        // mac-a's Allow is what it already had (the default): no change to hear.
+        #expect(heard == ["mac-a=deny", "*=askFirst", "*=allow"])
     }
 
     @Test func anUnknownSavedValueIsDropped() {
