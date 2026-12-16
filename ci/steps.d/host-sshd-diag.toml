@@ -1,0 +1,25 @@
+# Read why a Mac worker's sshd does not answer, from a fleet job placed on it (no ssh):
+# `cmux-ci run --step host-sshd-diag --target-worker WORKER --pin-strict --class light --ref SHA`.
+[step.host-sshd-diag]
+job = "mac"
+tier = "push"
+timeout = 120
+title = "Host sshd diagnosis: launchd sshd state, listeners, pf, disk, sshd processes"
+about = "read-only: launchctl print system/com.openssh.sshd, netstat on :22, pfctl -s info, df, sshd process list"
+inputs = [
+  "ci/steps.d/host-sshd-diag.toml",
+]
+run = '''
+(
+uptime; df -h / /System/Volumes/Data | tail -2
+sudo -n launchctl print system/com.openssh.sshd 2>&1 | head -40
+sudo -n launchctl print-disabled system 2>&1 | grep -i ssh
+netstat -an -p tcp | grep -E '[.]22 ' | awk '{print $6}' | sort | uniq -c
+sudo -n pfctl -s info 2>&1 | head -5
+ps -axo pid,ppid,etime,stat,comm | grep -i sshd | head -80
+ps -axo pid,ppid,etime,stat,comm | grep -i sshd | wc -l
+sudo -n sshd -t 2>&1 | head
+ls /etc/ssh/sshd_config.d/ 2>&1
+log show --last 15m --predicate 'process == "launchd" AND eventMessage CONTAINS "sshd"' 2>&1 | tail -15
+) 2>&1
+'''
