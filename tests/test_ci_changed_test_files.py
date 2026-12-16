@@ -323,6 +323,14 @@ class CmuxRoutes(unittest.TestCase):
             self.assertIs(ctf.CONFIG["replay_before_hook"](guard, read), True)
         self.assertIsNone(ctf.CONFIG["replay_before_hook"]("webviews/test/a.test.ts", read))
 
+    def test_a_step_script_named_like_a_test_runs_its_own_test(self):
+        # scripts/cef/test-embedder-step.sh is a cmux-ci step (no arguments: usage, exit 2); its change runs
+        # scripts/cef/tests/test-embedder-step.test.sh (cmux#85273). A shell test with no such file runs itself.
+        cmd, cwd = ctf.command("scripts/cef/test-embedder-step.sh", ctf.ROOT)
+        self.assertEqual((cmd, cwd), (["bash", "scripts/cef/tests/test-embedder-step.test.sh"], ctf.ROOT))
+        tree = Tree({"a/test-x.sh": "exit 0\n"})
+        self.assertEqual(ctf.command("a/test-x.sh", tree.root)[0], ["bash", "a/test-x.sh"])
+
     def test_a_python_test_outside_tests_runs_itself(self):
         files = ctf.tracked(ctf.ROOT)
         p = next(f for f in files if f.startswith("scripts/cmux-next/") and ctf.kind_of(f) == "py")

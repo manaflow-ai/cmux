@@ -46,7 +46,7 @@ EXEMPT = re.compile(
 )
 
 
-def counts(root: Path = ROOT) -> dict[str, int]:
+def counts(root: Path = ROOT, hashes: frozenset[str] = TEAM_HOST_SHA256) -> dict[str, int]:
     out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *TREES],
                          check=True, capture_output=True).stdout.decode().split("\0")
     found: dict[str, int] = {}
@@ -57,7 +57,7 @@ def counts(root: Path = ROOT) -> dict[str, int]:
             text = (root / rel).read_text(errors="replace")
         except (OSError, UnicodeError):
             continue
-        n = matches(text)
+        n = matches(text, hashes)
         if n:
             found[rel] = n
     return found

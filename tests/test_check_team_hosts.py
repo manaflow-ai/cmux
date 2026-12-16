@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """scripts/ci/check_team_hosts.py: a new team host in cmux-tui or OptChat product code fails,
 the known ones (the baseline) pass, and tests, fixtures and docs are exempt."""
+import hashlib
 import importlib.util
 import subprocess
 import sys
@@ -42,7 +43,12 @@ class TeamHosts(unittest.TestCase):
             "Native/OptChat/x/measure/m.py": 'URL = "http://100.64.0.246:31415"\n',
             "other/src/a.rs": 'const U: &str = "cmux-lawrences-mac-mini";\n',
         })
-        found = check.counts(root)
+        # The real team hosts are hashes in the checker and not in this public repository (cmux#85273): the
+        # fixture's tailnet address and label are placeholders, checked as team hosts by their own hashes here.
+        # The real set still finds the machine name.
+        self.assertEqual(check.counts(root), {"Native/OptChat/x/src/gate.rs": 1})
+        hashes = check.TEAM_HOST_SHA256 | {hashlib.sha256(w.encode()).hexdigest() for w in ("100.64.0.246", "tail1234")}
+        found = check.counts(root, hashes)
         self.assertEqual(found, {"Native/OptChat/x/src/gate.rs": 1, "cmux-tui/crates/y/src/ip.rs": 2})
         self.assertEqual(len(check.problems(found, {})), 2)
         self.assertEqual(check.problems(found, dict(found)), [])
