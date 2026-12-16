@@ -69,6 +69,7 @@ import { SHA256_HEX } from "./snapshots.ts"
  *   POST /v1/auto-sessions/:id/move             owner, holder machine {to: cloud|local, device?: "device:<id>"} -> {session}: the wish in `session.move`, and
  *                                                        `keepInCloud` set with it; a parked chat goes at once. 409 auto.off, auto.no_machine,
  *                                                        auto.no_laptop, auto.not_copied (a parked chat with no snapshot, to the Cloud)
+ *   POST /v1/auto-sessions/:id/ready            owner, machine {harness, cwd} -> {ready, words}; terminal launch probe before handoff freeze
  *   POST /v1/auto-sessions/:id/give             holder   {holder, epoch} -> {session}: the chat with the Auto machine (a `takeover`) or the
  *                                                        laptop; 409 auto.no_move, auto.not_copied until a snapshot covers the last event
  *   POST /v1/auto-sessions/:id/assignment/ack   machine  {holder, epoch} -> {session}
@@ -198,6 +199,18 @@ const postMove = async (c: Call): Promise<Response> => {
   return answer(await chat(c).move(who(c), to, device), session)
 }
 
+/** The target launch probe. Its answer is terminal for this handoff and carries the person's words. */
+const postReady = async (c: Call): Promise<Response> => {
+  const b = await bodyOf(c.request)
+  if (b instanceof Response) return b
+  if (typeof b.harness !== "string" || !HARNESS.test(b.harness)) return invalid("harness: the agent the chat runs")
+  if (typeof b.cwd !== "string" || !b.cwd.startsWith("/")) return json({ ready: false, words: "Cloud sandbox refused the target folder: it must be absolute" })
+  const harness = b.harness.toLowerCase()
+  if (harness === "antigravity") return json({ ready: false, words: "Antigravity cannot run on Cloud" })
+  if (harness !== "claude" && harness !== "codex") return json({ ready: false, words: `The ${harness} harness is not supported on Cloud` })
+  return json({ ready: true })
+}
+
 /** A chat's routes, by method and the path after its id (`chunks/:` stands for a chunk's name). */
 const ROUTES: Record<string, Route> = {
   "GET ": { allow: "either", run: async (c) => answer(await chat(c).get(who(c)), session) },
@@ -231,6 +244,7 @@ const ROUTES: Record<string, Route> = {
     }
   },
   "POST move": { allow: "either", run: postMove },
+  "POST ready": { allow: "either", run: postReady },
   "POST give": { allow: "either", run: (c) => written(c, async (holder, epoch) => answer(await chat(c).give(who(c), holder, epoch), session)) },
   "POST assignment/ack": { allow: "machine", run: (c) => written(c, async (holder, epoch) => answer(await chat(c).ackAssignment(who(c), holder, epoch), session)) }
 }

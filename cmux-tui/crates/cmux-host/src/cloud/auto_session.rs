@@ -117,6 +117,8 @@ pub enum Kind {
     AssignmentAck,
     /// The holder asks the store to move the chat it holds (`to: local`).
     Move,
+    /// The target machine answers whether it can launch a chat before handoff freeze.
+    Ready,
     /// The holder sets whether the chat it holds is kept in the Cloud.
     Keep,
 }
@@ -139,6 +141,7 @@ impl Kind {
         Kind::InboxAck,
         Kind::AssignmentAck,
         Kind::Move,
+        Kind::Ready,
         Kind::Keep,
     ];
 
@@ -161,6 +164,7 @@ impl Kind {
             Kind::InboxAck => "inbox_ack",
             Kind::AssignmentAck => "assignment_ack",
             Kind::Move => "move",
+            Kind::Ready => "ready",
             Kind::Keep => "keep",
         }
     }
@@ -186,6 +190,7 @@ impl Kind {
             Kind::InboxAck => ("POST", "/inbox/ack"),
             Kind::AssignmentAck => ("POST", "/assignment/ack"),
             Kind::Move => ("POST", "/move"),
+            Kind::Ready => ("POST", "/ready"),
             Kind::Keep => ("POST", "/keep"),
         }
     }
@@ -401,6 +406,13 @@ impl Call {
                 }
                 call.writer = Some((holder.to_owned(), epoch));
                 call.bytes = bytes;
+            }
+            Kind::Ready => {
+                let body = v.field("body");
+                if !body.is_object() {
+                    return Err("body must name the launch harness and folder".to_owned());
+                }
+                call.body = Some(body.clone());
             }
             _ => {}
         }

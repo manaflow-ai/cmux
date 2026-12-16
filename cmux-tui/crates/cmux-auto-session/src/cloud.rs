@@ -20,10 +20,25 @@ pub use error::AutoCloudError;
 use crate::wire::{
     Assignment, CreateRequest, EventsAppend, EventsPage, Fence, InboxAck, InboxMessage, InboxPost,
     InboxPosted, LeaseAnswer, LeaseRequest, MachineSetting, MoveRequest, PutRequest, SessionList,
-    SessionView, SnapshotAnswer, SnapshotPost,
+    LaunchCheck, LaunchCheckRequest, SessionView, SnapshotAnswer, SnapshotPost,
 };
 
 pub type CloudResult<T> = Result<T, AutoCloudError>;
+
+/// Shared validation for transports that have not yet grown a remote probe.
+fn default_launch_check(request: &LaunchCheckRequest) -> LaunchCheck {
+    let harness = request.harness.to_ascii_lowercase();
+    if harness == "antigravity" {
+        return LaunchCheck::refused("Antigravity cannot run on Cloud");
+    }
+    if !matches!(harness.as_str(), "claude" | "codex") {
+        return LaunchCheck::refused(format!("The {harness} harness is not supported on Cloud"));
+    }
+    if !request.cwd.is_absolute() {
+        return LaunchCheck::refused("Cloud sandbox refused the target folder: it must be absolute");
+    }
+    LaunchCheck::ready()
+}
 
 /// What a transport without the route answers: not retryable, and no `auto.*` code.
 fn unrouted(route: &str) -> AutoCloudError {
@@ -32,6 +47,17 @@ fn unrouted(route: &str) -> AutoCloudError {
 
 /// The Cloud store's routes. `id` is the chat's session id.
 pub trait AutoCloud: Send + Sync {
+    /// `POST /:id/ready`: the target machine's terminal launch check. This runs before a
+    /// handoff freezes the local chat. Older transports use shared validation until their
+    /// remote route is available.
+    fn ready(
+        &self,
+        _id: &str,
+        request: &LaunchCheckRequest,
+    ) -> impl Future<Output = CloudResult<LaunchCheck>> + Send {
+        std::future::ready(Ok(default_launch_check(request)))
+    }
+
     /// `GET /machine` (owner): the Auto machine, or `auto.no_machine`.
     fn machine(&self) -> impl Future<Output = CloudResult<MachineSetting>> + Send;
 

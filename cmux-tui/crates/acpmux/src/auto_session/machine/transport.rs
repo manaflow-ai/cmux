@@ -21,7 +21,7 @@ use cmux_auto_session::cloud::{AutoCloud, AutoCloudError, CloudResult};
 use cmux_auto_session::wire::{
     Assignment, Assignments, CreateRequest, EventsAppend, EventsAppended, EventsPage, Fence,
     Holder, InboxAck, InboxMessage, InboxPage, InboxPost, InboxPosted, LeaseAnswer, LeaseRequest,
-    MachineSetting, MoveRequest, PutRequest, SessionAnswer, SessionList, SessionView,
+    LaunchCheck, LaunchCheckRequest, MachineSetting, MoveRequest, PutRequest, SessionAnswer, SessionList, SessionView,
     SnapshotAnswer, SnapshotPost, SnapshotPosted,
 };
 use cmux_host::cloud::auto_session::{Call, Kind, PAUSING_CODE, SOCKET, pausing_line};
@@ -201,6 +201,11 @@ fn owners<T>() -> CloudResult<T> {
 }
 
 impl AutoCloud for MachineCloud {
+    async fn ready(&self, id: &str, request: &LaunchCheckRequest) -> CloudResult<LaunchCheck> {
+        let answer: LaunchCheck = self.write(Kind::Ready, id, request).await?;
+        Ok(answer)
+    }
+
     async fn machine(&self) -> CloudResult<MachineSetting> {
         owners()
     }

@@ -12,6 +12,7 @@ mod inbox;
 mod lease;
 mod moves;
 mod owner;
+mod ready;
 mod session;
 
 pub use copy::{
@@ -27,6 +28,7 @@ pub use owner::{
     Assignment, AssignmentKind, Assignments, CreateRequest, FirstMessage, KeepRequest,
     MachineSetting, PutRequest,
 };
+pub use ready::{LaunchCheck, LaunchCheckRequest};
 pub use session::{Blocked, Repo, SessionAnswer, SessionList, SessionView, State};
 
 #[cfg(test)]
