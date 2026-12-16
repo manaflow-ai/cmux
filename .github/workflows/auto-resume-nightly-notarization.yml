@@ -315,7 +315,9 @@ jobs:
         timeout-minutes: 10
         with:
           persist-credentials: false
-          sparse-checkout: scripts/nightly
+          sparse-checkout: |
+            scripts/nightly
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Rerun failed nightly-next jobs from sealed checkpoint
         id: rerun

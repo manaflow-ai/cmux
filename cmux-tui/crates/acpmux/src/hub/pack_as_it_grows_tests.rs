@@ -555,3 +555,74 @@ fn duress_whole_pack_of_a_real_chat() {
         stats.encoded_bytes >> 20,
     );
 }
+
+/// The duress number (`--ignored`, prints; `ACPMUX_DURESS_SYNTH_MB=<log size>`): a NIGHTLY
+/// update's first seal of a long growing chat (`pack_trust.rs`). A chat grown to the size is
+/// sealed (the old daemon's whole pack, timed); its kept trust is rewritten as an earlier build
+/// left it (naming that build, no lines version), the daemon's memory of the check cleared, 4 MiB
+/// more appended, and the next seal timed, wall and process CPU: what a new build's daemon pays
+/// for each growing chat. `scripts/measure/pack-update-seal.sh` runs it against the base too.
+#[test]
+#[ignore]
+#[cfg(unix)]
+fn duress_first_seal_after_a_nightly_update() {
+    let Some(synth_mb) =
+        std::env::var("ACPMUX_DURESS_SYNTH_MB").ok().map(|v| v.parse::<u64>().unwrap())
+    else {
+        return;
+    };
+    let root =
+        tempfile::tempdir_in(std::env::var("ACPMUX_DURESS_TMP").unwrap_or("/tmp".into())).unwrap();
+    let sessions = root.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    // The store refuses a group-writable ancestor; the temp folder takes the umask.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [root.path(), sessions.as_path()] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    let hub = hub(&sessions);
+    let id = "duress-update";
+    let session = chat(&hub, id);
+    super::PRODUCTION_SIZES.with(|c| c.set(true));
+    let mut text = Text(0x9e37_79b9_7f4a_7c15);
+    let started = Instant::now();
+    grow(&hub, &session, &sessions, synth_mb << 20, &mut text);
+    let grew = started.elapsed();
+    let started = Instant::now();
+    let first = hub.seal_pack(id).unwrap().unwrap();
+    let whole = started.elapsed();
+    let path = hub.pack_store(id).unwrap().root().join("checked.json");
+    let mut earlier: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let fields = earlier.as_object_mut().unwrap();
+    fields.remove("lines");
+    fields.insert("build".into(), json!("0000000 2026-01-01"));
+    std::fs::write(&path, serde_json::to_vec(&earlier).unwrap()).unwrap();
+    hub.pack_checked.lock().unwrap().clear();
+    grow(&hub, &session, &sessions, (synth_mb + 4) << 20, &mut text);
+    let cpu = || {
+        // SAFETY: getrusage only writes the struct it is given.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+        let t = |v: libc::timeval| v.tv_sec as f64 + v.tv_usec as f64 / 1e6;
+        t(usage.ru_utime) + t(usage.ru_stime)
+    };
+    let (cpu_before, started) = (cpu(), Instant::now());
+    let next = hub.seal_pack(id).unwrap().unwrap();
+    let (took, cpu_s) = (started.elapsed(), cpu() - cpu_before);
+    println!(
+        "DURESS update-seal log={} MB grew={:.1}s whole_seal={:.2}s sealed={} | first seal after the update: extended={} rehashed={} took={:.3}s cpu={:.3}s encoded={} KB",
+        log_bytes(&sessions, id) >> 20,
+        grew.as_secs_f64(),
+        whole.as_secs_f64(),
+        first.manifest.segments.iter().filter(|s| s.sealed).count(),
+        next.extended,
+        // Sealed segments checked against the log again: every kept one, unless trust extended.
+        if next.extended { 0 } else { next.stats.kept_segments },
+        took.as_secs_f64(),
+        cpu_s,
+        next.stats.encoded_bytes >> 10,
+    );
+}

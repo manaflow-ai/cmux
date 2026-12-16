@@ -230,6 +230,19 @@ impl Engine {
                 ids.iter().filter_map(|id| w.fingerprint(*id).map(|f| (*id, f))).collect()
             }
         };
+        self.record_shown_fps(session, window_id, ids, fps);
+    }
+
+    /// Merges already-snapshotted `fps` into `shown` for `(session, window_id)`
+    /// without consuming `observe.walked`.
+    fn record_shown_fps(
+        &self,
+        session: &str,
+        window_id: &str,
+        ids: &[u32],
+        fps: Vec<(u32, ids::Fingerprint)>,
+    ) {
+        let key = (session.to_string(), window_id.to_string());
         // What is still worth checking: ids the registry still has (current,
         // or carried past a cut walk or for the menus); gone ids are refused
         // by the registry anyway.
@@ -609,10 +622,50 @@ impl Engine {
                 self.check_shown(session, window, n)?;
                 Ok(e.platform_id)
             }
-            ids::Resolved::Gone(what) => Err(stale(format!(
-                "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Use an id from the latest state of this window, or call get_ui_tree.",
-                window.id
-            ))),
+            ids::Resolved::Gone(what) => {
+                // Surface live replacement candidates from the fresh walk we
+                // just performed and record them as shown to this session so
+                // the agent can retry directly without an extra get_ui_tree.
+                let (replacements, fps): (Vec<ids::Replacement>, Vec<(u32, ids::Fingerprint)>) = {
+                    let reg = lock(&self.observe.ids);
+                    match reg.window(&window.id) {
+                        Some(w) => {
+                            let cands = w.replacements(n, 3);
+                            let fps = cands
+                                .iter()
+                                .filter_map(|r| w.fingerprint(r.id).map(|f| (r.id, f)))
+                                .collect();
+                            (cands, fps)
+                        }
+                        None => (Vec::new(), Vec::new()),
+                    }
+                };
+                if replacements.is_empty() {
+                    return Err(stale(format!(
+                        "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Use an id from the latest state of this window, or call get_ui_tree.",
+                        window.id
+                    )));
+                }
+                let shown_ids: Vec<u32> = replacements.iter().map(|r| r.id).collect();
+                self.record_shown_fps(session, &window.id, &shown_ids, fps);
+                let list = replacements
+                    .iter()
+                    .map(|r| format!("[{}] {}", r.id, r.summary))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // retry-prompt-ok: the caller must pick which replacement it meant; retrying with a guessed
+                // id would act on an element it never chose
+                let mut out = stale(format!(
+                    "element [{n}] ({what}) is no longer in window {}: it closed or was replaced after the state you read it from. Matching element now in this window: {list}. Retry with that id if it is what you meant, or call get_ui_tree.",
+                    window.id
+                ));
+                let rows: Vec<Value> = replacements
+                    .iter()
+                    .map(|r| json!({"id": r.id, "role": r.role, "name": r.name}))
+                    .collect();
+                set_key(&mut out.body, "replacements", Value::Array(rows));
+                Err(out)
+            }
             ids::Resolved::Carried(_) | ids::Resolved::Unknown => {
                 let owner = lock(&self.observe.ids).owner(n).map(str::to_string);
                 Err(stale(match owner {
@@ -912,3 +965,7 @@ fn size(e: &Element) -> usize {
 fn size_outside_menus(e: &Element) -> usize {
     1 + e.children.iter().filter(|c| c.role != ids::MENU_BAR).map(size).sum::<usize>()
 }
+
+#[cfg(test)]
+#[path = "engine_stale_replacement_tests.rs"]
+mod stale_replacement_tests;
