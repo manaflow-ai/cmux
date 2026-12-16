@@ -431,7 +431,7 @@ struct AutoplayVideo: View {
             .background(.black)
             #if DEBUG
             .overlay(alignment: .top) {
-                if StreamingVideoHUD.isEnabled, let player { VideoHUDView(player: player, url: url).padding(.top, 8) }
+                if StreamingVideoHUD.isEnabled, let player { VideoHUDView(player: player, url: url).padding(.top, 8).padding(.horizontal, 16) }
             }
             #endif
             .onAppear {
@@ -457,6 +457,11 @@ private struct VideoHUDView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: StreamingVideoHUD, context: Context) {}
+
+    /// Wraps to the width it is given (its one line ran past the screen's edges).
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StreamingVideoHUD, context: Context) -> CGSize? {
+        uiView.sizeThatFits(CGSize(width: (proposal.width ?? 360), height: .greatestFiniteMagnitude))
+    }
 }
 #endif
 

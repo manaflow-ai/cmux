@@ -197,6 +197,30 @@ private func tempDirectory() -> URL {
     }
 }
 
+/// A scrubber's drag: one seek runs at a time, the values that came meanwhile collapse to the
+/// newest, and the release's exact seek is the last one (the viewer's clock read 0:31 while the
+/// picture stayed where the drag began, behind a seek for every value the finger passed).
+@Suite @MainActor struct SeekChaserTests {
+    @Test func aDragsBurstSeeksOnceAtATimeAndEndsExactlyOnTheLastValue() {
+        var seeks: [(Double, Bool)] = []
+        var finish: [@MainActor () -> Void] = []
+        let chaser = SeekChaser { seconds, exact, done in
+            seeks.append((seconds, exact))
+            finish.append(done)
+        }
+        for step in 1...10 { chaser.chase(to: Double(step) * 3, exact: false) }
+        chaser.chase(to: 30, exact: true)
+        #expect(seeks.count == 1)
+        #expect(seeks[0] == (3, false))
+        finish.removeFirst()()
+        #expect(seeks.count == 2)
+        #expect(seeks[1] == (30, true))
+        finish.removeFirst()()
+        #expect(seeks.count == 2)
+        #expect(!chaser.isSeeking)
+    }
+}
+
 @Suite struct StreamingVideoBufferTests {
     @Test func loadedRangesBecomeMergedFractions() {
         let duration = CMTime(seconds: 100, preferredTimescale: 600)

@@ -47,6 +47,14 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
     private var statusObservation: NSKeyValueObservation?
     /// The "Can't Play Video" alert shows once, from whichever says so first.
     private var reportedFailure = false
+    /// The scrubber's and skip buttons' seeks, one at a time to the newest target.
+    private lazy var seekChaser = SeekChaser { [weak self] seconds, exact, done in
+        guard let player = self?.player else { return done() }
+        let tolerance: CMTime = exact ? .zero : .positiveInfinity
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance) { _ in
+            Task { @MainActor in done() }
+        }
+    }
     #if DEBUG
     private var hud: StreamingVideoHUD?
     #endif
@@ -288,7 +296,12 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         scrubber.accessibilityLabel = ConversationVideoStrings.position
         scrubber.addAction(UIAction { [weak self] _ in self?.isScrubbing = true }, for: .touchDown)
         scrubber.addAction(UIAction { [weak self] _ in self?.scrubbed() }, for: .valueChanged)
-        scrubber.addAction(UIAction { [weak self] _ in self?.isScrubbing = false }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        scrubber.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.isScrubbing = false
+            // The drag's last value, now exactly (the drag's seeks stopped at keyframes).
+            self.scrubbed()
+        }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
         scrubberBar.addSubview(scrubber)
         view.addSubview(scrubberBar)
         NotificationCenter.default.addObserver(self, selector: #selector(playedToEnd), name: .AVPlayerItemDidPlayToEndTime, object: player.currentItem)
@@ -378,15 +391,20 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
 
     private func skip(by seconds: Double) {
         let target = ConversationVideoViewerLayout.skipTarget(from: videoTime, by: seconds, duration: videoDuration)
-        player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        chase(to: CMTime(seconds: target, preferredTimescale: 600), exact: true)
         refreshTransport()
     }
 
     private func scrubbed() {
         let target = Double(scrubber.value) * videoDuration
-        player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // While the finger moves, the nearest keyframe (no decode from it); on release, the frame.
+        chase(to: CMTime(seconds: target, preferredTimescale: 600), exact: !isScrubbing)
         elapsedLabel.text = ConversationVideoViewerLayout.clock(target)
         remainingLabel.text = "\u{2212}" + ConversationVideoViewerLayout.clock(max(0, videoDuration - target))
+    }
+
+    private func chase(to time: CMTime, exact: Bool) {
+        seekChaser.chase(to: time.seconds, exact: exact)
     }
 
     @objc private func playedToEnd() {

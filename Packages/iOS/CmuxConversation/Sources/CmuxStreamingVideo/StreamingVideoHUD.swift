@@ -72,6 +72,7 @@ public final class StreamingVideoHUD: UILabel {
             self.text = " " + line + " "
             self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) state=\(state) bytes=\(fileBytes)\(failed)"
             self.sizeToFit()
+            self.invalidateIntrinsicContentSize()
             self.superview?.setNeedsLayout()
         }
     }
