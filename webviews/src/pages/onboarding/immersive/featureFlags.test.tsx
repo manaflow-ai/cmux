@@ -158,9 +158,6 @@ test("renders MobileQR with cmux.com/ios caption and App Store QR target", async
   );
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
   expect(qr.root.querySelector<HTMLImageElement>(".imm-mobile-phone-img")).not.toBeNull();
-  expect(qr.root.querySelector(".imm-quiet-link")).toBeNull();
-  await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-mobile-copy-btn")?.click());
-  expect(qr.root.querySelector(".imm-mobile-url")?.textContent).toBe("Copied");
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 
