@@ -2588,9 +2588,12 @@ def web_reload(p, state, files: list[str]) -> dict:
             try:
                 with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
-                break
+                return
             except OSError:
                 time.sleep(0.2)
+    if files:
+        with ThreadPoolExecutor(max_workers=len(files)) as executor:
+            list(executor.map(wait_for_module, files))
     return {"ok": True, "seconds": round(time.monotonic() - t, 2)}
 
 
