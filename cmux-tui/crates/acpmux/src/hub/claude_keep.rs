@@ -267,9 +267,9 @@ fn append_rest(from: &mut File, to: &mut File) -> io::Result<()> {
     }
 }
 
-/// Makes the folder (its parents too, with the default mode); one already there is fine.
+/// Makes the folder (owner-only; its parent must be there already); one already there is fine.
 fn make_dir(dir: &Path) -> io::Result<()> {
-    match crate::home_fs::create_dirs(dir) {
+    match crate::home_fs::create_dir(dir, 0o700) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
         other => other,
     }
