@@ -3,14 +3,20 @@
 # outside-the-app harness as composer-key-latency.sh (keys injected with CGEventPostToPid, the first changed pixel of
 # the window in ScreenCaptureKit frames, scripts/measure/composer-key-latency.swift), aimed at a terminal at a shell
 # prompt instead of the composer (Leo, 2026-11-28, ask c-1105ee4cc6: "especially the typing-related speed
-# ones, and especially the correctness of the layout shifts").
-#   cmux-ci run --class exclusive --measurement --display \
+# ones, and especially the correctness of the layout shifts"), and at Ghostty's own window on the same Mac.
+#   cmux-ci run --class isolated --measurement --display --label screen-eval-granted \
 #     --script scripts/measure/terminal-key-latency.sh --ref <sha> [--arg=rounds=4] [--arg=per-round=10] \
-#     [--arg=gap-ms=100] [--arg=dmg=nightly|https://...] \
+#     [--arg=gap-ms=100] [--arg=dmg=nightly|https://...] [--arg=echo=cat|shell] [--arg=ghostty=latest|none|X.Y.Z] \
+#     [--arg=vdisplay=120|0] \
 #     --artifact .build/terminal-key-latency/report.json --artifact .build/terminal-key-latency/report.tgz --timeout 3600
+# The run is on a virtual display at vdisplay= Hz (default 120, scripts/ci/frame-pacing/vdisplay.m; 0 keeps the
+# console's own display). With echo=cat (the default) the typed pane runs `cat`, so each key is echoed by the tty
+# and drawn by the terminal with no shell line editor in between; echo=shell types at the zsh prompt.
 # Phases, one cmux from a fresh home (scripts/ci/fresh_home_launch_smoke.py): a new terminal tab split right, so the
 # typed pane has a neighbour; then
 #   cmux-terminal        the left pane idle, keys typed into the right one
+#   ghostty              Ghostty's own window (ghostty= version from release.files.ghostty.org, a fresh home,
+#                        `command = /bin/cat` when echo=cat), the same keys: the floor for the same renderer
 #   cmux-terminal-flood  the left pane scrolling output without pause (`cat` of the word list in a loop) while the same
 #                        keys are typed into the right one. The helper ignores tiles that change on their own in its
 #                        quiet window before each round, so the flood's pane is not read as the key's change.
@@ -18,19 +24,33 @@
 # frame or grid moved while only keys were typed is a layout shift, printed as KEYLAT-LAYOUT <phase> moved <what>.
 # Prints KEYLAT <phase> n <N> p50 <ms> p95 <ms> min <ms> hz <refresh>, KEYLAT-DEL for the deletes, and
 # KEYLAT-LAYOUT <phase> still|moved ...; report.json has every sample.
-# Exit 0: both phases measured; 1: fewer; 3: could not run (no GUI session, no download).
+# The helper captures windows and posts keys, and a fleet step's own processes hold neither Screen Recording nor
+# Accessibility (step 67240c48 on aws-m4pro-8: "declined TCCs", every phase "blocked: no-echo"). So the driver runs
+# through screen-stream-eval.sh granted-step=, inside CmuxScreenEvalLauncher.app's grants; --label
+# screen-eval-granted picks a Mac whose launcher holds them.
+# Exit 0: both phases measured; 1: fewer; 3: could not run (no GUI session, no download, no grants).
 set -uo pipefail
+if [[ "${1:-}" == --granted ]]; then
+  # The driver itself, under the grants (screen-stream-eval.sh granted-step= calls this): its arguments, one a line.
+  args=()
+  while IFS= read -r line; do args+=("$line"); done <"${2:?--granted FILE}"
+  exec python3 -I ${args[@]+"${args[@]}"} 2>&1 # one stream: the launcher keeps only the end of stderr
+fi
 cd "$(dirname "$0")/../.." || exit 3
 here="$PWD"
 out="$here/.build/terminal-key-latency"
 rm -rf "$out" && mkdir -p "$out/shots" && chmod -R 0777 "$out"
-rounds=4 per_round=10 gap_ms=100 dmg=nightly
+rounds=4 per_round=10 gap_ms=100 dmg=nightly echo_mode=cat ghostty=latest vdisplay=120
 for arg in "$@"; do
   case "$arg" in
     rounds=*) rounds="${arg#rounds=}" ;;
     per-round=*) per_round="${arg#per-round=}" ;;
     gap-ms=*) gap_ms="${arg#gap-ms=}" ;;
     dmg=nightly|dmg=https://*) dmg="${arg#dmg=}" ;;
+    echo=cat|echo=shell) echo_mode="${arg#echo=}" ;;
+    ghostty=latest|ghostty=none) ghostty="${arg#ghostty=}" ;;
+    ghostty=[0-9]*.[0-9]*.[0-9]*) ghostty="${arg#ghostty=}" ;;
+    vdisplay=0|vdisplay=60|vdisplay=120) vdisplay="${arg#vdisplay=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -47,6 +67,7 @@ chmod 0777 "$work/homes" # the driver may run as the console user (console-sessi
 domains_made=()
 cleanup() {
   local code=$?
+  [[ -n "${vd_pid:-}" ]] && kill "$vd_pid" 2>/dev/null  # the virtual display this script started, by its PID
   for mount in "$work"/mnt/*; do [ -d "$mount" ] && hdiutil detach -quiet -force "$mount" >/dev/null 2>&1; done
   for domain in ${domains_made[@]+"${domains_made[@]}"}; do
     defaults read "$domain" >/dev/null 2>&1 && defaults delete "$domain" >/dev/null 2>&1 && echo "KEYLAT-LOG removed preference domain $domain"
@@ -76,7 +97,8 @@ fetch() { # fetch NAME URL: the DMG at dl/NAME.dmg
 unpack() { # unpack NAME: copies the DMG's one .app to apps/, prints its path
   local mount="$work/mnt/$1" app
   mkdir -p "$mount"
-  yes | hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mount" "$work/dl/$1.dmg" >/dev/null 2>&1 || return 1
+  # `yes` ends on SIGPIPE once hdiutil stops reading; under pipefail that would fail the attach.
+  { yes || true; } | hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mount" "$work/dl/$1.dmg" >/dev/null 2>&1 || return 1
   app="$(find "$mount" -maxdepth 1 -name '*.app' -print -quit)"
   [ -n "$app" ] && ditto "$app" "$work/apps/$(basename "$app")"
   hdiutil detach -quiet -force "$mount" >/dev/null 2>&1
@@ -93,6 +115,39 @@ fi
 fetch cmux "$dmg" || { echo "KEYLAT cmux download failed"; exit 3; }
 facts "KEYLAT version cmux-dmg $(basename "$dmg")"
 
+ghostty_app=""
+if [[ "$ghostty" == latest ]]; then
+  ghostty="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors https://release.files.ghostty.org/appcast.xml \
+    | grep -oE 'release\.files\.ghostty\.org/[0-9]+\.[0-9]+\.[0-9]+/Ghostty\.dmg' | cut -d/ -f2 | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+fi
+if [[ "$ghostty" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  if fetch ghostty "https://release.files.ghostty.org/$ghostty/Ghostty.dmg" && ghostty_app="$(unpack ghostty)"; then
+    facts "KEYLAT version ghostty $(version "$ghostty_app" CFBundleShortVersionString) ($(version "$ghostty_app" CFBundleVersion))"
+  else
+    echo "KEYLAT ghostty blocked: no Ghostty $ghostty download"; ghostty_app=""
+  fi
+fi
+
+vd_pid=""
+if (( vdisplay > 0 )); then
+  vd="$work/vdisplay"
+  mkdir -p "$vd/VDisplay.app/Contents/MacOS"
+  if xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
+      scripts/ci/frame-pacing/vdisplay.m -o "$vd/VDisplay.app/Contents/MacOS/VDisplay" 2> "$vd/clang.err"; then
+    cp scripts/ci/frame-pacing/VDisplay-Info.plist "$vd/VDisplay.app/Contents/Info.plist"
+    codesign -s - --force "$vd/VDisplay.app" 2>/dev/null || true
+    "$vd/VDisplay.app/Contents/MacOS/VDisplay" "$vdisplay" 3600 main 1920x1200 > "$vd/out" 2> "$vd/err" &
+    vd_pid=$!
+    for _ in $(seq 20); do
+      grep -q '^ready\|^error' "$vd/out" 2>/dev/null && break
+      kill -0 "$vd_pid" 2>/dev/null || break
+      sleep 1  # bounded wait for the helper's ready line
+    done
+    sleep 3  # new windows open on the virtual main display
+  fi
+  facts "KEYLAT display vdisplay=$vdisplay: $(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo "never reported: $(tail -2 "$vd/err" "$vd/clang.err" 2>/dev/null | tr '\n' ' ')")"
+fi
+
 source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard || exit 3
 
@@ -101,7 +156,7 @@ cmux_signing_runtime_guard || exit 3
 cat >"$work/bin/journey.py" <<'PY'
 import json, os, socket, subprocess, sys, time
 from pathlib import Path
-here, out, work, keylat, rounds, per_round, gap_ms, dmg = sys.argv[1:9]
+here, out, work, keylat, rounds, per_round, gap_ms, dmg, echo_mode, ghostty_app = sys.argv[1:11]
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
 import fresh_home_launch_smoke as smoke  # noqa: E402
 
@@ -151,6 +206,40 @@ def measure(name, pid, socket_path):
         print(f"KEYLAT-LAYOUT {name} {'moved ' + '; '.join(moved) if moved else 'still'} ({len(before)} panes)"[:900], flush=True)
     return done.returncode
 
+def start_ghostty(app):
+    """Ghostty from a fresh home of its own: no blink, no restored windows, `cat` as the command when echo=cat."""
+    home = Path(work) / "homes" / "ghostty"
+    for sub in ("Library/Preferences", "Library/Application Support", "Library/Caches", ".config/ghostty", "tmp"):
+        (home / sub).mkdir(parents=True, exist_ok=True)
+    (home / ".zshrc").touch()
+    config = ["cursor-style-blink = false", "window-save-state = never", "confirm-close-surface = false",
+              "auto-update = off", "quit-after-last-window-closed = true", "shell-integration = none"]
+    if echo_mode == "cat":
+        config.append("command = /bin/cat")
+    (home / ".config" / "ghostty" / "config").write_text("\n".join(config) + "\n")
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    env = {"HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(home / "tmp") + "/",
+           "XDG_CONFIG_HOME": str(home / ".config"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "USER": user,
+           "LOGNAME": user, "LANG": "en_US.UTF-8", "SHELL": "/bin/zsh"}
+    log = open(Path(out) / "ghostty.log", "wb")
+    proc = subprocess.Popen([str(Path(app) / "Contents" / "MacOS" / "ghostty")], env=env, cwd=str(home),
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    print(f"KEYLAT-LOG started ghostty pid {proc.pid}", flush=True)
+    return proc
+
+def stop_ghostty(proc):
+    import signal
+    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 3)):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            return
+        try:
+            proc.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+
 def journey(process, socket_path, env, app, run_out, report):
     import plistlib
     with open(Path(app) / "Contents" / "Info.plist", "rb") as handle:
@@ -163,7 +252,25 @@ def journey(process, socket_path, env, app, run_out, report):
     right = rpc(socket_path, "action.run", {"action": "splitRight", "focus": True, "origin": "script"}, timeout=60)
     print(f"KEYLAT-LOG cmux split right: {json.dumps(right)[:300]}", flush=True)
     time.sleep(4)  # harness: the new pane's shell draws its prompt and takes the caret
+    if echo_mode == "cat":
+        typed = {"action": "terminal.sendText", "args": {"text": "clear; exec cat\r"}, "origin": "script"}
+        if created_tab(right):
+            typed["target"] = f"tab:{created_tab(right)}"
+        print(f"KEYLAT-LOG cat in the typed pane: {json.dumps(rpc(socket_path, 'action.run', typed, timeout=30))[:300]}", flush=True)
+        time.sleep(2)  # harness: cat is reading the tty
     codes = {"idle": measure("cmux-terminal", process.pid, socket_path)}
+    if ghostty_app:
+        ghostty = start_ghostty(ghostty_app)
+        time.sleep(8)  # harness: Ghostty opens its first window
+        if ghostty.poll() is None:
+            codes["ghostty"] = subprocess.run([keylat, str(Path(out) / "keylat-ghostty.json"), str(Path(out) / "shots"),
+                                               rounds, per_round, gap_ms, f"ghostty|{ghostty.pid}|"], timeout=2400).returncode
+        else:
+            print(f"KEYLAT ghostty blocked: exited {ghostty.returncode}", flush=True)
+        stop_ghostty(ghostty)
+        subprocess.run(["osascript", "-e", f"tell application \"System Events\" to set frontmost of (first process whose unix id is {process.pid}) to true"],
+                       timeout=10, capture_output=True)
+        time.sleep(2)  # harness: cmux is in front again before the flood phase
     left_tab = created_tab(left)
     flood = {"action": "terminal.sendText", "args": {"text": "while :; do cat /usr/share/dict/words; done\r"}, "origin": "script"}
     if left_tab:
@@ -182,10 +289,15 @@ def journey(process, socket_path, env, app, run_out, report):
 smoke.AFTER_RENDER = journey
 sys.exit(smoke.main(["--dmg", dmg, "--out", str(Path(out) / "cmux-smoke"), "--seconds", "5", "--startup-timeout", "120"]))
 PY
-GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh python3 -I "$work/bin/journey.py" \
-  "$here" "$out" "$work" "$work/bin/keylat" "$rounds" "$per_round" "$gap_ms" "$work/dl/cmux.dmg" 2>&1 \
-  | tee "$out/run.log"
+printf '%s\n' "$work/bin/journey.py" "$here" "$out" "$work" "$work/bin/keylat" "$rounds" "$per_round" "$gap_ms" \
+  "$work/dl/cmux.dmg" "$echo_mode" "$ghostty_app" >"$work/driver.args"
+chmod 0644 "$work/driver.args"
+GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh bash scripts/measure/screen-stream-eval.sh \
+  granted-step=terminal-key-latency "granted-args=$work/driver.args" 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
+if [ "$rc" = 3 ] && ! grep -q '^KEYLAT-LOG permissions' "$out/run.log"; then
+  echo "KEYLAT could not run: no Screen Recording or Accessibility for this step or its launcher app (send it with --label screen-eval-granted)"
+fi
 echo "KEYLAT-LOG driver exit $rc"
 
 # report.json: the helper's numbers plus the host and versions this script printed.
