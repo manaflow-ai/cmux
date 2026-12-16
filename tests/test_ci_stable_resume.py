@@ -46,8 +46,12 @@ class StableResume(unittest.TestCase):
         stub.write_text("""#!/usr/bin/env python3
 import json, pathlib, sys
 root = pathlib.Path(__file__).parent
-assert sys.argv[1] == 'api' and sys.argv[2].startswith('repos/manaflow-ai/cmux/')
-path = sys.argv[2].split('/', 3)[-1]
+if sys.argv[1:] == ['api', '--help']:
+    print('--allow-escape-sequences')
+    sys.exit(0)
+assert sys.argv[1] == 'api' and sys.argv[-1].startswith('repos/manaflow-ai/cmux/')
+path = sys.argv[-1].split('/', 3)[-1]
+assert ('--allow-escape-sequences' in sys.argv) == path.endswith(('/logs', '/zip'))
 if path == 'actions/artifacts/19/zip':
     sys.stdout.buffer.write((root / 'archive').read_bytes())
 else:
