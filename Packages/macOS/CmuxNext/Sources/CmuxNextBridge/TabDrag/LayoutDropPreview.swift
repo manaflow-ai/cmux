@@ -1,6 +1,7 @@
 package import AppKit
 package import CmuxNextDesign
 package import CmuxNextLayout
+package import CmuxNextSidebar
 
 /// Owns one drag preview as the pointer moves between layouts, strips and empty Dock pages.
 @MainActor
@@ -84,5 +85,30 @@ extension TabDragPayload {
         case .tab(let id, _, _): id
         case .tabGroup(let id, _, _, _): id
         }
+    }
+}
+
+
+extension SidebarTabDropHit {
+    package func proposal(rootIndex: (DropPosition) -> Int?) -> TabDropProposal {
+        let kind: TabDropKind
+        switch drop {
+        case .intoWorkspace(let id):
+            kind = .workspace(id: id.rawValue)
+        case .newWorkspace(let section, let group, let index):
+            let root = rootIndex(DropPosition(section: section, group: group, index: index))
+            kind = .newWorkspace(groupID: group?.rawValue, index: root ?? -1)
+        case .intoGroup(let group):
+            kind = .newWorkspace(groupID: group.rawValue, index: -1)
+        }
+        return TabDropProposal(kind: kind, highlightFrame: highlightFrame)
+    }
+}
+
+extension DockEmptyView {
+    package func dropFrame(atScreen point: CGPoint) -> CGRect? {
+        guard let window, !isHiddenOrHasHiddenAncestor else { return nil }
+        let frame = window.convertToScreen(convert(visibleRect, to: nil))
+        return frame.contains(point) ? frame : nil
     }
 }

@@ -51,18 +51,7 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
                                    refusedReason: refusal.text)
         }
         lastDrop = hit.drop
-        let kind: TabDropKind
-        switch hit.drop {
-        case .intoWorkspace(let id):
-            kind = .workspace(id: id.rawValue)
-        case .newWorkspace(let section, let group, let index):
-            let root = bridge.daemonRootIndex(for: DropPosition(section: section, group: group, index: index),
-                                              moving: [], in: bridge.model.sections)
-            kind = .newWorkspace(groupID: group?.rawValue, index: root ?? -1)
-        case .intoGroup(let group):
-            kind = .newWorkspace(groupID: group.rawValue, index: -1)
-        }
-        return TabDropProposal(kind: kind, highlightFrame: hit.highlightFrame)
+        return hit.proposal { bridge.daemonRootIndex(for: $0, moving: [], in: bridge.model.sections) }
     }
 
     /// When the slot between two rows under a resting pointer opens its gap; nil when none is pending.
@@ -166,9 +155,7 @@ extension WindowController {
     /// An empty Dock hides its layout. Its page accepts the first tab anywhere, including over the buttons.
     func emptyDockTarget(atScreen point: CGPoint) -> (page: DockEmptyView, workspaceID: String, frame: CGRect)? {
         guard let content = content(atScreen: point), let page = content.contentView.emptyView as? DockEmptyView,
-              let window = page.window, !page.isHiddenOrHasHiddenAncestor else { return nil }
-        let frame = window.convertToScreen(page.convert(page.visibleRect, to: nil))
-        guard frame.contains(point) else { return nil }
+              let frame = page.dropFrame(atScreen: point) else { return nil }
         return (page, content.workspace.id, frame)
     }
 }
