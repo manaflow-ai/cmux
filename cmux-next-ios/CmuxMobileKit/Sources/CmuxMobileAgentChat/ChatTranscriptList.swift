@@ -1185,6 +1185,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// Called once the chat's first page is in the list (`showOldest`).
     private var topJump: (() -> Void)?
+    /// A jump to the top is on its way: the list is becoming the oldest page held (`showOldest`) or
+    /// opening again at the oldest turns held (`openAtTop`), and lands on its next reload. Another ask
+    /// meanwhile goes to the same place, so it waits for this one (`ChatTranscriptController.scrollTranscript`).
+    /// At most `topJumpLimit` after it was asked: a landing that never comes (no path is known to leave one)
+    /// must not silence Jump to top, or keep the list off its newest turns, for good.
+    var topJumpLands: Bool { topJump != nil && CACurrentMediaTime() - topJumpAskedAt < Self.topJumpLimit }
+    private var topJumpAskedAt: CFTimeInterval = 0
+    static let topJumpLimit: CFTimeInterval = 3
     /// A seek's page is on its way (`seekIfOverRoom`): the list opens on its first turns when it lands.
     var seekLands = false
     /// Stands in a turn's `unready` rows for its edited-files card while that is worked out.
@@ -1230,6 +1238,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func showOldest(_ landed: @escaping () -> Void) -> Bool {
         guard steady != nil, source.pagesHistory, loaded, store.collapseToOldest() else { return false }
         topJump = landed
+        topJumpAskedAt = CACurrentMediaTime()
         return true
     }
 
@@ -1261,6 +1270,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #endif
         committedTurns = []
         topJump = landed
+        topJumpAskedAt = CACurrentMediaTime()
         ChatPerfSignal.count("chat.topOpens")
         reload()
         return true
@@ -1949,7 +1959,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         // A reader back on the newest turn (a prompt sent, a chat opened again) with newer turns
         // on disk: the window they were reading becomes older history (`collapseToNewest`).
-        if source.pagesHistory, surface.following, store.hasNewerHistory { store.collapseToNewest() }
+        // Not while a jump to the top lands: its reload is over a page a screen or two tall, which can read
+        // as "at the newest row", and collapsing then undid the jump (taps on the status bar again and again,
+        // 2026-12-15: each tap moved every turn held to one end and back).
+        if source.pagesHistory, surface.following, store.hasNewerHistory, !topJumpLands { store.collapseToNewest() }
         // Jump to top is reading the chat's first page off disk: the rows the reader left stay
         // until it lands, so the page changes once and never shows empty.
         if source.pagesHistory, store.hasNewerHistory, store.isLoadingNewer, store.shownTurns.isEmpty { return }
@@ -3088,6 +3101,13 @@ final class ChatRowLookup {
         // A reused cell measures nothing for this row until it draws it.
         cell.shown = nil
         guard let row = rows[id], let native = layouts.makeNow(row, revision: revisions[id] ?? 0, expanded: expanded(id)) else { return }
+        // A code card cut to its cap: shown whole is what a tap on it asks for, laid out ahead. Not while its
+        // block streams: each token is a new revision, and its whole card laid out again with each one took the
+        // cores the stream's frames needed (the chat bench's giantstream, worst frame 60 to 113 ms).
+        if case .code(let code) = native.content, code.capped, case .block(_, let block) = row.kind,
+           case .code(_, _, true) = block.kind {
+            layouts.prepareAlternate(ChatNativeLayouts.Job(id: id, revision: revisions[id] ?? 0, kind: row.kind, expanded: true))
+        }
         // The layout's width is the cell's less its 20 pt margins (`environmentChanged`).
         cell.layoutWidth = (layouts.environment?.width ?? -40) + 40
         shownNative[id] = true
