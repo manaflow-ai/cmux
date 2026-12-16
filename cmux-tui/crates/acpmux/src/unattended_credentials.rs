@@ -69,6 +69,32 @@ pub fn guarded_with(
     out
 }
 
+/// Suppresses unsolicited interactive browser OAuth launches on headless child
+/// processes built by `agent/command.rs`: non-session probes set every entry in
+/// [`NO_BROWSER_GUARD`], while live headless ACP sessions for Gemini CLI and
+/// Cursor suppress their out-of-band browser launches (explicit user sign-in
+/// runs separately through `agent_login`).
+pub(crate) fn apply_headless_browser_guard(
+    cmd: &mut tokio::process::Command,
+    kind: crate::config::HarnessKind,
+    family: &str,
+    base: &str,
+    is_probe: bool,
+) {
+    if is_probe {
+        for (key, value) in NO_BROWSER_GUARD {
+            cmd.env(key, value);
+        }
+    } else if kind == crate::config::HarnessKind::Acp {
+        if family == "gemini" || base == "gemini" {
+            cmd.env("NO_BROWSER", "true");
+        }
+        if family == "cursor" || base == "cursor" {
+            cmd.env("NO_OPEN_BROWSER", "1");
+        }
+    }
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "unattended_credentials_tests.rs"]
 mod tests;
