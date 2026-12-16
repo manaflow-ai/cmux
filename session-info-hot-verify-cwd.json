@@ -1,0 +1,12 @@
+{
+  "title": "Session Info context section default expanded",
+  "steps": [
+    {"title": "Enable Labs", "cmux": ["settings", "set", "labs.previewFeatures", "true"]},
+    {"title": "Wait for Labs", "wait": 1},
+    {"title": "Open a chat", "cmux": ["agent", "new-chat", "--cwd", "/tmp"]},
+    {"title": "Wait for chat", "wait": 6},
+    {"title": "Open Session Info", "cmux": ["agent", "toggle-session-info"]},
+    {"title": "Wait for panel", "wait": 3},
+    {"title": "Capture expanded context section", "shot": "context-expanded"}
+  ]
+}

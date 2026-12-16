@@ -1,0 +1,15 @@
+{
+  "title": "Session Info context section default expanded",
+  "fakeHarness": true,
+  "steps": [
+    {"title": "Enable Labs", "cmux": ["settings", "set", "labs.previewFeatures", "true"]},
+    {"title": "Wait for Labs", "wait": 1},
+    {"title": "Open an agent chat", "rpc": {"method": "action.run", "params": {"action": "palette.newAgentChat", "focus": true}}},
+    {"title": "Wait for chat", "wait": 2},
+    {"title": "Start fake agent harness", "rpc": {"method": "debug.agent_pane", "params": {"action": "new_chat", "harness": "fake"}}},
+    {"title": "Wait for fake harness", "wait": 2},
+    {"title": "Open Session Info", "cmux": ["agent", "toggle-session-info"]},
+    {"title": "Wait for panel", "wait": 2},
+    {"title": "Capture expanded context section", "shot": "context-expanded"}
+  ]
+}
