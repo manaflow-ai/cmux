@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49867846457",
+  "recorded_at": "2026-12-16T18:21:09Z",
+  "reason": "cmux-tui 85b3203695b0 changes the image's cmux-tui (pinned 0053579f857b)",
+  "dry_run": false,
+  "cmux_tui": "85b3203695b013a10d54e51fedfbd5d5ee9214c7",
+  "fixes": [
+    {
+      "sha": "85b3203695b013a10d54e51fedfbd5d5ee9214c7",
+      "mergedAt": "2026-12-16T17:46:45Z",
+      "subject": "worktree care: give way before each git, outside inventory.rs (#85800)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T18:21:09Z",
+    "snapshot_id": "sh-05dee3ddf7e64838a7904d8542166642",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49867846457): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "910968f31aa81de8fc50f71a259114a3d1ba4894",
+    "image": "cloud-native-auto-85b32036-49867846457-1",
+    "revision": "ci-49867846457-1",
+    "at": "2026-12-16T18:21:09Z"
+  },
+  "rolled_back": false
+}
