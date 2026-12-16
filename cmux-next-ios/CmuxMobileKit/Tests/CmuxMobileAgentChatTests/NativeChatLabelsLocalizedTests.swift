@@ -34,7 +34,7 @@ import Testing
 
     /// A finished turn's fold read "Worked for 1m", the chat's first line "Session started 3. Dez. 2026, 9:00"
     /// and every disclosure's VoiceOver value "Collapsed" on a German phone: they were English Strings.
-    @Test func foldSessionLineAndDisclosureComeFromTheCatalog() throws {
+    @MainActor @Test func foldSessionLineAndDisclosureComeFromTheCatalog() throws {
         #expect(MacTurnFold.label(.completed, 60_000, calls: 0) == "Worked for 1m")
         #expect(MacTurnFold.label(.failed, 40_000, calls: 0) == "Failed after 40s")
         #expect(MacTurnFold.label(.cancelled, 40_000, calls: 0, cause: "person") == "You stopped after 40s")
@@ -62,7 +62,7 @@ import Testing
     /// A failed turn's sentence ("Claude is rate limited…"), the retry line ("Waiting for capacity"),
     /// a returned prompt's reason and the permission card's "Claude wants to run a command" were
     /// English Strings: a German phone showed them in English under a German "Agent gestoppt".
-    @Test func failureRetryAndPermissionWordsComeFromTheCatalog() throws {
+    @MainActor @Test func failureRetryAndPermissionWordsComeFromTheCatalog() throws {
         #expect(TurnFailureCopy(message: "API Error: 429 rate_limit_error", harness: "claude", harnessName: "Claude").sentence
             == "Claude is rate limited or out of capacity. Try again in a moment, or switch model.")
         #expect(PermissionCard.heading("Claude", plan: false, kind: .execute) == "Claude wants to run a command")
@@ -82,7 +82,7 @@ import Testing
     /// A tool group's summary ("Read 2 files, ran a command, and performed 1 other action") and the
     /// subagents' "2 running"/"Done" were English on a German phone though the Mac translates them
     /// (toolRun.*, summary.subagents.running): the phone's catalog carries the Mac's translations now.
-    @Test func runSummaryAndSubagentWordsComeFromTheMacsTranslations() throws {
+    @MainActor @Test func runSummaryAndSubagentWordsComeFromTheMacsTranslations() throws {
         let read = { (id: String, path: String) in
             ACPToolCall(id: id, title: "Read", kind: .read, status: .completed, locations: [.init(path: path)])
         }
