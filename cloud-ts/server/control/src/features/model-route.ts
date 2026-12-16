@@ -34,7 +34,7 @@ import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { OTHER_PLAN_UPGRADE_TO, PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
 import type { AccountUsage, CreditBalance, CreditPack, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
-import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_KINDS, CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
 import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
 import { type TierRefusal, tierRefusal } from "./model-route/tiers.ts";
@@ -52,12 +52,15 @@ type RouterCredits = {
   /** The packs the router sells, of either kind; absent on a router with one balance. */
   packs?: { id?: unknown; kind?: unknown; price_usd?: unknown; credits?: unknown; minutes?: unknown }[];
 };
+
+const isCreditKind = (value: unknown) => CREDIT_KINDS.some((kind) => kind === value);
+
 /** The packs a billing page offers: the router's own list where it says one (two kinds), else the one balance's. */
 export function packsOffered(credits: RouterCredits | null | undefined): CreditPack[] {
   if (!credits?.enabled) return [];
   if (!Array.isArray(credits.packs)) return CREDIT_PACKS.map((p) => ({ ...p, grants: packCredits(p), inference_credits: packCredits(p) }));
   return credits.packs.flatMap((p) => {
-    if (typeof p.id !== "string" || typeof p.price_usd !== "number" || typeof p.credits !== "number") return [];
+    if (typeof p.id !== "string" || typeof p.price_usd !== "number" || typeof p.credits !== "number" || (p.kind !== undefined && !isCreditKind(p.kind))) return [];
     const minutes = p.kind === "machine_minutes";
     if (minutes && typeof p.minutes !== "number") return [];
     // `credits` is the cents paid, as the one balance's packs say it; what the pack grants is `grants`.
@@ -599,7 +602,7 @@ export function modelRoute(): ModelRouteFeature {
       ...(typeof d.resets_at === "number" ? { resets_at: d.resets_at } : {}),
       ...(up ? { upgrade_to: up } : {}),
       // The retained tier is never sold: its way on is zero data retention, an upgrade, or the reset.
-      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { balance, can_buy: credits.can_buy === true } } : {}),
+      ...(kind === "inference_retained" ? { switch_to: "zdr" as const } : credits?.enabled ? { credits: { kind: "inference" as const, balance, can_buy: credits.can_buy === true } } : {}),
       ...(canShare ? { switch_to: "retained" as const } : {}),
       ...(canShare && !ret?.free && ret?.retained_multiplier ? { retained_multiplier: ret.retained_multiplier } : {}),
     };
@@ -1104,17 +1107,21 @@ export function modelRoute(): ModelRouteFeature {
         "POST /v1/model-route/credits/grant": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; credits?: unknown; key?: unknown; pack?: unknown } | null;
           if (!b || typeof b.credits !== "number" || typeof b.key !== "string") return json({ error: "name credits and key" }, 400);
-          const grant = { credits: b.credits, key: b.key, ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
+          if (b.kind !== undefined && !isCreditKind(b.kind)) return json({ error: "kind must be inference or machine_minutes" }, 400);
+          const grant = { credits: b.credits, key: b.key, ...(b.kind === undefined ? {} : { kind: b.kind }), ...(typeof b.pack === "string" ? { pack: b.pack } : {}) };
           const r = await router(req, rc.principal?.userId, "/credits/grant", grant, "POST");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
         // The payment page of one pack (the router's `credits/checkout`): its URL, or the router's refusal as it is
         // ("purchases are not available here" wherever no payment is taken). The credits come from the paid event.
-        // The pack's id says what it is of (`pack_25` model usage, `pack_minutes_25` machine minutes).
+        // A generic pack plus an explicit machine wallet buys minutes. Never drop an unrecognized kind and
+        // accidentally turn it into the default model-usage checkout.
         "POST /v1/model-route/credits/checkout": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; pack?: unknown; success_url?: unknown; cancel_url?: unknown } | null;
           if (!b || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string") return json({ error: "name pack, success_url and cancel_url" }, 400);
-          const r = await router(req, rc.principal?.userId, "/credits/checkout", { pack: b.pack, success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
+          if (b.kind !== undefined && !isCreditKind(b.kind)) return json({ error: "kind must be inference or machine_minutes" }, 400);
+          if (b.kind === "inference" && b.pack.startsWith("pack_minutes_")) return json({ error: "the pack and credit kind disagree" }, 400);
+          const r = await router(req, rc.principal?.userId, "/credits/checkout", { pack: b.pack, ...(b.kind === undefined ? {} : { kind: b.kind }), success_url: b.success_url, cancel_url: b.cancel_url }, "POST");
           if ("reason" in r) return json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409);
           if (r.status === 200) return json(r.body);
           // The router's refusal in this API's shape: its words as `error`, its code beside them.

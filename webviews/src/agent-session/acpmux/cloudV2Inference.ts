@@ -770,17 +770,14 @@ export class CloudInferenceStore {
     this.hear(await bridge.ask(value, ticket));
     return this.tiers;
   }
-  /// A checkout page for credits, when the backend sells them here: the bridge answers
-  /// `_meta["cmux.cloud"].checkout.url` to `cloud_inference checkout`. Rejects when it does not (today's
-  /// bridge refuses the value: purchases are not available here).
-  /// `kind`: only what an older backend still names; credits are one balance.
-  async checkout(kind?: "inference" | "machine_minutes"): Promise<string> {
+  /// Ask for the selected pack type explicitly. If the bridge cannot sell it, the card opens Billing.
+  async checkout(kind: "inference" | "machine_minutes"): Promise<string> {
     // l10n-allow: never shown. Nothing is sold while pricing is off by release flag.
     if (!releaseFlagOn("pricingRelease")) throw new Error("no checkout");
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");
-    const answer = record(await bridge.ask(kind ? `checkout:${kind}` : "checkout"));
+    const answer = record(await bridge.ask(`checkout:${kind}`));
     const cloud = record((record(answer?._meta) ?? answer)?.["cmux.cloud"]);
     const url = record(cloud?.checkout)?.url;
     // Only a web page over TLS is ever handed to the host to open.

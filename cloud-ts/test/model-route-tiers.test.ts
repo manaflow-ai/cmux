@@ -5,7 +5,7 @@ import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import type { AccountUsage } from "@cloud-ts/protocol/ext/pricing";
 import type { IncludedModels, InferenceRetention, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { INFERENCE_CONSENT_CODE, INFERENCE_LIMIT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE, MODEL_ROUTE_ACCOUNT_HEADER, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
-import { CLOUD_OPS, cloudContext } from "../apps/cmux-bridge/src/cli-cloud.ts";
+import { CLOUD_OPS, cloudContext, parseArgs } from "../apps/cmux-bridge/src/cli-cloud.ts";
 import { gateRefusal } from "../apps/cmux-bridge/src/refusals.ts";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { resolve } from "node:path";
@@ -36,9 +36,9 @@ async function jwt(sub: string) {
 }
 
 const RESET = Date.UTC(2027, 0, 1);
-// One balance, spent on model usage or machine time.
-const credits = { balance: 0, grants: new Set<string>() };
-const balance = () => ({ balance: credits.balance, granted: 0, spent: 0, expires_at: null });
+// Separate wallets, with a single grant idempotency key space as on the platform.
+const credits = { inference: 0, machine_minutes: 0, grants: new Set<string>() };
+const balance = (kind: "inference" | "machine_minutes" = "inference") => ({ balance: credits[kind], granted: 0, spent: 0, expires_at: null });
 const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, twoKinds: false, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared" };
 type Included = Exclude<IncludedModels, { state: "unavailable" }>;
 let account: { included?: Partial<Included>; retention?: Partial<InferenceRetention>; unavailable?: boolean } = {};
@@ -108,11 +108,12 @@ const router = Bun.serve({
         // A router that keeps machine minutes apart says that balance and its own packs of both kinds.
         ...(state.twoKinds
           ? {
-              machine_minutes: { balance: 100, granted: 100, spent: 0, expires_at: 1_900_000_000_000, minutes: 1200, can_buy: state.shop },
+              machine_minutes: { ...balance("machine_minutes"), expires_at: 1_900_000_000_000, minutes: credits.machine_minutes * 12, can_buy: state.shop },
               packs: [
                 { id: "pack_10", kind: "inference", price_usd: 10, credits: 1050 },
                 { id: "pack_minutes_10", kind: "machine_minutes", price_usd: 10, credits: 1050, minutes: 12_600 },
                 { id: "pack_bad", kind: "machine_minutes", price_usd: 10, credits: 1050 },
+                { id: "pack_unknown", kind: "unknown", price_usd: 10, credits: 1050 },
               ],
             }
           : {}),
@@ -123,20 +124,21 @@ const router = Bun.serve({
       return state.shop ? Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" }) : refuse(403, "credits.purchases_unavailable", "purchases are not available here");
     }
     if (url.pathname === "/v1/inference/credits/grant") {
-      const b = (await req.json()) as { credits: number; key: string };
+      const b = (await req.json()) as { kind?: "inference" | "machine_minutes"; credits: number; key: string };
+      const kind = b.kind ?? "inference";
       const granted = !credits.grants.has(b.key);
-      if (granted) credits.balance += b.credits;
+      if (granted) credits[kind] += b.credits;
       credits.grants.add(b.key);
-      return Response.json({ granted, balance: balance() });
+      return Response.json({ granted, balance: balance(kind) });
     }
     if (url.pathname === "/v1/inference/credits/spend") {
       const b = (await req.json()) as { credits: number; apply?: boolean };
       state.spends.push(b);
       // A platform with no pool of machine minutes takes nothing when asked to add them itself.
       if (b.apply && !state.pool) return refuse(403, "credits.machine_time_not_metered", "machine time is not metered here; nothing was taken");
-      const spent = Math.min(b.credits, credits.balance);
-      credits.balance -= spent;
-      return Response.json({ spent, minutes: spent * 12, balance: balance(), ...(b.apply ? { applied: true } : {}) });
+      const spent = Math.min(b.credits, credits.machine_minutes);
+      credits.machine_minutes -= spent;
+      return Response.json({ spent, minutes: spent * 12, balance: balance("machine_minutes"), ...(b.apply ? { applied: true } : {}) });
     }
     if (url.pathname === "/v1/inference/v1/messages") {
       const body = (await req.json()) as { model: string };
@@ -296,7 +298,7 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   expect((await fromMachine(ready)).stdout.trim().endsWith("402")).toBe(true);
   expect((await errorsOf(token, thread.id)).at(-1)).toMatchObject({
     code: INFERENCE_LIMIT_CODE,
-    details: { tier: "zdr", limit: { kind: "inference_zdr", scope: "person", plan: "next_pro", window_hours: 5, limit: 2.5, upgrade_to: "next_max", credits: { balance: 0, can_buy: true } } },
+    details: { tier: "zdr", limit: { kind: "inference_zdr", scope: "person", plan: "next_pro", window_hours: 5, limit: 2.5, upgrade_to: "next_max", credits: { kind: "inference", balance: 0, can_buy: true } } },
   });
   // Already in shared-data mode here, so it is not offered again; revoked, the same limit says "5x more".
   expect((await errorsOf(token, thread.id)).at(-1)!.details!.limit).not.toHaveProperty("switch_to");
@@ -316,11 +318,11 @@ test("a chat with no login: agreement first, then Particle; a quota or the cap e
   expect((await fromMachine(ready)).stdout.trim().endsWith("200")).toBe(true);
   // Machine-minute credits where the control plane meters machine time itself: the minutes are its own to add, so
   // the router is not asked to.
-  credits.balance = 25;
+  credits.machine_minutes = 25;
   const redeemed = await fetch(`${app.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
   expect(await redeemed.json()).toMatchObject({ spent: 10, minutes: 120 });
   expect(state.spends.at(-1)).not.toHaveProperty("apply");
-  credits.balance = 0;
+  credits.machine_minutes = 0;
   // A cap past the plan's maximum is the router's 400, passed on.
   expect((await put({ overage_cap_usd: 1_000 })).status).toBe(400);
   // Another person reads nothing of this one: no token of theirs was handed on.
@@ -357,6 +359,39 @@ test("a chat started by a command with no model login: the command hands the acc
   } finally {
     c.auth.close();
   }
+});
+
+test("credit commands reject ambiguous or unknown wallet and pack selectors", () => {
+  const buy = CLOUD_OPS.find((op) => op.tool === "cloud_inference_credits_buy")!;
+  const grant = CLOUD_OPS.find((op) => op.tool === "cloud_inference_credits_grant")!;
+  expect(() => parseArgs(buy, ["--pack", "pack_10", "--kind", "unknown"])).toThrow();
+  expect(() => parseArgs(buy, ["--pack", "pack_minutes_10", "--pack", "pack_25"])).toThrow();
+  expect(() => parseArgs(buy, ["--pack", "pack_minutes_1"])).toThrow();
+  expect(() => parseArgs(grant, ["--credits", "1", "--kind", "machine_minutes", "--kind", "inference"])).toThrow();
+  expect(() => parseArgs(grant, ["--credits", "1", "--kind", "unknown"])).toThrow();
+});
+
+test("the control plane preserves explicit wallet choices and refuses malformed or conflicting kinds before checkout", async () => {
+  const token = await jwt("tiers-credits");
+  const send = (path: string, body: object) => fetch(`${app.url}/v1/model-route/credits/${path}`, {
+    method: "POST",
+    headers: { ...as(token), [MODEL_ROUTE_ACCOUNT_HEADER]: token, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const form = { pack: "pack_25", success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" };
+  for (const kind of ["inference", "machine_minutes"]) {
+    const request = { ...form, kind };
+    expect((await send("checkout", request)).status).toBe(200);
+    expect(state.checkouts.at(-1)).toEqual(request);
+  }
+  const before = state.checkouts.length;
+  for (const kind of ["unknown", "", null, false]) {
+    expect((await send("checkout", { ...form, kind })).status).toBe(400);
+    expect((await send("grant", { credits: 100, key: "bad-grant", kind })).status).toBe(400);
+  }
+  expect((await send("checkout", { ...form, pack: "pack_minutes_25", kind: "inference" })).status).toBe(400);
+  expect(state.checkouts).toHaveLength(before);
+  expect(credits.grants.has("bad-grant")).toBe(false);
 });
 
 test("the commands: status, agreeing only with --yes, taking it back, the cap", async () => {
@@ -431,10 +466,17 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     // A router with one balance says no machine minutes of their own; one that keeps them apart says the balance in
     // minutes and its own packs, each with its kind (one that names no minutes is not offered).
     expect(usage.machine_credits).toBeUndefined();
+    const grant = CLOUD_OPS.find((op) => op.tool === "cloud_inference_credits_grant")!;
+    const machine = parseArgs(grant, ["--credits", "100", "--kind", "machine_minutes", "--key", "k2"]).args;
+    expect(await grant.run(c, machine)).toMatchObject({ granted: true, balance: { balance: 100 } });
+    expect(await grant.run(c, machine)).toMatchObject({ granted: false, balance: { balance: 100 } });
     state.twoKinds = true;
     const two = (await run("cloud_account_usage")) as unknown as AccountUsage;
     state.twoKinds = false;
+    expect(two.credits.balance).toBe(1000);
     expect(two.machine_credits).toEqual({ minutes: 1200, can_buy: true, expires_at: 1_900_000_000_000 });
+    expect(await run("cloud_inference_credits_redeem", { credits: 150 })).toMatchObject({ spent: 100, minutes: 1200, balance: { balance: 0 } });
+    expect(await run("cloud_inference_credits")).toMatchObject({ balance: { balance: 1000 } });
     expect(two.packs).toEqual([
       { id: "pack_10", price_usd: 10, credits: 1000, grants: 1050, kind: "inference", inference_credits: 1050 },
       { id: "pack_minutes_10", price_usd: 10, credits: 1000, grants: 1050, kind: "machine_minutes", minutes: 12_600 },
@@ -447,6 +489,17 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     expect(usage.can_buy).toBe(true);
     expect(await run("cloud_inference_credits_buy", { pack: "pack_25" })).toMatchObject({ ok: true, id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
     expect(state.checkouts.at(-1)).toEqual({ pack: "pack_25", success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+    const buy = CLOUD_OPS.find((op) => op.tool === "cloud_inference_credits_buy")!;
+    for (const amount of [10, 25, 100]) {
+      const pack = `pack_minutes_${amount}`;
+      await buy.run(c, parseArgs(buy, ["--pack", pack]).args);
+      expect(state.checkouts.at(-1)).toMatchObject({ pack });
+      await buy.run(c, parseArgs(buy, ["--pack", `pack_${amount}`, "--kind", "machine_minutes"]).args);
+      expect(state.checkouts.at(-1)).toMatchObject({ pack, kind: "machine_minutes" });
+    }
+    const before = state.checkouts.length;
+    await expect(buy.run(c, { pack: "pack_minutes_25", kind: "inference" })).rejects.toMatchObject({ code: "usage" });
+    expect(state.checkouts).toHaveLength(before);
     state.shop = false;
     try {
       await expect(run("cloud_inference_credits_buy", { pack: "pack_25" })).rejects.toMatchObject({ message: expect.stringContaining("purchases are not available here") });
@@ -510,9 +563,19 @@ test("the page's way: the bridge reads the tiers and records the person's agreem
     const buy = async (value: string) => ((await peer.request<{ _meta: Record<string, any> }>("session/set_config_option", { sessionId, configId: "cloud_inference", value }))._meta["cmux.cloud"] as { checkout?: { url: string } }).checkout;
     state.shop = true;
     expect(await buy("checkout")).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_1" });
-    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_10" });
+    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_10", kind: "inference" });
+    await buy("checkout:inference");
+    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_10", kind: "inference" });
+    await buy("checkout:machine_minutes");
+    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_minutes_10", kind: "machine_minutes" });
+    await buy("checkout:pack_minutes_25");
+    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_minutes_25", kind: "machine_minutes" });
     expect(await buy("checkout:pack_100")).toEqual({ url: "https://checkout.stripe.com/c/pay/cs_test_1" });
-    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_100" });
+    expect(state.checkouts.at(-1)).toMatchObject({ pack: "pack_100", kind: "inference" });
+    const beforeInvalid = state.checkouts.length;
+    for (const selector of ["checkout:", "checkout:unknown", "checkout:machine", "checkout:pack_typo", "checkout:machine_minutes:pack_25"])
+      await expect(buy(selector)).rejects.toBeDefined();
+    expect(state.checkouts).toHaveLength(beforeInvalid);
     state.shop = false;
     await expect(buy("checkout")).rejects.toMatchObject({ message: expect.stringContaining("purchases are not available here") });
     state.shop = true;
@@ -530,16 +593,16 @@ test("machine-minute credits with no meter of its own (the hosted Cloud): the pl
       const res = await fetch(`${hosted.url}/v1/model-route/credits/redeem`, { method: "POST", headers: { ...as(token), [MODEL_ROUTE_ACCOUNT_HEADER]: token, "content-type": "application/json" }, body: JSON.stringify({ credits: 10 }) });
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     };
-    credits.balance = 25;
+    credits.machine_minutes = 25;
     expect(await redeem()).toMatchObject({ status: 200, body: { spent: 10, minutes: 120, applied: true } });
     expect(state.spends.at(-1)).toMatchObject({ credits: 10, apply: true });
     // A platform with no pool takes nothing, and the person is told machine time is not metered here.
     state.pool = false;
     expect(await redeem()).toEqual({ status: 409, body: { error: "machine time is not metered here" } });
-    expect(credits.balance).toBe(15);
+    expect(credits.machine_minutes).toBe(15);
   } finally {
     state.pool = true;
-    credits.balance = 0;
+    credits.machine_minutes = 0;
     hosted.stop();
   }
 });

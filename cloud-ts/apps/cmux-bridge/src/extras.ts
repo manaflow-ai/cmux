@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
+import { CREDIT_PACKS, MACHINE_MINUTE_PACKS } from "@cloud-ts/protocol/ext/pricing";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
@@ -170,12 +171,13 @@ export class Extras {
         this.catalogs.set(s.id, { at: Date.now(), catalog: await catalogAsk(this.host.client, value) });
         return;
       case CLOUD.inference: {
-        // `checkout`, `checkout:pack_25` (an older page names a kind there: one balance, so it is not read): the
-        // payment page of one pack, as the backend makes it. Refused in the backend's words where nothing is sold.
-        const buy = /^checkout(?::([\w-]+))?$/.exec(value);
-        if (buy) {
-          const pack = buy[1]?.startsWith("pack_") ? buy[1] : "pack_10";
-          const made = await this.host.client.call<{ url?: unknown }>("POST", "/v1/model-route/credits/checkout", { pack, success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+        // A limit card names the wallet, a pack picker names the pack. Only a bare checkout defaults to model usage.
+        if (value === "checkout" || value.startsWith("checkout:")) {
+          const selector = value === "checkout" ? "inference" : value.slice("checkout:".length);
+          const id = selector === "machine_minutes" ? "pack_minutes_10" : selector === "inference" ? "pack_10" : selector;
+          const pack = [...CREDIT_PACKS, ...MACHINE_MINUTE_PACKS].find((p) => p.id === id);
+          if (!pack) throw new Error("choose a credit kind or a listed pack");
+          const made = await this.host.client.call<{ url?: unknown }>("POST", "/v1/model-route/credits/checkout", { pack: pack.id, kind: pack.kind ?? "inference", success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
           // Only a web page over TLS is ever handed on.
           if (typeof made?.url !== "string" || !/^https:\/\//i.test(made.url)) throw new Error("purchases are not available here");
           this.checkouts.set(s.id, { at: Date.now(), url: made.url });

@@ -895,8 +895,8 @@ export interface AccountUsage {
   /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
   seats?: { used: number; total: number; can_manage?: boolean } | null;
   bars: AccountUsageBar[];
-  /** Top-up credits for model usage (with `machine_credits`), or, on a backend with one balance, for machine time
-   * and model usage alike. An older backend answers one wallet per kind; the page then shows their sum. */
+  /** Model usage credits. Older responses can include a machine wallet in the same array.
+   * Only the reported `machine_credits.minutes` gives the purchased machine time. */
   credits: AccountCredits | AccountCreditWallet[];
   /** Machine minutes bought apart from model usage, in vCPU-minutes; absent where the backend has one balance. */
   machine_credits?: { minutes: number; can_buy?: boolean; expires_at?: number | null } | null;

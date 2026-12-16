@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
-import { CREDIT_PACKS, CREDIT_VALUE, DEFAULT_PRICING_PROFILE, PRICING_PROFILES, nextTeamPricing, proratedQuota, OTHER_PLAN_INFERENCE, OTHER_PLAN_UPGRADE_TO, PLAN_PRICING, PRICED_PLANS, PRICES, RETAINED_MULTIPLIER, SIGNED_IN_FREE_QUOTA, ZDR_USAGE_PER_DOLLAR, packCredits, planPricingFor, retainedMultiplierFor, retainedQuotaFor } from "@cloud-ts/protocol/ext/pricing";
+import { CREDIT_PACKS, CREDIT_VALUE, MACHINE_MINUTE_PACKS, DEFAULT_PRICING_PROFILE, PRICING_PROFILES, nextTeamPricing, proratedQuota, OTHER_PLAN_INFERENCE, OTHER_PLAN_UPGRADE_TO, PLAN_PRICING, PRICED_PLANS, PRICES, RETAINED_MULTIPLIER, SIGNED_IN_FREE_QUOTA, ZDR_USAGE_PER_DOLLAR, packCredits, planPricingFor, retainedMultiplierFor, retainedQuotaFor } from "@cloud-ts/protocol/ext/pricing";
 import { SIZES } from "@cloud-ts/protocol";
 import { plansFor } from "../server/control/src/features/plans.ts";
 import type { FeatureCtx } from "../server/control/src/features/types.ts";
@@ -85,12 +85,18 @@ test("the table: every plan has a positive, finite number for every quota, and e
   }
   expect(PLAN_PRICING.next_max.upgrade_to).toBeNull();
   // A credit is a cent of model usage at list, no markup, and a pack carries 5% more than the cents paid:
-  // $10 is 1,050 credits, one balance whatever they are spent on.
+  // A $10 pack adds 1,050 credits to the selected balance.
   expect(CREDIT_PACKS.every((p) => p.credits === p.price_usd * 100)).toBe(true);
   expect(CREDIT_VALUE.inference_list_usd).toBe(0.01);
   expect(CREDIT_VALUE.inference_pack_bonus).toBe(0.05);
   expect(CREDIT_VALUE.pack_bonus).toBe(0.05);
   expect(CREDIT_PACKS.map((p) => packCredits(p))).toEqual([1_050, 2_625, 10_500]);
+  expect(MACHINE_MINUTE_PACKS.map((p) => [p.id, p.kind, p.price_usd, p.grants, p.minutes])).toEqual([
+    ["pack_minutes_10", "machine_minutes", 10, 1_050, 12_600],
+    ["pack_minutes_25", "machine_minutes", 25, 2_625, 31_500],
+    ["pack_minutes_100", "machine_minutes", 100, 10_500, 126_000],
+  ]);
+  expect(CREDIT_PACKS.map((p) => p.id)).toEqual(["pack_10", "pack_25", "pack_100"]);
   expect(PRICES.every((p) => p.input > 0 && p.output > 0 && (p.cached_input === null || p.cached_input > 0))).toBe(true);
   expect(PRICES.filter((p) => p.provider === "Particle").map((p) => [p.model, p.input, p.output])).toEqual([
     ["particle-ai/particle-1", 0.25, 1],
@@ -174,7 +180,7 @@ test("machine time is a number: used up, a start is refused with what lifts it, 
   const refused = await api("POST", "/v1/plan/admit", { size: "sm" });
   expect(refused.status).toBe(402);
   expect(refused.j.code).toBe("cloud_hours_exhausted");
-  expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 9_000, upgrade_to: "next_pro", credits: { can_buy: true } });
+  expect(refused.j.details.limit).toMatchObject({ kind: "machine_minutes", plan: "next_plus", unit: "minutes", limit: 9_000, upgrade_to: "next_pro", credits: { kind: "machine_minutes", can_buy: true } });
   expect(refused.j.details.limit.used).toBeGreaterThanOrEqual(9_000);
   expect(refused.j.details.limit.resets_at).toBeGreaterThan(Date.now());
   // 100 credits ($1) are 1,200 vCPU-minutes: machine time bought with credits is $0.05 a vCPU-hour.

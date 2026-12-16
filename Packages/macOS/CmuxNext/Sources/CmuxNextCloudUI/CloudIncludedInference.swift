@@ -106,7 +106,8 @@ public nonisolated struct CloudIncludedInference: Sendable {
     /// cancelled; nil when the backend sells none here ("purchases are not available here"), answered anything but an
     /// https address, or could not be asked. The caller then opens the billing page instead.
     public func checkoutURL(pack: String, returnTo: URL) async -> URL? {
-        let body: JSONValue = ["kind": "inference", "pack": .string(pack), "success_url": .string(returnTo.absoluteString),
+        let kind = pack.hasPrefix("pack_minutes_") ? "machine_minutes" : "inference"
+        let body: JSONValue = ["kind": .string(kind), "pack": .string(pack), "success_url": .string(returnTo.absoluteString),
                                "cancel_url": .string(returnTo.absoluteString)]
         guard let data = try? JSONEncoder().encode(body), let answer = try? await Self.object(call("POST", Self.checkoutPath, data)),
               let raw = answer["url"]?.stringValue, let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }

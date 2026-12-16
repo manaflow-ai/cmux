@@ -7,7 +7,7 @@ import type { MachineSize } from "../index.ts";
 //
 // Units. Model usage is counted in USD at the provider's list price (PRICES). Machine time is counted in
 // vCPU-minutes, the unit the real plans already use: a minute of a machine counts its vCPUs. One credit is one US
-// cent of either kind's price, so a pack is the same thing whichever kind it tops up.
+// cent of value in a single balance. A grant or spend belongs to either model usage or machine time.
 //
 // Scope: the cmux NEXT plans only (Plus, Pro, Max, and the per-seat Team proposal below). Zero-data-retention model
 // usage is derived from a plan's monthly price (USD at list per plan dollar, per person a month); shared-data mode is
@@ -199,8 +199,7 @@ export const PRICES: readonly ModelPrice[] = [
 // ---------- credits ----------
 
 /**
- * What a spend of credits was for: only a label on the spend's row. There is ONE balance per payer (1 credit = 1 US
- * cent), spent on either model usage or machine time after the plan's own amounts.
+ * Each payer has two balances. A pack funds one balance and only that balance can pay for the corresponding usage.
  */
 export type CreditKind = "inference" | "machine_minutes";
 export const CREDIT_KINDS: readonly CreditKind[] = ["inference", "machine_minutes"];
@@ -222,7 +221,7 @@ export const CREDIT_VALUE = {
 } as const;
 
 /**
- * The packs sold (one product, three prices): `credits` is the cents paid, and what a pack grants is `packCredits`
+ * Each type of pack has three prices. `credits` is the cents paid, and what a pack grants is `packCredits`
  * (`grants` says it where a backend answers packs; `inference_credits` is the same number under its first name).
  * Credits bought are used after the plan's own amount, and end 12 months on.
  */
@@ -243,11 +242,16 @@ export const CREDIT_PACKS: readonly CreditPack[] = [
 ];
 /** The credits a pack grants: the cents paid and the bonus on top. */
 export const packCredits = (pack: CreditPack): number => Math.round(pack.credits * (1 + CREDIT_VALUE.pack_bonus));
+/** Keep the original model pack ids stable. A machine pack carries its own id even on older clients. */
+export const MACHINE_MINUTE_PACKS: readonly CreditPack[] = CREDIT_PACKS.map((pack) => {
+  const grants = packCredits(pack);
+  return { ...pack, id: pack.id.replace(/^pack_/, "pack_minutes_"), kind: "machine_minutes", grants, minutes: grants * CREDIT_VALUE.machine_minutes };
+});
 export const CREDIT_LIFE_DAYS = 365;
 
 /** One grant: `key` makes it happen once (a Stripe event id, a development grant's own key). */
 export type CreditGrant = {
-  /** Ignored: a grant is not for one use. */
+  /** An older grant with no kind belongs to model usage. */
   kind?: CreditKind;
   credits: number;
   /** At most 200 characters; the same key again changes nothing and answers the first grant. */
@@ -265,7 +269,7 @@ export type CreditBalance = { balance: number; granted: number; spent: number; e
 export type CreditsLedger = {
   grant(team: string, grant: CreditGrant, at: number): Promise<{ granted: boolean; balance: CreditBalance }>;
   spend(team: string, kind: CreditKind, credits: number, key: string, at: number): Promise<{ spent: number; balance: CreditBalance }>;
-  balance(team: string, at: number): Promise<CreditBalance>;
+  balance(team: string, at: number, kind?: CreditKind): Promise<CreditBalance>;
 };
 
 // ---------- limits ----------
@@ -292,8 +296,8 @@ export type LimitDetails = {
   /** ms since the epoch; absent when not known (a rolling window frees as its oldest usage ages out). */
   resets_at?: number;
   upgrade_to?: PricedPlanId | "next_team";
-  /** The payer's one balance of credits, and whether more can be bought here. */
-  credits?: { balance: number; can_buy: boolean };
+  /** The balance for this limit. Older responses omit the kind, which follows the limit's resource. */
+  credits?: { kind?: CreditKind; balance: number; can_buy: boolean };
   /**
    * The other data tier is open: from `inference_retained`, zero data retention (its own quota, then credits); from
    * `inference_zdr`, shared-data mode, with how many times more it gives (a page says "5x more, free" from this).

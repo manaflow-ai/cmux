@@ -12,6 +12,7 @@ import { Fragment, useMemo, type ReactNode } from "react";
 import { intl } from "../../../ui/intl";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
+import { creditBalance } from "../../chief-usage/billing";
 import { useCardWindow, windowGap } from "../cardWindow";
 import type { AccountUsage, AccountUsageBar } from "../ops";
 import { locale, t } from "../strings";
@@ -157,19 +158,6 @@ function MemberRows({
   );
 }
 
-/** The one credit balance: the backend's, or the sum of an older backend's wallets (the soonest expiry). */
-function creditBalance(usage: AccountUsage): { balance: number; canBuy: boolean; expiresAt: number | null } {
-  const said = usage.credits;
-  if (!Array.isArray(said))
-    return { balance: said.balance, canBuy: said.can_buy !== false, expiresAt: said.expires_at ?? null };
-  const expiries = said.flatMap((wallet) => (wallet.balance > 0 && wallet.expires_at ? [wallet.expires_at] : []));
-  return {
-    balance: said.reduce((sum, wallet) => sum + wallet.balance, 0),
-    canBuy: true,
-    expiresAt: expiries.length > 0 ? Math.min(...expiries) : null,
-  };
-}
-
 function useModelWords() {
   const p = useT();
   const percentOf = (bar: AccountUsageBar) =>
@@ -220,9 +208,9 @@ export function BillingModelUsage({ usage }: { usage: AccountUsage }) {
   const credits = creditBalance(usage);
   return row(
     closest,
-    credits.balance > 0 ? (
+    credits !== null ? (
       <span className="row-help m-0 flex-none tabular-nums" data-credits-balance="">
-        {p("cloudIncluded.settings.billingExtraCredits", { credits: whole(credits.balance) })}
+        {p("cloudIncluded.settings.billingExtraCredits", { credits: whole(credits) })}
       </span>
     ) : undefined,
   );

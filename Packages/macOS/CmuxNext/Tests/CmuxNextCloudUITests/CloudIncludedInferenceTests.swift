@@ -92,8 +92,13 @@ import Testing
         let calls = Calls()
         let sold = backend(["POST v1/model-route/credits/checkout": (200, #"{"id":"cs_test_1","url":"https://checkout.stripe.com/c/pay/cs_test_1"}"#)], calls: calls)
         #expect(await sold.checkoutURL(pack: "pack_25", returnTo: portal)?.absoluteString == "https://checkout.stripe.com/c/pay/cs_test_1")
-        let sent = try #require(await calls.seen.first?.dropFirst("POST v1/model-route/credits/checkout ".count))
+        #expect(await sold.checkoutURL(pack: "pack_minutes_25", returnTo: portal)?.absoluteString == "https://checkout.stripe.com/c/pay/cs_test_1")
+        let bodies = await calls.seen.map { $0.dropFirst("POST v1/model-route/credits/checkout ".count) }
+        try #require(bodies.count == 2)
+        let sent = bodies[0]
         #expect(try JSONValue.parse(Data(sent.utf8)) == ["kind": "inference", "pack": "pack_25", "success_url": .string(portal.absoluteString), "cancel_url": .string(portal.absoluteString)])
+        let minutesSent = bodies[1]
+        #expect(try JSONValue.parse(Data(minutesSent.utf8)) == ["kind": "machine_minutes", "pack": "pack_minutes_25", "success_url": .string(portal.absoluteString), "cancel_url": .string(portal.absoluteString)])
 
         let notSold = backend(["POST v1/model-route/credits/checkout": (403, #"{"error":"purchases are not available here","code":"credits.purchases_unavailable"}"#)])
         #expect(await notSold.checkoutURL(pack: "pack_25", returnTo: portal) == nil)

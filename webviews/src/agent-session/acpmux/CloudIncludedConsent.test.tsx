@@ -208,9 +208,6 @@ test("Buy usage credits opens the checkout the backend names; where none is sold
   await act(async () => first.button("buy-credits")!.click());
   await first.settle();
   expect(sold.asked).toEqual([{ value: "checkout:inference" }]);
-  // Credits the backend names no kind for are bought the same way, with no kind asked.
-  await sells.checkout();
-  expect(sold.asked[1]).toEqual({ value: "checkout" });
   expect(opened).toEqual(["https://pay.example/c/1"]);
   expect(first.doc.querySelector("[data-limit-changed]")).not.toBeNull();
   await act(async () => root!.unmount());
@@ -227,6 +224,31 @@ test("Buy usage credits opens the checkout the backend names; where none is sold
   expect(opened).toEqual(["https://pay.example/c/1", "settings"]);
   expect(second.doc.querySelector("[data-limit-error]")).toBeNull();
   expect(second.doc.querySelector("[data-limit-changed]")).toBeNull();
+});
+
+test("checkout follows the exhausted resource even when the balance omits or contradicts its kind", async () => {
+  const store = new CloudInferenceStore();
+  const sold = fakeBridge(() => ({ _meta: { "cmux.cloud": { checkout: { url: "https://pay.example/c/1" } } } }));
+  store.connect(sold.bridge);
+  const opened: string[] = [];
+  const handlers = cloudLimitAppHandlers(
+    store,
+    (url) => opened.push(url),
+    () => opened.push("settings"),
+  );
+  for (const kind of ["machine_minutes", "inference_zdr"] as const) {
+    await handlers.run("buy-credits", { kind, credits: { canBuy: true } });
+    const other = kind === "machine_minutes" ? "inference" : "machine_minutes";
+    await handlers.run("buy-credits", { kind, credits: { kind: other, canBuy: true } });
+  }
+  await handlers.run("buy-credits", { kind: "inference_retained", credits: { kind: "inference", canBuy: true } });
+  expect(sold.asked.map((ask) => ask.value)).toEqual([
+    "checkout:machine_minutes",
+    "checkout:machine_minutes",
+    "checkout:inference",
+    "checkout:inference",
+  ]);
+  expect(opened).toEqual([...Array(4).fill("https://pay.example/c/1"), "settings"]);
 });
 
 test("credits that cannot be bought here: the button opens billing without asking for a checkout", async () => {

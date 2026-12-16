@@ -6,6 +6,7 @@ import { isInferenceMode, type AgentKind, newId, type MachineSize } from "@cloud
 import type { Capabilities } from "@cloud-ts/protocol/ext/capabilities";
 import { MODEL_LOGIN_EVENT, MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
+import { CREDIT_KINDS, CREDIT_PACKS, MACHINE_MINUTE_PACKS } from "@cloud-ts/protocol/ext/pricing";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { MCP_PROTOCOL_VERSIONS, handleMcp } from "../../../packages/client/src/mcp.ts";
 import { MoveError } from "../../../packages/client/src/move-git.ts";
@@ -678,7 +679,7 @@ export const CLOUD_OPS: readonly CloudOp[] = [
   {
     tool: "cloud_inference_credits",
     cli: [["inference", "credits"]],
-    summary: "The team's prepaid credits: one balance, spent on model usage past the plan's allowance or on machine time past the plan's. One credit is one US cent paid.",
+    summary: "Show the team's separate prepaid balances for model usage and machine time.",
     props: {},
     kind: "read",
     run: async (c) => ({ ok: true, ...(await asAccount<Json>(c, "GET", "/v1/model-route/credits")), exit: EXIT.ok }),
@@ -686,33 +687,42 @@ export const CLOUD_OPS: readonly CloudOp[] = [
   {
     tool: "cloud_inference_credits_grant",
     cli: [["inference", "credits", "grant"]],
-    summary: "Development only: grant your own team credits (--credits N). Refused on every other backend, where credits are bought.",
-    props: { credits: n("How many credits (1 credit = 1 US cent)."), key: s("Makes the grant happen once (default: a new one each run).") },
+    summary: "Grant credits to your team on a development backend. Defaults to model usage.",
+    props: {
+      credits: n("How many credits to grant."),
+      kind: s("Which balance to fund. Defaults to inference.", { enum: [...CREDIT_KINDS] }),
+      key: s("Makes the grant happen once (default: a new one each run)."),
+    },
     required: ["credits"],
     kind: "write",
-    run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/grant", { credits: a.credits, key: str(a, "key") ?? `cli:${crypto.randomUUID()}` })), exit: EXIT.ok }),
+    run: async (c, a) => ({ ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/grant", { credits: a.credits, key: str(a, "key") ?? `cli:${crypto.randomUUID()}`, ...(a.kind === undefined ? {} : { kind: a.kind }) })), exit: EXIT.ok }),
   },
   {
     tool: "cloud_inference_credits_buy",
     cli: [["inference", "credits", "buy"]],
-    summary: "The payment page for one pack of credits (--pack pack_10|pack_25|pack_100): answers its URL. Refused where no payment is taken.",
+    summary: "Get the payment page for a model usage pack or a machine time pack.",
     props: {
-      pack: s("The pack.", { enum: ["pack_10", "pack_25", "pack_100"] }),
+      pack: s("Use pack_10 for model usage or pack_minutes_10 for machine time. Both also come in $25 and $100 packs.", { enum: [...CREDIT_PACKS, ...MACHINE_MINUTE_PACKS].map((p) => p.id) }),
+      kind: s("Choose machine_minutes with a regular pack ID to buy machine time.", { enum: [...CREDIT_KINDS] }),
       "success-url": s("Where the payment page returns once paid (https)."),
       "cancel-url": s("Where it returns on cancel (https)."),
     },
     required: ["pack"],
     kind: "write",
-    run: async (c, a) => ({
-      ok: true,
-      ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/checkout", { pack: a.pack, success_url: str(a, "success-url") ?? "https://cmux.com/", cancel_url: str(a, "cancel-url") ?? "https://cmux.com/" })),
-      exit: EXIT.ok,
-    }),
+    run: async (c, a) => {
+      // Name the machine pack even through an older control plane that drops the optional kind.
+      const offered = a.kind === "machine_minutes" ? MACHINE_MINUTE_PACKS : a.kind === "inference" ? CREDIT_PACKS : [...CREDIT_PACKS, ...MACHINE_MINUTE_PACKS];
+      const id = a.kind === "machine_minutes" && CREDIT_PACKS.some((p) => p.id === a.pack) ? String(a.pack).replace(/^pack_/, "pack_minutes_") : a.pack;
+      const pack = offered.find((p) => p.id === id);
+      if (!pack) throw new OpError("usage", "Choose a pack that matches the credit kind.", EXIT.usage);
+      const body = { pack: pack.id, ...(a.kind === undefined ? {} : { kind: a.kind }), success_url: str(a, "success-url") ?? "https://cmux.com/", cancel_url: str(a, "cancel-url") ?? "https://cmux.com/" };
+      return { ok: true, ...(await asAccount<Json>(c, "POST", "/v1/model-route/credits/checkout", body)), exit: EXIT.ok };
+    },
   },
   {
     tool: "cloud_inference_credits_redeem",
     cli: [["inference", "credits", "redeem"]],
-    summary: "Turn credits into machine time for this month (--credits N; 12 vCPU-minutes a credit): what the balance has, up to N.",
+    summary: "Redeem up to N machine credits for this month's machine time at 12 vCPU-minutes per credit.",
     props: { credits: n("How many credits to use.") },
     required: ["credits"],
     kind: "write",
@@ -841,7 +851,7 @@ export function parseArgs(op: CloudOp, words: string[]): ParsedCommand {
         if (no && !flags.has(name)) throw usage(`unknown flag --${name}`);
         value ??= words[++i];
         if (value === undefined) throw usage(`--${name} needs a value`);
-        if (key === "inference_mode" && out.args[key] !== undefined) throw usage("--inference-mode may be given only once");
+        if ((key === "inference_mode" || key === "kind" || key === "pack") && out.args[key] !== undefined) throw usage(`--${flagName(key)} may be given only once`);
         if (p.type === "integer") {
           if (!/^-?\d+$/.test(value)) throw usage(`--${name} is a whole number, not ${value}`);
           out.args[key] = Number(value);
