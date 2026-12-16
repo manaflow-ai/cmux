@@ -140,25 +140,33 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// asked for 7,000 pt from the oldest one held and took about 300 ms: the reader was there
     /// 50 to 100 ms after each ask.
     ///
-    /// Hard flicks back to back through 14,000 rows of history, the fake Mac answering as that
-    /// link did (four answers of 90 ms to a fetch). What fails the test: a fling that stopped at
-    /// the oldest row held while the Mac had older ones.
+    /// Hard flicks back to back through 14,000 rows of history. What counts is how far the reader
+    /// gets while a fetch is out: 37,000 pt/s for 300 ms in the recording, 11,000 pt against the
+    /// 7,000 pt the rows were asked ahead. XCUITest's flicks, 0.4 to 0.6 s apart, keep the page at
+    /// about 8,500 pt/s however fast the stroke (12,000 to 15,000 pt/s at a flick's start), a
+    /// quarter of that reader's speed, so the fake Mac answers a quarter as fast (four answers of
+    /// 450 ms to a fetch, about 1.1 s from the ask to the rows): the same distance. At 250 ms to an
+    /// answer the old code had the rows in with the reader 1,050 to 2,950 pt from the oldest row.
+    /// The flicks come without XCUITest's waits for an idle app (`withoutIdleWaits`): with them its
+    /// drags came 3.5 s apart, each fling over before the next.
+    /// What fails the test: a fling that ran into the oldest row held while the Mac had older ones.
     @MainActor
     func testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistory() throws {
-        try flickingUp(linkMs: 90, name: "flicks")
+        try flickingUp(linkMs: 450, name: "flicks")
     }
 
-    /// The same over a link four times as slow (a relayed link on a bad network: a second to a fetch).
+    /// The same flicks over the recording's own link (four answers of 90 ms, 230 to 290 ms to a
+    /// fetch): at a simulator's flick speed the rows were in before the reader on the old code too.
     @MainActor
-    func testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistoryOverASlowLink() throws {
-        try flickingUp(linkMs: 250, name: "flicks-slow-link")
+    func testAFlingUpNeverStopsAtARowThatIsNotTheStartOfTheHistoryOverAFastLink() throws {
+        try flickingUp(linkMs: 90, name: "flicks-fast-link")
     }
 
     @MainActor
     private func flickingUp(linkMs: Int, name: String) throws {
         let app = XCUIApplication()
         app.launchArguments += [
-            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "60",
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "90",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "14000", "-CmuxMobileFloodBenchLinkMs", "\(linkMs)",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "30",
         ]
@@ -182,11 +190,29 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         top.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 2)
         hold(1)
         keep("1-the-first-rows")
+        // A flick's stroke: down most of the page in 33 ms (16,000 pt/s; XCUITest counts in pixels).
+        // The page leaves at 12,000 to 15,000 pt/s, as it did for a stroke of 10,000 pt/s.
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        // Back at the end, following: the reader starts from the prompt, as in the recording.
+        let jump = app.buttons["terminal.jumpToBottom"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "no Jump to bottom after the first pull")
+        jump.tap()
+        hold(1.5)
         // Flick after flick, each catching the last one's fling, as a reader hunting for the start does.
-        for index in 0..<30 {
-            top.press(forDuration: 0.02, thenDragTo: bottom, withVelocity: XCUIGestureVelocity(24000), thenHoldForDuration: 0)
-            if index == 12 { keep("2-on-the-way-up") }
+        var lifts: [TimeInterval] = []
+        Self.withoutIdleWaits {
+            for burst in 0..<3 {
+                for _ in 0..<8 {
+                    top.press(forDuration: 0.02, thenDragTo: low, withVelocity: XCUIGestureVelocity(48000), thenHoldForDuration: 0)
+                    lifts.append(Date().timeIntervalSinceReferenceDate)
+                }
+                hold(1)
+                if burst == 0 { keep("2-on-the-way-up") }
+            }
         }
+        // Seconds from one flick to the next (the median: a burst's last is followed by a rest).
+        let gaps = zip(lifts.dropFirst(), lifts).map { $0 - $1 }.sorted()
+        let every = gaps.isEmpty ? 0 : gaps[gaps.count / 2]
         hold(3)
         keep("3-after-the-flicks")
         let result = app.staticTexts["flood-bench.result"]
@@ -201,16 +227,42 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         let timeline = scroll["timeline"] as? [String] ?? []
         let answered = object["history"] as? [[String: Any]] ?? []
         let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
-        XCTAssertGreaterThanOrEqual(fetches.count, 3, "the flicks did not go through the rows of three fetches: \(answered)")
+        let rows = fetches.compactMap { $0["sentRows"] as? Int }.max() ?? 0
+        XCTAssertGreaterThanOrEqual(rows, 6000, "the flicks did not go through 6,000 rows of history: \(answered)")
         // After the first pull (the phone held one screen then, and its first row is the oldest from the start).
         let first = timeline.firstIndex { $0.contains("rows placed under the page") } ?? 0
         let later = timeline[first...]
         let ran = later.filter { $0.contains("a fling ran into the oldest row held") }
         let stopped = later.filter { $0.contains("a fling stopped at the oldest row held") }
-        let times = later.filter { $0.contains("older rows in ") }
-        print("FLICKS_FALSE_TOP \(name) fetches=\(fetches.count) ranInto=\(ran.count) stopped=\(stopped.count) \(times)")
-        XCTAssertEqual(stopped.count, 0, "a fling stopped at a row that is not the start of the history, \(stopped.count) times (it ran into the oldest row held \(ran.count) times): \(stopped)")
+        let carried = later.filter { $0.contains("the fling goes on into the older rows") }
+        let asks = later.filter { $0.contains("older rows asked") || $0.contains("older rows in ") }
+        let counts = "FLICKS_FALSE_TOP \(name) flickEvery=\(String(format: "%.2f", every)) fetches=\(fetches.count) rows=\(rows) ranInto=\(ran.count) stopped=\(stopped.count) carried=\(carried.count) \(asks) \(ran)"
+        print(counts)
+        let said = XCTAttachment(string: counts)
+        said.name = "\(name)-false-top"
+        said.lifetime = .keepAlways
+        add(said)
+        XCTAssertEqual(ran.count, 0, "a fling ran into a row that is not the start of the history, \(ran.count) times (it came to rest there \(stopped.count) times): \(ran)")
+        XCTAssertEqual(stopped.count, 0, "a fling stopped at a row that is not the start of the history, \(stopped.count) times: \(stopped)")
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
+    }
+
+    /// XCUITest waits for an idle app before and after each touch it sends, and an app that draws
+    /// a stream is never idle: its drags came 3.5 s apart, each fling over before the next. While
+    /// `body` runs the waits are skipped (XCTest's own switch, `XCUIApplicationProcess`), so a flick
+    /// catches the last one's fling.
+    @MainActor
+    private static func withoutIdleWaits(_ body: () -> Void) {
+        var swapped: [(Method, IMP)] = []
+        if let process = NSClassFromString("XCUIApplicationProcess") {
+            for name in ["shouldSkipPreEventQuiescence", "shouldSkipPostEventQuiescence"] {
+                guard let method = class_getInstanceMethod(process, NSSelectorFromString(name)) else { continue }
+                let skip: @convention(block) (AnyObject) -> Bool = { _ in true }
+                swapped.append((method, method_setImplementation(method, imp_implementationWithBlock(skip))))
+            }
+        }
+        body()
+        for (method, was) in swapped { method_setImplementation(method, was) }
     }
 
     /// The older rows arrive under a finger that is still down, moving.
