@@ -565,3 +565,21 @@ fn the_cli_session_key_is_cli_or_its_named_one() {
     assert_eq!(session_key(Some("a\u{7}b")), "cli:ab");
     assert_eq!(session_key(Some(&"x".repeat(200))), format!("cli:{}", "x".repeat(64)));
 }
+
+#[test]
+fn display_body_prints_ui_tree_outline_in_human_mode_and_keeps_full_json() {
+    let body = json!({
+        "window_id": "62",
+        "truncated": false,
+        "root": {"id": "1", "role": "window", "children": [{"id": "2", "role": "button", "name": "7"}]},
+        "tree": "[1] window \"Calculator\"\n  [2] button \"7\""
+    });
+    assert_eq!(
+        display_body(body.clone(), super::super::OutputMode::Human),
+        json!("[1] window \"Calculator\"\n  [2] button \"7\"")
+    );
+    assert_eq!(display_body(body.clone(), super::super::OutputMode::Json), body);
+    // An empty tree falls back to the structured body rather than printing blank output.
+    let empty_tree = json!({"window_id": "62", "truncated": false, "tree": ""});
+    assert_eq!(display_body(empty_tree.clone(), super::super::OutputMode::Human), empty_tree);
+}

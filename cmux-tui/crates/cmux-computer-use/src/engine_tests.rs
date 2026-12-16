@@ -1865,3 +1865,25 @@ fn default_acting_calls_wait_no_virtual_time() {
         assert!(rows[0] >= 120);
     }
 }
+
+#[test]
+fn launch_app_accepts_app_alias_for_app_id_and_enforces_policy() {
+    let d = Arc::new(FakeDesktop::standard());
+    let config = PolicyConfig { denied_apps: vec!["cmd.exe".into()], ..PolicyConfig::default() };
+    let e = engine(d.clone(), config);
+    // `app` is accepted as an alias for `app_id` and returns the app's windows.
+    let out = e.call(&ctx(None), "launch_app", &json!({"app": "com.apple.Safari"}));
+    assert!(!out.is_error, "expected `app` alias to work: {:?}", out.body);
+    assert_eq!(out.body["windows"][0]["app_name"], "Safari");
+    // Policy still applies through the `app` alias.
+    let denied = e.call(&ctx(None), "launch_app", &json!({"app": "cmd.exe"}));
+    assert_eq!(denied.code.as_deref(), Some("app_denied"));
+    // Missing both still returns invalid_arguments naming app_id.
+    let missing = e.call(&ctx(None), "launch_app", &json!({}));
+    assert_eq!(missing.code.as_deref(), Some("invalid_arguments"));
+    assert!(
+        missing.body["error"].as_str().is_some_and(|s| s.contains("app_id")),
+        "{:?}",
+        missing.body
+    );
+}

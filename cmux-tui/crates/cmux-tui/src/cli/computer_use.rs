@@ -329,6 +329,19 @@ fn with_machine(mut args: Value, machine: Option<&str>) -> Value {
     args
 }
 
+/// Formats a tool outcome body for CLI output: in human mode, a look result carrying a non-empty
+/// `tree` outline prints that multi-line outline directly instead of flattening the nested JSON
+/// `root` tree onto escaped single-line rows; JSON output keeps the full structured body.
+pub(super) fn display_body(body: Value, output: super::OutputMode) -> Value {
+    if output == super::OutputMode::Human
+        && let Some(tree) = body.get("tree").and_then(Value::as_str)
+        && !tree.trim().is_empty()
+    {
+        return Value::String(tree.to_owned());
+    }
+    body
+}
+
 /// Prints an outcome; exit 1 for a tool error or a failure.
 fn print(global: &GlobalArgs, outcome: Outcome) -> i32 {
     match outcome {
@@ -340,6 +353,7 @@ fn print(global: &GlobalArgs, outcome: Outcome) -> i32 {
                     json!("png (use `cmux computer-use screenshot --out FILE` to save it)"),
                 );
             }
+            let body = display_body(body, global.output);
             super::wire::print_local_success(&body, global.output)
         }
         Outcome::Output(out) => {
