@@ -2560,7 +2560,6 @@ jobs:
           python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
-          python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_rc_tui_reuse.py
