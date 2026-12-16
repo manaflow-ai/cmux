@@ -853,4 +853,30 @@ mod z_order_tests {
         target.frame.width = 1.0;
         assert_eq!(placement(&target), Placement::Hidden, "collapsed window");
     }
+
+    #[test]
+    fn system_chrome_layers_never_occlude_app_windows_or_hijack_window_at() {
+        let win = |id, pid, layer, frame| CgWindow {
+            id,
+            pid,
+            layer,
+            frame,
+            title: String::new(),
+            on_screen: true,
+            alpha: 1.0,
+        };
+        let notif_center =
+            win(3304, 39067, 23, Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
+        let dock = win(14, 860, 20, Rect { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 });
+        let calc = win(62, 850, 0, Rect { x: 510.0, y: 400.0, width: 230.0, height: 408.0 });
+        let cmux = win(3279, 47118, 0, Rect { x: 410.0, y: 91.0, width: 1100.0, height: 720.0 });
+        let stack = vec![notif_center, dock, calc, cmux];
+        let tip = Point { x: 600.0, y: 500.0 };
+
+        assert_eq!(
+            placement_for(tip, Some(62), &stack, 999),
+            Placement::AboveWindow { window_id: 62, level: 0 }
+        );
+        assert_eq!(window_at(tip, &stack, 999), Some(62));
+    }
 }
