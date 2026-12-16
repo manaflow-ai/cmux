@@ -3,59 +3,37 @@ import CmuxNextUpdater
 
 /// The verified notes of every build an update spans (the index kept on disk first, then the
 /// network's), newest first, for the card's change line: skipped nightlies included.
-///
-/// Results are cached in memory per `(store, span)` on ``UpdateSpanNotesCache`` (owned by
-/// ``UpdaterService``) so newly opened windows hydrate synchronously on their first frame instead of
-/// flashing the `"..."` loading dots and re-fetching the index.
 @MainActor
 final class UpdateSpanNotes {
-    /// Empty results (e.g. offline at launch or index not yet published) are reused synchronously so
-    /// new windows never flash `"..."`, and only quietly rechecked after this interval.
     private static let emptyRefreshInterval: Duration = .seconds(300)
-
-    private let cache: UpdateSpanNotesCache
-    private var spanKey = ""
-    private var cacheKey: UpdateSpanNotesCache.Key?
+    private weak var whatsNew: WhatsNewCenter?
+    private var key = ""
     private var task: Task<Void, Never>?
     private(set) var notes: [ReleaseNotes] = []
     /// The span's load finished (with notes or none): the card stops showing its loading line.
     private(set) var loaded = false
 
-    init(cache: UpdateSpanNotesCache = UpdateSpanNotesCache()) {
-        self.cache = cache
-    }
+    init(whatsNew: WhatsNewCenter? = nil) { self.whatsNew = whatsNew }
 
     /// Loads `changelog`'s builds once per span; `onLoad` runs when notes arrive.
     func load(_ changelog: UpdateHighlights.Changelog, from store: ReleaseNotesStore?, onLoad: @escaping @MainActor () -> Void) {
         let span = "\(changelog.from)..\(changelog.to)"
         guard let store else {
-            guard span != spanKey || cacheKey != nil || !loaded else { return }
-            spanKey = span
-            cacheKey = nil
-            task?.cancel()
-            notes = []
-            loaded = true
+            if key != span || !loaded { key = span; task?.cancel(); notes = []; loaded = true }
             return
         }
-        let cacheKey = UpdateSpanNotesCache.Key(store: store, span: span)
-        guard cacheKey != self.cacheKey else { return }
-        self.spanKey = span
-        self.cacheKey = cacheKey
+        let key = "\(store.notesBase.absoluteString)\u{1}\(store.cache.path)\u{1}\(store.publicKey)\u{1}\(span)"
+        guard key != self.key else { return }
+        self.key = key
         task?.cancel()
-        if let cached = cache.entry(for: cacheKey) {
-            notes = cached.notes
-            loaded = true
+        let cached = whatsNew?.spanNotesCache[key]
+        if let cached {
+            notes = cached.notes; loaded = true
             guard cached.notes.isEmpty, cached.loadedAt.duration(to: .now) >= Self.emptyRefreshInterval else { return }
-            startFetch(changelog: changelog, store: store, cacheKey: cacheKey, silentIfEmpty: true, onLoad: onLoad)
-            return
+        } else {
+            notes = []; loaded = false
         }
-        notes = []
-        loaded = false
-        startFetch(changelog: changelog, store: store, cacheKey: cacheKey, silentIfEmpty: false, onLoad: onLoad)
-    }
-
-    private func startFetch(changelog: UpdateHighlights.Changelog, store: ReleaseNotesStore, cacheKey: UpdateSpanNotesCache.Key,
-                            silentIfEmpty: Bool, onLoad: @escaping @MainActor () -> Void) {
+        let silentIfEmpty = cached != nil
         // task-owner: this loader's; replaced by the next span, cancelled with its island.
         // main-hop-allow: once per update span; the reads await the notes store off the main actor, and the
         // main actor only keeps the list and redraws the card's lines once.
@@ -70,12 +48,9 @@ final class UpdateSpanNotes {
                 if let one = await store.notes(for: build) { notes.append(one) }
             }
             guard let self, !Task.isCancelled else { return }
-            cache.store(notes, for: cacheKey)
-            guard self.cacheKey == cacheKey else { return }
-            if silentIfEmpty && notes.isEmpty { return }
-            self.notes = notes
-            self.loaded = true
-            onLoad()
+            whatsNew?.spanNotesCache[key] = (notes, .now)
+            guard self.key == key, !(silentIfEmpty && notes.isEmpty) else { return }
+            self.notes = notes; loaded = true; onLoad()
         }
     }
 

@@ -56,9 +56,6 @@ public final class UpdaterService {
     /// Verified release notes for the newer build already on disk, loaded once when it is detected.
     public internal(set) var installedBuildNotes: ReleaseNotes?
     @ObservationIgnored var installedBuildNotesTask: (build: String, task: Task<Void, Never>)?
-    /// In-memory cache of loaded update-span release notes, shared across windows so newly opened
-    /// windows hydrate the sidebar's Updated card synchronously without flashing loading dots.
-    @ObservationIgnored public let spanNotesCache = UpdateSpanNotesCache()
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
     /// (``InstalledBuildRelaunch``); tests replace it.
     @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }

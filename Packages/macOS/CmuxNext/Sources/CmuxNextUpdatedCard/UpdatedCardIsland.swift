@@ -53,7 +53,7 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     public init(updater: UpdaterService?, relaunchedBehind: @escaping @MainActor () -> Bool) {
         self.updater = updater
         self.relaunchedBehind = relaunchedBehind
-        self.span = UpdateSpanNotes(cache: updater?.spanNotesCache ?? UpdateSpanNotesCache())
+        self.span = UpdateSpanNotes(whatsNew: updater?.whatsNew)
         card.onResize = { [weak self] in self?.onHeightChange?() }
         if let initial = updater?.surfaceHighlights(updated: true) {
             highlights = initial
