@@ -1963,9 +1963,15 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
                 ok, answer = False, {"error": f"a {kind} step needs the capture kit (--kit)"}
         except (OSError, ValueError, KeyError, LookError, subprocess.SubprocessError) as error:
             ok, answer = False, {"error": str(error)[:500]}
+        if not ok and kind in ("action", "rpc") and still_running(json.dumps(answer, default=str)):
+            # The app took the step and is still doing it (action.run answers in_progress after about 2 s), as
+            # arrive() already reads it: wait it out and go on. cmux#85486's look (2026-12-16) counted the default
+            # walk's Settings this way as failed, and captures-identical threw away the whole look.
+            ok, entry["in_progress"] = True, True
+            time.sleep(IN_PROGRESS_SETTLE)
         entry["ok"] = ok
         entry["ms"] = round((time.monotonic() - started) * 1000)
-        if answer is not None and (step.get("record") or not ok):
+        if answer is not None and (step.get("record") or not ok or entry.get("in_progress")):
             entry["answer"] = json.dumps(answer, default=str)[:4000]
         results.append(entry)
     return results
@@ -2049,9 +2055,14 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
-        (files / "fake_agent.py").write_text(git(repo, "show", f"{head}:{fake.AGENT_PATH}") + "\n")
+        agent_source = git(repo, "show", f"{head}:{fake.AGENT_PATH}")
+        (files / "fake_agent.py").write_text(agent_source + "\n")
         folder = fake.AGENT_PATH.rsplit("/", 1)[0]
-        for name in fake.SIBLINGS:
+        # The names come from the agent's own source (the kit's siblings_of), so a data file the head's agent starts
+        # reading is carried without a list to keep; an older kit without siblings_of still has its SIBLINGS list.
+        # Reading only SIBLINGS failed every chat look once hq#59733 dropped the list (cmux#80864, 2026-12-16).
+        siblings_of = getattr(fake, "siblings_of", None)
+        for name in siblings_of(agent_source) if callable(siblings_of) else fake.SIBLINGS:
             if git(repo, "cat-file", "-t", f"{head}:{folder}/{name}", check=False) == "blob":
                 (files / name).write_text(git(repo, "show", f"{head}:{folder}/{name}") + "\n")
     env = {**os.environ, **side.env(), "HOME": str(home), "CFFIXED_USER_HOME": str(home)}

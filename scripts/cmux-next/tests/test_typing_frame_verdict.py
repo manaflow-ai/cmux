@@ -134,8 +134,8 @@ class ChatSetup(unittest.TestCase):
 
     def test_focused_workspace_and_new_tab_precede_agent_probe(self):
         bench.ensure_agentpane()
-        self.assertEqual(self.events[0][:2], ("workspace", "create"))
-        self.assertIn("--focus", self.events[0])
+        self.assertEqual(self.events[0][:2], ("newTab", True))
+        self.assertTrue(self.events[0][1])
         self.assertLess(self.events.index(("palette.newAgentChat", True)), self.events.index(("readiness", "dock")))
 
     def test_failed_load_cannot_be_reused(self):

@@ -39,7 +39,9 @@ for arg in "$@"; do
     *) feel_args+=("$arg") ;;
   esac
 done
-CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
+# A hung reload burned 6700 s of a run (cmux#85561): bound it (CMUX_RESIZE_FEEL_RELOAD_TIMEOUT_S, default 3600 s) and fail fast.
+CMUX_DEV_BACKEND_MODE=local python3 scripts/measure/run-bounded.py "${CMUX_RESIZE_FEEL_RELOAD_TIMEOUT_S:-3600}" \
+  ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
 app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
 if [[ -z "$app" || ! -d "$app" ]]; then
   echo "window-resize-feel: the tagged reload printed no app path" >&2
@@ -65,7 +67,7 @@ for arm in "${arm_list[@]}"; do
   python3 scripts/cmux-next/tag_teardown.py "$app" > /dev/null 2>&1 || true
   sleep 3  # the last arm's helpers exit before the next launch
 done
-(cd "$out/films" && find . \( -name 'report.json' -o -name 'run.log' -o -name '*.mov' \) -print0 \
+(cd "$out/films" && find . \( -name 'report.json' -o -name 'run.log' -o -name 'app.log' -o -name '*.mov' \) -print0 \
   | tar -cf "$OLDPWD/window-resize-feel.tar" --null -T -) || true
 echo "window-resize-feel: $made of ${#arm_list[@]} arms ran; artifact $(du -h window-resize-feel.tar 2>/dev/null | cut -f1)"
 [[ "$made" -gt 0 ]]
