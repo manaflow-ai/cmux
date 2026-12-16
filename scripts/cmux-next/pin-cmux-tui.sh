@@ -1308,6 +1308,7 @@ local_build_matches() {
 # sha256, or `none` when that build published none, in <dir>/<file>.sha256.
 fetch_tree_companion() {
   local key="$1" dir="$2" artifact="$3" file="$4" state owner want temp asset
+  local manifest="${5:-}" manifest_owner="${6:-}"
   state="$dir/$file.sha256"
   asset="cmux-tui-$artifact-$TARGET"
   if [[ -f "$state" ]]; then
@@ -1322,9 +1323,15 @@ fetch_tree_companion() {
     return 0
   fi
   temp="$(mktemp -d "$dir/.$artifact.XXXXXX")"
-  download "$BASE/$owner/manifest.json" "$temp/manifest.json" || {
-    rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
-  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$temp/manifest.json" "$asset")"
+  if [[ -n "$manifest" ]]; then
+    [[ "$manifest_owner" == "$owner" ]] || {
+      rm -rf "$temp"; echo "error: tree $key source changed during companion fetch" >&2; exit 1; }
+  else
+    manifest="$temp/manifest.json"
+    download "$BASE/$owner/manifest.json" "$manifest" || {
+      rm -rf "$temp"; echo "error: could not download $BASE/$owner/manifest.json" >&2; exit 1; }
+  fi
+  want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2]) or "none")' "$manifest" "$asset")"
   if [[ "$want" == none ]]; then
     rm -rf "$temp"
     rm -f "$dir/$file"
@@ -1557,7 +1564,9 @@ fetch_tree_acpmux() {
     exit 1
   }
   mv -f "$temp_dir/source.json" "$source_file"
-  fetch_tree_companions "$key" "$dir" acpmux
+  # The manifest above already attests this tree. Use that same snapshot
+  # for the companion digest, avoiding another network request.
+  fetch_tree_companion "$key" "$dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
   [[ -x "$dir/acpmux" && -f "$dir/acpmux.sha256" && "$(cat "$dir/acpmux.sha256")" != none ]] || {
     echo "error: tree $key has no verified acpmux companion" >&2
     exit 1
@@ -1576,7 +1585,7 @@ fetch_tree_acpmux() {
     x86_dir="$(tree_dir "$key")"
     mkdir -p "$x86_dir"
     cp -f "$source_file" "$x86_dir/source.json"
-    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux
+    fetch_tree_companion "$key" "$x86_dir" acpmux acpmux "$temp_dir/manifest.json" "$owner"
     TARGET="$GATE_TARGET"
     if [[ -x "$x86_dir/acpmux" && "$(cat "$x86_dir/acpmux.sha256")" != none ]]; then
       echo "using attested same-tree x86_64 acpmux companion: $x86_dir/acpmux"

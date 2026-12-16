@@ -366,3 +366,66 @@ fn activation_preserves_preview_membership_without_reconciliation() {
         assert!(hub.card("s0").is_none());
     }
 }
+
+#[test]
+fn obsolete_preview_frames_skip_base64_encoding() {
+    for count in [1usize, 2, 4, 8, 16, 32] {
+        let (hub, streams, lines) = hub();
+        for i in 0..count {
+            let session = format!("s{i}");
+            hub.activate(&session, "Fixture");
+            hub.note_window(&session, "Fixture", &format!("w{i}"), RECT, "Fixture");
+        }
+        let old = streams.0.lock().unwrap().last().unwrap().1;
+        // Restart the stream even though the requested window set is unchanged.
+        hub.note_window("s0", "Fixture", "w0", RECT, "Fixture");
+        let current = streams.0.lock().unwrap().last().unwrap().1;
+        assert_ne!(old, current);
+        for i in 0..count {
+            hub.frame_with_encoder(&format!("w{i}"), old, b"stale", |_| {
+                panic!("obsolete generation must not invoke the encoder")
+            });
+        }
+        assert!(lines.lock().unwrap().is_empty());
+
+        for i in 0..count {
+            let session = format!("s{i}");
+            hub.frame_for_generation(&format!("w{i}"), current, b"live");
+            assert_eq!(
+                hub.card(&session).unwrap()["frame"],
+                "data:image/jpeg;base64,bGl2ZQ=="
+            );
+        }
+        assert_eq!(lines.lock().unwrap().len(), count);
+
+        hub.set_enabled(false);
+        let disabled = hub.state.lock().unwrap().streaming_generation;
+        hub.frame_with_encoder("w0", disabled, b"disabled", |_| {
+            panic!("disabled preview must not invoke the encoder")
+        });
+        assert!(hub.card("s0").is_none());
+    }
+}
+
+#[test]
+fn preview_generation_is_rechecked_after_encoding() {
+    let (hub, streams, lines) = hub();
+    hub.activate("s0", "Fixture");
+    hub.note_window("s0", "Fixture", "42", RECT, "Fixture");
+    let old = streams.0.lock().unwrap().last().unwrap().1;
+
+    // Model a stream restart occurring while a frame is being encoded. The
+    // encoder must run outside the mutex and publication must still be fenced.
+    hub.frame_with_encoder("42", old, b"stale", |_| {
+        hub.note_window("s0", "Fixture", "42", RECT, "Fixture");
+        Arc::from("data:image/jpeg;base64,c3RhbGU=")
+    });
+    assert!(hub.card("s0").is_none());
+    assert!(lines.lock().unwrap().is_empty());
+
+    let current = streams.0.lock().unwrap().last().unwrap().1;
+    assert_ne!(old, current);
+    hub.frame_for_generation("42", current, b"fresh");
+    assert_eq!(hub.card("s0").unwrap()["frame"], "data:image/jpeg;base64,ZnJlc2g=");
+    assert_eq!(lines.lock().unwrap().len(), 1);
+}

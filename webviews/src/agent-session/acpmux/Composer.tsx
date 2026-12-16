@@ -9,6 +9,7 @@ import { chatPlace } from "./chatMachine";
 import { cloudV2On } from "./cloudV2";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -45,6 +46,7 @@ import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
 import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
+import { ChatViewParked } from "./pickerOpeners";
 import { awaitsOriginals } from "./promptBudget";
 import type { UploadProgressReport, UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
@@ -54,6 +56,7 @@ import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
+import type { QueueReturns } from "./composerRestore";
 import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
@@ -393,6 +396,7 @@ type Props = {
   onResume?(): Promise<void | boolean>;
   /// Withdraws a queued prompt (`_acpmux/queue_remove`); false if it already started.
   onQueueRemove?(promptId: string): Promise<boolean>;
+  queueReturns?: QueueReturns;
   /// Pulls a queued prompt back into the composer with its text and attachments.
   onQueueCancelEdit?(promptId: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
   /// Pulls multiple queued prompts into the composer at once in queue order; returns per-item removal success.
@@ -542,10 +546,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's Move to another machine (the header's `moveTargets`), from the machine chip.
-  onMoveTo?(id: string): void;
-  /// Says a refused machine chip action in the pane's toast (its plain error).
-  onMachineNotice?(text: string): void;
   /// The place control, for a started chat (see ComposerContext).
   placeControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
@@ -803,6 +803,7 @@ function ComposerFrame({
   transcriptFollowing,
   onStop,
   onResume,
+  queueReturns,
   onQueueRemove,
   onQueueCancelEdit,
   onQueuePullAll,
@@ -927,7 +928,10 @@ function ComposerFrame({
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
   // A chat New Tab just started: the box glides down from New Tab's place (composer/composerHandover.ts).
-  useLayoutEffect(() => glideComposerFromHeld(form.current), []);
+  const chatViewParked = useContext(ChatViewParked);
+  useLayoutEffect(() => {
+    if (!chatViewParked) glideComposerFromHeld(form.current);
+  }, [chatViewParked]);
   // Focus-visible in the card (ComposerBox `onFocusVisible`): the form's `data-focused` and the dock's
   // edge read it, avoiding a `:has(> .acpmux-composer-box :focus-visible)` rechecked per inserted node
   // (transcript-motion-model step 7). Written to the DOM, not React state: focus renders nothing.
@@ -1830,6 +1834,17 @@ function ComposerFrame({
     writePersistedDraft(session, text);
   };
   useEffect(() => persistText(sessionId, promptRef.current.text), [sessionId]);
+  // Detach at commit. Reattach after the session reset and its saved chips, even
+  // when the next chat uses the same component. A later draft read merges this edit.
+  useLayoutEffect(() => () => queueReturns?.detach(), [queueReturns, sessionId, keptRead, relayed]);
+  useEffect(() => {
+    if (!queueReturns || !sessionId || !keptRead || relayed) return;
+    queueReturns.show(sessionId, (items) => {
+      if (hydratedSession.current !== sessionId) editedBeforeHydration.current = true;
+      noteDraftEdited(sessionId);
+      restoreAllNow.current(items);
+    });
+  }, [queueReturns, sessionId, keptRead, relayed]);
   useEffect(() => {
     if (sessionId || !onUnsentDraft) return;
     const throttle = createUnsentDraftThrottle({

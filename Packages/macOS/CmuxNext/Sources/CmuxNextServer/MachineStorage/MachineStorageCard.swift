@@ -101,10 +101,14 @@ nonisolated enum MachineStorageCard {
     /// The home volume's size and what an app may still write there (display only, for a daemon
     /// whose report has no disk), read off the main thread.
     @concurrent static func homeVolume() async -> WorktreeCareReport.Disk? {
-        let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]
+        let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+                                         .volumeAvailableCapacityKey]
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-        guard let values = try? home.blockingResourceValues(forKeys: keys),
-              let total = values.volumeTotalCapacity, let available = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        // Some volumes report 0 for important use; a 0 there falls back to the plain reading, and a 0
+        // from both is unknown (no disk line), never a full disk (as FileInfoReader.availableCapacity reads it).
+        guard let values = try? home.blockingResourceValues(forKeys: keys), let total = values.volumeTotalCapacity,
+              let available = [values.volumeAvailableCapacityForImportantUsage, values.volumeAvailableCapacity.map(Int64.init)]
+                  .lazy.compactMap({ $0 }).first(where: { $0 > 0 }) else { return nil }
         return WorktreeCareReport.Disk(total: UInt64(max(0, total)), available: UInt64(max(0, available)))
     }
 }

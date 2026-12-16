@@ -17,7 +17,7 @@ import Testing
                         let expected: Bool = switch config {
                         case .debug: developerSwitch
                         case .testFlight: true
-                        case .appStore, .production: isTeam || (choice ?? TelemetryPreference.appStoreDefaultOn)
+                        case .appStore, .production: isTeam || (choice ?? false)
                         }
                         #expect(policy.isEnabled == expected, "\(config) team=\(isTeam) switch=\(developerSwitch) choice=\(String(describing: choice))")
                     }
@@ -26,10 +26,9 @@ import Testing
         }
     }
 
-    /// A new App Store install shares until the person turns Share diagnostics off, and a stored
-    /// choice wins over the default both ways.
-    @Test func appStoreSharesByDefaultAndTheChoiceWins() throws {
-        #expect(TelemetryPreference.appStoreDefaultOn)
+    /// New installs and upgrades without a saved choice must both wait for opt-in.
+    @Test func appStoreSharesOnlyAfterOptIn() throws {
+        #expect(!TelemetryPreference.appStoreDefaultOn)
         let suite = "telemetry-default-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -38,13 +37,13 @@ import Testing
                                 appStoreShares: TelemetryPreference.appStoreShares(defaults), developerSwitch: false).isEnabled
         }
         #expect(TelemetryPreference.userChoice(defaults) == nil)
-        #expect(enabled())
+        #expect(!enabled())
         TelemetryPreference.setUserChoice(false, defaults: defaults)
         #expect(!enabled())
         TelemetryPreference.setUserChoice(true, defaults: defaults)
         #expect(enabled())
         TelemetryPreference.setUserChoice(nil, defaults: defaults)
-        #expect(enabled())
+        #expect(!enabled())
     }
 
     @Test func appStoreFollowsTheChoiceItIsGivenAndTheTeamAlwaysSends() {

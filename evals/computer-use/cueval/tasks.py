@@ -472,18 +472,34 @@ class TaskEnv:
             self.front_sampler = None
 
     def teardown(self) -> None:
-        self.stop_sampling()
-        for p in self.procs:
+        errors: list[str] = []
+
+        def attempt(stage, cleanup, *args):
+            try:
+                cleanup(*args)
+            except Exception as error:
+                errors.append(f"{stage}: {type(error).__name__}")
+
+        def terminate(p):
             if p.poll() is None:
                 p.terminate()
-        for p in self.procs:
+
+        def reap(p):
             try:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait(timeout=5)
-        for app in self.apps:
-            penv.stop_app(app)
+
+        attempt("sampling", self.stop_sampling)
+        for index, p in enumerate(self.procs):
+            attempt(f"fixture {index} terminate", terminate, p)
+        for index, p in enumerate(self.procs):
+            attempt(f"fixture {index} reap", reap, p)
+        for index, app in enumerate(self.apps):
+            attempt(f"app {index} cleanup", penv.stop_app, app)
+        if errors:
+            raise RuntimeError("fixture cleanup incomplete: " + "; ".join(errors))
 
     # ------------------------------------------------------------ checks
 

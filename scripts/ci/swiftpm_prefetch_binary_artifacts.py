@@ -63,12 +63,16 @@ import pwd
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import unquote
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SWIFTPM_VERBS = ("build", "test")
 SWIFTPM_TOOLS = ("swift-build", "swift-test")
@@ -89,6 +93,22 @@ SEED_DOWNLOAD_WORKERS = 8
 # below 1 KB/s for two minutes is a stalled upstream, not useful progress.
 DOWNLOAD_LOW_SPEED_BYTES = "1000"
 GIT_HTTP_LOW_SPEED_TIME = "120"
+# A GitHub route that crawls is a failed route, not a slow success. On 2026-12-14 (cmux run 49372187640): the
+# golden compile pulled the 49 MB CCmuxAppFFI zip through api.github.com above the 1 KB/s stall floor for 1800 s
+# and the job timed out, while a fresh connection or another route would have taken under a minute. Each GitHub
+# try below this floor (1 MB/s for 30 s) ends, reconnects, then moves on to the next route; the last route keeps
+# the stall floor alone, so a link that is slow but working still finishes.
+DOWNLOAD_FLOOR_BYTES = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_BYTES") or str(1 << 20)
+DOWNLOAD_FLOOR_SECONDS = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_SECONDS") or "30"
+# Every try ends well inside the job that runs it, so a retry and the next route still run. The golden compile's
+# job has 1800 s (run 49372187640); the stall-bound last try and the release-proxy try each allowed 1800 s (curl
+# --max-time and the process timeout), so one crawl above the 1 KB/s stall floor used up the job and nothing else
+# ran. All routes of one artifact share DOWNLOAD_BUDGET_SECONDS (half the job), and no one curl call runs past
+# TRY_MAX_SECONDS: its --max-time, --retry-max-time and process timeout (bounded_try). The lint in
+# tests/test_nightly_next_network_bounds.py (over_the_job) refuses a try bound at or over its job here.
+JOB_TIMEOUT_SECONDS = 1800
+DOWNLOAD_BUDGET_SECONDS = int(os.environ.get("CMUX_SWIFTPM_DOWNLOAD_BUDGET_SECONDS") or JOB_TIMEOUT_SECONDS // 2)
+TRY_MAX_SECONDS = 300
 # A git fetch ends only on no byte at all: while GitHub builds a pack it sends only keepalives, and a 1 KB/s floor
 # kills a fetch that is working (hq#29032).
 GIT_HTTP_LOW_SPEED_LIMIT = "1"
@@ -251,7 +271,7 @@ def remote_pins(package: Path) -> list[tuple[str, str]]:
 
 
 def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = None) -> dict:
-    done = subprocess.run([swift, "package", "dump-package", "--package-path", str(path)],
+    done = run_bounded([swift, "package", "dump-package", "--package-path", str(path)],
                           capture_output=True, text=True, timeout=600, env={**os.environ, **(env or {})})
     if done.returncode != 0:
         raise RuntimeError(f"dump-package {path} exited {done.returncode}: {done.stderr.strip()[-400:]}")
@@ -259,12 +279,12 @@ def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = 
 
 
 def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_timeout: int = 0) -> dict[str, bytes]:
-    names = subprocess.run(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
+    names = run_bounded(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
                            capture_output=True, text=True).stdout.split()
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
         raise ValueError(f"{ref} has no Package.swift")
-    return {name: subprocess.run(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
+    return {name: run_bounded(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
                                  capture_output=True).stdout for name in manifests}
 
 
@@ -293,8 +313,8 @@ def pin_manifests(location: str, revision: str, into: Path) -> None:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
                    GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
                    GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
-        subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
-        subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
+        run_bounded(git + ["init", "-q"], check=True, env=env, timeout=60)
+        run_bounded(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
                        check=True, env=env, timeout=600, capture_output=True)
         blobs = pin_manifest_blobs(git, "FETCH_HEAD", env)
     for name, body in blobs.items():
@@ -321,10 +341,11 @@ def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift
 
 def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
                     jobs: int = 8, visited: list[Path] | None = None,
-                    problems: list[str] | None = None) -> list[tuple[str, str]]:
+                    problems: list[str] | None = None, identity: str | None = None) -> list[tuple[str, str]]:
     """Every remote zip binary target of root's package graph: its local packages and its pins. Pins are
     evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables.
-    `visited` gets every local package evaluated, `problems` every package or pin skipped."""
+    `visited` gets every local package evaluated, `problems` every package or pin skipped. With the toolchain's
+    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package)."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
     problems = problems if problems is not None else []
@@ -341,7 +362,8 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
             batch = [path for path in dict.fromkeys(frontier) if path not in seen]
             seen.update(batch)
             frontier = []
-            for path, future in [(path, pool.submit(dump_package, path, swift, env)) for path in batch]:
+            for path, future in [(path, pool.submit(memo_dump_package, path, store, swift, env, identity))
+                                 for path in batch]:
                 try:
                     dump = future.result()
                 except Exception as error:  # noqa: BLE001 - reported, and SwiftPM fetches what is missed
@@ -395,9 +417,44 @@ def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
     return digest.hexdigest()
 
 
+# A miss of the whole-graph memo re-ran `swift package dump-package` on every local package, 43 s on the NIGHTLY
+# publisher (run 48701561068) when one pin file of one package changed. Each package's dump is kept too, keyed by
+# what that dump reads (graph_digest of the one package), so a miss re-evaluates only the packages that changed.
+DUMP_CACHE_VERSION = "1"
+
+
+def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
+                      identity: str | None = None) -> dict:
+    """dump_package, answered from the store when none of the package's top-level files, the variables its
+    manifests read, or the toolchain changed since a dump of it."""
+    if identity is None:
+        return dump_package(path, swift, env)
+    try:
+        digest = graph_digest([path], {**os.environ, **(env or {})})
+    except OSError:
+        digest = None
+    if digest is None:
+        return dump_package(path, swift, env)
+    key = hashlib.sha256(f"{DUMP_CACHE_VERSION}\0{identity}\0{digest}".encode()).hexdigest()
+    record = store / "dumps" / f"{key}.json"
+    try:
+        return json.loads(record.read_text())
+    except (OSError, ValueError):
+        pass
+    dump = dump_package(path, swift, env)
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(dump))
+        tmp.replace(record)
+    except OSError as error:
+        warn(f"could not keep the dump of {path}: {error}")
+    return dump
+
+
 def toolchain_identity(swift: str) -> str:
     found = shutil.which(swift)
-    version = subprocess.run([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
+    version = run_bounded([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
     return f"{os.path.realpath(found) if found else swift} {os.environ.get('DEVELOPER_DIR', '')} {version.strip()}"
 
 
@@ -421,7 +478,10 @@ def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dic
         pass
     visited: list[Path] = []
     problems: list[str] = []
-    found = collect(root, store, swift, env, visited=visited, problems=problems)
+    if collect is graph_artifacts:
+        found = collect(root, store, swift, env, visited=visited, problems=problems, identity=identity)
+    else:
+        found = collect(root, store, swift, env, visited=visited, problems=problems)
     try:
         digest = graph_digest(visited, merged) if visited and not problems else None
         if digest:
@@ -462,8 +522,56 @@ def release_proxy_url(url: str, environ=os.environ) -> str | None:
 
 
 CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "4",
-             "--retry-all-errors", "--connect-timeout", "30", "--max-time", "1800",
+             "--retry-all-errors", "--connect-timeout", "30", "--max-time", str(TRY_MAX_SECONDS),
              "--speed-limit", DOWNLOAD_LOW_SPEED_BYTES, "--speed-time", GIT_HTTP_LOW_SPEED_TIME]
+FLOOR_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2",
+                   "--retry-all-errors", "--connect-timeout", "15", "--max-time", str(TRY_MAX_SECONDS),
+                   "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", DOWNLOAD_FLOOR_SECONDS]
+
+
+def bounded_try(args: list[str], deadline: float) -> tuple[list[str], float]:
+    """`args` bounded for one try, and its process timeout: the lesser of TRY_MAX_SECONDS and what is left of the
+    artifact's budget, as curl's --max-time (each attempt) and --retry-max-time (no retry starts past it), with the
+    process killed at it. TimeoutExpired, without running anything, when the budget is spent."""
+    left = deadline - time.monotonic()
+    if left < 1:
+        raise subprocess.TimeoutExpired(args, 0)
+    bound = int(min(TRY_MAX_SECONDS, left))
+    out = list(args)
+    at = out.index("--max-time")
+    out[at + 1:at + 2] = [str(bound), "--retry-max-time", str(bound)]
+    return out, min(bound + 5, left)
+
+
+def floor_try(run, source: str, destination: Path, config: str | None = None, proxy: str | None = None,
+              deadline: float | None = None) -> bool:
+    """One route under the throughput floor: True when it downloaded, False on any failure, crawl or timeout."""
+    args = FLOOR_CURL_ARGS + (["--proxy", proxy] if proxy else []) + (["--config", "-"] if config else []) \
+        + ["--output", str(destination), source]
+    try:
+        args, timeout = bounded_try(args, time.monotonic() + DOWNLOAD_BUDGET_SECONDS if deadline is None else deadline)
+        done = run(args, **({"input": config, "text": True} if config else {}), timeout=timeout)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        return False
+    return done.returncode == 0
+
+
+def egress_fronts(environ, connect=None) -> list[str]:
+    """The host's egress front (tools/vm_egress.py in cmux-infra: a CONNECT proxy that carries GitHub over the
+    fleet's kept pipes when the direct path stalls), when it accepts a connection now. The choice is measured,
+    not listed: a direct route that crawls falls to the front; no address is named here.
+    CMUX_CI_EGRESS_FRONT names another front, or "off" for none."""
+    front = (environ.get("CMUX_CI_EGRESS_FRONT") or "http://127.0.0.1:18430").strip()
+    match = re.match(r"https?://([^/:]+):(\d+)/?$", front)
+    if front == "off" or not match:
+        return []
+    try:
+        (connect or socket.create_connection)((match.group(1), int(match.group(2))), timeout=2).close()
+    except OSError:
+        return []
+    return [front]
+
+
 GITHUB_RELEASE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/releases/download/([^/]+)/([^/?#]+)$")
 
 
@@ -489,24 +597,41 @@ def github_release_asset_url(url: str, token: str, run=subprocess.run) -> str | 
     return None
 
 
-def github_download(url: str, destination: Path, environ=os.environ, run=subprocess.run) -> None:
+def github_download(url: str, destination: Path, environ=os.environ, run=subprocess.run,
+                    deadline: float | None = None) -> None:
     """Download `url`. A github.com release asset is fetched through the API with the job's token
     (GH_TOKEN or GITHUB_TOKEN) first; curl drops the Authorization header on the redirect to GitHub's asset
-    host. Anything else, or an authenticated try that fails, is the anonymous download it always was."""
+    host. Anything else, or an authenticated try that fails, is the anonymous download it always was. Every
+    try ends by `deadline` (the artifact's DOWNLOAD_BUDGET_SECONDS from now when None)."""
+    if deadline is None:
+        deadline = time.monotonic() + DOWNLOAD_BUDGET_SECONDS
     token = (environ.get("GH_TOKEN") or environ.get("GITHUB_TOKEN") or "").strip()
     try:
         asset = github_release_asset_url(url, token, run)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         warn(f"could not look up {url} through the API: {error}")
         asset = None
-    if asset:
-        done = run(CURL_ARGS + ["--config", "-", "--output", str(destination), asset],
-                   input=f'header = "Authorization: Bearer {token}"\nheader = "Accept: application/octet-stream"\n',
-                   text=True, timeout=1800)
-        if done.returncode == 0:
+    auth = f'header = "Authorization: Bearer {token}"\nheader = "Accept: application/octet-stream"\n'
+    for proxy in [None] + egress_fronts(environ):
+        via = f" through {proxy}" if proxy else ""
+        if asset:
+            if floor_try(run, asset, destination, auth, proxy, deadline):
+                return
+            warn(f"authenticated download of {url}{via} failed or ran under {DOWNLOAD_FLOOR_BYTES} B/s for "
+                 f"{DOWNLOAD_FLOOR_SECONDS} s; trying it anonymously")
+        if floor_try(run, url, destination, None, proxy, deadline):
             return
-        warn(f"authenticated download of {url} exited {done.returncode}; trying it anonymously")
-    run(CURL_ARGS + ["--output", str(destination), url], check=True, timeout=1800)
+        warn(f"anonymous download of {url}{via} failed or ran under the floor")
+    warn(f"every route to {url} failed or crawled; last try with the stall bound alone")
+    if asset:
+        try:
+            args, timeout = bounded_try(CURL_ARGS + ["--config", "-", "--output", str(destination), asset], deadline)
+            if run(args, input=auth, text=True, timeout=timeout).returncode == 0:
+                return
+        except (subprocess.TimeoutExpired, OSError) as error:
+            warn(f"authenticated last try of {url} ended: {error}")
+    args, timeout = bounded_try(CURL_ARGS + ["--output", str(destination), url], deadline)
+    run(args, check=True, timeout=timeout)
 
 
 def curl_download(url: str, destination: Path, environ=os.environ, run=subprocess.run,
@@ -514,6 +639,7 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
     """Download `url`, through the controller's release proxy first when the worker names one; then GitHub
     (the job's token through the API when it has one, else anonymously)."""
     started = time.monotonic()
+    deadline = started + DOWNLOAD_BUDGET_SECONDS
     try:
         proxied = release_proxy_url(url, environ)
         if proxied:
@@ -521,12 +647,12 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
                 # Two retries, not four: GitHub is the fallback.
                 proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg
                               for i, arg in enumerate(CURL_ARGS)]
-                run(proxy_args + ["--output", str(destination), proxied],
-                    check=True, timeout=1800)
+                args, timeout = bounded_try(proxy_args + ["--output", str(destination), proxied], deadline)
+                run(args, check=True, timeout=timeout)
                 return
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
                 warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
-        fetch(url, destination, environ, run)
+        fetch(url, destination, environ, run, deadline)
     finally:
         # Record transport and retries when this worker finishes, before the checksum and cache install.
         report_timing("archive_download", started)
@@ -585,10 +711,22 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
                 partial.unlink(missing_ok=True)
     named = blob.with_name(f"{checksum}.zip")
     if named != blob:
-        if named.exists():
-            named.unlink()
-        shutil.copyfile(blob, named)
-        blob = named
+        # A shared toolchain-store entry (read only to this user: the NIGHTLY publisher is not its owner) already
+        # carries `<checksum>.zip`; unlinking or rewriting it died with Errno 13 and failed every publish 2026-12-11.
+        # Use a matching file as it is; else write beside the blob; else in a directory this user owns.
+        if named.is_file() and sha256(named) == checksum:
+            blob = named
+        else:
+            try:
+                if named.exists():
+                    named.unlink()
+                shutil.copyfile(blob, named)
+                blob = named
+            except OSError:
+                own = cache.parent / ".built-zips"
+                own.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(blob, own / f"{checksum}.zip")
+                blob = own / f"{checksum}.zip"
     return link_into_cache(blob, cache, url)
 
 
@@ -632,7 +770,7 @@ def link_into_cache(blob: Path, cache: Path, url: str) -> Path:
     return entry
 
 
-def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=github_download) -> None:
+def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=None) -> None:
     """Prepare the golden workspace to resolve the current CCmuxAppFFI pin with checksum verification."""
     pin_path = package / "app-ffi-pin.json"
     pin_text = pin_path.read_text(encoding="utf-8")
@@ -647,7 +785,8 @@ def prepare_app_ffi(package: Path, source_packages: Path, store: Path, download=
     entry = cache / swiftpm_cache_key(url)
     if not entry.is_file() or entry.is_symlink() or sha256(entry) != checksum:
         # The checksum-keyed store also holds a locally built zip while its release is still unpublished.
-        link_into_cache(stored_artifact(url, checksum, store, download), cache, url)
+        # curl_download: the controller's release proxy first when the worker names one, then GitHub's routes.
+        link_into_cache(stored_artifact(url, checksum, store, download or curl_download), cache, url)
     say(f"verified {pin.TARGET} archive ({checksum[:12]}) in the golden package cache")
 
     # A local build can seed the same URL as its later release, with different bytes. SwiftPM rejects

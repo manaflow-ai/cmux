@@ -86,7 +86,9 @@ class McpClient:
                 else:
                     self._terminal_error = f"server exited (code {self.proc.poll()})"
                 raise McpError(f"{method}: {self._terminal_error}")
-            if msg.get("id") != rid:
+            response_id = msg.get("id")
+            # JSON booleans are not request IDs, even though True == 1 in Python.
+            if isinstance(response_id, bool) or response_id != rid:
                 continue
             if "error" in msg:
                 raise McpError(f"{method}: {msg['error']}")

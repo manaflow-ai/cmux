@@ -364,6 +364,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         : nil
     /// `-CmuxMobileTerminalFlickerTrace` (TerminalKeyboardToggleFlickerUITests).
     private var flickerTrace: TerminalFlickerTrace?
+    /// `-cmux-mobile-terminal-text-probe`: the rows on screen as `debug.terminal.screenText`; nil without the flag.
+    private var textProbe: TerminalTextProbe?
     /// Held stills taken, and the rows of the grid the latest one shows.
     private var freezeCount = 0
     private var freezeRows = 0
@@ -808,6 +810,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         surface.onPresent = { [weak self] in
             guard let self else { return }
             self.measured("present") { self.surfacePresented() }
+            #if DEBUG
+            self.textProbe?.drawn()
+            #endif
         }
         surface.onFocusChange = { [weak self] focused in
             guard let self else { return }
@@ -833,6 +838,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if TerminalFlickerTrace.isRequested {
             flickerTrace = TerminalFlickerTrace(host: view) { [weak self] in self?.flickerSample() }
         }
+        textProbe = TerminalTextProbe.make(host: view) { [weak self] in self?.surface.activeAreaText() }
+        textProbe?.drawn()
         #endif
     }
 
@@ -902,6 +909,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         frameLog.start()
         TerminalDockProbe.install(in: view.window)
+        TerminalLinkDemo.start(on: self)
         #endif
         startBlankWatch()
         // Back on screen (a tab switch, the grid): output that arrived while
@@ -2185,6 +2193,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if model.isTUI { finder.rowsReplaced() }
         case .bell:
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .hoverLink:
+            // The surface keeps it for its own probe (`hyperlinks(at:)`).
+            break
         }
     }
 
@@ -3458,7 +3469,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let reader = rowReader
         let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column)?.url
+            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
     }
 
     /// The web link under `point` (TUI host) on a full-screen app's screen.
@@ -3469,7 +3480,29 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard last >= first else { return nil }
         let rows = (first...last).map { tuiSelection.rowText($0) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column)?.url
+            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The one link `selection` touches (``TerminalSelectionLink``): a link in the text of
+    /// its rows (with ``TerminalLinkFinder/reach`` rows around them, for a URL a program
+    /// broke over rows), or an OSC 8 link under one of its cells that Ghostty's viewport
+    /// shows. `rows` are the rows there are; `viewportRow` maps a selection row to
+    /// Ghostty's viewport (nil off it).
+    private func selectionLink(in selection: TerminalTextSelection, rows: Range<Int>, rowText: (Int) -> String?,
+                      viewportRow: (Int) -> Int?) -> URL? {
+        let columns = max(1, surface.grid.columns)
+        let spans = selection.rowSpans(columns: columns)
+        guard spans.count <= TerminalLinkFinder.selectionRowLimit, !rows.isEmpty else { return nil }
+        let first = max(rows.lowerBound, selection.start.row - TerminalLinkFinder.reach)
+        let last = min(rows.upperBound - 1, selection.end.row + TerminalLinkFinder.reach)
+        guard last >= first else { return nil }
+        let text = (first...last).map { rowText($0) ?? "" }
+        let textLinks = TerminalLinkFinder(rows: text, firstRow: first, columns: columns).links(touching: spans)
+        let cells = spans.flatMap { span -> [TerminalCellPoint] in
+            guard let row = viewportRow(span.row) else { return [] }
+            return span.columns.map { TerminalCellPoint(row: row, column: $0) }
+        }
+        return TerminalSelectionLink.resolve(hyperlinks: surface.hyperlinks(at: cells), textLinks: textLinks)
     }
 
     // MARK: Find
@@ -3805,18 +3838,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scroll.began()
         }
         selection.autoscrollEnded = { [weak self] in self?.settleScroll() }
-        selection.linkAt = { [weak self] cell in
+        selection.linkIn = { [weak self] current in
             guard let self, let document else { return nil }
-            let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
-            let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-            guard last >= first else { return nil }
             let reader = rowReader
-            let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
-            return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-                .link(row: cell.row, column: cell.column)?.url
+            return selectionLink(in: current, rows: document.originRow..<document.endRow,
+                        rowText: { reader.text(TerminalAbsoluteRow($0)) },
+                        viewportRow: { reader.space.viewport(TerminalAbsoluteRow($0))?.index })
         }
+        selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
-        selection.otherLinkDevice = { [weak self] url in self?.model.otherLinkDevice(url) }
         selection.install(in: scrollView)
         if let press = selection.longPress {
             press.addTarget(self, action: #selector(selectionPressChanged(_:)))
@@ -3848,17 +3878,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return surface.viewportText(from: TerminalCellPoint(row: row, column: 0), to: TerminalCellPoint(row: row, column: last))
         }
         tuiSelection.text = { [weak self] start, end in self?.surface.viewportText(from: start, to: end) }
-        tuiSelection.linkAt = { [weak self] cell in
+        tuiSelection.linkIn = { [weak self] current in
             guard let self else { return nil }
-            let first = max(0, cell.row - TerminalLinkFinder.reach)
-            let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-            guard last >= first else { return nil }
-            let rows = (first...last).map { self.tuiSelection.rowText($0) ?? "" }
-            return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-                .link(row: cell.row, column: cell.column)?.url
+            // The alternate screen's rows are Ghostty's viewport rows.
+            return selectionLink(in: current, rows: 0..<max(0, surface.grid.rows), rowText: { self.tuiSelection.rowText($0) },
+                        viewportRow: { $0 })
         }
+        tuiSelection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         tuiSelection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
-        tuiSelection.otherLinkDevice = { [weak self] url in self?.model.otherLinkDevice(url) }
         tuiSelection.install(in: tuiHost)
     }
 
@@ -3916,10 +3943,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willShow t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
         let notified = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
-        // In this app's points (an iPhone app on an iPad gets the iPad's keyboard in iPad points).
         let frame = keyboardDock.keyboardFrame(notified: notified, showing: true)
-        let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
-        dock.keyboardWillShow(visibleHeight: max(0, screen.intersection(frame).height))
+        dock.keyboardWillShow(visibleHeight: visibleKeyboardHeight(frame))
         setKeyBar(visible: dock.softKeyboard == .shown, note: note)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
@@ -3982,9 +4007,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private func endsOnScreen(_ note: Notification, onScreen: Bool) -> Bool {
         guard let notified = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return false }
         let frame = keyboardDock.keyboardFrame(notified: notified)
-        let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
-        let visible = screen.intersection(frame).height > 0.5
-        return visible == onScreen
+        return (visibleKeyboardHeight(frame) > 0.5) == onScreen
+    }
+
+    /// A floating keyboard counts as visible where it overlaps the terminal. The dock
+    /// independently reserves space only for a keyboard covering the bottom edge.
+    private func visibleKeyboardHeight(_ frame: CGRect) -> CGFloat {
+        if traitCollection.userInterfaceIdiom == .pad, let window = view.window {
+            return TerminalDockVisibility.overlap(keyboard: window.convert(frame, from: nil),
+                                                  viewport: view.convert(view.bounds, to: window))
+        }
+        return TerminalDockVisibility.overlap(keyboard: frame, viewport: view.window?.screen.bounds ?? UIScreen.main.bounds)
     }
 
     /// The keyboard starts to move (will-show, will-hide). Its movement is
