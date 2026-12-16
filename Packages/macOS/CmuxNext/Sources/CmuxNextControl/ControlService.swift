@@ -1,3 +1,4 @@
+import AppKit
 public import CmuxNextActions
 import CmuxNextDaemon
 public import CmuxNextSettings
@@ -40,6 +41,42 @@ public final class ControlService {
     }
 
     public var socketPath: String { server.configuration.path }
+
+    /// A live control socket can outlive the app bundle that created it. This is
+    /// the common update failure mode: the new app has a healthy daemon and a
+    /// readable launch snapshot, while CLI mutations still reach the old app,
+    /// whose sync barrier is no longer wired to the current daemon. Same-build
+    /// duplicate launches are handled by ``SingleInstanceGuard`` and are never
+    /// terminated here.
+    public nonisolated static func shouldRecoverOwner(peerBundlePath: String?, peerBuild: String?,
+                                                      currentBundlePath: String, currentBuild: String) -> Bool {
+        if let peerBundlePath, peerBundlePath == currentBundlePath, peerBuild == currentBuild { return false }
+        return peerBundlePath != nil || peerBuild != nil
+    }
+
+    /// Gracefully asks an older app that owns `path` to quit. The daemon and
+    /// terminal hosts are separate processes, so this leaves running agents in
+    /// place. The caller retries binding after the owner releases its socket.
+    public nonisolated static func recoverStaleOwner(at path: String, currentBundlePath: String,
+                                                     currentBuild: String, timeout: Duration = .seconds(3)) async -> Bool {
+        let result: JSONValue
+        do {
+            result = try await ControlPeerClient.request(path: path, method: "system.identify", timeout: .seconds(1))
+        } catch { return false }
+        guard let object = result.objectValue else { return false }
+        let peerPath = object["app_bundle_path"]?.stringValue
+        let peerBuild = object["build"]?.stringValue
+        guard shouldRecoverOwner(peerBundlePath: peerPath, peerBuild: peerBuild,
+                                 currentBundlePath: currentBundlePath, currentBuild: currentBuild),
+              let pid = object["pid"]?.intValue, pid > 1, pid != Int(getpid()),
+              let app = NSRunningApplication(processIdentifier: pid_t(pid)), app.isTerminated == false else { return false }
+        guard app.terminate() else { return false }
+        // Give the app's normal termination path one bounded turn to close
+        // its listener. This is a single wake, rather than polling a process
+        // or socket in a loop.
+        try? await Task.sleep(for: min(timeout, .milliseconds(250)))
+        return !ControlSocketServer.socketIsLive(at: path)
+    }
 
     /// Binds after the first window frame, so the launch probe can observe that frame without waiting for
     /// ``LaunchSettle``'s post-frame warm-up work.

@@ -465,7 +465,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
             DebugTimings.markLaunch("app.control_start"); do {
-                try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() }); DebugTimings.markLaunch("app.control_started")
+                do {
+                    try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() })
+                } catch let occupied as ControlSocketServer.StartError {
+                    guard case .addressInUse = occupied,
+                          await ControlService.recoverStaleOwner(
+                              at: environment.launch.socketPath,
+                              currentBundlePath: Bundle.main.bundleURL.path,
+                              currentBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+                          ) else { throw occupied }
+                    // The daemon and terminal hosts outlive the old UI owner.
+                    try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() })
+                }
+                DebugTimings.markLaunch("app.control_started")
                 control.registerCloudMethods(services)
                 control.registerAccountsMethods(services)
                 control.registerBillingMethods(services)

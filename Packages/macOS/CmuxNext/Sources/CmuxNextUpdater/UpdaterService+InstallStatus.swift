@@ -51,6 +51,12 @@ extension UpdaterService {
     }
     /// The install ended with this app running: its relaunch record goes (``UpdateInstallCheck``), the windows come back.
     func abandonInstall() {
+        // Sparkle can leave its effective state at `.installing` when its
+        // installer or relaunch helper dies. Clearing only cmux's relaunch
+        // bookkeeping leaves the updater permanently in that phase. The
+        // app-owned override keeps Sparkle untouched while allowing a later
+        // explicit update check to start cleanly.
+        controller?.model.setOverrideState(.idle)
         UpdateInstallCheck.write(nil, defaults: defaults)
         UpdateRelaunchFront.write(nil, defaults: defaults)
         installingBuild = nil

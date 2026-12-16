@@ -87,6 +87,8 @@ import CmuxNextWakeupsTestSupport
         clock.advance(by: .seconds(200))
         for _ in 0..<500 where abandoned == 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(abandoned == 1, "the hidden windows never came back")
+        #expect(updater.controller == nil || updater.controller?.model.effectiveState.isIdle == true,
+                "a timed-out install must release Sparkle's installing phase")
         #expect(updater.cardPresentation?.dismissible == true)
         #expect(updater.cardPresentation?.actions.contains(.details) == true)
     }
