@@ -27,7 +27,8 @@ def is_test_file(path):
 def violations(files):
     out = []
     for path, text in files:
-        if not is_test_file(path) or path.endswith("/" + HELPER):
+        # cmuxUITests use the app under test's own named domain on purpose; it is not a scratch suite.
+        if not is_test_file(path) or path.endswith("/" + HELPER) or path.startswith("cmuxUITests/"):
             continue
         for n, line in enumerate(text.split("\n"), 1):
             code = line.split("//", 1)[0]
@@ -52,6 +53,7 @@ def self_test():
         ("Packages/X/Tests/XTests/A.swift", 'let d = UserDefaults(testSuiteName: "a")!\n// UserDefaults(suiteName: "x")\n'),
         ("Packages/X/Tests/XTests/TestDefaults.swift", "self.init(suiteName: n); UserDefaults(suiteName: n)\n"),
         ("Packages/X/Sources/X/B.swift", 'UserDefaults(suiteName: "group.x")\n'),
+        ("cmuxUITests/U.swift", 'UserDefaults(suiteName: "com.cmuxterm.app.debug")\n'),
     ]
     assert len(violations(bad)) == 1
     assert violations(ok) == []
