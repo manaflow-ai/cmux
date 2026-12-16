@@ -682,24 +682,28 @@ PY
 # `cmux` on PATH was a Classic app's CLI that never got past exec (stuck at _dyld_start in the
 # launch check of a quarantined app), and a `timeout` around this script left that child running.
 #
-# $1 and every process under it, children first. SIGKILL: these are this script's own children.
+# $1 and every process under it, from one process listing (a loaded Mac takes a second per `ps`).
+# SIGKILL: these are this script's own children.
 stop_tree() {
-  local child
-  for child in $(ps -A -o pid=,ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do stop_tree "$child"; done
-  kill -9 "$1" 2>/dev/null || true
+  local pids
+  pids="$(ps -A -o pid=,ppid= 2>/dev/null | awk -v root="$1" '
+    { parent[$1] = $2 }
+    END { for (p in parent) { q = p; while (q != root && q in parent && q > 1) q = parent[q]; if (q == root && p != root) print p } }')"
+  kill -9 "$1" ${pids} 2>/dev/null || true
 }
 
 # Runs the command after $1 (seconds) and $2 (what it waits on) and prints its stdout. Past the
 # bound it stops the command's process tree, says on stderr what it waited on and how that
 # process stood, and returns 124.
 bounded() {
-  local secs="$1" what="$2" out pid ticks=0 rc=0 stood
+  local secs="$1" what="$2" out pid end rc=0 stood
   shift 2
   out="$(mktemp "${TMPDIR:-/tmp}/web-overlay-call.XXXXXX")"
   "$@" >"$out" 2>/dev/null </dev/null &
   pid=$!
+  end=$((SECONDS + secs))
   while kill -0 "$pid" 2>/dev/null; do
-    if ((ticks >= secs * 10)); then
+    if ((SECONDS >= end)); then
       stood="$(ps -o stat=,etime=,command= -p "$pid" 2>/dev/null | cut -c1-160 || true)"
       echo "web-overlay.sh: gave up after ${secs}s waiting on $what (pid $pid: ${stood:-gone})" >&2
       stop_tree "$pid"
@@ -708,7 +712,6 @@ bounded() {
       return 124
     fi
     sleep 0.1
-    ticks=$((ticks + 1))
   done
   wait "$pid" || rc=$?
   cat "$out"
