@@ -25,7 +25,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
 ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 OWNED_FIRST_CALLERS = ("build-linux", "build", "build-windows", "build-darwin-fallback")
 ALL_NIGHTLY_RUNNER_CALLERS = ("build-linux", "build-linux-retry", "build", "build-windows", "build-darwin-fallback")
-BUILD_JIT = "cmux-owned-build-x64"
+BUILD_JIT = "cmux-need-build-l"
 ONE_SHOT_LABEL = "cmux-need-secret-nightly"
 
 

@@ -131,7 +131,7 @@ class ColdDarwinReroute(unittest.TestCase):
         context = {"vars.CMUX_TUI_FAT_RUNNER": WARM, "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64"}
         self.assertEqual(route(given, {**context, "needs.darwin-fallback-plan.outputs.cold": "true"}), WARM)
         self.assertEqual(route(given, {**context, "needs.darwin-fallback-plan.outputs.cold": "false"}),
-                         "cmux-owned-build-x64")
+                         "cmux-need-build-l")
         self.assertEqual(route(given, {**context, "vars.RUNNER_POOLS.linux_32": WARM}), "")
 
 

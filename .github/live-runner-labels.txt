@@ -36,7 +36,6 @@ cmux-macos-vm-2
 cmux-macos-vm-3
 cmux-macos-vm-4
 cmux-macos-vm-5
-cmux-owned-build-x64
 glaeda-nightly-only-m4pro
 # The nightly's xl Mac builders (GitHub runners API, 2026-12-11: glaeda-runner-ultra2-nightly-only-xl-1..3 online).
 glaeda-nightly-only-xl-builder

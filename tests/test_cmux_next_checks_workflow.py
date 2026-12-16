@@ -2161,7 +2161,7 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-fleet-linux-x64 too)
         # can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206). Not cmux-has-netem: only a few jailed
         # Netem guests carry it now, and the job queued for hours on it (cmux#76218).
-        self.assertIn("|| 'cmux-owned-build-x64' }}", runs_on)
+        self.assertIn("|| 'cmux-need-build-l' }}", runs_on)
         self.assertNotIn("cmux-has-netem", runs_on)
         self.assertEqual(str(cargo["timeout-minutes"]), "30")  # the fix is the runner, not a longer timeout
         self.assertNotIn("vars.", runs_on, "no variable picks the cargo job's runner")
