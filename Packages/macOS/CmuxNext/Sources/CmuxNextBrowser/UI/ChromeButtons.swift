@@ -179,7 +179,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     enum ProgressLook: String {
         case ring, bar, fill
         static var current: ProgressLook {
-            ProgressLook(rawValue: UserDefaults.standard.string(forKey: "browser.downloadProgressLook") ?? "") ?? .ring
+            ProgressLook(rawValue: UserDefaults.standard.string(forKey: "browser.downloadProgressLook") ?? "") ?? .bar
         }
     }
     private var fillGlyph: InkCenteredGlyphView?
