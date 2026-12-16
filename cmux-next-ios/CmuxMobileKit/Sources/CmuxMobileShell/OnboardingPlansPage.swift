@@ -82,7 +82,7 @@ struct OnboardingPlansPage: View {
         .onDisappear { stopRetry() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Not now") { leave() }
+                Button(String(localized: "Not now", bundle: .module)) { leave() }
                     .disabled(billing.purchase.isPurchasing)
                     .accessibilityIdentifier("setup.plans.free")
             }
@@ -111,12 +111,12 @@ struct OnboardingPlansPage: View {
     /// "too much going on").
     private var hero: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Keep agents running with your Mac closed")
+            Text("Keep agents running with your Mac closed", bundle: .module)
                 .font(theme.type.welcomeTitle)
                 .foregroundStyle(theme.colors.label)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Your agents move to Cloud VMs, and you start and steer them from here.")
+            Text("Your agents move to Cloud VMs, and you start and steer them from here.", bundle: .module)
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -143,7 +143,7 @@ struct OnboardingPlansPage: View {
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     if tiers.count > 1 {
-                        Picker("Plan", selection: Binding(get: { tier ?? tiers[0] }, set: { tier = $0 })) {
+                        Picker(String(localized: "Plan", bundle: .module), selection: Binding(get: { tier ?? tiers[0] }, set: { tier = $0 })) {
                             ForEach(tiers, id: \.self) { id in
                                 Text(BillingPlanCopy(planID: id).name).tag(id)
                             }
@@ -174,14 +174,14 @@ struct OnboardingPlansPage: View {
             ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
         layout {
             if let yearly {
-                PeriodCard(title: "Yearly", perMonth: yearly.product.monthlyEquivalentDisplayPrice ?? yearly.product.displayPrice,
-                           billed: "\(yearly.product.displayPrice) a year", badge: savings(yearly: yearly, monthly: monthly),
+                PeriodCard(title: String(localized: "Yearly", bundle: .module), perMonth: yearly.product.monthlyEquivalentDisplayPrice ?? yearly.product.displayPrice,
+                           billed: String(localized: "\(yearly.product.displayPrice) a year", bundle: .module), badge: savings(yearly: yearly, monthly: monthly),
                            isSelected: period == .yearly || monthly == nil) { period = .yearly }
                     .disabled(billing.purchase.isPurchasing)
                     .accessibilityIdentifier("setup.plans.period.yearly")
             }
             if let monthly {
-                PeriodCard(title: "Monthly", perMonth: monthly.product.displayPrice, billed: "Billed monthly", badge: nil,
+                PeriodCard(title: String(localized: "Monthly", bundle: .module), perMonth: monthly.product.displayPrice, billed: String(localized: "Billed monthly", bundle: .module), badge: nil,
                            isSelected: period == .monthly || yearly == nil) { period = .monthly }
                     .disabled(billing.purchase.isPurchasing)
                     .accessibilityIdentifier("setup.plans.period.monthly")
@@ -194,7 +194,7 @@ struct OnboardingPlansPage: View {
     private var loadingRow: some View {
         HStack(spacing: 10) {
             CmuxSpinner(.inline)
-            Text("Loading plans")
+            Text("Loading plans", bundle: .module)
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
         }
@@ -204,7 +204,7 @@ struct OnboardingPlansPage: View {
 
     private var retryRow: some View {
         VStack(spacing: 8) {
-            Text("Plans didn't load. Tap Not now to start on Free; you can pick a plan later in Settings.")
+            Text("Plans didn't load. Tap Not now to start on Free; you can pick a plan later in Settings.", bundle: .module)
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
                 .multilineTextAlignment(.center)
@@ -232,7 +232,7 @@ struct OnboardingPlansPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("setup.plans.charge")
             } else {
-                PrimaryCapsule(waitingForApproval ? "Continue" : "Continue with Free") { leave() }
+                PrimaryCapsule(waitingForApproval ? String(localized: "Continue", bundle: .module) : String(localized: "Continue with Free", bundle: .module)) { leave() }
                     .accessibilityIdentifier("setup.plans.continue")
             }
         }
@@ -243,7 +243,7 @@ struct OnboardingPlansPage: View {
     private var legal: some View {
         VStack(spacing: 8) {
             HStack(spacing: 14) {
-                Button("Restore") { Task { await billing.restorePurchases() } }
+                Button(String(localized: "Restore", bundle: .module)) { Task { await billing.restorePurchases() } }
                     .buttonStyle(.cmuxPressFill)
                     .disabled(billing.restore == .restoring || billing.purchase.isPurchasing)
                     .accessibilityIdentifier("setup.plans.restore")
@@ -252,7 +252,7 @@ struct OnboardingPlansPage: View {
             }
             .font(theme.type.legal.weight(.medium))
             .foregroundStyle(theme.colors.label2)
-            Text("Renews automatically at the price shown until cancelled. Charged to your Apple Account when you confirm. Cancel any time in your Apple Account settings.")
+            Text("Renews automatically at the price shown until cancelled. Charged to your Apple Account when you confirm. Cancel any time in your Apple Account settings.", bundle: .module)
                 .font(theme.type.legal)
                 .foregroundStyle(theme.colors.label3)
                 .multilineTextAlignment(.center)
@@ -280,14 +280,14 @@ struct OnboardingPlansPage: View {
     private func savings(yearly: BillingOffer, monthly: BillingOffer?) -> String? {
         guard let year = yearly.product.price, let month = monthly?.product.price, month > 0 else { return nil }
         let percent = Int(((1 - NSDecimalNumber(decimal: year / (month * 12)).doubleValue) * 100).rounded())
-        return percent >= 5 ? "Save \(percent)%" : nil
+        return percent >= 5 ? String(localized: "Save \(percent)%", bundle: .module) : nil
     }
 
     private func chargeLine(_ offer: BillingOffer) -> String {
         let price = offer.product.displayPrice
         return offer.billingPeriod == .yearly
-            ? "\(price) a year. Renews automatically; cancel any time."
-            : "\(price) a month. Renews automatically; cancel any time."
+            ? String(localized: "\(price) a year. Renews automatically; cancel any time.", bundle: .module)
+            : String(localized: "\(price) a month. Renews automatically; cancel any time.", bundle: .module)
     }
 
     private var waitingForApproval: Bool {
@@ -298,20 +298,20 @@ struct OnboardingPlansPage: View {
     }
 
     private func subscribeTitle(_ offer: BillingOffer) -> String {
-        "Subscribe to \(BillingPlanCopy(planID: offer.planID).name)"
+        String(localized: "Subscribe to \(BillingPlanCopy(planID: offer.planID).name)", bundle: .module)
     }
 
     private var statusMessage: String? {
         switch billing.purchase {
         case .idle, .completed: nil
-        case .purchasing: "Completing your purchase"
-        case .pending: "Your purchase is waiting for approval. Your plan updates when it is approved."
-        case .awaitingServer: "Purchase complete. Your plan updates as soon as cmux confirms it. You don't need to buy again."
+        case .purchasing: String(localized: "Completing your purchase", bundle: .module)
+        case .pending: String(localized: "Your purchase is waiting for approval. Your plan updates when it is approved.", bundle: .module)
+        case .awaitingServer: String(localized: "Purchase complete. Your plan updates as soon as cmux confirms it. You don't need to buy again.", bundle: .module)
         case .failed(let failure):
             failure == .purchasesNotAllowed
-                ? "Purchases aren't allowed on this \(CmuxMobileDevice.name). You can start on Free."
+                ? String(localized: "Purchases aren't allowed on this \(CmuxMobileDevice.name). You can start on Free.", bundle: .module)
                 // retry-prompt-ok: buying again re-sends a paid request, the person's choice.
-                : "The purchase didn't go through. Try again, or start on Free."
+                : String(localized: "The purchase didn't go through. Try again, or start on Free.", bundle: .module)
         }
     }
 
@@ -373,7 +373,7 @@ private struct PeriodCard: View {
                             .background(theme.colors.label.color, in: .capsule)
                     }
                 }
-                Text("\(perMonth)/mo")
+                Text("\(perMonth)/mo", bundle: .module)
                     .font(theme.type.rowTitle.weight(.semibold))
                     .foregroundStyle(theme.colors.label)
                     .monospacedDigit()

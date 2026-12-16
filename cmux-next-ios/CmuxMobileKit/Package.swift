@@ -298,7 +298,8 @@ let package = Package(
                 .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
                 .product(name: "CmuxConnectivityTelemetry", package: "CmuxConnectivityTelemetry"),
                 .product(name: "CmuxTelemetryUplink", package: "CmuxTelemetryUplink"),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         // Memory, thermal, power and disk samples, the unclean-exit sentinel and MetricKit's daily aggregates, as
         // telemetry records (docs/OBSERVABILITY.md, "Resources"). Foundation only; MetricKit and UIKit sit behind

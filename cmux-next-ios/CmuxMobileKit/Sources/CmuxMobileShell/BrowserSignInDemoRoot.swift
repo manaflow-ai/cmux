@@ -63,7 +63,7 @@ public struct BrowserSignInDemoRoot: View {
     /// What the Mac and the phone did, for the screenshot (the page itself shows the result).
     private var caption: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("Mac: \(fixture.macLine) · choice: \(fixture.signIns.choice(for: BrowserSignInDemoFixture.macID).title)")
+            Text("Mac: \(fixture.macLine) · choice: \(fixture.signIns.choice(for: BrowserSignInDemoFixture.macID).title)", bundle: .module)
                 .font(.caption.weight(.semibold))
             Text(fixture.handOffLine)
                 .font(.caption2.monospaced())

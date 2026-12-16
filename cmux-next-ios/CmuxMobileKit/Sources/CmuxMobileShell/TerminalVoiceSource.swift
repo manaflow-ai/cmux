@@ -37,7 +37,7 @@ final class TerminalVoiceSource: AgentVoiceSource {
     }
 
     var voiceAvailable: Bool { currentTab()?.harness != nil }
-    var voiceAgentName: String { currentTab().map { $0.harness != nil ? $0.agentName : $0.title } ?? "Agent" }
+    var voiceAgentName: String { currentTab().map { $0.harness != nil ? $0.agentName : $0.title } ?? String(localized: "Agent", bundle: .module) }
 
     func startVoiceFeed(_ speak: @escaping @MainActor (String) -> Void) -> AgentVoiceFeed {
         let follower = Follower(feed: feed, tracker: TerminalVoiceTracker(workspaceID: workspaceID, tabID: tabID), speak: speak)
@@ -46,7 +46,7 @@ final class TerminalVoiceSource: AgentVoiceSource {
     }
 
     func sendVoicePrompt(_ text: String) -> String? {
-        guard voiceAvailable else { return String(localized: "Not sent: no agent is running in this terminal.") }
+        guard voiceAvailable else { return String(localized: "Not sent: no agent is running in this terminal.", bundle: .module) }
         let waiting = feed.items.contains { item in
             guard item.tabID == tabID, item.workspaceID == workspaceID, !item.isDone, item.resolution == nil else { return false }
             switch item.kind {
@@ -54,9 +54,9 @@ final class TerminalVoiceSource: AgentVoiceSource {
             default: return false
             }
         }
-        if waiting { return String(localized: "Not sent: answer the agent's question on screen first.") }
+        if waiting { return String(localized: "Not sent: answer the agent's question on screen first.", bundle: .module) }
         guard let model = currentModel(), model.sendVoicePrompt(text) else {
-            return String(localized: "Not sent: the Mac isn't connected.")
+            return String(localized: "Not sent: the Mac isn't connected.", bundle: .module)
         }
         return nil
     }
@@ -143,15 +143,15 @@ struct TerminalVoiceTracker {
             let prompts = question.items.compactMap { speech.speakable($0.prompt) }
             return prompts.isEmpty ? words : prompts.joined(separator: " ")
         case let .permission(request):
-            let what = speech.speakable(request.toolCall.title) ?? words ?? String(localized: "a tool")
-            return String(localized: "Needs your permission: \(what)")
+            let what = speech.speakable(request.toolCall.title) ?? words ?? String(localized: "a tool", bundle: .module)
+            return String(localized: "Needs your permission: \(what)", bundle: .module)
         case .finished:
-            return words ?? String(localized: "\(item.agentName) finished.")
+            return words ?? String(localized: "\(item.agentName) finished.", bundle: .module)
         case .failed:
             let reason = item.error.flatMap { speech.speakable($0) } ?? words
-            return reason.map { String(localized: "\(item.agentName) failed: \($0)") } ?? String(localized: "\(item.agentName) failed.")
+            return reason.map { String(localized: "\(item.agentName) failed: \($0)", bundle: .module) } ?? String(localized: "\(item.agentName) failed.", bundle: .module)
         case .needsInput:
-            return words ?? String(localized: "\(item.agentName) needs your input.")
+            return words ?? String(localized: "\(item.agentName) needs your input.", bundle: .module)
         }
     }
 }

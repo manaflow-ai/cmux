@@ -142,27 +142,27 @@ struct ShellView: View {
             TerminalConnectedDevicesSheet(live: item.live, macID: item.macID, surface: item.surface, service: shell.sizingService)
                 .presentationDetents([.medium, .large])
         }
-        .alert("Invite to \(shell.invitingTeam?.name ?? "team")", isPresented: Binding(
+        .alert(String(localized: "Invite to \(shell.invitingTeam?.name ?? String(localized: "team", bundle: .module))", bundle: .module), isPresented: Binding(
             get: { shell.invitingTeam != nil },
             set: { if !$0 { shell.invitingTeam = nil } }
         )) {
-            TextField("Email", text: $inviteEmail)
+            TextField(String(localized: "Email", bundle: .module), text: $inviteEmail)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.emailAddress)
-            Button("Cancel", role: .cancel) { inviteEmail = "" }
-            Button("Send") {
+            Button(String(localized: "Cancel", bundle: .module), role: .cancel) { inviteEmail = "" }
+            Button(String(localized: "Send", bundle: .module)) {
                 if let team = shell.invitingTeam { shell.sendInvite(email: inviteEmail, to: team) }
                 inviteEmail = ""
             }
                 .keyboardShortcut(.defaultAction)
         } message: {
-            Text("They'll get an email invitation to join.")
+            Text("They'll get an email invitation to join.", bundle: .module)
         }
         .onChange(of: shell.live?.followed) { _, followed in
             guard let followed else { return }
             // Followed to another team: the old team's screens close, as on a tap.
             shell.closeTeamScreens()
-            shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
+            shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: String(localized: "\(followed.macName) is in \(followed.teamName). Switched to it.", bundle: .module))
         }
         .modifier(LinkSettingsObserver(shell: shell))
         .modifier(FolderTrustAlert(shell: shell))

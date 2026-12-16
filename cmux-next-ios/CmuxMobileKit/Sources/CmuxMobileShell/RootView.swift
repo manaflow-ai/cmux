@@ -517,7 +517,7 @@ public struct RootView: View {
         case "unreachable": .unreachable
         case "failed": .failed(LinkPairing.identityChanged, canRetry: false)
         // retry-prompt-ok: re-asks the Mac's Allow prompt (a side effect on the Mac)
-        case "failed-retry": .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there."), canRetry: true)
+        case "failed-retry": .failed(String(localized: "Nobody answered on the Mac in time. Try again, then click Allow there.", bundle: .module), canRetry: true)
         case "signed-out": .signedOut
         case "allowed": .allowed
         default: nil

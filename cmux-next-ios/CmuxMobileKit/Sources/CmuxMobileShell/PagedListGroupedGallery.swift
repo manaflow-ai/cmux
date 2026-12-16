@@ -53,15 +53,15 @@ struct PagedListGroupedGallery: View {
         Form {
             Section {
                 ForEach(Self.macs) { row in
-                    Self.draw(row).swipeActions { Button("Remove", role: .destructive) {} }
+                    Self.draw(row).swipeActions { Button(String(localized: "Remove", bundle: .module), role: .destructive) {} }
                 }
                 Self.draw(.scan)
-            } header: { Text("Macs") } footer: { Text(Self.macsFooter) }
+            } header: { Text("Macs", bundle: .module) } footer: { Text(Self.macsFooter) }
             Section {
                 ForEach(Self.phones) { row in
-                    Self.draw(row).swipeActions { Button("Remove", role: .destructive) {} }
+                    Self.draw(row).swipeActions { Button(String(localized: "Remove", bundle: .module), role: .destructive) {} }
                 }
-            } header: { Text("Phones") } footer: { Text(Self.phonesFooter) }
+            } header: { Text("Phones", bundle: .module) } footer: { Text(Self.phonesFooter) }
             Section {
                 Self.draw(.remove)
             } footer: { Text(Self.removeFooter) }
@@ -106,12 +106,12 @@ struct PagedListGroupedGallery: View {
         case .scan:
             HStack(spacing: 12) {
                 Image(systemName: "qrcode.viewfinder").foregroundStyle(Color.accentColor).frame(width: 24)
-                Text("Scan QR on your Mac").font(theme.type.rowTitle).foregroundStyle(Color.accentColor)
+                Text("Scan QR on your Mac", bundle: .module).font(theme.type.rowTitle).foregroundStyle(Color.accentColor)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("grouped.row.scan")
         case .remove:
-            Text("Remove This iPhone from My Macs")
+            Text("Remove This iPhone from My Macs", bundle: .module)
                 .foregroundStyle(theme.colors.danger.color)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("grouped.row.remove")

@@ -220,12 +220,12 @@ struct WorkspacesScreen: View {
             } else if UIDevice.current.userInterfaceIdiom == .pad && !shell.store.hasActiveWorkspaces {
                 // The list owns connection, loading and retry. Wait for a selectable
                 // row before asking someone to choose a workspace.
-                EmptyState(symbol: "square.stack.3d.up", title: "Workspaces",
-                           message: "Workspace tabs will appear here.")
+                EmptyState(symbol: "square.stack.3d.up", verbatimTitle: String(localized: "Workspaces", bundle: .module),
+                           verbatimMessage: String(localized: "Workspace tabs will appear here.", bundle: .module))
                     .background(theme.colors.bg.color.ignoresSafeArea())
             } else {
-                EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
-                           message: "Choose a workspace in the list.")
+                EmptyState(symbol: "square.stack.3d.up", verbatimTitle: String(localized: "No Workspace Selected", bundle: .module),
+                           verbatimMessage: String(localized: "Choose a workspace in the list.", bundle: .module))
                     .background(theme.colors.bg.color.ignoresSafeArea())
             }
         }

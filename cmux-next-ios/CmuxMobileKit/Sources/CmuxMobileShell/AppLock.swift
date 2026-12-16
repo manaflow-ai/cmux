@@ -142,7 +142,7 @@ final class AppLockController {
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return nil }
         return {
-            (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock cmux")) ?? false
+            (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Unlock cmux", bundle: .module))) ?? false
         }
     }
 
@@ -229,11 +229,11 @@ private struct LockScreen: View {
                     .font(.system(size: 40, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                Text("cmux is locked")
+                Text("cmux is locked", bundle: .module)
                     .font(.title3.weight(.semibold))
                 if controller.locked {
                     Button { controller.unlock() } label: {
-                        Label("Unlock with Face ID", systemImage: "faceid")
+                        Label(String(localized: "Unlock with Face ID", bundle: .module), systemImage: "faceid")
                     }
                     // The app's primary capsule: the lock screen sits outside
                     // the shell's tint, where .borderedProminent drew system blue.
