@@ -48,7 +48,7 @@ struct DevSwitchesPage: View {
                 NavigationLink {
                     SpinnerLab().navigationTitle(Text(verbatim: "Spinner Lab"))
                 } label: {
-                    SettingsLabel(verbatim: "Spinner Lab", symbol: "circle.dotted")
+                    SettingsLabel(verbatim: "Spinner Lab")
                 }
                 .accessibilityIdentifier("settings.devswitch.spinnerLab")
             }
@@ -56,7 +56,7 @@ struct DevSwitchesPage: View {
                 Button(role: .destructive) {
                     DevSwitches.apply(.resetAll)
                 } label: {
-                    SettingsLabel(verbatim: "Reset All to Defaults", symbol: "arrow.uturn.backward")
+                    SettingsLabel(verbatim: "Reset All to Defaults", action: "arrow.uturn.backward")
                 }
                 .accessibilityIdentifier("settings.devswitch.resetAll")
             }

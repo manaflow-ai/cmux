@@ -92,14 +92,20 @@ def _run(
 
 
 def git_changed_files(repo: Path, base: str, head: str) -> list[str]:
-    code, out, _ = _run(
-        ["git", "-c", "core.hooksPath=/dev/null", "diff", "--name-only", "--diff-filter=ACMRT", f"{base}..{head}"],
-        cwd=repo,
-        timeout=15.0,
-    )
-    if code != 0:
-        return []
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    """The files this change touches: BASE...HEAD, from the merge base, as a pull request's diff.
+
+    BASE..HEAD would also count every file the base changed since the head forked. A repository
+    without the merge base (a shallow fetch) falls back to comparing the two trees.
+    """
+    for spec in (f"{base}...{head}", f"{base}..{head}"):
+        code, out, _ = _run(
+            ["git", "-c", "core.hooksPath=/dev/null", "diff", "--name-only", "--diff-filter=ACMRT", spec],
+            cwd=repo,
+            timeout=15.0,
+        )
+        if code == 0:
+            return [line.strip() for line in out.splitlines() if line.strip()]
+    return []
 
 
 def git_blob_text(repo: Path, rev: str, path: str) -> str | None:
@@ -677,9 +683,18 @@ def check_no_godfiles(repo: Path, scripts_root: Path, base: str, changed: list[s
     if not targets or not script.is_file():
         return {"name": "no-godfiles", "status": "skip", "duration_ms": _now_ms() - start, "diagnostics": []}
 
+    # The script measures the package root it is given (default: the one next to the script, which
+    # is the trusted base checkout, not the head under review). Hand it the head's package, and
+    # check only the language this change touched, so a head without that package still runs.
+    swift = any(t.endswith(".swift") for t in targets)
+    rust = any(t.endswith(".rs") for t in targets)
+    package = repo / "Packages" / "macOS" / "CmuxNext"
     argv = ["bash", str(script), "--base", base]
+    if not (swift and rust):
+        argv.extend(["--only", "swift" if swift else "rust"])
     for t in targets:
         argv.extend(["--file", t])
+    argv.append(str(package if package.is_dir() else repo))
     code, out, err = _run(argv, cwd=repo, timeout=12.0)
     if code == 0:
         return {"name": "no-godfiles", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
@@ -912,7 +927,7 @@ def check_pbxproj(repo: Path, scripts_root: Path, changed: list[str]) -> dict[st
     }
 
 
-def check_test_registry(repo: Path, scripts_root: Path, changed: list[str]) -> dict[str, Any]:
+def check_test_registry(repo: Path, scripts_root: Path, changed: list[str], base: str = "") -> dict[str, Any]:
     start = _now_ms()
     relevant = [
         p for p in changed
@@ -924,7 +939,14 @@ def check_test_registry(repo: Path, scripts_root: Path, changed: list[str]) -> d
     if not relevant or not validator.is_file():
         return {"name": "test-registry", "status": "skip", "duration_ms": _now_ms() - start, "diagnostics": []}
 
-    code, out, err = _run([sys.executable, "-I", str(validator)], cwd=repo, timeout=10.0)
+    # Validate the head's registry (the validator defaults to its own checkout: the trusted base
+    # scripts), with the base for "this change added the test", as ci-guards.yml runs it.
+    argv = [sys.executable, "-I", str(validator), "--repo-root", str(repo)]
+    if base:
+        argv.extend(["--base-sha", base])
+    # The validator walks every test and workflow and attributes unregistered tests through git history; on
+    # hosted runners that took over 30 s after #84913, turning valid registries into NEEDS_FIX "timed out".
+    code, out, err = _run(argv, cwd=repo, timeout=180.0)
     if code == 0:
         return {"name": "test-registry", "status": "pass", "duration_ms": _now_ms() - start, "diagnostics": []}
 
@@ -1147,7 +1169,7 @@ def run_preflight(
         lambda: check_acpmux_protocol(repo, trusted, changed),
         lambda: check_xcstrings(repo, trusted, changed),
         lambda: check_pbxproj(repo, trusted, changed),
-        lambda: check_test_registry(repo, trusted, changed),
+        lambda: check_test_registry(repo, trusted, changed, base),
     ]
 
     results: list[dict[str, Any]] = []
@@ -1340,9 +1362,35 @@ def _gh_api(method: str, url: str, token: str, payload: dict[str, Any] | None = 
             **({"Content-Type": "application/json"} if data is not None else {}),
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", "replace")
-        return json.loads(raw) if raw.strip() else {}
+    # The workflow token's hourly budget is shared by every run in the repo, so a 403/429 with 0
+    # remaining says nothing about this PR: wait for the reset (bounded) and retry, never give up at once.
+    deadline = time.monotonic() + float(os.environ.get("PREFLIGHT_RATE_WAIT_S", "150"))
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", "replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            delay = rate_limit_delay(exc.code, exc.headers, time.time())
+            if delay is None or time.monotonic() + delay > deadline:
+                raise
+            print(f"::notice::agent-preflight: GitHub API budget exhausted; waiting {delay:.0f}s for its reset", file=sys.stderr)
+            time.sleep(delay)
+
+
+def rate_limit_delay(code: int, headers: Any, now: float) -> float | None:
+    """Seconds to wait before retrying a rate-limited answer, or None when it is not one."""
+    if code not in (403, 429):
+        return None
+    retry_after = headers.get("Retry-After") if headers else None
+    if retry_after and str(retry_after).strip().isdigit():
+        return float(retry_after) + 1.0
+    if headers and str(headers.get("X-RateLimit-Remaining", "")).strip() == "0":
+        try:
+            return max(1.0, float(headers.get("X-RateLimit-Reset", "")) - now + 1.0)
+        except ValueError:
+            return 30.0
+    return None
 
 
 def fetch_github_pr_context(repo_slug: str, pr_number: int, head_sha: str, token: str) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
