@@ -673,7 +673,7 @@ impl Hub {
                 &session,
                 start_config_fast_path::StartConfig {
                     agent,
-                    head,
+                    head: &head,
                     profile: &profile,
                     model: model.as_deref(),
                     spawn_model,
