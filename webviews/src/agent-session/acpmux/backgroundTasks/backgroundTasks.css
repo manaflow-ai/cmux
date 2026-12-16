@@ -711,3 +711,13 @@
   max-height: calc(100% - var(--acpmux-bg-top));
   box-shadow: none;
 }
+
+/* Virtualized Finished section (VirtualizedFinishedRows in BackgroundTasksPanel.tsx) */
+.acpmux-bg__virtual {
+  display: flex;
+  flex-direction: column;
+}
+.acpmux-bg__spacer {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
