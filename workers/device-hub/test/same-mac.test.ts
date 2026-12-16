@@ -154,7 +154,8 @@ describe("an Always answer covers the same Mac", () => {
     const listed = await host.call("GET", `/v1/permissions?host=${host.id}`);
     expect(listed.status, JSON.stringify(listed.json)).toBe(200);
     expect(listed.json.permissions).toContainEqual({ viewerId: viewer.id, scope: "view" });
-  });
+    // 110 registrations, each its own signed request: past the 5 s default on a loaded runner.
+  }, 60_000);
 
   it("refuses a machine that is not 64 lowercase hex digits", async () => {
     const account = await signIn();
