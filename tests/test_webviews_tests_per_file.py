@@ -8,6 +8,7 @@ file and fail the step instead of hanging the job. A fake `bun` stands in for
 the real one, so no web test runs here.
 """
 
+import re
 import os
 import json
 import hashlib
@@ -291,7 +292,8 @@ class PerFileRunner(unittest.TestCase):
         self.assertIn("  test/b-contended.test.ts (first run: TIMEOUT)", output)
         self.assertNotRegex(output, r"(FAIL|TIMEOUT) test/[ab]-contended\.test\.ts \(limit")
         for file in files[:2]:
-            self.assertRegex(output, rf"FAIL {file} \(limit")
+            # A FAIL says it never reached its limit, so the summary never reads as a timeout.
+            self.assertRegex(output, rf"FAIL {re.escape(file)} \(limit \d+s, not reached: its tests failed\)")
 
     def test_timeout_retries_start_only_when_their_whole_limit_fits_their_budget(self):
         result, _, calls = self.run_runner(
@@ -328,7 +330,7 @@ class PerFileRunner(unittest.TestCase):
         for file in files[:3]:
             self.assertIn(f"  {file} (first run: TIMEOUT)", output)
             self.assertNotRegex(output, rf"(FAIL|TIMEOUT) {file} \(limit")
-        self.assertIn("FAIL test/timed-out-then-fail.test.ts (limit 250s)", output)
+        self.assertIn("FAIL test/timed-out-then-fail.test.ts (limit 250s, not reached: its tests failed)", output)
         self.assertIn("1 failed or timed out (4 retried alone, 3 passed alone)", output)
         self.assertEqual(json.loads(results_path.read_text())["test/timed-out-then-fail.test.ts > still broken alone"],
                          False, output)
@@ -553,7 +555,7 @@ class PerFileRunner(unittest.TestCase):
         self.assertEqual(calls, ["./test/a-timed-out-once.test.ts", "./test/b-fail.test.ts"], output)
         self.assertIn("retry deadline", output)
         self.assertIn("TIMEOUT test/a-timed-out-once.test.ts (limit 250s)", output)
-        self.assertIn("FAIL test/b-fail.test.ts (limit 250s)", output)
+        self.assertIn("FAIL test/b-fail.test.ts (limit 250s, not reached: its tests failed)", output)
 
     def test_no_retries_means_no_timeout_retry(self):
         result, _, calls = self.run_runner(["test/a-contended.test.ts"], extra_env={"CMUX_WEB_TEST_RETRIES": "0"})

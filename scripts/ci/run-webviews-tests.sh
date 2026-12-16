@@ -1237,7 +1237,14 @@ if [ -s "$results/retry-passed" ]; then
   sed 's/^/  /' "$results/retry-passed"
 fi
 while read -r result file _; do
-  [ "$result" = PASS ] || echo "$result $file (limit $(file_limit "$file" "$timeout_seconds")s)"
+  # A FAIL never reached its limit: say so, or "FAIL f (limit 120s)" reads as a timeout (2026-12-16: 23 assertion
+  # failures at ed967a00 were taken for 120 s timeouts). Parsers match up to "(limit " (car_guards.WEB_RESULT).
+  limit="$(file_limit "$file" "$timeout_seconds")"
+  case "$result" in
+    PASS) ;;
+    TIMEOUT) echo "$result $file (limit ${limit}s)" ;;
+    *) echo "$result $file (limit ${limit}s, not reached: its tests failed)" ;;
+  esac
 done < <(sort -k2 "$results/summary")
 # Files that passed having run no test, each with its first skip reason (a retried file is listed once). Where the
 # browser lane was asked for (CMUX_BROWSER_TESTS=1, which a Mac unsets above) an engine that did not launch fails the

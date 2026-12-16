@@ -64,6 +64,24 @@ LINE = re.compile(r"^(?:\[pid\s+\d+\]\s+)?(?P<call>[a-z_0-9]+)\((?P<args>.*)\)\s
 DECOR = re.compile(r"^(?:AT_FDCWD|-?\d+)<(?P<path>(?:[^>\\]|\\.)*)>")
 QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
 IGNORED_UNTRACKED = re.compile(r"(^|/)(__pycache__/.*|[^/]*\.pyc|\.pytest_cache/.*|\.mypy_cache/.*)$")
+# A cached import: DIR/__pycache__/STEM.TAG[.opt-N].pyc, or DIR/STEM.pyc beside it. Python only stats the source and
+# loads the cache when the cache is current, so the source never shows as read. The cache stands for the source.
+PYC = re.compile(r"^(?P<dir>(?:.*/)?)(?:__pycache__/(?P<stem>[^/.]+)\.[^/.]+(?:\.opt-\d+)?|(?P<legacy>[^/.]+))\.pyc$")
+
+
+def pyc_source(p: str, prefix: str | None = None) -> str | None:
+    """The source file a bytecode cache read at absolute path P stands for, or None. With PYTHONPYCACHEPREFIX the
+    cache sits at PREFIX/<source dir>/STEM.TAG.pyc, outside the tree."""
+    if prefix:
+        prefix = prefix.rstrip("/")
+        if p.startswith(prefix + "/"):
+            d, f = os.path.split(p[len(prefix):])
+            m = re.match(r"^([^/.]+)\.[^/.]+(?:\.opt-\d+)?\.pyc$", f)
+            return f"{d}/{m.group(1)}.py" if m else None
+    m = PYC.match(p)
+    if not m:
+        return None
+    return f"{m.group('dir')}{m.group('stem') or m.group('legacy')}.py"
 
 
 def unescape(s: str) -> str:
@@ -266,7 +284,12 @@ def build_manifest(tr: Trace, root: Path, rev: str, command: list[str]) -> dict:
     untracked, git_paths, outside = set(), set(), {}
     written = {r for r in (rel(p) for p in tr.written) if r is not None}
 
+    pycache_prefix = os.environ.get("PYTHONPYCACHEPREFIX")
+
     def add(kind: str, p: str) -> None:
+        src = pyc_source(p, pycache_prefix) if kind == "F" else None
+        if src and src != p:
+            add("F", src)  # the import read its source, through the cache
         r = rel(p)
         if r is None:
             top = "/".join(p.split("/")[:3])
