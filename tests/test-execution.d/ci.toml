@@ -104,6 +104,10 @@ path = "tests/test_ci_base_red_skip.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_base_tier_new_red_only.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_base_verdict_cadence.py"
 lane = "linux-guard"
 
@@ -418,6 +422,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_seed_reservation.py"
 
 [[test]]
+path = "tests/test_ci_fast_yaml.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fetch_complexity_base.py"
 lane = "linux-guard"
 
@@ -628,15 +636,18 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_incident_receipt_observation.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_receipt_observation.py"
 
 [[test]]
 path = "tests/test_ci_incident_receipt_replay.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_receipt_replay.py"
 
 [[test]]
 path = "tests/test_ci_incident_web_control.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_incident_web_control.py"
 
 [[test]]
 path = "tests/test_ci_infra_overlay_retired.py"
@@ -1020,6 +1031,10 @@ path = "tests/test_ci_no_github_token_polling.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_glaeda_names.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_no_provider_named_runs_on.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_no_provider_named_runs_on.py"
@@ -1183,7 +1198,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_perf_cron_regression_freshness.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_perf_cron_regression_freshness.py"
 
 [[test]]
 path = "tests/test_ci_persisted_formats.py"
@@ -1757,6 +1773,10 @@ path = "tests/test_ci_stable_next_ui_journey_viewers.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_stable_resume.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_staging_journey_builds_bounded.py"
 lane = "linux-guard"
 
@@ -1964,7 +1984,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_updater_model.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_updater_model.py"
 
 [[test]]
 path = "tests/test_ci_upload_artifact_retention.py"
@@ -2036,6 +2057,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_workflow_apt_mirror_sync.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_workflow_cache_reachability.py"
 lane = "linux-guard"
 
 [[test]]

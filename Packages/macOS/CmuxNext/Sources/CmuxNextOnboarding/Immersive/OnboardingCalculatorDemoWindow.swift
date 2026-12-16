@@ -63,18 +63,8 @@ final class OnboardingCalculatorDemoController {
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
         dismiss(animated: false)
-
         let winSize = Self.windowSize
-        // Place the Calculator gracefully over the right-side workspace area of the showcase window
-        // so the user watches Agent Chat on the left and native macOS Calculator on the right side by side.
-        let cardTargetX = round(appRect.minX + appRect.width * 0.69 - Self.cardWidth * 0.5)
-        let cardTargetY = round(appRect.midY - Self.cardHeight * 0.5 + 4)
-        let frame = NSRect(
-            x: cardTargetX - Self.padX,
-            y: cardTargetY - Self.padY,
-            width: winSize.width,
-            height: winSize.height
-        )
+        let frame = Self.targetFrame(anchoredTo: appRect)
 
         let win = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.isOpaque = false

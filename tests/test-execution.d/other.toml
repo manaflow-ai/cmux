@@ -14,13 +14,28 @@ path = "tests/test_accounts_nightly_workflow.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_accounts_signin_seeded_walk.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_accounts_signin_seeded_walk.py"
+
+[[test]]
 path = "tests/test_acpmux_layers.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_acpmux_manifest_reuse.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_acpmux_manifest_reuse.py"
 
 [[test]]
 path = "tests/test_acpmux_overhead_one_target_dir.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_acpmux_overhead_one_target_dir.py"
+
+[[test]]
+path = "tests/test_acpmux_protocol_ir_gate.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_acpmux_protocol_ir_gate.py"
 
 [[test]]
 path = "tests/test_acpmux_skew_matrix.py"
@@ -49,7 +64,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
 
 [[test]]
 path = "tests/test_agent_instructions.py"
@@ -1111,7 +1127,8 @@ lane = "macos-cli-no-socket"
 
 [[test]]
 path = "tests/test_onboarding_splash_lead_in_parity.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_onboarding_splash_lead_in_parity.py"
 
 [[test]]
 path = "tests/test_one_agent_cursor.py"
@@ -1222,11 +1239,20 @@ lane = "manual"
 reason = "Pins that scripts/privacy_hosts_from_gate.py drops a hand row for a host the generated table lists; in CI the same rule is enforced by test_egress_gate (doc is generated) and test_outbound_hosts (listed twice). Run python3 tests/test_privacy_hosts_from_gate.py after changing the script (under a second)."
 
 [[test]]
+path = "tests/test_proof_launch_own_chief.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_proof_launch_own_chief.py"
+
+[[test]]
 path = "tests/test_proof_model_stub.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_prune_nightly_release_assets.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_public_release_state_machine.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1301,6 +1327,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ratelimit_waits_honor_deadline.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_darwin_cargo_cache.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1574,7 +1604,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_signed_app_canary_new_page.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_signed_app_canary_new_page.py"
 
 [[test]]
 path = "tests/test_signer_admission_twin.py"

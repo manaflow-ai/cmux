@@ -362,12 +362,7 @@ public final class ImmersiveLaunchCurtain {
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         let metrics = SplashStageGeometry.stageMetrics(screenFrame: frame, notchTop: notchTop)
-        let curtain = NSWindow(
-            contentRect: frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
+        let curtain = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         curtain.isOpaque = false
         curtain.backgroundColor = .clear
