@@ -4,6 +4,7 @@ import { DocsSchema } from "../docs-schema";
 import { DocsLink as Link } from "@/app/[locale]/components/docs-link";
 import { CodeBlock } from "@/app/[locale]/components/code-block";
 import { Callout } from "@/app/[locale]/components/callout";
+import { CLASSIC_RELEASE_TAG, macDownloadUrl } from "@/app/lib/download";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { DocsHeading } from "@/app/[locale]/components/docs-heading";
 
@@ -32,6 +33,17 @@ export default function GettingStartedPage() {
         <DownloadButton />
       </div>
       <p>{t("dmgDesc")}</p>
+      <Callout type="note">
+        <p>
+          {t.rich("classicRollback", {
+            version: CLASSIC_RELEASE_TAG,
+            download: (chunks) => (
+              <a className="underline" href={macDownloadUrl("universal", "classic")}>{chunks}</a>
+            ),
+            strong: (chunks) => <strong>{chunks}</strong>,
+          })}
+        </p>
+      </Callout>
 
       <DocsHeading level={3} id="homebrew">{t("homebrew")}</DocsHeading>
       <CodeBlock lang="bash">{`brew tap manaflow-ai/cmux

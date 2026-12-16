@@ -3257,6 +3257,7 @@
       "install": "Install",
       "dmgRecommended": "DMG (recommended)",
       "dmgDesc": "Open the .dmg and drag cmux to your Applications folder. cmux auto-updates via Sparkle, so you only need to download once.",
+      "classicRollback": "Switching back from cmux NEXT? Save any NEXT-only work separately. Classic cannot import it. Quit cmux and back up your data. <download>Download Classic {version} for Apple silicon and Intel</download>, open the disk image, drag cmux to Applications and choose <strong>Replace</strong>. Keep your settings and app data. Avoid cleanup tools and Homebrew’s --zap option. Reopen Classic and check your saved workspaces. If offered NEXT again, choose <strong>Later</strong>.",
       "homebrew": "Homebrew",
       "updateLater": "To update later:",
       "firstLaunchCallout": "On first launch, macOS may ask you to confirm opening an app from an identified developer. Click <strong>Open</strong> to proceed.",

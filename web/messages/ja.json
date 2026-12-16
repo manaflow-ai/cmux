@@ -3175,6 +3175,7 @@
       "install": "インストール",
       "dmgRecommended": "DMG（推奨）",
       "dmgDesc": ".dmgを開き、cmuxをアプリケーションフォルダにドラッグしてください。cmuxはSparkle経由で自動更新されるため、ダウンロードは一度だけで済みます。",
+      "classicRollback": "cmux NEXT から Classic に戻す場合は、NEXT でのみ作成した作業内容を別に保存してください。Classic には取り込めません。cmux を終了し、データをバックアップします。<download>Apple シリコンと Intel 対応の Classic {version} をダウンロード</download>し、ディスクイメージを開き、cmux を「アプリケーション」にドラッグして「<strong>置き換える</strong>」を選びます。設定とアプリのデータは残してください。クリーンアップツールや Homebrew の --zap オプションは使わないでください。Classic を開き直し、保存済みのワークスペースを確認します。再び NEXT への更新を勧められたら「<strong>後で</strong>」を選んでください。",
       "homebrew": "Homebrew",
       "updateLater": "後で更新する場合：",
       "firstLaunchCallout": "初回起動時、macOSが確認済みの開発者からのアプリを開くことの確認を求める場合があります。<strong>開く</strong>をクリックして続行してください。",
