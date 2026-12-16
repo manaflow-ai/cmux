@@ -53,16 +53,14 @@ TAG_BRIDGE_PRODUCERS = (
     "465ff9e948207e6410916125556fedc5d55e660b",  # + #85229 + #85230 (pre-#85231)
     "8fd402bd1303dad3bc71cfbede9cd930277c13a1",  # + #85229 + #85230 (on #85231)
 )
-ZERO_REST_PREPARE_PRODUCER = {
-    **BLOBS,
-    PRODUCER: "a78ff4699b0b8cdf2191866290e785563f90b4a2",  # + #85287 (0-REST ls-remote + release App token)
-    ".github/scripts/public_release_prepare.py": PREPARE_ZERO_REST,
-    ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
-}
+ZERO_REST_PREPARE_PRODUCERS = (
+    "a78ff4699b0b8cdf2191866290e785563f90b4a2",  # + #85287 (0-REST ls-remote + release App token)
+    "8f2d3e1b37d8f68507a9c2755fff860254f43115",  # + #85230/#85287/#85294/#85314/#85303 (d8c8d3de1c6a)
+    "7b791678e6c1f2b6b826aa3081252931d9077f23",  # + #85331 (prepare public app permissions before signing, 64c06ac766cf)
+)
 REVIEWED_PRODUCERS = {
     BLOBS[PRODUCER]: BLOBS,
     TAG_ROUTE[PRODUCER]: TAG_ROUTE,
-    ZERO_REST_PREPARE_PRODUCER[PRODUCER]: ZERO_REST_PREPARE_PRODUCER,
     **{
         workflow_sha: {
             **BLOBS,
@@ -70,6 +68,15 @@ REVIEWED_PRODUCERS = {
             ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
         }
         for workflow_sha in TAG_BRIDGE_PRODUCERS
+    },
+    **{
+        workflow_sha: {
+            **BLOBS,
+            PRODUCER: workflow_sha,
+            ".github/scripts/public_release_prepare.py": PREPARE_ZERO_REST,
+            ".github/scripts/public_release_tag.py": TAG_BRIDGE_SELECTOR,
+        }
+        for workflow_sha in ZERO_REST_PREPARE_PRODUCERS
     },
 }
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
@@ -102,6 +109,19 @@ def dispatch(env, c):
 
 def get(path, out=None):
     command = ["gh", "api", "--method", "GET", f"repos/{REPO}/{path}"]
+    app_token = os.environ.get("GH_APP_TOKEN", "")
+    fallback_token = os.environ.get("GH_TOKEN", "")
+    if app_token and app_token != fallback_token:
+        app_env = dict(os.environ, GH_TOKEN=app_token)
+        result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=app_env, timeout=150)
+        if result.returncode == 0:
+            return None if out is not None else json.loads(result.stdout)
+        if not fallback_token:
+            require(False, f"cannot read {path}")
+        if out is not None:
+            out.seek(0)
+            out.truncate(0)
     result = subprocess.run(command, stdout=out or subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=150)
     require(result.returncode == 0, f"cannot read {path}")
     if out is None:

@@ -2732,6 +2732,10 @@ describe("Iroh trust broker database behavior", () => {
       set revoked_at = ${new Date(NOW.getTime() - 31 * 24 * 60 * 60 * 1_000)}
       where id = ${initiatorId}
     `;
+    // Why: beforeEach's truncate keeps pg_statistic, so without this the planner costs these plans from
+    // whatever rows autovacuum last sampled in an earlier test (main run 49722709345 picked
+    // iroh_endpoint_bindings_revoked_idx plus an incremental sort that way). Analyze this test's own rows.
+    await requiredSql()`analyze iroh_endpoint_bindings, iroh_pair_grant_issuances`;
 
     await requiredSql().begin(async (planSql) => {
       await planSql`set local enable_seqscan = off`;
