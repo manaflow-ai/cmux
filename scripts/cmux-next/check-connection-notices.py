@@ -257,7 +257,11 @@ class Tree:
         except (OSError, subprocess.CalledProcessError):
             names = [str(p.relative_to(self.root)) for pre in prefixes for p in (self.root / pre).rglob("*")
                      if p.is_file()]
-        self.missing = sorted(n for n in names if not (self.root / n).exists())
+        # Only a missing file this check reads (a source or a string table) leaves its verdict unknown. The fleet's
+        # Linux checkout leaves out cmux-next-ios/verify's fixtures (png, json, log, mp4): counting those turned
+        # #85114's static checks red at d5a618b06a17 on a tree whose every source was on disk.
+        self.missing = sorted(n for n in names if n.endswith(SOURCE_SUFFIXES + (STRING_TABLE_SUFFIX,))
+                              and not (self.root / n).exists())
         return sorted(n for n in names if (self.root / n).is_file())
 
     def read(self, path: str) -> str:

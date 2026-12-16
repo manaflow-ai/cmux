@@ -938,6 +938,20 @@ class Allowlist(unittest.TestCase):
         self.assertIn("cannot judge this tree", out)
         self.assertNotIn("stale row", out)
 
+    def test_a_missing_file_the_check_never_reads_still_gets_a_verdict(self):
+        # The fleet's Linux checkout leaves out cmux-next-ios/verify's fixtures; 2256 missing png/json/log files
+        # read as "cannot judge" and charged #85114 a red its base did not have (d5a618b06a17).
+        tree = self.noisy()
+        tree.allow(self.NOTICE)
+        tree.write("cmux-next-ios/verify/agent-cli-hybrid/codex.json", "{}")
+        tree.write("cmux-next-ios/verify/shots/home.png", "png")
+        tree.commit("base: the notice is listed, with fixtures")
+        tree.remove("cmux-next-ios/verify/agent-cli-hybrid/codex.json")
+        tree.remove("cmux-next-ios/verify/shots/home.png")
+        code, out = tree.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("cannot judge this tree", out)
+
     def test_a_row_the_base_lacks_fails(self):
         tree = self.noisy()
         tree.allow()
