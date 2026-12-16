@@ -1,5 +1,3 @@
-#![cfg(acpmux_tests_hub)]
-
 // The page rule (`inbox_page_rule.rs`, RFD 0041 slice 1): in a chat on the coordinator list only
 // a page starts a turn.
 
