@@ -57,5 +57,34 @@ class Default(unittest.TestCase):
         self.assertEqual(fc.personal_hosts(self.env(FLEET_REGISTRY="/nonexistent")), frozenset())
 
 
+class ReleaseCacheOfTheNamedController(Default):
+    """swiftpm_prefetch_binary_artifacts.py: the nightly's Release build sets no CMUX_CI_GITHUB_RELEASE_PROXY, so a new
+    CCmuxAppFFI zip came from GitHub alone (260-301 s on a slow download). Unset reads the host's controller."""
+
+    URL = "https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry.xcframework.zip"
+    ROUTE = "/v1/github-release/getsentry/sentry-cocoa/9.28.0/Sentry.xcframework.zip"
+
+    def setUp(self):
+        super().setUp()
+        import swiftpm_prefetch_binary_artifacts as prefetch
+        self.prefetch = prefetch
+
+    def test_unset_reads_the_named_controller_never_the_public_listener(self):
+        env = self.env(FLEET_REGISTRY=str(self.tmp / "none.json"))
+        self.assertIsNone(self.prefetch.release_proxy_url(self.URL, env))
+        client = self.home / fc.CLIENT_JSON
+        client.parent.mkdir(parents=True)
+        client.write_text(json.dumps({"controller": "http://client.example:3/"}))
+        self.assertEqual(self.prefetch.release_proxy_url(self.URL, env), "http://client.example:3" + self.ROUTE)
+
+    def test_set_wins_and_empty_or_off_is_no_proxy(self):
+        env = self.env(CMUX_FLEET_CONTROLLER="http://ctl.example:1")
+        self.assertEqual(self.prefetch.release_proxy_url(self.URL, env), "http://ctl.example:1" + self.ROUTE)
+        self.assertEqual(self.prefetch.release_proxy_url(self.URL, {**env, "CMUX_CI_GITHUB_RELEASE_PROXY": "http://p.example/x/"}),
+                         "http://p.example/x" + self.ROUTE[len("/v1/github-release"):])
+        for off in ("", "off"):
+            self.assertIsNone(self.prefetch.release_proxy_url(self.URL, {**env, "CMUX_CI_GITHUB_RELEASE_PROXY": off}))
+
+
 if __name__ == "__main__":
     unittest.main()
