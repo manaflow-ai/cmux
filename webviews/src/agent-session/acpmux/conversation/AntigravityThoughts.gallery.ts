@@ -3,6 +3,7 @@
 // (#81268, Leo 2026-12-12: "keep Gemini thinking open in tool runs"). Antigravity has its own brand
 // since #81247, and chatDetail.ts isGeminiThoughtSession counts it.
 import { agentPaneEntry } from "../../../gallery/format";
+import type { Play } from "../../../gallery/play";
 import { activity, chat, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 
 const PROMPT = "Find every retry loop and give them one capped backoff";
@@ -19,6 +20,15 @@ const read = (n: number) =>
 const antigravity = (items: Parameters<typeof activity>[0]) =>
   chat([user(PROMPT, 2), activity(items, 1.5)], { harness: "antigravity", model: "", isWorking: true });
 
+/// Opens the "Working for" fold, so the turn's thoughts and calls draw (a folded turn hides both, and the
+/// picture could not tell a kept thought from a dropped one).
+const openWorking: Play = async (ctx) => {
+  const closed = ctx.document.querySelector<HTMLElement>(".cv-worked[aria-expanded='false']");
+  if (!closed) return;
+  closed.click();
+  await ctx.waitFor(() => closed.getAttribute("aria-expanded") === "true", { capMs: 10_000 });
+};
+
 export default agentPaneEntry({
   id: "agent-pane.antigravity-thoughts",
   title: "Antigravity thinking in tool runs",
@@ -28,6 +38,7 @@ export default agentPaneEntry({
   variants: {
     "tool-run": {
       note: "Normal level: thoughts stay between the calls of a working Antigravity turn.",
+      play: openWorking,
       snapshot: antigravity([
         thought(HEADING, { startedAt: 0, endedAt: 0 }),
         read(0),
