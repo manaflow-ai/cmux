@@ -154,10 +154,13 @@ final class RemoteLayerResizeTimings {
 /// - `no-activity`: no user-initiated activity while a pane is connected (macOS may nap the helper: its window is never
 ///   seen, so it counts as hidden).
 /// - `default-qos`: the channel's queue at the default QoS, not user-interactive.
+/// - `content-in-draw`: what a size's layout pass changed (text state, context, accessibility tree) is looked at inside
+///   its draw, before the commit, not after it.
 struct RemoteLayerResizeTuning: Equatable {
     var twoHops = false
     var noActivity = false
     var defaultQoS = false
+    var contentInDraw = false
 
     static func fromEnvironment(_ environment: [String: String] = ProcessInfo.processInfo.environment,
                                 arguments: [String] = CommandLine.arguments) -> RemoteLayerResizeTuning {
@@ -167,7 +170,7 @@ struct RemoteLayerResizeTuning: Equatable {
             ?? ""
         let set = Set(names.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         return RemoteLayerResizeTuning(twoHops: set.contains("two-hops"), noActivity: set.contains("no-activity"),
-                                       defaultQoS: set.contains("default-qos"))
+                                       defaultQoS: set.contains("default-qos"), contentInDraw: set.contains("content-in-draw"))
         #else
         return RemoteLayerResizeTuning()
         #endif

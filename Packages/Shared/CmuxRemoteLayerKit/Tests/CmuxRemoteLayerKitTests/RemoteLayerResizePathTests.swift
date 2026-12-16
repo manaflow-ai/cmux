@@ -79,6 +79,7 @@ struct RemoteLayerResizePathTests {
         #expect(RemoteLayerResizeTuning.fromEnvironment([:], arguments: ["--remote-layer-tuning", "two-hops"]).twoHops)
         let all = RemoteLayerResizeTuning.fromEnvironment(["CMUX_REMOTE_LAYER_TUNING": "no-activity,default-qos"], arguments: [])
         #expect(all == RemoteLayerResizeTuning(twoHops: false, noActivity: true, defaultQoS: true))
+        #expect(RemoteLayerResizeTuning.fromEnvironment([:], arguments: ["--remote-layer-tuning", "content-in-draw"]).contentInDraw)
     }
 
     @MainActor @Test("kept samples are appended to the file once flushed")
@@ -110,6 +111,18 @@ struct RemoteLayerResizePathTests {
 struct RemoteLayerResizePathHelperTests {
     final class Received: Sendable {
         let messages = OSAllocatedUnfairLock(initialState: [RemoteLayerMessage]())
+        /// Each `resized` and `textState`, in the order cmux got them: "resized 500", "caret 498".
+        var sizesAndCarets: [String] {
+            messages.withLock { messages in
+                messages.compactMap { message -> String? in
+                    switch message {
+                    case .resized(let resized): "resized \(Int(resized.width))"
+                    case .textState(let state): "caret \(Int(state.caretX))"
+                    default: nil
+                    }
+                }
+            }
+        }
         var resizedWidths: [Double] {
             messages.withLock { messages in
                 messages.compactMap { message -> Double? in
@@ -121,10 +134,10 @@ struct RemoteLayerResizePathHelperTests {
     }
 
     /// A helper listening at a fresh path, and cmux's end of a connection to it.
-    static func connected(onResize: @escaping (NSSize) -> Void = { _ in }) async throws
+    static func connected(view: NSView = NSView(), onResize: @escaping (NSSize) -> Void = { _ in }) async throws
         -> (helper: RemoteLayerHelper, channel: RemoteLayerChannel, received: Received, path: String) {
         let path = "/tmp/rl-resize-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
-        let helper = RemoteLayerHelper(name: "resize-test", view: NSView())
+        let helper = RemoteLayerHelper(name: "resize-test", view: view)
         helper.onResize = onResize
         #expect(helper.start(listen: path))
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -208,5 +221,38 @@ struct RemoteLayerResizePathHelperTests {
         try await Self.until { received.resizedWidths.last == 500 && order.withLock { $0.count } == 2 }
         // Drawn in the delivery's turn, not a turn later behind the work queued after it.
         #expect(order.withLock { $0 } == ["drawn", "queued after"])
+    }
+
+    @Test func whatChangedWithASizeIsSentAfterItsCommit() async throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        let (helper, channel, received, path) = try await Self.connected(view: CaretAtTheRightEdge())
+        defer { withExtendedLifetime(helper) {}; channel.close(); unlink(path) }
+        try await Self.until { received.sizesAndCarets.contains("caret 398") }
+        channel.send(Self.geometry(width: 500))
+        try await Self.until { received.sizesAndCarets.contains("caret 498") }
+        // The caret moved with the size (its place can lay text out): measured and sent once the commit is out, never
+        // inside the draw, which has the fence's deadline.
+        let order = received.sizesAndCarets
+        let resized = try #require(order.firstIndex(of: "resized 500"))
+        let caret = try #require(order.firstIndex(of: "caret 498"))
+        #expect(resized < caret, "\(order)")
+    }
+}
+
+/// A text view whose caret is at its right edge: its text state changes with its width.
+private final class CaretAtTheRightEdge: NSView, @preconcurrency NSTextInputClient {
+    override var acceptsFirstResponder: Bool { true }
+    func insertText(_ string: Any, replacementRange: NSRange) {}
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {}
+    func unmarkText() {}
+    func selectedRange() -> NSRange { NSRange(location: 0, length: 0) }
+    func markedRange() -> NSRange { NSRange(location: NSNotFound, length: 0) }
+    func hasMarkedText() -> Bool { false }
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? { nil }
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+    func characterIndex(for point: NSPoint) -> Int { 0 }
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(NSRect(x: bounds.width - 2, y: 10, width: 2, height: 14), to: nil))
     }
 }

@@ -70,6 +70,10 @@ public final class RemoteLayerHelper {
     private var sentContext: UInt32 = 0
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
+    /// A size is being drawn (``apply(_:live:)``): what changed with it is sent after its commit.
+    private var drawing = false
+    /// The content changed while a size was drawn (its layout pass): looked at once the commit is out.
+    private var changedWhileDrawing = false
     /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
     private var trackingLoops: RemoteLayerTrackingLoops?
     /// Tells cmux after each commit, so its window shows the helper's new picture (``RemoteLayerFrameSignal``).
@@ -503,6 +507,9 @@ public final class RemoteLayerHelper {
             liveResizeStep()
             fenceInbox?.drawStarted()
         }
+        // Only the drawing between the size and its commit: the layout pass's text state, context and accessibility tree
+        // are for after it.
+        drawing = !tuning.contentInDraw
         if redraw {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -560,7 +567,13 @@ public final class RemoteLayerHelper {
         // Before the context, so cmux places a new context on the canvas.
         send(.resized(.init(width: size.width, height: size.height, fence: carried, canvasWidth: canvasPlaced ? canvasSize.width : nil,
                             canvasHeight: canvasPlaced ? canvasSize.height : nil, committed: committed)))
-        publishContext()
+        drawing = false
+        if changedWhileDrawing {
+            changedWhileDrawing = false
+            contentChanged()
+        } else {
+            publishContext()
+        }
     }
 
     /// The canvas for a pane of `size` whose top left is at `top`: the size of the screen that point is on (at least
@@ -657,6 +670,12 @@ public final class RemoteLayerHelper {
     /// After input or a layout pass: a new context id, the text state and the accessibility tree, sent when changed.
     private func contentChanged() {
         guard channel != nil else { return }
+        // A layout pass inside a size's draw: the caret's place (which can lay text out) waits for the commit, which
+        // has a deadline.
+        if drawing {
+            changedWhileDrawing = true
+            return
+        }
         publishContext()
         let state = input.textState()
         if state != lastTextState {
