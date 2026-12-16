@@ -534,8 +534,9 @@ impl SenderCore {
         self.pace_at_us = self.pace_at_us.max(now_us);
         self.pace_tokens = (self.pace_tokens + pace_bps * elapsed as f64 / 8e6).min(burst);
         let mut due = Vec::new();
-        // Not paced yet: every waiting packet leaves at once.
-        while let Some(mut packet) = self.paced.pop_front() {
+        while self.pace_tokens >= 0.0
+            && let Some(mut packet) = self.paced.pop_front()
+        {
             let bytes = wire_bytes(&packet);
             self.pace_tokens -= bytes as f64;
             self.paced_bytes = self.paced_bytes.saturating_sub(bytes);
