@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.media.MediaCodecList
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -215,6 +216,24 @@ private class StreamVideoCodec(
         codec?.let { feed(it) }
     }
 
+    private fun createAvcDecoder(): MediaCodec {
+        // The emulator's Goldfish bridge can hold an IDR indefinitely when the
+        // browser stops drawing. Keep the platform default on physical devices.
+        val mime = MediaFormat.MIMETYPE_VIDEO_AVC
+        val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {
+            !it.isEncoder && it.supportedTypes.any { type -> type.equals(mime, ignoreCase = true) }
+        }
+        if (decoders.firstOrNull()?.name?.contains(".goldfish.") == true) {
+            val software = decoders.firstOrNull {
+                it.name == "c2.android.avc.decoder" || it.name == "OMX.google.h264.decoder"
+            }
+            if (software != null) {
+                runCatching { MediaCodec.createByCodecName(software.name) }.getOrNull()?.let { return it }
+            }
+        }
+        return MediaCodec.createDecoderByType(mime)
+    }
+
     private fun configure() {
         val surface = target ?: return
         val sequence = sps ?: return
@@ -229,7 +248,7 @@ private class StreamVideoCodec(
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_FRAME_BYTES)
                 if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
-            val next = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            val next = createAvcDecoder()
             codec = next
             next.setCallback(this, worker)
             next.configure(format, surface, null, 0)

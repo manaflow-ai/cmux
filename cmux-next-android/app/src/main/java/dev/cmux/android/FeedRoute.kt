@@ -195,7 +195,7 @@ private fun Timeline(
         previousFilter = filter
         limit = 24
         revealed = null
-        list.scrollToItem(0)
+        list.requestScrollToItem(0)
     }
     LaunchedEffect(posts) {
         val old = previous
@@ -218,6 +218,7 @@ private fun Timeline(
     }
     LaunchedEffect(start) {
         if (start == "feed-new" && demo) {
+            withFrameNanos { }
             list.scrollToItem(3)
             model.demoArrivals()
         }

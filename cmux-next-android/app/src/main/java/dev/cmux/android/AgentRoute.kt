@@ -219,6 +219,7 @@ private fun AgentConversation(
             return@LaunchedEffect
         }
         try {
+            withFrameNanos { }
             val top = agentSeekIndex(visible.size, 0f)
             val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
             when {
@@ -268,7 +269,12 @@ private fun AgentConversation(
     // be consumed by the old layout and leave the permission offscreen.
     var scrollRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(scrollRequest) {
-        if (scrollRequest > 0) list.scrollToItem(0)
+        if (scrollRequest > 0) {
+            // BoxWithConstraints may launch this effect while a parent is measuring.
+            // Force a new measure only on the next frame, once per explicit request.
+            withFrameNanos { }
+            list.scrollToItem(0)
+        }
     }
     var wasBusy by remember { mutableStateOf(false) }
     LaunchedEffect(tail?.id, tail?.duration, voice, busy) {

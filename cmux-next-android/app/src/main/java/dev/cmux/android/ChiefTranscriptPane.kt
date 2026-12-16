@@ -84,7 +84,7 @@ private fun ChiefScrollEffects(ui: ChiefThreadState, indexed: Map<String, ChiefB
     LaunchedEffect(newest?.id, session.typing, session.stream) {
         // The committed copy of an old outgoing row or new typing dots must
         // not yank a reader off a history page. submit() jumps explicitly.
-        if (ui.atEnd && !session.hasNewer) list.scrollToItem(0)
+        if (ui.atEnd && !session.hasNewer) list.requestScrollToItem(0)
     }
 }
 

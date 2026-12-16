@@ -245,7 +245,7 @@ class Emulator:
         movie = f"/data/local/tmp/{capture_id}.mp4"
         expected = {f"{directory}/{scene}.png": path for scene, path in frames.items()}
         instrument = [
-            "am", "instrument", "-w", "-r", "-e", "class", f"{APP}.SceneCaptureTest",
+            "am", "instrument", "-w", "-r", "-e", "class", f"{APP}.SceneCaptureTest#captureDemoScenes",
             "-e", "captureId", capture_id, "-e", "theme", theme, "-e", "variant", variant,
             "-e", "scenes", "+".join(frames),
         ]
@@ -306,12 +306,12 @@ class Emulator:
         target = output / f"{interaction_id}-{theme}.png"
         command = [
             "shell", "am", "instrument", "-w", "-r", "-e", "class",
-            f"{APP}.SceneCaptureTest", "-e", "captureId", capture_id,
+            f"{APP}.SceneCaptureTest#captureInteraction", "-e", "captureId", capture_id,
             "-e", "interactionId", interaction_id, "-e", "screen", item["scene"],
-            "-e", "action", item["action"], "-e", "theme", theme, INTERACTION_RUNNER,
+            "-e", "action", item["action"], "-e", "theme", theme, RUNNER,
         ]
         try:
-            result = self.run(*command, timeout=45)
+            result = self.run(*command, timeout=90)
             if b"OK (1 test)" not in result or b"INSTRUMENTATION_CODE: -1" not in result:
                 raise RuntimeError(f"interaction {interaction_id} failed")
             raw = self.run("exec-out", "run-as", APP, "tar", "-cf", "-", directory, timeout=30)

@@ -88,7 +88,7 @@ internal fun ColumnScope.FeedDiffCode(
         if (viewed) return@LaunchedEffect
         val line = target ?: return@LaunchedEffect
         val position = rows.indexOfFirst { it is FeedDiffRow.Code && (line == it.left || line == it.right) }
-        if (position >= 0) lazyState.scrollToItem(position)
+        if (position >= 0) lazyState.requestScrollToItem(position)
         target = null
     }
     LaunchedEffect(matches) {

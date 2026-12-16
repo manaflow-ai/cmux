@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -81,7 +82,6 @@ class SceneCaptureTest {
         fun resetDemoFixture() {
             demoPrefs.edit().clear()
                 .putString("activeTeam", "demo")
-                .putString("workspaceMac.demo", "studio")
                 .putString("tab", "chief")
                 .apply()
         }
@@ -164,7 +164,7 @@ class SceneCaptureTest {
         val previousDemo = demoPrefs.all
         fun resetDemoFixture() {
             demoPrefs.edit().clear().putString("activeTeam", "demo")
-                .putString("workspaceMac.demo", "studio").putString("tab", "chief").apply()
+                .putString("tab", "chief").apply()
         }
         resetDemoFixture()
         val intent = Intent(app, MainActivity::class.java).apply {
@@ -203,15 +203,36 @@ class SceneCaptureTest {
     private fun performInteraction(action: String) {
         fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
         fun text(value: String) = compose.onNodeWithText(value, useUnmergedTree = true)
+        if (action.startsWith("tabs-")) {
+            compose.waitUntilAtLeastOneExists(hasContentDescription("Tab overview"), 15_000)
+            compose.onNodeWithContentDescription("Tab overview").performClick()
+            compose.waitUntilAtLeastOneExists(hasTestTag("workspace.tabs.grid"), 15_000)
+        }
+        if (action.startsWith("agent-") && action != "agent-filter-menu") {
+            compose.waitUntilAtLeastOneExists(hasTestTag("agent.composer.collapsed"), 15_000)
+        }
         when (action) {
             "workspaces-filter-menu" -> compose.onNodeWithContentDescription("Filter").performClick()
-            "workspaces-search-transport" -> { compose.onNodeWithContentDescription("Filter").performClick(); text("Search").performClick(); compose.onNode(hasSetTextAction()).performTextInput("transport") }
-            "workspaces-row-swipe" -> tag("workspaces.row/studio/cmux").performTouchInput { swipeLeft() }
+            "workspaces-search-transport" -> {
+                compose.onNodeWithContentDescription("Filter").performClick()
+                text("Search").performClick()
+                compose.onNode(hasSetTextAction()).performTextInput("transport")
+            }
+            "workspaces-row-swipe" -> {
+                val row = "workspaces.row/studio/cmux"
+                compose.waitUntilAtLeastOneExists(hasTestTag(row), 15_000)
+                tag(row).performTouchInput { swipeLeft() }
+            }
             "workspaces-new-menu" -> tag("workspaces.new").performClick()
-            "tabs-overview" -> compose.onNodeWithContentDescription("Tab overview").performClick()
-            "tabs-search" -> { compose.onNodeWithContentDescription("Tab overview").performClick(); compose.onNodeWithContentDescription("Search Tabs").performClick(); compose.onNode(hasSetTextAction()).performTextInput("zsh") }
-            "tabs-more-menu" -> { compose.onNodeWithContentDescription("Tab overview").performClick(); tag("workspace.grid.more").performClick() }
-            "tabs-select-mode" -> { compose.onNodeWithContentDescription("Tab overview").performClick(); tag("workspace.grid.more").performClick(); text("Select Tabs").performClick() }
+            "tabs-overview" -> Unit
+            "tabs-search" -> {
+                compose.onNodeWithContentDescription("Search Tabs").performClick()
+                compose.onNode(hasSetTextAction()).performTextInput("zsh")
+            }
+            "tabs-more-menu", "tabs-select-mode" -> {
+                tag("workspace.grid.more").performClick()
+                if (action == "tabs-select-mode") text("Select Tabs").performClick()
+            }
             "agent-slash-suggestions" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.field").performTextInput("/") }
             "agent-attachment-menu" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.add").performClick() }
             "agent-voice-mode" -> { tag("agent.composer.collapsed").performClick(); tag("agent.composer.add").performClick(); text("Voice Mode").performClick() }
@@ -372,6 +393,10 @@ class SceneCaptureTest {
         }
         repeat(if (requiresTerminal) 48 else 16) { attempt ->
             waitForFrame(if (attempt == 0) animationMs else 250L)
+            // The Compose test clock only advances when the test synchronizes.
+            // In particular a WebView callback can enable the terminal keyboard
+            // long after the first frame.
+            if (requiresTerminal || expectedLabel != null || attempt > 0) compose.waitForIdle()
             beforeScreenshot()
             var ready = false
             scenario.onActivity { activity ->

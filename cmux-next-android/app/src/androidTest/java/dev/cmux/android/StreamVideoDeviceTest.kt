@@ -10,6 +10,8 @@ import androidx.core.view.allViews
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -23,7 +25,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(AndroidJUnit4::class)
 class StreamVideoDeviceTest {
-    @Test fun oneIdlePageFrameReachesTheSurface() {
+    @Test fun oneIdlePageFrameReachesTheSurface() = verifyFrame(keepOpen = true)
+
+    @Test fun lastFrameOfFiniteStreamReachesTheSurface() = verifyFrame(keepOpen = false)
+
+    private fun verifyFrame(keepOpen: Boolean) {
         // One red frame from ffmpeg lavfi color=red:size=160x96, x264 baseline,
         // zerolatency, no SEI. There is no second frame to wake up a blocked drain.
         val accessUnit = Base64.decode(
@@ -37,7 +43,10 @@ class StreamVideoDeviceTest {
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
             val output = ArrayBlockingQueue<Pair<Int, Int>>(1)
             val timing = ArrayBlockingQueue<Int>(1)
-            val frames = flowOf(accessUnit)
+            val frames = if (keepOpen) flow {
+                emit(accessUnit)
+                awaitCancellation()
+            } else flowOf(accessUnit)
             val dropped = AtomicBoolean()
             scenario.onActivity { activity ->
                 activity.setContent {

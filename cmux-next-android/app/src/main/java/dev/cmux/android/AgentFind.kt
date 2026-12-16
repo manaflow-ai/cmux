@@ -49,6 +49,7 @@ internal fun AgentFind(
         val target = pending ?: return@LaunchedEffect
         val displayedIndex = rows.indexOfFirst { it.id == target.row }
         if (displayedIndex >= 0) {
+            withFrameNanos { }
             val index = rows.lastIndex - displayedIndex
             list.scrollToItem(index)
             // In a reversed list offset zero aligns the row's bottom. Reveal early matches

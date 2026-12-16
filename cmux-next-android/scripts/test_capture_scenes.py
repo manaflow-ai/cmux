@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import runpy
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -86,6 +87,23 @@ class CaptureIsolationTests(unittest.TestCase):
             [call.args[0][4:] for call in self.commands.call_args_list],
             [["getprop", "ro.kernel.qemu"], ["getprop", "ro.boot.qemu"]],
         )
+
+    def test_each_capture_runs_only_its_requested_junit_method(self):
+        emulator = Emulator(SERIAL, ADB)
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            item = dict(id="interaction-filter", action="workspaces-filter-menu", scene="workspaces")
+            for method, run in [
+                ("captureDemoScenes", lambda: emulator.batch({"chief": target / "chief-dark.png"}, "dark", "default", None)),
+                ("captureInteraction", lambda: emulator.interaction(item, "light", target)),
+            ]:
+                with self.subTest(method=method), patch.object(emulator, "run", return_value=b"") as invoke:
+                    with self.assertRaises(RuntimeError):
+                        run()
+                    command = invoke.call_args_list[0].args
+                    self.assertEqual(command[:3], ("shell", "am", "instrument"))
+                    self.assertEqual(command[command.index("class") + 1], f"dev.cmux.android.SceneCaptureTest#{method}")
+                    self.assertEqual(command[-1], capture["RUNNER"])
 
     def test_failed_capture_restores_original_overrides_and_absent_settings(self):
         before = self.device.copy()

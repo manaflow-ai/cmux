@@ -400,7 +400,7 @@ internal fun WorkspaceTabGrid(
     BackHandler(selecting || searching) { dismiss() }
     LaunchedEffect(query, group, pane) {
         val activeIndex = tabs.indexOfFirst { it.id == workspace.active }
-        if (tabs.isNotEmpty()) grid.scrollToItem(if (query.isBlank()) activeIndex.coerceAtLeast(0) else 0)
+        if (tabs.isNotEmpty()) grid.requestScrollToItem(if (query.isBlank()) activeIndex.coerceAtLeast(0) else 0)
     }
     Column(
         Modifier.fillMaxSize().background(Brush.verticalGradient(background))

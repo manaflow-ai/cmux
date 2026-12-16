@@ -513,7 +513,7 @@ private fun SourcePreview(text: String, file: FeedArtifact) {
         LaunchedEffect(highlighted, list) {
             highlighted?.let {
                 val viewport = list.layoutInfo.viewportSize.height
-                list.scrollToItem(it - 1, -viewport / 2)
+                list.requestScrollToItem(it - 1, -viewport / 2)
             }
         }
         var wrap by rememberSaveable { mutableStateOf(false) }

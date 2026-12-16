@@ -15,6 +15,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -43,7 +46,11 @@ internal fun BrowserBar(
     val colors = MaterialTheme.colorScheme
     val capsule = Modifier.height(48.dp).clip(CircleShape).background(colors.surface)
         .border(0.7.dp, colors.onBackground.copy(alpha = 0.08f), CircleShape)
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val density = LocalDensity.current
+    var measuredWidth by remember { mutableIntStateOf(0) }
+    val maxWidth = if (measuredWidth > 0) with(density) { measuredWidth.toDp() }
+        else LocalConfiguration.current.screenWidthDp.dp
+    Box(Modifier.fillMaxWidth().onSizeChanged { measuredWidth = it.width }) {
         Row(
             Modifier.fillMaxWidth().testTag("browser.bottomRow")
                 .padding(horizontal = if (maxWidth < 370.dp) 12.dp else 34.dp, vertical = 8.dp),

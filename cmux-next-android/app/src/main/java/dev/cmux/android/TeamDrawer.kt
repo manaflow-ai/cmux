@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -46,8 +48,14 @@ internal fun TeamContainer(
     val focus = LocalFocusManager.current
     val view = LocalView.current
     val density = LocalDensity.current
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("shell.drawer"),
+    // The drawer only needs the host width. Keep page effects, dialogs and
+    // AndroidViews in the activity composition, outside a layout subcomposition.
+    var measuredWidth by remember { mutableIntStateOf(0) }
+    val maxWidth = if (measuredWidth > 0) with(density) { measuredWidth.toDp() }
+        else LocalConfiguration.current.screenWidthDp.dp
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("shell.drawer")
+            .onSizeChanged { measuredWidth = it.width },
     ) {
         val wide = maxWidth >= 600.dp
         val width = (maxWidth * .75f).coerceIn(300.dp, 360.dp).coerceAtMost(maxWidth)

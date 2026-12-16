@@ -364,7 +364,7 @@ private fun WorkspaceHome(
         if (!layout.showList) return@LaunchedEffect
         snapshotFlow { planning }.first { !it }
         readerKey?.let { key ->
-            workspaceReaderIndex(sections, folds, key)?.let { state.scrollToItem(it, readerOffset) }
+            workspaceReaderIndex(sections, folds, key)?.let { state.requestScrollToItem(it, readerOffset) }
         }
         snapshotFlow {
             val index = state.firstVisibleItemIndex
