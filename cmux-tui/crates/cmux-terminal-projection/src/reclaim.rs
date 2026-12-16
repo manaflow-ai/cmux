@@ -105,7 +105,7 @@ impl ReclaimHold {
             && start > 0
         {
             let mut alternate = self.shown_alternate;
-            for event in &events[..start] {
+            for event in events.iter().take(start) {
                 if let Event::AlternateScreen(on) = event {
                     alternate = *on;
                 }
