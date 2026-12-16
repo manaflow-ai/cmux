@@ -196,7 +196,7 @@ jobs:
       contents: read
     timeout-minutes: 55
     outputs:
-      commit: ${{ steps.resolve.outputs.commit }}
+      commit: ${{ steps.preflight-slices.outputs.commit || steps.resolve.outputs.commit }}
       key: ${{ steps.resolve.outputs.key }}
       source_commit: ${{ steps.resolve.outputs.source_commit }}
       arm64_only: ${{ steps.preflight-slices.outputs.arm64_only }}
