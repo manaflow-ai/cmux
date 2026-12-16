@@ -29,6 +29,53 @@ struct AgentPaneStateLossTests {
         #expect(await AgentPaneStateLoss(directory: directory).take().isEmpty, "the launch after it took the record again")
     }
 
+    /// cmux#85350: the deadline's record write waited on a stalled disk (another process's APFS clone held every
+    /// write 40 s), so the deadline that should end a hung quit never did. Its end runs after `recordLimit` even
+    /// while the record cannot be made (a deadline that waits for it does not return within 10 s).
+    @Test func theDeadlineEndsEvenWhenItsRecordIsStuck() async throws {
+        let directory = try AgentPaneStateFileTests.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = DispatchSemaphore(value: 0)
+        defer { disk.signal() }
+        let loss = AgentPaneStateLoss(directory: directory)
+        let ended = Mutex(false)
+        let deadlineEnd = loss.deadlineEnd(files: AgentPaneStateFiles(), alsoCutOff: {
+            // concurrency-allow: test seam on the record's own thread; stands in for a record write stuck on the disk.
+            disk.wait()
+            return [AgentPaneStateLoss.pairedPhonesFileName]
+        }, end: { ended.withLock { $0 = true } })
+        // As the quit deadline runs it: on its own thread, never the main actor.
+        #expect(await returnsOnItsOwnThread(within: .seconds(10)) { deadlineEnd() }, "the deadline waited for a record stuck on the disk")
+        #expect(ended.withLock { $0 })
+    }
+
+    /// The limit never drops a record the next launch's trust needs: with a paired-phones save in flight, a removed
+    /// phone could count again without its marker or record, so the end waits for them as it did before the limit.
+    @Test func aPairedPhonesSaveInFlightStillWaitsForItsRecord() async throws {
+        let directory = try AgentPaneStateFileTests.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = DispatchSemaphore(value: 0)
+        let loss = AgentPaneStateLoss(directory: directory)
+        let ended = Mutex(false)
+        let deadlineEnd = loss.deadlineEnd(files: AgentPaneStateFiles(), alsoCutOff: {
+            // concurrency-allow: test seam on the record's own thread; stands in for a marker write stuck on the disk.
+            disk.wait()
+            return [AgentPaneStateLoss.pairedPhonesFileName]
+        }, holdsTrust: { true }, recordLimit: .milliseconds(50), end: { ended.withLock { $0 = true } })
+        let (returned, signal) = AsyncStream<Void>.makeStream()
+        Thread {
+            deadlineEnd()
+            signal.finish()
+        }.start()
+        // Well past the limit: the end still waits for the record.
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!ended.withLock { $0 }, "the deadline ended without the paired phones' record")
+        disk.signal()
+        for await _ in returned {}
+        #expect(ended.withLock { $0 })
+        #expect(await loss.take() == [AgentPaneStateLoss.pairedPhonesFileName])
+    }
+
     @Test func aQuitWithNothingStillSavingRecordsNothing() async throws {
         let directory = try AgentPaneStateFileTests.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -91,5 +138,30 @@ struct AgentPaneStateLossTests {
 
     @Test func aLostScrollPlaceShowsNoNotice() {
         #expect(AgentPaneStateLoss.notices(for: [AgentPaneScrollAnchors.fileName], pairedSealCleared: false).isEmpty)
+    }
+}
+
+/// Runs `work` on a thread of its own (as the quit deadline runs its end), and answers whether it returned within
+/// `limit`. Nothing blocks a Swift concurrency thread: a `work` that never returns fails the test in `limit`, and its
+/// thread is let go by the test's own cleanup.
+nonisolated func returnsOnItsOwnThread(within limit: Duration, _ work: @escaping @Sendable () -> Void) async -> Bool {
+    let (done, finish) = AsyncStream<Void>.makeStream()
+    Thread {
+        work()
+        finish.yield()
+        finish.finish()
+    }.start()
+    return await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            for await _ in done { return true }
+            return false
+        }
+        group.addTask {
+            try? await Task.sleep(for: limit)
+            return false
+        }
+        let first = await group.next() ?? false
+        group.cancelAll()
+        return first
     }
 }

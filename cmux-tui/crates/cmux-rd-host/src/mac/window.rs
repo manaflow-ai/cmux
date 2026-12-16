@@ -297,6 +297,56 @@ pub fn list() -> crate::Res<Vec<WindowInfo>> {
     Ok(windows)
 }
 
+/// The windows an app pane may show (`cmux app-pane list`, cmux-tui cli/app_pane.rs), front to
+/// back: the ones [`list`] offers, with the owning app's name and bundle id, sized in points.
+pub fn app_pane_windows() -> crate::Res<Vec<cmux_rd_proto::app_pane::OfferedWindow>> {
+    let content = super::capture::shareable_content()?;
+    let own = own_pids();
+    let windows = {
+        let _pool = sys::AutoreleasePool::new();
+        content_windows(content)
+            .into_iter()
+            .filter_map(|window| {
+                let c = candidate(window);
+                if !offered(&c, &own) {
+                    return None;
+                }
+                let bounds = frame(c.id)?.bounds;
+                Some(cmux_rd_proto::app_pane::OfferedWindow {
+                    id: c.id,
+                    app: app_name(window),
+                    bundle: c.bundle,
+                    title: c.title.unwrap_or_default(),
+                    width: whole_points(bounds.width),
+                    height: whole_points(bounds.height),
+                })
+            })
+            .collect()
+    };
+    sys::release(content);
+    Ok(windows)
+}
+
+/// The owning app's name ("TextEdit") of an SCWindow, when it has one.
+fn app_name(window: Id) -> Option<String> {
+    let app = sys::send_id(window, c"owningApplication");
+    if app.is_null() {
+        return None;
+    }
+    let name = sys::send_id(app, c"applicationName");
+    (!name.is_null()).then(|| sys::string(name)).filter(|n| !n.is_empty())
+}
+
+/// A length in points, rounded to whole points; 0 when it is not a positive finite number.
+#[allow(clippy::cast_possible_truncation, reason = "clamped into u32's range before the cast")]
+fn whole_points(points: f64) -> u32 {
+    if points.is_finite() && points > 0.0 {
+        points.round().min(f64::from(u32::MAX)) as u32
+    } else {
+        0
+    }
+}
+
 /// Reads a shared window's frame every [`WATCH_EVERY`] and reports each change other than
 /// [`Change::Same`]; after a close or resize it stops. Dropping it stops the thread.
 pub struct Watch {

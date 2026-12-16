@@ -104,6 +104,15 @@ class UiEditProofTests(unittest.TestCase):
             bench.write(view, "blue", require_change=True)
             self.assertEqual(source.read_text(), "blue")
 
+    def test_reload_selects_the_fleet_agent_auth_profile(self):
+        bench = self.bench
+        with tempfile.TemporaryDirectory() as out, \
+                patch.object(bench.subprocess, "run", return_value=type("Done", (), {"returncode": 0})()) as run, \
+                patch.object(bench, "now", side_effect=(10.0, 11.25)):
+            result = bench.reload("uets-live", True, str(Path(out) / "reload.log"))
+        self.assertEqual(result, (0, 1.2))
+        self.assertEqual(run.call_args.args[0][-2:], ["--auth-profile", "agent"])
+
 
 if __name__ == "__main__":
     unittest.main()
