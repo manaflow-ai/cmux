@@ -37,19 +37,21 @@ extension PageWebView {
         installDocumentStartTheme()
         allowHealthInjection()
         let target = descriptor.url(route: route)
-        // A document still on its way in (a web update reloading the parked spare) would start parked and never be
-        // claimed, so Settings stayed blank (cmux#73974): load the claimed page, which starts after the scripts above.
-        guard let current = webView.url, Self.sameDocumentURL(current, target), !navigationPending else {
+        guard let current = webView.url, Self.sameDocumentURL(current, target) else {
             noteLoadedClaim()
             loaded = false
             paintedUptime = nil // the new document has not painted; a pane holds until it does
             webView.load(URLRequest(url: target))
             return true
         }
-        if loaded {
+        if loaded, !navigationPending {
             claimDocument(documentAttributes: documentAttributes)
         } else {
+            // A loaded document with a reload on its way in (a web update reloading the parked spare): the new
+            // document would start parked and never be claimed, so Settings stayed blank (cmux#73974). Loading
+            // `target` only moves the outgoing document's fragment; the reload below replaces the one in flight.
             noteLoadedClaim()
+            loaded = false
             paintedUptime = nil
             reloadDocument()
         }
