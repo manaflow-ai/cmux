@@ -617,8 +617,7 @@ pub fn without_subagent_mark(command: &str) -> &str {
 /// once, as `additionalContext`, which Claude Code adds to that subagent's own context. None for
 /// the lead's own call (no `agent_id`) or when none waits.
 pub fn subagent_notices(home: &std::path::Path, session: &str, input: &Value) -> Option<Value> {
-    let agent = input.get("agent_id").and_then(Value::as_str)?;
-    let dir = crate::subagent_notice::agent_dir(home, session, agent)?;
+    let dir = subagent_runs(home, session, input)?;
     let texts: Vec<String> = crate::subagent_notice::take_all(&dir)
         .iter()
         .filter_map(|n| n.get("text").and_then(Value::as_str).map(str::to_owned))
@@ -629,6 +628,20 @@ pub fn subagent_notices(home: &std::path::Path, session: &str, input: &Value) ->
             "additionalContext": texts.join("\n\n"),
         }})
     })
+}
+
+/// A subagent's tool call ended, so it runs: a stop mark an earlier `SubagentStop` left is cleared
+/// (`subagent_notice::mark_running`), and its notice folder is returned. None for the lead's own
+/// call (no `agent_id`).
+fn subagent_runs(
+    home: &std::path::Path,
+    session: &str,
+    input: &Value,
+) -> Option<std::path::PathBuf> {
+    let agent = input.get("agent_id").and_then(Value::as_str)?;
+    let dir = crate::subagent_notice::agent_dir(home, session, agent)?;
+    crate::subagent_notice::mark_running(&dir);
+    Some(dir)
 }
 
 /// A subagent's `SubagentStop`: it reads no more notices, so the daemon gives the ones left for it
@@ -716,6 +729,7 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         }
         Some("PostToolUseFailure") => {
             subagent_call_ends(home, session, &input);
+            subagent_runs(home, session, &input);
             return None;
         }
         Some("SubagentStop") => {

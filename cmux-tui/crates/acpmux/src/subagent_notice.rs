@@ -15,7 +15,8 @@
 //!   the subagent reads, the rest is what the daemon needs to give it to the lead instead. Written whole under
 //!   another name first, then renamed, so no reader sees half of one.
 //! - `stopped`: the subagent's `SubagentStop` hook ran; it reads no more notices. Notices left
-//!   after it go to the lead.
+//!   after it go to the lead. Its next tool call ([`mark_running`]) removes it: a subagent its
+//!   lead resumed runs, and reads its notices, again.
 //!
 //! Each notice is taken exactly once, by whoever renames it first ([`take`]): the hook for the
 //! subagent, or the daemon for the lead (the subagent stopped, or no subagent of the session
@@ -119,6 +120,15 @@ pub fn agents(home: &Path, session: &str) -> Vec<(PathBuf, bool)> {
 pub fn mark_stopped(dir: &Path) -> std::io::Result<()> {
     create_private(dir)?;
     write_private(&dir.join(STOPPED), b"")
+}
+
+/// Clears the stop mark of the subagent of `dir`: it made a tool call, so it runs again. Its lead
+/// resumed it (`SendMessage` after its `SubagentStop`), or a later hook held its stop. Without
+/// this the mark stayed for the rest of its life, and every later task end and report of it went
+/// to the lead as one "whose subagent has ended": on one machine, 2026-12-16, 1,100 of 1,873
+/// task-end wakes in 24 h were a running helper's ends sent to its lead this way.
+pub fn mark_running(dir: &Path) {
+    let _ = crate::home_fs::remove_file(dir.join(STOPPED));
 }
 
 /// Whether the subagent of `dir` stopped.
