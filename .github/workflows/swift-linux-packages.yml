@@ -12,11 +12,13 @@ name: Swift packages on Linux
 # - the portable groups: whole packages the list does not carry (swift build --build-tests, then
 #   swift test), and the Stack Auth SDK fixtures with a test filter the list cannot express.
 #
-# Cache: every package's .build in the group, restored on every run and saved only by a successful
+# Cache: every package's .build in the group, restored for local builds and saved only by a successful
 # push to feat-cmux-next (never a pull request or a fork). The key is the ISO week + toolchain + arch +
 # group + the manifests, Package.resolved, the list and the debug-info flags, never github.sha:
 # .build is rebuildable state, so the first push for a key seeds an immutable entry and later runs
-# build on it incrementally (tests/test_ci_swift_packages_linux_cache.py).
+# build on it incrementally. The previous ISO week's exact-input seed bridges the week boundary;
+# fleet-routed listed suites use the executing worker's cache, never this container's .build.
+# See tests/test_ci_swift_packages_linux_cache.py.
 
 on:
   # A feat-cmux-next pull request starts this only through pr-router.yml (one router per push, RFD 0023):
@@ -225,6 +227,7 @@ jobs:
         if: env.REACHED == '1' && matrix.group != 'shared'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
@@ -234,6 +237,7 @@ jobs:
         if: env.REACHED == '1' && matrix.group == 'shared'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -247,6 +251,7 @@ jobs:
       - name: Retry checkout in a fresh repository
         if: steps.checkout.outcome == 'failure' || steps.checkout-shared.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           fetch-depth: ${{ matrix.group == 'listed' && 2 || 1 }}
@@ -269,34 +274,6 @@ jobs:
         if: env.REACHED == '1'
         run: bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends python3 libsqlite3-dev zlib1g-dev xz-utils
 
-      - name: Cache key
-        id: key
-        if: env.REACHED == '1'
-        run: |
-          set -euo pipefail
-          inputs="$({ find Packages vendor/stack-auth-swift-sdk-prerelease cmux-next-ios -type d \( -name .build -o -name .git -o -name node_modules \) -prune -o \
-              -type f \( -name Package.swift -o -name Package.resolved \) -print0
-            printf '%s\0' scripts/ci/swift-linux-packages.txt scripts/ci/swift-test-debug-info.sh; } |
-            LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f1)"
-          {
-            echo "inputs=$inputs"
-            echo "week=$(date -u +%G-W%V)"
-            echo "toolchain=$(swift --version 2>/dev/null | head -1 | tr -cs 'A-Za-z0-9.' '-')"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Restore .build
-        id: build_cache
-        if: env.REACHED == '1'
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
-        with:
-          path: |
-            Packages/**/.build
-            vendor/stack-auth-swift-sdk-prerelease/.build
-            cmux-next-ios/CmuxMobileKit/.build
-          key: swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-${{ steps.key.outputs.inputs }}
-          restore-keys: |
-            swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-
-
       # Why the fleet: on our own runs each listed suite is one fleet request for the kinds linux,mac
       # (build-fleet ci_step_kinds.go). The controller runs it on a Linux step worker and spills it to a Mac
       # only when no Linux worker takes it within --spill-after or its Linux run fails for a Linux reason,
@@ -315,9 +292,50 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client"
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+          # A runner off the tailnet (vars.CI_OVERFLOW_LINUX, a Blacksmith VM) has no route to the tailnet
+          # controller: the fetch failed, every listed suite ran on this plain Linux VM, the Mac-only packages
+          # failed there ("no such module 'SwiftUI'") and the Mac fallback ran out of job time in the Mac queue
+          # (run 49078061578, red on feat-cmux-next from 2026-12-12). Fetch as the Mac fallback job does: the
+          # public route with the run's OIDC token, and every later client call goes there too.
+          public=()
+          if grep -q 'PUBLIC_MARK' "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py"; then public=(--public https://gh-events.cmux.com/github/ci); fi
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER" --tries 3 ${public[@]+"${public[@]}"}
+          if [[ -s "$client/public-route" ]]; then echo "CMUX_CI_PUBLIC_URL=$(<"$client/public-route")" >> "$GITHUB_ENV"; fi
           grep -q -- "'--kinds'" "$client/ci-client.py" || { echo "the controller's client has no --kinds yet"; exit 1; }
           echo "client=$client" >> "$GITHUB_OUTPUT"
+
+      # Resolve the execution route before fetching local compilation state. A failed client fetch still
+      # reaches the original cache and local build; a fleet submission never consumes this cache.
+      - name: Cache key
+        id: key
+        if: env.REACHED == '1' && (matrix.group != 'listed' || steps.fleet.outputs.client == '')
+        run: |
+          set -euo pipefail
+          inputs="$({ find Packages vendor/stack-auth-swift-sdk-prerelease cmux-next-ios -type d \( -name .build -o -name .git -o -name node_modules \) -prune -o \
+              -type f \( -name Package.swift -o -name Package.resolved \) -print0
+            printf '%s\0' scripts/ci/swift-linux-packages.txt scripts/ci/swift-test-debug-info.sh; } |
+            LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f1)"
+          today="$(date -u +%F)"
+          {
+            echo "inputs=$inputs"
+            echo "week=$(date -u -d "$today" +%G-W%V)"
+            echo "previous_week=$(date -u -d "$today 7 days ago" +%G-W%V)"
+            echo "toolchain=$(swift --version 2>/dev/null | head -1 | tr -cs 'A-Za-z0-9.' '-')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore .build
+        id: build_cache
+        if: env.REACHED == '1' && (matrix.group != 'listed' || steps.fleet.outputs.client == '')
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        with:
+          path: |
+            Packages/**/.build
+            vendor/stack-auth-swift-sdk-prerelease/.build
+            cmux-next-ios/CmuxMobileKit/.build
+          key: swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-${{ steps.key.outputs.inputs }}
+          restore-keys: |
+            swift-linux-packages-${{ steps.key.outputs.week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-
+            swift-linux-packages-${{ steps.key.outputs.previous_week }}-${{ steps.key.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.group }}-${{ steps.key.outputs.inputs }}
 
       - name: Every listed suite as one fleet request (linux, then a Mac)
         id: fleet-suites
@@ -493,7 +511,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
       - name: Save .build
-        if: success() && steps.handoff.outputs.handed != '1' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
+        if: success() && steps.key.outcome == 'success' && steps.handoff.outputs.handed != '1' && steps.fleet-suites.outcome != 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.build_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with:
           path: |
@@ -603,6 +621,7 @@ jobs:
       # (cache-restore, setup-cmux-tui-rust and its runner-cargo-home), so it holds them on either branch
       # (tests/test_ci_sparse_checkout_imports.py reads the literal entries, not the expression).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: "${{ env.VIA_STEP == '1' && '/scripts/ci/' || '/*' }}\n/scripts/select-ci-xcode.sh\n/.github/actions/ci-infra-lay/\n/.github/actions/cache-restore/\n/.github/actions/setup-cmux-tui-rust/\n/.github/actions/runner-cargo-home/"
@@ -718,14 +737,23 @@ jobs:
             echo "::group::$package ($kind): exit $rc"
             cat "$RUNNER_TEMP/mac-rows/$i.log"
             echo "::endgroup::"
-            if [ "$rc" = 0 ]; then
-              echo "::warning title=linux-fallback::$package passed on the Mac after failing on Linux: a Linux-specific failure to fix"
-              echo "| \`$package\` | failed | passed (Linux-specific) |" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::error title=$package::failed on Linux and on a fleet Mac (exit $rc; the log above names the worker)"
-              echo "| \`$package\` | failed | failed |" >> "$GITHUB_STEP_SUMMARY"
-              status=1
-            fi
+            # A row that only queued (or got no time) has no Mac verdict: it says so, not a test failure's exit.
+            case "$(python3 -I scripts/ci/mac_fallback_row.py "$rc" "$RUNNER_TEMP/mac-rows/$i.log")" in
+              passed)
+                echo "::warning title=linux-fallback::$package passed on the Mac after failing on Linux: a Linux-specific failure to fix"
+                echo "| \`$package\` | failed | passed (Linux-specific) |" >> "$GITHUB_STEP_SUMMARY"
+                ;;
+              no-runner)
+                echo "::error title=$package::failed on Linux; no runner took its fleet Mac row (exit $rc after queueing), so there is no Mac verdict"
+                echo "| \`$package\` | failed | no runner |" >> "$GITHUB_STEP_SUMMARY"
+                status=1
+                ;;
+              *)
+                echo "::error title=$package::failed on Linux and on a fleet Mac (exit $rc; the log above names the worker)"
+                echo "| \`$package\` | failed | failed |" >> "$GITHUB_STEP_SUMMARY"
+                status=1
+                ;;
+            esac
           done
           exit "$status"
 

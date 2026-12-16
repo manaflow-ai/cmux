@@ -401,8 +401,16 @@ mark {
   background: var(--accent-soft);
 }
 
+/* A row is a label and its control on one line when both fit, and the control on its own line under
+   the label when they do not (at any width, in any language, at any Interface Size). The label keeps
+   a readable column (--row-label-min); the control keeps its natural width and never shrinks under
+   it. Before: the control column was capped at 60% and could not shrink, the line could not wrap
+   above 600 px, and the control's end alignment pushed whatever overflowed leftward over the label
+   (Appearance > Density's five segments over "Row height and breathing room…"). */
 .row-main {
+  --row-label-min: max(12rem, 40%);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-4);
@@ -429,9 +437,12 @@ mark {
   font-size: var(--text-caption);
 }
 
+/* A long unbroken word (a key's `gh-secret:org/repo:NAME`, a path) breaks inside the label's column
+   instead of running under the control. */
 .row-label {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min(100%, var(--row-label-min));
+  overflow-wrap: break-word;
 }
 
 .row-title {
@@ -469,14 +480,16 @@ mark {
   font-size: var(--text-detail);
 }
 
+/* `safe`: a control wider than its row (alone on its line) overflows at its end, never back over
+   the label. */
 .row-control {
   display: flex;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: safe flex-end;
   gap: var(--ds-space-2);
-  max-width: 60%;
+  max-width: 100%;
 }
 
 /* The row menu's host around the control (SettingRow): the control's own flex items stay in place. */
@@ -995,13 +1008,6 @@ mark {
     max-height: 40vh;
   }
 
-  .row-main {
-    flex-wrap: wrap;
-  }
-
-  .row-control {
-    max-width: 100%;
-  }
 }
 
 /* The popup surfaces keep their fades (pages/shared/desktop.css). */
@@ -1257,14 +1263,6 @@ mark {
   --accounts-mark-width: var(--page-size-20);
 }
 
-.accounts-identity {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-3);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 .accounts-mark {
   display: inline-flex;
   flex: none;
@@ -1401,6 +1399,110 @@ mark {
 
 .accounts-team-role {
   margin-left: auto;
+}
+
+/* Teams: one list, the active team the checked row. The whole left side (check, name, role) is the
+   radio's label, so a click anywhere on it picks the team; the check column keeps every name on one edge. */
+.accounts-team-help {
+  margin: 0 0 var(--ds-space-2);
+}
+
+.accounts-team-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  cursor: default;
+}
+
+.accounts-team-pick > .row-label {
+  display: flex;
+  flex-direction: column;
+}
+
+.accounts-team-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-5);
+  height: var(--ds-space-5);
+  color: var(--accent);
+}
+
+.accounts-team-radio:focus-visible + .accounts-team-check {
+  border-radius: var(--ds-radius-sm);
+  outline: 2px solid var(--accent);
+}
+
+.accounts-team-radio:disabled:not(:checked) ~ .row-label {
+  opacity: 0.6;
+}
+
+/* An open team's details start under its name, past the check column. */
+.accounts-team-row > .accounts-team-body {
+  padding-left: calc(var(--ds-space-5) + var(--ds-space-3));
+}
+
+.accounts-team-members {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.accounts-team-member {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+.accounts-team-member-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.accounts-team-member-name {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.accounts-team-member-who > .row-help {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.accounts-team-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-space-8);
+  height: var(--ds-space-8);
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ds-color-on-accent);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.accounts-team-avatar[data-member-avatar="photo"] {
+  background: transparent;
+}
+
+.accounts-team-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* Settings > Integrations (IntegrationsHubCard): one card of sections. A row with no control on its
@@ -1930,11 +2032,8 @@ mark {
   word-break: normal;
 }
 
-/* A narrow page (about 1000 pt) keeps every device line: the label wraps and the controls go below it. */
-.devices-device .row-main {
-  flex-wrap: wrap;
-}
-
+/* A narrow page (about 1000 pt) keeps every device line: the label wraps and the controls go below it
+   (the shared row rule wraps; a device's label keeps a wider column). */
 .devices-device .row-label {
   min-width: min(100%, 16em);
 }
@@ -1943,10 +2042,6 @@ mark {
   white-space: normal;
   overflow: visible;
   overflow-wrap: anywhere;
-}
-
-.devices-device .row-control {
-  max-width: 100%;
 }
 
 .devices-copy {
@@ -4543,6 +4638,20 @@ button.menu-disclosure {
   color: var(--muted-text);
   font-size: var(--text-detail);
   font-weight: var(--weight-emphasis);
+}
+
+/* A coding agent with no symbol: its name's initial, drawn as the model picker's rail draws it. */
+.models-provider-initial {
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: var(--cmux-hairline, 0.5px) solid currentColor;
+  border-radius: 4px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
 }
 
 .models-provider-mark[data-large] {

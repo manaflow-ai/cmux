@@ -55,12 +55,17 @@
 #                                             launch was before parked: measurements and fleet display
 #                                             recordings keep it with CMUX_SIDE_PLACEMENT=shown)
 #                                   --front   in front, active: for a person who asked to look at it
+#                                   A parked copy draws its background windows (CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1);
+#                                   --shown keeps Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1
 #                                   Leo, 2026-11-22: "when you guys are testing stuff on [a test Mac], if you're
 #                                   trying to capture or whatever, ideally you guys are in some sort of
 #                                   background"
 #                                   Where `mac-budget` is on PATH (Leo's laptop), an agent's launch first waits for
 #                                   room in the Mac's memory budget (SIDE_INSTANCE_BUDGET_WAIT_S, default 1800)
 #                                   and is recorded with its owner and a deadline for the budget's reaper
+#   side-instance.sh seed-chat NAME [--fixture NAME|PATH] [--id ID]
+#                                   put one recorded chat (a sanitized chat-sim fixture) in the copy's acpmux home,
+#                                   so a slot with no signed-in account still shows a transcript (slot_chat_seed.py)
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
@@ -262,8 +267,14 @@ cli_env() {
 # same gap and fixed it in its own rig only (cmux_next_pair_e2e.py RigKeychain); here every side copy's launch gets
 # one. Only in a fleet step (CMUX_CI_STEP_KEY) whose HOME is not the account's, and only when that HOME has no
 # default keychain: a person's keychains, and a step HOME that has one, are never touched. The keychain is
-# HOME/Library/Keychains/login.keychain-db, unlocked with no lock timeout, its random password only in argv; it goes
-# with the step HOME. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
+# HOME/Library/Keychains/cmux-step.keychain-db, unlocked with no lock timeout, its random password only in argv; it
+# goes with the step HOME. Never name it login.keychain-db: there `security create-keychain -p PW` succeeds and the
+# next `unlock-keychain -p PW` of it answers 51 ("passphrase ... not correct"), while any other name unlocks with the
+# same password. Every launch then said "the step's keychain could not be unlocked", the copy ran with a locked
+# default keychain, and Chromium's start (cef_initialize, on the main thread) waited forever in AuthenticationServices'
+# isDeviceConfiguredForPasskeys call (a sample of the hung copy): the control socket never answered and the extension
+# rows (background_events, status, menus, newtab, sidebar_list) failed as "timed out, unreachable" for whichever
+# NIGHTLY the step ran. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
 step_keychain() {
   [[ "${SIDE_INSTANCE_STEP_KEYCHAIN:-1}" != 0 && -n "${CMUX_CI_STEP_KEY:-}" ]] || return 0
   local sec="${SIDE_INSTANCE_SECURITY:-/usr/bin/security}" account home kc pw out
@@ -275,7 +286,7 @@ step_keychain() {
   out="$("$sec" default-keychain -d user 2>/dev/null | tr -d '"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" || out=""
   [[ -n "$out" && -f "$out" ]] && return 0
   mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains" && chmod 700 "$HOME/Library/Preferences" "$HOME/Library/Keychains"
-  kc="$HOME/Library/Keychains/login.keychain-db"
+  kc="$HOME/Library/Keychains/cmux-step.keychain-db"
   pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
   [[ -f "$kc" ]] || "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
     || { echo "side-instance: $name: the step's keychain could not be made; Keychain writes of the copy will fail" >&2; return 0; }
@@ -290,14 +301,33 @@ step_keychain() {
     || { echo "side-instance: $name: the step's keychain could not be made the default" >&2; return 0; }
   echo "$name: the step's own login keychain (its HOME had none): $kc"
 }
+app_executable() {
+  local app="$1" executable
+  executable="$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist" 2>/dev/null)" || return 1
+  [[ -n "$executable" ]] || return 1
+  printf '%s/Contents/MacOS/%s\n' "$app" "$executable"
+}
 running() {
-  local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
-  local exe; exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
-  [[ -n "$exe" && "$exe" == "$(app_of)/Contents/MacOS/"* ]]
+  local pid app expected exe
+  pid="$(pid_of)"; [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  app="$(app_of)" || return 1
+  expected="$(app_executable "$app")" || return 1
+  exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+  [[ "$exe" == "$expected" ]]
 }
 # Every process running from the copy: the app, its terminal daemon and its helpers.
 # Reads app= itself: app_of refuses a half-made copy, and an empty path would match every process.
-copy_pids() { local app; app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"; [[ -n "$app" ]] || return 0; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
+# Compare the executable path from its beginning, not a substring of another bundle's path.
+copy_pids() {
+  local app
+  app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"
+  [[ -n "$app" ]] || return 0
+  ps -axo pid=,comm= | CMUX_COPY_PREFIX="$app/" awk '{
+    pid = $1
+    sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+    if (pid ~ /^[0-9]+$/ && index($0, ENVIRON["CMUX_COPY_PREFIX"]) == 1) print pid
+  }'
+}
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -313,6 +343,11 @@ clear_state() {
   # The copy's own privacy rows (TCC: Full Disk Access, Automation, Screen Recording...), and those of its own
   # Screen Sharing helper (--fresh): ids only this copy ever had, so no other app's grant is touched.
   tcc_reset "$bundle"
+  # The copy's own staged Screen Sharing helper: a side build stages the helper it carries in its own
+  # folder, cmux-next/helper/<helper id>/<its bundle id>/ (cmux_signed_bundle::build_helper_folder).
+  for path in "$HOME/Library/Application Support/cmux-next/helper/"*/"$bundle"; do
+    if [[ -d "$path" && ! -L "$path" ]]; then rm -rf "${path:?}"; fi
+  done
   if [[ -n "$helper" ]]; then
     [[ "$helper" == com.cmuxterm.app.side-"$name"-*.screen-sharing ]] || die "unexpected helper id $helper"
     tcc_reset "$helper"
@@ -1055,6 +1090,7 @@ PY
     case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    exe="$(app_executable "$app")" || die "no bundle executable for $app"
     # Where it was asked to run, so rollback relaunches it there.
     echo "$placement" >"$dir/placement"
     # A fleet step never launches a bundle with a Network Extension: one deleted a host's Tailscale VPN
@@ -1090,6 +1126,13 @@ PY
     launch_acpmux_home="$(step_acpmux_home "$("$buddy" -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" 2>/dev/null || true)")"
     if [[ -n "$launch_acpmux_home" ]]; then open_args+=(--env ACPMUX_HOME="$launch_acpmux_home"); fi
     [[ "$placement" == front ]] || open_args+=(-g)
+    # A parked copy is one no person looks at, and Chromium draws nothing in a background window: its popovers and
+    # menus stayed invisible to window shots (2026-12-09). It draws anyway (CEFSwitches, CMUX_NEXT_CEF_UNTHROTTLE_
+    # BACKGROUND), also when the park display falls back to --shown. An explicit --shown is a measurement's and keeps
+    # Chromium's background throttles unless CMUX_SIDE_UNTHROTTLE=1; --front is in front already.
+    if [[ "$placement" == parked || ( "$placement" == shown && "${CMUX_SIDE_UNTHROTTLE:-}" == 1 ) ]]; then
+      open_args+=(--env CMUX_NEXT_CEF_UNTHROTTLE_BACKGROUND=1)
+    fi
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
       # (TestWindowPlacement, WindowPlacement). A build older than those knobs opens behind, as --shown.
@@ -1108,7 +1151,6 @@ PY
     # CEF build one): CMUX_NEXT_ACCESSIBILITY=1 in the driver's environment goes to the copy (AssistiveClientRequests).
     [[ "${CMUX_NEXT_ACCESSIBILITY:-}" == 1 ]] && open_args+=(--env CMUX_NEXT_ACCESSIBILITY=1)
     if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
-    exe="$app/Contents/MacOS/$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
     launched=""
     # The newest process whose executable is exactly the copy's (a plain comparison: the path holds
     # spaces and #). Up to 30 s: a first launch waits on the system's scan of the new bundle. It is
@@ -1163,6 +1205,15 @@ PY
 )"
       if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
     fi
+    ;;
+  seed-chat)
+    # A recorded chat in the copy's acpmux home (slot_chat_seed.py): a slot has no signed-in account, so its chat
+    # starts no agent, but it can show a transcript. Before launch: the daemon reads its sessions at start.
+    [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+    seed_key="$(sed -n 's/^key=//p' "$marker")"
+    [[ -n "$seed_key" ]] || die "$name has no build key in its marker"
+    seed_account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || die "no account home"
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/slot_chat_seed.py" "$seed_account/.acpmux/builds/$seed_key" "$@"
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }

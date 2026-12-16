@@ -1,14 +1,27 @@
 import AppKit
 
 extension CmuxDialogView {
-    /// The scrolling box's height: ``CmuxDialogMetrics/linesMaxHeight``, or less to end halfway through a line (the lines'
-    /// own `heights`; a font's pitch drifted onto a line's edge), so the person sees the message goes on: a box ending
-    /// on an edge reads as the whole list. A message that fits whole under the bound keeps the bound and cuts none.
-    static func cutHeight(_ heights: [CGFloat], spacing: CGFloat) -> CGFloat {
+    /// The scrolling box's height: at most ``CmuxDialogMetrics/linesMaxHeight``, ending halfway through a line, so the
+    /// person sees the message goes on (a box that ends on a line's edge reads as the whole list, with no scroller
+    /// shown until they scroll).
+    static func cutHeight(_ labels: [ChromeLabel], spacing: CGFloat) -> CGFloat {
+        let limit = CmuxDialogMetrics.linesMaxHeight
         var top: CGFloat = 0
-        let middles = heights.map { height in defer { top += height + spacing }; return top + height / 2 }
-        guard top - spacing > CmuxDialogMetrics.linesMaxHeight else { return CmuxDialogMetrics.linesMaxHeight }
-        return middles.last { $0 <= CmuxDialogMetrics.linesMaxHeight } ?? middles.first ?? CmuxDialogMetrics.linesMaxHeight
+        var cutoff = limit
+        for label in labels {
+            // Paragraphs can wrap or use different fonts. Measure at the same width as the stack.
+            let height = label.intrinsicContentSize.height
+            let font = LabelText.WholePointLines.metrics(of: label.font ?? Typography.cardMessage)
+            let lineHeight = font.ascent + font.descent + font.leading
+            let available = min(height, limit - top)
+            if lineHeight > 0, available >= lineHeight / 2 {
+                let line = ((available - lineHeight / 2) / lineHeight).rounded(.down)
+                cutoff = top + (line + 0.5) * lineHeight
+            }
+            if top + height > limit { return cutoff }
+            top += height + spacing
+        }
+        return limit
     }
 
     /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the

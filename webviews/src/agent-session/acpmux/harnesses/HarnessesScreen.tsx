@@ -1,3 +1,4 @@
+import { loginTerminal } from "../loginTerminal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { AgentMark } from "../../shared/AgentMark";
@@ -5,9 +6,10 @@ import { WaitSpinner } from "../conversation/WaitSpinner";
 import { confirmedLogin, discoverAfterInstall, type HarnessHealth } from "../harnessHealthNoticeModel";
 import { type StringKey, useT } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { openModelSettings } from "../links";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
-import { harnessRows, type HarnessRow, type HarnessStatus } from "./harnessRows";
+import { harnessRows, type HarnessRow, type HarnessStatus, setupHarnesses } from "./harnessRows";
 import { HostCommandFailed, runHostCommand } from "./hostCommand";
 import { installFailure, installProgress } from "./installRetry";
 import "./harnesses.css";
@@ -327,13 +329,10 @@ export function HarnessesScreen({
   const retrySignIn = (row: HarnessRow, login: string) =>
     // Keep the original login command. A health refresh can make the row ready before this button
     // is clicked; routing through act(row) then starts a chat instead of retrying the login.
-    launch(
-      row,
-      "tab.open",
-      { kind: "terminal", text: login, ...inFolder, run: true, keep: true },
-      () => mark(row.harness, { kind: "waiting" }),
-      { retrySignIn: true, login },
-    );
+    launch(row, "tab.open", loginTerminal(login, cwd), () => mark(row.harness, { kind: "waiting" }), {
+      retrySignIn: true,
+      login,
+    });
   const act = (row: HarnessRow) => {
     if (row.status === "signIn" && row.login) {
       // `keep`: the page stays beside the new tab and checks again on return (a page with no chat
@@ -342,6 +341,8 @@ export function HarnessesScreen({
     } else if (row.status === "signIn") {
       // Signed-out evidence without a command must never fall through to Start Chat.
       fix(row).run();
+    } else if (row.status === "notInstalled" && row.harness === "vercel-ai-gateway") {
+      openModelSettings();
     } else if (row.status === "notInstalled" && row.install) {
       runInPlace(row, row.install);
     } else if (row.status === "notInstalled" && row.docsUrl) {
@@ -376,13 +377,17 @@ export function HarnessesScreen({
         ? t("harnesses.signIn")
         : row.status === "signIn"
           ? fix(row).label
-          : row.status === "notInstalled" && row.needs && (row.install || row.docsUrl)
-            ? t("harnesses.installAgent", { name: row.needs.name })
-            : row.status === "notInstalled" && (row.install || row.docsUrl)
-              ? t("harnesses.install")
-              : row.status === "unavailable"
-                ? fix(row).label
-                : undefined;
+          : row.status === "notInstalled" && row.harness === "vercel-ai-gateway"
+            ? t("permission.external.openSettings")
+            : row.status === "notInstalled" && row.needs && (row.install || row.docsUrl)
+              ? t("harnesses.installAgent", { name: row.needs.name })
+              : row.status === "notInstalled" && (row.install || row.docsUrl)
+                ? row.install
+                  ? t("harnesses.install")
+                  : t("harnesses.setupGuide")
+                : row.status === "unavailable"
+                  ? fix(row).label
+                  : undefined;
   return (
     <section className="acpmux-harnesses" aria-label={t("harnesses.title")}>
       <header className="acpmux-harnesses-head">
@@ -436,7 +441,15 @@ export function HarnessesScreen({
                       ? { label: t("harnesses.checkAgain"), run: () => checkAgain(row) }
                       : otherFix
               : undefined;
-          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : undefined;
+          const setup =
+            (!doing || stuck) &&
+            row.login &&
+            setupHarnesses.has(row.harness) &&
+            (row.status === "ready" || row.status === "unavailable") &&
+            health[row.harness]?.auth !== "signedIn"
+              ? { label: t("harnesses.signIn"), run: () => retrySignIn(row, row.login!) }
+              : undefined;
+          const secondFix = doing?.kind === "failed" && doing.retryInstall ? otherFix : setup;
           const label =
             doing?.kind === "installing" || doing?.kind === "waiting" ? undefined : (failedFix?.label ?? action(row));
           const spinning =

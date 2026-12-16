@@ -21,7 +21,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         InTreePages.shared.isActive && host.hostView.inTree.isAllowed && !host.hostView.inTree.fellBack ? .inTree : .childWindow
     }
 
-    public var state: BrowserTabState { machine.state }
+    public var state: BrowserTabState { machine.state }; public var loadProgress: Double { machine.loadProgress }
     public internal(set) var favicon: NSImage?
     public internal(set) var pendingPrompts: [BrowserPrompt] = []
     public internal(set) var extensionActions: [CEFExtensionAction] = []
@@ -106,7 +106,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// change reaches the page (`CEFTab+ColorScheme`).
     @ObservationIgnored var colorScheme: BrowserColorScheme = .system
 
-    var machine = BrowserTabStateMachine()
+    @ObservationIgnored let machine = ObservableBrowserTabState()
     /// The one automatic reload a memory end of the renderer owes (``BrowserExitRecovery``).
     @ObservationIgnored var exitRecovery = BrowserExitRecovery()
     /// Ends the renderer of a page that stays hung while hidden, where no one sees its "Page unresponsive"
@@ -215,9 +215,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored public var pageSeeThrough = false {
         didSet { if pageSeeThrough != oldValue { applyPageBackground() } }
     }
-    /// The fork's see-through switch was last turned on for this tab (``CEFTab/showsPaneGround``), so leaving it turns
-    /// it off; a page never see-through never calls it.
-    @ObservationIgnored var seeThroughSent = false
+    /// Memoized fork background/see-through state for the attached browser so repeated theme syncs and tab switches skip identical shim calls.
+    @ObservationIgnored var seeThroughSent = false; @ObservationIgnored var sentBackgroundBrowser: Int32?; @ObservationIgnored var sentBackgroundARGB: UInt32?
     /// Answers the page's requests for its dynamic paths (a cmux page whose scheme entry has
     /// ``CEFPageSchemes/Entry/dynamicPrefixes``); nil answers every one with a 404.
     @ObservationIgnored public var pageResources: (@MainActor (URL, String?) async -> CEFPageResponse)?
@@ -598,7 +597,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab
     /// forgets it, so its close never closes that browser.
     func handBrowserOver() {
-        browserID = nil
+        (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
     }
 
     func creationFailed() {
@@ -615,7 +614,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
-        browserID = nil
+        (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
@@ -674,7 +673,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // from the sad tab), the restarted renderer's
         // `.loadStart` sends the color scheme again rather than trusting a memo
         // no live page ever heard.
-        sentColorScheme = nil
+        (sentColorScheme, sentBackgroundBrowser, sentBackgroundARGB) = (nil, nil, nil)
         machine.apply(.processExited(exit))
         // After the sad tab, not before it: no first paint or load end is
         // coming for the document that was loading, so the page area stops
@@ -907,6 +906,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         }
         guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
+        // Shown again after a hide: the page window may come back without the see-through switch (`SeeThroughReassert`).
+        if visible { reassertSeeThrough(.shown) }
         // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
         // and its renderer's garbage is collected once hides and closes stop (CEFPageRendererGC).
         if !visible, CEFPageRendererGC.isCmuxPage(state.url) {
@@ -934,22 +935,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func setZoom(_ zoom: Double) {
         machine.apply(.zoomChanged(zoom))
-        guard let browserID, let level = zoomSync.zoomChanged(state.zoom, navigating: state.phase == .provisional) else { return }
-        runtime.shim?.setZoomLevel(browserID, level)
-    }
-
-    /// A main-frame document committed at `url`: Chromium applied the level it stores for the host by
-    /// itself, and hears the tab's own now (``CEFZoomSync``).
-    func zoomDocumentCommitted(_ url: URL?) {
-        guard let browserID, let level = zoomSync.documentCommitted(url, zoom: state.zoom) else { return }
-        runtime.shim?.setZoomLevel(browserID, level)
-    }
-
-    /// Chromium's load ended: a zoom that waited for a commit that never came applies if the tab is back on the
-    /// committed document's site.
-    func zoomLoadEnded() {
-        let back = CEFZoomSync.siteKey(state.url) == CEFZoomSync.siteKey(committedURL)
-        guard let browserID, let level = zoomSync.loadEnded(zoom: state.zoom, onCommittedSite: back) else { return }
+        guard let browserID, let level = zoomSync.zoomChanged(state.zoom, navigating: state.phase == .provisional, site: CEFZoomSync.siteKey(state.url)) else { return }
         runtime.shim?.setZoomLevel(browserID, level)
     }
 

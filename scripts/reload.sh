@@ -2203,6 +2203,12 @@ if reload_skips_app_module_emission "$(selected_xcode_version)"; then
     CMUX_RELOAD_SWIFT_FLAGS_CmuxNextApp=-no-emit-module-separately
   )
 fi
+# Extra Swift compiler flags for this one build, space-separated (OTHER_SWIFT_FLAGS, every Swift target):
+# scripts/measure/dev-loop/debug_link.sh A/Bs driver flags such as -enable-incremental-file-hashing through it.
+if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
+  SWIFT_OTHER_FLAGS+=" $CMUX_RELOAD_SWIFT_FLAGS"
+  echo "==> extra Swift flags: $CMUX_RELOAD_SWIFT_FLAGS"
+fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
 fi
@@ -2559,7 +2565,7 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
           "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
         echo "==> live code: linked again in place"
       else
-        echo "==> live code: the link alone failed; building again"
+        ( trap '' PIPE; echo "==> live code: the link alone failed; building again" ) || true
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
         # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
@@ -2759,6 +2765,26 @@ case "$cmux_next_tui_source" in
     exit 1
     ;;
 esac
+# Embed a self-describing local git build manifest (`Contents/Resources/cmux-build-manifest.json`)
+# and compact `CMUXIncludedPRs` Info.plist summary before codesign seals the bundle so every dev
+# build immediately reports its branch, commit, tree OID, base merge-base, included PRs, and
+# dedup/supersede keys without any network calls.
+if [[ -f "$SCRIPT_DIR/cmux-dev-manifest.py" && -d "$APP_PATH/Contents/Resources" ]]; then
+  _manifest_branch="${build_branch:-${CMUX_BUILD_BRANCH:-}}"
+  _manifest_prs="$(
+    python3 "$SCRIPT_DIR/cmux-dev-manifest.py" generate \
+      --repo "$PWD" \
+      --output "$APP_PATH/Contents/Resources/cmux-build-manifest.json" \
+      --configuration "${BUILD_CONFIGURATION:-Debug}" \
+      ${TAG_SLUG:+--tag "$TAG_SLUG"} \
+      ${_manifest_branch:+--branch "$_manifest_branch"} \
+      --print-prs 2>/dev/null || true
+  )"
+  if [[ -n "$_manifest_prs" && -f "$APP_PATH/Contents/Info.plist" ]]; then
+    /usr/libexec/PlistBuddy -c "Set :CMUXIncludedPRs $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null \
+      || /usr/libexec/PlistBuddy -c "Add :CMUXIncludedPRs string $_manifest_prs" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true
+  fi
+fi
 POST_BUILD_MARK="$(reload_clock)"
 if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_PATH" || true

@@ -255,20 +255,24 @@ public final class ConversationStore {
         }
     }
 
-    /// What the transcript's scroll indicator reads when the conversation opens: how far back
-    /// the phone's history goes, and what an earlier run measured of it. Nil with no history
-    /// kept.
-    public func storedScrollKnob() async -> ConversationStoredScrollKnob? {
-        guard let cache = transcriptCache, let key = transcriptCacheKey else { return nil }
-        let stored = await cache.scrollKnob(key)
-        guard transcriptCache === cache, transcriptCacheKey == key else { return nil }
-        return stored
-    }
+    /// An attachment's bytes as this device holds them (a host's kept pictures), asked for a
+    /// message read from the device's history, which stores none. Nil: there are none, and the
+    /// attachment shows its placeholder until the server's page brings it. With it, a kept
+    /// picture is drawn with the kept row, before any link: without it the row waited for the
+    /// link to learn that its bytes were on the device all along.
+    public var keptAttachmentData: (@MainActor (ConversationAttachment) -> Data?)?
 
-    /// Keeps what the transcript measured beside the conversation's history.
-    public func saveScrollKnob(_ knob: ConversationStoredScrollKnob) {
-        guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest else { return }
-        transcriptCache.saveScrollKnob(transcriptCacheKey, knob)
+    /// `messages` with the bytes this device holds for the attachments that came without any.
+    private func withKeptBytes(_ messages: [ConversationMessage]) -> [ConversationMessage] {
+        guard let keptAttachmentData else { return messages }
+        return messages.map { message in
+            guard message.attachments.contains(where: { $0.localData == nil }) else { return message }
+            var message = message
+            for index in message.attachments.indices where message.attachments[index].localData == nil {
+                message.attachments[index].localData = keptAttachmentData(message.attachments[index])
+            }
+            return message
+        }
     }
 
     /// The kept messages become the transcript, unless the server's already did.
@@ -279,7 +283,7 @@ public final class ConversationStore {
         let local = messages
         messages = []
         indexByID = [:]
-        for message in kept.messages { upsert(message) }
+        for message in withKeptBytes(kept.messages) { upsert(message) }
         for message in local { upsert(message) }
         sortAndReindex()
         isShowingKeptTranscript = true
@@ -1286,11 +1290,16 @@ public final class ConversationStore {
         var changed = false
         for incoming in page.messages {
             guard let landed = baseline[incoming.id], !deletedMessageIDs.contains(incoming.id) else { continue }
-            let stored = ConversationHistoryDatabase.stored(incoming)
-            guard incoming != landed, stored != ConversationHistoryDatabase.stored(landed) else { continue }
+            guard incoming != landed else { continue }
+            // The same message, with bytes the device's history keeps none of (a video's poster,
+            // a picture read this run): they show in its row, and nothing is stored again.
+            // Before, the server's copy of such a message was dropped, and a video read from the
+            // device's history never showed the poster this phone already held.
+            let differs = ConversationHistoryDatabase.stored(incoming) != ConversationHistoryDatabase.stored(landed)
+            guard differs || Self.bringsBytes(incoming, to: landed) else { continue }
             guard let index = indexByID[incoming.id] else {
                 // It left the window since (a trim): the device's copy takes the server's.
-                if let transcriptCache, let transcriptCacheKey { transcriptCache.update(transcriptCacheKey, message: incoming) }
+                if differs, let transcriptCache, let transcriptCacheKey { transcriptCache.update(transcriptCacheKey, message: incoming) }
                 continue
             }
             guard messages[index] == landed else { continue }
@@ -1301,6 +1310,15 @@ public final class ConversationStore {
         notify(.live(insertedRowIDs: [], sentByMe: false))
         refreshReadState()
         scheduleTranscriptSave()
+    }
+
+    /// Whether `incoming` has an attachment's bytes, or a video's poster, that `landed` (the
+    /// same message, as it landed) shows without.
+    static func bringsBytes(_ incoming: ConversationMessage, to landed: ConversationMessage) -> Bool {
+        guard incoming.attachments.count == landed.attachments.count else { return false }
+        return zip(incoming.attachments, landed.attachments).contains { new, old in
+            new.id == old.id && ((new.localData != nil && old.localData == nil) || (new.video?.poster != nil && old.video?.poster == nil))
+        }
     }
 
     /// Lands the page above the oldest loaded message: the one read ahead
@@ -1387,7 +1405,7 @@ public final class ConversationStore {
     private func applyOlder(_ page: ConversationHistoryPage, expectedOldest: Int) {
         olderWanted = false
         var olderMessages: [ConversationMessage] = []
-        for message in page.messages where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
+        for message in withKeptBytes(page.messages) where indexByID[message.id] == nil && !deletedMessageIDs.contains(message.id) {
             guard let seq = message.seq, seq < expectedOldest else { continue }
             olderMessages.append(message)
         }
@@ -1685,7 +1703,7 @@ public final class ConversationStore {
         isLoadingNewer = false
         guard !isAtNewest else { return }
         var added: [ConversationMessage] = []
-        for message in page.sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
+        for message in withKeptBytes(page).sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
             guard let seq = message.seq, seq > newestSeq, !message.isScheduled, indexByID[message.id] == nil,
                   !deletedMessageIDs.contains(message.id) else { continue }
             added.append(absorbPoll(message))

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EnvironmentIcon } from "../EnvironmentPicker";
+import { EnvironmentIcon } from "../environmentPickerIcons";
 import { useT, type Translate } from "../i18n";
 import {
   MOVE_STEPS,

@@ -1532,6 +1532,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-surface"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [
@@ -1951,7 +1955,7 @@ dependencies = [
 [[package]]
 name = "cmux-codex-acp"
 version = "0.1.0"
-source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=dfa59bc25deb4328b06c6a8a1ada74e86f447408#dfa59bc25deb4328b06c6a8a1ada74e86f447408"
+source = "git+https://github.com/manaflow-ai/cmux-codex-acp?rev=f8413d3ca02f7ac31e354b354ec1539378e78e33#f8413d3ca02f7ac31e354b354ec1539378e78e33"
 dependencies = [
  "serde_json",
 ]
@@ -2173,6 +2177,7 @@ dependencies = [
  "cmux-output-paint",
  "ghostty-vt",
  "hex",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2345,6 +2350,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
  "libc",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2955,14 +2961,15 @@ dependencies = [
  "core-foundation-sys",
  "rcgen",
  "rustls",
+ "rustls-native-certs",
  "rustls-platform-verifier",
+ "security-framework",
  "serde",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tracing",
  "url",
- "webpki-roots",
 ]
 
 [[package]]
@@ -2996,7 +3003,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-rd-host"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "cc",
  "cmux-encode",
@@ -3446,6 +3453,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-startup-timings"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-supervise-core"
 version = "0.1.0"
 dependencies = [
@@ -3596,6 +3610,7 @@ dependencies = [
 name = "cmux-terminal-find"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "regex",
  "serde",
  "serde_json",
@@ -3631,6 +3646,7 @@ name = "cmux-terminal-projection"
 version = "0.1.0"
 dependencies = [
  "ghostty-vt",
+ "proptest",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -3940,6 +3956,7 @@ dependencies = [
  "cmux-sdk",
  "cmux-signed-bundle",
  "cmux-signed-envelope",
+ "cmux-startup-timings",
  "cmux-supervise-core",
  "cmux-tag-cache",
  "cmux-tasks",
@@ -4413,6 +4430,12 @@ dependencies = [
 [[package]]
 name = "cmux-voice"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
 
 [[package]]
 name = "cmux-wallpaper"
@@ -5232,7 +5255,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.6",
+ "syn 1.0.109",
 ]
 
 [[package]]

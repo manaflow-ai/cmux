@@ -419,7 +419,8 @@ struct ChiefConversationHooksTests {
         let bubble = cell.accessibility.bubble
         #expect(bubble.actionsProvider != nil)
         let names = bubble.accessibilityCustomActions?.map(\.name) ?? []
-        #expect(names == [ConversationAccessibilityText.tapbackAction, ConversationAccessibilityText.replyAction, ConversationAccessibilityText.copyAction])
+        // No Tapback: the iPhone offers no tapbacks (`ConversationFeatures.iOSTapbacks`).
+        #expect(names == [ConversationAccessibilityText.replyAction, ConversationAccessibilityText.copyAction])
     }
 }
 

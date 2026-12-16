@@ -112,7 +112,7 @@ jobs:
     steps: &sign-steps
       # First, before the checkout's token or any secret: on an owned Mac this job holds the whole
       # mini (glaeda's exclusive class) or fails here (tests/test_ci_signing_owned_mac.py CLAIM_GATE).
-      - name: Hold the whole Mac before any credential
+      - name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -199,6 +199,7 @@ jobs:
       # Unconditional, like the claim it carries: an owned route's claim never skips.
       - name: Checkout trusted signing and updater scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -213,7 +214,7 @@ jobs:
         with:
           path: scripts/ci
       # Before any secret: the same check again, and a signing keychain a killed job left is removed.
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       - name: Select Xcode

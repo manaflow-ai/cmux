@@ -36,6 +36,7 @@ import ctypes.util
 import errno
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -48,7 +49,7 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 CLONE_NOFOLLOW = 0x0001
 UF_COMPRESSED = 0x0020
@@ -779,9 +780,23 @@ class HousekeepReport:
     skipped: List[PruneItem] = field(default_factory=list)
     reclaimable_prune_bytes: int = 0
     reclaimed_prune_bytes: int = 0
+    superseded: Optional[Dict[str, Any]] = None
     dedup: Optional[DedupReport] = None
     compressed: List[CompressResult] = field(default_factory=list)
     aborted_reason: Optional[str] = None
+
+
+def _load_sibling_module(filename: str, mod_name: str):
+    path = Path(__file__).resolve().with_name(filename)
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(mod_name, path)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _tag_extra_artifacts(home: Path, tag: str) -> List[Path]:
@@ -804,6 +819,9 @@ def housekeep(
     keep_newest: int = DEFAULT_KEEP_NEWEST,
     keep_names: Sequence[str] = (),
     run_dedup: bool = True,
+    reap_superseded: bool = True,
+    superseded_mode: str = "delete",
+    repo: Optional[Path] = None,
     compress_cold_hours: float = 0.0,
     min_bytes: int = DEFAULT_MIN_BYTES,
     now: Optional[float] = None,
@@ -825,8 +843,36 @@ def housekeep(
     active_tags, active_paths = active_cli_pointers(home)
     keep_set = set(keep_names)
 
+    # 0. Automatic superseding pass: immediately reclaim/compress older idle dev builds
+    # superseded by a newer build for the same branch/PR or merged into a newer base build.
+    superseded_paths: Set[str] = set()
+    if reap_superseded:
+        reuse_mod = _load_sibling_module("dev-build-reuse.py", "cmux_dev_build_reuse")
+        if reuse_mod is not None:
+            sup_rep = reuse_mod.find_and_reap_superseded(
+                home,
+                repo=repo,
+                apply=apply,
+                mode=superseded_mode,
+                keep_names=keep_names,
+                processes=processes,
+                check_lsof=check_lsof,
+            )
+            report.superseded = asdict(sup_rep)
+            for e in sup_rep.superseded:
+                if e.action in ("deleted", "would_delete"):
+                    superseded_paths.add(e.app_path)
+                    report.reclaimable_prune_bytes += e.bytes
+                    if e.action == "deleted":
+                        report.reclaimed_prune_bytes += e.bytes
+                    report.pruned.append(PruneItem(
+                        "superseded_app", e.app_path, e.bytes,
+                        "deleted" if e.action == "deleted" else "delete",
+                        f"{e.reason}: {e.detail}",
+                    ))
+
     # 1. User ~/Applications/cmux DEV*.app (LRU + TTL)
-    dev_apps = discover_dev_app_bundles(home, include_derived=False)
+    dev_apps = [p for p in discover_dev_app_bundles(home, include_derived=False) if str(p) not in superseded_paths]
     dev_apps_sorted = sorted(dev_apps, key=lambda p: p.stat().st_mtime, reverse=True)
     kept_apps: Set[Path] = set()
     kept_count = 0
@@ -1103,22 +1149,69 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_comp.add_argument("--target", action="append", type=Path, default=[], help="Explicit target .app bundle (repeatable).")
     p_comp.add_argument("--cold-hours", type=float, default=DEFAULT_COLD_HOURS, help="Minimum bundle age in hours (default: 24).")
 
-    p_hk = sub.add_parser("housekeep", help="Run TTL/LRU prune + APFS dedup + optional cold compression.")
+    p_hk = sub.add_parser("housekeep", help="Run superseding + TTL/LRU prune + APFS dedup + optional cold compression.")
     add_common(p_hk)
     p_hk.add_argument("--ttl-hours", type=float, default=float(os.environ.get("CMUX_DEV_BUILD_TTL_HOURS") or DEFAULT_TTL_HOURS))
     p_hk.add_argument("--keep-newest", type=int, default=int(os.environ.get("CMUX_DEV_BUILD_KEEP_NEWEST") or DEFAULT_KEEP_NEWEST))
     p_hk.add_argument("--keep", action="append", default=[], help="Protect a tag or app name (repeatable).")
     p_hk.add_argument("--no-dedup", action="store_true", help="Skip APFS clone deduplication.")
+    p_hk.add_argument("--no-reap-superseded", action="store_true", help="Skip automatic superseding cleanup.")
+    p_hk.add_argument("--superseded-mode", choices=("delete", "compress"), default="delete")
+    p_hk.add_argument("--repo", type=Path, default=None, help="Optional git repo for commit-ancestry supersede checks.")
     p_hk.add_argument("--compress-cold-hours", type=float, default=float(os.environ.get("CMUX_DEV_BUILD_COMPRESS_COLD_HOURS") or 0.0))
     p_hk.add_argument("--min-bytes", type=int, default=DEFAULT_MIN_BYTES)
     p_hk.add_argument("--detach", action="store_true", help="Run in a detached background session and return immediately.")
+
+    p_ls = sub.add_parser("list", help="List local dev builds with manifest branch/PR/superseded status.")
+    p_ls.add_argument("--home", type=Path, default=Path.home())
+    p_ls.add_argument("--json", action="store_true")
+
+    p_ins = sub.add_parser("inspect", help="Inspect one dev `.app` bundle's build manifest.")
+    p_ins.add_argument("app", type=Path)
+    p_ins.add_argument("--json", action="store_true")
 
     args = parser.parse_args(raw_argv)
     if not args.command:
         parser.print_help()
         return 2
 
-    home = args.home.expanduser()
+    home = args.home.expanduser() if hasattr(args, "home") else Path.home()
+
+    if args.command == "list":
+        manifest_mod = _load_sibling_module("cmux-dev-manifest.py", "cmux_dev_manifest")
+        if manifest_mod is not None:
+            recs = manifest_mod.list_dev_builds(home)
+            print(json.dumps(recs, indent=2) if args.json else manifest_mod.format_list(recs))
+            return 0
+        reuse_mod = _load_sibling_module("dev-build-reuse.py", "cmux_dev_build_reuse")
+        assert reuse_mod is not None
+        bundles = reuse_mod.discover_dev_bundles(home, include_derived=True, include_system=True)
+        out = [{"app_path": str(b), "manifest": reuse_mod.read_manifest(b)} for b in bundles]
+        if args.json:
+            print(json.dumps(out, indent=2))
+        else:
+            for item in out:
+                m = item["manifest"] or {}
+                print(f"{Path(item['app_path']).name:<38} {m.get('summary', '')}")
+        return 0
+
+    if args.command == "inspect":
+        manifest_mod = _load_sibling_module("cmux-dev-manifest.py", "cmux_dev_manifest")
+        if manifest_mod is not None:
+            m = manifest_mod.read_bundle_manifest(args.app)
+            if m is None:
+                print(f"error: no manifest or Info.plist in {args.app}", file=sys.stderr)
+                return 1
+            print(json.dumps(m, indent=2) if args.json else manifest_mod.format_inspect(args.app, m))
+            return 0
+        reuse_mod = _load_sibling_module("dev-build-reuse.py", "cmux_dev_build_reuse")
+        assert reuse_mod is not None
+        m = reuse_mod.read_manifest(args.app)
+        if m is None:
+            print(f"error: no manifest or Info.plist in {args.app}", file=sys.stderr)
+            return 1
+        print(json.dumps(m, indent=2))
+        return 0
 
     if args.command == "housekeep" and args.detach:
         return _detach_self(raw_argv, home)
@@ -1159,6 +1252,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 keep_newest=args.keep_newest,
                 keep_names=args.keep,
                 run_dedup=not args.no_dedup,
+                reap_superseded=not args.no_reap_superseded,
+                superseded_mode=args.superseded_mode,
+                repo=args.repo,
                 compress_cold_hours=args.compress_cold_hours,
                 min_bytes=args.min_bytes,
             )

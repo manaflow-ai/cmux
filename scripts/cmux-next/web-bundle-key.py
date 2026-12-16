@@ -122,9 +122,16 @@ def unresolved(message):
 _TRACKED = {}
 
 
-def parents(rel):
-    parts = rel.split("/")[:-1]
-    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+def tracked_directories(files):
+    """The ancestor directories of index paths, visiting each unique parent once."""
+    dirs = set()
+    for rel in files:
+        parent = rel.rpartition("/")[0]
+        # A seen directory already contributed every ancestor.
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            parent = parent.rpartition("/")[0]
+    return dirs
 
 
 def tracked(root):
@@ -135,7 +142,7 @@ def tracked(root):
     if root not in _TRACKED:
         listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached"], capture_output=True)
         files = {os.fsdecode(p) for p in listed.stdout.split(b"\0") if p} if listed.returncode == 0 else set()
-        _TRACKED[root] = (files, {d for f in files for d in parents(f)})
+        _TRACKED[root] = (files, tracked_directories(files))
     return _TRACKED[root]
 
 
@@ -201,10 +208,7 @@ def prefetch_blobs(root, rels):
                            (line.partition(" ") for line in listed) if value == "true"), "")
         if not remote:
             return
-        oids = set()
-        for rel, (mode, oid) in staged_blobs(root).items():
-            if rel in rels and mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
-                oids.add(oid)
+        oids = missing_regular_blob_oids(root, rels)
         if not oids:
             return
         probe = subprocess.run(["git", "-C", root, *MISSING_ARGS], input="".join(f"{o}\n" for o in sorted(oids)),
@@ -222,6 +226,20 @@ def prefetch_blobs(root, rels):
                        timeout=PREFETCH_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return
+
+
+def missing_regular_blob_oids(root, rels):
+    """Select the wave's missing regular files without scanning the whole index."""
+    staged = staged_blobs(root)
+    oids = set()
+    for rel in rels:
+        entry = staged.get(rel)
+        if entry is None:
+            continue
+        mode, oid = entry
+        if mode in ("100644", "100755") and not os.path.isfile(os.path.join(root, rel)):
+            oids.add(oid)
+    return oids
 
 
 def staged_blobs(root):

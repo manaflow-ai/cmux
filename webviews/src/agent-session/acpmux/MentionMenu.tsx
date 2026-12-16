@@ -8,6 +8,7 @@ import { useT } from "./i18n";
 import { FileSearchLoading } from "./FileSearchLoading";
 import { type MentionState } from "./mentionMenuModel";
 import { TOOL_MENTIONS, type ToolMentionId } from "./toolMentions";
+import { useToolMentionTiles } from "./toolMentionTileStore";
 /// The picker under the prompt, styled as the slash menu: the plugins, then folders and files
 /// (mentionItems.ts), each with its icon, its name with the matched letters bold and its line or
 /// folder muted beside it. The prompt keeps focus and its keys (Composer.tsx): arrows move, Return
@@ -27,6 +28,7 @@ export function MentionMenu({
   onPick(item: MentionItem): void;
 }) {
   const t = useT();
+  const toolTiles = useToolMentionTiles();
   // Above the composer's box, or past the window's edge when the pane has no room there (cx-6k6cg).
   // The list draws out of the box (backdropLayer.tsx): the box is what it stands beside.
   const box = useComposerListBox();
@@ -69,10 +71,10 @@ export function MentionMenu({
         renderItem={(item) => (
           <>
             <span className="acpmux-mention-icon" data-mention-icon={item.kind}>
-              {item.kind === "tool" && toolImage(item.toolId) ? (
+              {item.kind === "tool" && toolTiles[item.toolId] ? (
                 <img
                   className="acpmux-tool-image"
-                  src={toolImage(item.toolId)}
+                  src={toolTiles[item.toolId]}
                   width={14}
                   height={14}
                   alt=""
@@ -107,4 +109,3 @@ function runs(parts: readonly Run[]) {
 }
 
 const toolHint = (id: ToolMentionId) => TOOL_MENTIONS.find((tool) => tool.id === id)!.hint;
-const toolImage = (id: ToolMentionId) => TOOL_MENTIONS.find((tool) => tool.id === id)?.image;

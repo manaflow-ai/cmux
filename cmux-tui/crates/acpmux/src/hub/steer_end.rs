@@ -454,6 +454,8 @@ impl Hub {
         let persons_words =
             super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
                 && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
+        // The person's Send now on this queued prompt (`queue_edit.rs` marks it in `steer_now.step`).
+        let clicked;
         let step_now = {
             let mut now =
                 session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -488,7 +490,8 @@ impl Hub {
                 device: self.turn_device(control, opts.full_access_device.as_deref()),
             };
             now.sent.insert(prompt_id.clone(), sent);
-            now.step.remove(&prompt_id) || opts.steer_now
+            clicked = now.step.remove(&prompt_id);
+            clicked || opts.steer_now
         };
         if step_now {
             if let Some(o) = params.get_mut("_meta").and_then(|m| m.as_object_mut()) {
@@ -613,8 +616,11 @@ impl Hub {
         );
         // The person's message does not wait behind a long foreground call: once it is written,
         // the call goes to the background until the agent reads the message
-        // (`auto_background.rs`).
-        let answer = if super::auto_background::persons_message(
+        // (`auto_background.rs`). Sent now, it waits for none: a foreground subagent the step's
+        // stop would end goes to the background at once.
+        let answer = if clicked {
+            self.answer_moving_work_now(session, &child, &written, answer).await
+        } else if super::auto_background::persons_message(
             opts.provenance.as_ref(),
             opts.agent.as_deref(),
         ) {

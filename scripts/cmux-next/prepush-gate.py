@@ -4843,13 +4843,20 @@ def advisory_port_drift(repo: Path, ranges: list) -> tuple[list[AdvisoryFinding]
     return _record_findings(ADVISORY_PORT_DRIFT, repo, found), []
 
 
-def _summary(summary: str | None, rows: list[tuple[str, str]]) -> None:
+def _advisory_report(summary: str | None, ranges: list, rows: list[tuple[str, str, str]]) -> None:
+    """One receipt in the job log, even without a step-summary file; advisory results never authorize a merge."""
+    receipt = {
+        "schema": 1,
+        "ranges": [{"base": own.base, "head": own.head, "excluded": own.before} for own in ranges],
+        "checks": [{"check": name, "state": state, "detail": detail} for name, state, detail in rows],
+    }
+    safe_print("prepush-advisory-receipt: " + json.dumps(receipt, separators=(",", ":")), flush=True)
     if not summary:
         return
     lines = ["### prepush advisory (hook-only checks, never a gate)", "",
              "Run on CI only to show what a push that skipped the pre-push hook adds; the step's result is "
              "unchanged by them.", "", "| check | result |", "| --- | --- |"]
-    lines += [f"| {name} | {result.replace('|', '/')} |" for name, result in rows]
+    lines += [f"| {name} | {result.replace('|', '/')} |" for name, _, result in rows]
     try:
         with open(summary, "a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n\n")
@@ -4863,7 +4870,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
 
     A layer whose checker reports it did not judge everything (a rule that raised, a ratchet note that says "not
     judged") or that raised itself is "incomplete", never "clean"."""
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, str]] = []
     findings: list[AdvisoryFinding] = []
     diagnostics: list[tuple[str, str]] = []
     layers = ((ADVISORY_ARCH, advisory_arch), (ADVISORY_GUARDRAILS, advisory_guardrails),
@@ -4876,21 +4883,21 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         except (Exception, SystemExit) as error:  # noqa: BLE001 - advisory: report it, never fail the gate
             text = f"did not run ({type(error).__name__}: {str(error)[:300]})"
             diagnostics.append((name, text))
-            rows.append((name, f"incomplete: {text}"))
+            rows.append((name, "incomplete", f"incomplete: {text}"))
             continue
         found, notes, skipped = (got + (None,))[:3]
         if skipped:
-            rows.append((name, f"skipped: {skipped}"))
+            rows.append((name, "skipped", f"skipped: {skipped}"))
             continue
         findings.extend(found)
         diagnostics += [(name, note) for note in notes]
         took = f" ({time.monotonic() - t0:.1f}s)"
         if notes:
-            rows.append((name, f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
+            rows.append((name, "incomplete", f"incomplete: {len(found)} finding(s), {len(notes)} check(s) did not run{took}"))
         else:
-            rows.append((name, (f"{len(found)} finding(s)" if found else "clean") + took))
+            rows.append((name, "findings" if found else "clean", (f"{len(found)} finding(s)" if found else "clean") + took))
     print("prepush-gate: advisory, hook-only checks on this range (they never fail this step): "
-          + "; ".join(f"{name}: {result}" for name, result in rows), flush=True)
+          + "; ".join(f"{name}: {result}" for name, _, result in rows), flush=True)
     for name, text in diagnostics:
         print(f"::warning title={_workflow_property(f'prepush advisory ({name}) incomplete')}::{_workflow_data(text)}",
               flush=True)
@@ -4898,7 +4905,7 @@ def advisory_run(repo: Path, ranges: list, summary: str | None) -> None:
         print(advisory_annotation(finding), flush=True)
     if len(findings) > ADVISORY_ANNOTATIONS:
         print(f"prepush-gate: advisory: {len(findings) - ADVISORY_ANNOTATIONS} more finding(s) not annotated", flush=True)
-    _summary(summary, rows)
+    _advisory_report(summary, ranges, rows)
 
 
 def advisory_seconds() -> float:
@@ -4924,11 +4931,16 @@ def advisory_start(repo: Path, base: str | None, head: str):
         return None
 
 
-def advisory_finish(started, summary: str | None, seconds: float) -> None:
+def advisory_incomplete(summary: str | None, ranges: list, reason: str) -> None:
+    _advisory_report(summary, ranges, [(name, "incomplete", f"incomplete: {reason}") for name in ADVISORY_LAYERS])
+
+
+def advisory_finish(started, summary: str | None, seconds: float, ranges: list) -> None:
     """Wait for the advisory child until SECONDS after it started. Past that: SIGTERM then SIGKILL to its whole
     process group, reap it, and print one "timed out" warning. Returns nothing: the gate's exit code never depends
     on the child (Codex review of #40811: a stalled child joined at interpreter exit ran into the gate's watchdog)."""
     if started is None:
+        advisory_incomplete(summary, ranges, "advisory child did not start")
         return
     process, t0 = started
     try:
@@ -4952,13 +4964,14 @@ def advisory_finish(started, summary: str | None, seconds: float) -> None:
         except subprocess.TimeoutExpired:
             pass
         safe_print(f"::warning title=prepush advisory timed out::the hook-only checks gave no result in {seconds:g}s and "
-                   "were stopped; this step's result is unchanged. Run the pre-push hook (or prepush-gate.py) locally.",
+                   "were stopped; this step's result is unchanged. Rerun the applicable CI check or the local hook.",
                    flush=True)
-        _summary(summary, [(name, f"incomplete: timed out after {seconds:g}s") for name in ADVISORY_LAYERS])
+        advisory_incomplete(summary, ranges, f"timed out after {seconds:g}s")
         return
     if code != 0:
         safe_print(f"::warning title=prepush advisory incomplete::the advisory pass exited {code}; this step's result is "
                    "unchanged.", flush=True)
+        advisory_incomplete(summary, ranges, f"advisory child exited {code}")
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -5091,8 +5104,8 @@ def _main(argv: list[str] | None = None) -> int:
     for own in ranges:
         log(f"prepush-gate: judging {own.describe()}")
     # Next to the gate, in its own process group; joined (or killed at its deadline) after the gate's own checks.
-    advised = (advisory_start(repo, args.base, args.head) if args.advisory and only is None and not args.pre_push
-               else None)
+    advisory_requested = args.advisory and only is None and not args.pre_push
+    advised = advisory_start(repo, args.base, args.head) if advisory_requested else None
     # Local only: CI runs this script too (--commits, and --base/--head on pull requests), and must gain no gate.
     local_only = (not args.no_guardrails and not backup_push and not os.environ.get("GITHUB_ACTIONS")
                   and only is None)
@@ -5105,7 +5118,8 @@ def _main(argv: list[str] | None = None) -> int:
         # The highlights run where SwiftFormat runs: the hook and a plain local run, never CI or a merge-time gate.
         found_any += gate_own(repo, own, only, args.timings, trusted_scripts, swiftformat_layer,
                               highlights_layer=swiftformat_layer)
-    advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds())
+    if advisory_requested:
+        advisory_finish(advised, os.environ.get("GITHUB_STEP_SUMMARY"), advisory_seconds(), ranges)
     if args.pre_push and trusted_scripts:
         stale_hook_warning(repo, trusted_scripts)
     guarded = False

@@ -116,6 +116,7 @@ impl Hub {
             store: Box::new(crate::store::ForkView::new(store)),
             mailbox,
             forum: std::sync::OnceLock::new(),
+            artifacts: std::sync::OnceLock::new(),
             forum_hosted: std::sync::OnceLock::new(),
             sessions: StdMutex::new(HashMap::new()),
             evicted: Default::default(),
@@ -131,6 +132,8 @@ impl Hub {
             rows: Default::default(),
             #[cfg(test)]
             closed_summary_builds: AtomicU64::new(0),
+            #[cfg(test)]
+            cloud_vm_for_test: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             closed_summary_parses: AtomicU64::new(0),
             #[cfg(test)]
@@ -213,7 +216,7 @@ impl Hub {
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
-            probed_binaries: StdMutex::new(HashMap::new()),
+            probe_stamps: Default::default(),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,
@@ -386,6 +389,7 @@ impl Hub {
             trust_waits: Default::default(),
             outbox: Default::default(),
             outbox_attempts: tokio::sync::Semaphore::new(8),
+            inbox_reads: tokio::sync::Semaphore::new(super::inbox::reader::SLOTS),
             ssh_carry_cooldown: Default::default(),
             mesh: Default::default(),
             mesh_relay: Default::default(),
