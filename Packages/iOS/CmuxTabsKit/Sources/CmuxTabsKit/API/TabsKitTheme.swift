@@ -94,6 +94,12 @@ public struct TabsKitTheme: Sendable {
         /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
         /// only what sits between them: the paged strip or the address. Top bar only.
         public var hostBar: Bool = false
+        /// The host hides every bar under the kit while it shows (the root tab bar of a stack the kit
+        /// is pushed on), so the kit's bottom inset is the window's own (the home indicator's) from the
+        /// first frame. Without it a pushed page's first layout passes still counted the tab bar the
+        /// push was hiding: the accessory sat 49 pt high for a frame, and a page that centers on the
+        /// room above it (the new-chat prompt) glided 25 pt down through the push.
+        public var ownsBottomEdge: Bool = false
         /// The host keeps the native row but delegates the two buttons to the
         /// strip so all three pieces of glass share the page's appearance.
         public var stripButtonIDs: (exit: String, tabs: String)?
