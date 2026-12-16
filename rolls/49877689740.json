@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49877689740",
+  "recorded_at": "2026-12-16T19:08:10Z",
+  "reason": "cmux-tui 41f456df8b2d changes the image's cmux-tui (pinned 910968f31aa8)",
+  "dry_run": false,
+  "cmux_tui": "41f456df8b2d67bdb3c106a131171cbce6fcd91b",
+  "fixes": [
+    {
+      "sha": "7986aa36a4a0dcc1364e564bc8f87d9d074f39ed",
+      "mergedAt": "2026-12-16T18:27:19Z",
+      "subject": "measure: the pack-update-seal bench runs its test, fails loud, counts re-hashed segments (#85756)"
+    },
+    {
+      "sha": "2346b0a5894e142080a5d87ae86275e485cdc4d4",
+      "mergedAt": "2026-12-16T18:25:56Z",
+      "subject": "cmux-next checks: a script name is not a retry prompt; agent-choice errors say why (#85865)"
+    },
+    {
+      "sha": "02d0d1a283c35b347007bccc04c4f53895a73906",
+      "mergedAt": "2026-12-16T18:25:47Z",
+      "subject": "worktree-care tests: short socket folders and no detached git maintenance (#85862)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T19:08:10Z",
+    "snapshot_id": "sh-bdd18363e97741729edaab7466861234",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49877689740): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ed967a002c4e6be43a34a247857ba0673354ceb1",
+    "image": "cloud-native-auto-41f456df-49877689740-1",
+    "revision": "ci-49877689740-1",
+    "at": "2026-12-16T19:08:10Z"
+  },
+  "rolled_back": false
+}
