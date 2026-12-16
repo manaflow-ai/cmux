@@ -73,6 +73,8 @@ fn enrich_route_view(
                     Some(super::accounts::codex_login(path))
                 } else if route.serves("claude") && !route.serves("codex") {
                     Some(super::accounts::claude_login(Some(path)))
+                } else if route.serves("antigravity") {
+                    Some(super::accounts::antigravity_login(path))
                 } else {
                     None
                 };

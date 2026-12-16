@@ -915,7 +915,7 @@ export function InlineAddAccountDrawer({
         if (ok) onClose();
       });
     };
-    if (googleInPlace) accountSignIn.begin("antigravity", null, terminal);
+    if (googleInPlace) accountSignIn.begin("antigravity", null, () => setLocalError(userMessage(null, SETTINGS_SENTENCES)));
     else terminal();
   };
 
