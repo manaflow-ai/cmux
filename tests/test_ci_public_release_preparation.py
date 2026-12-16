@@ -1,5 +1,7 @@
 """Exercise intended tag resolution and signed handoff receipts without publishing."""
 import json
+import os
+import plistlib
 from pathlib import Path
 import sys
 import tempfile
@@ -54,7 +56,8 @@ class Prepare(unittest.TestCase):
                     CFBundleVersion="118", SUFeedURL=f"https://github.com/{prep.REPO}/releases/latest/download/appcast.xml",
                     CMUXRemoteDaemonManifestJSON=json.dumps(dict(releaseTag="v2.0.1", releaseURL=base)))
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
+            folder = Path(tmp) / "release-handoff"
+            folder.mkdir()
             (folder/"cmux-macos.dmg").write_bytes(b"fixture")
             xml = f"""<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
 <item><sparkle:version>118</sparkle:version>
@@ -66,6 +69,25 @@ class Prepare(unittest.TestCase):
             self.assertEqual((result["source"], result["run"], result["attempt"], result["artifact_id"]),
                              ("a"*40, "23", "2", "77"))
             self.assertEqual(result["assets"]["cmux-macos.dmg"]["size"], 7)
+            plist = Path(tmp) / "Info.plist"
+            plist.write_bytes(plistlib.dumps({**info, "SUPublicEDKey": "key"}))
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(tmp)
+            for draft in ("", "19"):
+                env = dict(self.env, PRIMARY="arm64", PREPARE_DRAFT=draft, GH_TOKEN="test")
+                with patch.object(prep, "APP", plist), patch.object(sys, "argv", ["prepare", "record"]), \
+                        patch.object(prep, "validate", return_value="v2.0.1"), patch.object(prep.subprocess, "run") as run:
+                    prep.main(env)
+                    self.assertEqual(run.call_count, 2 if draft else 1)
+                    swift = run.call_args_list[0]
+                    self.assertEqual(swift.args[0][-2:], ["key", "fixture"])
+                    self.assertNotIn("GH_TOKEN", swift.kwargs["env"])
+                    if draft:
+                        self.assertEqual(run.call_args.args[0][-4:],
+                                         ["--release-id", draft, "--immutable", "release-handoff/cmux-macos.dmg"])
+                    saved = json.loads(Path("release-receipt.json").read_bytes())
+                    self.assertEqual(saved["draft"], draft)
+                    self.assertEqual(saved["assets"], result["assets"])
             with patch.dict(info, CMUXRemoteDaemonManifestJSON=info["CMUXRemoteDaemonManifestJSON"].replace(
                     "v2.0.1", "rc/v2.0.1-latest")), self.assertRaisesRegex(ValueError, "identity"):
                 record()

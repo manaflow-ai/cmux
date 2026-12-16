@@ -100,7 +100,10 @@ def main(env):
     tag = validate(env)
     if sys.argv[1] == "check":
         return
-    record, files = receipt(env, plistlib.loads(APP.read_bytes()), Path("release-handoff"),
+    require(sys.argv[1] == "record" and re.fullmatch("[1-9][0-9]*", env["PACKAGE_ID"])
+            and re.fullmatch("(?:sha256:)?[0-9a-f]{64}", env["PACKAGE_DIGEST"]), "invalid package pin")
+    info = plistlib.loads(APP.read_bytes())
+    record, files = receipt(env, info, Path("release-handoff"),
                             env["PRIMARY"] == env["RELEASE_VARIANT"], tag)
     # Check the actual DMG against the public key in the signed app before any draft upload.
     signature = ET.fromstring(record["feed"]).find("./channel/item/enclosure").attrib[SPARKLE + "edSignature"]
@@ -116,6 +119,7 @@ guard let sig = Data(base64Encoded: args[3]), key.isValidSignature(sig, for: byt
     record["verified_at"] = int(time.time())
     start = time.monotonic()
     if record["draft"]:
+        validate(env)
         command = [sys.executable, "-I", "scripts/ci/publish-release-assets.py", "--repo", REPO,
                    "--release-id", record["draft"]]
         for file in files:
