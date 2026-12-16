@@ -213,9 +213,9 @@ def main() -> int:
     for name, lines in consoles.items():
         launches = parse(lines)
         if not launches:
+            # One phone without traces does not hide the others' timings; none with any is no data.
             print(f"[{name}] no launch-trace lines: did the app start with the probe?", file=sys.stderr)
-            if not args.parse:
-                return 2
+            continue
         summary = summarize(launches)
         results[name] = {"launches": launches, "summary": summary}
         print(f"{name}:\n{report(summary)}")
@@ -226,6 +226,8 @@ def main() -> int:
         print(f"results: {args.out / 'results.json'}")
     for failure in failures:
         print(f"OVER BUDGET {failure}", file=sys.stderr)
+    if not results:
+        return 2
     return 1 if failures else 0
 
 
