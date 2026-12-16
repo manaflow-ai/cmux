@@ -455,6 +455,7 @@ jobs:
           TICK_SCAN_SECONDS: "180"
           TICK_WALK_MAX_COMMITS: "400"
           READY_SHA: ${{ inputs.ready_sha }}
+          WORKFLOW_ONLY: ${{ steps.rolling.outputs.workflow_only }}
         run: |
           set -euo pipefail
           tick_root="$PWD"
@@ -526,11 +527,13 @@ jobs:
           #    main's promote job admits (a landing's request lacks it), so
           #    every revision's dispatch is marked here.
           if [[ "${1:-} ${2:-} ${3:-}" == "workflow run nightly.yml" ]]; then
+            prefix="tick:"
+            [[ "${WORKFLOW_ONLY:-}" == true ]] && prefix="tick:workflow-only:"
             args=()
             for arg in "$@"; do
               # Any form: "-f k=v" (k=v alone), "-fk=v", "--field=k=v", -F, --raw-field.
               if [[ "$arg" == *promote_nightly_next_sha=* && "$arg" != *promote_nightly_next_sha=tick:* ]]; then
-                arg="${arg/promote_nightly_next_sha=/promote_nightly_next_sha=tick:}"
+                arg="${arg/promote_nightly_next_sha=/promote_nightly_next_sha=${prefix}}"
               fi
               args+=("$arg")
             done
