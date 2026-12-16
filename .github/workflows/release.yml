@@ -121,7 +121,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
-          sparse-checkout: "scripts/cmux-next\nscripts/build-ghostty-cli-helper.sh\nscripts/ghostty-zig-version.sh"
+          # Two of these are files: cone mode takes directories only, and git refused
+          # ("scripts/build-ghostty-cli-helper.sh is not a directory") in v2.0.0 run 49855784944.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: "/scripts/cmux-next/\n/scripts/build-ghostty-cli-helper.sh\n/scripts/ghostty-zig-version.sh"
 
       - name: Probe R2 for universal Ghostty CLI helper
         id: probe
