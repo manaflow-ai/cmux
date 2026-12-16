@@ -16,7 +16,6 @@ import base from "../../vite.config";
 import {
   agentPaneCSS,
   readChromeMetrics,
-  readEntryIndex,
   readRevision,
   readSharedFixtures,
   readShippedThemes,
@@ -26,6 +25,7 @@ import { readGoldenLooks } from "../../dev-server/goldenLooks";
 import { jsonDevSourceMap } from "../../dev-server/jsonDevSourceMap.mjs";
 import { packedShikiData } from "../packed-shiki-data.mjs";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, type GhosttyTheme } from "../../src/gallery/theme/ghostty";
+import { LOCALES, PSEUDO_LOCALES } from "../../src/gallery/env";
 import type { GalleryEntry } from "../../src/gallery/format";
 import { loadEntrySources } from "./entries";
 
@@ -97,6 +97,12 @@ export type RenderCardResult = {
   out?: string;
 };
 
+const SUPPORTED_LOCALES = new Set<string>([...LOCALES, ...PSEUDO_LOCALES]);
+
+export function isSupportedGalleryLocale(locale: string): boolean {
+  return SUPPORTED_LOCALES.has(locale);
+}
+
 const webviewsRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const CARD_ENTRY_ID = "\0cmux-gallery-card/entry.tsx";
 const PANE_CSS_PATH = path.join(webviewsRoot, "src/gallery/agent-pane.card.virtual.css");
@@ -151,6 +157,9 @@ export function parseRenderCardArgs(argv: readonly string[]): RenderCardOptions 
     } else if (arg === "--locale") {
       locale = argv[++i] ?? "";
       if (!locale) throw new Error("--locale requires a locale code");
+      if (!isSupportedGalleryLocale(locale)) {
+        throw new Error(`--locale must be one of ${[...SUPPORTED_LOCALES].join(", ")} (got ${JSON.stringify(locale)})`);
+      }
     } else if (arg === "--scheme") {
       const value = argv[++i];
       if (value !== "auto" && value !== "dark" && value !== "light") {
@@ -350,19 +359,19 @@ function selectThemes(darkName: string, lightName: string): { dark: GhosttyTheme
   return { dark, light };
 }
 
-async function resolveEntryFile(entryId: string): Promise<{ relPath: string; absPath: string; host: GalleryHostKind }> {
-  const index = readEntryIndex();
-  const rel = index[entryId];
-  if (rel) {
-    const absPath = path.join(webviewsRoot, rel);
-    const source = fs.readFileSync(absPath, "utf8");
-    const host = detectGalleryHost(source);
-    if (host) return { relPath: rel, absPath, host };
-  }
-  const loaded = await loadEntrySources({ wanted: [entryId], skipBroken: true });
+async function resolveEntryFile(entryId: string): Promise<{
+  relPath: string;
+  absPath: string;
+  host: GalleryHostKind;
+  entry: GalleryEntry;
+}> {
+  const loaded = await loadEntrySources({ wanted: [entryId], skipBroken: false });
   const match = loaded.find((item) => item.entry.id === entryId);
   if (!match) throw new Error(`No gallery entry named ${JSON.stringify(entryId)}.`);
-  return { relPath: match.path, absPath: path.join(webviewsRoot, match.path), host: match.entry.host };
+  const absPath = path.join(webviewsRoot, match.path);
+  const source = fs.readFileSync(absPath, "utf8");
+  const host = detectGalleryHost(source) ?? match.entry.host;
+  return { relPath: match.path, absPath, host, entry: match.entry };
 }
 
 export function resolveHostModulePath(host: Exclude<GalleryHostKind, "native">): string | null {
@@ -389,6 +398,7 @@ function generateVirtualEntry(input: {
   const paneStringsExpr = input.needsPaneCss ? "installPaneStrings" : "undefined";
   const bootConfig = {
     initialVariant: input.options.variant,
+    locale: input.options.locale,
     initialScheme: input.options.scheme,
     darkThemeName: input.options.darkTheme,
     lightThemeName: input.options.lightTheme,
@@ -504,6 +514,14 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
   const checkout = readCardSourceState(webviewsRoot);
   ensureGeneratedStrings();
   const resolved = await resolveEntryFile(options.entry);
+  const variantNames = Object.keys(resolved.entry.variants);
+  const selectedVariant = options.variant ?? variantNames[0];
+  if (!selectedVariant) throw new Error(`Gallery entry ${options.entry} defines no variants.`);
+  if (!Object.hasOwn(resolved.entry.variants, selectedVariant)) {
+    throw new Error(
+      `Gallery entry ${options.entry} has no variant ${JSON.stringify(selectedVariant)}. Available variants: ${variantNames.join(", ")}`,
+    );
+  }
   if (resolved.host === "native") {
     throw new Error(
       `${options.entry} is a native Swift view entry (host: "native"); use Prototypes/UiLayerHost (RFD 0285) for Swift views.`,
@@ -591,7 +609,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
 
   return {
     entry: options.entry,
-    variant: options.variant ?? "(default)",
+    variant: selectedVariant,
     title: cardTitle,
     host: resolved.host,
     html: assembled.html,
