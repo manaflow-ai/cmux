@@ -268,14 +268,14 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since, snapshot } => {
+        Command::ListWorkspaces { known, limit, after, since, snapshot, have } => {
             let capped = limit.is_none() && writer.whole_list_capped();
-            let reply = match since {
-                Some(since) => cmd_workspaces::list_workspaces_delta(
+            let reply = match cmd_workspaces::CatchUp::of(&since, &have, limit) {
+                Some(asked) => cmd_workspaces::list_workspaces_catch_up(
                     mux,
                     client,
                     writer.lines_written(),
-                    &since,
+                    asked,
                     limit.is_some(),
                     writer.row_shape(),
                     &writer.list_snapshots,
@@ -404,10 +404,11 @@ fn dispatch_command(
         Command::MintTerminalRendererByTerminal { terminal, ttl_ms } => {
             cmd_terminals::mint_terminal_renderer_by_terminal(mux, client, terminal, ttl_ms)
         }
-        Command::ResolveTerminal { terminal_id } => {
-            cmd_terminals::resolve_terminal(mux, terminal_id)
+        Command::ResolveTerminal { terminal_id, tab } => {
+            cmd_terminals::resolve_terminal(mux, terminal_id, tab)
         }
-        Command::CloseTerminal { terminal_id, terminal_incarnation, mutation } => {
+        Command::CloseTerminal { terminal_id, tab, terminal_incarnation, mutation } => {
+            let terminal_id = cmd_terminals::terminal_named(mux, terminal_id, tab)?;
             cmd_terminals::close_terminal(mux, client, terminal_id, terminal_incarnation, mutation)
         }
         Command::SetTerminalIdlePolicy { surface, terminal_id, idle_close_seconds } => {

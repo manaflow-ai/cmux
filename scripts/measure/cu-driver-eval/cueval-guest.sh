@@ -3,7 +3,10 @@
 # 3 trials, arm cmux-cu, claude opus) inside a cu-driver-bench VM (cu-driver-bench.sh suite=cueval),
 # in the console user's login session (guest-start.sh starts it as a LaunchAgent). The route stage has
 # already put the pinned Claude Code at /opt/homebrew/bin/claude, its managed settings on the route.
-#   cueval-guest.sh [trials=N] [tasks=a,b] [cu_cli=SHA] [ARG...]     (reps=, drivers=, electron= are ignored)
+#   cueval-guest.sh [trials=N] [tasks=a,b] [cu_cli=SHA] [agent=0|1] [ARG...]   (reps=, drivers=, electron= are ignored)
+# Before the agent tier it runs cueval's no-model tiers against the same Nightly: `cueval tools` (every tool
+# case, agent_cursor_visible among them) and `cueval multi-agent` (leases off and on, parallel-no-thrash),
+# into cueval/tool-tier.jsonl and multi-agent.jsonl. agent=0 (the bench's route did not answer) runs only those.
 # cu_cli=SHA: the agent's Computer Use MCP server is ~/cu-eval/engines/cu-cli/acpmux computer-use-mcp
 # (built at SHA on the worker, cu-driver-bench.sh cu_cli=) against the Nightly's daemon and worker.
 # It installs the newest cmux NEXT Nightly from its feed, grants it, bash and the pinned Python TCC
@@ -11,16 +14,18 @@
 # other than the prereg's run unregistered (--split all needs a prereg, so they use --split dev).
 # Writes ~/cu-eval/artifacts/cu-driver-eval/cueval/{results,calls}.jsonl and cu-driver-eval.tgz.
 set -uo pipefail
-trials=3 tasks="" cu_cli=""
+trials=3 tasks="" cu_cli="" agent=1
 for arg in "$@"; do
   case "$arg" in
     trials=*) trials="${arg#trials=}" ;;
     tasks=*) tasks="${arg#tasks=}" ;;
     cu_cli=*) cu_cli="${arg#cu_cli=}" ;;
+    agent=*) agent="${arg#agent=}" ;;
   esac
 done
 [[ "$trials" =~ ^[0-9]{1,2}$ && "$tasks" =~ ^[a-z0-9,-]*$ ]] || { echo "cueval-guest.sh: trials= is a number, tasks= a comma list" >&2; exit 2; }
 [[ -z "$cu_cli" || "$cu_cli" =~ ^[0-9a-f]{40}$ ]] || { echo "cueval-guest.sh: cu_cli= is a full sha" >&2; exit 2; }
+[[ "$agent" == 0 || "$agent" == 1 ]] || { echo "cueval-guest.sh: agent= is 0 or 1" >&2; exit 2; }
 root="${CU_DRIVER_EVAL_ROOT:-$HOME/cu-eval}"
 here="$root/scripts/measure/cu-driver-eval"
 out="$root/artifacts/cu-driver-eval"
@@ -142,9 +147,38 @@ if [[ -n "$cu_cli" ]]; then
   cu_command="[\"$bridge\"]"
 fi
 
-note "cueval"
 export PATH="$app/Contents/Resources/bin:/opt/homebrew/bin:$PATH" CUEVAL_CMUX_BIN="$cli" CUEVAL_CMUX_TAG=nightly
 export CUEVAL_CMUX_CU_COMMAND="$cu_command" CUEVAL_CLAUDE=/opt/homebrew/bin/claude
+
+note "tiers"
+# No model: the tool tier (each tool against the fixtures, the agent cursor on screen) and the multi-agent
+# tier (two scripted agents, leases off and on, parallel-no-thrash). A failing case is a result, not a stop.
+tiers_status=0
+for tier in tools multi-agent; do
+  t0=$(date +%s)
+  (cd "$root/evals/computer-use" && "$py" -m cueval "$tier" --arm cmux-cu --out "$work/tiers") || tiers_status=1
+  echo "cueval $tier exited after $(( $(date +%s) - t0 )) s"
+done
+cp "$work/tiers/tool-tier.jsonl" "$work/tiers/multi-agent.jsonl" "$out/cueval/" 2>/dev/null
+"$py" -I - "$out/cueval" <<'EOF'
+import json, os, sys
+for name in ("tool-tier", "multi-agent"):
+    path = os.path.join(sys.argv[1], name + ".jsonl")
+    if not os.path.isfile(path):
+        print(f"{name}: no rows")
+        continue
+    rows = [json.loads(line) for line in open(path) if line.strip()]
+    scored = [r for r in rows if not r.get("skipped")]
+    failed = [r.get("case") or r.get("scenario") for r in scored if not r.get("ok")]
+    print(f"{name}: {sum(bool(r.get('ok')) for r in scored)}/{len(scored)} ok, {len(rows) - len(scored)} skipped; failed: {failed}")
+EOF
+if [[ "$agent" == 0 ]]; then
+  echo "agent=0: the agent tier does not run (the route did not answer)"
+  finish
+  exit "$tiers_status"
+fi
+
+note "cueval"
 args=(--arms cmux-cu --agent claude --model opus --trials "$trials" --out "$work/out")
 if [[ "$trials" == 3 && -z "$tasks" ]]; then
   # The registered run is exactly the prereg's task_ids. Read them by absolute path: this shell is not in
@@ -170,5 +204,17 @@ cp "$work/out/api-errors.jsonl" "$out/cueval/" 2>/dev/null  # trials the model A
 # each trial's agent stream (images already stripped to their sizes), so a failed trial's cause is readable
 [[ -d "$work/out/logs" ]] && cp -R "$work/out/logs" "$out/cueval/logs" 2>/dev/null
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
+# A run that put a permission prompt on the screen is invalid, whatever the trials scored: tccd's log
+# since the run began says which app asked for which service (tcc_prompts.py). Safari's silent
+# preflights are not prompts.
+sudo -n log show --start "$(date -r "$started" '+%Y-%m-%d %H:%M:%S')" --style compact --info --debug \
+  --predicate 'subsystem == "com.apple.TCC"' >"$out/cueval/tcc.log" 2>&1
+tcc_json=$(python3 -I "$here/tcc_prompts.py" "$out/cueval/tcc.log" "$out/cueval/results.jsonl" 2>"$out/cueval/tcc-reason.txt")
+tcc_rc=$?
+printf '%s\n' "$tcc_json" >"$out/cueval/tcc-prompts.json"
+if [[ "$tcc_rc" == 6 ]]; then
+  finish "INVALID RUN: a permission prompt was requested: $(cat "$out/cueval/tcc-reason.txt") (cueval/tcc-prompts.json, cueval/tcc.log)"
+  exit 6
+fi
 finish
 exit $status

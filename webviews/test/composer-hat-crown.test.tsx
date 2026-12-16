@@ -438,11 +438,46 @@ describe("Leading Pair composer crown", () => {
       expect(bar().hasAttribute("data-done")).toBe(false);
       expect(bar().getAttribute("data-status")).toBe("running");
 
-      // The turn ended: now the run is over and the check shows.
+      // The turn ended: the bar marks itself done without drawing a redundant single top-level checkmark beside the tools divider.
       await render(false);
-      expect(bar().querySelector("[data-done-check]")).not.toBeNull();
+      expect(bar().querySelector("[data-done-check]")).toBeNull();
       expect(bar().hasAttribute("data-done")).toBe(true);
       expect(bar().getAttribute("data-status")).toBe("done");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  test("all-done multi-item hat omits the single top-level checkmark while keeping per-row checkmarks", async () => {
+    const doneAgents = [
+      makeAgent("a1", "Check tests", { state: "completed", startedAt: now - 54_000, endedAt: now }),
+      makeAgent("a2", "Audit layout", { state: "completed", startedAt: now - 292_000, endedAt: now }),
+      makeAgent("a3", "Verify icons", { state: "completed", startedAt: now - 37_000, endedAt: now }),
+    ];
+    const host = dom.window.document.getElementById("root")!;
+    const root = createRoot(host);
+    scope.cmuxExperiments = {};
+    resetTrayOpenMemory();
+    try {
+      await act(async () =>
+        root.render(
+          createElement(SubagentTray, {
+            items: trayItems(doneAgents, [], [], false),
+            finished: finishedTrayItems(doneAgents, []),
+            working: false,
+            waiting: new Set<string>(),
+            onOpen: () => {},
+          }),
+        ),
+      );
+      const bar = host.querySelector<HTMLElement>(".acpmux-crown__bar")!;
+      expect(bar.getAttribute("data-status")).toBe("done");
+      expect(bar.querySelector("[data-done-check]")).toBeNull();
+      // Expand the hat and verify each finished row still shows its own checkmark.
+      await act(async () => bar.querySelector<HTMLButtonElement>(".acpmux-crown__head-btn")!.click());
+      const rows = [...host.querySelectorAll<HTMLElement>(".acpmux-crown__row")];
+      expect(rows.length).toBe(3);
+      for (const row of rows) expect(row.querySelector("[data-done-check]")).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
     }

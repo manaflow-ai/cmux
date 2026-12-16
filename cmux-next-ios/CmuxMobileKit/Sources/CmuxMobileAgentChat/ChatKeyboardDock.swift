@@ -290,7 +290,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             begin: { [weak self] in self?.holdForDisclosure() },
             end: { [weak self] in self?.endFoldHold() },
             swap: { [weak self] in self?.list.showSettlingRows() },
-            resize: { [weak self] in self?.list.resizeForFold() }
+            resize: { [weak self] in self?.list.resizeForFold() },
+            snap: { [weak self] in self?.list.showSettlingRows() }
         )
         if let dock {
             dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in }
@@ -577,6 +578,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var keyboardPinApplies: Bool {
         let frame = view.keyboardLayoutGuide.layoutFrame
         return frame.width >= view.bounds.width - 1 && frame.maxY >= view.bounds.maxY - 1
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        #if DEBUG
+        // The bench's `open` pass measures the chat from its first frame on screen.
+        if ChatScrollBench.isRequested { ChatScrollBench.appearing(benchPort()) }
+        #endif
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -2565,7 +2574,21 @@ extension ChatTranscriptController {
             topBusy: { [weak self] in
                 self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
             },
-            topHolding: { [weak self] in self?.topWait != nil })
+            topHolding: { [weak self] in self?.topWait != nil },
+            foldables: { [weak self] in
+                guard let self else { return [] }
+                return self.list.visibleRowIDs.filter { self.list.row($0).map(ChatScrollBench.isLongBody) ?? false }
+            },
+            foldOpen: { [weak self] id in self?.surface.disclosures.isOpen(ChatScrollBench.foldKey(id)) ?? false },
+            toggleFold: { [weak self] id in
+                guard let self else { return }
+                let key = ChatScrollBench.foldKey(id), disclosures = self.surface.disclosures
+                let open = disclosures.isOpen(key) ?? false
+                // A long message's Show more snaps as its button does (`ChatLongBody`); the rest spring.
+                let snaps = self.list.row(id).map(ChatScrollBench.snapsFold) ?? false
+                toggleDisclosure(self.list.context.foldHold, key: key, in: disclosures, snaps: snaps) { disclosures.set(key, !open) }
+            },
+            keyboard: { [weak self] up in self?.surface.composerFocused = up })
     }
 
     /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,

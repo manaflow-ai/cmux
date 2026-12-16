@@ -2116,7 +2116,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 if forced.remove(row.id) != nil, !changed.contains(row.id) { changed.append(row.id) }
                 let revision = revisions[row.id] ?? 0
                 let fold = lookup.fold(row)
-                var estimate = row.estimatedHeight(width: width)
+                // The guess only when nothing knows the row's height: it reads the row's whole text
+                // (a 40 KB notice split into lines on every reload; verifier 003's expand profile).
+                var estimate: CGFloat?
                 var exact = false
                 if let steady {
                     let hosted = steadyHosted(row, revision: revision)
@@ -2149,8 +2151,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     }
                 }
                 turnIDs.append(row.id)
-                turnItems.append(.init(id: row.id, revision: revision, gap: row.gap, estimate: estimate, exact: exact,
-                                       fold: fold))
+                turnItems.append(.init(id: row.id, revision: revision, gap: row.gap,
+                                       estimate: estimate ?? row.estimatedHeight(width: width), exact: exact, fold: fold))
                 turnRows.append(row)
             }
             if holdable.contains(turn.turnID) {
@@ -3047,10 +3049,21 @@ final class ChatRowLookup {
             // A running edit draws as its tool row.
             hasher.combine(disclosures.isOpen("diff-\(call.id)"))
             hasher.combine(disclosures.isOpen("tool-\(call.id)"))
+        case .incoming(let incoming, _, _):
+            Self.combineLongFolds(incoming, rowID: row.id, disclosures, into: &hasher)
+        case .steer(let message) where message.incoming != nil:
+            Self.combineLongFolds(message.incoming!, rowID: row.id, disclosures, into: &hasher)
         default:
             hasher.combine(disclosures.isOpen("code-\(row.id)"))
         }
         return hasher.finalize()
+    }
+
+    /// How far a notice's long body is open (`ChatLongBody`); only a notice folds.
+    private static func combineLongFolds(_ incoming: AgentIncoming, rowID: String, _ disclosures: ChatDisclosures,
+                                         into hasher: inout Hasher) {
+        guard incoming.isNotice, incoming.messages.count == 1 else { return }
+        hasher.combine(ChatLongFold.level(rowID: rowID, in: disclosures))
     }
 
     /// Drawn natively: a native kind in its resting state (an open tool row, group or thought

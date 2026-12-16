@@ -59,6 +59,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public private(set) var surface: Int
     /// The Mac terminal's durable id (`terminal_id`, `term_…`), when known.
     public private(set) var terminalID: String?
+    /// The tab's durable id (`tab_resource_id`) when the Mac's list names no terminal for it (the
+    /// second slim row, `list-workspaces-slim-v2`): a reattach asks where the tab is by it.
+    public private(set) var tabResourceID: String?
     /// The run of the Mac's daemon in which ``surface`` named ``terminalID`` (`generation`: of the
     /// list the tab was opened from, or of the Mac's last `resolve-terminal` answer). A daemon
     /// that restarted numbers its surfaces again, so the number alone may name another terminal:
@@ -392,6 +395,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public init(
         surface: Int,
         terminalID: String? = nil,
+        tabResourceID: String? = nil,
         programName: String = "zsh",
         clientInfo: [String: String] = [:],
         clock: any Clock<Duration> = ContinuousClock(),
@@ -402,8 +406,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     ) {
         self.surface = surface
         self.terminalID = terminalID
+        self.tabResourceID = terminalID == nil ? tabResourceID : nil
         self.generation = generation
-        self.fromKept = fromKept && terminalID != nil
+        self.fromKept = fromKept && (terminalID != nil || self.tabResourceID != nil)
         self.clock = clock
         instants = ClockInstants(clock)
         lineParser = DaemonTerminalEventParser(surface: surface)
@@ -754,11 +759,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     }
 
     /// The Mac's list named this tab: `terminalID` is the terminal it shows there (nil: the list
-    /// gives none). The end of ``fromKept``.
-    public func listed(terminalID listed: String?, generation run: String? = nil) {
+    /// gives none, and names the tab by `tabResourceID` when it has one). The end of ``fromKept``.
+    public func listed(terminalID listed: String?, tabResourceID tab: String? = nil, generation run: String? = nil) {
         guard fromKept else { return }
         fromKept = false
         terminalID = listed
+        tabResourceID = listed == nil ? tab : nil
         generation = run
         guard waitsForList else { return }
         waitsForList = false
@@ -773,7 +779,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         attachRetries = 0
         self.client = nil
         Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "kept terminal not confirmed") }
-        log.notice("surface \(self.surface, privacy: .public): kept terminal \(self.terminalID ?? "-", privacy: .public) not confirmed here (\(String(describing: answer), privacy: .public)): waiting for the list")
+        log.notice("surface \(self.surface, privacy: .public): kept terminal \(self.terminalID ?? self.tabResourceID ?? "-", privacy: .public) not confirmed here (\(String(describing: answer), privacy: .public)): waiting for the list")
         onKeptStale?()
         if handler != nil, !ended { handler?(.connection(connectionState)) }
     }
@@ -793,6 +799,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         /// of an attach (`attach-identity-v1`) is sent it and refuses a stale number; only a Mac
         /// older than that is attached by number.
         case unknown
+    }
+
+    /// What `resolve-terminal` is asked with: the terminal's id, else the tab's.
+    nonisolated static func resolveParams(terminalID: String?, tabResourceID: String?) -> [String: String]? {
+        if let terminalID { return ["terminal_id": terminalID] }
+        return tabResourceID.map { ["tab": $0] }
     }
 
     static func resolved(_ reply: Data) -> Resolved {
@@ -834,12 +846,19 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Asks the Mac where the terminal is by its durable id and follows it: a daemon that
     /// restarted numbers its surfaces again, and the old number may now name another terminal.
     private func place(of terminalID: String, on client: DaemonClient) async throws -> Placed {
-        let reply = try await client.request("resolve-terminal", params: ["terminal_id": terminalID])
+        try await place(terminalID: terminalID, tabResourceID: nil, on: client)
+    }
+
+    /// ``place(of:on:)`` by the terminal's id, or by the tab's when the Mac's list names no
+    /// terminal for it (``resolveParams(terminalID:tabResourceID:)``).
+    private func place(terminalID: String?, tabResourceID: String?, on client: DaemonClient) async throws -> Placed {
+        guard let named = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID) else { return .cannotSay }
+        let reply = try await client.request("resolve-terminal", params: named)
         guard self.client === client else { return .ended }
         switch Self.resolved(reply) {
         case .surface(let now):
             if now != surface {
-                log.notice("surface \(self.surface, privacy: .public): terminal \(terminalID, privacy: .public) is now surface \(now, privacy: .public)")
+                log.notice("surface \(self.surface, privacy: .public): terminal \(self.terminalID ?? self.tabResourceID ?? "-", privacy: .public) is now surface \(now, privacy: .public)")
                 surface = now
                 lineParser = DaemonTerminalEventParser(surface: now)
             }
@@ -936,10 +955,16 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// against a daemon without `attach-replay-history-rows-v1`.
     /// Returns whether the fetch was sent (its reset and replay follow).
     @discardableResult
-    public func loadOlderHistory() -> Bool {
+    public func loadOlderHistory() -> Bool { loadOlderHistory(holding: 0) }
+
+    /// `held`: the history rows the screen holds now. The allowance is counted from the
+    /// terminal's end, which moved on by every row written since this attach: the fetch asks
+    /// for the rows held and ``historyChunkRows`` more, so it always reaches above them.
+    @discardableResult
+    public func loadOlderHistory(holding held: Int) -> Bool {
         guard attached, !attaching, replacing == nil, tailReplay, historyRowsOmitted > 0,
               let allowance = historyAllowance, inputInFlight == 0, let client else { return false }
-        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : allowance + Self.historyChunkRows
+        historyAllowance = historyRowsOmitted <= Self.historyChunkRows ? nil : max(allowance, held) + Self.historyChunkRows
         log.notice("surface \(self.surface, privacy: .public): older history asked (\(self.historyRowsOmitted, privacy: .public) rows on the Mac, next allowance \(self.historyAllowance.map(String.init) ?? "all", privacy: .public))")
         replacing = client
         Task { await attach() }
@@ -1020,11 +1045,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // daemon that restarted numbers its surfaces again, and the old
             // number may now name another terminal (defect 2 of
             // verify/transport-verify-20261019.md).
-            if let terminalID, fromKept {
+            if fromKept, let kept = Self.resolveParams(terminalID: terminalID, tabResourceID: tabResourceID) {
                 // Made from what the phone kept, before the list: the Mac says where that terminal
                 // is, and only "on this surface" attaches. Moved, gone, exited, not yet on a
                 // surface, or a daemon that cannot say: the list decides, as it did before.
-                let reply = try await client.request("resolve-terminal", params: ["terminal_id": terminalID])
+                // Asked by the terminal's id, else by the tab's (kept from a list that names no terminal).
+                let reply = try await client.request("resolve-terminal", params: kept)
                 guard self.client === client else { return }
                 // The list named the tab while the Mac answered: the attach below is the list's.
                 if fromKept {
@@ -1036,9 +1062,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     if let run = Self.generation(in: reply) { generation = run }
                     confirmed = true
                 }
-            } else if let terminalID, everAttached || attachRetries > 0 {
+            } else if terminalID != nil || tabResourceID != nil, everAttached || attachRetries > 0 {
+                // By the terminal's id, else by the tab (a list that names no terminal; a daemon
+                // without `terminal-by-tab-v1` refuses the field: the Mac cannot say, attach by number).
                 asked = true
-                switch try await place(of: terminalID, on: client) {
+                switch try await place(terminalID: terminalID, tabResourceID: tabResourceID, on: client) {
                 case .ended: return
                 case .confirmed: confirmed = true
                 case .cannotSay: break
@@ -2388,9 +2416,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Whether a session attaches again on a new link: its surface is still
     /// listed, or its terminal is (on another surface after the Mac's daemon
     /// restarted; the reattach finds it by id). Before the tree is known, yes.
-    nonisolated public static func shouldReattach(surface: Int, terminalID: String?, tree: DaemonTree?) -> Bool {
+    nonisolated public static func shouldReattach(surface: Int, terminalID: String?, tabResourceID: String? = nil, tree: DaemonTree?) -> Bool {
         guard let tree else { return true }
         if tree.surfaces.values.contains(surface) { return true }
+        if let tabResourceID, tree.terminalTabs.values.contains(tabResourceID) { return true }
         guard let terminalID else { return false }
         return tree.terminals.values.contains { $0.resourceID == terminalID || $0.id == terminalID }
     }
