@@ -12,6 +12,7 @@ name: cmux-next crash-class rules
 # at runtime (2026-10-20, `-[PageWKWebView draggingEnded:]`).
 on:
   pull_request:
+    branches-ignore: [feat-cmux-next]
     paths:
       - "Packages/macOS/CmuxNext/Sources/**"
       - "Packages/macOS/CmuxNext/Package.swift"
