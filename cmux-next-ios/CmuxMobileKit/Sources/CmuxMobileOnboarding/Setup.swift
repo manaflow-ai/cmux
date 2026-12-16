@@ -381,7 +381,13 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 .padding(.top, 24)
             }
             .scrollBounceBehavior(.basedOnSize)
+            // Short content sits centered; content taller than the page starts at its top and
+            // stays there as it grows (art that lays out late, large text). Centered alone, a
+            // page centered while short kept that offset when it grew: its art and title were
+            // cut off above and its last lines below (Notifications at accessibility sizes).
             .defaultScrollAnchor(.center, for: .alignment)
+            .defaultScrollAnchor(.top, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .sizeChanges)
             VStack(spacing: 10) { actions() }
                 .padding(.top, 12)
                 .padding(.bottom, 24)
