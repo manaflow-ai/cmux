@@ -41,7 +41,7 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         let look = appearance == .dark ? "dark" : "light"
         let app = XCUIApplication()
         app.launchArguments += [
-            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "50",
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "80",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchThumb", "1", "-CmuxMobileFloodBenchPrefillRows", "4000",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "30",
         ]
@@ -69,46 +69,18 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         }
         hold(2)
         keep("2-reading")
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let label = app.staticTexts["flood-bench.thumb"]
-        // The thumb's frame in screen points.
-        func thumb() -> CGRect? {
-            guard label.waitForExistence(timeout: 5) else { return nil }
-            let numbers = label.label.split(separator: " ").compactMap { Double($0) }
-            guard numbers.count == 4 else { return nil }
-            return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
-        }
-        // A short move of the page: UIKit shows the indicator, and a finger can take it for the moment it shows.
-        func nudge(_ from: CGFloat, _ to: CGFloat) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)),
-                       withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.2)
-        }
-        // A finger held on the thumb until it thickens, then dragged to `y` (screen points) and held there.
-        func drag(_ from: CGRect, toY y: CGFloat) {
-            origin.withOffset(CGVector(dx: from.midX, dy: from.midY))
-                .press(forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: from.midX, dy: y)),
-                       withVelocity: XCUIGestureVelocity(1500), thenHoldForDuration: 0.6)
-        }
-        nudge(0.45, 0.52)
-        hold(0.3)
-        let before = try XCTUnwrap(thumb(), "no scroll indicator after a drag: \(label.exists ? label.label : "no label")")
-        nudge(0.52, 0.45)
         // To the oldest rows.
-        drag(before, toY: 40)
+        let up = try XCTUnwrap(dragThumb(in: app, toY: 40, hold: 0.6), "no scroll indicator after a drag")
         hold(1)
         keep("3-after-the-drag-up")
-        let top = try XCTUnwrap(thumb(), "no scroll indicator after its drag")
-        XCTAssertLessThan(top.midY, before.midY - 100,
-                          "the scroll indicator did not take the finger: its thumb was at \(before) and is at \(top)")
-        nudge(0.45, 0.52)
-        hold(0.3)
-        let high = try XCTUnwrap(thumb(), "no scroll indicator after a drag at the top")
-        nudge(0.52, 0.45)
+        XCTAssertLessThan(up.to.midY, up.from.midY - 100,
+                          "the scroll indicator did not take the finger: its thumb was at \(up.from) and is at \(up.to)")
         // Back down, past the newest rows (the finger ends under the composer, as a person's does).
-        drag(high, toY: app.frame.height - 30)
+        let down = try XCTUnwrap(dragThumb(in: app, toY: app.frame.height - 30, hold: 0.6), "no scroll indicator after a drag at the top")
         hold(1.5)
         keep("4-after-the-drag-down")
+        XCTAssertGreaterThan(down.to.midY, down.from.midY + 100,
+                             "the scroll indicator did not take the finger: its thumb was at \(down.from) and is at \(down.to)")
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
         print("SCRUB_BENCH \(look) \(result.label)")
@@ -133,22 +105,61 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
         }
     }
 
-    /// Older rows arrive under a reader who has stopped: at the oldest row held, and on the way
-    /// to it.
+    /// A finger held on the scroll indicator's thumb until it thickens, then dragged to `y`
+    /// (screen points) and held there. Nil without an indicator; else where the thumb was and is.
+    ///
+    /// UIKit shows the indicator for a moment after the page moves, and a finger takes it only
+    /// while it shows: a short drag of the page first, the thumb's frame read from the bench's
+    /// label (`-CmuxMobileFloodBenchThumb`), another short drag, then the hold. The test runner
+    /// can be slower than the indicator's fade, so a hold that moved the thumb less than 100 pt
+    /// towards `y` is tried again (`tries`; 1 for a caller that cannot tell by the thumb).
+    @MainActor
+    private func dragThumb(in app: XCUIApplication, toY y: CGFloat, hold: TimeInterval, tries: Int = 4) -> (from: CGRect, to: CGRect)? {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let label = app.staticTexts["flood-bench.thumb"]
+        func thumb() -> CGRect? {
+            guard label.waitForExistence(timeout: 5) else { return nil }
+            let numbers = label.label.split(separator: " ").compactMap { Double($0) }
+            guard numbers.count == 4 else { return nil }
+            return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        }
+        func nudge(_ from: CGFloat, _ to: CGFloat) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)),
+                       withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.2)
+        }
+        var last: (from: CGRect, to: CGRect)?
+        for _ in 0..<max(1, tries) {
+            nudge(0.45, 0.52)
+            guard let from = thumb() else { continue }
+            nudge(0.52, 0.45)
+            origin.withOffset(CGVector(dx: from.midX, dy: from.midY))
+                .press(forDuration: 0.7, thenDragTo: origin.withOffset(CGVector(dx: from.midX, dy: y)),
+                       withVelocity: XCUIGestureVelocity(1500), thenHoldForDuration: hold)
+            guard let to = thumb() else { continue }
+            last = (from, to)
+            if (to.midY - from.midY) * (y < from.midY ? -1 : 1) > 100 { break }
+        }
+        return last
+    }
+
+    /// Older rows arrive under a reader who has stopped: a few rows above the prompt, and at the
+    /// oldest row held.
     ///
     /// The session is a build log's (`-CmuxMobileFloodBenchAgentStyle wide`): lines that wrap to
     /// three rows at the phone's width, so a replay is several hundred kilobytes and is parsed
-    /// over more than one display frame. Each answer takes 300 ms (a fetch is four of them), so
-    /// a replay lands more than a second after it was asked for, after the fling that asked.
+    /// over more than one display frame. Each answer takes 400 ms (a fetch is four of them), so
+    /// a replay lands a second and a half after it was asked for: after the short drag that
+    /// asked, and after the scroll indicator's drag to the oldest row held, as in the recording.
     /// Every wrapped row carries its line's number: the line at the top of the page when a
     /// reset comes is the line there when the still goes.
     @MainActor
     func testOlderRowsArriveUnderAReaderAtRest() throws {
         let app = XCUIApplication()
         app.launchArguments += [
-            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "70",
-            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "4000", "-CmuxMobileFloodBenchLinkMs", "300",
-            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentStyle", "wide",
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "90",
+            "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "4000", "-CmuxMobileFloodBenchLinkMs", "400",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentStyle", "wide", "-CmuxMobileFloodBenchThumb", "1",
             "-CmuxMobileFloodBenchAgentLines", "1", "-CmuxMobileFloodBenchAgentHz", "15",
         ]
         app.launch()
@@ -162,27 +173,21 @@ final class TerminalRowsOnScreenWhileStreamingUITests: XCTestCase {
             shot.lifetime = .keepAlways
             add(shot)
         }
-        func drag(_ velocity: XCUIGestureVelocity) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)),
-                       withVelocity: velocity, thenHoldForDuration: 0)
-        }
         let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
         XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
         hold(1.5)
         keep("1-the-screen-alone")
-        // The first pull asks for 2,000 rows; they land after it, on a reader a few rows above the prompt.
-        drag(.slow)
-        hold(3)
+        // A short drag up from the prompt asks for the first 2,000 rows; they land on a reader at rest a few rows above it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                   withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.2)
+        hold(4)
         keep("2-after-the-first-rows")
-        // Up to the oldest row held and a rest there, again and again: each rest takes the next rows in.
-        for round in 0..<6 {
-            for _ in 0..<4 {
-                drag(XCUIGestureVelocity(9000))
-                hold(0.25)
-            }
-            hold(3)
-            keep("3-rest-\(round + 1)")
+        // The scroll indicator dragged to the oldest row held and let go there: the next rows land on a reader at rest at the top.
+        for round in 0..<5 {
+            _ = dragThumb(in: app, toY: 40, hold: 0.1, tries: 1)
+            hold(4)
+            keep("3-rest-at-the-oldest-row-\(round + 1)")
         }
         let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
