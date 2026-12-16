@@ -217,12 +217,10 @@ jobs:
           # missing parent history is fetched. Accept a direct base ancestor immediately, then require
           # every other candidate to be outside the shallow boundary before judging the PR from it.
           merge_base_is_complete() {
-            local candidate="$1" shallow
+            local candidate="$1" git_dir shallow
             [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || return 1
-            shallow="$(git -C pr-head rev-parse --git-path shallow)"
-            if [[ "$shallow" != /* ]]; then
-              shallow="pr-head/$shallow"
-            fi
+            git_dir="$(git -C pr-head rev-parse --absolute-git-dir)"
+            shallow="$git_dir/shallow"
             [[ ! -s "$shallow" ]] || ! grep -Fxq "$candidate" "$shallow"
           }
           merge_base=""
