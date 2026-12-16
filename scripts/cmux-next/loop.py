@@ -3257,11 +3257,16 @@ def lease_allows(lease: dict | None, lease_id: str | None, holder: str | None) -
     return not lease or (bool(holder) and holder == lease.get("holder"))
 
 
-def lease_refusal(p, slot: str, lease_id: str | None, verb: str) -> str:
-    """Why lease_allows said no, in the slot record's own words, from one read of it: classifying the id from one read
-    and naming the holder from an earlier one could say "not leased" while a new holder had just taken the slot."""
+def lease_refusal(p, slot: str, lease_id: str | None, verb: str) -> tuple[str, dict | None]:
+    """Why lease_allows said no, and the live lease it names, both from one read of the slot's record: classifying the
+    id from one read and naming the holder (or returning the lease) from an earlier one could say "not leased" while a
+    new holder had just taken the slot, or name holder y beside x's lease."""
     held = read_lease(p)
     live = held if held and (held.get("expires_at") or 0) > time.time() else None
+    return _lease_refusal_words(slot, held, live, lease_id, verb), live
+
+
+def _lease_refusal_words(slot: str, held: dict | None, live: dict | None, lease_id: str | None, verb: str) -> str:
     if lease_id and not (live and live.get("id") == lease_id):
         why = ("lapsed at " + time.strftime("%H:%M:%SZ", time.gmtime(held.get("expires_at") or 0))
                if held and held.get("id") == lease_id else "unknown on this slot")
@@ -3591,7 +3596,8 @@ def _remote_apply(args) -> int:
     out: dict = {"slot": args.slot, "ok": False, "phases": phases}
     lease = live_lease(p)
     if not lease_allows(lease, getattr(args, "lease", None), getattr(args, "holder", None)):
-        out.update(error=lease_refusal(p, args.slot, getattr(args, "lease", None), "push"), lease=lease)
+        error, now_held = lease_refusal(p, args.slot, getattr(args, "lease", None), "push")
+        out.update(error=error, lease=now_held)
         print(json.dumps(out))
         return EXIT_LEASED
     if lease:
@@ -4989,7 +4995,8 @@ def remote_side(args) -> int:
     if args.op == "rollback":
         lease = live_lease(p)
         if not lease_allows(lease, args.lease, args.holder):
-            out.update(error=lease_refusal(p, args.slot, args.lease, "roll back"), lease=lease)
+            error, now_held = lease_refusal(p, args.slot, args.lease, "roll back")
+            out.update(error=error, lease=now_held)
             print(json.dumps(out), flush=True)
             return 5
     t = time.monotonic()

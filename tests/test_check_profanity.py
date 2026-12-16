@@ -228,6 +228,20 @@ class DiffAndCommitModeTests(RepoTestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("commit ", result.stdout)
 
+    def test_first_parent_range_ignores_commits_merged_from_base(self) -> None:
+        base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "checkout", "-q", "-b", "topic")
+        self.commit({"topic.txt": "clean\n"}, "topic change")
+        git(self.repo, "checkout", "-q", "main")
+        self.commit({"upstream.txt": "clean\n"}, f"upstream {STRONG}")
+        git(self.repo, "checkout", "-q", "topic")
+        git(self.repo, "merge", "-q", "--no-ff", "--no-edit", "main")
+
+        all_parents = run("--repo", str(self.repo), "--commits", f"{base}..HEAD")
+        self.assertEqual(all_parents.returncode, 1)
+        first_parent = run("--repo", str(self.repo), "--commits", f"{base}..HEAD", "--first-parent")
+        self.assertEqual(first_parent.returncode, 0, first_parent.stderr)
+
     def test_one_call_judges_lines_commits_and_title(self) -> None:
         base = git(self.repo, "rev-parse", "HEAD")
         self.commit({"a.txt": "fine\n"}, "clean")
