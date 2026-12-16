@@ -20,7 +20,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -33,7 +36,7 @@ B = "b" * 40
 
 
 def jobs() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    return workflow_jobs.jobs(WORKFLOW)
 
 
 def needs(job: dict) -> list[str]:
@@ -110,7 +113,7 @@ class OneRefPerRun(unittest.TestCase):
         self.assertTrue(set(HANDOFF_JOBS) <= users, sorted(set(HANDOFF_JOBS) - users))
         for name in HANDOFF_JOBS:
             job = all_jobs[name]
-            self.assertEqual(job.get("env", {}).get("PUBLISH_TOOLING"), "${{ github.workspace }}/.publish-tooling/scripts", name)
+            self.assertEqual(workflow_jobs.effective_env(None, job).get("PUBLISH_TOOLING"), "${{ github.workspace }}/.publish-tooling/scripts", name)
             first_checkout = tooling_checkouts(job)[0]
             uses = [i for i, s in enumerate(job["steps"]) if runs_tooling(s)]
             self.assertTrue(uses, name)
@@ -149,11 +152,11 @@ class OneRefPerRun(unittest.TestCase):
         for name in HANDOFF_JOBS:
             job = all_jobs[name]
             self.assertIn("decide", needs(job), name)
-            self.assertEqual(job.get("env", {}).get("CI_INFRA_RUN_REF"), RUN_REF, name)
+            self.assertEqual(workflow_jobs.effective_env(None, job).get("CI_INFRA_RUN_REF"), RUN_REF, name)
 
     def test_every_job_with_the_run_ref_needs_decide(self):
         for name, job in jobs().items():
-            if job.get("env", {}).get("CI_INFRA_RUN_REF"):
+            if workflow_jobs.effective_env(None, job).get("CI_INFRA_RUN_REF"):
                 self.assertIn("decide", needs(job), name)
 
 

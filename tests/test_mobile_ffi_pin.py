@@ -30,6 +30,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -168,9 +171,9 @@ class Workflow(unittest.TestCase):
         self.assertEqual(on["push"]["paths"], [".github/workflows/cmux-mobile-ffi-release.yml"])
         self.assertEqual(sorted(on["workflow_call"]["inputs"]), ["checksum", "run_id", "source"])
         self.assertEqual(sorted(on["workflow_dispatch"]["inputs"]), ["checksum", "run_id", "source"])
-        jobs = release["jobs"]
+        jobs = workflow_jobs.jobs(release)
         for name in ("publish", "repin"):
-            self.assertEqual(jobs[name].get("environment"), "ffi-release", name)
+            self.assertEqual(workflow_jobs.environment_values(jobs[name]), ({"ffi-release"}, set()), name)
             self.assertIn("inputs.source != ''", jobs[name]["if"], name)
             self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", jobs[name]["if"], name)
         self.assertIn("publish-mobile-ffi-repin.sh", json.dumps(jobs["repin"]["steps"]))

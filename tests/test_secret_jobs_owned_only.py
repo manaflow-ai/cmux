@@ -19,11 +19,11 @@ import sys
 import unittest
 from pathlib import Path
 
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runs_on_labels  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 OVERFLOW = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404")
 VARIABLES = {name: OVERFLOW for name in ("CI_OVERFLOW_LINUX", "CI_OVERFLOW_LINUX_L", "CI_OVERFLOW_LINUX_XL")}
@@ -35,21 +35,22 @@ NAMESPACE = re.compile(r"nscloud-")
 def secret_jobs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = path.read_text()
-        doc = yaml.safe_load(text)
-        for name, job in (doc.get("jobs") or {}).items():
-            if not isinstance(job, dict) or "runs-on" not in job:
-                continue
+        for name, job in workflow_jobs.jobs(text).items():
+            labels = workflow_jobs.runs_on_items(job)  # a string, or each label of a list or group
+            if not labels:
+                continue  # a reusable-workflow call: its callee's jobs are read in their own file
             if SECRET.search(json.dumps(job, default=str)):
-                line = next((l for l in text.splitlines() if job["runs-on"] and str(job["runs-on"]) in l), "")
-                yield path.name, name, job["runs-on"], "ephemeral-required" in line
+                written = workflow_jobs.runs_on(job)
+                line = next((l for l in text.splitlines() if written in l), "")
+                yield path.name, name, labels, "ephemeral-required" in line
 
 
 def need_secret_jobs():
     for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-        doc = yaml.safe_load(path.read_text())
-        for name, job in (doc.get("jobs") or {}).items():
-            if isinstance(job, dict) and "cmux-need-secret" in str(job.get("runs-on", "")):
-                yield path.name, name, str(job["runs-on"])
+        for name, job in workflow_jobs.jobs(path).items():
+            written = workflow_jobs.runs_on(job)
+            if "cmux-need-secret" in written:
+                yield path.name, name, written
 
 
 HOLD_SECRETS = {("cmux-machine-channel.yml", "plan"), ("cmux-machine-channel.yml", "request-image-roll"),

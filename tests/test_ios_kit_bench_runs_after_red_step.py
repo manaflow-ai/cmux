@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+import workflow_jobs
 from runs_on_labels import resolve_labels
 from test_ci_same_repo_linux_owned_first import same_repository
 
@@ -81,10 +82,10 @@ class BenchRunsAfterARedStep(unittest.TestCase):
         self.assertNotIn("continue-on-error", lint)
         self.assertEqual(lint["env"]["LINT_RESULT"], "${{ needs.connection-notices.outputs.lint_result }}")
         self.assertIn('test "$LINT_RESULT" = success', lint["run"])
-        jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        jobs = workflow_jobs.jobs(WORKFLOW)
         linux = jobs["connection-notices"]
         # The unprivileged lint runs on owned Linux for same-repository PRs.
-        self.assertEqual(resolve_labels(same_repository(linux["runs-on"], "pull_request")), {"cmux-linux"})
+        self.assertEqual(resolve_labels(same_repository(workflow_jobs.single_runs_on(linux), "pull_request")), {"cmux-linux"})
         self.assertEqual(linux["needs"], "runner")
         self.assertIn(linux["if"].removeprefix("${{ ").removesuffix(" }}"), jobs["kit-tests"]["if"])
         check = next(step for step in linux["steps"] if step.get("name") == "Connection notices")
@@ -127,9 +128,8 @@ class BenchBuildsOnlyItsOwnTestTarget(unittest.TestCase):
 
     def test_the_kit_test_steps_keep_every_test_target(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        assert self.VARIABLE not in str(workflow.get("env") or {}) and self.VARIABLE not in str(
-            workflow["jobs"]["kit-tests"].get("env") or {}
-        ), f"{self.VARIABLE} set for the whole job would drop the kit's tests"
+        job_env = workflow_jobs.effective_env(workflow, workflow_jobs.jobs(workflow)["kit-tests"])
+        assert self.VARIABLE not in str(job_env), f"{self.VARIABLE} set for the whole job would drop the kit's tests"
         for step in steps():
             if step.get("id") in BENCH_IDS:
                 continue

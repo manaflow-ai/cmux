@@ -27,6 +27,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -376,7 +378,7 @@ class RcDryRunPublishesNothing(unittest.TestCase):
     def test_no_publishing_job_runs(self) -> None:
         running = []
         for name, job in self.jobs.items():
-            env = json.dumps(job.get("environment"))
+            env = json.dumps(workflow_jobs.environment_spec(job))
             if (PUBLISH_ENVS.search(env) or PUBLISH_JOB.search(name)) and not self.off.get(name):
                 running.append(name)
         self.assertEqual(running, [], "these jobs can sign, publish, tag or promote on rc-dry/**; gate them on "
@@ -413,15 +415,13 @@ class RcDryRunPublishesNothing(unittest.TestCase):
         for name, job in self.jobs.items():
             if self.off.get(name):
                 continue
-            runs_on = job.get("runs-on")
-            if isinstance(runs_on, dict):
-                runs_on = runs_on.get("group") or runs_on.get("labels")
-            text = json.dumps(runs_on)
-            if not NIGHTLY_ONLY.search(text):
+            items = workflow_jobs.runs_on_items(job)  # a string, each label of a list, a group's labels and group
+            if not NIGHTLY_ONLY.search(json.dumps(items)):
                 continue  # names no nightly-only label and reads no variable that does
-            value = Evaluator(self.lookup_for(name)).evaluate(strip_expr(runs_on)) if isinstance(runs_on, str) else U
-            if not isinstance(value, str) or NIGHTLY_ONLY.search(value):
-                bad.append(f"{name}: {value!r}")
+            values = [Evaluator(self.lookup_for(name)).evaluate(strip_expr(item)) if isinstance(item, str) else U
+                      for item in items]
+            if any(not isinstance(value, str) or NIGHTLY_ONLY.search(value) for value in values):
+                bad.append(f"{name}: {values!r}")
         self.assertEqual(bad, [], "on rc-dry/** these jobs can land on a nightly-only runner, whose admission refuses "
                                   "the ref; lead their runs-on with the RC_DRY_POOL clause")
 
@@ -676,8 +676,9 @@ class RcRunnerDependencies(unittest.TestCase):
     def test_every_runner_reading_the_decision_depends_on_decide(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
         for name, job in jobs.items():
-            runner = job.get("runs-on") or job.get("with", {}).get("runs-on")
-            if "needs.decide.outputs.rc_dry_run" in str(runner):
+            # its own runs-on, or a runner it hands a reusable workflow as a `with:` input
+            runner = workflow_jobs.runs_on(job) + json.dumps(job.get("with") or {})
+            if "needs.decide.outputs.rc_dry_run" in runner:
                 needs = job.get("needs", [])
                 self.assertIn("decide", [needs] if isinstance(needs, str) else needs, name)
 

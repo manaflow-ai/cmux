@@ -23,6 +23,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -621,7 +624,7 @@ class WorkflowTests(unittest.TestCase):
         job = self.web["jobs"]["coalesce"]
         wait = next(s for s in job["steps"] if s.get("id") == "wait")
         self.assertIn("--tick", wait["run"])
-        self.assertEqual(job["env"]["TICK"], "${{ github.event_name == 'workflow_dispatch' && inputs.tick && '1' || '0' }}")
+        self.assertEqual(workflow_jobs.effective_env(self.web, job)["TICK"], "${{ github.event_name == 'workflow_dispatch' && inputs.tick && '1' || '0' }}")
         self.assertEqual(job["outputs"]["run"], "${{ steps.wait.outputs.run }}")
         save = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/cache/save@"))
         self.assertIn("steps.wait.outputs.run == 'true'", save["if"])

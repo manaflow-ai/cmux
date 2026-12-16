@@ -14,7 +14,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "macos-cross-parity.yml"
@@ -29,8 +32,7 @@ def upstream_label(runs_on: str) -> str:
 
 class ParityLinuxBuildRoute(unittest.TestCase):
     def setUp(self) -> None:
-        doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        self.runs_on = doc["jobs"]["linux-build"]["runs-on"]
+        self.runs_on = workflow_jobs.single_runs_on(workflow_jobs.jobs(WORKFLOW)["linux-build"])
 
     def test_upstream_route_is_the_build_vm_label(self) -> None:
         self.assertEqual(upstream_label(self.runs_on), "cmux-need-build-l")

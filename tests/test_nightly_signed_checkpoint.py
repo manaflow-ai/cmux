@@ -10,6 +10,10 @@ import unittest
 
 import yaml
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 RUN = "49699117993"
 BUILD = RUN + "01"
@@ -23,9 +27,9 @@ class SigningInputs(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        jobs = workflow_jobs.jobs(ROOT / ".github/workflows/nightly.yml")
         steps = jobs["build-sign-notarize-nightly"]["steps"]
-        cls.initial = jobs["build-sign-notarize-nightly"]["env"]["CMUX_SIGNER_INPUTS_ADMITTED"]
+        cls.initial = workflow_jobs.effective_env(None, jobs["build-sign-notarize-nightly"])["CMUX_SIGNER_INPUTS_ADMITTED"]
         cls.admit = next(step["run"] for step in steps if step.get("id") == "signer-scripts")
         cls.cleanup = [step["if"] for step in steps if "signing-keychain.sh delete" in step.get("run", "")]
 
@@ -325,7 +329,7 @@ require('node:child_process').execFileSync = (exe, args, options) => {
 
     def test_checkpoint_cannot_satisfy_verification(self):
         names = [s.get("name") for s in self.job["steps"]]
-        self.assertIn("trusted", self.job["runs-on"])
+        self.assertIn("mac-trusted-signing", workflow_jobs.runs_on_values(self.job)[0])
         self.assertNotIn("checkpoint", str(self.job["outputs"]))
         for name in ["Import signing cert", "Embed channel provisioning profile", "Codesign apps",
                      "Import signing cert for the DMG signature", "Notarize app ticket through final DMG"]:

@@ -7,7 +7,10 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("seed_due", ROOT / "scripts/ci/machine_channel_cargo_seed_due.py")
@@ -42,7 +45,7 @@ class Due(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        self.doc = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel-cargo-seed.yml").read_text())
+        self.doc = workflow_jobs.document(ROOT / ".github/workflows/cmux-machine-channel-cargo-seed.yml")
 
     def test_only_feat_cmux_next_pushes_run_it(self):
         on = self.doc.get("on", self.doc.get(True))
@@ -52,8 +55,9 @@ class Workflow(unittest.TestCase):
 
     def test_write_credentials_are_gated_on_the_branch(self):
         for name in ("seed-x86_64", "seed-aarch64"):
-            job = self.doc["jobs"][name]
-            for secret, value in job["secrets"].items():
+            passed = workflow_jobs.resolve(self.doc["jobs"][name], name).passed_secrets
+            self.assertTrue(passed, name)
+            for secret, value in passed.items():
                 with self.subTest(job=name, secret=secret):
                     self.assertTrue(value.startswith("${{ github.ref == 'refs/heads/feat-cmux-next' && secrets."), value)
 

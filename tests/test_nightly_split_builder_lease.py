@@ -8,11 +8,11 @@ import sys
 import tempfile
 import unittest
 
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from git_fixture_env import init_repo  # noqa: E402
+import workflow_jobs  # noqa: E402
 
 HELPER = "scripts/ci/nightly_build_state.py"
 
@@ -38,7 +38,7 @@ sys.exit(rc)
 
 class SplitBuilderLease(unittest.TestCase):
     def test_live_holder_and_early_release(self):
-        job = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["nightly-next-build"]
+        job = workflow_jobs.jobs(ROOT / ".github/workflows/nightly.yml")["nightly-next-build"]
         checkout = next(s["with"] for s in job["steps"] if s.get("with", {}).get("path") == ".publish-tooling")
         self.assertEqual(checkout["ref"], "${{ github.sha }}")
         self.assertIn("scripts", checkout["sparse-checkout"].splitlines())
@@ -85,7 +85,7 @@ class SplitBuilderLease(unittest.TestCase):
                     (other / "host/DerivedData").mkdir(parents=True)
                 env = dict(CMUX_NIGHTLY_DISK_FREE_GIB=str(disk), HOME=tmp, PATH=tmp + os.pathsep + os.environ["PATH"], GITHUB_WORKSPACE=tmp,
                            RUNNER_TRACKING_ID="mine", GITHUB_RUN_ID="8", GITHUB_JOB="nightly-next-build",
-                           CMUX_NIGHTLY_KEEP_STATE=job["env"]["CMUX_NIGHTLY_KEEP_STATE"], DECIDE_TRACK="nightly-next",
+                           CMUX_NIGHTLY_KEEP_STATE=workflow_jobs.effective_env(None, job)["CMUX_NIGHTLY_KEEP_STATE"], DECIDE_TRACK="nightly-next",
                            PUBLISH_TOOLING=str(tool / "scripts"), LIVE_UNTIL=str(1000 + release), GITHUB_ENV=tmp + "/env")
                 # The helper hashes the workflow and reads HEAD to prepare incremental state.
                 init_repo(root, env=env)

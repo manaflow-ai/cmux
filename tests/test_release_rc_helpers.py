@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+import workflow_jobs
 from test_ci_nightly_labels_reserved import evaluate
 
 
@@ -18,8 +19,7 @@ WORKFLOW = ROOT / ".github/workflows/release.yml"
 
 
 def _job(name: str) -> dict:
-    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return document["jobs"][name]
+    return workflow_jobs.jobs(WORKFLOW)[name]
 
 
 def _overlay_downloads(job: dict) -> list[dict]:
@@ -43,7 +43,7 @@ class ReleaseRcHelpers(unittest.TestCase):
 
     def test_picker_uses_reserved_release_capacity_then_owned_fallback(self):
         picker = _job("pick-sign-runner")
-        self.assertEqual(picker["environment"]["name"], "ci-routing-agent")
+        self.assertEqual(workflow_jobs.environment_values(picker), ({"ci-routing-agent"}, set()))
         self.assertNotIn("needs", picker)
         # Replay the manual RC in run 49676786085 with Linux overflow active.
         context = {
@@ -56,7 +56,7 @@ class ReleaseRcHelpers(unittest.TestCase):
             "vars.CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
         }
         self.assertTrue(evaluate(picker["if"], context))
-        label = picker["runs-on"]
+        label = workflow_jobs.single_runs_on(picker)
         self.assertEqual(evaluate(label, context), "cmux-need-secret-deploy")
         self.assertEqual(evaluate(label, {**context, "github.run_attempt": 2}), "cmux-linux")
         self.assertEqual(evaluate(label, {**context, "github.repository_id": "12345"}), "cmux-linux")

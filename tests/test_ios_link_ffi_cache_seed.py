@@ -12,6 +12,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 SEED = WORKFLOWS / "ios-link-ffi-cache-seed.yml"
@@ -160,7 +163,7 @@ class R2CopyMatchesRestores(unittest.TestCase):
         self.assertIn("!cancelled()", r2["if"])
         self.assertIn("needs.key.outputs.r2_hit != 'true'", r2["if"])
         self.assertIn("refs/heads/feat-cmux-next", r2["if"])
-        self.assertIn("next-cache-writer", r2["environment"])
+        self.assertIn("next-cache-writer", workflow_jobs.environment_values(r2)[0])
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_NAMESPACE"], "any")
         self.assertEqual(self.seed["env"]["CI_CACHE_R2_PUBLIC_URL"], R2_URL)
         own = [s for s in r2["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own

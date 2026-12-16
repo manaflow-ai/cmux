@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
 sys.path.insert(0, str(ROOT / "tests/fixtures/model-stub"))
 import claude_login_cache  # noqa: E402
 import proof_model_stub  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 import importlib.util  # noqa: E402
 import base64  # noqa: E402
 
@@ -45,7 +47,7 @@ class ProductionOnlyWorkflow(unittest.TestCase):
         self.assertIn("inputs.flow == 'production-chat'", jobs["proof-prod"]["if"])
         # RFD 0284: the job lays ci-stable scripts/ci itself with .github/actions/ci-infra-lay.
         self.assertTrue(any("ci-infra-lay" in str(s.get("uses", "")) for s in jobs["proof-prod"]["steps"]))
-        self.assertEqual(jobs["proof-prod"]["environment"]["name"], "cmux-next-cloud-journey")
+        self.assertEqual(workflow_jobs.environment_spec(jobs["proof-prod"])["name"], "cmux-next-cloud-journey")
         self.assertIn("inputs.flow == 'production-chat'", jobs["verdict"]["if"])
 
         verdict = jobs["verdict"]["steps"][0]["run"]

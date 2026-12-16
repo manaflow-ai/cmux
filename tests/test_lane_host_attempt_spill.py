@@ -8,11 +8,12 @@ agent hosts on every attempt for first-party runs.
 
 from __future__ import annotations
 
-import json
 import unittest
 from pathlib import Path
 
-import yaml
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LABEL = "'cmux-agent-host-linux'"
@@ -49,14 +50,12 @@ IN_FLIGHT_RETIREMENT = {"cmux-tui-spec.yml"}
 
 def all_jobs():
     for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        for name, job in (doc.get("jobs") or {}).items():
-            if isinstance(job, dict):
-                yield path.name, name, job, str(job.get("runs-on") or "")
+        for name, job in workflow_jobs.jobs(path).items():
+            yield path.name, name, job, workflow_jobs.runs_on(job)
 
 
 def credentialed(job) -> bool:
-    return "secrets." in json.dumps(job) or bool(job.get("environment"))
+    return workflow_jobs.holds_secret(job) or workflow_jobs.environment_spec(job) is not None
 
 
 class LaneHostAttemptSpill(unittest.TestCase):

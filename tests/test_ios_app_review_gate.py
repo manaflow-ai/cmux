@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.path.dirname(str(ROOT / "cmux-next-ios/scripts/app_review_gate.py")))
 import app_review_gate as gate  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
@@ -1956,8 +1959,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     @staticmethod
     def workflow(name: str) -> dict:
-        import yaml  # noqa: PLC0415
-        return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        return workflow_jobs.document(ROOT / ".github/workflows" / name)
 
     @staticmethod
     def triggers(doc: dict) -> dict:
@@ -1996,12 +1998,13 @@ class InternalSubmissionTests(unittest.TestCase):
         # #63691 (2026-11-30) mints the routing and read tokens as cmux-bot first, the controller's App only when
         # cmux-bot is unset, so the gate takes both App keys; each is read-only on runners, not a signing secret.
         passed = asc_keys | {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"}
-        self.assertEqual(gate_job["secrets"], {k: f"${{{{ secrets.{k} }}}}" for k in passed})
+        review_gate = workflow_jobs.resolve(gate_job, "review-gate", "ios-internal-nightly.yml")
+        self.assertEqual(review_gate.passed_secrets, {k: f"${{{{ secrets.{k} }}}}" for k in passed})
         declared = self.triggers(self.workflow("ios-review-gate.yml"))["workflow_call"]["secrets"]
         # The R2 cache keys are declared for the gate's own push/PR runs and stay empty when called.
         unpassed = {"CI_CACHE_R2_ACCESS_KEY_ID", "CI_CACHE_R2_SECRET_ACCESS_KEY", "CI_CACHE_R2_ACCOUNT_ID"}
         self.assertEqual(set(declared), passed | unpassed)
-        self.assertFalse(set(gate_job["secrets"]) & unpassed)
+        self.assertFalse(set(review_gate.passed_secrets) & unpassed)
         receipt_if = jobs["submission-receipt"]["if"]
         for need in ("needs.review-gate.result == 'success'", "needs.review-gate.outputs.blocking == '0'",
                      "needs.review-gate.outputs.sha == inputs.sha"):
@@ -2010,7 +2013,7 @@ class InternalSubmissionTests(unittest.TestCase):
     def test_the_gate_runs_asc_validate_for_internal_submissions_on_the_builder_branch(self) -> None:
         job = self.workflow("ios-review-gate.yml")["jobs"]["asc-validate"]
         self.assertIn("needs.plan.outputs.lane == 'internal-submission' && github.ref == 'refs/heads/rc/cnx-ios-builder'", job["if"])
-        self.assertIn("vars.IOS_INTERNAL_APP_ID", job["env"]["ASC_APP_ID"])
+        self.assertIn("vars.IOS_INTERNAL_APP_ID", workflow_jobs.effective_env(None, job)["ASC_APP_ID"])
         self.assertIn("options: [appstore, internal, internal-submission]",
                       (ROOT / ".github/workflows/ios-review-gate.yml").read_text())
 
@@ -2028,8 +2031,8 @@ class InternalSubmissionTests(unittest.TestCase):
 
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
-        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
-        self.assertEqual(job["environment"], "release")
+        self.assertEqual(workflow_jobs.single_runs_on(job), "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
+        self.assertEqual(workflow_jobs.environment_spec(job), {"name": "release"})
         self.assertEqual(job["needs"], "check")
         steps = job["steps"]
         installer = next(s["run"] for s in steps if s.get("name") == "Install pinned Linux asc")

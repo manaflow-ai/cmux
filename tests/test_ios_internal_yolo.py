@@ -193,15 +193,13 @@ class DispatchTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_the_yolo_job_can_read_the_release_app_secrets(self):
-        import yaml
-        wf = yaml.safe_load((ROOT / ".github/workflows/ios-internal-nightly-trigger.yml").read_text())
-        job = wf["jobs"]["yolo"]
+        sys.path.insert(0, str(ROOT / "tests"))
+        import workflow_jobs  # noqa: PLC0415
+        job = workflow_jobs.jobs(ROOT / ".github/workflows/ios-internal-nightly-trigger.yml")["yolo"]
         mints = [s for s in job["steps"] if "CMUX_FFI_RELEASE_APP_ID" in str(s.get("with", {}))]
         self.assertTrue(mints, "the yolo job mints the release App token")
-        env = job.get("environment")
-        name = env.get("name") if isinstance(env, dict) else env
         # The secrets are scoped to ffi-release; outside it the mint gets an empty app id (run 46085910676).
-        self.assertEqual(name, "ffi-release")
+        self.assertEqual(workflow_jobs.environment_values(job), ({"ffi-release"}, set()))
 
 
 if __name__ == "__main__":

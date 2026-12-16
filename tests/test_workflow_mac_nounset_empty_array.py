@@ -17,6 +17,10 @@ from pathlib import Path
 
 import yaml
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -40,7 +44,7 @@ def findings() -> list[str]:
     for wf in sorted(WORKFLOWS.glob("*.y*ml")):
         doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
         for job_id, job in (doc.get("jobs") or {}).items():
-            if not isinstance(job, dict) or "mac" not in str(job.get("runs-on", "")).lower():
+            if not isinstance(job, dict) or "mac" not in workflow_jobs.runs_on(job).lower():
                 continue
             default_shell = str(((job.get("defaults") or {}).get("run") or {}).get("shell", ""))
             for step in job.get("steps") or []:

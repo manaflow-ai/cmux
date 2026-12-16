@@ -64,11 +64,11 @@ class Workflow(unittest.TestCase):
 
 class ArchiveSource(unittest.TestCase):
     def test_same_commit_full_remote_sparse_remote_and_verified_mirror(self):
-        archive = yaml.safe_load(WORKFLOW.read_text())["jobs"]["archive"]
+        archive = workflow_jobs.jobs(WORKFLOW)["archive"]
         steps = {step.get("name"): step for step in archive["steps"]}
         kept = steps["Checkout from the verified fleet mirror"]["run"]
         cold = steps["Checkout the commit"]["run"]
-        patterns = archive["env"]["ARCHIVE_PATHS"]
+        patterns = workflow_jobs.effective_env(None, archive)["ARCHIVE_PATHS"]
         self.assertIn('git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"', cold)
         self.assertIn("--filter=blob:none", cold)
         # #61052 (Leo): every checkout fetch aborts at 1 B/s for 60 s, bounded and retried.

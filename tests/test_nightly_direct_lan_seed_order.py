@@ -9,6 +9,10 @@ from pathlib import Path
 
 import yaml
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -42,7 +46,7 @@ class NightlyDirectLanSeedOrder(unittest.TestCase):
                 self.assertTrue(release["continue-on-error"])
 
     def test_prebuild_releases_only_its_own_tree_before_upload(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        jobs = workflow_jobs.jobs(ROOT / ".github/workflows/nightly.yml")
         for job in ("nightly-next-build", "nightly-next-prebuild"):
             with self.subTest(job=job), tempfile.TemporaryDirectory() as tmp:
                 steps = jobs[job]["steps"]
@@ -55,7 +59,7 @@ class NightlyDirectLanSeedOrder(unittest.TestCase):
                 self.assertEqual(checkout["sparse-checkout"], "scripts")
                 (tooling / "scripts").symlink_to(ROOT / "scripts")
                 env = {"HOME": tmp, "PATH": os.environ["PATH"], "GITHUB_JOB": job,
-                       "PUBLISH_TOOLING": jobs[job]["env"]["PUBLISH_TOOLING"].replace("${{ github.workspace }}", tmp)}
+                       "PUBLISH_TOOLING": workflow_jobs.effective_env(None, jobs[job])["PUBLISH_TOOLING"].replace("${{ github.workspace }}", tmp)}
                 lease = root / "Library/Caches/cmux-nightly-next/one-job/build.lease"
                 lease.parent.mkdir(parents=True)
                 # A late release after another worker has taken the tree must leave its lease intact.

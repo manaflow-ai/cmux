@@ -9,7 +9,10 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-import yaml
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -17,7 +20,7 @@ POOL_TAIL = "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 
 
 def jobs() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    return workflow_jobs.jobs(WORKFLOW)
 
 
 class PrebuildTakesThePick(unittest.TestCase):
@@ -28,7 +31,7 @@ class PrebuildTakesThePick(unittest.TestCase):
         # every other run takes the pick
         rc_dry = ("(needs.decide.outputs.rc_dry_run == 'true') && "
                   "github.repository_owner == 'manaflow-ai' && 'mac-std' || ")
-        self.assertEqual(job["runs-on"], "${{ " + rc_dry + "needs.pick-nightly-build-runner.outputs.prebuild || " + POOL_TAIL)
+        self.assertEqual(workflow_jobs.single_runs_on(job), "${{ " + rc_dry + "needs.pick-nightly-build-runner.outputs.prebuild || " + POOL_TAIL)
 
     def test_the_pick_runs_on_a_one_job_nightly_while_the_prebuild_is_on(self) -> None:
         pick = jobs()["pick-nightly-build-runner"]
