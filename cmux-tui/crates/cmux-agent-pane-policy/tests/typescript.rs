@@ -368,12 +368,24 @@ fn the_page_sends_only_allowed_acpmux_meta() {
     let start = host
         .find("export function newSessionParams(")
         .expect("newSessionParams in direct/hostConfig.ts");
-    let body = &host[start..];
-    let body = &body[..body.find("\n}").unwrap()];
+    let builder = &host[start..];
+    let builder = &builder[..builder.find("\n}").unwrap()];
+    // The launcher resolves the actual local endpoint asynchronously. Include the metadata
+    // added after discovery, immediately before it sends the built session/new request.
+    let launch = direct
+        .split_once("private async newSession(")
+        .expect("newSession in direct.ts")
+        .1
+        .split_once("this.request(\"session/new\"")
+        .expect("session/new send in newSession")
+        .0;
     let mut new = BTreeSet::new();
-    for (at, _) in body.match_indices("acpmux: {") {
-        new.extend(literal_keys(&dir, &host, braced(body, at + "acpmux: ".len())));
+    for (source, body) in [(&host, builder), (&direct, launch)] {
+        for (at, _) in body.match_indices("acpmux: {") {
+            new.extend(literal_keys(&dir, source, braced(body, at + "acpmux: ".len())));
+        }
     }
+    assert!(new.contains("inferenceMode"), "missing the pinned inference route");
     assert_eq!(new, policy().known_params["session/new"].acpmux, "session/new _meta.acpmux keys");
 }
 
