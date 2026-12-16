@@ -217,7 +217,10 @@ pub(super) async fn acquire_daemon_lock(
 /// that gave up and exited took the socket's only listen queue with it, and once the holder
 /// ended nothing answered `acpmux.sock` (connects refused, chat create failed) until something
 /// started another daemon (cmux#85724). Such a start waits for the holder to exit, however long
-/// its stop takes on a loaded host; a hung one is still a wedge its own stall watch ends.
+/// its stop takes on a loaded host. This start no longer replaces a holder that answered its ask
+/// (`replace_hung` only judges one that did not), so a holder hung in its stop is ended by its
+/// own stop watchdog; one that never ends (stopped by a signal, an older build without that
+/// watchdog) keeps this start waiting, where giving up left the socket with no listener at all.
 fn gives_up(
     gives_up_at: Option<tokio::time::Instant>,
     now: tokio::time::Instant,

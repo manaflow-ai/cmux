@@ -7,8 +7,9 @@
 //! off by default. Nothing looked at size, so a lane VM with hundreds of chats closed this week
 //! filled its disk and every turn on it failed `disk.full` (`store/journal_store/space.rs`).
 //!
-//! The retention worker now checks the store every [`CHECK_EVERY`] (one `statvfs`, and a walk of
-//! the sessions folder's file sizes when a cap is set): it is under pressure when the sessions
+//! The retention worker now checks the store every [`CHECK_EVERY`] (one `statvfs`, and, when a cap
+//! is set, the store's bytes from a recent walk of the sessions folder's file sizes, below): it is
+//! under pressure when the sessions
 //! folder holds more than `store.maxBytes` (default a quarter of its disk) or the disk has less
 //! than `store.minFreePercent` free (default 15). Under pressure, whatever the 6 h spacing and the
 //! chats' ages, it:
@@ -276,9 +277,12 @@ impl PressureClock {
             let ago = std::time::Duration::from_millis(now_ms.saturating_sub(ms));
             now.checked_sub(ago).unwrap_or(now)
         };
+        // A walk dated in the future (a clock set back) is dropped, not taken as made now: it
+        // would bound the store for a whole WALK_TRUSTED more.
         let walk = &saved["walk"];
         clock.walk = walk["atMs"]
             .as_u64()
+            .filter(|at_ms| *at_ms <= now_ms)
             .zip(walk["bytes"].as_u64())
             .zip(walk["freeBytes"].as_u64())
             .map(|((at_ms, bytes), free)| (at(at_ms), bytes, free));
@@ -365,6 +369,19 @@ impl Hub {
     /// test's) has its own. None for a store with no folder.
     pub(super) fn pressure_clock_path(&self) -> Option<PathBuf> {
         Some(self.store_root()?.parent()?.join(CLOCK_FILE))
+    }
+
+    /// Takes the walk the daemon before this one kept (`clock`, read from [`CLOCK_FILE`]) as this
+    /// daemon's last walk, unless this daemon walked already: no walk at its start while that one
+    /// still bounds the store (module docs).
+    pub(super) fn adopt_kept_walk(&self, clock: &PressureClock) {
+        let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+        memo.walk = memo.walk.or(clock.walk);
+    }
+
+    /// Puts this daemon's last walk in `clock`, to be saved with it for the next daemon.
+    pub(super) fn keep_walk(&self, clock: &mut PressureClock) {
+        clock.walk = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
     }
 
     /// Measures the store now (blocking: a `statvfs` and, with a cap, a walk). None for a store

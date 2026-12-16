@@ -467,7 +467,8 @@ async fn an_idle_store_is_walked_at_most_once_an_hour_across_restarts() {
     let path = first.pressure_clock_path().unwrap();
     let mut clock = PressureClock::default();
     clock.measured(std::time::Instant::now(), false, false);
-    clock.walk = walked;
+    first.keep_walk(&mut clock);
+    assert_eq!(clock.walk, walked);
     clock.save(&path);
     first.shutdown_all().await;
 
@@ -476,7 +477,7 @@ async fn an_idle_store_is_walked_at_most_once_an_hour_across_restarts() {
     let back = PressureClock::load(&path);
     let kept = back.walk.expect("the clock file keeps the last walk");
     assert_eq!((kept.1, kept.2), (walked.unwrap().1, walked.unwrap().2));
-    next.store_pressure_memo.lock().unwrap().walk = back.walk;
+    next.adopt_kept_walk(&back);
     assert!(check(next.clone()).await.is_none());
     assert_eq!(next.store_pressure_memo.lock().unwrap().walks, 0, "a take-over walked the store");
 
@@ -484,13 +485,13 @@ async fn an_idle_store_is_walked_at_most_once_an_hour_across_restarts() {
     let aged = |age: std::time::Duration| {
         let mut memo = next.store_pressure_memo.lock().unwrap();
         let (_, bytes, free) = memo.walk.unwrap();
-        // A host up for less than `age` has no instant that old: the rest is not checked.
+        // A host whose clock has no instant that old (none on unix): the rest is not checked.
         let at = std::time::Instant::now().checked_sub(age)?;
         memo.walk = Some((at, bytes, free));
         Some(())
     };
     if aged(WALK_TRUSTED + std::time::Duration::from_secs(1)).is_none() {
-        eprintln!("this host has been up for less than an hour: aged walks not checked");
+        eprintln!("this host's clock has no instant an hour old: aged walks not checked");
         next.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
         return;
@@ -505,4 +506,20 @@ async fn an_idle_store_is_walked_at_most_once_an_hour_across_restarts() {
     assert_eq!(next.store_pressure_memo.lock().unwrap().walks, 1);
     next.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A kept walk dated after now (the wall clock set back since it was saved) is dropped: taken as
+/// made now, it would bound the store for a whole hour more (cmux#85724 review).
+#[test]
+fn a_kept_walk_from_the_future_is_dropped() {
+    use super::store_pressure::PressureClock;
+    let now = std::time::Instant::now();
+    let now_ms = 1_800_000_000_000u64;
+    let walk = |at_ms: u64| json!({"walk": {"atMs": at_ms, "bytes": 7, "freeBytes": 9}});
+    let past = PressureClock::restored(&walk(now_ms - 60_000), now, now_ms);
+    let (at, bytes, free) = past.walk.expect("a walk a minute old is kept");
+    assert_eq!((bytes, free), (7, 9));
+    assert!(now.saturating_duration_since(at) >= std::time::Duration::from_secs(59));
+    assert!(PressureClock::restored(&walk(now_ms + 60_000), now, now_ms).walk.is_none());
+    assert!(PressureClock::restored(&json!({"walk": {"atMs": 1}}), now, now_ms).walk.is_none());
 }
