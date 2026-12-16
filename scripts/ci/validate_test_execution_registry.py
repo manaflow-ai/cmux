@@ -765,7 +765,8 @@ def attribution_chunks(command: list[str], root: Path, deadline: float):
         # the PID cannot be reused, and include helpers that inherited Git's output pipe.
         try:
             os.killpg(history.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # macOS may deny signalling a helper process group after its owner exits.
             pass
         history.wait()
         if history.stdout is not None:
