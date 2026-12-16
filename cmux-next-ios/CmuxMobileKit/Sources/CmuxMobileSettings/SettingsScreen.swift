@@ -152,7 +152,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                     .accessibilityIdentifier("settings.terminal")
                     NavigationLink(value: SettingsRoute.browser) {
-                        tileLabel("Browser", SettingsSearchIndex.browser, value: settings.browserOpenDefault.shortTitle)
+                        tileLabel("Browser", SettingsSearchIndex.browser,
+                                  value: settings.browserOpenDefault == .phone && CmuxMobileDevice.isPad
+                                    ? String(localized: "On iPad") : settings.browserOpenDefault.shortTitle)
                     }
                     .accessibilityIdentifier("settings.browser.row")
                     NavigationLink(value: SettingsRoute.composer) {
@@ -210,7 +212,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     .accessibilityIdentifier("settings.about")
                 }
                 Section {
-                    SignOutRow(auth: auth, tiled: true)
+                    SignOutRow(auth: auth)
                 } footer: {
                     VersionFooter().id("bottom")
                 }
@@ -224,8 +226,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
             .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
-            // the 4 pt grid); the list's own top inset left the account card about 11 pt under it.
-            .contentMargins(.top, SettingsRootMetrics.searchToFirstCard, for: .scrollContent)
+            // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
+            .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
+                            for: .scrollContent)
             .onChange(of: scrollRequest) { _, target in
                 guard let target else { return }
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
@@ -236,6 +239,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
+            .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle(MobileNavigationText.settings)
             .navigationBarTitleDisplayMode(.inline)
@@ -512,6 +516,9 @@ struct SettingsIcon: View {
 enum SettingsRootMetrics {
     /// From the search field's bottom to the first card's top.
     static let searchToFirstCard: CGFloat = 20
+    /// The inset-grouped list's own gap under the search field, measured on iOS 27.2 (11 pt with no
+    /// margin; a 20 pt `contentMargins(.top:)` gave 30).
+    static let listTopInset: CGFloat = 11
 }
 
 /// A row label on a pushed Settings page, in the pages' plain style: the title at the row's edge, an

@@ -487,3 +487,67 @@ fn in_mask_handles_ranges_at_the_edges() {
     assert!(!in_mask(b"[\nabc\n]", &(2..5)));
     assert!(!in_mask(b"[ab]", &(9..12)));
 }
+
+/// Prefiltered `cmux-assignment` keywords cover separatorless spellings (`accesskey`, `privatekey`),
+/// and stride-32 entropy scanning matches exact 32-char runs with optional `=` padding at any
+/// buffer offset.
+#[test]
+fn prefilter_keywords_and_entropy_stride_boundaries() {
+    let tok10 = body(10);
+    assert_masked(&format!("accesskey={tok10}"), &[&tok10], "accesskey=[secret]");
+    assert_masked(&format!("privatekey={tok10}"), &[&tok10], "privatekey=[secret]");
+
+    let short31 = body(31);
+    assert!(find(&short31).is_empty(), "31-char run should not trigger 32-char entropy rule");
+    let exact32 = body(32);
+    assert_masked(&exact32, &[&exact32], "[secret]");
+    let padded32 = format!("{exact32}==");
+    assert_masked(&padded32, &[&padded32], "[secret]");
+    for pad in [0usize, 1, 15, 31, 32, 33, 63] {
+        let prefix = " ".repeat(pad);
+        let text = format!("{prefix}{exact32}==");
+        assert_masked(&text, &[&padded32], &format!("{prefix}[secret]"));
+    }
+}
+
+/// Merged closed label spans match runs whose start or end lands at or inside `NEAR_LABEL` (40
+/// bytes), ignore runs 41 bytes away or strictly surrounding a label, and match across adjacent
+/// triggered lines without losing `\n` boundaries.
+#[test]
+fn merged_label_spans_and_window_boundaries() {
+    let run = body(28);
+    let at_40_after = format!("token {}{run}", " ".repeat(39));
+    assert_masked(&at_40_after, &[&run], &format!("token {}[secret]", " ".repeat(39)));
+    let at_41_after = format!("token {}{run}", " ".repeat(40));
+    assert_eq!(mask(&at_41_after), at_41_after);
+
+    let at_40_before = format!("{run}{} token", " ".repeat(39));
+    assert_masked(&at_40_before, &[&run], &format!("[secret]{} token", " ".repeat(39)));
+    let at_41_before = format!("{run}{} token", " ".repeat(40));
+    assert_eq!(mask(&at_41_before), at_41_before);
+
+    // Adjacent triggered lines: a label at the end of line 1 consumes its trailing newline in
+    // `LABEL_WORD` just like whole-buffer matching.
+    let val = body(24);
+    let multi = format!("intro\nsecret\nsecret\ntoken={val}\npassword\n\n{val}");
+    let masked = mask(&multi);
+    assert!(!masked.contains(&val), "value should be masked: {masked:?}");
+    assert!(find(&masked).is_empty(), "masking should be idempotent: {:?}", find(&masked));
+}
+
+/// Binary-searched `DATA_URI` suppression leaves multiple inline base64 payloads untouched while
+/// still masking secrets placed immediately before, between, and after them.
+#[test]
+fn multiple_data_uris_keep_adjacent_secrets_masked() {
+    let payload = body(48);
+    let secret_a = format!("ghp_{}", body(36));
+    let secret_b = format!("ghp_{}", body(36));
+    let text = format!(
+        "{secret_a} data:image/png;base64,{payload}== {secret_b} data:image/jpeg;base64,{payload}=="
+    );
+    let masked = mask(&text);
+    assert!(!masked.contains(&secret_a));
+    assert!(!masked.contains(&secret_b));
+    assert!(masked.contains(&format!("data:image/png;base64,{payload}==")));
+    assert!(masked.contains(&format!("data:image/jpeg;base64,{payload}==")));
+}

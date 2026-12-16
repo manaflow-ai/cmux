@@ -3,6 +3,25 @@ use super::*;
 const MIN: u64 = 60_000;
 const GIB: u64 = 1 << 30;
 
+#[test]
+fn a_pass_gives_way_while_asked_and_never_past_its_deadline() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+    assert_eq!(give_way(Instant::now() + Duration::from_secs(60)), 0);
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let counter = std::sync::Arc::clone(&asked);
+    let guard = give_way_while(move || counter.fetch_add(1, Ordering::Relaxed) == 0);
+    assert_eq!(give_way(Instant::now() + Duration::from_secs(60)), 1);
+    assert_eq!(asked.load(Ordering::Relaxed), 2);
+    drop(guard);
+    let busy = give_way_while(|| true);
+    let started = Instant::now();
+    give_way(started + Duration::from_millis(200));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    drop(busy);
+    assert_eq!(give_way(Instant::now() + Duration::from_secs(60)), 0);
+}
+
 fn s(at_min: u64, used_gib: u64) -> Sample {
     Sample { at_ms: at_min * MIN, used: used_gib * GIB, total: 100 * GIB }
 }

@@ -22,6 +22,7 @@ class Conn:
                 if not c: raise ConnectionError("closed")
                 s.b += c
             line, s.b = s.b.split(b"\n", 1)
+            s.last = len(line) + 1
             m = json.loads(line)
             if m.get("id") == rid and "ok" in m: return m
 home = tempfile.mkdtemp(prefix="lrrows", dir="/tmp")
@@ -52,6 +53,24 @@ def rows(c):
         out[w.get("key")] = [tuple(t.get(f) for f in FIELDS) + (t.get("terminal_state"),)
                              for sc in w.get("screens", []) for pn in sc.get("panes", []) for t in pn.get("tabs", [])]
     return out
+SLIM2 = ["list-workspaces-%s-v1" % n for n in ("known", "limit", "page", "omit-empty", "slim", "snapshot")] + ["list-workspaces-slim-v2"]
+def slim_rows():
+    """Every workspace row as a phone that reads the second slim row is sent it, by key, and the bytes."""
+    k = Conn(sock); k.call("set-client-info", name="iPhone", kind="ios", capabilities=SLIM2)
+    m = k.call("list-workspaces"); k.k.close()
+    if not m.get("ok"): raise RuntimeError(str(m)[:300])
+    return {w.get("key"): json.dumps(w, sort_keys=True) for w in m["data"]["workspaces"]}
+def phone():
+    """A phone that reads the second slim row, and the cursor of the list it read first."""
+    k = Conn(sock); k.call("set-client-info", name="iPhone", kind="ios", capabilities=SLIM2)
+    d = k.call("list-workspaces", limit=100000, snapshot=True)["data"]
+    return k, {"epoch": d.get("epoch"), "seq": d.get("seq")}, k.last
+def caught_up(k, cur):
+    """What that phone is sent for everything since its first list: rows, bytes, the reply's keys."""
+    m = k.call("list-workspaces", since=cur, limit=100000); d = m.get("data") or {}
+    return len(d.get("changed") or d.get("workspaces") or []), k.last, d.get("since_stale"), len(d.get("removed") or [])
+def slim_differ(a, b):
+    return sum(1 for key, row in b.items() if a.get(key) != row), sum(len(row) for key, row in b.items() if a.get(key) != row)
 def differ(a, b):
     """Rows of b that read differently than in a: (title or cwd or dead, git_branch alone)."""
     shown = branch = 0
@@ -101,7 +120,7 @@ print("ROWS made %d workspaces; shells started %d; rows with a running titled te
 def restart(what, kill_hosts):
     global p, c
     pids = hosts() if kill_hosts else []
-    held = rows(c)
+    held = rows(c); held2 = slim_rows()
     os.kill(p.pid, signal.SIGKILL); p.wait(); c.k.close()
     for pid in pids:
         try: os.kill(pid, signal.SIGKILL)
@@ -110,6 +129,7 @@ def restart(what, kill_hosts):
     except OSError: pass
     t0 = time.time(); p, c = start()
     first = rows(c); t_first = time.time() - t0
+    first2 = slim_rows(); ph, cur, first_bytes = phone()
     s, b = differ(held, first)
     states = {}
     for tabs in first.values():
@@ -133,6 +153,13 @@ def restart(what, kill_hosts):
         if b: last_branch = at
         prev = now
     s10, b10 = differ(first, prev)
+    last2 = slim_rows()
+    print("ROWS %s: a slim-v2 phone's catch-up 20 s after its first list (first page %d bytes, cursor %s): %d rows changed, %d bytes, since_stale %s, removed %d" % ((what, first_bytes, cur) + caught_up(ph, cur)))
+    ph.k.close()
+    print("ROWS %s: slim-v2 rows (whole row as sent): first list against before the kill %d rows (%d bytes); 20 s later against the first list %d rows (%d bytes); 20 s later against before the kill %d rows" % (
+        (what,) + slim_differ(held2, first2) + slim_differ(first2, last2) + (slim_differ(held2, last2)[0],)))
+    for key, row in last2.items():
+        if first2.get(key) != row: print("ROWS %s: a slim-v2 row first/later: %s -> %s" % (what, (first2.get(key) or "")[:500], row[:500])); break
     sb, bb = differ(held, prev)
     print("ROWS %s: rows that read differently in the first list than 20 s later: title/cwd/dead %d, git branch alone %d (of %d)" % (what, s10, b10, len(prev)))
     print("ROWS %s: tab fields that changed between polls (count, first seen): %s" % (what, "; ".join("%s x%d %s" % (f, n, shows[f][:120]) for f, n in sorted(flips.items())) or "none"))

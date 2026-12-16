@@ -1230,6 +1230,13 @@ class ListTerminalsResult:
 
 
 @dataclass(frozen=True)
+class ListWorkspacesHave:
+    __cmux_schema_path__: ClassVar[str] = 'types/ListWorkspacesHave'
+    digests: str
+    ids: List[Id]
+
+
+@dataclass(frozen=True)
 class ListWorkspacesKnown:
     __cmux_schema_path__: ClassVar[str] = 'types/ListWorkspacesKnown'
     generation: Union[str, None, MissingType] = field(default=MISSING)
@@ -1595,6 +1602,7 @@ class ResolveTerminalResult:
     pane_id: Union[str, MissingType] = field(default=MISSING)
     screen_id: Union[str, MissingType] = field(default=MISSING)
     tab_id: Union[str, MissingType] = field(default=MISSING)
+    tabs: Union[List[str], MissingType] = field(default=MISSING)
     terminal_resource_id: Union[str, MissingType] = field(default=MISSING)
     workspace_id: Union[str, MissingType] = field(default=MISSING)
 
@@ -2667,6 +2675,7 @@ class Tree:
     epoch: Union[str, MissingType] = field(default=MISSING)
     generation: Union[str, MissingType] = field(default=MISSING)
     groups: Union[List[WorkspaceGroup], MissingType] = field(default=MISSING)
+    held: Union[bool, MissingType] = field(default=MISSING)
     lines_written_before_read: Union[int, MissingType] = field(default=MISSING)
     next: Union[int, MissingType] = field(default=MISSING)
     order: Union[List[Id], MissingType] = field(default=MISSING)
@@ -2674,6 +2683,8 @@ class Tree:
     pane_revision: Union[int, MissingType] = field(default=MISSING)
     registry_id: Union[str, MissingType] = field(default=MISSING)
     removed: Union[List[Id], MissingType] = field(default=MISSING)
+    renumbered: Union[List[List[Id]], MissingType] = field(default=MISSING)
+    renumbered_h: Union[str, MissingType] = field(default=MISSING)
     seq: Union[int, MissingType] = field(default=MISSING)
     since_stale: Union[bool, MissingType] = field(default=MISSING)
     snapshot: Union[str, MissingType] = field(default=MISSING)
@@ -2727,6 +2738,7 @@ class Workspace:
     app: Union[str, None, MissingType] = field(default=MISSING)
     color: Union[str, None, MissingType] = field(default=MISSING)
     group: Union[str, None, MissingType] = field(default=MISSING)
+    h: Union[str, MissingType] = field(default=MISSING)
     icon: Union[str, None, MissingType] = field(default=MISSING)
     keep_awake: Union[bool, MissingType] = field(default=MISSING)
     key: Union[str, MissingType] = field(default=MISSING)
@@ -3122,11 +3134,12 @@ class CloseTabsRequest:
 @dataclass(frozen=True)
 class CloseTerminalRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-terminal/request'
-    terminal_id: str
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
     expected_generation: Union[str, None, MissingType] = field(default=MISSING)
     expected_revision: Union[int, None, MissingType] = field(default=MISSING)
     mutation_id: Union[str, None, MissingType] = field(default=MISSING)
     origin: Union[str, None, MissingType] = field(default=MISSING)
+    tab: Union[str, None, MissingType] = field(default=MISSING)
     terminal_incarnation: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -4422,6 +4435,7 @@ class ListWorkspaceGroupsRequest:
 class ListWorkspacesRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/list-workspaces/request'
     after: Union[int, None, MissingType] = field(default=MISSING)
+    have: Union[ListWorkspacesHave, None, MissingType] = field(default=MISSING)
     known: Union[ListWorkspacesKnown, None, MissingType] = field(default=MISSING)
     limit: Union[int, None, MissingType] = field(default=MISSING)
     since: Union[ListWorkspacesSince, None, MissingType] = field(default=MISSING)
@@ -5201,7 +5215,8 @@ class ResizeSurfaceRequest:
 @dataclass(frozen=True)
 class ResolveTerminalRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/resolve-terminal/request'
-    terminal_id: str
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
+    tab: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -6632,6 +6647,9 @@ class PersonalChangedEvent(EventBase):
     __cmux_schema_path__: ClassVar[str] = 'events/personal-changed/payload'
     event: Literal['personal-changed']
     personal_revision: int
+    pins: Union[JsonValue, MissingType] = field(default=MISSING)
+    previous_revision: Union[int, MissingType] = field(default=MISSING)
+    workspaces: Union[JsonValue, MissingType] = field(default=MISSING)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
 
 
@@ -7256,6 +7274,7 @@ __all__ = [
     'ListAgentsResult',
     'ListPersonalKnown',
     'ListTerminalsResult',
+    'ListWorkspacesHave',
     'ListWorkspacesKnown',
     'ListWorkspacesSince',
     'LivePane',

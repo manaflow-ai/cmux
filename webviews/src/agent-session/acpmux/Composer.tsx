@@ -4,7 +4,6 @@ import { sentWords } from "./computerUse/computerUseState";
 import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
-import { useStableProps } from "./stableProps";
 import { chatPlace } from "./chatMachine";
 import { cloudV2On } from "./cloudV2";
 import React, {
@@ -546,8 +545,6 @@ type Props = {
   onConnect?(kind: ConnectKind): void;
   /// A started chat's Move to Cloud or Bring Back Local (see ComposerContext), per `offloads`.
   onOffload?(kind: OffloadKind): void;
-  /// The place control, for a started chat (see ComposerContext).
-  placeControl?: React.ReactNode;
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (see ComposerContext).
   offloadReasons?: OffloadReasons;
@@ -772,17 +769,8 @@ const CALL_TIME_PROPS = ["holdsSend", "readLocalQueueDraft"] as const;
 
 export function Composer(props: Props) {
   const stable = useStableHandlers(useRelayProps(props), CALL_TIME_PROPS);
-  // The pane builds the place control inline (pane/PaneComposer.tsx: PlaceChip, HybridChip with their
-  // own `claims`), a new element each render, which redrew the composer on every replayed record.
-  // Same element with same parts is returned (stableProps.ts); `claims` and `say` call the newest,
-  // read only at a pick. Kept per chat.
-  const place = useStableProps(
-    { placeControl: stable.placeControl },
-    undefined,
-    stable.snapshot.sessionId,
-  ).placeControl;
   usePropChurn("composer", stable, acpmuxPerf.enabled, (key) => acpmuxPerf.render(key));
-  return <MemoComposer {...stable} {...(place === undefined ? {} : { placeControl: place })} />;
+  return <MemoComposer {...stable} />;
 }
 
 /// The prompt box with the agent's `/` command menu: the prompt over a bar with +, mode and model
@@ -862,7 +850,6 @@ function ComposerFrame({
   onBrowseFolder,
   onConnect,
   onOffload,
-  placeControl,
   offloads,
   offloadReasons,
   onRefreshMachines,
@@ -2962,7 +2949,6 @@ function ComposerFrame({
       onBrowseFolder={onBrowseFolder}
       onConnect={onConnect}
       {...(onOffload ? { onOffload } : {})}
-      {...(placeControl ? { placeControl } : {})}
       {...(offloads ? { offloads } : {})}
       {...(offloadReasons ? { offloadReasons } : {})}
       summary={snapshot.summary}
@@ -3339,7 +3325,20 @@ function ComposerFrame({
       // The `:` closing a known `:code:` writes its emoji (composer/useEmojiCompletion.tsx).
       if (emoji.beforeInput(data, state)) return true;
       // `!` first: shell mode in place; a pasted `!cmd` keeps what follows. Not while a Cloud start is out: the started chat has no shell yet and only prompt text reaches it, so `!` stays text.
-      if (!onShell || cloudStarting || state.composing || !state.empty || !data.startsWith("!")) return false;
+      // Never enter shell mode when the draft already carries attachments, pending uploads, or annotations/quotes.
+      if (
+        !onShell ||
+        cloudStarting ||
+        state.composing ||
+        !state.empty ||
+        attachments.length > 0 ||
+        attachmentsRef.current.length > 0 ||
+        pending.length > 0 ||
+        pendingRef.current.length > 0 ||
+        annotationDraft.annotations.length > 0 ||
+        !data.startsWith("!")
+      )
+        return false;
       enterShell(data.slice(1));
       return true;
     };
@@ -3897,11 +3896,6 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
-            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
-                `placeControl`). The location strip that also takes it shows only before the first send, so
-                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
-                be able to toggle a chat on and off of autocloud"). */}
-            {!locationVisible && placeControl}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />

@@ -48,6 +48,7 @@ jobs:
     timeout-minutes: 27
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -89,6 +90,7 @@ jobs:
       # a same-repo runner reads the git mirror, as pr-router.yml's checkout does. Only the checker is checked out.
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 15
         with:
           persist-credentials: false
           fetch-depth: 2

@@ -512,8 +512,8 @@
     },
     {
       "path": "CloseTerminalRequest.java",
-      "sha256": "30578b547046e5a669fa0a38ca79d26b15b0e7d840aa24cb4da6d85d9083bf8b",
-      "size": 6112
+      "sha256": "f8489b12451dc541c9e23455e992c615f3dc0bc64fedb87837bca48961150159",
+      "size": 6626
     },
     {
       "path": "CloseTerminalResult.java",
@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "40fc0def312cc9e3e432322a135e137a86dc3ce2d6dad67230002067cc1d195e",
-      "size": 89795
+      "sha256": "aa9acfd0be6448c6dcfa183e0cc993d953f105fad2ebac3048c27d83930061dd",
+      "size": 90011
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1941,14 +1941,19 @@
       "size": 1423
     },
     {
+      "path": "ListWorkspacesHave.java",
+      "sha256": "2445b722944978fa833e031e22f87edb74ee9830df721dd0acee03f02b6a1b77",
+      "size": 2663
+    },
+    {
       "path": "ListWorkspacesKnown.java",
       "sha256": "f199828fb9b6de19a473bc305a29ac9f18e46f153814ee3e1b6af079d2e84953",
       "size": 5896
     },
     {
       "path": "ListWorkspacesRequest.java",
-      "sha256": "ab27d22d690d3bb77519424edf814629045d030c51b43b47e8b7a291bffb10a1",
-      "size": 4540
+      "sha256": "b7bcac397faf82ea8010f0b84b3c1afab22e7f3001838b547782f9a1d1144a24",
+      "size": 5167
     },
     {
       "path": "ListWorkspacesSince.java",
@@ -2327,8 +2332,8 @@
     },
     {
       "path": "PersonalChangedEvent.java",
-      "sha256": "414917d82a2ca078208163bd40b42feed7f4e012cbd5a2c26607e5cee2d60440",
-      "size": 2549
+      "sha256": "38969cdc9590a878a92c4b1966437c142e0afccbfe38ff0acff5f0f62d0d3d13",
+      "size": 4715
     },
     {
       "path": "PhoneLinkOfferResult.java",
@@ -2397,7 +2402,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "dd7cb9f5cbe0b58d27e576787adf8a5873f94fb86ee739aaeffb7e9e3c9b806d",
+      "sha256": "f33c92606e61f5c979d0e604a3dc7542d7fb08f2d70eaa5a4fbbd24ae311aa2d",
       "size": 8835
     },
     {
@@ -2687,13 +2692,13 @@
     },
     {
       "path": "ResolveTerminalRequest.java",
-      "sha256": "8e131b51b3498c3fde261c7c3ede00d6e02064077034b58baf71456dbb991da4",
-      "size": 2150
+      "sha256": "adeb53be377b426ff0a33a4f765bf10a430626fced6c34d4d6b7a55b23181376",
+      "size": 2666
     },
     {
       "path": "ResolveTerminalResult.java",
-      "sha256": "9921ae32c0b5d28561049237c148d90ff740bd7be027f1aa4b0a1032865c190a",
-      "size": 12610
+      "sha256": "0d96f3b70f36920b5dd549c83830c641febf16d6bfeb1a6633800bba13716991",
+      "size": 13288
     },
     {
       "path": "ResourceSelectors.java",
@@ -3752,8 +3757,8 @@
     },
     {
       "path": "Tree.java",
-      "sha256": "66f87dc7eb43ed6527310cee0a4262a45f81a94795b452105afd3dc6b6104a04",
-      "size": 16941
+      "sha256": "c344cc64f10196c2f514e484c1ff11aabbab524426be456d99c3cf4ae0a15590",
+      "size": 19008
     },
     {
       "path": "TreeChangedEvent.java",
@@ -3932,8 +3937,8 @@
     },
     {
       "path": "Workspace.java",
-      "sha256": "57e67ca0667b4961e3a2703e216f7ed504713976374c0eb324ba28a8d6adb3af",
-      "size": 15205
+      "sha256": "51d129b9ce850543759e87903e2ef0ef717b60633a7647b9f72587a4566fa1a5",
+      "size": 15806
     },
     {
       "path": "WorkspaceAddedEvent.java",
@@ -4012,7 +4017,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e",
+  "ir_sha256": "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2
