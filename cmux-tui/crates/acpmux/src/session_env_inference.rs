@@ -118,21 +118,23 @@ pub(crate) fn apply(
     // A custom profile may have the same name as the builtin one.
     let unavailable =
         || RpcError::invalid_params("the selected cmux inference route is unavailable");
-    let builtin_cmux_endpoint = harness == CMUX_MODELS_PROFILE
-        && profile
-            .env
-            .get("ANTHROPIC_BASE_URL")
-            .is_some_and(|url| is_cmux_models_url(url));
+    let local_cmux = matches!(harness, CMUX_MODELS_PROFILE | "cmux-models");
     let Some(mode) = env.get(KEY) else {
-        // The built-in signed endpoint must never fall back to its server default. That default
-        // can select a paid or retained route when a status read was stale or unavailable.
-        return if builtin_cmux_endpoint { Err(unavailable()) } else { Ok(()) };
+        // A missing choice must never inherit a server default with different billing or privacy.
+        if local_cmux
+            && profile.env.get("ANTHROPIC_BASE_URL").is_some_and(|url| is_cmux_models_url(url))
+        {
+            return Err(RpcError::invalid_params(
+                "Choose an inference mode for this cmux model. In the CLI, pass --inference-mode free, free_zdr, or zdr.",
+            ));
+        }
+        return Ok(());
     };
     let mode = checked(Some(mode))?;
     if harness == CLOUD_V2_PROFILE {
         return Ok(());
     }
-    if !matches!(harness, CMUX_MODELS_PROFILE | "cmux-models")
+    if !local_cmux
         || profile.kind != HarnessKind::ClaudeStdio
         || Kind::of_env(&profile.env) != Some(Kind::Anthropic)
     {

@@ -74,7 +74,13 @@ fn local_route_survives_a_restart_and_reaches_every_claude_launch() {
 fn a_reroute_or_untrusted_profile_cannot_take_a_cmux_mode() {
     let mut env = Env::new();
     let mut p = profile();
-    assert!(apply(&env, "cmux", &mut p).is_err());
+    for harness in [CMUX_MODELS_PROFILE, "cmux-models"] {
+        let error = apply(&env, harness, &mut p).unwrap_err();
+        assert!(error.message.contains("--inference-mode"));
+        let mut custom = profile();
+        custom.env.insert("ANTHROPIC_BASE_URL".into(), "https://example.org/v1/inference".into());
+        apply(&env, harness, &mut custom).unwrap();
+    }
     record(&mut env, Some("cmux-models"), Some(&json!({"inferenceMode": "free"}))).unwrap();
     apply(&env, "cmux-models", &mut p).unwrap();
     assert!(apply(&env, "claude", &mut p).is_err());

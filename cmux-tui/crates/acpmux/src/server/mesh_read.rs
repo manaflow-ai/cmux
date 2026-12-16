@@ -118,54 +118,9 @@ fn pages(m: &str) -> bool {
     matches!(m, method::MUX_EVENTS | method::MUX_ATTACH)
 }
 
-/// The params of an events read that go across. The session is the target's; nothing else is
-/// taken from the asker.
-const EVENT_PARAMS: &[&str] = &[
-    "afterSeq",
-    "beforeSeq",
-    "limit",
-    "kinds",
-    "maxBytes",
-    "recordMaxBytes",
-    "match",
-    "promptIndex",
-    "includeReplies",
-    "subagent",
-    "waitLogs",
-];
-
-/// The params of `m` that go across: a page's, a history's count of turns, else none.
-fn crossing(m: &str) -> &'static [&'static str] {
-    match m {
-        _ if pages(m) => EVENT_PARAMS,
-        method::MUX_HISTORY => &["limit"],
-        method::MUX_SESSION_SEARCH => &["query", "role", "sinceMs", "limit", "withTurnTime"],
-        method::MUX_RENAME => &["newName", "to", "newHandle"],
-        method::MUX_RETRY => &["subagentId"],
-        method::MUX_SESSION_HOLD => &["held"],
-        method::MUX_TAG => &["set", "remove", "ttlSeconds"],
-        method::MUX_LAST => &["count"],
-        method::MUX_PERMISSION_GROUPS => &["groupId"],
-        method::MUX_WAIT => hub_wait::CROSSING,
-        method::SESSION_SET_MODEL => &["modelId"],
-        method::SESSION_SET_CONFIG_OPTION => &["configId", "value"],
-        _ => &[],
-    }
-}
-
-/// The only session/set_model metadata that may cross the mesh. Keep this projection
-/// deliberately narrower than `_meta.acpmux`: routing and authorization metadata belongs to
-/// the daemon that owns the session. The inference mode is typed here as a second boundary
-/// check, because a hub request does not pass through the receiver's pane policy first.
-fn inference_mode(params: &Value) -> Result<Option<&str>, &'static str> {
-    let Some(mode) = params.pointer("/_meta/acpmux/inferenceMode") else {
-        return Ok(None);
-    };
-    match mode.as_str() {
-        Some(mode @ ("free" | "free_zdr" | "zdr")) => Ok(Some(mode)),
-        _ => Err("invalid _meta.acpmux.inferenceMode"),
-    }
-}
+#[path = "mesh_read_params.rs"]
+mod read_params;
+use read_params::body_checked;
 
 /// The largest events page a read asks for first. The JSON of a page runs past its byte budget
 /// (`hub/paging.rs` counts records, not the reply around them), so this leaves the hub's 64 KiB
@@ -256,11 +211,10 @@ async fn run_read(
     let target =
         Target { session_id: to.session_id.clone(), name: to.name.clone(), ..Default::default() };
     let session = hub.mesh_target(&target, None).map_err(|why| format!("{NO_SESSION}: {why}"))?;
-    let mut params = json!({"sessionId": session.id});
-    let asked = body.get("params").and_then(Value::as_object);
+    let asked = body.get("params").unwrap_or(&Value::Null);
     if m == READ_PART {
-        let id = asked.and_then(|p| p.get("id")).and_then(Value::as_str).unwrap_or_default();
-        let index = asked.and_then(|p| p.get("index")).and_then(Value::as_u64).unwrap_or(u64::MAX);
+        let id = asked.get("id").and_then(Value::as_str).unwrap_or_default();
+        let index = asked.get("index").and_then(Value::as_u64).unwrap_or(u64::MAX);
         let index = usize::try_from(index).unwrap_or(usize::MAX);
         return match hub.mesh_read_parts.part(id, &session.id, index, PART_BYTES) {
             Some(part) => Ok(json!({"part": part}).to_string()),
@@ -269,16 +223,9 @@ async fn run_read(
     }
     // Whether the sender reads an answer in parts: only when a smallest page still does not fit.
     let in_parts = body.get("parts").and_then(Value::as_bool) == Some(true);
-    for key in crossing(m) {
-        if let Some(value) = asked.and_then(|p| p.get(*key)) {
-            params[*key] = value.clone();
-        }
-    }
-    if m == method::SESSION_SET_MODEL {
-        if let Some(mode) = inference_mode(&body).map_err(str::to_owned)? {
-            params["_meta"] = json!({"acpmux": {"inferenceMode": mode}});
-        }
-    }
+    let mut picked = read_params::project(m, asked).map_err(|error| error.message)?;
+    picked.insert("sessionId".into(), json!(session.id));
+    let mut params = Value::Object(picked);
     // A carrier stream takes the page the asker asked for, up to [`DIRECT_PAGE_BYTES`].
     let page_cap = if fits > MAX_READ_RESULT_BYTES { DIRECT_PAGE_BYTES } else { READ_PAGE_BYTES };
     let mut budget = params
@@ -754,29 +701,6 @@ fn recipient(host: &str, key: &str) -> Target {
     } else {
         Target { name: Some(key.to_owned()), host, ..Target::default() }
     }
-}
-
-/// The request body a read carries: the method and only the params the receiver takes.
-fn body(m: &str, params: &Value) -> String {
-    // Test-only compatibility helper. Production reads use `body_checked` so malformed routing
-    // metadata becomes an RPC error before it can cross the mesh boundary.
-    body_checked(m, params).unwrap_or_default()
-}
-
-fn body_checked(m: &str, params: &Value) -> Result<String, RpcError> {
-    let mut picked = serde_json::Map::new();
-    for key in crossing(m) {
-        if let Some(value) = params.get(*key) {
-            picked.insert((*key).to_owned(), value.clone());
-        }
-    }
-    if m == method::SESSION_SET_MODEL {
-        let mode = inference_mode(params).map_err(RpcError::invalid_params)?;
-        if let Some(mode) = mode {
-            picked.insert("_meta".into(), json!({"acpmux": {"inferenceMode": mode}}));
-        }
-    }
-    Ok(json!({"version": 1, "method": m, "params": picked, "parts": true}).to_string())
 }
 
 pub(crate) async fn read(
