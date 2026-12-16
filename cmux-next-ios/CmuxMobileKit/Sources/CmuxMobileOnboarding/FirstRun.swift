@@ -59,11 +59,19 @@ struct IntroStep: View {
             // regular width, where the empty bar took none.
             ToolbarItem(placement: .topBarTrailing) {
                 let last = pageAfter == nil
-                Button("Skip", action: next)
-                    .accessibilityIdentifier("setup.intro.skip")
-                    .opacity(last ? 0 : 1)
-                    .disabled(last)
-                    .accessibilityHidden(last)
+                if CmuxMobileDevice.isPad && last {
+                    // An invisible toolbar button can still appear in the iPad
+                    // accessibility tree. Keep the row without a button in it.
+                    Color.clear.frame(width: 44, height: 44)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                } else {
+                    Button("Skip", action: next)
+                        .accessibilityIdentifier("setup.intro.skip")
+                        .opacity(last ? 0 : 1)
+                        .disabled(last)
+                        .accessibilityHidden(last)
+                }
             }
             .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
         }

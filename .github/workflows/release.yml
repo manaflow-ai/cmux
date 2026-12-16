@@ -243,6 +243,10 @@ jobs:
       contents: read
     outputs:
       tag_route: ${{ steps.tag-route.outputs.route }}
+      reuse_mode: ${{ steps.tag-route.outputs.reuse_mode }}
+      prepared_variants: ${{ steps.tag-route.outputs.prepared_variants }}
+      missing_variants: ${{ steps.tag-route.outputs.missing_variants }}
+      prepared_plan: ${{ steps.tag-route.outputs.prepared_plan }}
       owned: ${{ steps.pick.outputs.owned }}
       runner: ${{ steps.pick.outputs.runner }}
       alternate: ${{ steps.pick.outputs.alternate }}
@@ -260,7 +264,7 @@ jobs:
         if: github.event_name == 'push' && github.repository == 'manaflow-ai/cmux'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -IB .github/scripts/public_release_tag.py
+        run: python3 -IB .github/scripts/public_release_tag.py --reuse-bridge
 
       - name: Mint the owned-pool routing token
         id: route-token
@@ -305,7 +309,8 @@ jobs:
         run: python3 scripts/ci/signing_runner.py
 
   resolve-variants:
-    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    needs: pick-sign-runner
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions: {}
     timeout-minutes: 5
@@ -320,11 +325,38 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VARIANTS: ${{ inputs.variants }}
+          REUSE_MODE: ${{ needs.pick-sign-runner.outputs.reuse_mode }}
+          MISSING_VARIANTS: ${{ needs.pick-sign-runner.outputs.missing_variants }}
         run: |
           set -euo pipefail
           mode="all"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "${INPUT_VARIANTS:-}" ]; then
             mode="$INPUT_VARIANTS"
+          fi
+          if [ "$EVENT_NAME" = "push" ] && [ "${REUSE_MODE:-}" = "partial" ] && [ -n "${MISSING_VARIANTS:-}" ]; then
+            matrix="["
+            sep=""
+            primary=""
+            for v in $MISSING_VARIANTS; do
+              case "$v" in
+                arm64) arch="arm64" ;;
+                x86_64) arch="x86_64" ;;
+                universal) arch="arm64 x86_64" ;;
+                *) echo "Unsupported missing release variant: $v" >&2; exit 1 ;;
+              esac
+              matrix="${matrix}${sep}{\"variant\":\"${v}\",\"arch\":\"${arch}\"}"
+              sep=","
+              [ -n "$primary" ] || primary="$v"
+            done
+            matrix="${matrix}]"
+            {
+              echo "mode=partial"
+              echo "matrix=$matrix"
+              echo "variants=arm64 x86_64 universal"
+              echo "primary_variant=$primary"
+            } >> "$GITHUB_OUTPUT"
+            echo "Release variant mode: partial (building missing only: $MISSING_VARIANTS; primary=$primary)"
+            exit 0
           fi
           case "$mode" in
             all)
@@ -581,6 +613,51 @@ jobs:
         with:
           node-version-file: .node-version-22
 
+      - name: Install build deps (release packaging)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 6
+        shell: bash
+        env:
+          RELEASE_CREATE_DMG_KIT_SHA256: ${{ vars.RELEASE_CREATE_DMG_KIT_SHA256 }}
+        run: |
+          set -euo pipefail
+          # Select Xcode exported DEVELOPER_DIR. Resolve its tools without calling Apple.
+          for tool in notarytool stapler; do
+            xcrun --find "$tool" >/dev/null || { echo "::error::Selected Xcode lacks $tool"; exit 1; }
+          done
+          for tool in codesign ditto hdiutil spctl; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing release tool: $tool"; exit 1; }
+          done
+          CMUX_NODE_BIN="$(command -v node)" || { echo "::error::Missing setup-node binary"; exit 1; }
+          expected="v$(tr -d '[:space:]' < .node-version-22)"
+          actual="$("$CMUX_NODE_BIN" --version)" || { echo "::error::Cannot run Node $expected"; exit 1; }
+          [[ "$actual" == "$expected" ]] || { echo "::error::Release Node requires $expected, found $actual"; exit 1; }
+
+          # See docs/ci/release-packaging-tools.md for the private kit and rollout.
+          # Reused Macs can hold an earlier install. Neither route reads that prefix.
+          RUNNER_TEMP="$(mktemp -d "$RUNNER_TEMP/release-packaging.XXXXXX")"
+          export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          if ! bash scripts/cmux-next/restore-release-dmg-kit.sh "$CMUX_NODE_BIN"; then
+            echo "::notice::Using pinned npm fallback for create-dmg $CREATE_DMG_VERSION"
+            mkdir -p "$npm_config_prefix"
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" --fetch-retries=2 --fetch-timeout=30000
+          fi
+          wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
+          mkdir -p "$wrapper_dir"
+          cat > "$wrapper_dir/create-dmg" <<EOF
+          #!/usr/bin/env bash
+          exec "$CMUX_NODE_BIN" "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" "\$@"
+          EOF
+          chmod +x "$wrapper_dir/create-dmg"
+          actual="$("$wrapper_dir/create-dmg" --version)" || { echo "::error::Unable to run create-dmg $CREATE_DMG_VERSION"; exit 1; }
+          if [[ "$actual" != "$CREATE_DMG_VERSION" ]]; then
+            echo "::error::Expected create-dmg $CREATE_DMG_VERSION, found $actual"
+            exit 1
+          fi
+          echo "Release packaging ready: create-dmg $actual with Node $expected"
+          echo "CMUX_RELEASE_DMG_BIN=$wrapper_dir/create-dmg" >> "$GITHUB_ENV"
+          echo "$wrapper_dir" >> "$GITHUB_PATH"
+
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         shell: bash
@@ -609,18 +686,6 @@ jobs:
           test -n "$CMUX_TUI_RUST_TOOLCHAIN"
           ensure_rust_toolchain "$CMUX_TUI_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
           ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
-          CMUX_NODE_BIN="$(command -v node)"
-          export npm_config_prefix="$RUNNER_TEMP/npm-global"
-          mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
-          wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
-          mkdir -p "$wrapper_dir"
-          cat > "$wrapper_dir/create-dmg" <<EOF
-          #!/usr/bin/env bash
-          exec "$CMUX_NODE_BIN" "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" "\$@"
-          EOF
-          chmod +x "$wrapper_dir/create-dmg"
-          echo "$wrapper_dir" >> "$GITHUB_PATH"
 
       - name: Set up Go for bundled daemons
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1130,7 +1195,9 @@ jobs:
             echo "Release provisioning profile is not a Developer ID all-devices profile" >&2
             exit 1
           fi
-          cp "$TMP_PROFILE" "$PROFILE_PATH"
+          # mktemp makes the decoded profile 0600 and cp keeps that mode, so the shipped app
+          # had a profile other users cannot read (run 49676786085). Every user must read it.
+          install -m 0644 "$TMP_PROFILE" "$PROFILE_PATH"
 
       - name: Strip release binaries
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1257,13 +1324,25 @@ jobs:
             phase="locate $tool"
             command -v "$tool" >/dev/null
           done
+          phase="check create-dmg path"
+          # Not a bare [[ ]]: macOS /bin/bash 3.2, which runs this step, does not stop -e on its failure.
+          [ "$(command -v create-dmg)" = "$CMUX_RELEASE_DMG_BIN" ] || exit 1
+          APP_PATH="build-universal/Build/Products/Release/cmux.app"
+          # verify-dmg-artifact.sh refuses a shipped app with an entry other users cannot read.
+          # Check the source app now, before both Apple waits: run 49676786085 found a 0600
+          # embedded.provisionprofile only after Apple had accepted the app and the DMG.
+          phase="check the app is readable by every user"
+          unreadable="$(find "$APP_PATH" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print)"
+          if [ -n "$unreadable" ]; then
+            printf 'App has entries other users cannot read:\n%s\n' "$unreadable" >&2
+            exit 1
+          fi
           # Only an image created by this invocation can become the signed DMG.
           phase="prepare DMG directory"
           mkdir "$NOTARY_TMP/dmg"
           phase="notary authentication"
           source ./scripts/ci/lib/notary-auth.sh
           notary_auth_init "$NOTARY_TMP"
-          APP_PATH="build-universal/Build/Products/Release/cmux.app"
           ZIP_SUBMIT="cmux-notary.zip"
           DMG_RELEASE="$( [ "$RELEASE_VARIANT" = universal ] && echo cmux-macos.dmg || echo "cmux-macos-${RELEASE_VARIANT}.dmg" )"
           phase="archive app"
@@ -1527,6 +1606,7 @@ jobs:
 
   publish-release:
     permissions:
+      actions: read
       contents: write
     environment: release
     needs: [pick-sign-runner, resolve-variants, build-sign-notarize, build-sign-notarize-blacksmith]
@@ -1551,6 +1631,13 @@ jobs:
           pattern: cmux-release-variant-*
           merge-multiple: true
           path: release-stage
+
+      - name: Restore verified prepared variant bundles
+        if: needs.pick-sign-runner.outputs.reuse_mode == 'partial'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED_PLAN: ${{ needs.pick-sign-runner.outputs.prepared_plan }}
+        run: python3 -IB .github/scripts/public_release_tag.py --restore-plan "$PREPARED_PLAN" --dest release-stage
 
       - name: Compose stable Sparkle appcasts
         id: compose
