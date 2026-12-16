@@ -2791,6 +2791,14 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
       echo "Device Hub: $device_name ($udid, set $sims)"
     fi ;;
   log) tail -n "${1:-40}" "$root/live/live/live-code.log" 2>/dev/null || echo "no live code log" ;;
+  termlog)  # termlog [SECONDS]: the phone app's terminal log lines of the last SECONDS (default 120; read-only)
+    secs="${1:-120}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 900 )) || die "termlog SECONDS (1-900)"
+    ensure_device
+    # The terminal's two categories only (attach, replay, resize, older rows): no other line of the app leaves the
+    # host, and a link token in one (`t=`) is cut as the pair-e2e's log redaction cuts it.
+    xcrun simctl --set "$sims" spawn "$udid" log show --last "${secs}s" --style compact --info --debug \
+      --predicate 'subsystem == "dev.cmux.mobile" AND (category == "terminal" OR category == "terminal-sizing")' 2>/dev/null \
+      | sed -E 's/([?&[:space:]]t=)[^&[:space:]]+/\1<redacted>/g' | tail -n 3000 ;;
   udid) ensure_device; echo "$udid"; echo "set: $sims" ;;
   status)
     echo "host: $(hostname -s)  root: $root"

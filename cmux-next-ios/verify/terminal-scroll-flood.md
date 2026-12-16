@@ -99,6 +99,45 @@ more before the frame that draws them is on screen.
    (`TerminalSurfaceView.scrollToNewestRows`: a row no scrollback holds). A reader resting
    near the end still asks for its row.
 
+### Older rows fetched under a finger rebuilt the page with nothing over it
+
+Aziz, 2026-12-15, from a recording of a phone on a long Codex session: "hitches, blinks, a weird
+large gap at the very top, subtle layout shifts". The bench above never showed these: it streams
+every row to the phone as live output. A real terminal opens with its latest screen only
+(`replay_history_rows`), and the older rows come 2,000 at a time when the reader nears the oldest
+row held. That answer is a second attach: the mirror is reset and every row is written again.
+
+The fake Mac now keeps a scrollback and answers as the daemon does
+(`-CmuxMobileFloodBenchHistoryRows N`, `-CmuxMobileFloodBenchLinkMs MS` for the link's delay), and
+`TerminalOlderRowsWhileStreamingUITests` scrolls into it with real touches:
+
+| Case | Before (simulator, iPhone 17 Pro, 90 ms link) | After |
+| --- | --- | --- |
+| a finger pulls down at the oldest row held | 54 to 71 frames with the rows being rebuilt and nothing over them (up to 900 ms in a row), the place dropped, four fetches back to back (to 16,000 rows) and the reader left at the first line | 0 such frames; the rows are placed under the page by their text, the finger carries on, the still is up 42 to 45 ms |
+| flinging up through 9,000 lines | every later fetch asked at the oldest row (offset -106), after the fling had stopped against it; two replays back to back | asked eight pages ahead (offset 6,878), placed mid-fling in 93 ms, the fling goes on |
+| a Codex-style agent, flung to the top | 362 of 362 frames at rest mostly empty: a page of empty rows above the first row written | 0 |
+
+What was wrong:
+
+1. **No still under a gesture.** `freezeLastFrame` returned while a finger or a deceleration
+   owned the page, so the reset showed through until the replay was parsed and drawn. Now a
+   snapshot of the surface goes into the scroll view and moves with the finger.
+2. **The place was dropped.** The restore cleared its mark and then refused to run mid-gesture;
+   the reset also stopped a fling and set the scroll state to following. Now the rebuild keeps
+   the gesture: when the replay is in, the reader's rows are found in it by text
+   (`TerminalReadingMark.find`), the document is measured again, and the offset moves with the
+   rows added above (`TerminalScrollView.moveContent(by:)`), under the finger or the fling.
+3. **Asked too late, and for too few.** A fetch was asked within one page of the top, so the
+   page stood at the top and asked again as soon as each answer came. It is asked eight pages
+   ahead (`olderRowsLead`). The allowance was counted from the Mac's end, which moves while
+   the agent writes; it now includes the rows already held (`loadOlderHistory(holding:)`).
+4. **The page could start above the first row written.** The document's top never goes below
+   the cursor, and the cursor could stand in the mirror's rows above the Mac's screen: setting
+   a scroll region homes it, and home was the mirror's first row (`TerminalRowShift` now
+   follows a region change with a move to the Mac's own home, and the cursor is held to the
+   Mac's screen for that rule). A top read there stayed, replay after replay; it is read again
+   after every replay (`originScanDue`).
+
 ### Not found on the simulator
 
 - No scroll offset fighting auto-follow: a reader's rows never moved (0 of the 500 to 600

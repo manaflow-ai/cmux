@@ -585,6 +585,7 @@ pair_main() {
     type) pair_need; host_sh type "$owner" "${1:?text}" ;;
     swipe) pair_need; [[ $# -ge 4 ]] || die "ios-live pair swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]"; host_sh swipe "$owner" "$@" ;;
     tree) pair_need; host_sh tree ;;
+    termlog) pair_need; host_sh termlog "${1:-120}" ;;
     video)  # video [SECONDS] [OUT.mp4]: the phone's screen for SECONDS (default 10)
       pair_need; local rv="ios-live/pairs/$pair/video.mp4"
       host_sh video "${1:-10}" "$rv" >/dev/null || die "no video"
@@ -597,7 +598,7 @@ pair_main() {
       host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
       # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
       pair_at "$1"; host_sh pair-start ;;
-    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|swipe|tree|video|grid|reserve|setup]" ;;
+    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|swipe|tree|termlog|video|grid|reserve|setup]" ;;
   esac
 }
 
