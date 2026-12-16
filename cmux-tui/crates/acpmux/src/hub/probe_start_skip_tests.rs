@@ -20,7 +20,7 @@ async fn agents(hub: &Hub) -> Vec<(String, HarnessProfile)> {
 
 async fn run(hub: &Arc<Hub>, wait: bool, all: bool) -> Vec<String> {
     let agents = agents(hub).await;
-    hub.probes_to_run(agents, None, wait, all).await.into_iter().map(|(name, _)| name).collect()
+    hub.probes_to_run(agents, wait, all).await.into_iter().map(|(name, _)| name).collect()
 }
 
 /// A probe of `name` that was refused with `reason`, as a sweep's task records it.

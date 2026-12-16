@@ -224,15 +224,10 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
-        // The sign-in refusals a start skips are kept beside the lists (`probe_start_skip.rs`).
-        let signed_out_dir = dir.clone();
-        let (cached, signed_out) = tokio::task::spawn_blocking(move || {
-            let signed_out = probe_start_skip::load(&dir);
-            (AcpCache::new(dir).load_all(), signed_out)
-        })
-        .await
-        .unwrap_or_default();
-        self.keep_signed_out(signed_out_dir, signed_out);
+        self.load_signed_out(dir.clone()).await;
+        let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
+            .await
+            .unwrap_or_default();
         // Disk entries carry no effort option, so keep their model ids as saved.
         *self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner) =
             cached.into_iter().collect();
@@ -340,22 +335,6 @@ impl Hub {
         self.probe_models_with(true, true, None).await;
     }
 
-    /// [`Self::refresh_models`] of `harnesses` alone (`_acpmux/models {refresh: true,
-    /// harnesses}`): a picker that refreshes the tab it shows asks that harness again, as a
-    /// person (no background slot), and starts no other harness's CLI.
-    pub async fn refresh_models_of(
-        self: &Arc<Self>,
-        harnesses: std::collections::BTreeSet<String>,
-    ) {
-        if harnesses.is_empty() {
-            return;
-        }
-        for name in &harnesses {
-            self.model_lists.invalidate(ListTag::Profile(name.clone()));
-        }
-        self.probe_models_with(true, true, Some(harnesses)).await;
-    }
-
     /// `only`: probe these harnesses alone (`allow_probes`); None: every
     /// harness the probe list allows.
     pub(super) async fn probe_models_with(
@@ -400,16 +379,14 @@ impl Hub {
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
-        // A person's Refresh models (waited on: `refresh_models`, every harness, or
-        // `refresh_models_of`, the ones they named) probes them, those a client's start-time list
-        // left out included (`probes_when`).
+        // A person's Refresh models (waited on: every harness, or those named, `refresh_models_of`)
+        // probes them, those a client's start-time list left out included (`probes_when`).
         let asked = wait;
-        let (agents, default): (Vec<(String, HarnessProfile)>, Option<String>) = {
+        let agents: Vec<(String, HarnessProfile)> = {
             let cfg = self.config.read().await;
             // A stale list (served from disk, its profile changed) is probed again all the same
             // (stale while revalidating); a fresh one only when forced.
-            let agents = cfg
-                .harnesses
+            cfg.harnesses
                 .iter()
                 .filter(|(n, p)| {
                     p.kind == crate::config::HarnessKind::Acp
@@ -418,12 +395,10 @@ impl Hub {
                         && picked(n)
                 })
                 .map(|(n, p)| (n.clone(), p.clone()))
-                .collect();
-            (agents, cfg.default_harness.clone())
+                .collect()
         };
-        // Nobody waits on it: no probe that cannot answer (`probe_start_skip.rs`), and the
-        // person's own harnesses take the gate first (`probe_order.rs`).
-        let agents = self.probes_to_run(agents, default.as_deref(), wait, only.is_none()).await;
+        // Skips what cannot answer and puts the person's harnesses first (`probe_order.rs`).
+        let agents = self.probes_to_run(agents, wait, only.is_none()).await;
         if let Some(token) = retry
             && let Some(only) = only.as_ref()
         {
@@ -440,7 +415,6 @@ impl Hub {
             let only = only.clone();
             handles.push(tokio::spawn(async move { hub.probe_live_models(wait, only).await }));
         }
-        // Each probe joins the gate's queue after the one before it in `agents`' order.
         let mut turns = probe_order::Turns::default();
         for (name, profile) in agents {
             let hub = self.clone();
@@ -457,6 +431,7 @@ impl Hub {
                 // Nobody waits on it: one of the daemon's background CLI slots, shared with the
                 // live lists, the harness check and auto-update (`background_cli`); its 60 s
                 // bound starts then. A refresh someone waits on takes none.
+                // In the sweep's order (`probe_order.rs`).
                 let _slot = turn.slot(asker(wait)).await;
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
@@ -920,19 +895,6 @@ impl Hub {
         changed
     }
 
-    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
-    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
-    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
-    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
-    /// saying why (#74400).
-    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
-        let row = self.health.rows().into_iter().find(|row| row.id == name);
-        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
-            Some(hint) => format!("{hint} ({error})"),
-            None => error,
-        }
-    }
-
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
     /// etc.), mirroring `revalidate_live_models`:
     /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
@@ -992,25 +954,8 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     }
 }
 
-/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
-/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
-pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
-
-/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
-/// `--version` printed it) predates [`AGY_ACP_SINCE`].
-pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
-    if harness != "antigravity" {
-        return None;
-    }
-    let version = version?.split_whitespace().next()?;
-    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
-        == Some(std::cmp::Ordering::Less))
-    .then(|| {
-        format!(
-            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
-        )
-    })
-}
+#[cfg(all(test, acpmux_tests_hub))]
+use errors::agy_too_old;
 
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).

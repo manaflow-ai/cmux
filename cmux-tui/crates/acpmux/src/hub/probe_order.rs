@@ -60,13 +60,28 @@ fn first_family(name: &str, profile: &HarnessProfile) -> Option<usize> {
 }
 
 impl crate::hub::Hub {
+    /// [`Self::refresh_models`] of `harnesses` alone (`_acpmux/models {refresh: true,
+    /// harnesses}`): a picker that refreshes the tab it shows asks that harness again, as a
+    /// person (no background slot), and starts no other harness's CLI.
+    pub async fn refresh_models_of(
+        self: &std::sync::Arc<Self>,
+        harnesses: std::collections::BTreeSet<String>,
+    ) {
+        if harnesses.is_empty() {
+            return;
+        }
+        for name in &harnesses {
+            self.model_lists.invalidate(crate::hub::model_lists::ListTag::Profile(name.clone()));
+        }
+        self.probe_models_with(true, true, Some(harnesses)).await;
+    }
+
     /// The ACP probes of a sweep that run, in the order they take the gate: a sweep nobody waits
     /// on (`wait` false) leaves out what cannot answer (`skip_hopeless_probes`; `all`: a
-    /// whole-catalog sweep), then [`probe_order`] by `default` and the chats in memory.
+    /// whole-catalog sweep), then [`probe_order`] by the default harness and the chats in memory.
     pub(in crate::hub) async fn probes_to_run(
         &self,
         agents: Vec<(String, HarnessProfile)>,
-        default: Option<&str>,
         wait: bool,
         all: bool,
     ) -> Vec<(String, HarnessProfile)> {
@@ -76,7 +91,8 @@ impl crate::hub::Hub {
             let skip = self.skip_hopeless_probes(&agents, all).await;
             agents.into_iter().filter(|(name, _)| !skip.contains(name)).collect()
         };
-        probe_order(agents, default, &self.harnesses_in_use())
+        let default = self.config.read().await.default_harness.clone();
+        probe_order(agents, default.as_deref(), &self.harnesses_in_use())
     }
 
     /// Each harness with a chat in memory, and that chat's latest update.

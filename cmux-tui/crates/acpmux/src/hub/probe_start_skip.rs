@@ -110,12 +110,11 @@ pub(in crate::hub) struct SignedOutState {
 }
 
 impl Hub {
-    /// Serves `records`, the refusals [`load`] read from `dir`, and keeps later ones there.
-    pub(in crate::hub) fn keep_signed_out(
-        &self,
-        dir: PathBuf,
-        records: HashMap<String, SignedOut>,
-    ) {
+    /// Reads the refusals kept in `dir`, beside the kept lists (`load_acp_cache_from`), and keeps
+    /// later ones there.
+    pub(in crate::hub) async fn load_signed_out(&self, dir: PathBuf) {
+        let read = dir.clone();
+        let records = tokio::task::spawn_blocking(move || load(&read)).await.unwrap_or_default();
         let state = &self.probe_stamps.signed_out;
         let _ = state.dir.set(dir);
         *state.records.lock().unwrap_or_else(PoisonError::into_inner) = records;
