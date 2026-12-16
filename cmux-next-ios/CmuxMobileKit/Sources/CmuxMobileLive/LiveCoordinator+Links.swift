@@ -437,7 +437,7 @@ extension LiveCoordinator {
     func pairedLink(_ session: MacSession) async throws -> any MacLink {
         guard let link = session.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
         if let gate = session.pairingGate, gate.link === link, !(await gate.passed.value) {
-            throw LinkError(code: "unpaired", message: "This iPhone is not paired with the Mac")
+            throw LinkError(code: "unpaired", message: "This \(CmuxMobileDevice.name) is not paired with the Mac")
         }
         guard let current = session.servedLink, current === link else {
             throw LinkError(code: "no-link", message: "Not connected to the Mac")
@@ -1252,7 +1252,7 @@ extension LiveCoordinator {
         let surface = place.surface
         // The daemon titles a shell tab with its folder; the composer says "Send to <program>".
         let program = programName.hasPrefix("/") || programName.hasPrefix("~") || programName.isEmpty ? "terminal" : programName
-        let info = ["name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": identity.link]
+        let info = ["name": deviceName, "kind": "ios", "device_kind": DeviceInstanceName.deviceKind, "device_name": deviceName, "device_id": identity.link]
         let terminalID = place.terminalID
         let account = userID
         // A tab opened from the list is kept for the next launch, which attaches it before the list.
@@ -1408,9 +1408,18 @@ extension LiveCoordinator {
     /// Sends a terminal attachment to the tab's Mac (the `upload` service)
     /// into the tab's folder, next to acpmux's attachments, or the Mac's own
     /// uploads folder when the tab has none; returns the file's path there.
-    public func terminalUploader(tabID: String, macID: String? = nil) -> @MainActor (LinkUpload.Payload, String) async throws -> String {
-        { [weak self] payload, name in
-            guard let self, let owner = self.session(tabID: tabID, macID: macID), let link = owner.servedLink else {
+    public func terminalUploader(tabID: String, macID: String? = nil) -> AttachmentUploads.Uploader {
+        { [weak self] payload, name, progress in
+            guard let self else { throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected") }
+            // Uploads start as an attachment is added (the composer's chip waits meanwhile): a
+            // link that is coming back is waited for, as a resumed upload waits for it.
+            if self.session(tabID: tabID, macID: macID)?.servedLink == nil {
+                _ = await self.waitUntil(within: .seconds(120)) { [weak self] in
+                    self?.session(tabID: tabID, macID: macID)?.servedLink != nil
+                }
+            }
+            try Task.checkCancellation()
+            guard let owner = self.session(tabID: tabID, macID: macID), let link = owner.servedLink else {
                 throw LinkUpload.Failure(code: "offline", message: "the Mac isn't connected")
             }
             let cwd = LinkUpload.folder(owner.tree?.directories[tabID])
@@ -1423,9 +1432,9 @@ extension LiveCoordinator {
                 return back ? await self.session(tabID: tabID, macID: macID)?.servedLink : nil
             }
             do {
-                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume)
+                return try await LinkUpload.upload(payload, name: name, cwd: cwd, over: link, resume: resume, progress: progress)
             } catch let failure as LinkUpload.Failure where cwd != nil && (failure.code == "forbidden" || failure.code == "not_found") {
-                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume)
+                return try await LinkUpload.upload(payload, name: name, cwd: nil, over: link, resume: resume, progress: progress)
             }
         }
     }
@@ -1620,7 +1629,7 @@ extension LiveCoordinator {
     static func chiefRefusal(_ reason: String, macName: String?) -> String {
         let mac = macName ?? String(localized: "your Mac")
         if reason.contains("unknown_service") || reason.contains("no service chief") {
-            return String(localized: "This Mac's cmux is too old for Chief on iPhone. Update cmux on the Mac.")
+            return String(localized: "This Mac's cmux is too old for Chief on \(CmuxMobileDevice.name). Update cmux on the Mac.")
         }
         // hostd closes the channel when the owner's socket is missing ("daemon channel closed").
         if reason.contains("No such file") || reason.contains("not set up") || reason.contains("Connection refused")

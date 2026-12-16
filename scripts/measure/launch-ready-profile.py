@@ -85,14 +85,17 @@ STACK_COLUMNS = ("backtrace", "tagged-backtrace", "kperf-bt")
 
 
 def sample_backtrace(byid, row):
-    """The first populated stack, resolving both the column and the backtrace it wraps."""
+    """Find the first populated stack, whether the column wraps a backtrace or holds frames itself."""
     for tag in STACK_COLUMNS:
         column = resolve(byid, row.find(tag))
         if column is None:
             continue
-        stack = column if tag == "backtrace" else resolve(byid, column.find("backtrace"))
-        if stack is not None and stack.find("frame") is not None:
-            return stack
+        if tag != "backtrace":
+            nested = resolve(byid, column.find("backtrace"))
+            if nested is not None and nested.find("frame") is not None:
+                return nested
+        if column.find("frame") is not None:
+            return column
     return None
 
 
