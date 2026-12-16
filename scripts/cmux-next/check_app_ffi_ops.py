@@ -20,6 +20,7 @@ Two checks, sharing the same crate closure and canonical pin reader as check-app
      (2026-12-03) failed every macOS Nightly that way, marking every Swift-called op stale after
      an uncalled cmux-cloud-start-core moves/ edit. Used by Nightly (app-build-release.sh) so
      Nightly never builds or publishes a DMG linking a stale FFI behind a merged op fix.
+     Also verifies that the linked pane policy admits New Tab's family account-switch request.
 
    3. Pane protocol: the pinned library must admit every contract method and parameter. In
       --check-modified mode, also require equal behavioral policy data, including gesture,
@@ -52,6 +53,7 @@ APP_FFI_CRATE = "cmux-tui/crates/cmux-app-ffi"
 WORKSPACE_CARGO = "cmux-tui/Cargo.toml"
 PANE_POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
 PANE_CONTRACT = "schemas/agent-pane/methods.json"
+PICKER_DEFAULT_REQUEST = "_acpmux/route/default.set"
 
 INPUTS = (
     PIN_FILE,
@@ -1097,6 +1099,25 @@ def pane_policy_findings(head: Tree, pin: Tree, *, check_modified: bool) -> list
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         findings.append(f"{label}: invalid pane policy or contract ({type(exc).__name__})")
     return findings
+
+
+def pane_policy_pin_findings(head: Tree, pinned: Tree, pin_sha: str) -> list[str]:
+    """A linked pane must accept the New Tab account-pick request the current policy admits."""
+    current_text = head.read(PANE_POLICY)
+    if current_text is None:
+        return []
+    current = json.loads(current_text)
+    if PICKER_DEFAULT_REQUEST not in current.get("requests", []):
+        return []  # Older release branches intentionally refuse this operation.
+    pinned_text = pinned.read(PANE_POLICY)
+    old = json.loads(pinned_text) if pinned_text is not None else {}
+    old_params = old.get("known_params", {}).get(PICKER_DEFAULT_REQUEST, {}).get("params", [])
+    if PICKER_DEFAULT_REQUEST in old.get("requests", []) and {"scope", "routeId"} <= set(old_params):
+        return []
+    return [
+        f"red: New Tab Claude/Codex account switch needs {PICKER_DEFAULT_REQUEST} "
+        f"with scope and routeId, which pinned native pane policy {pin_sha[:12]} does not allow"
+    ]
 
 
 def check_repo(
