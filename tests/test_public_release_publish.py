@@ -130,6 +130,38 @@ class Handoff(unittest.TestCase):
     def promote(self, write=True):
         return p.run(self.env, self.c, self, write, self.read)
 
+    def test_optional_receipt_write_failure_after_publication(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = Path(tmp) / "homebrew.json"
+            receipt.write_text("stale")
+            output = Path(tmp) / "output"
+            output.touch()
+            self.env.update(HOMEBREW_RECEIPT=str(receipt), GITHUB_OUTPUT=str(output),
+                            GITHUB_RUN_ID="91", GITHUB_RUN_ATTEMPT="2")
+            write = Path.write_text
+
+            def partial(path, data, *args, **kwargs):
+                if path.name == receipt.name:
+                    write(path, data[:10])
+                    raise OSError("simulated disk full")
+                return write(path, data, *args, **kwargs)
+
+            with patch.object(Path, "write_text", partial), patch("sys.stderr", new_callable=io.StringIO) as log:
+                report = self.promote()
+            self.assertIn("::warning::", log.getvalue())
+            self.assertIn("simulated disk full", log.getvalue())
+            self.assertEqual(report["feeds_written"], 3)
+            self.assertFalse(self.release["draft"])
+            self.assertFalse(receipt.exists())
+            self.assertEqual(output.read_text(), "")
+
+            self.publish.side_effect = OSError("feed publication failed")
+            with self.assertRaisesRegex(OSError, "feed publication failed"):
+                self.promote()
+            self.assertEqual(output.read_text(), "")
+
     def test_homebrew_publication(self):
         import tempfile
 
