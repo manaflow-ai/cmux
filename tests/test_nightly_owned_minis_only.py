@@ -240,6 +240,9 @@ MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
 # The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
 # on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
 MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
+# #81581: macos-matrix-due's read-only matrix calls take a CI pool token (403 on the spent workflow budget, run
+# 48981756705); those read tokens are the only secret a light matrix verdict may hold.
+MATRIX_LIGHT_READ_SECRETS = {"macos-matrix-due": {"CI_READ_POOL_TOKEN_1", "CI_POOL_TOKEN_1", "CI_POOL_TOKEN_2"}}
 NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                            "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
 VM_HOST_JOBS = {
@@ -380,8 +383,9 @@ class EveryJobOnOurMinis(unittest.TestCase):
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
                 continue
             if name in MATRIX_LIGHT_JOBS:
-                if rc_dry_free_cells(job) != [NIGHTLY_CONTROL_RUNS_ON] or credential_names(job):
-                    failures[name] = "a light matrix verdict takes the nightly-only minis and holds no secret"
+                allowed = MATRIX_LIGHT_READ_SECRETS.get(name, set())
+                if rc_dry_free_cells(job) != [NIGHTLY_CONTROL_RUNS_ON] or not credential_names(job) <= allowed:
+                    failures[name] = "a light matrix verdict takes the nightly-only minis and holds no secret but its read tokens"
                 continue
             if name in RESERVED_MEMORY_JOBS:
                 if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or credential_names(job):

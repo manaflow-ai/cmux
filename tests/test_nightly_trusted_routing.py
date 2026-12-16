@@ -173,6 +173,10 @@ OWNED_SECRET_JOBS = {
                                        "attempt 1 the reserved nightly label, a rerun decide's nightly-only route",
     'published-build': "the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917) in ci-routing-agent; attempt 1 the "
                        "reserved nightly label, a rerun decide's nightly-only route",
+    # #81581: the matrix-due and supersede reads take a CI pool token (403 on the spent workflow budget, run 48981756705).
+    'macos-matrix-due': "the CI pool tokens for its read-only matrix reads; the nightly-only Mac pool",
+    'supersede-queued-nightly-next': "the CI pool tokens for its read-only supersede reads (the cancel keeps the "
+                                     "workflow's own token); the nightly-only Mac pool",
     'build-nightly-deltas': "the CI pool tokens (ci-routing-agent) for its artifact reads; the nightly-only Mac pool",
     'visual-gate-nightly': "ci-cache-writer on main only, for the GhosttyKit R2 read; route-visual-gate-nightly's "
                            "pick, an owned visual-gate mini",
