@@ -10,6 +10,9 @@ import { userTeams } from "./stack.ts"
 import { locationHintOf, relayPlacement, relayRoomName } from "./placement.ts"
 import { RegionLearner } from "./region-pick.ts"
 import { FIRST_GRANT, MIB, MibBucket, newTicket, RELAY_CLOSE, ticketsMatch, userMibPerMinute, type BudgetAnswer, type MibBucketState } from "./relay-access.ts"
+import { ChiefPhoneHub, voicemailFrame, type PortMac } from "./chief-phone/hub-ops.ts"
+import { ChiefPhoneStore } from "./chief-phone/hub-state.ts"
+import { CHIEF_PHONE_CAPABILITY } from "./chief-phone/rules.ts"
 import { keyFingerprint, MinuteWindow, parseWakeResult, STANDBY_OPENS_PER_MINUTE, STANDBY_SKEW_MS, verifyStandby, WAKE_WAIT_MS, WAKES_PER_MINUTE, type WakeRequest } from "./standby.ts"
 
 /** Per-socket identity, set by the Worker after auth and device checks (never by the client). */
@@ -371,6 +374,8 @@ export interface HubDevice {
   machineId?: string | null
   /** Other builds on the same Mac that have its machine id in the database (claimed now or earlier). */
   claimed?: ReadonlyArray<string>
+  /** What the Mac's host takes part in (`capabilities` of POST /v1/devices, e.g. `chief-phone-v1`); undefined keeps the stored list. */
+  capabilities?: ReadonlyArray<string>
 }
 
 /** A Mac from the database, to seed a new hub's presence list (offline until it connects). */
@@ -520,6 +525,8 @@ export class TeamHub extends DurableObject<Env> {
     addColumn("macs", "offline_at", "INTEGER")
     // When a Mac whose socket closed without a word is announced offline (ms), unless it connects first (`holdOffline`).
     addColumn("macs", "offline_due", "INTEGER")
+    // The Mac's registered capabilities, JSON array (PROTOCOL.md "Chief phone": `chief-phone-v1` takes calls).
+    addColumn("macs", "capabilities")
     // Devices deleted here, so a database read that raced the deletion cannot seed them back.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS forgotten (device_id TEXT PRIMARY KEY)`)
     // The last turn-ending push per Mac and session (`turnPushAllowed`); rows older than the window go.
@@ -771,6 +778,7 @@ export class TeamHub extends DurableObject<Env> {
       machineId,
       d.modelKind ?? null
     )
+    if (d.capabilities !== undefined) this.sql.exec(`UPDATE macs SET capabilities = ? WHERE device_id = ?`, JSON.stringify(d.capabilities), d.deviceId)
     if (!prevMac || prevMac.name !== d.name || moved || prevMac.team_id !== d.teamId || (prevMac.machine_id ?? null) !== machineId || (d.modelKind != null && prevMac.model_kind !== d.modelKind))
       this.broadcast(d.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(d.deviceId) }))
     // Older builds on the same Mac now listed as that computer's: their sockets' phones hear it.
@@ -871,6 +879,7 @@ export class TeamHub extends DurableObject<Env> {
     // Before `meta` (the owner key names the relay objects) goes.
     for (const r of this.sql.exec<{ session_id: string }>(`SELECT session_id FROM relay_sessions`).toArray())
       this.closeRelay(r.session_id, RELAY_CLOSE.removed, "removed")
+    new ChiefPhoneStore(this.sql).wipe()
     for (const t of ["macs", "devices", "sessions", "meta", "forgotten", "turn_pushes", "mailbox", "mailbox_seq", "mailbox_day", "relay_sessions", "standby_keys"]) this.sql.exec(`DELETE FROM ${t}`)
     this.ownerKey = null
   }
@@ -1454,6 +1463,60 @@ export class TeamHub extends DurableObject<Env> {
     if (mac) this.broadcast(mac.team_id, JSON.stringify({ type: "presence", mac: this.presenceOf(deviceId) }))
   }
 
+  // ---- Chief phone (src/chief-phone/, PROTOCOL.md "Chief phone") -------------------------------
+
+  /** The owner's Chief phone: number, owner, calls and voicemail, over this hub's Mac sockets. */
+  async chiefPhone(owner: { ownerKey: string; space: string }): Promise<ChiefPhoneHub> {
+    this.bind(owner)
+    const hub = this
+    return new ChiefPhoneHub(new ChiefPhoneStore(this.sql), {
+      env: this.env,
+      hubName: userHubName(owner.ownerKey, owner.space),
+      owner: { ownerKey: owner.ownerKey, space: owner.space },
+      macs: () => hub.chiefMacs(),
+      send: (deviceId, text) => {
+        const ws = hub.open(deviceId)
+        if (!ws) return false
+        try {
+          ws.send(text)
+          return true
+        } catch {
+          return false
+        }
+      }
+    })
+  }
+
+  private chiefCapable(deviceId: string): boolean {
+    const raw = this.sql.exec<{ capabilities: string | null }>(`SELECT capabilities FROM macs WHERE device_id = ?`, deviceId).toArray()[0]?.capabilities
+    try {
+      return Array.isArray(JSON.parse(raw ?? "[]")) && (JSON.parse(raw ?? "[]") as Array<unknown>).includes(CHIEF_PHONE_CAPABILITY)
+    } catch {
+      return false
+    }
+  }
+
+  private chiefWaiting(): number {
+    const t = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'chief_voicemails'`).one().n
+    return t ? new ChiefPhoneStore(this.sql).waiting() : 0
+  }
+
+  private chiefMacs(): Array<PortMac> {
+    return this.sql
+      .exec<{ device_id: string; offline_reason: string | null }>(`SELECT device_id, offline_reason FROM macs`)
+      .toArray()
+      .map((r) => {
+        const ws = this.open(r.device_id)
+        return {
+          deviceId: r.device_id,
+          online: !!ws,
+          capable: this.chiefCapable(r.device_id),
+          ...(r.offline_reason ? { offlineReason: r.offline_reason } : {}),
+          ...(ws ? { connectedAt: this.attach(ws).connectedAt ?? 0 } : {})
+        }
+      })
+  }
+
   // ---- WebSocket -------------------------------------------------------------------------------
 
   override async fetch(req: Request): Promise<Response> {
@@ -1541,6 +1604,10 @@ export class TeamHub extends DurableObject<Env> {
     )
     if (att.kind === "mac") {
       this.deliverMailbox(server, att.deviceId)
+      // Voicemail left while the Mac was away (PROTOCOL.md "Chief phone"), only for a Mac that takes calls.
+      const waiting = this.chiefCapable(att.deviceId) ? this.chiefWaiting() : 0
+      const vm = voicemailFrame(waiting)
+      if (vm) server.send(vm)
       this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), server)
     }
     const proto = req.headers.get("x-cmux-mobile-subprotocol")
