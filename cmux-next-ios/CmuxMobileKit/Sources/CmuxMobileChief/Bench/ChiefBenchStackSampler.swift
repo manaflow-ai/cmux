@@ -34,7 +34,7 @@ import MachO
 /// pays for the broadcast; the bench does not measure that.
 ///
 /// arm64 only (every simulator host and phone the bench runs on); elsewhere it records nothing.
-final class ChiefBenchStackSampler: @unchecked Sendable {
+public final class ChiefBenchStackSampler: @unchecked Sendable {
     /// Frames kept per sample, from the innermost out.
     static let depth = 96
     /// Time between samples.
@@ -66,7 +66,7 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
 
     /// Call on the main thread: it is the thread sampled.
     @MainActor
-    init() {
+    public init() {
         target = mach_thread_self()
         let me = pthread_self()
         let top = UInt(bitPattern: pthread_get_stackaddr_np(me))
@@ -112,7 +112,7 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     /// Since this was last asked (a display frame ago): the share of the samples that had the UI
     /// test harness on the main thread's stack (0 when no UI test drives the app, or nothing was
     /// sampled), and the samples themselves, for `folded(_:innermost:top:)`.
-    func takeFrame() -> (harnessShare: Double, samples: [UInt]) {
+    public func takeFrame() -> (harnessShare: Double, samples: [UInt]) {
         lock.lock()
         defer { lock.unlock() }
         let share = samplesSinceAsked > 0 ? Double(harnessSamplesSinceAsked) / Double(samplesSinceAsked) : 0
@@ -125,7 +125,7 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     }
 
     /// Starts sampling (a second start while one runs does nothing).
-    func start() {
+    public func start() {
         lock.lock()
         defer { lock.unlock() }
         guard !isRunning else { return }
@@ -147,7 +147,7 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     }
 
     /// Stops sampling and returns the folded stacks, one per line; empty when nothing ran.
-    func stop() -> String {
+    public func stop() -> String {
         lock.lock()
         let wasRunning = isRunning
         isRunning = false
@@ -274,7 +274,7 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     /// where a frame's time went when no two of its samples share a whole stack (a frame that
     /// builds a screenful of cells is in a different leaf every 2 ms). The frames every sample
     /// of a main thread passes through (the run loop, the display's update cycle) are left out.
-    static func inclusive(_ samples: [UInt], top: Int) -> [(name: String, samples: Int)] {
+    public static func inclusive(_ samples: [UInt], top: Int) -> [(name: String, samples: Int)] {
         var names: [UInt: String] = [:]
         var counts: [String: Int] = [:]
         var index = 0

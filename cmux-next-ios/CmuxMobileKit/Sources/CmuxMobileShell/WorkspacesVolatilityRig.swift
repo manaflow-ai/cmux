@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only: the Workspaces volatility bench (verify/volatility/README.md).
 #if os(iOS) && DEBUG
+import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
 import Darwin
@@ -389,6 +390,12 @@ final class WorkspacesVolatilityRig: NSObject {
         var started: CFTimeInterval
         var seconds: Double = 0
         var intervals: [Double] = []
+        /// Each interval's late frames split by whose main-thread time they were: the UI test
+        /// harness's (its library on the stack in half the frame's samples or more), or the app's.
+        var harnessHitches = 0
+        var appHitches = 0
+        /// The main thread's sampled stacks in the app's own late frames (`ChiefBenchStackSampler`).
+        var lateSamples: [UInt] = []
         var expected: Double = 1.0 / 60
         var frames = 0
         var staleFrames = 0
@@ -675,7 +682,16 @@ final class WorkspacesVolatilityRig: NSObject {
         measureMotion(list, interval: frame.interval, expected: frame.expected)
     }
 
+    /// The main thread's stacks, sampled every 2 ms while the rig measures: where a late frame's
+    /// time went, and whether it was the UI test harness's (`ChiefBenchStackSampler`).
+    private var sampler: ChiefBenchStackSampler?
+    /// Addresses of late-frame samples kept per phase (about 4,000 samples of 24 frames).
+    static let lateSamplesKept = 100_000
+
     private func startFrames() {
+        let sampler = ChiefBenchStackSampler()
+        sampler.start()
+        self.sampler = sampler
         startBusyWatch()
         startCommitWatch()
         let link = CADisplayLink(target: self, selector: #selector(frame(_:)))
@@ -692,13 +708,25 @@ final class WorkspacesVolatilityRig: NSObject {
         let rigStart = CACurrentMediaTime()
         defer { record { $0.rigMs += (CACurrentMediaTime() - rigStart) * 1000 } }
         lastInterval = lastTimestamp.map { link.timestamp - $0 }
+        let sampled = sampler?.takeFrame()
         if let last = lastTimestamp {
             let interval = link.timestamp - last
             let expected = link.targetTimestamp - link.timestamp
+            let late = interval > expected * 1.5 + 0.001
+            let harness = (sampled?.harnessShare ?? 0) >= 0.5
             record { ledger in
                 ledger.intervals.append(interval)
                 ledger.expected = expected
                 ledger.frames += 1
+                guard late else { return }
+                if harness {
+                    ledger.harnessHitches += 1
+                } else {
+                    ledger.appHitches += 1
+                    if let samples = sampled?.samples, ledger.lateSamples.count < Self.lateSamplesKept {
+                        ledger.lateSamples += samples
+                    }
+                }
             }
         }
         lastTimestamp = link.timestamp
@@ -1113,6 +1141,8 @@ final class WorkspacesVolatilityRig: NSObject {
 
     private func finish(error: String?) {
         link?.invalidate()
+        _ = sampler?.stop()
+        sampler = nil
         if let busyObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), busyObserver, .commonModes) }
         if let commitObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
         stopFeed()
@@ -1175,6 +1205,9 @@ final class WorkspacesVolatilityRig: NSObject {
         for l in ledgers {
             total.seconds += l.seconds
             total.intervals += l.intervals
+            total.harnessHitches += l.harnessHitches
+            total.appHitches += l.appHitches
+            if total.lateSamples.count < Self.lateSamplesKept { total.lateSamples += l.lateSamples }
             total.expected = l.expected
             total.frames += l.frames
             total.staleFrames += l.staleFrames
@@ -1278,6 +1311,8 @@ final class WorkspacesVolatilityRig: NSObject {
             "name": l.name, "measured": l.measured, "seconds": round1(l.seconds), "frames": l.frames,
             "frameMs": round1(l.expected * 1000),
             "hitchMsPerS": round1(stats?.hitchMsPerSecond ?? 0), "hitches": stats?.hitches ?? 0,
+            "hitchesByWho": ["app": l.appHitches, "harness": l.harnessHitches],
+            "lateStacks": ChiefBenchStackSampler.inclusive(l.lateSamples, top: 14).map { "\($0.samples) \($0.name)" },
             "p99FrameMs": round1(stats?.p99Ms ?? 0), "worstFrameMs": round1(stats?.maxMs ?? 0),
             "staleFrames": l.staleFrames, "staleRows": l.staleRows, "placeholderFrames": l.placeholderFrames,
             "order": ["samples": l.orderSamples, "offFrames": l.orderFrames, "offWhileMoving": l.orderFramesMoving],
