@@ -1423,6 +1423,10 @@ jobs:
         uses: *a-checkout
         timeout-minutes: 20
         with: *build-ref-no-submodules
+      - &restore-daemon-go
+        name: Restore pinned Go for the SSH daemon assets
+        if: *same-if-3
+        run: bash .github/scripts/nightly/restore-daemon-go.sh || true
       - &x51
         name: Set up Go for the SSH daemon assets
         if: *same-if-3
@@ -5397,7 +5401,7 @@ jobs:
         run: ./scripts/ci/signing-keychain.sh delete \
           || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
-  # Leo: the signer only signs; what needs no signing material runs off it (docs/design/signer-service.md).
+  # Leo: the signer only signs (docs/design/signer-service.md).
   nightly-next-one-presign:
     name: nightly-next checks before the signer
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
@@ -5716,7 +5720,7 @@ jobs:
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
           PREBUILT_LICENSES_SHA256: ${{ needs.nightly-next-build.outputs.licenses_sha256 || needs.nightly-next-prebuild.outputs.licenses_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
-      # The verified app can supply the stripped arm64 helper and verified license trees. Other builds keep the usual lookup and build.
+      # The verified app supplies the arm64 helper and license trees.
       - name: Install Zig
         if: &one-need-zig inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && !(env.NIGHTLY_LOCAL_HELPER_HIT == 'true' && env.NIGHTLY_LOCAL_LICENSES_HIT == 'true' && vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE != '1')
         run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
@@ -5795,7 +5799,7 @@ jobs:
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
-      # The standalone runner supplies its own client at bundle time. Only the companion is needed here.
+      # The standalone runner brings its own client; only the companion is needed here.
       - name: Fetch the resolved cmux-tui tree companions
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         timeout-minutes: 5
@@ -6279,7 +6283,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: *w-mdmg
-      # Record the restored app's manifest while the mounted DMG verifies; signer-shadow-compare compares it.
+      # Record the app's manifest while the DMG verifies (signer-shadow-compare).
       - name: Record the live signed app for the signer shadow compare
         id: shadow-live
         if: *same-if-40
@@ -6672,7 +6676,7 @@ jobs:
       - *x13
       - *x2
       - *reuse-local-helper
-      # The builder already has a Mac; a slow optional historical lookup must yield to its local build.
+      # The builder has a Mac; a slow optional lookup yields to its local build.
       - &inline-helper-reuse
         name: Find an earlier helper with the same inputs
         id: reuse
