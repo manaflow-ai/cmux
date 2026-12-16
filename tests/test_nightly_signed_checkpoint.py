@@ -68,7 +68,7 @@ class SigningInputs(unittest.TestCase):
 
     def test_cleanup_only_runs_admitted_scripts_on_the_no_checkout_signer(self):
         self.assertEqual(self.cleanup, [
-            "always() && (github.job == 'nightly-next-one' || steps.signer-scripts.outcome == 'success')"
+            "always() && steps.signer-scripts.outcome == 'success'"
         ] * 3)
 
     def test_no_old_scripts_or_extraction_after_failed_input_checks(self):

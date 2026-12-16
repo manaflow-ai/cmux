@@ -3428,11 +3428,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           overwrite: true
-      - &x66
-        name: Delete signing keychain before runtime checks
-        # These steps are also used by nightly-next-one, which has its own checkout.
-        if: &admitted-keychain-cleanup always() && (github.job == 'nightly-next-one' || steps.signer-scripts.outcome == 'success')
-        run: ./scripts/ci/signing-keychain.sh delete
+      - name: Delete signing keychain before runtime checks
+        if: always() && steps.signer-scripts.outcome == 'success'
+        run: &delete-signing-keychain ./scripts/ci/signing-keychain.sh delete
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
         if: ${{ !env.LEFT_SLOT }}
@@ -3519,10 +3517,9 @@ jobs:
           CMUX_CHANNEL: *channel
           CMUX_SKIP_NOTARIZATION: "true"
         run: *nightly-notarize-dmg
-      - &x69
-        name: Delete signing keychain after the DMG signature
-        if: *admitted-keychain-cleanup
-        run: ./scripts/ci/signing-keychain.sh delete
+      - name: Delete signing keychain after the DMG signature
+        if: always() && steps.signer-scripts.outcome == 'success'
+        run: *delete-signing-keychain
       - name: Prepare pending notarization recovery artifact
         id: prepare-notarization-recovery
         if: >-
@@ -3671,10 +3668,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           overwrite: true
-      - &x72
-        name: Cleanup keychain
-        if: *admitted-keychain-cleanup
-        run: |
+      - name: Cleanup keychain
+        if: always() && steps.signer-scripts.outcome == 'success'
+        run: &cleanup-signing-keychain |
           ./scripts/ci/signing-keychain.sh delete \
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
@@ -6799,7 +6795,9 @@ jobs:
         if: *sign-fresh
         env: *next-sign-inputs
         run: bash scripts/ci/nightly-steps/sign-app-bundle-step.sh
-      - *x66
+      - name: Delete signing keychain before runtime checks
+        if: always()
+        run: *delete-signing-keychain
       - name: Start the signed-app checks (they run during notarization)
         id: start-signed-app-checks
         if: ${{ !env.LEFT_SLOT }}
@@ -6853,7 +6851,9 @@ jobs:
               fi
             done
       - *x68
-      - *x69
+      - name: Delete signing keychain after the DMG signature
+        if: always()
+        run: *delete-signing-keychain
       - name: Seal the notarized Nightly checkpoint
         id: checkpoint-seal
         if: >-
@@ -7119,7 +7119,9 @@ jobs:
         timeout-minutes: 20
         env: *next-pkg-env
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh" "$NIGHTLY_DMG_IMMUTABLE" nightly-pkg/output
-      - *x72
+      - name: Cleanup keychain
+        if: always()
+        run: *cleanup-signing-keychain
       - name: Hand the deltas job its inputs
         id: deltas-inputs
         if: "!cancelled() && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING"
