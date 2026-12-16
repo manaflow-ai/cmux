@@ -15,7 +15,6 @@
 pub mod compare;
 pub mod image;
 pub mod inputkey;
-mod ssim;
 pub mod store;
 
 pub use compare::{Comparison, Mask, Rect, Region, Spec, Verdict, compare};

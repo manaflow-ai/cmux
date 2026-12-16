@@ -277,10 +277,7 @@ pub fn batch(
             }
         };
         let spec = store.spec_for(&manifest, name);
-        let want_diff = out.is_some()
-            && !(base.width == head.width && base.height == head.height && base.data == head.data);
-        let Comparison { verdict, diff_image } =
-            compare::compare_with_diff(&base, &head, &spec, want_diff);
+        let Comparison { verdict, diff_image } = compare::compare(&base, &head, &spec);
         let status = if verdict.identical {
             Status::Identical
         } else if verdict.pass {
