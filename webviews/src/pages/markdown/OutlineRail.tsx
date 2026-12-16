@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { focusRoute } from "../../ui/focusRoute";
 import type { Strings } from "../shared/i18n";
@@ -49,8 +50,12 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       const value = typeof next === "function" ? next(previous.open) : next;
       return { open: value, from: value ?? previous.open ?? previous.from };
     });
+  const nav = useRef<HTMLElement | null>(null);
   const rail = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLOListElement | null>(null);
+  // Leaving the hover panel while a button is held (e.g. dragging a long outline's scrollbar thumb)
+  // keeps it open until the pointer releases outside it.
+  const [dragging, setDragging] = useState(false);
   // Opened by Return or Space on the rail: the card covers the rail, so the focus moves to the current heading.
   const [focusList, setFocusList] = useState(false);
   const show = headings.length >= 2;
@@ -69,10 +74,29 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       list.current?.querySelector<HTMLElement>("[aria-current]") ?? list.current?.querySelector<HTMLElement>("button");
     focusRoute(target ?? null, "person", "Return on the outline rail opened the contents");
   }, [focusList, open]);
+  useEffect(() => {
+    if (!dragging || open !== "hover") return;
+    const finish = (event: PointerEvent) => {
+      setDragging(false);
+      const target = event.target as Node | null;
+      if (!target || !nav.current?.contains(target)) {
+        setOpen((current) => (current === "hover" ? null : current));
+      }
+    };
+    // ui-allow: closes a hover outline after a scrollbar or pointer drag finishes outside it.
+    window.addEventListener("pointerup", finish, true);
+    // ui-allow: closes a hover outline if a drag is cancelled outside it.
+    window.addEventListener("pointercancel", finish, true);
+    return () => {
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", finish, true);
+    };
+  }, [dragging, open]);
   if (!show) return null;
   const top = Math.min(...headings.map((heading) => heading.level));
   const label = strings.t(L.outlineLabel);
   const close = (focusRail: boolean) => {
+    setDragging(false);
     setOpen(null);
     if (focusRail) focusRoute(rail.current, "person", "Escape closed the outline contents");
   };
@@ -90,11 +114,20 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
     <div className="md-outline-host" data-open={open ?? undefined}>
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the contents from any of its buttons, and leaving the outline closes a hover-opened panel. */}
       <nav
+        ref={nav}
         className="md-outline"
         aria-label={label}
         data-open={open ?? undefined}
         data-from={state.from ?? undefined}
-        onPointerLeave={() => setOpen((state) => (state === "hover" ? null : state))}
+        onPointerEnter={() => setDragging(false)}
+        onPointerLeave={(event: ReactPointerEvent<HTMLElement>) => {
+          if (open !== "hover") return;
+          if (event.buttons !== 0) {
+            setDragging(true);
+            return;
+          }
+          setOpen(null);
+        }}
         onKeyDown={onKeyDown}
       >
         <button

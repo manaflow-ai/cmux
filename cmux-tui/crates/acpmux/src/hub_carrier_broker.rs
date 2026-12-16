@@ -49,19 +49,34 @@ pub(super) async fn open(
     gate: Option<Arc<dyn LaneGhBrokerGate>>,
     from: Option<String>,
 ) -> Result<tokio::io::DuplexStream, ServiceRefusal> {
-    let (socket, machine) = match (gate, from) {
-        (Some(gate), Some(from)) => (gate.admit(&from).await?, from),
-        (None, _) => return Err(off()),
-        (Some(_), None) => {
-            return Err(ServiceRefusal::new(
-                "service.unknown_machine",
-                "the circuit's machine key is not one this machine admitted",
-            ));
-        }
-    };
+    let (socket, machine) = admit_from(gate, from).await?;
+    Ok(relay(socket, machine))
+}
+
+/// The broker socket the machine `from` (Noise-proven) reaches, and its budget key, or why it
+/// may not reach one.
+pub(super) async fn admit_from(
+    gate: Option<Arc<dyn LaneGhBrokerGate>>,
+    from: Option<String>,
+) -> Result<(PathBuf, String), ServiceRefusal> {
+    match (gate, from) {
+        (Some(gate), Some(from)) => Ok((gate.admit(&from).await?, from)),
+        (None, _) => Err(off()),
+        (Some(_), None) => Err(ServiceRefusal::new(
+            "service.unknown_machine",
+            "the circuit's machine key is not one this machine admitted",
+        )),
+    }
+}
+
+/// One broker call's stream for `machine` to the broker's `socket`: its first line budgeted
+/// (see [`Budget`]), then relayed. A held broker pipe's far end is one of these, made in the
+/// pipe host (`hub_carrier_pipe_host.rs`), so the call lives through this daemon's restart.
+#[cfg(unix)]
+pub(crate) fn relay(socket: PathBuf, machine: String) -> tokio::io::DuplexStream {
     let (client, server) = tokio::io::duplex(PIPE_BYTES);
     scope().spawn_named("lane-gh broker stream", serve(server, socket, machine, Budget::shared()));
-    Ok(client)
+    client
 }
 
 /// The owner of every broker stream's relay task. Each ends on its own, when either end of the
@@ -670,11 +685,12 @@ pub fn admit(
 ) -> Result<PathBuf, ServiceRefusal> {
     let configured = configured.ok_or_else(off)?;
     let broker = broker_socket(configured)?;
-    let mut names = machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host);
-    let (Some(host), None) = (names.next(), names.next()) else {
+    let names: Vec<&str> =
+        machines.iter().filter(|(key, _)| key == from).map(|(_, host)| host.as_str()).collect();
+    let [host] = names.as_slice() else {
         return Err(ServiceRefusal::new(
             "service.unknown_machine",
-            "the hub's address book does not name the dialing machine once",
+            not_once(machines, from, &names),
         ));
     };
     if !plain_name(host) {
@@ -684,6 +700,28 @@ pub fn admit(
         ));
     }
     Ok(broker.with_file_name(format!("client-{host}.sock")))
+}
+
+/// Why the book does not name `from` once, in words that tell the two cases apart: its key is in
+/// no row (a key the hub has not taken since a restart or rekey, a book read still partial) or in
+/// more than one (two daemons under one key, a name the hub lists twice). Without it, hours of
+/// bursts of this refusal said only "does not name the dialing machine once": no line said which
+/// key or which case, so neither the hub's logs nor the daemon's could attribute one.
+fn not_once(machines: &[(String, String)], from: &str, names: &[&str]) -> String {
+    let key = from.get(..12).unwrap_or(from);
+    if names.is_empty() {
+        format!(
+            "the hub's address book does not name the dialing machine once: its key {key}... is in \
+             none of the book's {} rows",
+            machines.len()
+        )
+    } else {
+        format!(
+            "the hub's address book does not name the dialing machine once: its key {key}... is \
+             listed as {}",
+            names.join(", ")
+        )
+    }
 }
 
 /// `configured` as an absolute path (`~/` is this user's home).

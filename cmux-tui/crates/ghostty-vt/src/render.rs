@@ -6,6 +6,7 @@ use std::sync::Arc;
 use ghostty_vt_sys as sys;
 
 use crate::kitty::{self, KittyGraphicsSnapshot};
+use crate::render_cells;
 use crate::terminal::{Rgb, Terminal};
 use crate::{Result, check};
 
@@ -531,7 +532,6 @@ impl RenderState {
         let cursor = self.cursor();
         let cursor_color = self.cursor_color();
         let default_colors = self.default_colors();
-        let mut rows: Vec<RenderRow> = Vec::with_capacity(size.1 as usize);
         let mut dirty_rows = Vec::new();
 
         // Clean rows are the previous frame's rows, unless anything a cell's
@@ -540,21 +540,20 @@ impl RenderState {
             dirty != Dirty::Full && self.frame_rows.reusable(size, default_colors, &self.palette);
         let previous = std::mem::take(&mut self.frame_rows.rows);
         self.frame_rows.invalidate();
-        self.walk_rows_reusing(
-            |row| reuse && row < previous.len(),
-            |row, row_dirty, cells| {
-                let shared = match (cells, previous.get(row)) {
-                    (Some(cells), _) => RenderRow::from(cells),
-                    (None, Some(kept)) => kept.clone(),
-                    (None, None) => RenderRow::from(&[][..]),
-                };
-                rows.push(shared);
-                if row_dirty {
-                    dirty_rows.push(row as u16);
-                }
-            },
+        let rows = render_cells::build_frame_rows(
+            self.raw,
+            &mut self.rows,
+            self.cells,
+            &mut self.row_buf,
+            &mut self.grapheme_buf,
+            &self.palette,
+            dirty,
+            size,
+            reuse,
+            previous,
+            &mut dirty_rows,
+            render_cells::read_row_fallback,
         )?;
-        drop(previous);
 
         if dirty == Dirty::Full {
             dirty_rows.clear();
@@ -601,13 +600,7 @@ impl RenderState {
         keep: impl Fn(usize) -> bool,
         mut f: impl FnMut(usize, bool, Option<&[Cell]>),
     ) -> Result<()> {
-        check(unsafe {
-            sys::ghostty_render_state_get(
-                self.raw,
-                sys::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
-                &mut self.rows as *mut _ as *mut c_void,
-            )
-        })?;
+        render_cells::bind_row_iterator(self.raw, &mut self.rows)?;
 
         let mut row_index = 0usize;
         while unsafe { sys::ghostty_render_state_row_iterator_next(self.rows) } {
@@ -626,35 +619,23 @@ impl RenderState {
                 continue;
             }
 
-            check(unsafe {
-                sys::ghostty_render_state_row_get(
+            if !render_cells::read_row_fast_into(
+                self.rows,
+                self.cells,
+                &mut self.row_buf,
+                &mut self.grapheme_buf,
+                &self.palette,
+            )? {
+                render_cells::read_row_fallback(
+                    &mut self.row_buf,
+                    &mut self.grapheme_buf,
                     self.rows,
-                    sys::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
-                    &mut self.cells as *mut _ as *mut c_void,
-                )
-            })?;
-
-            // Reuse the row buffer (and each Cell's String capacity).
-            let mut col = 0usize;
-            while unsafe { sys::ghostty_render_state_row_cells_next(self.cells) } {
-                if self.row_buf.len() <= col {
-                    self.row_buf.push(Cell::default());
-                }
-                let cell = &mut self.row_buf[col];
-                fill_cell(self.cells, cell, &mut self.grapheme_buf);
-                col += 1;
+                    self.cells,
+                )?;
             }
-            self.row_buf.truncate(col);
 
             if dirty {
-                let clean = false;
-                unsafe {
-                    sys::ghostty_render_state_row_set(
-                        self.rows,
-                        sys::GHOSTTY_RENDER_STATE_ROW_OPT_DIRTY,
-                        &clean as *const _ as *const c_void,
-                    );
-                }
+                render_cells::clear_current_row_dirty(self.rows);
             }
 
             f(row_index, dirty, Some(&self.row_buf));
@@ -682,7 +663,11 @@ impl RenderState {
     }
 }
 
-fn fill_cell(cells: sys::GhosttyRenderStateRowCells, cell: &mut Cell, grapheme_buf: &mut Vec<u32>) {
+pub(crate) fn fill_cell(
+    cells: sys::GhosttyRenderStateRowCells,
+    cell: &mut Cell,
+    grapheme_buf: &mut Vec<u32>,
+) {
     cell.text.clear();
 
     let mut raw = sys::GhosttyCell::default();
@@ -741,7 +726,9 @@ fn fill_cell(cells: sys::GhosttyRenderStateRowCells, cell: &mut Cell, grapheme_b
     if style_ok {
         apply_style(cell, raw, &style);
     } else {
-        apply_default_style(cell);
+        let text = std::mem::take(&mut cell.text);
+        let width = cell.width;
+        *cell = Cell { text, width, ..Cell::default() };
     }
 
     cell.resolved_fg = render_cell_color(cells, sys::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR);
@@ -801,19 +788,20 @@ pub(crate) fn read_grid_ref_cell(
 }
 
 /// The style half of a [`Cell`], converted once per page style.
-#[derive(Clone, Copy)]
-struct CachedStyle {
-    bold: bool,
-    faint: bool,
-    italic: bool,
-    underline_style: Option<UnderlineStyle>,
-    strikethrough: bool,
-    inverse: bool,
-    blink: bool,
-    invisible: bool,
-    fg: ColorSpec,
-    style_bg: ColorSpec,
-    resolved_fg: Option<Rgb>,
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CachedStyle {
+    pub(crate) bold: bool,
+    pub(crate) faint: bool,
+    pub(crate) italic: bool,
+    pub(crate) underline_style: Option<UnderlineStyle>,
+    pub(crate) strikethrough: bool,
+    pub(crate) inverse: bool,
+    pub(crate) blink: bool,
+    pub(crate) invisible: bool,
+    pub(crate) fg: ColorSpec,
+    pub(crate) style_bg: ColorSpec,
+    pub(crate) resolved_fg: Option<Rgb>,
+    pub(crate) resolved_style_bg: Option<Rgb>,
 }
 
 /// Reads many cells of one terminal snapshot with fewer FFI calls than
@@ -901,13 +889,16 @@ impl<'a> GridCellReader<'a> {
             }
             _ => {}
         }
-        cell.bg = match tag {
+        match tag {
             sys::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE | sys::GHOSTTY_CELL_CONTENT_BG_COLOR_RGB => {
-                raw_cell_bg_spec(raw).unwrap_or(style.style_bg)
+                cell.bg = raw_cell_bg_spec(raw).unwrap_or(style.style_bg);
+                cell.resolved_bg = resolve_color_spec(cell.bg, self.palette);
             }
-            _ => style.style_bg,
-        };
-        cell.resolved_bg = resolve_color_spec(cell.bg, self.palette);
+            _ => {
+                cell.bg = style.style_bg;
+                cell.resolved_bg = style.resolved_style_bg;
+            }
+        }
         Ok(cell)
     }
 
@@ -946,9 +937,10 @@ thread_local! {
     pub(crate) static GRID_STYLE_FETCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-fn cached_style(style: &sys::GhosttyStyle, palette: &[Rgb; 256]) -> CachedStyle {
+pub(crate) fn cached_style(style: &sys::GhosttyStyle, palette: &[Rgb; 256]) -> CachedStyle {
     let flags: u16 = style.flags;
     let fg = style_color_spec(style.fg_color);
+    let style_bg = style_color_spec(style.bg_color);
     CachedStyle {
         bold: flags & STYLE_FLAG_BOLD != 0,
         faint: flags & STYLE_FLAG_FAINT != 0,
@@ -961,8 +953,9 @@ fn cached_style(style: &sys::GhosttyStyle, palette: &[Rgb; 256]) -> CachedStyle 
         blink: flags & STYLE_FLAG_BLINK != 0,
         invisible: flags & STYLE_FLAG_INVISIBLE != 0,
         fg,
-        style_bg: style_color_spec(style.bg_color),
+        style_bg,
         resolved_fg: resolve_color_spec(fg, palette),
+        resolved_style_bg: resolve_color_spec(style_bg, palette),
     }
 }
 
@@ -1062,7 +1055,7 @@ pub(crate) fn cell_width(raw: sys::GhosttyCell) -> CellWidth {
     cell_width_from(wide)
 }
 
-fn cell_width_from(wide: sys::GhosttyCellWide) -> CellWidth {
+pub(crate) fn cell_width_from(wide: sys::GhosttyCellWide) -> CellWidth {
     match wide {
         sys::GHOSTTY_CELL_WIDE_WIDE => CellWidth::Wide,
         sys::GHOSTTY_CELL_WIDE_SPACER_TAIL => CellWidth::SpacerTail,
@@ -1114,20 +1107,6 @@ fn apply_style(cell: &mut Cell, raw: sys::GhosttyCell, style: &sys::GhosttyStyle
     cell.bg = raw_cell_bg_spec(raw).unwrap_or_else(|| style_color_spec(style.bg_color));
 }
 
-fn apply_default_style(cell: &mut Cell) {
-    cell.bold = false;
-    cell.faint = false;
-    cell.italic = false;
-    cell.underline = false;
-    cell.underline_style = None;
-    cell.strikethrough = false;
-    cell.inverse = false;
-    cell.blink = false;
-    cell.invisible = false;
-    cell.fg = ColorSpec::Default;
-    cell.bg = ColorSpec::Default;
-}
-
 fn render_cell_color(
     cells: sys::GhosttyRenderStateRowCells,
     data: sys::GhosttyRenderStateRowCellsData,
@@ -1139,7 +1118,7 @@ fn render_cell_color(
     (result == sys::GHOSTTY_SUCCESS).then(|| Rgb::from(rgb))
 }
 
-fn resolve_color_spec(spec: ColorSpec, palette: &[Rgb; 256]) -> Option<Rgb> {
+pub(crate) fn resolve_color_spec(spec: ColorSpec, palette: &[Rgb; 256]) -> Option<Rgb> {
     match spec {
         ColorSpec::Default => None,
         ColorSpec::Palette(index) => Some(palette[index as usize]),

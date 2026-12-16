@@ -56,7 +56,7 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 | `two-signers.json` | two signer Macs: the older build's gate refuses it, the feed never goes backwards |
 | `signer-missing.json` | no live runner with the signing label: the publish job queues, named in the report |
 | `routing-capabilities.json` | the focused fixture covers workflow/job runs-on expressions, controller key-label fallback, served-label rejection and a too-small vCPU host |
-| `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the whole Mac for signing" exits 127 |
+| `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the signing slot" exits 127 |
 | `silent-success.json` | a green run that wrote no feed and said nothing: flagged by the invariant |
 | `racing-publish.json` | two publishes at once without the lease: flagged by the invariant |
 | `today-2026-12-10-no-publish.json` | replay of nightly-next 04:03-04:50Z on 2026-12-10 |
@@ -79,6 +79,16 @@ requested vCPU count: `cmux-linux-Nvcpu`, `cmux-owned-build-x64-Nvcpu`, `cmux-ne
 aliases, or any `-Nvcpu` label. A host serving `cmux-linux` serves its `cmux-linux-Nvcpu` sizes. The legacy
 `runners.labels` form remains glob matching, and omitting `runners` keeps every label live. A numeric `vcpu_fits` is
 a host capacity, while a boolean is a direct fit result.
+A host can specify `available_at` in simulated minutes (default 0). A job with a matching label and
+capacity waits until that point; the replay jumps there without sleeping. This models a recorded runner
+coming online. Set `slots` on a host to model a finite number of equal-sized runner slots;
+a start reserves one until completion or cancellation. Without `slots`, readiness-only behavior is unchanged.
+The simulator does not infer how many such slots fit a physical machine. Set `runners.ram_gib_by_job` to map
+workflow job IDs to measured minimum slot RAM, and put `ram_gib` on compatible hosts. An idle slot
+with unknown or insufficient RAM cannot admit a job with an explicit floor; unprofiled jobs retain
+the existing routing behavior. The floor is scenario data, not a change to production job placement.
+`test_routing.py` also fast-forwards a recorded docs fallback run using observed admission times, kept separately from the synthetic runner-registration scenarios.
+That fixture validates timing readback, not whether the replay can predict a particular host's availability.
 
 ## Invariants
 
@@ -139,9 +149,12 @@ python3 scripts/nightly-sim/rc_dry.py -v --workflow /tmp/rc.yml                 
 python3 scripts/nightly-sim/rc_dry.py --workflow /tmp/rc.yml --baseline-rev HEAD^1  # only breaks new over HEAD^1
 ```
 
-- routes: each job's `if:` and the workflow_run name/branch filter for every event of the chain;
-- triggers: the workflow_run names are the dispatched files' `name:`; `gh workflow run` targets take a dispatch and
-  the `-f` inputs passed;
+- routes: each job's `if:` and the workflow_run name/branch filter for every event of the chain. Each workflow_run
+  event is what GitHub sends: `workflow_run.name` and `display_title` are the source run's rendered `run-name`
+  (its `name:` only when it has none), `workflow_run.path` is `.github/workflows/<file>`. So a job `if:` comparing
+  `workflow_run.name` to a workflow's `name:` fails here as it did live (run 49114865697); compare the path;
+- triggers: the `on.workflow_run.workflows` names are the dispatched files' `name:` (that filter, alone, matches
+  the workflow's `name:`); `gh workflow run` targets take a dispatch and the `-f` inputs passed;
 - tokens: `git push` of the branch needs a token with contents and workflows write (github.token never has
   workflows: run 48715017552), `gh workflow run` needs actions write;
 - the move step and both dispatch steps run under bash with `git`, `gh` and `sleep` stubbed from recorded answers

@@ -94,21 +94,14 @@ permissions:
 # never cancels a capture in flight; every job then skips.
 concurrency:
   group: gallery-advisory-${{ github.event.pull_request.number || github.sha }}${{ github.event.action == 'edited' && !(github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) && format('-noop-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
+  cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:')))) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: gallery-advisory
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # Drafts skip until they are marked ready, and CI_QUOTA_HOLD=1 pauses the
   # receipt while the GITHUB_TOKEN budget is reserved for the nightly
   # (tests/test_ci_quota_hold_gate.py).
@@ -126,7 +119,6 @@ jobs:
       contents: read
       pull-requests: write
       statuses: write
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the status scripts from the base branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -138,12 +130,12 @@ jobs:
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Pending until the comment job judges this head, so nothing lands it mid-capture.
       - name: Hold the baseline check
@@ -164,17 +156,57 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MARK_STALE_WAIT_MAX_S: "150"
+        # A spent API hour is infrastructure, not the pull request: a quota 403 here went red under
+        # continue-on-error and land-judge refused cmux#84305 on it (run 49540938104, 2026-12-15). The step waits
+        # for a reset that comes within MARK_STALE_WAIT_MAX_S (inside timeout-minutes: 5) and retries once, else
+        # skips with a warning; the next run writes the line. Any other error still fails
+        # (tests/test_ci_gallery_mark_stale_quota.py).
         run: |
           set -euo pipefail
           test -f scripts/ci/gallery_select.py || exit 0  # a base before this workflow change
           python3 - <<'PY'
-          import os, sys
+          import os, re, sys, time
           sys.path.insert(0, "scripts/ci")
           import gallery_select, pr_status
           repo, pr = os.environ["REPOSITORY"], int(os.environ["PR"])
-          text = gallery_select.stale(pr_status.section(repo, pr, "gallery"), os.environ["HEAD_SHA"])
-          if text is not None:
-              print(pr_status.upsert(repo, pr, "gallery", text))
+          spent = getattr(pr_status, "QuotaSpent", None) or type("NoQuotaSpent", (Exception,), {})
+          budget = float(os.environ.get("MARK_STALE_WAIT_MAX_S") or 150)
+
+          def mark():
+              text = gallery_select.stale(pr_status.section(repo, pr, "gallery"), os.environ["HEAD_SHA"])
+              if text is not None:
+                  print(pr_status.upsert(repo, pr, "gallery", text))
+
+          def reset_in(error):
+              """Seconds until the 'spent until HH:MM:SSZ' in QuotaSpent's message, or None."""
+              m = re.search(r"until (\d\d):(\d\d):(\d\d)Z", str(error))
+              if not m:
+                  return None
+              now = time.time()
+              h, mi, s = (int(x) for x in m.groups())
+              at = now - now % 86400 + h * 3600 + mi * 60 + s
+              if at < now - 60:
+                  at += 86400  # the reset is past midnight UTC
+              return max(0.0, at - now)
+
+          def skip(error):
+              print(f"::warning title=gallery mark-stale::#{pr} quota spent, skipped: {str(error)[:300]}"
+                    " (advisory; the next run writes the stale line)")
+              sys.exit(0)
+
+          try:
+              mark()
+          except spent as error:
+              wait = reset_in(error)
+              if wait is None or wait + 5 > budget:
+                  skip(error)
+              print(f"#{pr}: the API quota resets in {wait:.0f}s; waiting once, then retrying", flush=True)
+              time.sleep(wait + 5)
+              try:
+                  mark()
+              except spent as again:
+                  skip(again)
           PY
 
   capture:
@@ -184,7 +216,6 @@ jobs:
     # always runs.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
-    needs: ci-infra-overlay
     steps:
       - name: Initialize evidence directory
         run: |
@@ -210,6 +241,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /webviews/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
@@ -242,10 +275,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -256,7 +287,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # setup-node reads node-version-file from the workspace, whose root is another commit
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
@@ -269,14 +300,14 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -636,10 +667,8 @@ jobs:
           name: gallery-advisory-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/receipt
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Count changed pairs
         id: pairs
@@ -684,12 +713,12 @@ jobs:
   # base-branch scripts, no pull request code, plain ids (gallery_select.py).
   # Then the `cmux/visual-baseline` status from the measure job's numbers and the PR body.
   comment:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    environment: ${{ !contains(fromJSON('["pull_request"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [capture, measure]
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     # 10: the baseline post waits out a rate limit (scripts/ci/visual_baseline.py POST_ROUNDS).
     timeout-minutes: 10
@@ -717,6 +746,8 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
             .gitmodules
+            scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Download the receipt
         continue-on-error: true
@@ -732,10 +763,8 @@ jobs:
           path: ${{ runner.temp }}/baseline
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The gallery section reads the pull request's head over the API when git could not; pr_status.py's write keeps github.token.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so

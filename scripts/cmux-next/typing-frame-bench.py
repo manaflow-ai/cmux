@@ -175,7 +175,7 @@ SOCKET = f"/tmp/cmux-debug-{TAG}.sock"
 SCRATCH = tempfile.mkdtemp(prefix=f"typing-{TAG}-")
 WORK = os.path.realpath(tempfile.mkdtemp(prefix=f"typing-work-{TAG}-"))
 CONFIG = os.path.join(SCRATCH, "cmux.json")
-PROBE = os.path.join(OUT, "typing.csv")
+PROBE = None  # assigned per app launch in run_session
 CLI = os.path.join(APP, "Contents/Resources/bin/cmux")
 WINDOW = (40, 40, 1400, 900)
 BUSY = "while :; do printf '%s busy line %s %s\\n' $RANDOM $RANDOM $RANDOM; done"
@@ -528,16 +528,23 @@ def make_load(surface_ws):
     """Busy terminals (three split beside the typed surface, the rest in other workspaces) and mock agent chats."""
     if LOAD["made"]:
         return
-    LOAD["made"] = True
+    if LOAD.get("started"):
+        raise RuntimeError("previous load setup failed partway through this launch")
+    LOAD["started"] = True
     if LOADSPEC["cpu"]:
         LOAD["cpu_burners"] = start_burners()
     if SESSION.split("/")[0] == "stress":  # SESSION is SESSION/BACKDROP with --backdrops
         # STRESS has its printing terminals and agent chats already: stream up to this many of its chats.
         listed = rpc("debug.agent_pane", {"action": "engine", "pane": "none"}) or {}
         LOAD["chat_panes"] = (listed.get("agent_panes") or [])[: LOADSPEC["chats"]]
+        LOAD["made"] = True
         note(f"load (stress): streaming chats {LOAD['chat_panes']}")
         return
     visible = min(3, LOADSPEC["busy"])
+    if visible and not surface_ws and LOAD.get("agentpane_terminal"):
+        # A chat dock cannot split. Start the visible terminal splits in the workspace's terminal.
+        rpc("action.run", {"action": "pane.focus", "target": "pane:" + LOAD["agentpane_terminal"],
+                           "focus": True, "origin": "script"})
     for _ in range(visible):
         action("splitRight", settle=0.6)
         action("terminal.sendText", {"text": busy_command() + "\r"})
@@ -551,6 +558,8 @@ def make_load(surface_ws):
             cli("workspace", ref, "focus")
             action("splitDown", settle=0.4)
             action("terminal.sendText", {"text": busy_command() + "\r"})
+    if LOADSPEC["chats"] and LOAD.get("agentpane_ws"):
+        show_chat_workspace()
     for _ in range(LOADSPEC["chats"]):
         pane, engine = open_agent_chat()
         if pane:
@@ -558,6 +567,7 @@ def make_load(surface_ws):
         note(f"load: agent chat {pane} ({engine})")
     if surface_ws:
         cli("workspace", surface_ws, "focus")
+    LOAD["made"] = True
     note(f"load: {LOADSPEC['busy']} busy terminals ({visible} visible), {len(LOAD['chat_panes'])} agent chats")
 
 
@@ -567,6 +577,7 @@ def chat_streams(panes=None):
         return None
 
     replies = LOAD.setdefault("stream_replies", [])
+    deliveries = []
 
     def step(_):
         for pane in panes:
@@ -574,12 +585,28 @@ def chat_streams(panes=None):
                 reply = rpc("debug.agent_pane", {"action": "send_prompt", "pane": pane,
                                                   "text": f"stream: {opts.stream}"}, timeout=20)
             else:
+                started = time.monotonic()
                 reply = rpc("debug.agent_pane", {"action": "stream", "pane": pane, "rows": 40,
                                                   "seconds": 3, "chunk_ms": 30}, timeout=10)
+                if (isinstance(reply, dict) and reply.get("pane") == pane and not reply.get("error")
+                        and all(type(reply.get(k)) is int and reply[k] > 0 for k in ("chars", "deltas"))):
+                    deliveries.append((pane, started, time.monotonic()))
             if len(replies) < 4 or (isinstance(reply, dict) and reply.get("error")):
                 replies.append(json.dumps(reply)[:200])
     period = float(opts.stream.split()[0]) + 0.5 if opts.chat_agent == "real" else 3.0
-    return Streamer(step, period)
+    stream = Streamer(step, period)
+    stream.deliveries = deliveries
+    return stream
+
+
+def stream_successes(streams, start, end):
+    """Count only successful mock replies whose RPC overlapped the key dispatch interval."""
+    counts = {}
+    for stream in streams:
+        for pane, sent, received in stream.deliveries:
+            if sent < end and received > start:
+                counts[pane] = counts.get(pane, 0) + 1
+    return counts
 
 
 def agent_expected_text(count):
@@ -650,26 +677,73 @@ def agent_typing_verdict(stats, expected, dispatch, prefix_chars=0):
     }
 
 
+def screen_locked(report):
+    front = report.get("front_app") or report.get("frontmost_app") or report.get("application")
+    return report.get("screen_locked") is True or str(front).lower() == "loginwindow"
+
+
 def foreground_activation():
     """Bring the already-running tagged app front through LaunchServices and prove NSApp is active."""
     opened = subprocess.run(["open", APP], capture_output=True, text=True, timeout=30)
     focus = wait(lambda: (lambda report: report if report.get("app_active") is True else None)(rpc("debug.focus") or {}),
                  15, step=0.25)
     report = focus or rpc("debug.focus") or {}
-    front = str(report.get("front_app") or report.get("frontmost_app") or report.get("application") or "").lower()
-    locked = report.get("screen_locked") is True or front == "loginwindow"
     return {"method": "launchservices_open", "returncode": opened.returncode,
-            "stderr": opened.stderr.strip()[:200], "app_active": bool(focus), "screen_locked": locked,
+            "stderr": opened.stderr.strip()[:200], "app_active": bool(focus), "screen_locked": screen_locked(report),
             "focus": report}
 
 
+def show_chat_workspace():
+    ws = LOAD["agentpane_ws"]
+    action("goToWorkspace", {"workspace": ws}, focus=True)
+    if not wait(lambda: workspace_shown(ws), 15):
+        raise RuntimeError("typing chat workspace did not become visible")
+
+
+def chat_workspace_tabs():
+    ws = LOAD.get("agentpane_ws")
+    return {tab["id"]: tab.get("kind") for w in workspaces() if not ws or w.get("id") == ws
+            for screen in w.get("screens") or [] for pane in screen.get("panes") or []
+            for tab in pane.get("tabs") or [] if tab.get("id")}
+
+
 def open_agent_chat():
-    """Open one chat and attach either the in-page fixture or a real ACP harness."""
-    reply = action("palette.newAgentChat", settle=1.0, timeout=120)
-    wait(lambda: (lambda r: r if r.get("document_ready") else None)(
-        rpc("debug.agent_pane", {"action": "readiness"}, timeout=5) or {}), 30, step=0.5)
-    engine = rpc("debug.agent_pane", {"action": "engine"}, timeout=10) or {}
-    pane = engine.get("pane")
+    """Dispatch once. Even an in-progress timeout can still commit the new chat."""
+    before = wait(chat_workspace_tabs, 10)
+    if not before:
+        raise RuntimeError("missing workspace snapshot before new chat")
+    used = set(LOAD["chat_panes"]) | {LOAD.get("agentpane_pane")}
+    reply = action("palette.newAgentChat", focus=True, timeout=120)
+
+    def selected_chat(tab=None):
+        fresh = {key for key, kind in chat_workspace_tabs().items()
+                 if kind == "conversation" and key not in before and not key.startswith("pending_tab_")}
+        for row in surface_panes():
+            selected, pane = row.get("selected_tab"), row.get("pane")
+            if (pane and row.get("focused") and selected in fresh and row.get("shown_tab") == selected
+                    and (tab is None or (tab == selected and pane not in used))):
+                return pane, selected
+
+    opened = wait(selected_chat, 30)
+    if not opened:
+        raise RuntimeError(f"no selected new chat after palette.newAgentChat: {str(reply)[:240]}")
+    pane, tab = opened
+    if pane in used:
+        # New chats can be tabs of the same dock. Keep the previous chat mounted there.
+        move = rpc("action.run", {"action": "tab.moveToNewSplit", "target": "tab:" + tab,
+                                  "args": {"direction": "right"}, "focus": True, "origin": "script"})
+        moved = wait(lambda: selected_chat(tab), 30)
+        if not moved:
+            raise RuntimeError(f"new chat {tab} did not move to a distinct pane: {str(move)[:240]}")
+        pane, tab = moved
+
+    def ready(field):
+        state = rpc("debug.agent_pane", {"action": "readiness", "pane": pane}, timeout=5) or {}
+        return state.get("pane") == pane and state.get(field) is True
+
+    engine = rpc("debug.agent_pane", {"action": "engine", "pane": pane}, timeout=10) or {}
+    if engine.get("pane") != pane or not engine.get("engine") or not wait(lambda: ready("document_ready"), 30):
+        raise RuntimeError(f"new chat {tab} in {pane} was not ready")
     if pane and opts.chat_agent == "real":
         made = rpc("debug.agent_pane", {"action": "new_chat", "pane": pane, "harness": "fake", "cwd": WORK}, timeout=90)
         # WORK is a new folder: the start waits on the pane's trust ask until someone answers it (every chat of
@@ -691,22 +765,49 @@ def open_agent_chat():
              + ("" if attached else f" state {json.dumps(last)[:240]}"))
     elif pane:
         rpc("debug.agent_pane", {"action": "select_session", "pane": pane, "session": "mock-session"}, timeout=30)
-    if pane:
-        wait(lambda: (lambda r: r if r.get("composer_visible") else None)(
-            rpc("debug.agent_pane", {"action": "readiness", "pane": pane}, timeout=5) or {}), 30, step=0.25)
+    if not wait(lambda: ready("composer_visible"), 30):
+        raise RuntimeError(f"composer for new chat {tab} in {pane} was not visible")
+    LOAD.setdefault("chat_tabs", {})[pane] = tab
     note(f"chat {pane} ({engine.get('engine')}) {json.dumps(reply)[:120]}")
     return pane, engine.get("engine")
 
 
 def ensure_agentpane():
     if LOAD.get("agentpane_pane"):
+        if LOAD.get("agentpane_ws"):
+            show_chat_workspace()
         return LOAD["agentpane_pane"]
+    if SESSION.split("/")[0] == "light":
+        cli("workspace", "create", "--name", "typing chat", "--focus", "--shell", "exec /bin/zsh -f")
+        ws, panes = wait(lambda: (lambda r: r if r[0] and r[1] else None)(named_workspace("typing chat")), 20) or (None, [])
+        if not ws or not wait(lambda: workspace_shown(ws), 15):
+            raise RuntimeError("typing chat workspace did not open")
+        LOAD.update(agentpane_ws=ws, agentpane_terminal=panes[0]["id"])
     pane, engine_name = open_agent_chat()
     if not pane:
         raise RuntimeError("agent pane did not open")
     LOAD["agentpane_pane"] = pane
     LOAD["agentpane_engine"] = engine_name
     return pane
+
+
+def focus_agent_composer(pane):
+    """The active window can be the page child. Check the keyboard owner and that page's selected tab."""
+    tab = LOAD["chat_tabs"][pane]
+    for attempt in range(2):
+        if attempt and foreground_activation().get("screen_locked"):
+            break
+        reply = rpc("debug.agent_pane", {"action": "focus_composer", "pane": pane}, timeout=30) or {}
+        report = rpc("debug.focus") or {}
+        if screen_locked(report):
+            break
+        models = [w.get("model") or {} for w in report.get("windows") or []]
+        if (report.get("app_active") and report.get("key_window") and reply.get("pane") == pane
+                and all(reply.get(k) is True for k in ("focused", "native", "input_ready"))
+                and any(m.get("resolved_pane") == pane and m.get("resolved_tab") == tab for m in models)):
+            return reply, report
+    raise RuntimeError(f"composer {pane}/{tab} did not hold keyboard focus: {reply}, "
+                       f"active={report.get('app_active')}, key={report.get('key_window')}")
 
 
 def measure_agentpane(phase, pid, pane, streams=()):
@@ -725,9 +826,8 @@ def measure_agentpane(phase, pid, pane, streams=()):
         }
         results["runs"].append(entry)
         return entry
-    focus_reply = rpc("debug.agent_pane", {"action": "focus_composer", "pane": pane}, timeout=30) or {}
-    focus = wait(lambda: (lambda report: report if report.get("app_active") is True else None)(rpc("debug.focus") or {}),
-                 10, step=0.25) or (rpc("debug.focus") or {})
+    focus_reply, focus = focus_agent_composer(pane)
+    chats = len({pane, *(LOAD.get("chat_panes") or [])} - {None, ""})
     entry = {
         "session": SESSION, "surface": "agentpane", "phase": phase, "mode": (MODE or {}).get("id"),
         "mode_missing": (MODE or {}).get("nativeMissing") or [], "pane": pane,
@@ -742,9 +842,9 @@ def measure_agentpane(phase, pid, pane, streams=()):
             "daemon_wake": "exercised" if opts.chat_agent == "real" and streams else "not_exercised",
             "three_chat_acceptance": {
                 "requested": 3 if MODE is None and phase == "load" else 0,
-                "observed": len(LOAD.get("chat_panes") or []) + 1,
+                "observed": chats,
                 "complete": None if MODE is not None or phase != "load"
-                             else len(LOAD.get("chat_panes") or []) + 1 >= 3,
+                             else chats >= 3,
                 "status": "legacy acceptance" if MODE is None and phase == "load" else "covered by L0-L5 mode registry",
             },
             "background_wake": {"supported": opts.chat_agent == "real",
@@ -754,11 +854,6 @@ def measure_agentpane(phase, pid, pane, streams=()):
                                            "canonical L0-L5 path uses mock_stream; use --chat-agent real for daemon traffic")},
         },
     }
-    if focus.get("app_active") is not True:
-        entry.update({"error": "LaunchServices activation did not produce debug.focus.app_active=true",
-                      "complete": False, "keys": 0, "measured": 0})
-        results["runs"].append(entry)
-        return entry
     for stream in streams:
         stream.start()
     if streams:
@@ -810,6 +905,7 @@ def measure_agentpane(phase, pid, pane, streams=()):
                              "late_ms": (started - deadline) * 1000,
                              "rpc_ms": (time.monotonic() - started) * 1000, "reply": reply})
             trips.append(dispatch[-1]["rpc_ms"])
+        send_end = time.monotonic()
         probe.halt.set()
         probe.join(timeout=10)
         typing = wait(lambda: (lambda report: report if report.get("keys", 0) >= len(expected) else None)(
@@ -833,6 +929,11 @@ def measure_agentpane(phase, pid, pane, streams=()):
         cpu_end = (time.monotonic(), cpu_seconds(pid), cpu_seconds(WINDOW_SERVER))
     frames_after = draw_on_input_frames()
     verdict = agent_typing_verdict(typing, expected, dispatch, prefix_chars)
+    if streams and opts.chat_agent == "mock":
+        entry["stream_successes"] = stream_successes(streams, send_start, send_end)
+        acceptance = entry["capabilities"]["three_chat_acceptance"]
+        if acceptance["requested"]:
+            acceptance["complete"] = len(set(entry["stream_successes"]) - {pane}) >= 2
     frame_report = frame_metrics(frames)
     entry.update({"keys": len(expected), "measured": verdict["observed_keys"], "expected_text": expected,
                   "prefill_chars": prefix_chars,
@@ -1175,6 +1276,7 @@ def measure(surface, phase, params, column, pid, streams=()):
         "round": ROUND, "focus": LOAD.get("focus"),
         "view_churn": churn, "control_publishes": {"count": len(publishes), "ms": pct(publishes),
                                                    "total_ms": round(sum(publishes), 1)},
+        "probe_csv": os.path.relpath(PROBE, OUT),
         "probe_rows": {"all": len(every), "complete": sum(r.get("complete") == "1" for r in every),
                        "marks": {m: sum(bool(r.get(m)) for r in every) for m in marks}},
         "stream_replies": LOAD.get("stream_replies", [])[:4],
@@ -1428,9 +1530,11 @@ def surface_agentpane(phase, pid):
             source.extend(LOAD.get("chat_panes") or [])
         if not mode_id:
             source.extend(LOAD.get("chat_panes") or [])
-        stream = chat_streams(source)
-        if stream:
-            streams.append(stream)
+        # Mock stream RPCs block for the entire reply. Start both background replies together.
+        if not mode_id and opts.chat_agent == "mock":
+            streams = [chat_streams([p]) for p in source]
+        elif source:
+            streams.append(chat_streams(source))
     entry = measure_agentpane(phase, pid, pane, streams)
     missing = stream_load_missing(source)
     if missing:
@@ -1452,11 +1556,16 @@ SURFACES = {"terminal": surface_terminal, "home": surface_home, "dock": surface_
 def run_session(session, phases=None, backdrop="default"):
     """One launch of the app (scripts/cmux-next/bench_launch.py): the light session, or STRESS (built first); every
     surface and phase in it (`phases`, default --phases), --rounds times, with the window's `backdrop` (BACKDROPS)."""
-    global app, SESSION, SOCKET, CONFIG, LAUNCH_SWITCH
+    global app, SESSION, SOCKET, CONFIG, LAUNCH_SWITCH, PROBE
     SESSION = session if backdrop == "default" else f"{session}/{backdrop}"
     LAUNCH_SWITCH = None  # one switch proof per launch, read by the first row of this one
     LOAD.clear()
     LOAD.update({"made": False, "workspaces": [], "chat_panes": []})
+    # The native probe truncates its file on first use. Never count a previous launch's
+    # rows as the starting offset for this one, even when repeating the same session.
+    PROBE = os.path.join(OUT, "typing.csv")
+    if os.path.exists(PROBE):
+        PROBE = os.path.join(tempfile.mkdtemp(prefix="launch-", dir=OUT), "typing.csv")
     env = {"CMUX_NEXT_TYPING_PROBE": PROBE, "CMUX_NEXT_HANG_THRESHOLD_MS": "8"}
     if opts.cef_switches:
         env["CMUX_NEXT_CEF_EXTRA_SWITCHES"] = opts.cef_switches
@@ -1466,6 +1575,9 @@ def run_session(session, phases=None, backdrop="default"):
     # pages off, and they are on by default: a launch that types there runs off, and refuses another mode below.
     page_keys = "agentpane" in opts.surfaces.split(",")
     if page_keys:
+        # This probe explicitly takes the keyboard. Use BenchApp's foreground launch (including its
+        # person-Mac check), or the no-activate guard hands it back as soon as the page gains focus.
+        env["CMUX_NEXT_NO_ACTIVATE"] = None
         in_tree_mode.apply("off", env)
     config = {"browser": {"defaultEngine": "chromium"}}
     if BACKDROPS[backdrop]:
@@ -1484,7 +1596,7 @@ def run_session(session, phases=None, backdrop="default"):
         app, SOCKET, CONFIG = bench.process, bench.socket, os.path.join(bench.scratch, "cmux.json")
         initial_focus = rpc("debug.focus") or {}
         front = str(initial_focus.get("front_app") or initial_focus.get("frontmost_app") or initial_focus.get("application") or "").lower()
-        if initial_focus.get("screen_locked") is True or front == "loginwindow":
+        if screen_locked(initial_focus):
             note(f"{session}: screen is locked (front app {front or 'unknown'}); aborting GUI measurements")
             results.setdefault("launch_failures", []).append({"session": session, "reason": "screen_locked",
                                                                "detail": initial_focus})

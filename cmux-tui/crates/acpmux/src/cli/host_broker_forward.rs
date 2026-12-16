@@ -21,11 +21,19 @@
 //!   checked, last error, calls carried) in `~/.acpmux/broker-owners/<socket name>.json`, written
 //!   after each check, so a restart starts from the last pick and `cat` shows why it was made.
 //!
+//! - **Per repo.** A broker can be up and still hold no store for a repo (a warm standby whose
+//!   store was never seeded answered "Repository not found" for one repo for 30 min,
+//!   2026-12-09 20:44Z). Each check keeps the ping's `repos_unready` (hq#53032), and a
+//!   call's answer that says the broker holds no store for its repo marks that owner for that repo
+//!   for [`UNSERVED_HOLD`]. A connection whose request names a `repo` tries such owners last, so
+//!   the next call for the repo re-picks instead of staying pinned to that broker.
+//!
 //! `lane-gh` speaks first (one request line, then the broker's reply), so each connection's
 //! first bytes go with its `remote.pipe` as `early` bytes and ride right behind the stream's
 //! OPEN: the reply comes one relay round trip after the connect, not two (the OPEN's answer,
 //! then the request and its reply). A daemon from before `early` carries them after its reply.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -46,6 +54,22 @@ pub const HEALTH_EVERY: Duration = Duration::from_secs(15);
 pub const HEALTH_BOUND: Duration = Duration::from_secs(5);
 /// How long opening one owner's pipe may take for a connection before the next owner is tried.
 pub const OPEN_BOUND: Duration = Duration::from_secs(5);
+/// An open slower than this is a slow circuit to that owner (a relay whose route stalls): its
+/// time counts as the owner's round trip until the next check, so the next connection goes to a
+/// faster healthy owner at once instead of up to [`HEALTH_EVERY`] later. A good open over the
+/// relay takes 0.1-0.5 s; lane-gh gives a ping 3 s before it asks a standby. Seen: the route to
+/// the relay took 7-10 s while other routes took 0.03 s; the home owner's circuits rode the
+/// relay and the standby's ran direct, and pings through the forward went unanswered in 3 s.
+pub const SLOW_OPEN: Duration = Duration::from_secs(1);
+/// How long a call's "no store for this repo" answer keeps that owner last for the repo, without
+/// a ping that lists it: a broker from before `repos_unready` says so only in its answers.
+pub const UNSERVED_HOLD: Duration = Duration::from_secs(600);
+/// What in a broker's error says it holds no store for the call's repo (lane-gh's
+/// `REPO_UNSERVED_MARKS`, cmux-infra#3769).
+pub const REPO_UNSERVED_MARKS: [&str; 3] =
+    ["Repository not found", "store not ready", "repo store missing"];
+/// The most of an answer's first bytes read for its verdict; the rest streams unread.
+const ANSWER_SNIFF_BYTES: usize = 64 * 1024;
 
 /// What this forward knows of one owner (module docs).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -62,6 +86,23 @@ pub struct OwnerRecord {
     pub error: Option<String>,
     /// Connections carried to this owner since this forward started.
     pub carried: u64,
+    /// Repos the last good ping named not ready, and why (`repos_unready`, hq#53032).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repos_unready: BTreeMap<String, String>,
+    /// Repos a call through this owner was answered "no store" for, and when (unix seconds).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub repos_unserved: BTreeMap<String, u64>,
+}
+
+impl OwnerRecord {
+    /// Whether this owner's broker said, by its ping or a call's answer, it cannot serve `repo`.
+    pub fn cannot_serve(&self, repo: &str, now: u64) -> bool {
+        self.repos_unready.contains_key(repo)
+            || self
+                .repos_unserved
+                .get(repo)
+                .is_some_and(|at| now.saturating_sub(*at) < UNSERVED_HOLD.as_secs())
+    }
 }
 
 /// The owners in the order given, and what is known of each.
@@ -95,6 +136,8 @@ impl Owners {
                     checked_at: old.and_then(|r| r.checked_at),
                     error: old.and_then(|r| r.error.clone()),
                     carried: 0,
+                    repos_unready: old.map(|r| r.repos_unready.clone()).unwrap_or_default(),
+                    repos_unserved: old.map(|r| r.repos_unserved.clone()).unwrap_or_default(),
                 }
             })
             .collect();
@@ -111,10 +154,19 @@ impl Owners {
     /// slower one goes behind them. Leo: a carrier sent 99 of 100 calls to the first owner at
     /// 643 ms while a healthy second owner answered in 76 ms.
     pub fn order(&self) -> Vec<String> {
+        self.order_for(None)
+    }
+
+    /// [`Self::order`] for a call on `repo`: an owner whose broker said it cannot serve the repo
+    /// (its ping's `repos_unready`, or a call's "Repository not found" within [`UNSERVED_HOLD`])
+    /// goes behind every other owner, down ones included, and is tried only when none is left.
+    pub fn order_for(&self, repo: Option<&str>) -> Vec<String> {
+        let now = now_s();
         let records = self.lock();
         let best =
             records.iter().filter(|r| r.healthy == Some(true)).filter_map(|r| r.rtt_ms).min();
         let rank = |r: &OwnerRecord| match r.healthy {
+            _ if repo.is_some_and(|repo| r.cannot_serve(repo, now)) => 4,
             Some(true) => match (best, r.rtt_ms) {
                 (Some(best), Some(rtt))
                     if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) =>
@@ -149,6 +201,48 @@ impl Owners {
             Err(why) => {
                 r.healthy = Some(false);
                 r.error = Some(why);
+            }
+        }
+    }
+
+    /// A connection's open to `owner` took `took`: one past [`SLOW_OPEN`] raises the owner's round
+    /// trip to it (never lowers it), so [`Self::order`] puts it behind a faster healthy owner until
+    /// the next check measures it again. Its health is left to the checks.
+    pub fn note_open(&self, owner: &str, took: Duration) {
+        if took < SLOW_OPEN {
+            return;
+        }
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        let mut records = self.lock();
+        let Some(r) = records.iter_mut().find(|r| r.owner == owner) else { return };
+        if !matches!(r.rtt_ms, Some(rtt) if rtt >= ms) {
+            r.rtt_ms = Some(ms);
+        }
+    }
+
+    /// A good ping's `repos_unready`: replaces what the last one said.
+    pub fn note_unready(&self, owner: &str, unready: BTreeMap<String, String>) {
+        if let Some(r) = self.lock().iter_mut().find(|r| r.owner == owner) {
+            r.repos_unready = unready;
+        }
+    }
+
+    /// A call's answer on `repo` through `owner`: `Some(why)` when it said the broker holds no
+    /// store for the repo (the owner goes last for it), `None` when it served the repo.
+    pub fn note_answer(&self, owner: &str, repo: &str, unserved: Option<&str>) {
+        let mut records = self.lock();
+        let Some(r) = records.iter_mut().find(|r| r.owner == owner) else { return };
+        match unserved {
+            Some(why) => {
+                eprintln!(
+                    "broker-forward: ALARM {owner} holds no store for {repo} ({}); its calls go \
+                     to the next owner",
+                    why.chars().take(160).collect::<String>()
+                );
+                r.repos_unserved.insert(repo.to_owned(), now_s());
+            }
+            None => {
+                r.repos_unserved.remove(repo);
             }
         }
     }
@@ -190,18 +284,50 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
     if owners.is_empty() {
         return Err(anyhow!("broker-forward needs at least one OWNER"));
     }
-    let listener = bind(&socket)?;
+    // The build before this one handed its listening socket over when an update replaced it
+    // (`exe_handover.rs`): take that one, so no connect found the socket gone.
+    let listener = match crate::exe_handover::inherited_listener(&socket) {
+        Some(handed) => UnixListener::from_std(handed).context("the handed-over socket")?,
+        None => bind(&socket)?,
+    };
     let owners = Arc::new(Owners::new(&owners, Some(records_file(&socket))));
     eprintln!(
         "broker-forward: {} reaches the lane-gh broker of {} over the carrier",
         socket.display(),
         owners.order().join(", then ")
     );
-    serve(listener, owners, crate::config::socket_path()).await
+    let daemon = crate::config::socket_path();
+    let watch = crate::exe_handover::ExeWatch::current();
+    let listener = serve_watching(listener, owners.clone(), daemon.clone(), watch.as_ref()).await?;
+    let (Some(watch), Ok(handed)) = (watch, listener.into_std()) else {
+        return Err(anyhow!("broker-forward: the listener could not be handed over"));
+    };
+    owners.save();
+    eprintln!("broker-forward: the binary was replaced; the new build takes {}", socket.display());
+    let why = crate::exe_handover::exec_keeping(&watch, &handed, &socket);
+    // The new build did not start: serve on, on this one.
+    eprintln!("broker-forward: the new build did not start ({why}); serving on");
+    let listener = UnixListener::from_std(handed).context("the listener kept")?;
+    serve(listener, owners, daemon).await
 }
+
+/// How long a replaced forward waits for its calls in flight before it hands the socket over;
+/// connections that come meanwhile wait in the socket's queue for the new build.
+const DRAIN_BOUND: Duration = Duration::from_secs(120);
 
 /// The checks every [`HEALTH_EVERY`] and one task per connection, until the listener fails.
 async fn serve(listener: UnixListener, owners: Arc<Owners>, daemon: PathBuf) -> Result<()> {
+    serve_watching(listener, owners, daemon, None).await.map(|_| ())
+}
+
+/// [`serve`], until the binary `watch` names is replaced: then the listener, for the new build.
+pub(crate) async fn serve_watching(
+    listener: UnixListener,
+    owners: Arc<Owners>,
+    daemon: PathBuf,
+    watch: Option<&crate::exe_handover::ExeWatch>,
+) -> Result<UnixListener> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     // The checks and one task per connection, owned by this call: they end when it does.
     let tasks = cmux_scope::Scope::new("machine broker-forward");
     {
@@ -214,15 +340,33 @@ async fn serve(listener: UnixListener, owners: Arc<Owners>, daemon: PathBuf) -> 
             }
         });
     }
+    let inflight = Arc::new(AtomicUsize::new(0));
     loop {
-        let (conn, _) = listener.accept().await.context("accept")?;
-        let owners = owners.clone();
-        let daemon = daemon.clone();
-        tasks.spawn_until_cancelled("broker-forward connection", async move {
-            if let Err(e) = carry_any(conn, &owners, &daemon).await {
-                eprintln!("broker-forward: {e:#}");
+        let accepted =
+            tokio::time::timeout(crate::exe_handover::EXE_CHECK, listener.accept()).await;
+        let replaced = watch.is_some_and(crate::exe_handover::ExeWatch::replaced);
+        if let Ok(accepted) = accepted {
+            let (conn, _) = accepted.context("accept")?;
+            let owners = owners.clone();
+            let daemon = daemon.clone();
+            let inflight = inflight.clone();
+            inflight.fetch_add(1, Ordering::SeqCst);
+            tasks.spawn_until_cancelled("broker-forward connection", async move {
+                if let Err(e) = carry_any(conn, &owners, &daemon).await {
+                    eprintln!("broker-forward: {e:#}");
+                }
+                inflight.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        if replaced {
+            // No more accepts here: the calls in flight finish on this build, and the
+            // connections that come meanwhile wait in the queue for the next one.
+            let deadline = Instant::now() + DRAIN_BOUND;
+            while inflight.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-        });
+            return Ok(listener);
+        }
     }
 }
 
@@ -292,12 +436,18 @@ fn healthy_socket(socket: &Path, owners: &Owners) -> Option<PathBuf> {
 /// One progress check of every owner, at once, then the records written.
 pub async fn check_all(owners: &Owners, daemon: &Path) {
     let names = owners.records().into_iter().map(|r| r.owner).collect::<Vec<_>>();
-    let checks = names.iter().map(|o| async move { (o, check(o, daemon).await) });
+    let checks = names.iter().map(|o| async move { (o, check_ping(o, daemon).await) });
     for (owner, verdict) in futures::future::join_all(checks).await {
-        if let Err(why) = &verdict {
-            eprintln!("broker-forward: {owner} is down: {why}");
+        match verdict {
+            Ok((rtt, unready)) => {
+                owners.note(owner, Ok(rtt));
+                owners.note_unready(owner, unready);
+            }
+            Err(why) => {
+                eprintln!("broker-forward: {owner} is down: {why}");
+                owners.note(owner, Err(why));
+            }
         }
-        owners.note(owner, verdict);
     }
     owners.save();
 }
@@ -305,6 +455,14 @@ pub async fn check_all(owners: &Owners, daemon: &Path) {
 /// A lane-gh `ping` through `owner`'s pipe: its round trip when the broker answers `ok` within
 /// [`HEALTH_BOUND`].
 pub async fn check(owner: &str, daemon: &Path) -> Result<Duration, String> {
+    check_ping(owner, daemon).await.map(|(rtt, _)| rtt)
+}
+
+/// [`check`], with the repos the broker's ping named not ready (`repos_unready`, hq#53032).
+pub async fn check_ping(
+    owner: &str,
+    daemon: &Path,
+) -> Result<(Duration, BTreeMap<String, String>), String> {
     let started = Instant::now();
     let ping = async {
         let mut pipe = open_pipe(owner, daemon, &[]).await.map_err(|e| format!("{e:#}"))?;
@@ -319,22 +477,54 @@ pub async fn check(owner: &str, daemon: &Path) -> Result<Duration, String> {
         let answer: Value = serde_json::from_slice(&line)
             .map_err(|_| "the broker's ping answer is not JSON (or it closed)".to_owned())?;
         if answer.get("ok") == Some(&Value::Bool(true)) {
-            Ok(())
+            Ok(repos_unready(&answer))
         } else {
             let why = answer.get("error").and_then(Value::as_str).unwrap_or("not ok");
             // A `busy:` answer is the carrier's own refusal of this ping (its caller budget), read back
             // as the broker's word: the broker answered through the pipe, so it is up.
             if why.starts_with("busy:") {
-                return Ok(());
+                return Ok(BTreeMap::new());
             }
             Err(format!("the broker answered the ping: {why}"))
         }
     };
     match tokio::time::timeout(HEALTH_BOUND, ping).await {
-        Ok(Ok(())) => Ok(started.elapsed()),
+        Ok(Ok(unready)) => Ok((started.elapsed(), unready)),
         Ok(Err(why)) => Err(why),
         Err(_) => Err(format!("no ping answer within {} s", HEALTH_BOUND.as_secs())),
     }
+}
+
+/// A ping answer's `repos_unready` (`{repo: why}`), empty when it has none.
+fn repos_unready(answer: &Value) -> BTreeMap<String, String> {
+    answer
+        .get("repos_unready")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(repo, why)| (repo.clone(), why.as_str().unwrap_or("not ready").to_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The `repo` a lane-gh request names, read from its first line (the connection's early bytes).
+pub(crate) fn request_repo(early: &[u8]) -> Option<String> {
+    let line = early.split(|b| *b == b'\n').next()?;
+    let request: Value = serde_json::from_slice(line).ok()?;
+    request.get("repo")?.as_str().filter(|r| !r.is_empty()).map(str::to_owned)
+}
+
+/// A broker answer's verdict on its repo: `Some(Some(why))` when it says the broker holds no
+/// store for it, `Some(None)` when it served it, `None` when the line says neither (not JSON, or
+/// an error of another kind).
+pub(crate) fn answer_verdict(line: &[u8]) -> Option<Option<String>> {
+    let answer: Value = serde_json::from_slice(line).ok()?;
+    if answer.get("ok") == Some(&Value::Bool(true)) {
+        return Some(None);
+    }
+    let error = answer.get("error").and_then(Value::as_str)?;
+    REPO_UNSERVED_MARKS.iter().any(|m| error.contains(m)).then(|| Some(error.to_owned()))
 }
 
 /// Listen at `socket`, replacing a stale socket file there (never any other kind of file).
@@ -542,10 +732,15 @@ pub(crate) async fn carry_any(
     // "nothing was started" true. An open that timed out or lost its daemon mid-reply may have
     // handed the call on, and lane-gh's resume by rid is the right answer to that.
     let mut all_unsent = true;
-    for owner in owners.order() {
+    let repo = request_repo(&early);
+    for owner in owners.order_for(repo.as_deref()) {
+        let started = Instant::now();
         let opened = tokio::time::timeout(OPEN_BOUND, open_pipe(&owner, daemon, &early)).await;
         let mut pipe = match opened {
-            Ok(Ok(pipe)) => pipe,
+            Ok(Ok(pipe)) => {
+                owners.note_open(&owner, started.elapsed());
+                pipe
+            }
             Ok(Err(e)) => {
                 all_unsent &= e.downcast_ref::<Unsent>().is_some();
                 let why = format!("{e:#}");
@@ -562,7 +757,12 @@ pub(crate) async fn carry_any(
             }
         };
         owners.carried(&owner);
-        tokio::io::copy_bidirectional(&mut client, &mut pipe).await.ok();
+        match &repo {
+            Some(repo) => carry_watched(client, pipe, owners, &owner, repo).await,
+            None => {
+                tokio::io::copy_bidirectional(&mut client, &mut pipe).await.ok();
+            }
+        }
         return Ok(());
     }
     let why = refusals.join("; ");
@@ -574,6 +774,54 @@ pub(crate) async fn carry_any(
         answer_unsent(&mut client, &why).await;
     }
     Err(anyhow!("no owner's broker reachable: {why}"))
+}
+
+/// Carry a call on `repo` both ways, reading the broker's first answer line on its way to the
+/// client: one that says the broker holds no store for the repo marks `owner` for it before the
+/// client reads it, so the client's retry (lane-gh fails over on it) is carried elsewhere.
+async fn carry_watched(
+    client: UnixStream,
+    pipe: UnixStream,
+    owners: &Owners,
+    owner: &str,
+    repo: &str,
+) {
+    use tokio::io::AsyncReadExt;
+    let (mut client_read, mut client_write) = client.into_split();
+    let (mut pipe_read, mut pipe_write) = pipe.into_split();
+    let up = async {
+        let _ = tokio::io::copy(&mut client_read, &mut pipe_write).await;
+        let _ = pipe_write.shutdown().await;
+    };
+    let down = async {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut head: Vec<u8> = Vec::new();
+        let mut judged = false;
+        loop {
+            let n = match pipe_read.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if !judged {
+                let room = ANSWER_SNIFF_BYTES.saturating_sub(head.len());
+                head.extend_from_slice(&buf[..n.min(room)]);
+                if let Some(end) = head.iter().position(|b| *b == b'\n') {
+                    judged = true;
+                    if let Some(verdict) = answer_verdict(&head[..end]) {
+                        owners.note_answer(owner, repo, verdict.as_deref());
+                        owners.save();
+                    }
+                } else if head.len() >= ANSWER_SNIFF_BYTES {
+                    judged = true;
+                }
+            }
+            if client_write.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+        let _ = client_write.shutdown().await;
+    };
+    tokio::join!(up, down);
 }
 
 /// The marker on an [`open_pipe`] error after which no byte of the call reached a broker: this
@@ -643,6 +891,9 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 /// whose stream starts with `early`, sent with the request so the daemon puts them behind the
 /// stream's OPEN.
 pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
+    if let Some(path) = direct_owner(owner) {
+        return open_direct(path, early).await;
+    }
     // bounded: every caller wraps this local daemon connect in HEALTH_BOUND or OPEN_BOUND.
     let mut stream = UnixStream::connect(daemon)
         .await
@@ -667,6 +918,29 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
         let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
         let reason = error.pointer("/data/reason").and_then(Value::as_str).unwrap_or("");
         return Err(anyhow!("{owner}'s lane-gh broker: {message} ({reason})").context(Unsent));
+    }
+    Ok(stream)
+}
+
+/// An owner named by an absolute socket path: a socket on this machine that reaches the broker
+/// itself, such as the home broker's `ssh -R` forward. Leo, 2026-12-10: "if ssh is up then ok they
+/// can communicate" and "we shouldnt need tailnet policiy for these". A Mac whose tailnet port to
+/// its home broker is closed by policy still takes the broker's inbound ssh, so the broker's
+/// `ssh -R` socket is one more owner here, checked, ranked by round trip and failed over like the
+/// carrier's; over ssh the round trip measured below the relay's on every Mac tried.
+pub(crate) fn direct_owner(owner: &str) -> Option<&Path> {
+    owner.starts_with('/').then(|| Path::new(owner))
+}
+
+/// A direct owner's stream, its `early` bytes sent. Nothing listening (the ssh session ended) is
+/// [`Unsent`]: no byte reached a broker, so the next owner gets the call.
+async fn open_direct(path: &Path, early: &[u8]) -> Result<UnixStream> {
+    let mut stream = UnixStream::connect(path)
+        .await
+        .with_context(|| format!("the direct broker socket {}", path.display()))
+        .context(Unsent)?;
+    if !early.is_empty() {
+        stream.write_all(early).await?;
     }
     Ok(stream)
 }

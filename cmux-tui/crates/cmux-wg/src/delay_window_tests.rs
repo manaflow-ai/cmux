@@ -169,7 +169,7 @@ fn rounds(delay: &mut DelayWindow, now: &mut Instant, seq: &mut u32, rtt: Durati
 }
 
 #[test]
-fn a_longer_route_pins_the_window_until_the_path_change_is_reported() {
+fn a_reported_path_change_starts_the_window_over() {
     let (lan, relay) = (Duration::from_millis(2), Duration::from_millis(40));
     let mut now = Instant::now();
     let mut seq = 0u32;
@@ -177,10 +177,6 @@ fn a_longer_route_pins_the_window_until_the_path_change_is_reported() {
     rounds(&mut delay, &mut now, &mut seq, lan, 12);
     assert_eq!(delay.base(), Some(lan));
     assert!(delay.window > INITIAL_WINDOW, "the LAN grew the window: {}", delay.window);
-    // The LAN is gone and the relay carries the session, with no queue at
-    // all: against the LAN's base every sample reads as 38 ms of queue.
-    rounds(&mut delay, &mut now, &mut seq, relay, 12);
-    assert_eq!(delay.window, MIN_WINDOW, "the old base pins the window");
     // Told of the change, the window measures the relay as a new route.
     delay.path_changed();
     assert_eq!(delay.base(), None);
@@ -188,6 +184,105 @@ fn a_longer_route_pins_the_window_until_the_path_change_is_reported() {
     rounds(&mut delay, &mut now, &mut seq, relay, 12);
     assert_eq!(delay.base(), Some(relay));
     assert!(delay.window > 8 * INITIAL_WINDOW, "the relay's window grows: {}", delay.window);
+}
+
+/// The path's round trip grows and nobody reports a route change (a phone that moves from Wi-Fi
+/// to cellular on one tunnel, a pipe shaped after the link came up). Against the old base every
+/// sample reads as a standing queue, and the window sat at its floor until the 10-minute history
+/// forgot the short path: a 2.9 MB upload took 352 s on a 450 ms path with an empty queue
+/// (bench, 2026-12-13), the real pair 249 s. A queue that does not drain while the window
+/// shrinks is not this connection's queue.
+#[test]
+fn a_longer_path_nobody_reports_is_learned_within_a_few_rounds() {
+    let (short, long) = (Duration::from_millis(300), Duration::from_millis(450));
+    let mut now = Instant::now();
+    let mut seq = 0u32;
+    let mut delay = DelayWindow::default();
+    rounds(&mut delay, &mut now, &mut seq, short, 12);
+    assert_eq!(delay.base(), Some(short));
+    let grown = delay.window;
+    assert!(grown > INITIAL_WINDOW, "the short path grew the window: {grown}");
+    // The first rounds on the longer path read as a queue and cut the window.
+    rounds(&mut delay, &mut now, &mut seq, long, 3);
+    assert!(delay.window < grown, "150 ms over the base cuts the window: {}", delay.window);
+    // It never drains, so it is the path: learned, and the window grows on it again.
+    rounds(&mut delay, &mut now, &mut seq, long, 2 * REBASE_ROUNDS as usize + 24);
+    assert_eq!(delay.base(), Some(long), "the longer path is the base now");
+    assert!(
+        delay.window > 8 * INITIAL_WINDOW,
+        "the window grows on the longer path: {}",
+        delay.window
+    );
+}
+
+/// A few samples far under the path's round trip on a live connection, then the path as it was:
+/// the real pair's trigger (2026-12-13). Its shaper was reloaded before each upload, which left
+/// the link unshaped for about half a second (2 ms instead of 300 ms); too short for a path
+/// change to be reported, long enough for one sample. That one sample was the base for ten
+/// minutes and the next photo upload took 232 to 251 s. A moment on Wi-Fi or one segment that
+/// beat a queue does the same. However few the low samples, the path is learned again.
+#[test]
+fn a_few_samples_far_under_the_path_do_not_pin_the_window() {
+    let (path, dip) = (Duration::from_millis(300), Duration::from_millis(2));
+    for low_samples in [1usize, 3, 10] {
+        let mut now = Instant::now();
+        let mut seq = 0u32;
+        let mut delay = DelayWindow::default();
+        rounds(&mut delay, &mut now, &mut seq, path, 12);
+        for _ in 0..low_samples {
+            seq = seq.wrapping_add(SEGMENT);
+            delay.departed(seq, SEGMENT, now);
+            now += dip;
+            delay.acked(seq, seq, now);
+        }
+        assert_eq!(delay.base(), Some(dip), "{low_samples} low samples set the base");
+        let since = now;
+        let mut learned = None;
+        for round in 1..=40usize {
+            rounds(&mut delay, &mut now, &mut seq, path, 1);
+            if learned.is_none() && delay.base() == Some(path) {
+                learned = Some((round, now - since));
+            }
+        }
+        let Some((round, took)) = learned else {
+            panic!(
+                "after {low_samples} low samples the path is never learned again: base {:?}, window {}",
+                delay.base(),
+                delay.window
+            );
+        };
+        assert!(
+            took <= Duration::from_secs(5),
+            "after {low_samples} low samples the path took {round} rounds, {took:?}, to learn"
+        );
+        assert!(
+            delay.window > 8 * INITIAL_WINDOW,
+            "after {low_samples} low samples the window grows again: {}",
+            delay.window
+        );
+    }
+}
+
+/// A queue this connection built does drain when its window is cut: the base stays.
+#[test]
+fn a_queue_that_drains_keeps_the_base() {
+    let base = Duration::from_millis(70);
+    let mut now = Instant::now();
+    let mut seq = 0u32;
+    let mut delay = DelayWindow::default();
+    rounds(&mut delay, &mut now, &mut seq, base, 12);
+    for _ in 0..4 {
+        // A few rounds of queue, then it is gone, again and again.
+        rounds(
+            &mut delay,
+            &mut now,
+            &mut seq,
+            base + Duration::from_millis(60),
+            REBASE_ROUNDS as usize - 2,
+        );
+        rounds(&mut delay, &mut now, &mut seq, base, 2);
+    }
+    assert_eq!(delay.base(), Some(base));
 }
 
 #[test]
@@ -206,10 +301,10 @@ fn a_path_change_starts_every_connection_window_over() {
     pacer.received(&tcp(remote, local, 1, Some(SEGMENT), 0), now);
     assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(2)));
     // A silence that ended on the same route keeps what the route taught.
-    pacer.path_changed(false);
+    pacer.path_changed(false, now);
     pacer.path_settled();
     assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(2)));
-    pacer.path_changed(true);
+    pacer.path_changed(true, now);
     pacer.path_settled();
     assert_eq!(pacer.delay_base(local, remote), None, "the old route's base is forgotten");
     // The next segment's round trip on the relay is the new base.
@@ -324,7 +419,7 @@ fn acks_and_resends_leave_ahead_of_the_fresh_data_the_window_holds() {
     let resent = pacer.pop(now).ok().flatten().expect("the resend leaves");
     assert_eq!(crate::pacing::segment(&resent).map(|segment| segment.seq), Some(0));
     // A resend forced by a path change leaves as well.
-    pacer.path_changed(false);
+    pacer.path_changed(false, now);
     pacer.push(tcp(local, remote, SEGMENT, Some(1 + SEGMENT), SEGMENT as usize), now);
     pacer.path_settled();
     // (Later: the resend's ACK above took an RTT sample, so it is paced.)

@@ -47,99 +47,9 @@ use crate::stop::{self, Stops};
 use crate::tools;
 
 pub use crate::policy::OriginKind as Origin;
-
-/// Who is calling.
-#[derive(Clone, Debug)]
-pub struct CallContext {
-    /// The agent session key (stable across reconnects and worker restarts).
-    pub session: String,
-    /// Shown to the person: "Claude in cmux-tui", "Codex".
-    pub label: String,
-    /// Set by the bridge per MCP request; a retry reuses it.
-    pub call_id: Option<String>,
-    pub origin: OriginKind,
-    /// The agent cursor's tag: the agent's `cursor_tag`, else its cmux workspace name; None
-    /// shows none (`computerUse.cursorTag` decides when it shows).
-    pub tag: Option<String>,
-}
-
-/// The `_meta` key of an MCP text block that holds a look's outline, and
-/// where in the result's JSON it was (`tree` or `state.tree`).
-pub const OUTLINE_META: &str = "cmux/outline";
-
-/// A tool's result.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ToolOutput {
-    pub is_error: bool,
-    /// A refusal or failure code (`app_denied`, `person_in_control`, ...).
-    pub code: Option<String>,
-    pub body: Value,
-    pub png_base64: Option<String>,
-}
-
-impl ToolOutput {
-    pub fn ok(body: Value) -> Self {
-        Self { is_error: false, code: None, body, png_base64: None }
-    }
-    pub fn error(code: &str, message: impl Into<String>) -> Self {
-        let message = message.into();
-        Self {
-            is_error: true,
-            code: Some(code.to_string()),
-            body: json!({"error": message, "code": code}),
-            png_base64: None,
-        }
-    }
-    fn refused(refusal: &Refusal, app: Option<&TargetApp>) -> Self {
-        Self::error(refusal.code(), refusal.message(app))
-    }
-    fn desktop(e: &DesktopError) -> Self {
-        Self::error(e.code(), e.to_string())
-    }
-
-    /// The MCP `tools/call` result. An outline (`tree`, or the state's
-    /// `tree`) goes as its own text block after the JSON, as plain lines:
-    /// quoted inside JSON every line break and quote would be escaped.
-    pub fn to_mcp(&self) -> Value {
-        let mut body = self.body.clone();
-        let mut texts: Vec<(&str, String)> = Vec::new();
-        // The outline replaces the JSON tree (kept for direct callers) in what
-        // the model reads.
-        let mut take = |o: Option<&mut serde_json::Map<String, Value>>, place: &'static str| {
-            if let Some(o) = o
-                && let Some(Value::String(t)) = o.remove("tree")
-            {
-                o.remove("root");
-                o.remove("frames_in");
-                texts.push((place, t));
-            }
-        };
-        take(body.as_object_mut(), "tree");
-        take(body.get_mut("state").and_then(Value::as_object_mut), "state.tree");
-        let mut content = vec![json!({"type": "text", "text": body.to_string()})];
-        // `_meta` says where the text came from, so a script gets it back in place.
-        for (from, t) in texts {
-            content.push(json!({"type": "text", "text": t, "_meta": {OUTLINE_META: from}}));
-        }
-        if let Some(png) = &self.png_base64 {
-            content.push(json!({"type": "image", "data": png, "mimeType": "image/png"}));
-        }
-        json!({"content": content, "isError": self.is_error})
-    }
-
-    pub fn to_json(&self) -> Value {
-        json!({"is_error": self.is_error, "code": self.code, "body": self.body, "png": self.png_base64})
-    }
-
-    pub fn from_json(v: &Value) -> Option<Self> {
-        Some(Self {
-            is_error: v.get("is_error")?.as_bool()?,
-            code: v.get("code").and_then(Value::as_str).map(str::to_string),
-            body: v.get("body")?.clone(),
-            png_base64: v.get("png").and_then(Value::as_str).map(str::to_string),
-        })
-    }
-}
+#[path = "engine_types.rs"]
+mod engine_types;
+pub use engine_types::{CallContext, OUTLINE_META, ToolOutput};
 
 /// The deny list and protected apps, for menu items that open other apps.
 struct PolicyMenuGuard(Arc<RwLock<PolicyConfig>>);
@@ -187,7 +97,7 @@ fn refusal_caption(code: &str) -> Option<&'static str> {
 }
 
 /// The tools a `batch` may run (and `wait_for`, which only a batch has).
-const BATCHABLE: &[&str] =
+pub(crate) const BATCHABLE: &[&str] =
     &["click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait"];
 
 pub struct EngineParts {
@@ -318,6 +228,13 @@ fn need<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolOutput> {
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
 }
 
+/// A required string that may deliberately be empty (for example, clearing a field).
+fn required_string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} is required and must be a string"))
+}
+
 fn need_f64(args: &Value, key: &str) -> Result<f64, ToolOutput> {
     args_f64(args, key)
         .ok_or_else(|| ToolOutput::error("invalid_arguments", format!("{key} is required")))
@@ -373,11 +290,15 @@ impl Engine {
     }
 
     /// Every session's grants are revoked (Computer Use turned off, or the
-    /// person's Revoke): no agent's Computer Use is active any more, so
-    /// every cursor hides and every preview turns done.
+    /// person's Revoke). Discard the cached observations and geometry as
+    /// well as the cursors, so the next authorized look is fresh.
     pub fn revoke_sessions(&self) {
         self.sessions.revoke_all(None);
         self.cursor.end_where(|_| true);
+        lock(&self.seen).clear();
+        lock(&self.last_display).clear();
+        lock(&self.agent_front).clear();
+        self.forget_all_session_seen();
     }
 
     /// The live preview's cards and watchers.
@@ -426,6 +347,9 @@ impl Engine {
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
+        if let Err(out) = self.enforce_scope(ctx, name, args) {
+            return out;
+        }
         // A window named by its title or app instead of its id: the id, so
         // the agent needs no list_windows turn first (engine_window_name.rs).
         let named;
@@ -442,18 +366,31 @@ impl Engine {
         // An acting call on a window another agent session drives is refused
         // before it does anything (it would click and type into that agent's
         // page); the new-window chord is let through ([`crate::leases`]).
+        // With `wait_ms` it waits for the window instead, woken when the
+        // holder's lease ends, so a second agent never polls.
         if tool.acts()
             && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
             && !crate::leases::opens_new_window(name, args)
-            && let crate::leases::Claim::Held { label, idle } =
-                self.leases.claim_at(window_id, &ctx.session, &ctx.label, std::time::Instant::now())
         {
-            let out = ToolOutput::error(
-                crate::leases::LEASED_CODE,
-                crate::leases::refusal(window_id, &label, idle),
-            );
-            self.write_audit(ctx, name, None, &out);
-            return out;
+            let wait = args.get("wait_ms").and_then(Value::as_u64).unwrap_or(0);
+            let (claim, waited) = if wait == 0 {
+                let now = std::time::Instant::now();
+                (self.leases.claim_at(window_id, &ctx.session, &ctx.label, now), Duration::ZERO)
+            } else {
+                self.leases.claim_waiting(
+                    window_id,
+                    &ctx.session,
+                    &ctx.label,
+                    Duration::from_millis(wait),
+                    || self.stops.is_stopped(&ctx.session),
+                )
+            };
+            if let crate::leases::Claim::Held { label, idle } = claim {
+                let out = crate::leases::refused(window_id, &label, idle, waited);
+                self.write_audit(ctx, name, None, &out);
+                self.log_action(ctx, name, window_id, &out);
+                return out;
+            }
         }
         // An acting call is recorded on disk before it acts and again with its
         // result, so a retry (same call_id), even after a worker restart,
@@ -478,6 +415,12 @@ impl Engine {
                     {
                         return out;
                     }
+                    // A damaged receipt is still evidence that this call ran.
+                    // Re-dispatching it could duplicate the original effect.
+                    return ToolOutput::error(
+                        "maybe_done",
+                        "The earlier action receipt could not be read. Check the target before doing it again.",
+                    );
                 }
                 Prior::Interrupted => {
                     return ToolOutput::error(
@@ -487,14 +430,23 @@ impl Engine {
                 }
                 Prior::New => {}
             }
-            self.sessions.begin(&ctx.session, call_id);
+            if self.sessions.begin(&ctx.session, call_id).is_err() {
+                let out = ToolOutput::error(
+                    "action_journal_unavailable",
+                    "Computer Use could not record the start of this action. No input was dispatched by this call.",
+                );
+                self.write_audit(ctx, name, None, &out);
+                return out;
+            }
         }
         let args = if args.is_object() { args.clone() } else { json!({}) };
         // The target app's windows before an observing action: a sheet,
         // popover or window it opens is an effect a window capture misses.
-        let windows_before = (tools::OBSERVES.contains(&name) && name != "batch")
-            .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
-            .flatten();
+        let windows_before = (tools::OBSERVES.contains(&name)
+            && name != "batch"
+            && args.get("observe").and_then(Value::as_bool) != Some(false))
+        .then(|| args_str(&args, "window_id").and_then(|id| self.window_ids_over_target(id)))
+        .flatten();
         let acted = self.acted_id(&args);
         // Whether the agent had a screenshot of the window before acting: only
         // then can the state say its pixels changed or not.
@@ -601,12 +553,15 @@ impl Engine {
                 }
                 Some(changes)
             });
-            // A stalled app shows nothing new because it does nothing: one
-            // AX round-trip after the settle says it still answers.
-            let responsive = settled_ms
-                .and_then(|_| args_str(&args, "window_id"))
-                .and_then(|id| self.desktop.responsive(id));
-            self.attach_outcome(&mut out, settled_ms, signals, outside, responsive);
+            // A stalled app may show no changes. Probe its responsiveness
+            // only if the read-back and other evidence leave that question open.
+            self.attach_outcome(
+                &mut out,
+                settled_ms,
+                signals,
+                outside,
+                args_str(&args, "window_id"),
+            );
             // A retry returns the result with its outcome (not the state).
             if let Some(call_id) = acting_id {
                 self.sessions.remember(&ctx.session, call_id, retry_record(&out));
@@ -634,7 +589,30 @@ impl Engine {
         }
         let out = self.end_if_stopped(ctx, out);
         self.write_audit_with(ctx, name, app.as_ref(), &out, focus.as_ref());
+        if tool.acts()
+            && let Some(window_id) = args.get("window_id").and_then(Value::as_str)
+        {
+            self.log_action(ctx, name, window_id, &out);
+        }
         out
+    }
+
+    /// Adds an acting call to its window's log ([`crate::leases::Leases::record`]).
+    fn log_action(&self, ctx: &CallContext, tool: &str, window_id: &str, out: &ToolOutput) {
+        self.leases.record(
+            window_id,
+            crate::leases::Action {
+                ts_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0),
+                session: ctx.session.clone(),
+                label: ctx.label.clone(),
+                tool: tool.to_string(),
+                ok: !out.is_error,
+                code: out.code.clone(),
+            },
+        );
     }
 
     /// The person stopped this session ([`Self::stop_session`]): the agent
@@ -740,6 +718,11 @@ impl Engine {
                 let apps = self.desktop.list_apps().map_err(|e| ToolOutput::desktop(&e))?;
                 let apps: Vec<Value> = apps
                     .into_iter()
+                    .filter(|a| {
+                        ctx.scope
+                            .as_ref()
+                            .is_none_or(|scope| a.id.eq_ignore_ascii_case(&scope.app_id))
+                    })
                     .map(|a| {
                         let t = TargetApp { id: a.id.clone(), name: a.name.clone() };
                         let mut v = serde_json::to_value(&a).unwrap_or(Value::Null);
@@ -754,9 +737,10 @@ impl Engine {
             }
             "list_windows" => {
                 self.authorize(&config, ctx, Access::Discover, None, false)?;
-                let filter = args_str(args, "app_id");
+                let filter = tools::app_id_arg(args);
                 let list = self.window_list(&config, |w| {
                     filter.is_none_or(|f| w.app_id.eq_ignore_ascii_case(f))
+                        && ctx.scope.as_ref().is_none_or(|scope| w.id == scope.window_id)
                 })?;
                 Ok((ToolOutput::ok(json!({"windows": list})), None))
             }
@@ -820,10 +804,8 @@ impl Engine {
             "move_pointer" => self.move_pointer(&config, ctx, args),
             "type_text" => {
                 let window = self.window(need(args, "window_id")?)?;
-                let text = args
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| ToolOutput::error("invalid_arguments", "text is required"))?;
+                let text = required_string_arg(args, "text")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, false)?;
                 let guarded = self.guard(ctx, "type_text", &window, args, None)?;
@@ -914,12 +896,13 @@ impl Engine {
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "set_value" => {
+                let value = required_string_arg(args, "value")
+                    .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, false)?;
                 need(args, "element_id")?;
                 let guarded = self.guard(ctx, "set_value", &window, args, None)?;
                 let element = guarded.element.unwrap_or_default();
-                let value = args.get("value").and_then(Value::as_str).unwrap_or_default();
                 let out = self
                     .desktop
                     .set_value(&window.id, &element, value)
@@ -942,7 +925,7 @@ impl Engine {
                 Ok((self.outcome(ctx, out), Some(app)))
             }
             "launch_app" => {
-                let id = need(args, "app_id")?;
+                let id = tools::need_app_id(args)?;
                 // Policy sees what would really start (cmd -> cmd.exe,
                 // konsole -> org.kde.konsole), never only the agent's words.
                 let identities =
@@ -1029,6 +1012,8 @@ impl Engine {
             "screen_locked": self.desktop.screen_locked(),
             "while_locked": config.while_locked,
             "alerts": config.alerts,
+            // Which agent holds which window, and what each window saw.
+            "leases": self.leases.status_at(std::time::Instant::now()),
             // Which binary answers, so `cmux computer-use doctor` can say
             // whether the staged, verified helper is the one running.
             "worker": {
@@ -1036,6 +1021,57 @@ impl Engine {
                 "pid": std::process::id(),
             },
         }))
+    }
+
+    fn enforce_scope(&self, ctx: &CallContext, name: &str, args: &Value) -> Result<(), ToolOutput> {
+        let Some(scope) = ctx.scope.as_ref() else { return Ok(()) };
+        let window = self
+            .desktop
+            .window(&scope.window_id)
+            .map_err(|e| ToolOutput::desktop(&e))?
+            .ok_or_else(|| {
+                ToolOutput::error(
+                    "target_not_found",
+                    format!("scoped window {:?} is not available", scope.window_id),
+                )
+            })?;
+        if !window.app_id.eq_ignore_ascii_case(&scope.app_id) {
+            return Err(ToolOutput::error(
+                "target_not_found",
+                format!("scoped window {:?} now belongs to another app", scope.window_id),
+            ));
+        }
+        if matches!(name, "status" | "list_apps" | "list_windows" | "list_machines" | "batch") {
+            if name == "list_windows"
+                && tools::app_id_arg(args)
+                    .is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
+            {
+                return Err(ToolOutput::error(
+                    "target_not_found",
+                    "the requested app is outside the remote Computer Use scope",
+                ));
+            }
+            return Ok(());
+        }
+        if matches!(name, "list_displays" | "record" | "request_permission") {
+            return Err(ToolOutput::error(
+                "computer_use_remote_denied",
+                "this remote Computer Use call is scoped to one window",
+            ));
+        }
+        let Some(window_id) = args_str(args, "window_id") else {
+            return Err(ToolOutput::error(
+                "computer_use_remote_denied",
+                "this remote Computer Use call must name its scoped window",
+            ));
+        };
+        if window_id != scope.window_id {
+            return Err(ToolOutput::error(
+                "target_not_found",
+                "the requested window is outside the remote Computer Use scope",
+            ));
+        }
+        Ok(())
     }
 
     /// Protected, denied, or answered Never: hidden from listings and painted
@@ -1048,87 +1084,6 @@ impl Engine {
     ) -> Option<Refusal> {
         policy::is_blocked(config, app)
             .or_else(|| saved.is_never(&app.id).then_some(Refusal::NeverAllowed))
-    }
-
-    /// The on-screen windows over `window_id`'s window, from any process,
-    /// sorted ids (None when the window or the list cannot be read).
-    fn window_ids_over_target(&self, window_id: &str) -> Option<Vec<String>> {
-        let w = self.window(window_id).ok()?;
-        self.desktop.window_ids_over(&w.frame).ok()
-    }
-
-    /// Windows as list_windows answers them (`window_id`, `app_name`; a
-    /// blocked app's title emptied and marked denied), those `keep` takes.
-    fn window_list(
-        &self,
-        config: &PolicyConfig,
-        keep: impl Fn(&Window) -> bool,
-    ) -> Result<Vec<Value>, ToolOutput> {
-        let saved = self.sessions.saved();
-        let names = self.app_names();
-        Ok(self
-            .windows()?
-            .into_iter()
-            .filter(|w| keep(w))
-            .map(|w| {
-                let t = self.target_of(&w, &names);
-                let blocked = self.blocked(config, &saved, &t);
-                let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
-                set_key(&mut v, "window_id", json!(w.id));
-                if let Some(o) = v.as_object_mut() {
-                    o.remove("id");
-                }
-                set_key(&mut v, "app_name", json!(t.name));
-                // Another agent session drives it: acting on it is refused.
-                if let Some(label) = crate::leases::held_by_other(&w.id) {
-                    set_key(&mut v, "leased_by", json!(label));
-                }
-                if let Some(r) = blocked {
-                    set_key(&mut v, "title", json!(""));
-                    set_key(&mut v, "denied", json!(true));
-                    set_key(&mut v, "denied_reason", json!(r.code()));
-                }
-                v
-            })
-            .collect())
-    }
-
-    fn windows(&self) -> Result<Vec<Window>, ToolOutput> {
-        self.desktop.list_windows().map_err(|e| ToolOutput::desktop(&e))
-    }
-
-    fn window(&self, id: &str) -> Result<Window, ToolOutput> {
-        self.desktop.window(id).map_err(|e| ToolOutput::desktop(&e))?.ok_or_else(|| {
-            ToolOutput::error(
-                "target_not_found",
-                format!("no window {id:?}; call list_windows for current ids"),
-            )
-        })
-    }
-
-    fn app_names(&self) -> HashMap<String, String> {
-        self.desktop
-            .list_apps()
-            .map(|apps| apps.into_iter().map(|a| (a.id.to_ascii_lowercase(), a.name)).collect())
-            .unwrap_or_default()
-    }
-
-    /// The app of one window, named by the desktop's lookup for it alone.
-    fn app_of(&self, window: &Window) -> TargetApp {
-        TargetApp {
-            id: window.app_id.clone(),
-            name: self.desktop.app_name(window).unwrap_or_else(|| window.app_id.clone()),
-        }
-    }
-
-    fn target_of(&self, window: &Window, names: &HashMap<String, String>) -> TargetApp {
-        TargetApp {
-            id: window.app_id.clone(),
-            name: names
-                .get(&window.app_id.to_ascii_lowercase())
-                .cloned()
-                .unwrap_or_else(|| window.app_id.clone()),
-        }
     }
 
     /// The policy check, asking the person when the mode says so.
@@ -1275,303 +1230,6 @@ impl Engine {
         Ok(())
     }
 
-    fn geometry_for(&self, ctx: &CallContext, window: &Window) -> Geometry {
-        lock(&self.seen)
-            .get(&(ctx.session.clone(), format!("w:{}", window.id)))
-            .map(|(g, _)| *g)
-            .unwrap_or(Geometry {
-                width: window.frame.width as u32,
-                height: window.frame.height as u32,
-                points_per_pixel: 1.0,
-                origin: Point { x: window.frame.x, y: window.frame.y },
-            })
-    }
-
-    /// How the agent's pixels of `window` map to the desktop: its latest
-    /// screenshot of the window, at the window's origin now (a window that
-    /// moved since is still hit where the agent saw it). Refused when the
-    /// session has no screenshot of the window (a retry, a worker restart, an
-    /// ended session: a guessed scale is twice off on a Retina display), or
-    /// when the window's size changed since (the pixels no longer say where).
-    fn pixel_geometry(&self, ctx: &CallContext, window: &Window) -> Result<Geometry, ToolOutput> {
-        let stored = lock(&self.seen)
-            .get(&(ctx.session.clone(), format!("w:{}", window.id)))
-            .map(|(g, _)| *g);
-        let Some(g) = stored else {
-            return Err(ToolOutput::error(
-                "no_screenshot",
-                format!(
-                    "x and y are pixels of your latest screenshot of window {}, and there is none in this session (after a retry or a restart, or it ended). Take a screenshot of this window first, or pass element_id.",
-                    window.id
-                ),
-            ));
-        };
-        let (w, h) = (g.width as f64 * g.points_per_pixel, g.height as f64 * g.points_per_pixel);
-        if (w - window.frame.width).abs() > 2.0 || (h - window.frame.height).abs() > 2.0 {
-            return Err(ToolOutput::error(
-                "window_resized",
-                format!(
-                    "window {} is {}x{} points now and was {}x{} in your latest screenshot of it, so its pixels no longer say where to act. Take a new screenshot of it first, or pass element_id.",
-                    window.id,
-                    window.frame.width.round(),
-                    window.frame.height.round(),
-                    w.round(),
-                    h.round()
-                ),
-            ));
-        }
-        Ok(Geometry { origin: Point { x: window.frame.x, y: window.frame.y }, ..g })
-    }
-
-    fn pointer_target(
-        &self,
-        ctx: &CallContext,
-        window: &Window,
-        args: &Value,
-    ) -> Result<PointerTarget, ToolOutput> {
-        if let Some(element) = args_str(args, "element_id") {
-            return Ok(PointerTarget::Element {
-                window_id: window.id.clone(),
-                element_id: element.to_string(),
-            });
-        }
-        let point = match (args_f64(args, "x"), args_f64(args, "y")) {
-            (Some(x), Some(y)) => self.pixel_geometry(ctx, window)?.to_global(x, y),
-            // Scroll with no point: the window's center, in points.
-            _ => center(&window.frame),
-        };
-        Ok(PointerTarget::Point { window_id: window.id.clone(), point })
-    }
-
-    fn glide(&self, ctx: &CallContext, at: Point) {
-        self.cursor.show(CursorEvent::Move {
-            session: ctx.session.clone(),
-            label: ctx.label.clone(),
-            at,
-        });
-    }
-
-    fn outcome(&self, ctx: &CallContext, out: crate::desktop::ActionOutcome) -> ToolOutput {
-        if let Some(at) = out.cursor_at {
-            self.glide(ctx, at);
-        }
-        ToolOutput::ok(serde_json::to_value(&out).unwrap_or(Value::Null))
-    }
-
-    fn click(
-        &self,
-        config: &PolicyConfig,
-        ctx: &CallContext,
-        args: &Value,
-    ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
-        let button = parse_button(args)?;
-        let delivery = parse_delivery(args)?;
-        let count = args.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, 3) as u8;
-        let modifiers: Vec<String> = args
-            .get("modifiers")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-            .unwrap_or_default();
-        let modifiers = KeyCombo::parse_modifiers(&modifiers)
-            .map_err(|e| ToolOutput::error("invalid_arguments", e))?;
-        let (window, target) = self.pointer_window(ctx, args, "click")?;
-        if args_str(args, "menu_item").is_some() && !self.desktop.picks_menu_items() {
-            return Err(ToolOutput::error(
-                "unsupported",
-                "menu_item is not supported on this platform yet; click to open the menu, then press its item",
-            ));
-        }
-        let app = self.act_on(config, ctx, &window, delivery, true)?;
-        self.sync_preview_window(ctx, &window, &app);
-        let target = match target {
-            Some(t) => t,
-            None => self.pointer_target(ctx, &window, args)?,
-        };
-        let point = match &target {
-            PointerTarget::Point { point, .. } if args_str(args, "window_id").is_some() => {
-                Some(*point)
-            }
-            _ => None,
-        };
-        let guarded = self.guard(ctx, "click", &window, args, point)?;
-        if let Some(done) = guarded.done {
-            return Ok((done, Some(app)));
-        }
-        let target = match (guarded.element, target) {
-            (Some(element_id), PointerTarget::Element { window_id, .. }) => {
-                PointerTarget::Element { window_id, element_id }
-            }
-            (_, target) => target,
-        };
-        if let PointerTarget::Point { point, .. } = &target {
-            self.glide(ctx, *point);
-        }
-        let out = self
-            .desktop
-            .click(
-                &target,
-                &ClickSpec {
-                    button,
-                    count,
-                    modifiers,
-                    delivery,
-                    gap: if self.settle_mode(args) == SettleMode::Anthropic {
-                        ANTHROPIC_CLICK_GAP
-                    } else {
-                        Duration::ZERO
-                    },
-                    menu_item: args_str(args, "menu_item").map(str::to_string),
-                },
-            )
-            .map_err(|e| ToolOutput::desktop(&e))?;
-        let at = out.cursor_at.or(match &target {
-            PointerTarget::Point { point, .. } => Some(*point),
-            PointerTarget::Element { .. } => None,
-        });
-        if let Some(at) = at {
-            self.cursor.show(CursorEvent::Click {
-                session: ctx.session.clone(),
-                label: ctx.label.clone(),
-                at,
-                button: format!("{button:?}").to_lowercase(),
-                count,
-            });
-        }
-        Ok((ToolOutput::ok(serde_json::to_value(&out).unwrap_or(Value::Null)), Some(app)))
-    }
-
-    fn screenshot(
-        &self,
-        config: &PolicyConfig,
-        ctx: &CallContext,
-        args: &Value,
-    ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
-        self.capture_for(config, ctx, args, true, Check::Authorize)
-    }
-
-    /// Types `text` the way Anthropic's reference tool does: in groups of
-    /// [`ANTHROPIC_TYPING_GROUP`] characters, [`ANTHROPIC_TYPING_DELAY`]
-    /// between keys. Every character goes to `element` (when one was given),
-    /// so each passes the same route, focus guard and caret gate: none lands
-    /// in another field that happens to have focus. A refusal partway says
-    /// how many characters went into the element first. The result is
-    /// confirmed only when every character was.
-    fn type_paced(
-        &self,
-        session: &str,
-        window_id: &str,
-        element: Option<&str>,
-        text: &str,
-        delivery: Delivery,
-    ) -> Result<crate::desktop::ActionOutcome, ToolOutput> {
-        let chars: Vec<char> = text.chars().collect();
-        let mut last = crate::desktop::ActionOutcome::default();
-        let mut sent = 0usize;
-        let mut all_confirmed = true;
-        for group in chars.chunks(ANTHROPIC_TYPING_GROUP) {
-            for (i, c) in group.iter().enumerate() {
-                if i > 0 {
-                    (self.sleep)(ANTHROPIC_TYPING_DELAY);
-                }
-                // Checkpoint: the person's Stop ends the typing between two keys.
-                self.stops.check(session)?;
-                last = match self.desktop.type_text(window_id, element, &c.to_string(), delivery) {
-                    Ok(out) => out,
-                    Err(e) if sent > 0 => {
-                        let mut out = ToolOutput::desktop(&e);
-                        set_key(&mut out.body, "typed_before_refusal", Value::from(sent as u64));
-                        let error = Value::from(format!(
-                            "{}; {sent} of {} characters were typed {} before this, and none after",
-                            out.body.get("error").and_then(Value::as_str).unwrap_or("refused"),
-                            chars.len(),
-                            if element.is_some() { "into the element" } else { "at the caret" }
-                        ));
-                        set_key(&mut out.body, "error", error);
-                        return Err(out);
-                    }
-                    Err(e) => return Err(ToolOutput::desktop(&e)),
-                };
-                sent += 1;
-                all_confirmed &= last.evidence == "confirmed";
-            }
-        }
-        // One character's read-back cannot confirm the whole text.
-        if !all_confirmed && chars.len() > 1 {
-            last.evidence = "delivered".into();
-            last.expect = None;
-            if last.note.is_empty() {
-                last.note = format!(
-                    "typed {} characters one by one; not every one was confirmed",
-                    chars.len()
-                );
-            }
-        }
-        Ok(last)
-    }
-
-    /// `wait`: sleeps `ms` (default [`WAIT_DEFAULT`], at most [`WAIT_MAX`];
-    /// `duration` in seconds is read too, as Anthropic's tool takes it), then
-    /// returns the window's state, or a display screenshot without a window.
-    fn wait(
-        &self,
-        config: &PolicyConfig,
-        ctx: &CallContext,
-        args: &Value,
-    ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
-        let wanted = match (args_f64(args, "ms"), args_f64(args, "duration")) {
-            (Some(ms), _) => ms,
-            (None, Some(seconds)) => seconds * 1000.0,
-            (None, None) => WAIT_DEFAULT.as_millis() as f64,
-        };
-        if wanted < 0.0 {
-            return Err(ToolOutput::error("invalid_arguments", "the wait cannot be negative"));
-        }
-        if wanted > WAIT_MAX.as_millis() as f64 {
-            return Err(ToolOutput::error(
-                "invalid_arguments",
-                format!("a wait is at most {} s", WAIT_MAX.as_secs()),
-            ));
-        }
-        let waited = Duration::from_millis(wanted.round() as u64);
-        let target = match args_str(args, "window_id") {
-            Some(id) => {
-                let window = self.window(id)?;
-                let app = self.app_of(&window);
-                self.authorize(config, ctx, Access::Observe, Some(&app), false)?;
-                Some((id.to_string(), app))
-            }
-            None => {
-                self.authorize(config, ctx, Access::Observe, None, false)?;
-                None
-            }
-        };
-        (self.sleep)(waited);
-        let mut out = ToolOutput::ok(json!({"waited_ms": waited.as_millis() as u64}));
-        match target {
-            Some((id, app)) => {
-                self.attach_state(ctx, &id, &app, &mut out, SettleMode::Openai, false, None);
-                Ok((out, Some(app)))
-            }
-            None => {
-                let (shot, _) = self.capture_for(
-                    config,
-                    ctx,
-                    &json!({"force": true}),
-                    false,
-                    Check::Authorize,
-                )?;
-                set_key(&mut out.body, "state", shot.body);
-                out.png_base64 = shot.png_base64;
-                Ok((out, None))
-            }
-        }
-    }
-
-    /// The call's `settle` argument, else the setting.
-    fn settle_mode(&self, args: &Value) -> SettleMode {
-        args_str(args, "settle").and_then(SettleMode::parse).unwrap_or(self.config().settle)
-    }
-
     /// Waits as `mode` says after an acting call and adds the window's
     /// screenshot and tree to `out` as `state`:
     /// - adaptive: [`Settle`]: a floor (ended early by the app's signal and
@@ -1579,7 +1237,9 @@ impl Engine {
     ///   the agent last saw, up to the ceiling (elapsed time, captures
     ///   included); an unchanged window returns no image. A watched app that
     ///   sent no signal and whose window is unchanged at the first capture
-    ///   returns then: its frames are not waited for.
+    ///   returns then: its frames are not waited for. A quiet signalled app
+    ///   can also finish when the intended change reads back, even if its
+    ///   pixels have not changed.
     /// - anthropic: [`ANTHROPIC_SCREENSHOT_DELAY`] (none after typing), then
     ///   the screenshot, always with its image.
     /// - openai: the screenshot at once, always with its image.
@@ -1598,6 +1258,23 @@ impl Engine {
         typed: bool,
         watch: Option<&dyn Watch>,
     ) -> Option<u64> {
+        self.attach_state_with_image(ctx, window_id, app, out, mode, typed, watch, true)
+    }
+
+    /// Internal batch steps compare fresh captures but never return their
+    /// image bytes. Everything else follows the same settling path.
+    #[allow(clippy::too_many_arguments)] // each argument is one fact of the call
+    fn attach_state_with_image(
+        &self,
+        ctx: &CallContext,
+        window_id: &str,
+        app: &TargetApp,
+        out: &mut ToolOutput,
+        mode: SettleMode,
+        typed: bool,
+        watch: Option<&dyn Watch>,
+        include_image: bool,
+    ) -> Option<u64> {
         let s = self.settle;
         let start = (self.clock)();
         let args = json!({"window_id": window_id});
@@ -1615,10 +1292,19 @@ impl Engine {
                 // The watch counts from before the action (it starts at 0
                 // then): a signal the app sent while the action ran counts.
                 let signals_before = watch.map(|_| 0u32);
-                self.wait_change(watch, signals_then.unwrap_or(0), s.floor);
+                self.wait_change(watch, signals_before.unwrap_or(0), s.floor);
                 // The newest capture that changed: a later one compares with
                 // it, so an unchanged one after it means the window held.
                 let mut changed_shot: Option<ToolOutput> = None;
+                // At most one speculative read-back, and only for an action
+                // with a real before-to-wanted change. Keep the platform's
+                // check for the final, authoritative read-back.
+                let mut semantic_check = out
+                    .body
+                    .get("expect")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<crate::desktop::Expect>(v).ok())
+                    .filter(crate::desktop::Expect::states_change);
                 let mut first = true;
                 loop {
                     // Checkpoint: the person's Stop ends the settle wait.
@@ -1627,9 +1313,16 @@ impl Engine {
                     }
                     let config = self.config();
                     captures += 1;
-                    match self.capture_for(&config, ctx, &args, false, Check::StillAllowed(app)) {
+                    match self.capture_for_with_image(
+                        &config,
+                        ctx,
+                        &args,
+                        false,
+                        Check::StillAllowed(app),
+                        include_image,
+                    ) {
                         Ok((shot, _)) => {
-                            let elapsed = (self.clock)().saturating_sub(start);
+                            let mut elapsed = (self.clock)().saturating_sub(start);
                             let read = watch.map(|w| w.signals());
                             let signals_now = read.as_ref().map(|r| r.total());
                             // Quiet: no new signal since the capture before,
@@ -1659,7 +1352,44 @@ impl Engine {
                                 && signals_now == signals_before
                                 && changed_shot.is_none();
                             first = false;
-                            if silent || (changed_shot.is_some() && quiet) || elapsed >= s.ceiling {
+                            // Some semantic effects have no visual change.
+                            // After a signal and a known quiet interval, use
+                            // positive target evidence to avoid polling
+                            // unchanged pixels all the way to the ceiling.
+                            // A negative or unreadable check keeps the old
+                            // visual path; an already-matching baseline
+                            // cannot take this shortcut.
+                            let mut semantic = false;
+                            if changed_shot.is_none()
+                                && quiet
+                                && elapsed < s.ceiling
+                                && let Some(signal_count) = signals_now.filter(|n| *n > 0)
+                                && read
+                                    .as_ref()
+                                    .and_then(|r| r.since_last_ms)
+                                    .is_some_and(|ms| ms >= QUIET_MS)
+                                && let Some(expect) = semantic_check.take()
+                            {
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
+                                    break Err(e);
+                                }
+                                let holds = self.desktop.peek_back(&expect) == Some(true);
+                                if let Err(e) = self.stops.check(&ctx.session).and_then(|_| {
+                                    self.still_allowed(&self.config(), ctx, window_id, app)
+                                }) {
+                                    break Err(e);
+                                }
+                                semantic = holds
+                                    && watch.is_some_and(|w| w.signals().total() == signal_count);
+                                elapsed = (self.clock)().saturating_sub(start);
+                            }
+                            if silent
+                                || semantic
+                                || (changed_shot.is_some() && quiet)
+                                || elapsed >= s.ceiling
+                            {
                                 // One of the two is always set.
                                 match changed_shot.take().or(shot) {
                                     Some(last) => break Ok((last, elapsed)),
@@ -1678,8 +1408,15 @@ impl Engine {
                 }
                 captures = 1;
                 let config = self.config();
-                self.capture_for(&config, ctx, &forced, false, Check::StillAllowed(app))
-                    .map(|(shot, _)| (shot, (self.clock)().saturating_sub(start)))
+                self.capture_for_with_image(
+                    &config,
+                    ctx,
+                    &forced,
+                    false,
+                    Check::StillAllowed(app),
+                    include_image,
+                )
+                .map(|(shot, _)| (shot, (self.clock)().saturating_sub(start)))
             }
         };
         let (shot, elapsed) = match shot {
@@ -1735,7 +1472,7 @@ impl Engine {
         settled_ms: Option<u64>,
         signals: Option<crate::desktop::Signals>,
         outside: Option<Vec<String>>,
-        responsive: Option<bool>,
+        window_id: Option<&str>,
     ) {
         let shows = out
             .body
@@ -1825,9 +1562,11 @@ impl Engine {
             signals,
             outside,
             already,
-            responsive,
+            responsive: None,
         };
-        let verdict = crate::outcome::decide(&facts);
+        let verdict = crate::outcome::decide_with_responsiveness(&facts, || {
+            settled_ms.and(window_id).and_then(|id| self.desktop.responsive(id))
+        });
         crate::outcome::attach(&mut out.body, &facts, &verdict, no_visible_change_note);
     }
 
@@ -1864,6 +1603,18 @@ impl Engine {
         args: &Value,
         look: bool,
         check: Check<'_>,
+    ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
+        self.capture_for_with_image(config, ctx, args, look, check, true)
+    }
+
+    fn capture_for_with_image(
+        &self,
+        config: &PolicyConfig,
+        ctx: &CallContext,
+        args: &Value,
+        look: bool,
+        check: Check<'_>,
+        include_image: bool,
     ) -> Result<(ToolOutput, Option<TargetApp>), ToolOutput> {
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
         // A window capture that holds only its window's pixels needs that
@@ -1998,9 +1749,13 @@ impl Engine {
                 }
             }
         }
-        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).map(|(_, d)| *d);
-        let encoded = frame::process(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
-            .map_err(|e| ToolOutput::error("failed", e))?;
+        let previous = lock(&self.seen).get(&(ctx.session.clone(), key.clone())).copied();
+        let encoded = if include_image {
+            frame::process_observation(raw, &redact, frame::DEFAULT_MAX_EDGE, previous, force)
+        } else {
+            frame::process_observation_metadata(raw, &redact, frame::DEFAULT_MAX_EDGE, previous)
+        }
+        .map_err(|e| ToolOutput::error("failed", e))?;
         lock(&self.seen)
             .insert((ctx.session.clone(), key.clone()), (encoded.geometry, encoded.digest));
         if key.starts_with("d:") {
@@ -2047,7 +1802,7 @@ impl Engine {
             OriginKind::Remote { machine, .. } => format!("remote:{machine}"),
         };
         let mut line = json!({
-            "ts": ts as u64, "session": ctx.session, "agent": ctx.label, "origin": origin,
+            "ts": ts as u64, "session": ctx.session, "agent": safe_label(&ctx.label), "origin": origin,
             "tool": tool, "app": app.map(|a| a.id.clone()),
             "ok": !out.is_error, "code": out.code,
             "route": out.body.get("route"),
@@ -2156,32 +1911,48 @@ pub(crate) fn no_visible_change_note(waited_ms: u64) -> String {
 /// with a confirmed route downgraded to delivered and the outcome uncertain
 /// (a restart before the outcome must not return a confirmed it never got).
 fn provisional_record(out: &ToolOutput) -> String {
-    let mut record = out.clone();
-    if record.body.get("evidence") == Some(&json!("confirmed")) {
-        set_key(&mut record.body, "evidence", json!("delivered"));
+    let mut body = retry_body(&out.body);
+    if body.get("evidence") == Some(&json!("confirmed")) {
+        set_key(&mut body, "evidence", json!("delivered"));
     }
-    if record.body.get("evidence").is_some() {
-        set_key(&mut record.body, "outcome", json!("uncertain"));
+    if body.get("evidence").is_some() {
+        set_key(&mut body, "outcome", json!("uncertain"));
         set_key(
-            &mut record.body,
+            &mut body,
             "outcome_reason",
             json!("the call was cut off before its outcome was read"),
         );
     }
-    retry_record(&record)
+    serialize_receipt(out, body)
+}
+
+/// Project the receipt before cloning values. The screenshot, entire state
+/// tree and route-internal checks need never be copied into a retry receipt.
+fn retry_body(body: &Value) -> Value {
+    match body {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| !matches!(key.as_str(), "state" | "shows" | "expect"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Keep the existing ToolOutput wire envelope, moving the projected body
+/// into it instead of cloning the entire response through to_json.
+fn serialize_receipt(out: &ToolOutput, body: Value) -> String {
+    let mut record = json!({"is_error": out.is_error, "code": out.code, "body": null, "png": null});
+    set_key(&mut record, "body", body);
+    record.to_string()
 }
 
 /// What a retried call id returns: the result without its state, image or
 /// the route's internal keys (`shows`, `expect`).
 fn retry_record(out: &ToolOutput) -> String {
-    let mut record = out.clone();
-    if let Some(body) = record.body.as_object_mut() {
-        for key in ["state", "shows", "expect"] {
-            body.remove(key);
-        }
-    }
-    record.png_base64 = None;
-    record.to_json().to_string()
+    serialize_receipt(out, retry_body(&out.body))
 }
 
 #[path = "engine_observe.rs"]
@@ -2196,8 +1967,14 @@ mod alerts_glue;
 #[path = "engine_record.rs"]
 mod record_glue;
 
+#[path = "engine_acts.rs"]
+mod acts;
+
 #[path = "engine_window_name.rs"]
 mod window_name;
+
+#[path = "engine_windows.rs"]
+mod windows;
 
 #[path = "engine_pointer.rs"]
 mod pointer_glue;

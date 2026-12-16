@@ -9,9 +9,10 @@
 //! collapsed ids), so after a change the cache rebuilds only the blocks
 //! whose tree holds a touched item, where it left and where it landed
 //! ([`Doc::take_touched`]), and re-places those blocks among their
-//! siblings. Each block also keeps its share of the projection
-//! ([`project::project_rows`] over its rows), so [`ViewCache::projection`]
-//! re-projects only rebuilt blocks.
+//! siblings in `O(log B)` via an order-keyed `BTreeMap<(String, ItemId), Block>`
+//! plus `O(1)` section and machine lookup maps (zero `O(B)` scans or shifts).
+//! Each block also keeps its share of the projection ([`project::project_rows`]
+//! over its rows), so [`ViewCache::projection`] re-projects only rebuilt blocks.
 //!
 //! The rule stays [`view::view`]'s: the cache calls the same block, header
 //! and unplaced functions, and rebuilds everything when what it cannot
@@ -34,6 +35,9 @@ use super::view::{self, Context, Live, LiveIndex, Row, ViewRequest, WindowFilter
 pub struct Part {
     pub nodes: Vec<Node>,
     pub band_items: Vec<BandItem>,
+    /// Its band section's top-level items and groups, in document order
+    /// ([`ProjectedSection::Band`]'s `order`).
+    pub band_order: Vec<ItemId>,
     pub band_groups: Vec<Group>,
     pub items: Vec<Member>,
     pub archived: Vec<ItemId>,
@@ -45,16 +49,18 @@ impl Part {
             return Part::default();
         }
         let out = project::project_rows(doc, rows);
+        let mut band_items = Vec::new();
+        let mut band_order = Vec::new();
+        for section in out.sections {
+            if let ProjectedSection::Band { items, order, .. } = section {
+                band_items.extend(items);
+                band_order.extend(order);
+            }
+        }
         Part {
             nodes: out.machines.into_values().flatten().collect(),
-            band_items: out
-                .sections
-                .into_iter()
-                .flat_map(|section| match section {
-                    ProjectedSection::Band { items, .. } => items,
-                    ProjectedSection::Workspaces { .. } => Vec::new(),
-                })
-                .collect(),
+            band_items,
+            band_order,
             band_groups: out.band_groups,
             items: out.items,
             archived: out.archived,
@@ -77,27 +83,73 @@ pub struct Block {
 pub struct SectionView {
     pub section: Section,
     pub header: Option<Row>,
-    pub blocks: Vec<Block>,
+    /// Top-level blocks ordered by `(item.order, item.id)` matching [`Doc::list_entries`].
+    blocks: BTreeMap<(String, ItemId), Block>,
+    /// Each block's current `order` key in `blocks`, for `O(log B)` point lookups and removals.
+    block_orders: HashMap<ItemId, String>,
+    /// Count of blocks with `!block.rows.is_empty()`, for `O(1)` [`Self::draws`].
+    non_empty_blocks: usize,
     /// A machine section's unplaced live workspaces: (place in live order, row).
     pub unplaced: Vec<(usize, Row)>,
 }
 
 impl SectionView {
+    /// Top-level blocks in document order.
+    pub fn blocks(&self) -> impl DoubleEndedIterator<Item = &Block> + ExactSizeIterator {
+        self.blocks.values()
+    }
+
+    fn block(&self, key: &str) -> Option<&Block> {
+        let order = self.block_orders.get(key)?;
+        self.blocks.get(&(order.clone(), key.to_owned()))
+    }
+
+    fn remove_block(&mut self, key: &str) -> Option<Block> {
+        let order = self.block_orders.remove(key)?;
+        let old = self.blocks.remove(&(order, key.to_owned()))?;
+        if !old.rows.is_empty() {
+            self.non_empty_blocks = self.non_empty_blocks.saturating_sub(1);
+        }
+        Some(old)
+    }
+
+    fn put_block(&mut self, order: String, block: Block) {
+        let key = block.key.clone();
+        if let Some(prev_order) = self.block_orders.insert(key.clone(), order.clone())
+            && let Some(old) = self.blocks.remove(&(prev_order, key.clone()))
+            && !old.rows.is_empty()
+        {
+            self.non_empty_blocks = self.non_empty_blocks.saturating_sub(1);
+        }
+        if !block.rows.is_empty() {
+            self.non_empty_blocks += 1;
+        }
+        self.blocks.insert((order, key), block);
+    }
+
     /// The header is drawn collapsed: no body rows.
     pub fn folded(&self) -> bool {
         self.header.as_ref().is_some_and(|header| header.collapsed)
     }
 
-    /// Where the unplaced rows go among the blocks.
+    /// Where the unplaced rows go among the blocks: zero-alloc reverse scan stopping at the
+    /// last non-archived top-level row.
     pub fn unplaced_at(&self) -> usize {
-        view::unplaced_at(self.blocks.iter().map(|block| block.rows.first()))
+        let len = self.blocks.len();
+        let mut at = len;
+        for (offset, block) in self.blocks.values().rev().enumerate() {
+            let Some(head) = block.rows.first() else { continue };
+            if !head.archived {
+                break;
+            }
+            at = len - 1 - offset;
+        }
+        at
     }
 
-    /// Whether the section draws any row.
+    /// Whether the section draws any row (`O(1)`).
     pub fn draws(&self) -> bool {
-        self.header.is_some()
-            || !self.unplaced.is_empty()
-            || self.blocks.iter().any(|block| !block.rows.is_empty())
+        self.header.is_some() || !self.unplaced.is_empty() || self.non_empty_blocks > 0
     }
 
     fn rows_into(&self, out: &mut Vec<Row>) {
@@ -106,7 +158,7 @@ impl SectionView {
             return;
         }
         let at = self.unplaced_at();
-        for (index, block) in self.blocks.iter().enumerate() {
+        for (index, block) in self.blocks.values().enumerate() {
             if index == at {
                 out.extend(self.unplaced.iter().map(|(_, row)| row.clone()));
             }
@@ -153,6 +205,10 @@ pub struct ViewCache {
     request: ViewRequest,
     live: LiveIndex,
     sections: Vec<SectionView>,
+    /// `section.id -> index` in `sections` (`O(1)` lookup).
+    section_by_id: HashMap<SectionId, usize>,
+    /// `machine session_id -> index` in `sections` (`O(1)` lookup).
+    section_by_machine: HashMap<String, usize>,
     /// Each item of a block's tree -> (section, block key).
     index: HashMap<ItemId, (SectionId, ItemId)>,
     settings: Settings,
@@ -199,19 +255,82 @@ impl ViewCache {
         }
         let Touched { mut items, mut refs, .. } = touched;
         let mut every_unplaced = false;
+        let mut popped_unplaced: Vec<(String, usize)> = Vec::new();
         if request.live.as_slice() != self.live.list() {
-            let key =
-                |live: &view::LiveWorkspace| (live.session_id.clone(), live.workspace_id.clone());
-            let old: HashSet<(String, String)> = self.live.list().iter().map(key).collect();
-            let new: HashSet<(String, String)> = request.live.iter().map(key).collect();
-            for (session, workspace) in old.symmetric_difference(&new) {
-                if let Some(item) = doc.workspace_item(&WorkspaceRef::new(session, workspace)) {
-                    items.insert(item.id.clone());
+            let old_len = self.live.list().len();
+            let new_len = request.live.len();
+            let prefix = self
+                .live
+                .list()
+                .iter()
+                .zip(request.live.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let mut handled_tail = false;
+            if prefix == old_len && new_len > old_len {
+                // Pure tail append: O(added) if every appended key is distinct from prior entries.
+                let mut seen_tail: HashSet<(&str, &str)> = HashSet::new();
+                let all_fresh = request.live.get(old_len..).is_some_and(|tail| {
+                    tail.iter().all(|live| {
+                        self.live.position(&live.session_id, &live.workspace_id).is_none()
+                            && seen_tail
+                                .insert((live.session_id.as_str(), live.workspace_id.as_str()))
+                    })
+                });
+                if all_fresh {
+                    for live in request.live.drain(old_len..) {
+                        let session = live.session_id.clone();
+                        let workspace = live.workspace_id.clone();
+                        self.live.push_unique(live);
+                        if let Some(item) =
+                            doc.workspace_item(&WorkspaceRef::new(&session, &workspace))
+                        {
+                            items.insert(item.id.clone());
+                        } else {
+                            refs.insert((session, workspace));
+                        }
+                    }
+                    handled_tail = true;
                 }
-                refs.insert((session.clone(), workspace.clone()));
+            } else if prefix == new_len && new_len < old_len {
+                // Pure tail pop: O(removed) if every popped key was unique at its tail position.
+                let all_unique = self.live.list().get(new_len..).is_some_and(|tail| {
+                    tail.iter().enumerate().all(|(off, live)| {
+                        self.live.position(&live.session_id, &live.workspace_id)
+                            == Some(new_len + off)
+                    })
+                });
+                if all_unique {
+                    while self.live.list().len() > new_len {
+                        if let Some((idx, live)) = self.live.pop_unique() {
+                            if let Some(item) = doc.workspace_item(&WorkspaceRef::new(
+                                &live.session_id,
+                                &live.workspace_id,
+                            )) {
+                                items.insert(item.id.clone());
+                            } else {
+                                popped_unplaced.push((live.session_id, idx));
+                            }
+                        }
+                    }
+                    handled_tail = true;
+                }
             }
-            self.live = LiveIndex::new(std::mem::take(&mut request.live));
-            every_unplaced = true;
+            if !handled_tail {
+                fn live_key(live: &view::LiveWorkspace) -> (&str, &str) {
+                    (live.session_id.as_str(), live.workspace_id.as_str())
+                }
+                let old: HashSet<(&str, &str)> = self.live.list().iter().map(live_key).collect();
+                let new: HashSet<(&str, &str)> = request.live.iter().map(live_key).collect();
+                for &(session, workspace) in old.symmetric_difference(&new) {
+                    if let Some(item) = doc.workspace_item(&WorkspaceRef::new(session, workspace)) {
+                        items.insert(item.id.clone());
+                    }
+                    refs.insert((session.to_owned(), workspace.to_owned()));
+                }
+                self.live = LiveIndex::new(std::mem::take(&mut request.live));
+                every_unplaced = true;
+            }
         }
         // The blocks to rebuild, by section; `true`: re-place them (a
         // top-level item itself changed).
@@ -231,7 +350,9 @@ impl ViewCache {
                 }
             }
         }
-        if !self.patch_unplaced(doc, &refs, every_unplaced) {
+        if !self.remove_popped_unplaced(doc, &popped_unplaced)
+            || !self.patch_unplaced(doc, &refs, every_unplaced)
+        {
             let live = std::mem::take(&mut self.live);
             request.live = live.list().to_vec();
             return self.rebuild(doc, request);
@@ -241,68 +362,57 @@ impl ViewCache {
         // that moved between two rebuilt blocks ends in the new one.
         let mut rebuild: Vec<(usize, ItemId)> = Vec::new();
         for (section_id, (replace, keys)) in &dirty {
-            let Some((at, section)) =
-                self.sections.iter_mut().enumerate().find(|(_, s)| s.section.id == *section_id)
-            else {
+            let Some(&at) = self.section_by_id.get(section_id) else {
                 continue;
             };
-            let mut gone = Vec::new();
+            let Some(section) = self.sections.get_mut(at) else {
+                continue;
+            };
             if *replace {
-                section.blocks.retain(|block| {
-                    let keep = !keys.contains(&block.key);
-                    if !keep {
-                        gone.push((block.key.clone(), block.members.clone()));
+                for key in keys {
+                    if let Some(old) = section.remove_block(key) {
+                        for member in old.members {
+                            if self
+                                .index
+                                .get(&member)
+                                .is_some_and(|(s, k)| s == section_id && k == key)
+                            {
+                                self.index.remove(&member);
+                            }
+                        }
                     }
-                    keep
-                });
-                let mut entering: Vec<&Item> = keys
-                    .iter()
-                    .filter_map(|key| doc.item(key))
-                    .filter(|item| item.parent.is_none() && item.section == *section_id)
-                    .collect();
-                entering.sort_by(|a, b| (&a.order, &a.id).cmp(&(&b.order, &b.id)));
-                for item in entering {
-                    let before = doc.list_entries(section_id, None).and_then(|list| {
-                        list.range(..(item.order.clone(), item.id.clone())).next_back()
-                    });
-                    let place = before
-                        .and_then(|(_, id)| section.blocks.iter().position(|b| b.key == *id))
-                        .map_or(0, |index| index + 1);
-                    section.blocks.insert(
-                        place,
-                        Block {
-                            key: item.id.clone(),
-                            rows: Vec::new(),
-                            members: Vec::new(),
-                            part: Part::default(),
-                        },
-                    );
+                    if let Some(item) = doc.item(key)
+                        && item.parent.is_none()
+                        && item.section == *section_id
+                    {
+                        rebuild.push((at, key.clone()));
+                    }
                 }
-            }
-            for block in &section.blocks {
-                if keys.contains(&block.key) {
-                    gone.push((block.key.clone(), block.members.clone()));
-                    rebuild.push((at, block.key.clone()));
-                }
-            }
-            for (key, members) in gone {
-                for member in members {
-                    if self.index.get(&member).is_some_and(|(s, k)| s == section_id && *k == key) {
-                        self.index.remove(&member);
+            } else {
+                for key in keys {
+                    if let Some(block) = section.block(key) {
+                        for member in &block.members {
+                            if self
+                                .index
+                                .get(member)
+                                .is_some_and(|(s, k)| s == section_id && k == key)
+                            {
+                                self.index.remove(member);
+                            }
+                        }
+                        rebuild.push((at, key.clone()));
                     }
                 }
             }
         }
         for (at, key) in rebuild {
             let Some(section) = self.sections.get_mut(at) else { continue };
-            let Some(block) = section.blocks.iter_mut().find(|block| block.key == key) else {
-                continue;
-            };
             let Some(item) = doc.item(&key) else { continue };
-            *block = make_block(doc, &context, &section.section, item);
+            let block = make_block(doc, &context, &section.section, item);
             for member in &block.members {
                 self.index.insert(member.clone(), (section.section.id.clone(), key.clone()));
             }
+            section.put_block(item.order.clone(), block);
         }
         for id in &items {
             self.settings.forget(id);
@@ -312,38 +422,52 @@ impl ViewCache {
         }
     }
 
+    /// Removes unplaced rows whose live entries were popped from the tail in `O(log U)`.
+    /// Returns `false` when a stand-in machine section becomes empty and requires a rebuild.
+    fn remove_popped_unplaced(&mut self, doc: &Doc, popped: &[(String, usize)]) -> bool {
+        for (session, idx) in popped {
+            let Some(section) = self
+                .section_by_machine
+                .get(session.as_str())
+                .copied()
+                .and_then(|s| self.sections.get_mut(s))
+            else {
+                continue;
+            };
+            if let Ok(place) = section.unplaced.binary_search_by_key(idx, |(at, _)| *at) {
+                section.unplaced.remove(place);
+                if section.unplaced.is_empty() && doc.section(&section.section.id).is_none() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Follow the unplaced live workspaces: `refs` changed placement or
     /// liveness (`every`: the live list changed, so every list again).
     /// False when a machine gains or loses its stand-in section: rebuild.
     fn patch_unplaced(&mut self, doc: &Doc, refs: &HashSet<(String, String)>, every: bool) -> bool {
         if every {
             let unplaced = view::unplaced_by_session(doc, self.live.list());
+            let by_session: HashMap<&str, &[&view::LiveWorkspace]> =
+                unplaced.iter().map(|(s, list)| (s.as_str(), list.as_slice())).collect();
             for section in &mut self.sections {
                 let Some(session) = section.section.kind.machine() else { continue };
-                let list = unplaced.iter().find(|(s, _)| s == session);
-                let now: Vec<(usize, &str)> = list
-                    .map(|(_, list)| {
-                        list.iter()
-                            .filter_map(|live| {
-                                let at =
-                                    self.live.position(&live.session_id, &live.workspace_id)?;
-                                Some((at, live.workspace_id.as_str()))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let was = section.unplaced.iter().map(|(at, row)| {
+                let list = by_session.get(session).copied();
+                let mut now_iter = list.into_iter().flat_map(|l| l.iter()).filter_map(|live| {
+                    let at = self.live.position(&live.session_id, &live.workspace_id)?;
+                    Some((at, live.workspace_id.as_str()))
+                });
+                let was_iter = section.unplaced.iter().map(|(at, row)| {
                     (*at, row.reference.as_ref().map_or("", |r| r.workspace_id.as_str()))
                 });
-                if now.iter().copied().eq(was) {
+                if now_iter.by_ref().eq(was_iter) {
                     continue;
                 }
-                if doc.section(&section.section.id).is_none() && now.is_empty() {
-                    return false;
-                }
-                section.unplaced = list
-                    .map(|(_, list)| {
-                        list.iter()
+                let next_unplaced: Vec<(usize, Row)> = list
+                    .map(|l| {
+                        l.iter()
                             .filter_map(|live| {
                                 let at =
                                     self.live.position(&live.session_id, &live.workspace_id)?;
@@ -352,18 +476,25 @@ impl ViewCache {
                             .collect()
                     })
                     .unwrap_or_default();
+                if doc.section(&section.section.id).is_none() && next_unplaced.is_empty() {
+                    return false;
+                }
+                section.unplaced = next_unplaced;
             }
             // A machine with unplaced workspaces and no section yet.
             return unplaced.iter().all(|(session, _)| {
                 !shows_session(&self.request.window, session)
-                    || self.sections.iter().any(|s| s.section.kind.machine() == Some(session))
+                    || self.section_by_machine.contains_key(session.as_str())
             });
         }
         for (session, workspace) in refs {
             let Some(at) = self.live.position(session, workspace) else { continue };
             let unplaced = doc.workspace_item(&WorkspaceRef::new(session, workspace)).is_none();
-            let Some(section) =
-                self.sections.iter_mut().find(|s| s.section.kind.machine() == Some(session))
+            let Some(section) = self
+                .section_by_machine
+                .get(session.as_str())
+                .copied()
+                .and_then(|idx| self.sections.get_mut(idx))
             else {
                 if unplaced && shows_session(&self.request.window, session) {
                     return false;
@@ -394,8 +525,12 @@ impl ViewCache {
         self.live = LiveIndex::new(std::mem::take(&mut request.live));
         self.request = request;
         self.index.clear();
+        self.section_by_id.clear();
+        self.section_by_machine.clear();
         let context = Context::new(Live::Kept(&self.live), &self.request);
         let unplaced = view::unplaced_by_session(doc, self.live.list());
+        let unplaced_by_session: HashMap<&str, &[&view::LiveWorkspace]> =
+            unplaced.iter().map(|(s, list)| (s.as_str(), list.as_slice())).collect();
         let sections = view::shown_sections(
             doc,
             &self.request.window,
@@ -404,20 +539,30 @@ impl ViewCache {
         let machine_count = sections.iter().filter(|s| s.kind.machine().is_some()).count();
         let mut views = Vec::with_capacity(sections.len());
         for section in sections {
-            let blocks: Vec<Block> = doc
-                .list(&section.id, None)
-                .map(|item| make_block(doc, &context, &section, item))
-                .collect();
-            for block in &blocks {
+            let section_idx = views.len();
+            self.section_by_id.insert(section.id.clone(), section_idx);
+            if let Some(session) = section.kind.machine() {
+                self.section_by_machine.insert(session.to_owned(), section_idx);
+            }
+            let mut blocks = BTreeMap::new();
+            let mut block_orders = HashMap::new();
+            let mut non_empty_blocks = 0usize;
+            for item in doc.list(&section.id, None) {
+                let block = make_block(doc, &context, &section, item);
                 for member in &block.members {
                     self.index.insert(member.clone(), (section.id.clone(), block.key.clone()));
                 }
+                if !block.rows.is_empty() {
+                    non_empty_blocks += 1;
+                }
+                block_orders.insert(item.id.clone(), item.order.clone());
+                blocks.insert((item.order.clone(), item.id.clone()), block);
             }
             let mut rows = Vec::new();
             if let Some(session) = section.kind.machine()
-                && let Some((_, list)) = unplaced.iter().find(|(s, _)| s == session)
+                && let Some(list) = unplaced_by_session.get(session)
             {
-                for live in list {
+                for live in *list {
                     if context.matches(live.title.as_deref().unwrap_or_default())
                         && let Some(at) = self.live.position(&live.session_id, &live.workspace_id)
                     {
@@ -425,9 +570,16 @@ impl ViewCache {
                     }
                 }
             }
-            let body_empty = rows.is_empty() && blocks.iter().all(|b| b.rows.is_empty());
+            let body_empty = rows.is_empty() && non_empty_blocks == 0;
             let header = view::header_row(&section, &context, machine_count, body_empty);
-            views.push(SectionView { section, header, blocks, unplaced: rows });
+            views.push(SectionView {
+                section,
+                header,
+                blocks,
+                block_orders,
+                non_empty_blocks,
+                unplaced: rows,
+            });
         }
         self.sections = views;
         self.settings = Settings::default();
@@ -485,11 +637,11 @@ impl ViewCache {
             }
             let body = !view.folded();
             let section = doc.section(&view.section.id).unwrap_or(&view.section);
-            let parts: Vec<&Part> =
-                if body { view.blocks.iter().map(|block| &block.part).collect() } else { vec![] };
-            for part in &parts {
-                out.items.push(&part.items);
-                out.archived.push(&part.archived);
+            if body {
+                for block in view.blocks.values() {
+                    out.items.push(&block.part.items);
+                    out.archived.push(&block.part.archived);
+                }
             }
             if let Some(session) = section.kind.machine() {
                 if !out.machine_sections.contains_key(session) {
@@ -500,23 +652,27 @@ impl ViewCache {
                     placed_list = true;
                     out.sections.push(SectionRef::Workspaces { like: Some(section) });
                 }
-                for part in &parts {
-                    if !part.nodes.is_empty() {
-                        out.machines.entry(session).or_default().push(&part.nodes);
-                    }
-                }
                 if body {
+                    for block in view.blocks.values() {
+                        if !block.part.nodes.is_empty() {
+                            out.machines.entry(session).or_default().push(&block.part.nodes);
+                        }
+                    }
                     out.unplaced
                         .extend(view.unplaced.iter().filter_map(|(_, row)| row.reference.as_ref()));
                 }
                 continue;
             }
             let mut items = Chain::default();
-            for part in &parts {
-                items.push(&part.band_items);
-                out.band_groups.push(&part.band_groups);
+            let mut order = Chain::default();
+            if body {
+                for block in view.blocks.values() {
+                    items.push(&block.part.band_items);
+                    order.push(&block.part.band_order);
+                    out.band_groups.push(&block.part.band_groups);
+                }
             }
-            out.sections.push(SectionRef::Band { section, items });
+            out.sections.push(SectionRef::Band { section, items, order });
         }
         if !placed_list {
             out.sections.push(SectionRef::Workspaces { like: None });
@@ -540,6 +696,11 @@ impl<'a, T> Chain<'a, T> {
             self.0.push(slice);
         }
     }
+
+    /// No element (`push` keeps no empty slice).
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl<T: Serialize> Serialize for Chain<'_, T> {
@@ -559,6 +720,8 @@ enum SectionRef<'a> {
     Band {
         section: &'a Section,
         items: Chain<'a, BandItem>,
+        #[serde(skip_serializing_if = "Chain::is_empty")]
+        order: Chain<'a, ItemId>,
     },
 }
 

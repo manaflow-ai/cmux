@@ -27,6 +27,7 @@ import argparse
 import copy
 import fnmatch
 import json
+import math
 import os
 import re
 import shutil
@@ -193,6 +194,26 @@ class Sim:
         # (all labels are live, as before) and an explicitly empty one (nothing
         # can start).
         self.runner_hosts = self._runner_hosts(scenario)
+        ram_by_job = runners.get("ram_gib_by_job", {}) if isinstance(runners, dict) else {}
+        if not isinstance(ram_by_job, dict) or (ram_by_job and self.runner_hosts is None):
+            raise ValueError("runner ram_gib_by_job requires a job mapping and explicit hosts")
+        self.ram_by_job = {
+            name: self._positive_ram_gib(value, f"job {name}") for name, value in ram_by_job.items()
+        }
+        unknown_jobs = self.ram_by_job.keys() - self.jobs.keys()
+        if unknown_jobs:
+            raise ValueError(f"runner ram_gib_by_job names unknown jobs: {', '.join(sorted(unknown_jobs))}")
+        self.runner_claims: dict[int, dict] = {}
+        for host in self.runner_hosts or []:
+            if "slots" in host and (type(host["slots"]) is not int or host["slots"] < 1):
+                raise ValueError("runner slots must be a positive integer")
+            host["occupied"] = 0
+            if "ram_gib" in host:
+                host["ram_gib"] = self._positive_ram_gib(host["ram_gib"], "runner host")
+            ready = self._vcpu_number(host.get("available_at", 0))
+            if ready is None or not math.isfinite(ready) or ready < 0:
+                raise ValueError(f"invalid runner available_at for {host.get('name', 'unnamed host')}")
+            host["available_at"] = ready
         self.controller_labels = self._controller_key_labels(scenario)
         # Per-job controller key_labels ({"build": [...]} or {"jobs": {...}}): the labels the controller recorded
         # for a job whose runs-on cannot be rendered offline (e.g. it names a needs output).
@@ -285,9 +306,13 @@ class Sim:
             self.groups[group]["holder"] = None
 
     # --- the loop
-    def simulate(self) -> None:
+    def simulate(self, *, max_ticks: int = 100000) -> None:
+        if not math.isfinite(self.horizon) or self.horizon < 0:
+            raise ValueError("simulation horizon must be finite and nonnegative")
+        if type(max_ticks) is not int or max_ticks <= 0:
+            raise ValueError("simulation tick budget must be a positive integer")
         t = 0.0
-        for _ in range(100000):
+        for _ in range(max_ticks):
             progressed = self._tick(t)
             if progressed:
                 continue
@@ -295,11 +320,22 @@ class Sim:
             for r in self.runs:
                 nxt += [j.end for j in r.jobs.values() if j.state == "running" and j.end is not None and j.end > t]
             nxt += [e["at"] for e in self.world.timeline if e["at"] > t]
+            if any(j.state == "waiting" and j.why.startswith("queued: eligible runner")
+                   for r in self.runs if not r.cancelled for j in r.jobs.values()):
+                nxt += [h["available_at"] for h in self.runner_hosts or [] if h["available_at"] > t]
             if not nxt:
+                self.stop_reason = "quiescent"
                 break
-            t = min(nxt)
-            if t > self.horizon:
+            next_t = min(nxt)
+            if next_t > self.horizon:
+                t = self.horizon
+                self.stop_reason = "horizon"
                 break
+            t = next_t
+        else:
+            self.end_time = t
+            self.stop_reason = "tick_budget"
+            raise RuntimeError(f"simulation tick budget {max_ticks} exhausted at minute {t:g}")
         self.end_time = t
 
     def _tick(self, t: float) -> bool:
@@ -309,6 +345,7 @@ class Sim:
             for js in run.jobs.values():
                 if js.state == "running" and js.end is not None and js.end <= t:
                     js.state = "done"
+                    self._release_runner(js)
                     if js.group:
                         self._release(js.group)
                     self._after_job(run, js, t)
@@ -378,11 +415,30 @@ class Sim:
             for js in run.jobs.values():
                 js.state, js.result, js.why = "done", "cancelled", "the run was cancelled before it started"
         for js in run.jobs.values():
-            if js.state == "running":
-                js.state, js.result, js.end = "done", "cancelled", t
-                js.why = reason
-                if js.group:
-                    self._release(js.group)
+            if js.state not in ("running", "waiting"):
+                continue
+            # A pending concurrency waiter is not the holder. Remove its own
+            # queue entry, but never release another run's active claim.
+            if js.group:
+                g = self.groups.get(js.group)
+                if g:
+                    g["pending"][:] = [p for p in g["pending"]
+                                       if not (isinstance(p, tuple) and p[0] is run and p[1] is js)]
+                    holder = g.get("holder")
+                    if holder and holder[0] is run and holder[1] is js:
+                        self._release(js.group)
+            self._release_runner(js)
+            js.state, js.result, js.end = "done", "cancelled", t
+            # Outputs were computed at simulated job start. A job which
+            # never reached completion has no modeled completed receipt.
+            # Keep outputs of previously completed jobs intact.
+            js.outputs = {}
+            js.why = reason
+
+    def _release_runner(self, js: JobState) -> None:
+        host = self.runner_claims.pop(id(js), None)
+        if host is not None:
+            host["occupied"] -= 1
 
     def _job_status(self, run: Run, name: str) -> dict:
         anc = self.ancestors[name]
@@ -406,16 +462,39 @@ class Sim:
                 js.state, js.result, js.end = "done", "skipped", t
                 js.why = self.explain_false(run, name)
                 return True
-            # runs-on
+        # A job can supersede a running job before it obtains a runner.
+        # Evaluate only on first admission: polling a queued job must never
+        # preempt a newer holder. Workflow cancellation is handled separately.
+        if js.state == "new" and job.get("concurrency"):
+            conc = job["concurrency"]
+            if isinstance(conc, dict):
+                group = str(expr.render(conc.get("group", ""), ev))
+                cancel = expr.truthy(expr.render(conc.get("cancel-in-progress", False), ev))
+                g = self.groups.get(group) if group else None
+                if cancel and g and g["holder"]:
+                    old_run, old_js = g["holder"]
+                    if old_js is not None and old_js.state == "running":
+                        old_js.state, old_js.result, old_js.end = "done", "cancelled", t
+                        old_js.outputs = {}
+                        old_js.why = f"cancelled by {run.rid}/{name} (job group {group})"
+                        self._release_runner(old_js)
+                        self._release(group)
+        waiting_for_runner = js.state == "waiting" and js.why.startswith("queued:")
+        if waiting_for_runner and run.cancelled:
+            js.state, js.result, js.end = "done", "cancelled", t
+            js.why = run.cancel_reason
+            return True
+        host = None
+        if not waiting_for_runner or js.why.startswith("queued: eligible runner"):
             labels, resolution = self._resolve_labels(run, name, job, ev)
-            route_reason = self._route_failure(run, name, job, ev, labels)
+            host, route_reason = self._runner_route(name, job, run, ev, labels, t)
             if route_reason:
-                js.state = "waiting"
-                js.why = route_reason
-                return True
-            if resolution:
+                changed = js.state != "waiting" or js.why != route_reason
+                js.state, js.why = "waiting", route_reason
+                return changed
+            if js.state == "new" or waiting_for_runner:
                 js.why = resolution
-        if js.state == "waiting" and js.why.startswith("queued:"):
+        elif waiting_for_runner:
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
         conc = job.get("concurrency")
@@ -448,9 +527,32 @@ class Sim:
                 return True
         if js.why.startswith("waiting for concurrency group"):
             js.why = ""
+        if host is not None and "slots" in host:
+            host["occupied"] += 1
+            self.runner_claims[id(js)] = host
         js.state, js.start = "running", t
         duration = float(over.get("duration", self.sc.get("durations", {}).get(name, 1)))
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError(f"invalid simulation duration for job {name}: {duration}")
         js.end = t + duration
+        # A job-level deadline starts when the job acquires a runner, not
+        # when it first queues. We model whole-job duration, not individual
+        # step timestamps, so an overrun cannot claim successful outputs or
+        # execute driven step scripts whose completion is unproven.
+        if "timeout-minutes" in job:
+            raw_timeout = expr.render(job["timeout-minutes"], ev)
+            try:
+                timeout = float(raw_timeout)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"invalid timeout-minutes for job {name}: {raw_timeout!r}") from error
+            if isinstance(raw_timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError(f"invalid timeout-minutes for job {name}: {raw_timeout!r}")
+            if duration > timeout:
+                js.end = t + timeout
+                js.result = "failure"
+                js.outputs = {}
+                js.why = f"job exceeded timeout-minutes ({timeout:g}); modeled duration {duration:g}"
+                return True
         if "result" in over and "steps" not in over:
             js.result = over["result"]
             js.outputs = self._fill(run, over.get("outputs", {}))
@@ -603,26 +705,6 @@ class Sim:
     def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
         return self._resolve_labels(run, name, job, ev)[0]
 
-    def _host_can_run(self, labels: list[str]) -> tuple[bool, str]:
-        """Whether one scenario host serves every label and fits the vCPU size they name, else why not."""
-        missing = []
-        too_small = []
-        required = self._required_vcpu({}, None, labels)
-        for host in self.runner_hosts or []:
-            served = self._label_list(host.get("served_labels", host.get("labels", [])))
-            absent = [label for label in labels if not self._label_is_served(label, served)]
-            name = host.get("name", "runner")
-            if absent:
-                missing.append(f"{name} missing {absent}")
-            elif self._host_vcpu_fits(host, required):
-                return True, ""
-            else:
-                too_small.append(f"{name} has {host.get('ncpu', host.get('vcpu_fits', host.get('vcpu')))} vCPU")
-        if too_small and not missing:
-            return False, "requested vCPU size exceeds " + ", ".join(too_small)
-        details = [*missing, *too_small]
-        return False, "; ".join(details) if details else "scenario runners has no hosts"
-
     @staticmethod
     def _label_is_served(label: str, served: list[str]) -> bool:
         if any(label == value or fnmatch.fnmatch(label, value) for value in served):
@@ -649,6 +731,13 @@ class Sim:
             except ValueError:
                 return None
         return None
+
+    @classmethod
+    def _positive_ram_gib(cls, value: Any, subject: str) -> float:
+        number = cls._vcpu_number(value)
+        if number is None or not math.isfinite(number) or number <= 0:
+            raise ValueError(f"invalid ram_gib for {subject}: expected a positive finite value")
+        return number
 
     def _required_vcpu(self, job: dict, rendered_runs_on: Any, labels: list[str]) -> float | None:
         candidates = []
@@ -689,31 +778,53 @@ class Sim:
             return True
         return required is None or capacity >= required
 
-    def _route_failure(self, run: Run, name: str, job: dict, ev, labels: list[str]) -> str | None:
+    def _runner_route(self, name: str, job: dict, run: Run, ev, labels: list[str],
+                      t: float) -> tuple[dict | None, str | None]:
         if self.runner_hosts is not None:
             rendered = self._runs_on_value(run, job, ev)
             required = self._required_vcpu(job, rendered, labels)
             label_missing = []
-            any_vcpu_fit = False
+            matching_labels = False
+            matching_cpu = False
+            ram = self.ram_by_job.get(name)
+            next_ready = math.inf
+            busy = False
             for host in self.runner_hosts:
                 served = self._label_list(host.get("served_labels", host.get("labels", [])))
                 missing = [label for label in labels if not self._label_is_served(label, served)]
                 if missing:
                     label_missing.extend(missing)
                     continue
-                if self._host_vcpu_fits(host, required):
-                    return None
-                any_vcpu_fit = True
-            if labels and label_missing and not any_vcpu_fit:
+                matching_labels = True
+                if not self._host_vcpu_fits(host, required):
+                    continue
+                matching_cpu = True
+                # A scenario with a measured RAM floor cannot assume an unknown slot fits.
+                if ram is not None and (host.get("ram_gib") or 0) < ram:
+                    continue
+                ready = host["available_at"]
+                if ready <= t:
+                    if "slots" not in host or host["occupied"] < host["slots"]:
+                        return host, None
+                    busy = True
+                    continue
+                next_ready = min(next_ready, ready)
+            if math.isfinite(next_ready):
+                return None, f"queued: eligible runner becomes available at simulated minute {next_ready:g}"
+            if busy:
+                return None, "queued: eligible runner slots are busy"
+            if matching_cpu and ram is not None:
+                return None, f"queued: no label- and vCPU-matched runner has known RAM >= {ram:g} GiB"
+            if labels and label_missing and not matching_labels:
                 missing = sorted(set(label_missing))
-                return f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"
+                return None, f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"
             if required is not None:
-                return f"queued: no live runner fits requested vCPU {required:g} (scenario hosts vcpu_fits)"
-            return f"queued: no live runner serves labels {labels} (scenario hosts served_labels)"
+                return None, f"queued: no live runner fits requested vCPU {required:g} (scenario hosts vcpu_fits)"
+            return None, f"queued: no live runner serves labels {labels} (scenario hosts served_labels)"
         if self.live_labels is not None and labels and not all(
                 any(fnmatch.fnmatch(l, pat) for pat in self.live_labels) for l in labels):
-            return f"queued: no live runner has label {labels} (scenario runners)"
-        return None
+            return None, f"queued: no live runner has label {labels} (scenario runners)"
+        return None, None
 
     def _after_job(self, run: Run, js: JobState, t: float) -> None:
         if js.name in PUBLISHERS and published(js):
@@ -1101,7 +1212,9 @@ class Sim:
             entry["why_no_publish"] = [] if pub else self.why_no_publish(run)
             runs.append(entry)
         result = {"scenario": self.sc["name"], "runs": runs, "publishes": self.world.publishes,
-                  "feed_sha": self.world.feed_sha}
+                  "feed_sha": self.world.feed_sha,
+                  "end_time": getattr(self, "end_time", None),
+                  "stop_reason": getattr(self, "stop_reason", "not_started")}
         result["violations"] = invariants(result, self)
         return result
 
@@ -1328,7 +1441,8 @@ def invariants(result: dict, sim: Sim) -> list[dict]:
     for i, a in enumerate(pubs):
         for b in pubs[i + 1:]:
             overlap = a["end"] > b["start"]
-            if overlap and a["group"] != b["group"] and not (a["lease"] and b["lease"]):
+            same_group = bool(a["group"]) and a["group"] == b["group"]
+            if overlap and not same_group and not (a["lease"] and b["lease"]):
                 out.append({"rule": "racing-publish", "run": b["run"],
                             "message": f"{a['run']} and {b['run']} publish at once in different groups "
                                        f"({a['group']!r}, {b['group']!r}) and not both under the publish lease"})

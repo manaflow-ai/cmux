@@ -131,11 +131,20 @@ const EPHEMERAL_PORT_COUNT: u16 = u16::MAX - FIRST_EPHEMERAL_PORT;
 pub(crate) const LINK_PORT: u16 = 4100;
 /// Overlay ports whose connections are links that must outlive a silent
 /// peer ([`LINK_TCP_TIMEOUT`]): `cmux link` (4100), and the phone link's main
-/// stream (7420, relayed and LAN) and LAN input lane (7422), which
-/// cmux-mobile-link checks against its own constants. A phone port missing
-/// here gave every phone link the 60 s timeout: an iPhone the OS suspended
-/// for a minute lost its link although the Mac had parked it for 10.
-pub const LINK_PORTS: [u16; 3] = [LINK_PORT, 7420, 7422];
+/// stream (7420, relayed and LAN), LAN input lane (7422) and chat, body and
+/// list lanes (7430 to 7432). cmux-mobile-link refuses to compile with a
+/// stream port that is not here ([`is_link_port`]): a stream of a link that
+/// ends closes the whole link. A phone port missing here gave every phone
+/// link the 60 s timeout: an iPhone the OS suspended for a minute lost its
+/// link although the Mac had parked it for 10.
+pub const LINK_PORTS: [u16; 6] = [LINK_PORT, 7420, 7422, 7430, 7431, 7432];
+
+/// Whether connections to or on `port` are a link's ([`LINK_PORTS`]). Const, so a crate
+/// with ports of its own can assert it when it compiles.
+pub const fn is_link_port(port: u16) -> bool {
+    let [a, b, c, d, e, f] = LINK_PORTS;
+    port == a || port == b || port == c || port == d || port == e || port == f
+}
 /// A link connection survives a silent peer this long (a phone in the
 /// background, a laptop lid closed briefly); its streams then resume
 /// without a reconnect.
@@ -174,7 +183,7 @@ type FlowKey = (SocketAddr, SocketAddr);
 
 /// The TCP user timeout for a connection to or on `port`.
 pub(crate) fn user_timeout(port: u16) -> Duration {
-    if LINK_PORTS.contains(&port) { LINK_TCP_TIMEOUT } else { TCP_TIMEOUT }
+    if is_link_port(port) { LINK_TCP_TIMEOUT } else { TCP_TIMEOUT }
 }
 
 fn random_ephemeral_port() -> u16 {
