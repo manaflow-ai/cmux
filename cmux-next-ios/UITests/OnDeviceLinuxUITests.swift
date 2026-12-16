@@ -34,7 +34,11 @@ final class OnDeviceLinuxUITests: XCTestCase {
                           "\(look): the shell's welcome (screen: \(screen(app)))")
             // Setup's own bar: what the page is and the way on, under the workspace.
             XCTAssertTrue(app.buttons["setup.linux.next"].isHittable, "\(look): Connect Mac shows\n\(app.debugDescription)")
-            XCTAssertTrue(app.buttons["tabs.strip.chip.ondevice-linux-agent"].isHittable,
+            // In the bar's row, not pushed under the page (a top inset once drew it there). The chip
+            // runs partly under the bar's Tabs, so XCUITest never calls it hittable: its frame says it.
+            let agentChip = app.buttons["tabs.strip.chip.ondevice-linux-agent"]
+            let bar = app.navigationBars.firstMatch.frame
+            XCTAssertTrue(agentChip.exists && agentChip.frame.midY > bar.minY && agentChip.frame.midY < bar.maxY,
                           "\(look): the tab strip shows in the bar's row\n\(app.debugDescription)")
             capture("ready", look)
             composer.tap()
