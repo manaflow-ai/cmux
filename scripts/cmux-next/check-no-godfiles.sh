@@ -116,12 +116,19 @@ promisor_remote() { # the remote missing blobs come from, by any name; empty in 
   return 0
 }
 fetch_blobs() { # stdin: blob ids a blobless clone lacks; fetch them from its promisor remote in one pack
-  local remote
+  local remote ids
+  ids="$(cat)"
+  # Nothing missing, no fetch: `git fetch --stdin REMOTE` with an empty stdin falls back to the
+  # remote's own refspecs and fetches every branch it names. That took 12-25 s in agent-preflight's
+  # pr-head clone (+refs/heads/*) for a PR whose one base blob was already local, past the check's
+  # 12 s bound (cmux#85044, run 49701921609, 2026-12-16).
+  [[ -n "$ids" ]] || return 0
   remote="$(promisor_remote)"
-  if [[ -z "$remote" ]]; then cat > /dev/null; return 0; fi
-  GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
-    --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin "$remote" \
-    2>/dev/null || true
+  [[ -n "$remote" ]] || return 0
+  printf '%s\n' "$ids" |
+    GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
+      --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin "$remote" \
+      2>/dev/null || true
 }
 in_files() { if [[ -z "$files" ]]; then cat; else grep -xF -f <(printf '%s' "$files") || true; fi; }
 swift_files() { # root repo -> NUL-separated Swift files to measure
