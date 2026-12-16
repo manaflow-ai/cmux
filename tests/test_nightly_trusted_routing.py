@@ -66,7 +66,7 @@ NIGHTLY_ONLY = 'glaeda-nightly-only-m4pro'
 NIGHTLY_SLOT = 'mac-nightly'
 # The signer's label: only a trusted-only mini that runs no pull request job carries it, and the secret-bearing
 # jobs end on it as a literal, never on a label nightly builds or PR side lanes share.
-SIGNING_SLOT = 'glaeda-trusted-next-signing'
+SIGNING_SLOT = 'mac-trusted-signing'
 HOSTED = 'ubuntu-24.04'
 OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
@@ -1008,7 +1008,7 @@ class NightlyTrustedRouting(unittest.TestCase):
             for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
                 for owner in ('manaflow-ai', 'fork'):
                     with self.subTest(job=job, owner=owner, mini=mini):
-                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        expected = 'macos-26' if owner != 'manaflow-ai' else SIGNING_SLOT
                         self.assertEqual(evaluate(route, {'github.repository_owner': owner,
                                                          'vars.CI_NIGHTLY_MINI': mini}), expected)
 

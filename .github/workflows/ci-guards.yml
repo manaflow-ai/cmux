@@ -2381,6 +2381,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_staging_journey_builds_bounded.py
 
+      - name: Check pinned Stable recovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_stable_resume.py
+
       - name: Validate registered ci stable next ui journey viewers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_stable_next_ui_journey_viewers.py
@@ -2561,6 +2565,7 @@ jobs:
           python3 tests/test_rc_tui_reuse.py
           python3 tests/test_react_apps_shard_fail_fast.py
           python3 tests/test_release_ghostty_stage.py
+          python3 tests/test_release_publish_preflight.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
