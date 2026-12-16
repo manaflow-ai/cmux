@@ -121,7 +121,11 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           submodules: false
-          sparse-checkout: "scripts/cmux-next\nscripts/build-ghostty-cli-helper.sh\nscripts/ghostty-zig-version.sh"
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/cmux-next/
+            /scripts/build-ghostty-cli-helper.sh
+            /scripts/ghostty-zig-version.sh
 
       - name: Probe R2 for universal Ghostty CLI helper
         id: probe
