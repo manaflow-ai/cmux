@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileModel
 import CmuxMobileSupport
 import SwiftUI
 import Testing
