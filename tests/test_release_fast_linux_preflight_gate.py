@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 import sys
 import unittest
@@ -17,6 +16,7 @@ import release_tui_slice_preflight as preflight
 
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 COMMIT = "a" * 40
+UNIVERSAL_COMMIT = "c" * 40
 KEY = "b" * 40
 
 
@@ -47,7 +47,8 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
     def test_passes_when_all_7_arm64_and_x86_64_binaries_present(self) -> None:
         docs = {
             f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
-                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin")
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin"),
             }
         }
         result = preflight.run_preflight(
@@ -61,11 +62,118 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "PASS")
         self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.commit, COMMIT)
         self.assertFalse(result.arm64_only)
         self.assertTrue(result.within_budget)
 
+    def test_follows_universal_json_commit_to_full_manifest(self) -> None:
+        # Replays v2.0.0 prepare run 49715758418: initial commit manifest is ARM-only,
+        # universal.json["binaries"] only has the 2 top-level cmux-tui-* entries, and
+        # universal.json["commit"] points to the full universal manifest with all 7/7 + 7/7 binaries.
+        docs = {
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin"),
+            },
+            f"http://127.0.0.1/cmux-tui/tree/{KEY}/universal.json": {
+                "key": KEY,
+                "commit": UNIVERSAL_COMMIT,
+                "manifest": "manifest.json",
+                "binaries": {
+                    "cmux-tui-aarch64-apple-darwin": hashlib.sha256(b"arm").hexdigest(),
+                    "cmux-tui-x86_64-apple-darwin": hashlib.sha256(b"x64").hexdigest(),
+                },
+            },
+            f"http://127.0.0.1/cmux-tui/{UNIVERSAL_COMMIT}/manifest.json": {
+                "commit": UNIVERSAL_COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin"),
+            },
+        }
+
+        def fetch(url: str, _t: float) -> dict:
+            if url not in docs:
+                raise OSError("404 not found")
+            return docs[url]
+
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="arm64 x86_64 universal",
+            event_name="workflow_dispatch",
+            prepare_tag="v2.0.0",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4, 0.5]),
+        )
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(result.exit_code, 0)
+        self.assertEqual(result.commit, UNIVERSAL_COMMIT)
+        self.assertEqual(result.resolved_commit, COMMIT)
+        by_target = {a.target: a for a in result.arch_results}
+        self.assertEqual(len(by_target["aarch64-apple-darwin"].present), 7)
+        self.assertEqual(len(by_target["x86_64-apple-darwin"].present), 7)
+        self.assertIn(UNIVERSAL_COMMIT[:12], by_target["x86_64-apple-darwin"].source)
+
+    def test_refuses_universal_json_with_mismatched_tree_key(self) -> None:
+        docs = {
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin"),
+            },
+            f"http://127.0.0.1/cmux-tui/tree/{KEY}/universal.json": {
+                "key": "d" * 40,  # wrong tree key
+                "commit": UNIVERSAL_COMMIT,
+                "manifest": "manifest.json",
+            },
+            f"http://127.0.0.1/cmux-tui/{UNIVERSAL_COMMIT}/manifest.json": {
+                "commit": UNIVERSAL_COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin", "x86_64-apple-darwin"),
+            },
+        }
+
+        def fetch(url: str, _t: float) -> dict:
+            if url not in docs:
+                raise OSError("404")
+            return docs[url]
+
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="all",
+            event_name="push",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4]),
+        )
+        self.assertEqual(result.status, "FAIL")
+        self.assertEqual(result.commit, COMMIT)
+
+    def test_uses_same_commit_manifest_universal_json_supplement(self) -> None:
+        docs = {
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("aarch64-apple-darwin"),
+            },
+            f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest-universal.json": {
+                "commit": COMMIT,
+                "binaries": _binaries_for("x86_64-apple-darwin"),
+            },
+        }
+        result = preflight.run_preflight(
+            commit=COMMIT,
+            key=KEY,
+            variants_raw="universal",
+            event_name="push",
+            base_url="http://127.0.0.1/cmux-tui",
+            fetcher=lambda url, _t: docs[url],
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3]),
+        )
+        self.assertEqual(result.status, "PASS")
+        self.assertEqual(result.commit, COMMIT)
+        x64 = next(a for a in result.arch_results if a.target == "x86_64-apple-darwin")
+        self.assertEqual(x64.source, "manifest.json+manifest-universal.json")
+
     def test_fails_fast_when_x86_64_companion_missing_for_all_variants(self) -> None:
-        # Replays RC 49676790002 class failure: missing x86_64 companion slice fails immediately on Linux.
         docs = {
             f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
                 "binaries": _binaries_for(
@@ -89,30 +197,38 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
             prepare_tag="v1.5.0",
             base_url="http://127.0.0.1/cmux-tui",
             fetcher=fetch,
-            clock=FakeClock([0.0, 0.1, 0.2, 0.3]),
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4]),
         )
         self.assertEqual(result.status, "FAIL")
         self.assertEqual(result.exit_code, 2)
         self.assertIn("cmux-tui-holder-x86_64-apple-darwin", result.summary)
         self.assertIn("x86_64-apple-darwin", result.fix_command)
 
-    def test_uses_universal_json_supplement_for_missing_x86_64_entries(self) -> None:
+    def test_uses_universal_json_supplement_when_commit_is_same(self) -> None:
         docs = {
             f"http://127.0.0.1/cmux-tui/{COMMIT}/manifest.json": {
                 "binaries": _binaries_for("aarch64-apple-darwin")
             },
             f"http://127.0.0.1/cmux-tui/tree/{KEY}/universal.json": {
-                "binaries": _binaries_for("x86_64-apple-darwin")
+                "key": KEY,
+                "commit": COMMIT,
+                "binaries": _binaries_for("x86_64-apple-darwin"),
             },
         }
+
+        def fetch(url: str, _t: float) -> dict:
+            if url not in docs:
+                raise OSError("404")
+            return docs[url]
+
         result = preflight.run_preflight(
             commit=COMMIT,
             key=KEY,
             variants_raw="universal",
             event_name="push",
             base_url="http://127.0.0.1/cmux-tui",
-            fetcher=lambda url, _t: docs[url],
-            clock=FakeClock([0.0, 0.1, 0.2, 0.3]),
+            fetcher=fetch,
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4]),
         )
         self.assertEqual(result.status, "PASS")
         self.assertEqual(result.exit_code, 0)
@@ -139,7 +255,7 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
             prepare_tag="",
             base_url="http://127.0.0.1/cmux-tui",
             fetcher=fetch,
-            clock=FakeClock([0.0, 0.1, 0.2, 0.3]),
+            clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4]),
         )
         self.assertEqual(result.status, "WARN")
         self.assertEqual(result.exit_code, 0)
@@ -178,7 +294,6 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
         self.assertEqual(result.status, "FAIL")
         self.assertIn("invalid sha256", result.summary)
 
-        # Budget overrun via injected virtual clock
         budget_fail = preflight.run_preflight(
             commit=COMMIT,
             key=KEY,
@@ -191,19 +306,22 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
         self.assertEqual(budget_fail.status, "FAIL")
         self.assertFalse(budget_fail.within_budget)
 
-    def test_release_workflow_gates_mac_jobs_on_linux_tui_preflight(self) -> None:
+    def test_release_workflow_gates_mac_jobs_and_exports_universal_commit(self) -> None:
         doc = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
         jobs = doc["jobs"]
 
         resolve_job = jobs["resolve-release-cmux-tui-client"]
         self.assertEqual(set(resolve_job["needs"]), {"pick-sign-runner", "resolve-variants"})
+        self.assertEqual(
+            resolve_job["outputs"]["commit"],
+            "${{ steps.preflight-slices.outputs.commit || steps.resolve.outputs.commit }}",
+        )
         step_runs = [str(s.get("run", "")) for s in resolve_job["steps"]]
         self.assertTrue(
             any("scripts/cmux-next/release_tui_slice_preflight.py" in r for r in step_runs),
             "resolve-release-cmux-tui-client must run release_tui_slice_preflight.py on Linux",
         )
 
-        # Neither macOS signing job may queue before resolve-release-cmux-tui-client's Linux preflight passes!
         for sign_job in ("build-sign-notarize", "build-sign-notarize-blacksmith"):
             sign_needs = set(jobs[sign_job]["needs"])
             self.assertTrue(

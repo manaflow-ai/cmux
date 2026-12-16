@@ -318,7 +318,12 @@ fn seeded_engine_restart_receipts() {
         let replay = engine.call(&finished, "type_text", &args);
         assert!(!replay.is_error, "seed={seed}: {}", replay.body);
         let uncertain = engine.call(&interrupted, "type_text", &args);
-        assert_eq!(uncertain.code.as_deref(), Some("maybe_done"), "seed={seed}: {}", uncertain.body);
+        assert_eq!(
+            uncertain.code.as_deref(),
+            Some("maybe_done"),
+            "seed={seed}: {}",
+            uncertain.body
+        );
         assert_eq!(desktop.events(), vec![expected_type("1", &payload)], "seed={seed}");
         let fresh = engine.call(&context("a", "fresh"), "type_text", &args);
         assert!(!fresh.is_error, "seed={seed}: {}", fresh.body);

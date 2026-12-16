@@ -82,7 +82,10 @@ def _fake_runner(overrides: dict[tuple[str, ...], preflight.CmdOutput] | None = 
         ("xcrun", "--find", "stapler"): preflight.CmdOutput(
             0, "/Applications/Xcode_27.2.app/Contents/Developer/usr/bin/stapler\n"
         ),
-        ("xcrun", "stapler", "--version"): preflight.CmdOutput(0, "stapler 1.0.0\n"),
+        ("xcrun", "stapler"): preflight.CmdOutput(
+            64,
+            stderr="Usage: stapler staple [-q] [-v] path\n        Retrieves a ticket and attaches it.\n",
+        ),
     }
     if overrides:
         responses.update(overrides)
@@ -188,6 +191,26 @@ class ReleaseToolchainPreflightTests(unittest.TestCase):
             self.assertEqual(report.status, "FAIL")
             self.assertEqual(report.exit_code, 2)
             self.assertTrue(any("budget" in c.summary for c in report.checks))
+
+    def test_fails_when_stapler_binary_is_unrunnable_despite_xcrun_find(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _write_fake_repo(Path(tmp), alias_mode=True)
+            runner = _fake_runner(
+                {
+                    ("xcrun", "stapler"): preflight.CmdOutput(1, stderr="dyld: Library not loaded"),
+                }
+            )
+            report = preflight.run_preflight(
+                repo_root=repo,
+                env={},
+                zig_policy="auto",
+                run_cmd=runner,
+                which=_fake_which_all({"zig": None}),
+                clock=FakeClock([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]),
+            )
+            by_name = {c.name: c for c in report.checks}
+            self.assertEqual(by_name["xcode_notary_stapler"].status, "FAIL")
+            self.assertIn("stapler (unrunnable", by_name["xcode_notary_stapler"].summary)
 
     def test_release_workflow_runs_toolchain_preflight_before_compile_and_notary(self) -> None:
         doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
