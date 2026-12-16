@@ -148,7 +148,15 @@ def validate_bundle(c, path):
 
 def api(path, output=subprocess.PIPE):
     # A stale log or artifact can redirect to a temporary URL. Never print it or the log.
-    result = subprocess.run(["gh", "api", "--method", "GET", f"repos/{REPO}/actions/{path}"],
+    # Current gh rejects ANSI in a log even through a pipe. Only the two raw
+    # downloads go to a private buffer or file. Older gh lacks this flag.
+    argv = ["gh", "api"]
+    if path.endswith(("/logs", "/zip")):
+        help_text = subprocess.run([*argv, "--help"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, timeout=10).stdout
+        if b"--allow-escape-sequences" in help_text:
+            argv.append("--allow-escape-sequences")
+    result = subprocess.run([*argv, "--method", "GET", f"repos/{REPO}/actions/{path}"],
                             stdout=output, stderr=subprocess.DEVNULL, timeout=180)
     require(result.returncode == 0, f"cannot read {path}")
     return result.stdout
