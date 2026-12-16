@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750" as const;
+export const SDK_IR_SHA256 = "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1763,7 +1763,12 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 12,
     "capability": "profiles-v1",
-    "fields": {},
+    "fields": {
+      "known": {
+        "since": 12,
+        "capability": "list-personal-known-v1"
+      }
+    },
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
@@ -1848,6 +1853,10 @@ export const COMMAND_METADATA = {
       "since": {
         "since": null,
         "capability": "workspace-list-delta-v1"
+      },
+      "snapshot": {
+        "since": null,
+        "capability": "list-workspaces-snapshot-v1"
       }
     },
     "stream": null,
@@ -4800,6 +4809,14 @@ export const EVENT_METADATA = {
   "settings-changed": {
     "since": 12,
     "capability": "settings-v1",
+    "streams": [
+      "subscribe"
+    ],
+    "emission": "emitted"
+  },
+  "sidebar-doc-changed": {
+    "since": 12,
+    "capability": "sidebar-doc-deltas-v1",
     "streams": [
       "subscribe"
     ],
@@ -9404,6 +9421,30 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
     },
     "kind": "object"
   },
+  "ListPersonalKnown": {
+    "additional_properties": false,
+    "fields": {
+      "personal_revision": {
+        "default": null,
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "uint64"
+        }
+      },
+      "registry_id": {
+        "default": null,
+        "nullable": true,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      }
+    },
+    "kind": "object"
+  },
   "ListTerminalsResult": {
     "additional_properties": false,
     "fields": {
@@ -9535,6 +9576,10 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       }
     },
     "kind": "object"
+  },
+  "ListWorkspacesSnapshot": {
+    "kind": "opaque_json",
+    "reason": "true to take a snapshot on the first page, false for none, or the snapshot id string the first page named."
   },
   "LivePane": {
     "additional_properties": false,
@@ -17359,6 +17404,18 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "kind": "array"
         }
       },
+      "page_tree_revision": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "With snapshot: the tree_revision the daemon had when it copied the tree for the snapshot; every page of one snapshot carries the same one."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
       "pane_revision": {
         "nullable": false,
         "presence": "optional",
@@ -17405,6 +17462,42 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
           "name": "uint64"
         }
       },
+      "since_stale": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "True when since came with limit and the daemon cannot answer its cursor: workspaces is empty; keep what you hold with no tree_revision."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
+      "snapshot": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "With snapshot on a limit page: the id of the snapshot the page was cut from; send it with after on the next page."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "snapshot_expired": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "True when a page named a snapshot the connection does not hold (expired, replaced or done): workspaces is empty; read again from the first page."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
+        }
+      },
       "terminal_revision": {
         "nullable": false,
         "presence": "optional",
@@ -17412,6 +17505,18 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "uint64"
+        }
+      },
+      "too_large": {
+        "capability": "list-workspaces-snapshot-v1",
+        "constraints": [
+          "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
+        ],
+        "nullable": false,
+        "presence": "optional",
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
         }
       },
       "total": {
@@ -25342,7 +25447,22 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
   "list-personal": {
     "request": {
       "additional_properties": false,
-      "fields": {},
+      "fields": {
+        "known": {
+          "capability": "list-personal-known-v1",
+          "constraints": [
+            "The registry (identify registry_id) and personal_revision of the list-personal reply the client holds. When both are current the result is {unchanged: true, registry_id, personal_revision}: keep the reply you hold. Otherwise the whole reply."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "since": 12,
+          "type": {
+            "kind": "ref",
+            "name": "ListPersonalKnown"
+          }
+        }
+      },
       "kind": "object"
     },
     "result": {
@@ -25522,6 +25642,19 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "ref",
             "name": "ListWorkspacesSince"
+          }
+        },
+        "snapshot": {
+          "capability": "list-workspaces-snapshot-v1",
+          "constraints": [
+            "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "ref",
+            "name": "ListWorkspacesSnapshot"
           }
         }
       },
@@ -37509,6 +37642,47 @@ export const EVENT_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "uint64"
+        }
+      }
+    },
+    "kind": "object"
+  },
+  "sidebar-doc-changed": {
+    "additional_properties": false,
+    "fields": {
+      "changes": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "items": {
+            "kind": "ref",
+            "name": "JsonValue"
+          },
+          "kind": "array"
+        }
+      },
+      "event": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "literal",
+          "value": "sidebar-doc-changed"
+        }
+      },
+      "previous_revision": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
+        }
+      },
+      "revision": {
+        "nullable": false,
+        "presence": "required",
+        "type": {
+          "kind": "scalar",
+          "name": "string"
         }
       }
     },

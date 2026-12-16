@@ -242,7 +242,10 @@
 
 /* ---------- User bubble ---------- */
 
-/* The date over the first prompt of a day (DateLine.tsx). */
+/* The date over a turn (DateLine.tsx). Standalone (gallery/tests) it is a centered block;
+   in the transcript (article.acpmux-row.acpmux-date) its row takes no height (model.ts, 0 px)
+   and the label lies centered in the gap above its turn (like .acpmux-sinceDivider in unread.css),
+   so appearing (e.g. crossing 1h), disappearing, or paging never layout-shifts the transcript. */
 .cv-date-line {
   display: block;
   padding-top: 0;
@@ -253,6 +256,40 @@
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
   color: var(--cv-text-muted);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+article.acpmux-row.acpmux-date {
+  height: 0;
+  contain: layout;
+  pointer-events: none;
+}
+.acpmux-row.acpmux-date > .cv-date-line {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--cv-date-gap, 0px) / 2);
+  translate: 0 -50%;
+  pointer-events: none;
+}
+/* At the thread's top (above the first turn, gap 0): sit in the THREAD_TOP band above row 0. */
+.acpmux-row.acpmux-date[data-date-edge="top"] > .cv-date-line {
+  top: calc(-1 * var(--grid-base, 8px));
+}
+/* When a shown unread divider (not folded into a Worked-for line) shares the same gap with a
+   date line, nudge the date into the upper quarter and the unread line into the lower three-
+   quarters (unread.css) so neither overlaps and neither adds height. */
+.acpmux-row.acpmux-sinceDivider:has(.cv-since[data-shown]:not([data-recap])):not(
+    :has(.cv-since[data-look="worked"]):has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
+  )
+  + .acpmux-row.acpmux-date:not([data-date-edge="top"])
+  > .cv-date-line,
+.acpmux-row.acpmux-date:not([data-date-edge="top"]):has(
+    + .acpmux-row.acpmux-sinceDivider .cv-since[data-shown]:not([data-recap])
+  ):not(
+    :has(
+        + .acpmux-row.acpmux-sinceDivider .cv-since[data-look="worked"]
+      ):has(+ .acpmux-row.acpmux-sinceDivider + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider)
+  )
+  > .cv-date-line {
+  top: calc(var(--cv-date-gap, 0px) / 4);
 }
 /* Machine / Cloud handoff divider (MovedDivider.tsx). */
 .cv-moved {
@@ -1190,6 +1227,8 @@ img.cv-user__image {
   margin-top: var(--cv-meta-gap);
   padding-right: 2px;
   opacity: 0;
+  /* Appears at once; goes after the hover grace (--cv-reveal-delay below). */
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* One footer rail for sent, received and answer rows. The timestamp and every control share the
    same center line and equally sized control slots. */
@@ -1235,13 +1274,21 @@ img.cv-user__image {
 }
 /* User actions appear instantly. Other footer hover ramps need a fine pointer;
    keyboard focus shows them at full at once. */
+/* Without the fade (Reduce Motion, a coarse pointer): they still wait out the hover grace. */
+.cv-received-actions,
+.cv-received__hover,
+.cv-reply-actions,
+.acpmux-turnSummary .cv-turn-actions,
+.cv-turn-actions .cv-turn-time {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
+}
 @media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
   .cv-received-actions,
   .cv-received__hover,
   .cv-reply-actions,
   .acpmux-turnSummary .cv-turn-actions,
   .cv-turn-actions .cv-turn-time {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   .cv-received:hover .cv-received-actions,
   .cv-received > .cv-disclosure__line:hover .cv-received__hover,
@@ -1279,6 +1326,34 @@ img.cv-user__image {
 :root:not([data-page-inactive]) .cv-user__actions:has(:focus-visible),
 .cv-user__actions:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;
+}
+/* HOVER GRACE (desktop.css --cmux-hover-grace): each element whose hover reveals a row of controls
+   holds the wait its row takes to go once the pointer leaves it, and none while the pointer, a key or
+   an open menu is on it, so a row still appears at once. The pointer reaching another transcript row
+   ends the wait there: the row it left goes as it did, and two rows are never up together (Lawrence,
+   2026-12-04, user-prompt-hover-row-reach.test.ts). test/hover-reveal-reach-grace.browser.test.ts
+   walks every one of them. */
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+  --cv-reveal-delay: var(--cmux-hover-grace, 200ms);
+}
+:is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):is(:hover, :focus-within, [data-popup-within], [data-turn-revealed]),
+.acpmux-row:focus-visible :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover) :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+  --cv-reveal-delay: 0s;
+}
+/* A revealed row's buttons keep Claude's 24 squares side by side, and take the pointer
+   --cv-reveal-target tall: the hit box reaches above and below the square, never into its neighbour. */
+:is(.cv-user__actions, .cv-turn-actions, .cv-received-actions, .cv-codeblock__actions, .cv-shell__actions, .cv-table-tools)
+  .cv-iconbtn {
+  position: relative;
+}
+:is(.cv-user__actions, .cv-turn-actions, .cv-received-actions, .cv-codeblock__actions, .cv-shell__actions, .cv-table-tools)
+  .cv-iconbtn::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: min(0px, calc((100% - var(--cv-reveal-target, var(--ds-control-row))) / 2));
 }
 /* A rewind on its way or done (MessageActions.tsx RewindButton) keeps its prompt's row shown with the
    pointer elsewhere, as Read aloud keeps a reply's: the spinner and then its time stay in view, in
@@ -1799,9 +1874,12 @@ img.cv-user__image {
   width: var(--cmux-control-height, 24px);
   height: var(--cmux-control-height, 24px);
 }
+.cv-table-tools {
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
+}
 @media (prefers-reduced-motion: no-preference) {
   .cv-table-tools {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   .cv-table-block:hover .cv-table-tools {
     transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
@@ -2162,6 +2240,7 @@ img.cv-user__image {
     .cv-shell__actions
   ) {
   opacity: 0;
+  transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 :root[data-code-actions="block-hover"] .cv-codeblock:hover .cv-codeblock__actions,
 :root[data-code-actions="block-hover"] .cv-codeblock[data-popup-within] .cv-codeblock__actions,
@@ -2182,7 +2261,7 @@ img.cv-user__image {
       .cv-edit-diff__header > .cv-iconbtn,
       .cv-shell__actions
     ) {
-    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+    transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease) var(--cv-reveal-delay, 0s);
   }
   :root[data-code-actions="block-hover"] .cv-codeblock:hover .cv-codeblock__actions,
   :root[data-code-actions="block-hover"] .cv-codeblock[data-popup-within] .cv-codeblock__actions,
@@ -2577,6 +2656,17 @@ pre.cv-math-source {
 }
 .acpmux-older-loading {
   height: 32px;
+}
+/* The pane's loading mark (PaneMark.tsx): the host's cover's box, over the whole pane below the tab row, its
+   mark in the middle, so the page's mark is where the host's was (Leo, 2026-12-08: "then it shrunk to a
+   smaller loading spinner?"). It takes no click or scroll. */
+.acpmux-pane-mark {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  color: var(--agent-muted);
+  pointer-events: none;
+  z-index: 1;
 }
 /* A page still connecting, shown once the host's loading state gave up on it (PaneLoadingMark.tsx,
    whose timer holds the spinner back for the host's beat). */
@@ -4653,6 +4743,53 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 }
 .cv-shell__body:empty {
   display: none;
+}
+/* A card drawn before its output was read (ShellBlock `reserve`, a background task's note opened
+   early, BackgroundTaskNote.tsx): the box stands at the size a cut output fills from the first frame,
+   empty or not, so the output landing (or not coming) moves nothing under it. */
+.cv-shell__body[data-reserve] {
+  min-height: calc(8lh + var(--cv-lane, 0px));
+}
+.cv-shell__body[data-reserve]:empty {
+  display: flex;
+}
+/* The output not read yet (ShellBlock `pending`): three faint bars at the output's line height, no
+   words, a slow pulse that stops under reduced motion. */
+.cv-shell__pending {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1lh - 0.6em);
+  padding-top: 0.2em;
+}
+.cv-shell__pending > span {
+  display: block;
+  height: 0.6em;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--cv-text-dim) 16%, transparent); /* chat-surface-allow: a placeholder's faint ink, not a surface level */
+  animation: cv-shell-pending 1.6s ease-in-out infinite;
+}
+.cv-shell__pending > span:nth-child(1) {
+  width: 62%;
+}
+.cv-shell__pending > span:nth-child(2) {
+  width: 78%;
+}
+.cv-shell__pending > span:nth-child(3) {
+  width: 44%;
+}
+@keyframes cv-shell-pending {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-shell__pending > span {
+    animation: none;
+  }
+}
+/* A held exit line (ShellBlock `holdExit`): one empty line where a failed task's code lands. */
+.cv-shell__exit[data-held] {
+  min-height: 1lh;
 }
 /* Past eight lines the output scrolls inside an eight-line box (the lane under them added, never
    taken out), so a long or streaming output never pushes the transcript down; its bottom edge fades
@@ -8802,6 +8939,15 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 .cv-user__send-now:hover:not(:disabled) {
   color: var(--cv-text);
 }
+.cv-user__send-now.cv-user__stop-send {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+}
+.cv-user__send-now.cv-user__stop-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 /* A waiting steer's Send now and X are drawn while it waits, with no hover fade and no dimming while
    one is asked: they never blink as the turn runs or as the X's take-back is answered (Leo,
    2026-10-29: "it blinks with the send now text"). */
@@ -8820,10 +8966,12 @@ article.acpmux-row:not(:has(> :not(.acpmux-row__gap))) {
 }
 .cv-user:hover .cv-user__queued-hover,
 .cv-user[data-popup-within] .cv-user__queued-hover,
+.acpmux-queued:hover .cv-user__queued-hover,
 /* The keyboard shows the same group the pointer does, in the room it always keeps (G03): focus
    anywhere in the prompt (Tab onto Send now or a hidden button), or the transcript's roving row stop
    on its row, as a reply's and a turn footer's rows show on that focus. */
 :root:not([data-page-inactive]) .cv-user:has(:focus-visible) .cv-user__queued-hover,
+:root:not([data-page-inactive]) .acpmux-queued:focus-visible .cv-user__queued-hover,
 .acpmux-user:focus-visible .cv-user__queued-hover,
 .cv-user__queued-hover:has([aria-haspopup="menu"][aria-expanded="true"]) {
   opacity: 1;

@@ -25,6 +25,7 @@ export const RESOLVED_STUB = "/run/systemd/resolve/stub-resolv.conf";
 export const DNS_SCOPE_PATH = "/usr/local/sbin/cmux-dns-scope";
 export const DNS_SCOPE_UNIT = "cmux-dns-scope";
 export const SECOND_PROVIDER_DROP_IN = "/etc/systemd/resolved.conf.d/65-cmux-dns-second-provider.conf";
+export const RESOLVED_NO_START_LIMIT_DROP_IN = "/etc/systemd/system/systemd-resolved.service.d/60-cmux-no-start-limit.conf";
 
 /**
  * Public resolvers of two operators, appended after the provider's list. The provider's
@@ -89,6 +90,17 @@ export function dnsScopeUnits(): Record<string, string> {
       "",
     ].join("\n"),
     [SECOND_PROVIDER_DROP_IN]: secondProviderDropIn(),
+    // No start limit on resolved itself either: on resume the provider's guest agent runs `systemctl try-restart
+    // systemd-resolved.service` in a burst (12 to 28 in two seconds, machine-resume-intact 2026-12-14T09:56Z), and
+    // systemd's default of 5 starts in 10 s failed resolved with start-limit-hit, leaving the machine with no
+    // resolver until something else started it. Each start is resolved's ordinary start; nothing loops on its own.
+    [RESOLVED_NO_START_LIMIT_DROP_IN]: [
+      "# Written by the cmux VM image (web/scripts/cmux-vm-image/dns.ts): the provider's resume burst of",
+      "# try-restarts must never fail resolved with start-limit-hit.",
+      "[Unit]",
+      "StartLimitIntervalSec=0",
+      "",
+    ].join("\n"),
     [`/etc/systemd/system/${DNS_SCOPE_UNIT}.path`]: [
       "[Unit]",
       "Description=cmux: rescope DNS when the provider's TLS-edge resolver config changes",

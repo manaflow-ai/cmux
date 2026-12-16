@@ -150,8 +150,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var neighbourWebViewsBuilt = 0
     /// When the last neighbour's web view was built, to space them apart.
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
-    /// The chrome insets the pages were last laid out with, for cards.
-    @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The chrome insets the pages were last laid out with, for cards. Observed, as the page size
+    /// is: a card (and the dock's still of it, `TabsKitStillWatch`) reads them in its own body and is
+    /// drawn again when they settle or change (a cold launch's first pass, a rotation, iPhone Duo
+    /// folded or unfolded, its Workspaces list shown or hidden). A still drawn before the page's
+    /// first insets kept the terminal's rows at the page's leading edge, under the list, for good.
+    private(set) var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
     /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
     private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
@@ -384,6 +388,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Taken outside this rebuild (an action), so the next open starts where this screen is left.
             Task { @MainActor [store] in store.takeRequestedTab(published.id) }
         }
+        // A terminal the Mac lists under another tab id is the same tab: before the hold reads it as closed.
+        followMovedTerminals(in: published)
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
@@ -1143,7 +1149,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let tab: WorkspaceTab
         let asked = Self.uptime
         do {
-            tab = try await creator.backend.createTab(kind, in: workspace)
+            // A chat the Mac refused for its folder's trust asks the person first (T45).
+            tab = try await creator.askingTrust { try await creator.backend.createTab(kind, in: workspace) }
             #if DEBUG
             // The live rig holds the answer, so the Mac's list names the tab first (+NewTabNow).
             if provisional != nil, let delay = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_ANSWER_DELAY"] ?? "") {
@@ -1418,7 +1425,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func card(for kit: TabsKitTab) -> some View {
-        WorkspaceTabCard(source: self, tabID: kit.id, insets: lastInsets)
+        WorkspaceTabCard(source: self, tabID: kit.id)
     }
 
     public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
@@ -1604,6 +1611,23 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if defersWebView(tab) { return false }
         guard let model = streamModel(tab) else { return true }
         return !model.coversWithSnapshot
+    }
+
+    /// A web page on this iPhone (its own web view: opened here, or never the Mac's) that can still
+    /// zoom out keeps a pinch that starts on it, as Safari does; read as the fingers come down. The
+    /// Mac's mirrored page, a terminal and a chat answer false: their pinch keeps opening the grid.
+    public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool {
+        guard let tab = workspaceTab(id), tab.kind == .browser else { return false }
+        // The page on screen, picked as `kitFields` picks it: a tab opened here before its Mac made
+        // it has only its local page, even in a linked workspace.
+        let model = tab.isProvisional ? browsers[tab.id]
+            : nativeBrowser(tab) ?? (streamModel(tab) == nil ? browsers[tab.id] : nil)
+        guard let scroll = model?.webView.scrollView else { return false }
+        return Self.canZoomOut(scroll)
+    }
+
+    static func canZoomOut(_ scroll: UIScrollView) -> Bool {
+        TabsKitPageZoom.canZoomOut(zoomScale: scroll.zoomScale, minimumZoomScale: scroll.minimumZoomScale)
     }
 
     /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its
@@ -1830,6 +1854,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The tab whose name the person is editing (the screen shows the field).
     public var renamingTab: WorkspaceTab?
+    /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
+    /// shows again until the Mac's list arrives.
+    @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]
 
     public func startRename(_ id: TabsKitTab.ID) {
         renamingTab = workspaceTab(id)
@@ -1841,11 +1868,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let workspace, let creator, let tab = workspaceTab(id), title != tab.title,
               let old = store.renameTab(id, in: workspaceID, to: title) else { return }
+        // Named at once, as the title is: the tab's menu lists Clear Tab Name before the Mac's
+        // list says the tab has a name, and Clear Tab Name has the title to go back to.
+        let wasNamed = tab.hasCustomName == true
+        store.updateTab(id, in: workspaceID) { $0.hasCustomName = true }
+        if !wasNamed { titlesBeforeNaming[id] = old }
         refreshTabs()
         do {
             try await creator.backend.renameTab(tab, in: workspace, to: title)
         } catch {
             store.renameTab(id, in: workspaceID, to: old)
+            store.updateTab(id, in: workspaceID) { $0.hasCustomName = tab.hasCustomName }
+            if !wasNamed { titlesBeforeNaming[id] = nil }
             refreshTabs()
             show(TabNotice(action: .rename(title: old), macName: macName, reason: Self.message(error)))
             CmuxMobileTheme.standard.haptics.error()
@@ -1903,7 +1937,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         pendingTabTitle = position.title
         defer { pendingTabTitle = nil }
         do {
-            let created = try await creator.backend.newTab(besides: tab, at: position, in: workspace)
+            let created = try await creator.askingTrust { try await creator.backend.newTab(besides: tab, at: position, in: workspace) }
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }
@@ -1923,6 +1957,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         do {
             try await creator.backend.clearTabName(tab, in: workspace)
+            // Unnamed at once, under the title it had before this phone named it; the Mac's list
+            // then brings the title its program or page gives it.
+            let before = titlesBeforeNaming.removeValue(forKey: id)
+            store.updateTab(id, in: workspaceID) {
+                $0.hasCustomName = false
+                if let before { $0.title = before }
+            }
             refreshTabs()
         } catch {
             show(TabNotice(action: .rename(title: tab.title), macName: macName, reason: Self.message(error)))
@@ -1951,17 +1992,21 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Opens a web link on this iPhone (Safari) when there is no Mac to open it on; tests watch it.
     @ObservationIgnored public var openOnPhone: @MainActor (URL) async -> Void = { await UIApplication.shared.open($0) }
 
-    /// A terminal web link that opens on the Mac: one only the Mac reaches (its dev server on
-    /// `localhost`, a LAN or tailnet host), or any link through the link menu's Open on Mac.
-    /// The terminal decides which (`TerminalLinkRoute`, from the Rust `link_open_side`): a
-    /// public page tapped in the terminal opens on the phone and never comes here. The Mac's
-    /// Cmd-click: a cmux browser tab at `url` beside the terminal on the Mac, shown here once
-    /// the Mac lists it.
+    /// A terminal link that opens in the in-app browser: one the selection's Open Link picked
+    /// (any link, a file on the Mac included), or a tapped one only the Mac reaches (its dev
+    /// server on `localhost`, a LAN or tailnet host). The terminal decides which
+    /// (`TerminalLinkRoute`, from the Rust `link_open_side`): a public page tapped in the
+    /// terminal opens on the phone and never comes here. The Mac's Cmd-click: a cmux browser
+    /// tab at `url` beside the terminal on the Mac, shown here once the Mac lists it.
     public func openLink(_ url: URL, fromTab id: TabsKitTab.ID) async {
         // No Mac to open it on (the workspace went away, the Mac is offline or doesn't let
-        // this iPhone open tabs): Safari, never nothing.
+        // this iPhone open tabs): Safari, never nothing. A file is only on the Mac: it says so.
         guard canEditTabs, let workspace, let creator, let tab = workspaceTab(id) else {
-            await openOnPhone(url)
+            if url.isFileURL {
+                show("Connect to \(macName) to open \(url.lastPathComponent).")
+            } else {
+                await openOnPhone(url)
+            }
             return
         }
         if let pending = pendingTabTitle {

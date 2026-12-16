@@ -3435,6 +3435,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "confirmation_required", true, "false")
 	})
+	t.Run("ListPersonalKnown.PersonalRevision", func(t *testing.T) {
+		var missing ListPersonalKnown
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.PersonalRevision.IsAbsent() {
+			t.Fatal("PersonalRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "personal_revision", false, "")
+		var nullValue ListPersonalKnown
+		if err := json.Unmarshal([]byte("{\"personal_revision\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.PersonalRevision.IsNull() {
+			t.Fatal("PersonalRevision did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "personal_revision", true, "null")
+		var presentValue ListPersonalKnown
+		if err := json.Unmarshal([]byte("{\"personal_revision\":1}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.PersonalRevision.Get(); !ok {
+			t.Fatal("PersonalRevision did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "personal_revision", true, "1")
+	})
+	t.Run("ListPersonalKnown.RegistryID", func(t *testing.T) {
+		var missing ListPersonalKnown
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.RegistryID.IsAbsent() {
+			t.Fatal("RegistryID did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "registry_id", false, "")
+		var nullValue ListPersonalKnown
+		if err := json.Unmarshal([]byte("{\"registry_id\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.RegistryID.IsNull() {
+			t.Fatal("RegistryID did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "registry_id", true, "null")
+		var presentValue ListPersonalKnown
+		if err := json.Unmarshal([]byte("{\"registry_id\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.RegistryID.Get(); !ok {
+			t.Fatal("RegistryID did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "registry_id", true, "\"value\"")
+	})
 	t.Run("ListWorkspacesKnown.Generation", func(t *testing.T) {
 		var missing ListWorkspacesKnown
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -10661,6 +10713,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "order", true, "[]")
 	})
+	t.Run("Tree.PageTreeRevision", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.PageTreeRevision != nil {
+			t.Fatal("PageTreeRevision did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "page_tree_revision", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"page_tree_revision\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field page_tree_revision accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"page_tree_revision\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.PageTreeRevision == nil {
+			t.Fatal("PageTreeRevision lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "page_tree_revision", true, "\"value\"")
+	})
 	t.Run("Tree.PaneRevision", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -10749,6 +10823,72 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "seq", true, "1")
 	})
+	t.Run("Tree.SinceStale", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.SinceStale != nil {
+			t.Fatal("SinceStale did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "since_stale", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"since_stale\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field since_stale accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"since_stale\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.SinceStale == nil {
+			t.Fatal("SinceStale lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "since_stale", true, "true")
+	})
+	t.Run("Tree.Snapshot", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Snapshot != nil {
+			t.Fatal("Snapshot did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "snapshot", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field snapshot accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Snapshot == nil {
+			t.Fatal("Snapshot lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "snapshot", true, "\"value\"")
+	})
+	t.Run("Tree.SnapshotExpired", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.SnapshotExpired != nil {
+			t.Fatal("SnapshotExpired did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "snapshot_expired", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot_expired\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field snapshot_expired accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"snapshot_expired\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.SnapshotExpired == nil {
+			t.Fatal("SnapshotExpired lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "snapshot_expired", true, "true")
+	})
 	t.Run("Tree.TerminalRevision", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -10770,6 +10910,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("TerminalRevision lost its value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "terminal_revision", true, "1")
+	})
+	t.Run("Tree.TooLarge", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.TooLarge != nil {
+			t.Fatal("TooLarge did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "too_large", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"too_large\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field too_large accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"too_large\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.TooLarge == nil {
+			t.Fatal("TooLarge lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "too_large", true, "true")
 	})
 	t.Run("Tree.Total", func(t *testing.T) {
 		var missing Tree
@@ -25499,6 +25661,58 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "stats", true, "true")
 	})
+	t.Run("ListPersonalRequest.Known", func(t *testing.T) {
+		var missing ListPersonalRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Known.IsAbsent() {
+			t.Fatal("Known did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "known", false, "")
+		var nullValue ListPersonalRequest
+		if err := json.Unmarshal([]byte("{\"known\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Known.IsNull() {
+			t.Fatal("Known did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "known", true, "null")
+		var presentValue ListPersonalRequest
+		if err := json.Unmarshal([]byte("{\"known\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Known.Get(); !ok {
+			t.Fatal("Known did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "known", true, "{}")
+	})
+	t.Run("ListPersonalOptions.Known", func(t *testing.T) {
+		var missing ListPersonalOptions
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Known.IsAbsent() {
+			t.Fatal("Known did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "known", false, "")
+		var nullValue ListPersonalOptions
+		if err := json.Unmarshal([]byte("{\"known\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Known.IsNull() {
+			t.Fatal("Known did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "known", true, "null")
+		var presentValue ListPersonalOptions
+		if err := json.Unmarshal([]byte("{\"known\":{}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Known.Get(); !ok {
+			t.Fatal("Known did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "known", true, "{}")
+	})
 	t.Run("ListTerminalCommandsRequest.AfterID", func(t *testing.T) {
 		var missing ListTerminalCommandsRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -25706,6 +25920,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Since did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "since", true, "{\"epoch\":\"value\",\"seq\":1}")
+	})
+	t.Run("ListWorkspacesRequest.Snapshot", func(t *testing.T) {
+		var missing ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Snapshot.IsAbsent() {
+			t.Fatal("Snapshot did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "snapshot", false, "")
+		var nullValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"snapshot\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Snapshot.IsNull() {
+			t.Fatal("Snapshot did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "snapshot", true, "null")
+		var presentValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"snapshot\":{\"value\":true}}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Snapshot.Get(); !ok {
+			t.Fatal("Snapshot did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "snapshot", true, "{\"value\":true}")
 	})
 	t.Run("LiveAutoRequest.Worktree", func(t *testing.T) {
 		var missing LiveAutoRequest
@@ -59628,6 +59868,24 @@ func TestGeneratedRequiredFieldsRejectOmission(t *testing.T) {
 			t.Fatal("missing required field revision decoded successfully")
 		}
 	})
+	t.Run("SidebarDocChangedEvent.Changes", func(t *testing.T) {
+		var decoded SidebarDocChangedEvent
+		if err := json.Unmarshal([]byte("{\"previous_revision\":\"value\",\"revision\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field changes decoded successfully")
+		}
+	})
+	t.Run("SidebarDocChangedEvent.PreviousRevision", func(t *testing.T) {
+		var decoded SidebarDocChangedEvent
+		if err := json.Unmarshal([]byte("{\"changes\":[],\"revision\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field previous_revision decoded successfully")
+		}
+	})
+	t.Run("SidebarDocChangedEvent.Revision", func(t *testing.T) {
+		var decoded SidebarDocChangedEvent
+		if err := json.Unmarshal([]byte("{\"changes\":[],\"previous_revision\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("missing required field revision decoded successfully")
+		}
+	})
 	t.Run("SizeStateEvent.State", func(t *testing.T) {
 		var decoded SizeStateEvent
 		if err := json.Unmarshal([]byte("{\"surface\":1}"), &decoded); err == nil {
@@ -68679,6 +68937,24 @@ func TestGeneratedRequiredNonnullableFieldsRejectNull(t *testing.T) {
 			t.Fatal("required non-nullable field revision accepted null")
 		}
 	})
+	t.Run("SidebarDocChangedEvent.Changes", func(t *testing.T) {
+		var decoded SidebarDocChangedEvent
+		if err := json.Unmarshal([]byte("{\"changes\":null,\"previous_revision\":\"value\",\"revision\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field changes accepted null")
+		}
+	})
+	t.Run("SidebarDocChangedEvent.PreviousRevision", func(t *testing.T) {
+		var decoded SidebarDocChangedEvent
+		if err := json.Unmarshal([]byte("{\"changes\":[],\"previous_revision\":null,\"revision\":\"value\"}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field previous_revision accepted null")
+		}
+	})
+	t.Run("SidebarDocChangedEvent.Revision", func(t *testing.T) {
+		var decoded SidebarDocChangedEvent
+		if err := json.Unmarshal([]byte("{\"changes\":[],\"previous_revision\":\"value\",\"revision\":null}"), &decoded); err == nil {
+			t.Fatal("required non-nullable field revision accepted null")
+		}
+	})
 	t.Run("SizeStateEvent.State", func(t *testing.T) {
 		var decoded SizeStateEvent
 		if err := json.Unmarshal([]byte("{\"state\":null,\"surface\":1}"), &decoded); err == nil {
@@ -71619,12 +71895,12 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2019
-	generatedOptionalNullableFieldCount    = 1401
+	generatedFieldShapeCount               = 2029
+	generatedOptionalNullableFieldCount    = 1406
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 437
-	generatedRequiredFieldCount            = 1685
-	generatedRequiredNonnullableFieldCount = 1504
+	generatedOptionalNonnullableFieldCount = 442
+	generatedRequiredFieldCount            = 1688
+	generatedRequiredNonnullableFieldCount = 1507
 	generatedConstrainedFieldCount         = 149
 	generatedEncodedConstrainedFieldCount  = 149
 )

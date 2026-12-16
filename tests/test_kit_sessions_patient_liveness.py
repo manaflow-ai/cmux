@@ -22,6 +22,7 @@ DIRECT = re.compile(r"\bDaemonTerminalSession\(")
 ALLOWED = {
     "CmuxMobileLiveTests/PatientLiveness.swift": 1,
     "CmuxMobileLiveTests/DaemonTerminalSessionTests.swift": 1,  # TerminalSelfRecoveryTests.session(_:_:)
+    "CmuxMobileLiveTests/TerminalLivenessLinkTests.swift": 1,  # the liveness check against the link, on a test clock
 }
 
 

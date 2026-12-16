@@ -24,17 +24,18 @@ import { newIdempotencyKey, type BillingSummary } from "../ops";
 import { rowsByKey } from "../schema";
 import { cloudBillingQuery, cloudMachinesQuery, cloudPlanQuery, cloudSnapshotsQuery } from "../sectionQueries";
 import { locale } from "../strings";
+import { CloudGitHubLoginRowBody } from "./CloudGitHubRows";
 import {
   CLOUD_GITHUB_AUTH_MODE_KEY,
   CLOUD_USE_MY_GITHUB_LOGIN_KEY,
-  CloudGitHubLoginRowBody,
   syncCloudUseMyGitHubLogin,
   useLocalGitHubAccountName,
-} from "./CloudGitHubRows";
+} from "./cloudGitHubSync";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { CloudModelsCard } from "./ModelsCard";
 import { RowStatus } from "./SettingRow";
 import { useSettingsSignIn } from "./useSettingsSignIn";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 const MACHINES_PER_PAGE = 5;
 const CLOUD_CACHE_KEY = "cmux.settings.cloud.snapshot.v1";
@@ -289,7 +290,7 @@ export function CloudSectionCards({ focus, reveal }: { focus: string | null; rev
     <>
       <CloudModelsCard focus={focus} reveal={reveal} />
       <GitHubAccountsCard signIn={signIn} hideCli footer={<ShareGitHubLoginRow />} />
-      <CloudFleetAndBilling accountKey={accountKey} />
+      {accounts && !explicitlySignedOut && <CloudFleetAndBilling accountKey={accountKey} />}
     </>
   );
 }
@@ -535,10 +536,12 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
   const billing = billingQuery.data ?? null;
   const plan = planQuery.data ?? null;
   const hasBillingOrPlan = billing !== null || plan !== null;
+  const pricingOn = useReleaseFlag("pricingRelease");
 
   return (
     <>
-      {hasBillingOrPlan && (
+      {/* Plans, usage and billing are pricing's: none while its release flag is off. */}
+      {hasBillingOrPlan && pricingOn && (
         <CloudBillingUsageCard
           summary={billing}
           plan={plan}
@@ -622,13 +625,9 @@ function CloudBillingUsageCard({
   else quotaParts.push(`${machineCount} machine${machineCount === 1 ? "" : "s"}`);
   quotaParts.push(`${snapshotCount} snapshot${snapshotCount === 1 ? "" : "s"}`);
 
-  const runAction = async (action: "palette.pro.upgrade" | "billing.openPortal") => {
+  const runAction = (action: "palette.pro.upgrade" | "billing.openPortal") => {
     setBusy(true);
-    try {
-      await store.runAction(action, {});
-    } finally {
-      setBusy(false);
-    }
+    return store.runAction(action, {}).finally(() => setBusy(false));
   };
 
   return (
@@ -771,16 +770,16 @@ function CloudMachinesCard({
   const maxMachines = rawMax !== null && Number.isFinite(rawMax) && rawMax > 0 && rawMax < 100_000 ? rawMax : null;
   const hasAnyItems = machines.length > 0 || archives.length > 0;
 
-  const runMachineOp = async (id: string, work: () => Promise<unknown>) => {
+  const runMachineOp = (id: string, work: () => Promise<unknown>) => {
     setBusyId(id);
-    try {
-      await work();
-      onMutated();
-    } catch {
-      // Host confirmation declines or transient refusals leave the current state intact.
-    } finally {
-      setBusyId((current) => (current === id ? null : current));
-    }
+    return work()
+      .then(
+        () => onMutated(),
+        () => {
+          // Host confirmation declines or transient refusals leave the current state intact.
+        },
+      )
+      .finally(() => setBusyId((current) => (current === id ? null : current)));
   };
 
   const togglePower = (machine: CloudMachine) => {
@@ -1031,6 +1030,7 @@ function CloudMachinesCard({
                             disabled={busy || machine.status === "deleting"}
                             onClick={() => togglePower(machine)}
                           >
+                            {/* retry-prompt-ok: starting a failed Cloud machine again bills compute; the person chooses. */}
                             {machine.status === "failed" ? "Retry" : meta.active ? "Pause" : "Resume"}
                           </Button>
                         </span>

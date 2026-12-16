@@ -61,11 +61,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Embedded: the strip under TabsKit's top bar, the top scroll edge's container, which shapes the
     /// system's edge to the bar (`TopBarEdgeShelf`).
     private let topShelf = TopBarEdgeShelf()
-    /// Embedded on iOS 26: the system draws no top scroll edge effect for a
-    /// bare container (iOS 27 does), so a gradient fades the scrollback
-    /// under the status bar instead.
-    private let statusScrim = GradientView()
-    private var statusScrimHeight: NSLayoutConstraint!
 
     private let scrollView = TerminalScrollView()
     private let tuiClip = UIView()
@@ -369,6 +364,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         : nil
     /// `-CmuxMobileTerminalFlickerTrace` (TerminalKeyboardToggleFlickerUITests).
     private var flickerTrace: TerminalFlickerTrace?
+    /// `-cmux-mobile-terminal-text-probe`: the rows on screen as `debug.terminal.screenText`; nil without the flag.
+    private var textProbe: TerminalTextProbe?
     /// Held stills taken, and the rows of the grid the latest one shows.
     private var freezeCount = 0
     private var freezeRows = 0
@@ -443,9 +440,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
-        if statusScrim.superview != nil {
-            statusScrim.gradient.colors = [base.cgColor, base.cgColor, base.withAlphaComponent(0).cgColor]
-        }
     }
 
     override func viewDidLoad() {
@@ -655,19 +649,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             topShelf.scrollView = scrollView
             topShelf.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(topShelf)
-            if #unavailable(iOS 27) {
-                statusScrim.isUserInteractionEnabled = false
-                statusScrim.translatesAutoresizingMaskIntoConstraints = false
-                let base = terminalBackground
-                // A top bar under the status bar: solid terminal background
-                // to the status bar's bottom, then a short fade. (A 92 %
-                // gradient left scrollback legible under the clock; on iOS 26
-                // the page read as having no top bar.)
-                statusScrim.gradient.colors = [base.cgColor, base.cgColor, base.withAlphaComponent(0).cgColor]
-                statusScrim.gradient.locations = [0, 0.75, 1]
-                statusScrim.layer.zPosition = 1
-                view.addSubview(statusScrim)
-            }
         }
         // The stack rides the keyboard only while the keyboard is docked at
         // the bottom (`MobileKeyboardDock`). With a hardware keyboard the
@@ -763,15 +744,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 topShelf.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 topShelf.bottomAnchor.constraint(equalTo: tuiClip.topAnchor),
             ])
-            if statusScrim.superview != nil {
-                statusScrimHeight = statusScrim.heightAnchor.constraint(equalToConstant: 0)
-                NSLayoutConstraint.activate([
-                    statusScrim.topAnchor.constraint(equalTo: view.topAnchor),
-                    statusScrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                    statusScrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                    statusScrimHeight,
-                ])
-            }
         }
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(shellTapped(_:)))
@@ -838,6 +810,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         surface.onPresent = { [weak self] in
             guard let self else { return }
             self.measured("present") { self.surfacePresented() }
+            #if DEBUG
+            self.textProbe?.drawn()
+            #endif
         }
         surface.onFocusChange = { [weak self] focused in
             guard let self else { return }
@@ -863,6 +838,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if TerminalFlickerTrace.isRequested {
             flickerTrace = TerminalFlickerTrace(host: view) { [weak self] in self?.flickerSample() }
         }
+        textProbe = TerminalTextProbe.make(host: view) { [weak self] in self?.surface.activeAreaText() }
+        textProbe?.drawn()
         #endif
     }
 
@@ -932,6 +909,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         #if DEBUG
         frameLog.start()
         TerminalDockProbe.install(in: view.window)
+        TerminalLinkDemo.start(on: self)
         #endif
         startBlankWatch()
         // Back on screen (a tab switch, the grid): output that arrived while
@@ -1043,11 +1021,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         for constraint in bandLeft where constraint.constant != insets.left { constraint.constant = insets.left }
         for constraint in bandRight where constraint.constant != -insets.right { constraint.constant = -insets.right }
         tuiTop.constant = insets.top
-        // Solid under the status bar, then an 18 pt fade that ends at the top
-        // inset: row 0 at rest is at full brightness, and only rows scrolled
-        // up under the status bar fade (R1-5).
-        statusScrimHeight?.constant = insets.top
-        if insets.top > 18 { statusScrim.gradient.locations = [0, NSNumber(value: Double((insets.top - 18) / insets.top)), 1] }
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
@@ -1231,6 +1204,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sizingLog.notice("resize \(size.columns, privacy: .public)x\(size.rows, privacy: .public) cause=\(why, privacy: .public)\(self.model.isTUI ? "-tui" : "", privacy: .public) attached=\(self.model.connectionState.isAttached, privacy: .public) (TUI \(self.model.isTUI, privacy: .public))")
         model.session.resize(columns: size.columns, rows: size.rows)
         model.ptyResizesSent += 1
+        #if DEBUG
+        debugSends.append("\(why)\(size.columns)x\(size.rows)")
+        if debugSends.count > 12 { debugSends.removeFirst(debugSends.count - 12) }
+        #endif
         if size != sentGrid {
             sentGridBefore = sentGrid
             sentGrid = size
@@ -2216,6 +2193,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if model.isTUI { finder.rowsReplaced() }
         case .bell:
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .hoverLink:
+            // The surface keeps it for its own probe (`hyperlinks(at:)`).
+            break
         }
     }
 
@@ -2602,6 +2582,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         EdgeSwipeProbe.set("termPhone", "\(layout.phoneColumns)x\(tuiRows)")
         EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
         EdgeSwipeProbe.set("termSent", sentGrid.map { "\($0.columns)x\($0.rows)" } ?? "-")
+        EdgeSwipeProbe.set("termSends", debugSends.isEmpty ? "-" : debugSends.joined(separator: ","))
         let width = view.bounds.width - 2 * Self.sidePadding
         EdgeSwipeProbe.set("termWidthPct", width > 0 ? "\(Int((layout.surfaceWidth / width * 100).rounded()))" : "-")
     }
@@ -2609,6 +2590,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     #if DEBUG
     private var probeTimer: Timer?
+    /// The sizes this page sent, newest last (the probe's `termSends`).
+    private var debugSends: [String] = []
     #endif
 
     private var maxOffsetY: CGFloat {
@@ -3108,7 +3091,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // no edge effect over it (Aziz, 2026-12-03).
             scrollView.topEdgeEffect.isHidden = true
             placesFromReport = false
-            statusScrim.isHidden = true
             tuiClip.isHidden = false
             tuiHost.addSubview(surface)
             surface.frame = CGRect(x: 0, y: 0, width: hostLayout.surfaceWidth, height: CGFloat(surfaceRows) * cell.height)
@@ -3128,7 +3110,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.isScrollEnabled = true
             scrollView.topEdgeEffect.isHidden = false
             tuiClip.isHidden = true
-            statusScrim.isHidden = false
             scrollView.addSubview(surface)
             viewportTop = -1
             scroll.reset()
@@ -3488,7 +3469,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let reader = rowReader
         let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column)?.url
+            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
     }
 
     /// The web link under `point` (TUI host) on a full-screen app's screen.
@@ -3499,7 +3480,29 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard last >= first else { return nil }
         let rows = (first...last).map { tuiSelection.rowText($0) ?? "" }
         return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-            .link(row: cell.row, column: cell.column)?.url
+            .link(row: cell.row, column: cell.column).flatMap { $0.isWeb ? $0.url : nil }
+    }
+
+    /// The one link `selection` touches (``TerminalSelectionLink``): a link in the text of
+    /// its rows (with ``TerminalLinkFinder/reach`` rows around them, for a URL a program
+    /// broke over rows), or an OSC 8 link under one of its cells that Ghostty's viewport
+    /// shows. `rows` are the rows there are; `viewportRow` maps a selection row to
+    /// Ghostty's viewport (nil off it).
+    private func selectionLink(in selection: TerminalTextSelection, rows: Range<Int>, rowText: (Int) -> String?,
+                      viewportRow: (Int) -> Int?) -> URL? {
+        let columns = max(1, surface.grid.columns)
+        let spans = selection.rowSpans(columns: columns)
+        guard spans.count <= TerminalLinkFinder.selectionRowLimit, !rows.isEmpty else { return nil }
+        let first = max(rows.lowerBound, selection.start.row - TerminalLinkFinder.reach)
+        let last = min(rows.upperBound - 1, selection.end.row + TerminalLinkFinder.reach)
+        guard last >= first else { return nil }
+        let text = (first...last).map { rowText($0) ?? "" }
+        let textLinks = TerminalLinkFinder(rows: text, firstRow: first, columns: columns).links(touching: spans)
+        let cells = spans.flatMap { span -> [TerminalCellPoint] in
+            guard let row = viewportRow(span.row) else { return [] }
+            return span.columns.map { TerminalCellPoint(row: row, column: $0) }
+        }
+        return TerminalSelectionLink.resolve(hyperlinks: surface.hyperlinks(at: cells), textLinks: textLinks)
     }
 
     // MARK: Find
@@ -3835,18 +3838,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scroll.began()
         }
         selection.autoscrollEnded = { [weak self] in self?.settleScroll() }
-        selection.linkAt = { [weak self] cell in
+        selection.linkIn = { [weak self] current in
             guard let self, let document else { return nil }
-            let first = max(document.originRow, cell.row - TerminalLinkFinder.reach)
-            let last = min(document.endRow - 1, cell.row + TerminalLinkFinder.reach)
-            guard last >= first else { return nil }
             let reader = rowReader
-            let rows = (first...last).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
-            return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-                .link(row: cell.row, column: cell.column)?.url
+            return selectionLink(in: current, rows: document.originRow..<document.endRow,
+                        rowText: { reader.text(TerminalAbsoluteRow($0)) },
+                        viewportRow: { reader.space.viewport(TerminalAbsoluteRow($0))?.index })
         }
+        selection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         selection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
-        selection.otherLinkDevice = { [weak self] url in self?.model.otherLinkDevice(url) }
         selection.install(in: scrollView)
         if let press = selection.longPress {
             press.addTarget(self, action: #selector(selectionPressChanged(_:)))
@@ -3878,17 +3878,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return surface.viewportText(from: TerminalCellPoint(row: row, column: 0), to: TerminalCellPoint(row: row, column: last))
         }
         tuiSelection.text = { [weak self] start, end in self?.surface.viewportText(from: start, to: end) }
-        tuiSelection.linkAt = { [weak self] cell in
+        tuiSelection.linkIn = { [weak self] current in
             guard let self else { return nil }
-            let first = max(0, cell.row - TerminalLinkFinder.reach)
-            let last = min(surface.grid.rows - 1, cell.row + TerminalLinkFinder.reach)
-            guard last >= first else { return nil }
-            let rows = (first...last).map { self.tuiSelection.rowText($0) ?? "" }
-            return TerminalLinkFinder(rows: rows, firstRow: first, columns: max(1, surface.grid.columns))
-                .link(row: cell.row, column: cell.column)?.url
+            // The alternate screen's rows are Ghostty's viewport rows.
+            return selectionLink(in: current, rows: 0..<max(0, surface.grid.rows), rowText: { self.tuiSelection.rowText($0) },
+                        viewportRow: { $0 })
         }
+        tuiSelection.linkMenu = { [weak self] url in self?.model.linkMenu(url) ?? [] }
         tuiSelection.openLink = { [weak self] url, action in self?.model.openLink(url, action: action) }
-        tuiSelection.otherLinkDevice = { [weak self] url in self?.model.otherLinkDevice(url) }
         tuiSelection.install(in: tuiHost)
     }
 

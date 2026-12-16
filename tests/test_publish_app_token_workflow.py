@@ -10,12 +10,15 @@ that sends github.token, and the uploaders get GH_APP_TOKEN with GH_TOKEN as the
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
-import workflow_jobs
-from nightly_workflow_text import nightly_text
-from job_lists_routing import release_environment_jobs, unresolved_environment_jobs
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # tests/ helpers beside this file (python3 -I adds no script dir)
+import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_source, nightly_text  # noqa: E402
+from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,  # noqa: E402
+                               release_environment_jobs, unresolved_environment_jobs)
 
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -24,17 +27,21 @@ NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 # Publish jobs whose environment (release or release-next) holds CMUX_RELEASE_APP_ID/_KEY.
 APP_JOBS = {
     "recover-nightly-next-notarization": "read", "publish-nightly": "write", "keep-published-dsyms": "read",
-    "generate-nightly-deltas": "read",
     "republish-nightly-deltas": "write", "publish-release-notes": "read",
     "publish-nightly-next-github": "write", "nightly-next-one": "write",
-    # Mints the read token before its download of the published variant (#54859).
-    "nightly-next-pkg": "read",
 }
+# The retry dispatch needs actions: write instead of a release upload token.
+# Its exact mint and handoff are guarded separately below.
+RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # The permission each job mints is a choice, so APP_JOBS stays hand-kept, but every nightly.yml
 # job that can run under a release environment or reads the release App's credentials must be
-# classified: in APP_JOBS, or here with why it does not mint through the wrapper.
+# classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
+    "nightly-next-pkg": (
+        "signs the pre-warming .pkg; it takes the published variant by actions/download-artifact (RFD 0217), "
+        "which writes nothing to a release, and runs no gh call"
+    ),
     "build-sign-notarize-nightly": (
         "signs and notarizes; its only github.token use is download-run-artifact.py reading the prepared "
         "app artifact, which writes nothing to a release"
@@ -59,6 +66,10 @@ APP_TOKEN_EXEMPT = {
         "the release from git and the manifest store and write the shadow feed; it writes nothing to a release "
         "and sends no github.token"
     ),
+    "generate-nightly-deltas": (
+        "signs the appcast with the Sparkle key on the signer; build-nightly-deltas hands it the base DMGs, so it "
+        "mints no App token and makes no GitHub call (RFD 0217)"
+    ),
     "nightly-next-deltas": (
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
@@ -66,6 +77,34 @@ APP_TOKEN_EXEMPT = {
     "nightly-next-variant-from-r2": (
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
+    ),
+    "admit-nightly-next-source": (
+        "reserves the Nightly build source in R2 with the nightly-next R2 keys under release-next "
+        "(nightly_next_signer_admission.py) and checks the appcasts; it writes nothing to a release"
+    ),
+    "release-unadopted-nightly-next-source": (
+        "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
+        "it writes nothing to a release"
+    ),
+    "admit-manual-nightly-next-source": (
+        "the manual-dispatch twin of admit-nightly-next-source: reserves the build source in R2 with the "
+        "nightly-next R2 keys under release-next; its job token only reads git, and it writes nothing to a release"
+    ),
+    "release-manual-nightly-next-source": (
+        "the manual-dispatch twin of release-unadopted-nightly-next-source: releases that R2 reservation "
+        "after split publication; its job token only reads git, and it writes nothing to a release"
+    ),
+    "upload-live-code-modules": (
+        "uploads the live code module outputs to R2 with the nightly-next R2 keys off the signer (RFD 0217); "
+        "its job token only reads git, and it writes nothing to a release"
+    ),
+    "publish-live-code-variant": (
+        "publishes the notarized live code variant and its module outputs to R2 with the nightly-next R2 keys "
+        "off the signer (RFD 0217); its job token only reads git, and it writes nothing to a release"
+    ),
+    "nightly-next-deltas-publish": (
+        "uploads the signed nightly-next deltas to R2 and gives the live feed item its deltas, off the signer "
+        "(RFD 0217); its job token only reads git, and it writes nothing to a release"
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
@@ -80,12 +119,18 @@ def release_app_jobs(jobs: dict) -> set[str]:
     """Jobs that can hold the release App's credentials: a release environment (or one that cannot
     be resolved), or a read of the credentials in any form (secrets.X, secrets['X'], any case,
     toJSON(secrets), secrets: inherit)."""
-    return (release_environment_jobs(jobs) | unresolved_environment_jobs(jobs)
-            | {name for name, job in jobs.items() if workflow_jobs.reads_secret(job, *RELEASE_APP_SECRETS)})
+    found = set()
+    for name, job in jobs.items():
+        values, unresolved = environment_values(job)
+        # Keep checking every job's secret reads, including release-environment jobs.
+        reads_app = workflow_jobs.reads_secret(job, *RELEASE_APP_SECRETS)
+        if values & RELEASE_ENVIRONMENT_NAMES or unresolved or reads_app:
+            found.add(name)
+    return found
 
 
 def unclassified_app_jobs(jobs: dict) -> set[str]:
-    return release_app_jobs(jobs) - set(APP_JOBS) - set(APP_TOKEN_EXEMPT)
+    return release_app_jobs(jobs) - set(APP_JOBS) - RETRY_DISPATCH_JOBS - set(APP_TOKEN_EXEMPT)
 
 
 APP_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_app_token\.sh --install")
@@ -95,14 +140,38 @@ BUDGET_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_budget_wai
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = workflow_jobs.jobs(NIGHTLY)
+        cls.jobs = workflow_jobs.jobs(workflow_jobs.document(nightly_source()))  # build-nightly-app put back
 
     def test_every_release_app_job_is_classified(self) -> None:
-        self.assertLessEqual({"publish-nightly", "promote-nightly-next"}, release_app_jobs(self.jobs))
+        classified = release_app_jobs(self.jobs)
+        declared = set(APP_JOBS) | RETRY_DISPATCH_JOBS | set(APP_TOKEN_EXEMPT)
+        self.assertLessEqual({"publish-nightly", "promote-nightly-next"}, classified)
         self.assertEqual(set(APP_JOBS) & set(APP_TOKEN_EXEMPT), set())
-        self.assertEqual(unclassified_app_jobs(self.jobs), set())
+        self.assertFalse(RETRY_DISPATCH_JOBS & (set(APP_JOBS) | set(APP_TOKEN_EXEMPT)))
+        self.assertEqual(classified - declared, set())
         # A classified name that no longer holds the credentials is stale.
-        self.assertEqual((set(APP_JOBS) | set(APP_TOKEN_EXEMPT)) - release_app_jobs(self.jobs), set())
+        self.assertEqual(declared - classified, set())
+
+    def test_retry_dispatch_mints_only_its_required_permissions(self) -> None:
+        self.assertEqual(RETRY_DISPATCH_JOBS, {"retry-nightly-next"})
+        steps = self.jobs["retry-nightly-next"]["steps"]
+        mint = [i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"]
+        install = [i for i, step in enumerate(steps) if APP_INSTALL.search(str(step.get("run", "")))]
+        dispatch = [i for i, step in enumerate(steps)
+                    if "scripts/ci/nightly-steps/retry-ask-push-group.sh" in str(step.get("run", ""))]
+        self.assertEqual((len(mint), len(install), len(dispatch)), (1, 1, 1))
+        self.assertLess(mint[0], install[0])
+        self.assertLess(install[0], dispatch[0])
+        step = steps[mint[0]]
+        self.assertIn("actions/create-github-app-token@", step["uses"])
+        self.assertTrue(step.get("continue-on-error"))
+        self.assertEqual(step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
+        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        self.assertEqual({k: v for k, v in step["with"].items() if k.startswith("permission-")},
+                         {"permission-contents": "read", "permission-actions": "write"})
+        self.assertEqual(steps[install[0]]["env"],
+                         {"GH_APP_TOKEN": "${{ steps.retry-gh-app-token.outputs.token }}",
+                          "GH_FALLBACK_TOKEN": "${{ github.token }}"})
 
     def test_a_new_release_app_job_must_be_classified(self) -> None:
         tail = "${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}"
@@ -199,15 +268,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(steps["Prune old nightly release assets"]["env"]["GH_APP_TOKEN"],
                          "${{ steps.gh-app-token.outputs.token }}")
         for name in ("Publish verified nightly release metadata", "Record verified nightly publication"):
-            # nightly-next's GH_TOKEN is already the release App's, with Workflows write.
+            # nightly-next's GH_TOKEN is already the release App's, with Workflows write; #76360 gave the rc
+            # track the same token, so neither mints a second one here.
             self.assertEqual(steps[name]["env"]["GH_APP_TOKEN"],
-                             "${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }}")
+                             "${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' "
+                             "&& steps.gh-app-token.outputs.token || '' }}")
 
     def test_the_wrapper_comes_from_the_workflow_commit(self) -> None:
         for name in APP_JOBS:
             steps = self.jobs[name]["steps"]
             run = next(s["run"] for s in steps if APP_INSTALL.search(str(s.get("run", ""))))
-            if ".publish-tooling/" in run:
+            if any(s.get("id") == "signer-scripts" for s in steps):
+                # A signer job with no checkout (RFD 0217) admits scripts its pool producer packed at
+                # the workflow commit, by the digest that producer reported, into the workspace and
+                # .publish-tooling; with no pack it falls back to the host mirror at github.sha.
+                admit = next(s for s in steps if s.get("id") == "signer-scripts")
+                self.assertIn("WANT_SHA256", admit.get("env", {}), name)
+                self.assertIn('archive -o "$t" "$GITHUB_SHA"', admit["run"], name)
+            elif ".publish-tooling/" in run:
                 # One scripts-only checkout at the workflow commit (test_nightly_cmux_tui_resolve.py
                 # exempts exactly that shape from the build-commit pin).
                 tooling = [s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling"]
@@ -259,6 +337,30 @@ class WorkflowTests(unittest.TestCase):
         # the same way, and one at 511,900 bytes produced no startup failure. The App-token steps are YAML aliases to stay under.
         size = (ROOT / ".github/workflows/nightly.yml").stat().st_size
         self.assertLess(size, 512_000, f"nightly.yml is {size} bytes; GitHub will not start it")
+
+class ReleaseAppClassificationTest(unittest.TestCase):
+    def test_each_job_is_resolved_once_and_all_credential_reads_are_checked(self) -> None:
+        from unittest.mock import patch
+
+        jobs = {
+            "ordinary": {"environment": "pr-media"},
+            "release": {"environment": "RELEASE-NEXT"},
+            "decide": {"environment": "${{ needs.decide.outputs.environment }}"},
+            "unknown": {"environment": "${{ inputs.environment }}"},
+            "matrix": {"environment": "${{ matrix.environment }}",
+                       "strategy": {"matrix": {"environment": ["pr-media", "release"]}}},
+            "bracket": {"steps": [{"with": {"key": "${{ secrets['CMUX_RELEASE_APP_KEY'] }}"}}]},
+            "inherit": {"uses": "./.github/workflows/publish.yml", "secrets": "inherit"},
+        }
+        expected = (release_environment_jobs(jobs) | unresolved_environment_jobs(jobs)
+                    | {name for name, job in jobs.items() if workflow_jobs.reads_secret(job, *RELEASE_APP_SECRETS)})
+        self.assertEqual(expected, set(jobs) - {"ordinary"})
+        with patch.object(workflow_jobs, "environment_values", wraps=workflow_jobs.environment_values) as env, \
+             patch.object(workflow_jobs, "reads_secret", wraps=workflow_jobs.reads_secret) as secrets:
+            self.assertEqual(release_app_jobs(jobs), expected)
+        self.assertEqual(env.call_count, len(jobs))
+        self.assertEqual(secrets.call_count, len(jobs))
+
 
 if __name__ == "__main__":
     unittest.main()

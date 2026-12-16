@@ -109,17 +109,8 @@ public final class IPhoneHostService {
     }
 
     /// Where this app's Chief owner listens (``Dependencies/chief``).
-    public struct ChiefPlacement: Equatable, Sendable {
-        /// `ChiefHome.session` of the app's Chief home.
-        public var session: String
-        /// The owner's socket, once the app is connected to it.
-        public var socket: String?
-
-        public init(session: String, socket: String?) {
-            self.session = session
-            self.socket = socket
-        }
-    }
+    public typealias ChiefPlacement = MobileHostChiefPlacement
+    public typealias DaemonSocketBlocked = MobileHostDaemonSocketBlocked
 
     /// `mobile.allowIPhoneConnections`, as the settings file has it.
     private(set) var allowed = false
@@ -172,7 +163,14 @@ public final class IPhoneHostService {
     @ObservationIgnored private var listing: Task<Void, Never>?
     @ObservationIgnored let supervisor = MobileHostSupervisor()
     /// Pairing requests waiting for the person, and the anti-flood state (Settings > Mobile lists them).
-    internal(set) var prompts = MobileHostPairPrompts()
+    /// hostd hears every change of the waiting set (`pair_asking`): only those phones say "Approve
+    /// this iPhone"; a phone this app lets in by itself (its list still loading, the dev auto-approve,
+    /// Approve Phone Requests Automatically) is only held, so it never asks its person for nothing.
+    internal(set) var prompts = MobileHostPairPrompts() {
+        didSet {
+            if prompts.pending != oldValue.pending { supervisor.setPairAsking(prompts.pending) }
+        }
+    }
     /// Pair requests that came before the paired list was in, answered once it is (``MobileHostHeldPairRequests``).
     @ObservationIgnored var heldPairRequests = MobileHostHeldPairRequests()
     /// The open "Allow … to connect?" dialog: its dialog id and the request it shows.
@@ -223,6 +221,7 @@ public final class IPhoneHostService {
     @ObservationIgnored var hostSocket: String?
     /// Counts the reads of the daemon's state sent to hostd (``sendDaemonReadiness()``).
     @ObservationIgnored var daemonReadinessSerial: UInt64 = 0
+    @ObservationIgnored let chiefFollow = MobileHostChiefFollow() // hostd hears where the Chief owner listens
     /// The next try at this Mac's identity key after the Keychain refused the read, and how many
     /// were refused in a row (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``).
     @ObservationIgnored private var identityRetry: Task<Void, Never>?
@@ -599,6 +598,7 @@ public final class IPhoneHostService {
         followingAppearance?.cancel()
         followingAutoApprove?.cancel()
         followingDaemon?.cancel()
+        chiefFollow.stop()
         approverSync?.stop()
         quietAttention()
         let supervisor = supervisor
@@ -631,13 +631,6 @@ public final class IPhoneHostService {
             do { try await wait.wait(owner: "iphone-host.identity", clock: clock) } catch { return }
             self?.reconcile()
         }
-    }
-
-    /// What `Dependencies.daemonSocket` throws when policy turned cmux-tui's endpoint off: the one
-    /// socket failure the start does not wait out.
-    public nonisolated struct DaemonSocketBlocked: Error, Sendable {
-        public let reason: String
-        public init(reason: String) { self.reason = reason }
     }
 
     /// Starts hostd again after cmux-tui's socket was not there for `key`, after the next
@@ -766,6 +759,7 @@ public final class IPhoneHostService {
                 guard !Task.isCancelled, self?.running == key else { return }
                 self?.hostSocket = cold.socket
                 await self?.sendDaemonReadiness()
+                await self?.chiefFollow.send(dependencies.chief, to: supervisor)
                 let launch = MobileHostLaunch.iPhoneHost(dependencies, executable: executable, account: want, deviceID: deviceID,
                                                          deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(

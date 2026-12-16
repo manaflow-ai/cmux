@@ -1,6 +1,6 @@
 //! `acpmux host self-update`: a Linux host brings its own daemon to the
 //! newest build of a channel (feat-cmux-next) with no Mac pushing it;
-//! `acpmux-update.timer` (`host_auto_update.rs`) runs it every 15 minutes.
+//! `acpmux-update.timer` (`host_auto_update.rs`) runs it every 5 minutes.
 //! Two places name a channel's build. Our build controller (cmuxterm-hq's
 //! `build-fleet`) runs the channel's daemon tests and builds acpmux itself,
 //! and on a pass serves a marker at `{controller}/v1/channels/<channel>`:
@@ -42,7 +42,7 @@ use super::{
     RESTART_WINDOW_ENV, RESTART_WINDOW_FILE, RESTART_WINDOW_SECS, UpdateOptions, build_commit,
     embedded_build, is_own_unit, local_target, update_peer,
 };
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow, bail};
 use futures::future::BoxFuture;
 use serde::Deserialize;

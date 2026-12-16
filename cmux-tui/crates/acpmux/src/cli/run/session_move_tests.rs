@@ -320,7 +320,7 @@ fn a_folder_is_made_on_this_machine_for_a_move_here() {
 fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
+        &crate::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
     );
     let text = error.to_string();
     assert!(text.contains("making the folder on gcp-agent-lane-3 failed"));
@@ -332,7 +332,7 @@ fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
 fn folder_failure_uses_stdout_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut {
+        &crate::hosts::RemoteOut {
             ok: false,
             stdout: "wt: worktree already exists\n".into(),
             stderr: String::new(),
@@ -441,13 +441,15 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         assert_eq!(outcome.preflight.dirty, Some(true));
         assert!(!outcome.moved);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "uncommitted work");
+        assert_eq!(outcome.error.is_some(), expected.is_some());
         if detached {
-            assert!(outcome.error.unwrap().contains("detached HEAD"));
-        } else {
-            assert_eq!(outcome.error.is_some(), expected.is_some());
+            assert!(
+                outcome.cwd.is_some(),
+                "detached checkout dry run should plan a target snapshot checkout"
+            );
         }
         server.await.unwrap();
-        if expected.is_none() && !detached {
+        if expected.is_none() {
             target_server.await.expect("the planned dry run asked the target");
         } else {
             // Refused before a plan: the target was never reached.
@@ -1088,6 +1090,12 @@ async fn a_move_to_an_offline_peer_does_not_wait_out_the_arrival_bound() {
         link_gone(&json!({"peers": [{"name": "x", "link": "authFailed"}]}), "x").as_deref(),
         Some("peer authFailed")
     );
+    // An idle link (nothing used it) is not dialed by the wait's lists: a Mac-to-Mac move to
+    // one waited the whole 5 s, every time (scripts/measure/mac-move-matrix.sh).
+    assert_eq!(
+        link_gone(&json!({"peers": [{"name": "x", "link": "idle"}]}), "x").as_deref(),
+        Some("peer idle")
+    );
     assert_eq!(link_gone(&json!({"peers": [{"name": "x", "link": "connecting"}]}), "x"), None);
     assert_eq!(link_gone(&json!({"peers": []}), "x"), None);
 }
@@ -1235,7 +1243,11 @@ fn from_a_hub_machine_names_its_chats_on_that_machine() {
         as_harness: None,
         send_env: Vec::new(),
     };
-    from_hub_machine(&mut args, "vm-b");
+    let machine = serde_json::json!({"daemonId": "d-b"});
+    assert_eq!(
+        from_hub_machine(&mut args, "vm-b".into(), machine.clone()),
+        ("vm-b".into(), machine)
+    );
     assert_eq!(args.sessions, vec!["vm-b/01a21a8f", "other-host/abc"]);
     assert_eq!(args.from, None);
 }
@@ -1428,3 +1440,6 @@ fn every_push_a_move_makes_for_the_chat_names_its_lane() {
     let lanes: Vec<&str> = lanes.lines().map(|l| l.split('|').next().unwrap_or("")).collect();
     assert_eq!(lanes.iter().filter(|l| **l == "lane-12").count(), 3, "{lanes:?}");
 }
+
+#[path = "session_move_roundtrip_tests.rs"]
+mod roundtrip_tests;

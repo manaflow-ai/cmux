@@ -492,6 +492,12 @@ export type SettleInput = {
    * known no-start retries.
    */
   workerDeployRan?: boolean;
+  /**
+   * Whether the product create failed on the VM provider, not the image: a 503 ServiceUnavailable whose cause is a
+   * provider call that got no response, before any VM existed (smoke-production's `create_unavailable` output,
+   * written by workers/cmux-vm/scripts/smoke-product.ts). Absent counts as not.
+   */
+  createUnavailable?: boolean;
   /** Production's first entry in the deployed commit's wrangler.jsonc. */
   deployedFirst: string;
   /** Production's first entry at the feat-cmux-next tip now. */
@@ -543,6 +549,12 @@ export function settle(s: SettleInput): Settle {
     // a smoke that started and failed, at any step, still rolls back.
     if (s.deploy === "success" && s.smokeRan === false && s.product === "" && s.attempt < ROLLBACK_DEPLOYS)
       return done("retry", `${s.image}'s production smoke never started on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying and smoking the roll again`, s.attempt + 1);
+    // The deploy ran and the smoke's create got the provider's 503 before any VM existed (cloud-native-auto-617b0a89,
+    // 2026-12-14, run 49372874033: `vm-provider.recoverCreateVm (no response)` while journey-production booted the same
+    // image green): nothing booted, so nothing is known against the image. Deploy and smoke it again within the same
+    // bound; a create that failed any other way, or a VM that failed to boot, still rolls back.
+    if (s.deploy === "success" && s.product === "failure" && s.createUnavailable === true && s.bootImage === "" && s.attempt < ROLLBACK_DEPLOYS)
+      return done("retry", `${s.image}'s production smoke create got the provider's 503 before any VM existed on deploy ${s.attempt} of ${ROLLBACK_DEPLOYS} (${seen}); deploying and smoking the roll again`, s.attempt + 1);
     return done("rollback", `${s.image} is not proven in production (${seen})`);
   }
   if (smokeGreen && !s.deployedHas && s.deployedFirst !== "" && s.bootImage === s.deployedFirst)
@@ -987,6 +999,8 @@ async function main(argv: string[]): Promise<number> {
       // --worker-deploy is deploy-production's worker_deploy output (the Worker deploy step's outcome): "" or "skipped"
       // when the step never ran; absent reads as ran.
       workerDeployRan: !["", "skipped"].includes(arg(rest, "--worker-deploy", "unknown")),
+      // --create-unavailable is smoke-production's create_unavailable output: "true" only for the provider's 503.
+      createUnavailable: arg(rest, "--create-unavailable", "") === "true",
       deployedFirst: deployed.prod[0] ?? "",
       tipFirst: tip.prod[0] ?? "",
       tipHas: tip.prod.includes(image) || tip.staging.includes(image),

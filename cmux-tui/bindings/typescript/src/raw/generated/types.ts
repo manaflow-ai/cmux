@@ -784,6 +784,11 @@ export type ListAgentsResult = {
   "agents": Array<AgentRecord>;
 };
 
+export type ListPersonalKnown = {
+  "personal_revision"?: (bigint) | null;
+  "registry_id"?: (string) | null;
+};
+
 export type ListTerminalsResult = {
   "generation": string;
   "registry_id": string;
@@ -804,6 +809,9 @@ export type ListWorkspacesSince = {
   "epoch": string;
   "seq": bigint;
 };
+
+/** Opaque JSON: true to take a snapshot on the first page, false for none, or the snapshot id string the first page named. */
+export type ListWorkspacesSnapshot = JsonValue;
 
 export type LivePane = {
   "active_tab": bigint;
@@ -2074,11 +2082,16 @@ export type Tree = {
   "lines_written_before_read"?: bigint;
   "next"?: bigint;
   "order"?: Array<Id>;
+  "page_tree_revision"?: string;
   "pane_revision"?: bigint;
   "registry_id"?: string;
   "removed"?: Array<Id>;
   "seq"?: bigint;
+  "since_stale"?: boolean;
+  "snapshot"?: string;
+  "snapshot_expired"?: boolean;
   "terminal_revision"?: bigint;
+  "too_large"?: boolean;
   "total"?: bigint;
   "tree_revision"?: string;
   "unchanged"?: boolean;

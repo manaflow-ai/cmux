@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn dib_byte_length_preserves_axis_limits_and_checks_slice_size() {
+    for (width, height, expected) in [
+        (1, 1, Some(4)),
+        (1920, 1080, Some(8_294_400)),
+        (3840, 2160, Some(33_177_600)),
+        (7680, 4320, Some(132_710_400)),
+        (15360, 4320, Some(265_420_800)),
+        (32768, 1, Some(131_072)),
+        (1, 32768, Some(131_072)),
+        (32769, 1, None),
+        (1, 32769, None),
+        (0, 1, None),
+        (1, 0, None),
+        (-1, 1, None),
+        (1, -1, None),
+        (i32::MIN, i32::MAX, None),
+    ] {
+        assert_eq!(dib_byte_len(width, height), expected);
+    }
+    let max_area = 4_294_967_296u64;
+    let expected = usize::try_from(max_area).ok().filter(|&n| n <= isize::MAX as usize);
+    assert_eq!(dib_byte_len(32768, 32768), expected);
+}
+
+#[test]
 fn named_keys_map_to_virtual_keys() {
     assert_eq!(named_vk("return"), Some((0x0D, false)));
     assert_eq!(named_vk("left"), Some((0x25, true)));
@@ -165,4 +190,26 @@ fn arrow_is_blue_inside_white_at_the_edge_and_clear_outside() {
     assert_eq!(px(a.width - 1, 0)[3], 0);
     // Premultiplied: no channel exceeds alpha.
     assert!(a.bgra.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+}
+
+#[test]
+fn fused_bgra_crop_matches_full_conversion_for_all_small_rectangles() {
+    let (width, height) = (5, 4);
+    let bgra: Vec<u8> = (0..(width * height) as u8)
+        .flat_map(|i| [i, i.wrapping_mul(3), 255 - i, i])
+        .collect();
+    let full = bgra_to_rgba(&bgra, width, height, width * 4);
+    for x in 0..=width + 1 {
+        for y in 0..=height + 1 {
+            for w in 0..=width + 1 {
+                for h in 0..=height + 1 {
+                    assert_eq!(
+                        bgra_crop_to_rgba(&bgra, width, height, x, y, w, h),
+                        crop_rgba(&full, width, height, x, y, w, h),
+                        "crop x={x} y={y} w={w} h={h}"
+                    );
+                }
+            }
+        }
+    }
 }

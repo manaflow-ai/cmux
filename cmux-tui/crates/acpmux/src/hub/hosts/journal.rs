@@ -6,6 +6,7 @@
 
 use super::checkpoint::{Checkpoint, FoldInputs, Folds, UNSTARTED};
 use super::*;
+use crate::hub::{stalled_turn::TurnProgress, tap};
 use crate::store::RecordHead;
 use crate::subagents::SubagentTree;
 use std::collections::{HashMap, HashSet};
@@ -538,7 +539,7 @@ impl Hub {
 
 impl Folds {
     /// Every fold steps `head`, as adopting `incarnation` reads it.
-    fn step(
+    pub(super) fn step(
         &mut self,
         head: &RecordHead<'_>,
         incarnation: &str,
@@ -672,12 +673,9 @@ pub(super) struct WorkFold {
     ancestors: HashSet<String>,
     /// permissionId -> the ids of its "allow always" options.
     lasting: HashMap<String, Vec<String>>,
-    /// The canary passes, then the host starts: that host is sandboxed.
-    /// Only the adopted incarnation's own start counts, with the canary of
-    /// the current profile right before it; missing: unsandboxed.
+    /// Only the adopted incarnation's own start counts; missing: unsandboxed.
     canary_passed: bool,
-    /// Which logged updates are a subagent's, as the tap tells them live: by the subagents
-    /// the log itself started, never by an update's own `_meta`.
+    /// Which logged updates are a subagent's, by the subagents the log itself started.
     subagents: SubagentTree,
     /// The `seq` of the record whose head alone gave `last_host_seq`, proven whole at the end.
     host_seq_at: Option<u64>,
@@ -700,10 +698,14 @@ impl WorkFold {
     pub(super) fn new(inputs: &FoldInputs) -> Self {
         let mut fold = Self::default();
         fold.work.unsandboxed = inputs.remote_claude;
-        // The chat's native roots, current and earlier, are never subagents (as the tap seeds
-        // them).
         fold.subagents = inputs.tree();
         fold
+    }
+
+    pub(super) fn prune_answered(&mut self) {
+        if !self.requests.is_empty() && !self.answered.is_empty() {
+            self.requests.retain(|(r, ..)| !self.answered.contains(&r.to_string()));
+        }
     }
 
     fn step(
@@ -821,7 +823,7 @@ impl WorkFold {
                 let field =
                     |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
                 // A carried turn raised to Web before its start was logged keeps it.
-                let raised = work.carry_next.as_ref().is_some_and(|(_, next)| {
+                let raised = work.carry_next.as_ref().is_some_and(|(_, next, _)| {
                     next.get("turnId") == e.msg.get("turnId")
                         && next.get("control").and_then(Value::as_str) == Some("web")
                 });
@@ -848,7 +850,7 @@ impl WorkFold {
                 work.turn_carried = e.msg.get("carried").is_some_and(|c| !c.is_null());
                 work.carry_next = None;
                 work.next_raised = false;
-                work.heard_at = 0;
+                work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -867,7 +869,7 @@ impl WorkFold {
                     }
                 }
                 // A Web steer into a carried turn not started yet (`carried_turn.rs`).
-                if let Some((_, next)) = work.carry_next.as_mut()
+                if let Some((_, next, _)) = work.carry_next.as_mut()
                     && e.msg.get("turnId") == next.get("turnId")
                 {
                     next.set("control", json!(Control::Web.as_str()));
@@ -878,7 +880,7 @@ impl WorkFold {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
                         .or_else(|| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned));
-                    (from.unwrap_or_default(), c.clone())
+                    (from.unwrap_or_default(), c.clone(), e.at)
                 });
                 work.turn = None;
                 work.turn_device = None;
@@ -889,7 +891,7 @@ impl WorkFold {
                 work.compacting = false;
                 // No turn, no turn state: an ended turn's records are not read
                 // (`open_work_reads`), so none of them may outlive it here.
-                work.heard_at = 0;
+                work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -1011,18 +1013,22 @@ impl WorkFold {
                 }
             }
             ("out", "response") if current => {
-                if let Some(id) = e.msg.get("id") {
-                    self.answered.insert(id.to_string());
-                    self.open_request_ids.remove(&id.to_string());
+                if let Some(id) = e.msg.get("id").map(Value::to_string) {
+                    self.open_request_ids.remove(&id);
+                    self.requests.retain(|(r, ..)| *r != id);
+                    self.answered.insert(id);
                 }
             }
             ("in", kind)
                 if current && e.msg.get("id").is_some() && e.msg.get("method").is_some() =>
             {
                 let id = e.msg.get("id").cloned().unwrap_or_default();
-                self.open_request_ids.insert(id.to_string());
-                let params = e.msg.get("params").cloned();
-                self.requests.push((id, kind.to_owned(), params, e.host_seq));
+                let key = id.to_string();
+                let params = (!self.answered.contains(&key)).then(|| e.msg.get("params").cloned());
+                self.open_request_ids.insert(key);
+                if let Some(params) = params {
+                    self.requests.push((id, kind.to_owned(), params, e.host_seq));
+                }
             }
             _ => {}
         }
@@ -1033,36 +1039,41 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
-        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
-        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
-        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
-        // starts where the live one was, not at its last logged chunk.
-        let mux_sign = e.dir == "mux"
-            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
-                || (e.kind == "turn_retrying"
-                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
-        if work.turn.is_some() && mux_sign {
-            work.heard_at = work.heard_at.max(e.at);
+        let Some((_, turn_id, ..)) = work.turn.as_ref() else { return };
+        if e.dir == "mux"
+            && e.msg.get("turnId").and_then(Value::as_str).is_some_and(|id| id != turn_id)
+        {
+            return;
         }
-        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
-            work.heard_at = e.at;
-            if let Some(update) = e.msg.pointer("/params/update") {
-                super::super::stalled_turn::track_tool(&mut work.open_tools, update);
+        // Old heartbeats carry no answer marker. Keep their request window unless the log
+        // independently proves a model answer. New heartbeats preserve the live deadline class.
+        let progress = match (e.dir.as_str(), e.kind.as_str()) {
+            ("mux", "turn_heard") => TurnProgress::ModelAnswered,
+            ("mux", "turn_alive") => e
+                .msg
+                .get("progress")
+                .cloned()
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or(TurnProgress::RequestStarted),
+            _ if tap::logged_harness_beat(&e) => TurnProgress::RequestStarted,
+            _ if tap::logged_from_the_model(&e) => {
+                if let Some(update) = e.msg.pointer("/params/update") {
+                    super::super::stalled_turn::track_tool(&mut work.open_tools, update);
+                }
+                TurnProgress::ModelAnswered
             }
-        }
+            _ => return,
+        };
+        work.turn_activity.at = work.turn_activity.at.max(e.at);
+        work.turn_activity.progress = work.turn_activity.progress.max(progress);
     }
 
-    /// The work recovered, once every record is folded (`scan_failed`: the log could not be read
-    /// to its end), and the `seq` of the record whose head alone gave its `last_host_seq`, which
-    /// the caller proves whole.
-    fn finish(self, scan_failed: bool) -> (OpenWork, Option<u64>) {
+    /// The work recovered once every record is folded, and `host_seq_at` when head-only.
+    fn finish(mut self, scan_failed: bool) -> (OpenWork, Option<u64>) {
+        self.prune_answered();
         let mut work = self.work;
         work.receipts_unproven |= scan_failed || !self.started;
-        work.requests = self
-            .requests
-            .into_iter()
-            .filter(|(id, _, _, _)| !self.answered.contains(&id.to_string()))
-            .collect();
+        work.requests = self.requests;
         work.permissions = self.asked;
         work.ancestor_answers = self.ancestors;
         (work, self.host_seq_at)
@@ -1102,7 +1113,7 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
     match head.dir {
         "mux" => {
             OPEN_WORK_MUX_KINDS.contains(&head.kind)
-                // An open turn's signs the hub logged for it (`open_work`'s `mux_sign`).
+                // An open turn's signs the hub logged for it.
                 || (turn_open && OPEN_TURN_SIGN_KINDS.contains(&head.kind))
         }
         "out" => {

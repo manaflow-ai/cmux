@@ -6223,6 +6223,30 @@
         "required": true
       }
     },
+    "event:sidebar-doc-changed": {
+      "/changes": {
+        "ty": "array",
+        "required": true
+      },
+      "/changes/*": {
+        "ty": "json"
+      },
+      "/event": {
+        "ty": "literal",
+        "required": true,
+        "values": [
+          "\"sidebar-doc-changed\""
+        ]
+      },
+      "/previous_revision": {
+        "ty": "string",
+        "required": true
+      },
+      "/revision": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "event:size-state": {
       "/event": {
         "ty": "literal",
@@ -16104,7 +16128,20 @@
         "ty": "boolean"
       }
     },
-    "request:list-personal": {},
+    "request:list-personal": {
+      "/known": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/known/personal_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
+      "/known/registry_id": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:list-saved-screen-groups": {},
     "request:list-saved-tab-groups": {},
     "request:list-tab-groups": {},
@@ -16168,6 +16205,10 @@
       "/since/seq": {
         "ty": "uint64",
         "required": true
+      },
+      "/snapshot": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:live-auto": {
@@ -25715,6 +25756,9 @@
       "/data/order/*": {
         "ty": "uint64"
       },
+      "/data/page_tree_revision": {
+        "ty": "string"
+      },
       "/data/pane_revision": {
         "ty": "uint64"
       },
@@ -25730,8 +25774,20 @@
       "/data/seq": {
         "ty": "uint64"
       },
+      "/data/since_stale": {
+        "ty": "boolean"
+      },
+      "/data/snapshot": {
+        "ty": "string"
+      },
+      "/data/snapshot_expired": {
+        "ty": "boolean"
+      },
       "/data/terminal_revision": {
         "ty": "uint64"
+      },
+      "/data/too_large": {
+        "ty": "boolean"
       },
       "/data/total": {
         "ty": "uint64"

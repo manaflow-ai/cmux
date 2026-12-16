@@ -28,9 +28,12 @@
 //! poller `acpmux gh-read` uses: one per machine, one budget, ETags, and the daemon's `gh`, so a
 //! wrapper or quota shim on that `gh` sees and routes every read). A wait no daemon answers, a
 //! daemon read GitHub refused (a 4xx: the daemon's login may not see a repository this caller's
-//! token does), or a named `GITHUB_API_URL` reads directly as before, with the token from
-//! `GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`, asked for only then. The API: `GITHUB_API_URL`,
-//! else api.github.com.
+//! token does), or a named `GITHUB_API_URL` reads directly. A direct read sends the caller's own
+//! `GH_TOKEN` or `GITHUB_TOKEN` when one is set (a CI job's token). With neither, it is a `gh api`
+//! call, so whatever `gh` is first on PATH (a quota shim, the person's own `gh`) sees, routes and
+//! counts it: the wait never takes the person's login out of `gh` (`gh auth token`) to call GitHub
+//! behind it. Such raw-token reads were untallied spend on a shared login that no ledger names.
+//! The API: `GITHUB_API_URL`, else api.github.com.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -44,8 +47,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 
 /// Below this many REST calls left the wait slows to [`LOW_WATER_INTERVAL`].
 pub const LOW_WATER: u64 = 200;
@@ -270,6 +273,8 @@ pub struct Counts {
     pub not_modified: u64,
     /// Reads the daemon answered (its poller's own counters say what GitHub charged for them).
     pub daemon: u64,
+    /// Direct reads sent as `gh api` (no caller token): `gh` and anything wrapping it count them.
+    pub gh: u64,
 }
 
 /// The daemon's `_acpmux/github/read`: a `repos/OWNER/REPO/...` path and `freshSecs` in, the
@@ -289,7 +294,8 @@ pub fn daemon_read(client: Arc<crate::client::Client>) -> DaemonRead {
 pub struct Reader {
     http: reqwest::Client,
     api: String,
-    /// The direct read's token; asked for (`gh auth token`) only when a read first goes direct.
+    /// The direct read's token: the caller's `GH_TOKEN` or `GITHUB_TOKEN`, read when a read first
+    /// goes direct. None then: the direct read is `gh api` ([`Reader::gh_get`]).
     token: Option<String>,
     cache: Cache,
     /// The daemon's read, while it answers; gone after a refusal that is not a spent budget.
@@ -344,8 +350,8 @@ impl Reader {
         })
     }
 
-    /// A reader whose reads go through the daemon first; the direct read is the fallback, its
-    /// token asked for only if a read falls back.
+    /// A reader whose reads go through the daemon first; the direct read is the fallback, with the
+    /// caller's env token or else through `gh api`.
     pub fn with_daemon(api: String, cache: Cache, daemon: DaemonRead) -> Result<Self> {
         let mut reader = Self::new(api, String::new(), cache)?;
         reader.token = None;
@@ -421,9 +427,11 @@ impl Reader {
 
     async fn direct_get(&mut self, path: &str) -> Result<Read> {
         if self.token.is_none() {
-            self.token = Some(token().await?);
+            self.token = env_token();
         }
-        let token = self.token.clone().unwrap_or_default();
+        let Some(token) = self.token.clone() else {
+            return self.gh_get(path).await;
+        };
         let url = format!("{}{path}", self.api);
         let cached = self.cache.get(&url);
         let mut request = self
@@ -474,6 +482,58 @@ impl Reader {
         let changed = cached.is_none_or(|(_, old)| old != body);
         Ok(Read::Body { body, changed })
     }
+
+    /// The direct read with no caller token: `gh api PATH`, so the `gh` on PATH (a quota shim that
+    /// routes it onto an App and counts it, or the person's own `gh`) makes the call. A refusal
+    /// for a limit (GitHub's, or a shim's) backs off like a spent daemon budget.
+    async fn gh_get(&mut self, path: &str) -> Result<Read> {
+        let mut args = vec!["api".to_owned()];
+        if let Some(host) = gh_hostname(&self.api) {
+            args.extend(["--hostname".to_owned(), host]);
+        }
+        args.extend([
+            path.trim_start_matches('/').to_owned(),
+            "-H".to_owned(),
+            "Accept: application/vnd.github+json".to_owned(),
+        ]);
+        let mut command = tokio::process::Command::new("gh");
+        command
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(REQUEST_TIMEOUT, command.output())
+            .await
+            .map_err(|_| anyhow!("gh api {path}: no answer within {}s", REQUEST_TIMEOUT.as_secs()))?
+            .with_context(|| {
+                format!("gh api {path}: run `gh` (sign in with `gh auth login`, or set GH_TOKEN)")
+            })?;
+        self.counts.gh = self.counts.gh.saturating_add(1);
+        if !output.status.success() {
+            let text = String::from_utf8_lossy(&output.stderr).to_string();
+            let lower = text.to_ascii_lowercase();
+            if lower.contains("rate limit")
+                || lower.contains("gh-quota: refused")
+                || is_secondary_limit(&lower)
+            {
+                return Ok(Read::Throttled(daemon_backoff(&text).unwrap_or(DAEMON_SPENT_BACKOFF)));
+            }
+            bail!("gh api {path}: {}", text.trim().chars().take(200).collect::<String>());
+        }
+        let body: Value = serde_json::from_slice(&output.stdout)
+            .with_context(|| format!("gh api {path}: body"))?;
+        let changed = self.seen.get(path) != Some(&body);
+        self.seen.insert(path.to_owned(), body.clone());
+        Ok(Read::Body { body, changed })
+    }
+}
+
+/// The `--hostname` a `gh api` call needs for API: none for api.github.com, else the named
+/// API's host (GitHub Enterprise: `https://HOST/api/v3`).
+fn gh_hostname(api: &str) -> Option<String> {
+    let host = api.split_once("://").map_or(api, |(_, rest)| rest).split('/').next()?;
+    (!host.is_empty() && host != "api.github.com").then(|| host.to_owned())
 }
 
 /// How long to wait when the daemon refused a read because this machine's GitHub budget is spent
@@ -484,6 +544,7 @@ fn daemon_backoff(text: &str) -> Option<Duration> {
         return None;
     }
     let secs = text
+        // retry-prompt-ok: parses the daemon's own refusal text for its back-off; nothing here is shown to a person
         .split("retry after ")
         .nth(1)
         .and_then(|rest| rest.split('s').next())
@@ -719,17 +780,14 @@ async fn run_bounded(program: &str, args: &[&str], dir: Option<&Path>) -> Option
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-async fn token() -> Result<String> {
-    for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
-        if let Ok(value) = std::env::var(name)
-            && !value.trim().is_empty()
-        {
-            return Ok(value.trim().to_owned());
-        }
-    }
-    run_bounded("gh", &["auth", "token"], None).await.filter(|t| !t.is_empty()).ok_or_else(|| {
-        AppError::usage("no GitHub token: set GH_TOKEN, or sign in with `gh auth login`").into()
-    })
+/// The caller's own token (`GH_TOKEN`, else `GITHUB_TOKEN`). Never `gh auth token`: with none,
+/// the direct read goes through `gh` itself ([`Reader::gh_get`]).
+fn env_token() -> Option<String> {
+    ["GH_TOKEN", "GITHUB_TOKEN"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .map(|value| value.trim().to_owned())
+        .find(|value| !value.is_empty())
 }
 
 pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
@@ -765,7 +823,11 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     };
     let mut reader = match daemon {
         Some(daemon) => Reader::with_daemon(api, cache, daemon)?,
-        None => Reader::new(api, token().await?, cache)?,
+        None => {
+            let mut reader = Reader::new(api, String::new(), cache)?;
+            reader.token = env_token();
+            reader
+        }
     };
     let started = Instant::now();
     let outcome = wait(
@@ -796,15 +858,16 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
             "note": note, "failed": failures.iter().map(failed::Failure::json).collect::<Vec<_>>(),
             "waitedSecs": started.elapsed().as_secs(),
             "requests": counts.requests, "notModified": counts.not_modified,
-            "daemonReads": counts.daemon,
+            "daemonReads": counts.daemon, "ghReads": counts.gh,
         }));
     } else {
         let at =
             sha.as_deref().map(|s| format!(" at {}", s.get(..12).unwrap_or(s))).unwrap_or_default();
         println!(
-            "{repo} {} {id}{at}: {verdict}: {note} ({} reads through the daemon, {} direct requests, {} answered free by ETag)",
+            "{repo} {} {id}{at}: {verdict}: {note} ({} reads through the daemon, {} through gh, {} direct requests, {} answered free by ETag)",
             kind_name(args.kind),
             counts.daemon,
+            counts.gh,
             counts.requests,
             counts.not_modified
         );

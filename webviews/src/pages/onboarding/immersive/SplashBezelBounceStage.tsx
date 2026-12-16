@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
+import type { Strings } from "../../shared/i18n";
 import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
+import { tr } from "./immStrings";
 import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
-import { Tooltip } from "../../../ui/Tooltip";
 
 const DEFAULT_SIDEBAR_METRICS: SplashSidebarMetrics = {
   dividerX: 240,
@@ -119,7 +120,7 @@ interface GlyphParticle {
   y0: number;
   x: number;
   y: number;
-  rgb: [number, number, number];
+  rgbPrefix: string;
   kind: "prompt" | "chevron" | "wordmark" | "sub" | "shortcut";
   rowIdx: number;
   fontWeight: number;
@@ -158,6 +159,23 @@ interface SplashLayout {
   ctaTop: number;
 }
 
+// How the page's load went, on the page's own clock (ms from its navigation start), for the app's timing log.
+function pageLoadReport(stageMountMs: number, introAskMs: number, introBeginMs: number): Record<string, number> {
+  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  const resources = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+  const early = resources.filter((entry) => entry.startTime < stageMountMs);
+  return {
+    navStartEpochMs: performance.timeOrigin,
+    navResponseEndMs: Math.round(nav?.responseEnd ?? -1),
+    navDclMs: Math.round(nav?.domContentLoadedEventEnd ?? -1),
+    resCount: early.length,
+    resEndMs: Math.round(early.reduce((latest, entry) => Math.max(latest, entry.responseEnd), 0)),
+    stageMountMs: Math.round(stageMountMs),
+    introAskMs: Math.round(introAskMs),
+    introBeginMs: Math.round(introBeginMs),
+  };
+}
+
 function computeSplashLayout(
   vw: number,
   vh: number,
@@ -167,6 +185,16 @@ function computeSplashLayout(
   splashSidebarWidth: number | undefined,
   splashTabBarHeight: number | undefined,
 ): SplashLayout {
+  const fallbackTop = Math.round(Math.min(144, Math.max(108, (vh - safe.top) * 0.125)));
+  const fallbackBot = Math.round(Math.min(126, Math.max(98, (vh - safe.top) * 0.11)));
+  const fallbackRawH = Math.max(440, vh - safe.top - fallbackTop - fallbackBot - 24);
+  const fallbackSide = Math.max(24, Math.min(140, Math.round(vw * 0.06)));
+  const fallbackMaxW = Math.max(920, vw - fallbackSide * 2);
+  const fallbackW = Math.round(
+    Math.min(2480, Math.min(fallbackMaxW, Math.max(Math.min(fallbackMaxW, 1280), Math.round(fallbackRawH * 2.02)))),
+  );
+  const fallbackH = Math.round(Math.min(fallbackRawH, Math.max(440, fallbackW / 1.48)));
+
   const showcase =
     showcaseRect && showcaseRect.width > 300 && showcaseRect.height > 200
       ? {
@@ -176,10 +204,10 @@ function computeSplashLayout(
           height: showcaseRect.height,
         }
       : {
-          x: Math.round((vw - Math.min(1280, Math.max(960, vw * 0.86))) / 2),
-          y: Math.round(safe.top + 120),
-          width: Math.round(Math.min(1280, Math.max(960, vw * 0.86))),
-          height: Math.round(Math.max(440, vh - safe.top - safe.bottom - 240)),
+          x: Math.round((vw - fallbackW) / 2),
+          y: Math.round(safe.top + fallbackTop + 12 + (fallbackRawH - fallbackH) * 0.5),
+          width: fallbackW,
+          height: fallbackH,
         };
 
   const hasRealSplashRect = splashWindowRect && splashWindowRect.width > 300 && splashWindowRect.height > 200;
@@ -195,21 +223,23 @@ function computeSplashLayout(
   } else {
     const visH = Math.max(480, vh - safe.top - safe.bottom);
     const aspect = showcase.width / Math.max(1, showcase.height);
-    const maxW = Math.min(920, Math.max(760, showcase.width * 0.72));
-    const maxH = Math.min(492, Math.max(380, visH - 284));
+    const headerReserve = 178;
+    const footerReserve = 112;
+    const maxW = Math.min(1680, Math.max(760, showcase.width * 0.72));
+    const maxH = Math.min(920, Math.max(380, Math.min(showcase.height * 0.74, visH - headerReserve - footerReserve)));
     const width = Math.round(Math.min(maxW, maxH * aspect));
     const height = Math.round(width / aspect);
-    const minTop = safe.top + 178;
-    const maxTop = Math.max(minTop, vh - safe.bottom - height - 110);
-    const idealTop = Math.round(vh * 0.54 - height / 2 + 12);
+    const minTop = safe.top + headerReserve;
+    const maxTop = Math.max(minTop, vh - safe.bottom - height - footerReserve);
+    const idealTop = Math.round(minTop + (maxTop - minTop) * 0.5);
     const top = Math.round(Math.max(minTop, Math.min(maxTop, idealTop)));
     win = { x: Math.round((vw - width) / 2), y: top, width, height };
   }
 
-  // Exact OG `v74` compact cmux terminal window (`~584x358`) for `~ % cmux welcome` & bezel-bounce physics
+  // Exact compact cmux terminal window scaling proportionally on large displays
   // (matches `SplashStageGeometry.terminalRectAppKit` in Swift to 0.0 px; zero PNG images).
-  const introW = Math.round(Math.min(584, Math.max(500, win.width * 0.66)));
-  const introH = Math.round(Math.min(358, Math.max(326, win.height * 0.76)));
+  const introW = Math.round(Math.min(780, Math.max(500, win.width * 0.64)));
+  const introH = Math.round(Math.min(478, Math.max(326, Math.min(win.height * 0.74, introW * 0.613))));
   const introBox = {
     x: Math.round(win.x + (win.width - introW) / 2),
     y: Math.round(win.y + (win.height - introH) / 2),
@@ -242,56 +272,37 @@ function computeSplashLayout(
   };
 }
 
-// Splash timeline (ms): Warm arrival -> Real-time typing (`~ % cmux welcome`, 1246ms WAV) ->
-// Return & print -> Domino text break (952ms WAV) -> Sidebar (`⌘ B`) -> Logo slice ->
-// Expand & Crossfade directly onto the ONE real live 3-pane `cmux` NSWindow (zero PNG swaps).
-const TYPE_START_AT = 220;
-const TYPE_KEY_OFFSETS_MS = [10, 148, 245, 387, 464, 714, 795, 888, 963, 1042, 1123, 1189];
-const RETURN_AT = TYPE_START_AT + 1280; // 1500 (34ms clean breath after 1246ms `typing-splash.wav`)
-const PRINT_START_AT = RETURN_AT + 50; // 1550
-const BREAK_STARTED_AT = PRINT_START_AT + 710; // 2260 (exact v88 welcome banner read beat)
-const BEZEL_HIT_AT = BREAK_STARTED_AT + 250; // 2510 (exact v88 impact at 250ms peak of `text-break.wav`)
-const CHEV_LIFT_AT = BREAK_STARTED_AT + 600; // 2860
-const VESSEL_IN_AT = BREAK_STARTED_AT + 700; // 2960
-const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 740; // 3000 (right as `text-break.wav` dominoes drop to quiet settle)
-const SIDEBAR_OPEN_DUR = 360; // 3000 -> 3360
-const ARRIVE_AT = BREAK_STARTED_AT + 1080; // 3340 (logo `::` lands in 54x54 vessel)
-const SLICE_START_AT = ARRIVE_AT + 20; // 3360 (148ms cleanly after 952ms `text-break.wav` finishes)
+// Splash timeline (ms): Clean terminal shell -> Prompt wakes with angelic breath & cursor blinks ->
+// Frame-locked typing (`~ % cmux welcome`) -> Return & shimmer print -> Clean read beat ->
+// Domino text break (952ms WAV) -> Sidebar -> Logo slice -> Real live 3-pane `cmux` NSWindow.
+const CURSOR_BLINK_TIMES_MS = [20, 420] as const;
+const TYPE_START_AT = 760; // 0..300ms: v88 Cmaj9 glass chord bloom; 300..760ms: crisp cursor flicker before typing
+const TYPE_KEY_OFFSETS_MS = [0, 95, 185, 290, 410, 585, 675, 760, 850, 935, 1025, 1110];
+const RETURN_AT = TYPE_START_AT + 1190; // 2290 (80ms crisp breath after final `e`)
+const PRINT_START_AT = RETURN_AT + 90; // 2380 (cursor drops to col 0 for 90ms before banner draws)
+const BREAK_STARTED_AT = PRINT_START_AT + 900; // 3280 (clean breathable read beat on drawn welcome banner)
+// A stage that joined the app's opening terminal waits here, on the printed banner, until the app has it on screen.
+const JOIN_HOLD_AT = BREAK_STARTED_AT - 30;
+const CHEV_LIFT_AT = BREAK_STARTED_AT + 640; // 4120
+const VESSEL_IN_AT = BREAK_STARTED_AT + 740; // 4220
+const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 800; // 4280 (as `text-break.wav` dominoes settle cleanly)
+const SIDEBAR_OPEN_DUR = 380; // 4280 -> 4660
+const ARRIVE_AT = BREAK_STARTED_AT + 1140; // 4620 (logo `::` lands in 54x54 vessel)
+const SLICE_START_AT = ARRIVE_AT + 30; // 4650 (cleanly after 952ms `text-break.wav` finishes)
 const SLICE_DUR = 360;
-const SLICE_END_AT = SLICE_START_AT + SLICE_DUR; // 3720
-const GUI_AT = ARRIVE_AT + 80; // 3420
-const EXPAND_HERO_AT = SIDEBAR_OPEN_AT + 380; // 3380 (terminal+sidebar grows to exact `splashRect`)
-const EXPAND_HERO_DUR = 400; // 3380 -> 3780
+const SLICE_END_AT = SLICE_START_AT + SLICE_DUR; // 5010
+const GUI_AT = ARRIVE_AT + 90; // 4710
+const EXPAND_HERO_AT = SIDEBAR_OPEN_AT + 420; // 4700 (terminal+sidebar grows to exact `splashRect`)
+const EXPAND_HERO_DUR = 420; // 4700 -> 5120
 // Reveal real window ONLY AFTER `expandU === 1.0` so outer frame and sidebar are 100% settled at 0.0 px.
-const WINDOW_ARRIVE_AT = EXPAND_HERO_AT + EXPAND_HERO_DUR; // 3780
+const WINDOW_ARRIVE_AT = EXPAND_HERO_AT + EXPAND_HERO_DUR; // 5120
 const WINDOW_ARRIVE_DUR = 0; // instant behind opaque CSS shell, then shell crossfades 1->0 over 280ms
-const CROSSFADE_START_AT = WINDOW_ARRIVE_AT + 16; // 3796
-const CROSSFADE_DUR = 280; // 3796 -> 4076
-const CTA_AT = CROSSFADE_START_AT + CROSSFADE_DUR + 24; // 4100
-const SPLASH_IDLE_AT = CTA_AT + 320; // 4420
-const GET_STARTED_AT = SPLASH_IDLE_AT + 40; // 4460
-const SHOWCASE_EXPAND_AT = GET_STARTED_AT + 40; // 4500
-const SHOWCASE_EXPAND_DUR = 440; // 4500 -> 4940
-const BLANK_AT = SHOWCASE_EXPAND_AT + SHOWCASE_EXPAND_DUR; // 4940
-const PROMPT_AT = BLANK_AT + 160; // 5100
-const WORK_AT = PROMPT_AT + 520; // 5620
-const READ_AT = WORK_AT + 500; // 6120
-const SCRUB_END_AT = READ_AT + 440; // 6560
+const CROSSFADE_START_AT = WINDOW_ARRIVE_AT + 20; // 5140
+const CROSSFADE_DUR = 280; // 5140 -> 5420
+const CTA_AT = CROSSFADE_START_AT + CROSSFADE_DUR + 30; // 5450
+const SPLASH_IDLE_AT = CTA_AT + 320; // 5770
 
 const PHYSICS_STEP_MS = 1000 / 120;
-
-const SCRUB_MARKERS: Array<{ label: string; t: number }> = [
-  { label: "Type", t: TYPE_START_AT },
-  { label: "Break", t: BREAK_STARTED_AT },
-  { label: "Sidebar", t: SIDEBAR_OPEN_AT },
-  { label: "Expand", t: EXPAND_HERO_AT },
-  { label: "App", t: CROSSFADE_START_AT },
-  { label: "CTA", t: CTA_AT },
-  { label: "1.0x", t: BLANK_AT },
-  { label: "End", t: SCRUB_END_AT },
-];
-
-const PLAYBACK_SPEEDS = [0.1, 0.25, 0.5, 1] as const;
 
 function typedCharCountAt(t: number): number {
   let count = 0;
@@ -315,55 +326,45 @@ function sliceStateAt(t: number): { active: boolean; done: boolean; xTopPct: num
 export function SplashBezelBounceStage({
   state,
   send,
+  ask,
+  strings,
   dots,
-  onScrubTopChromeHiddenChange,
+  onSplashIdleChange,
 }: {
   state: ImmersivePayload;
   send: (action: string, extra?: Record<string, unknown>) => void;
+  /** As `send`, with the app's reply. */
+  ask?: (action: string, extra?: Record<string, unknown>) => Promise<unknown>;
+  strings?: Strings;
   dots: ReactNode;
-  onScrubTopChromeHiddenChange?: (hidden: boolean) => void;
+  onSplashIdleChange?: (idle: boolean) => void;
 }) {
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== "undefined" ? window.innerWidth : 1440,
     h: typeof window !== "undefined" ? window.innerHeight : 900,
   }));
-  const [localReplay, setLocalReplay] = useState(0);
-
-  const [scrubberOpen, setScrubberOpen] = useState(true);
-  const [scrubberPlaying, setScrubberPlaying] = useState(true);
-  const [scrubberSpeed, setScrubberSpeed] = useState<number>(1);
-  const [scrubberTimeMs, setScrubberTimeMs] = useState(0);
-
-  const playingRef = useRef(scrubberPlaying);
-  playingRef.current = scrubberPlaying;
-  const speedRef = useRef(scrubberSpeed);
-  speedRef.current = scrubberSpeed;
-  const playTargetRef = useRef<number>(SPLASH_IDLE_AT);
-  const scrubbingRef = useRef(false);
   const simTRef = useRef(0);
-  const seekFnRef = useRef<((targetMs: number, fromUserScrub?: boolean) => void) | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const introShadowRef = useRef<HTMLDivElement | null>(null);
   const introTermRef = useRef<HTMLDivElement | null>(null);
-  const introTermBarRef = useRef<HTMLDivElement | null>(null);
   const introDotsRef = useRef<HTMLDivElement | null>(null);
+  const introDotYRef = useRef<HTMLSpanElement | null>(null);
+  const introDotGRef = useRef<HTMLSpanElement | null>(null);
   const introSidebarRef = useRef<HTMLDivElement | null>(null);
-  const introSidebarInnerRef = useRef<HTMLDivElement | null>(null);
   const introTabGroupRef = useRef<HTMLDivElement | null>(null);
-  const windowRimRef = useRef<HTMLDivElement | null>(null);
+  const windowRimTopRef = useRef<HTMLDivElement | null>(null);
+  const heroFrameRef = useRef<HTMLDivElement | null>(null);
   const iconVesselRef = useRef<HTMLDivElement | null>(null);
   const iconImgRef = useRef<HTMLImageElement | null>(null);
   const logoRef = useRef<HTMLDivElement | null>(null);
   const wordmarkRef = useRef<HTMLHeadingElement | null>(null);
   const taglineRef = useRef<HTMLParagraphElement | null>(null);
-  const onScrubChromeRef = useRef(onScrubTopChromeHiddenChange);
-  onScrubChromeRef.current = onScrubTopChromeHiddenChange;
+  const onSplashIdleRef = useRef(onSplashIdleChange);
+  onSplashIdleRef.current = onSplashIdleChange;
   const ctaDockRef = useRef<HTMLDivElement | null>(null);
   const ctaBtnRef = useRef<HTMLButtonElement | null>(null);
   const dotsWrapRef = useRef<HTMLDivElement | null>(null);
-  const keyHudRef = useRef<HTMLDivElement | null>(null);
-  const keyHudKeysRef = useRef<HTMLSpanElement | null>(null);
-  const keyHudLabelRef = useRef<HTMLSpanElement | null>(null);
 
   const expanding = state.isExpandingFromSplash;
   const expandingRef = useRef(expanding);
@@ -374,6 +375,13 @@ export function SplashBezelBounceStage({
   audioReadyRef.current = state.splashAudioReady !== false;
   const sendRef = useRef(send);
   sendRef.current = send;
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const nativeCuesRef = useRef(state.splashNativeCues);
+  nativeCuesRef.current = state.splashNativeCues;
+  const leadInRef = useRef(state.splashLeadIn === true);
+  leadInRef.current = state.splashLeadIn === true;
 
   const safeTop = state.safeInsets.top;
   const safeBottom = state.safeInsets.bottom;
@@ -388,6 +396,8 @@ export function SplashBezelBounceStage({
   const swW = state.splashWindowRect?.width ?? 0;
   const swH = state.splashWindowRect?.height ?? 0;
   const sbMetrics = state.splashSidebarMetrics ?? DEFAULT_SIDEBAR_METRICS;
+  const sbMetricsRef = useRef(sbMetrics);
+  sbMetricsRef.current = sbMetrics;
   const swSide =
     state.splashSidebarMetrics && state.splashSidebarMetrics.dividerX > 40
       ? state.splashSidebarMetrics.dividerX
@@ -438,26 +448,6 @@ export function SplashBezelBounceStage({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  useEffect(() => {
-    if (expanding) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "BUTTON")) {
-        return;
-      }
-      e.preventDefault();
-      if (simTRef.current >= SPLASH_IDLE_AT - 1 && !playingRef.current) {
-        playTargetRef.current = SCRUB_END_AT;
-        setScrubberPlaying(true);
-      } else {
-        setScrubberPlaying((p) => !p);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanding]);
-
   // Starts IMMEDIATELY at t = 0ms on the dark studio backdrop so the `cmux welcome` intro and
   // particle break-apart run while the hidden real 3-pane `webapp` window prepares in RAM.
   useEffect(() => {
@@ -471,7 +461,7 @@ export function SplashBezelBounceStage({
     const ty = curLayout.targetIconY;
 
     const rand = mulberry32(17441);
-    const fontSize = Math.round(Math.max(10.5, Math.min(11.5, r.height / 32)) * 2) / 2;
+    const fontSize = Math.round(Math.max(10.5, Math.min(13.5, r.height / 32)) * 2) / 2;
     const termFontFamily = `ui-monospace, "SF Mono", Menlo, monospace`;
     const measureCtx = canvasRef.current?.getContext("2d");
     let charW = fontSize * 0.602;
@@ -480,7 +470,6 @@ export function SplashBezelBounceStage({
       const measured = measureCtx.measureText("M").width;
       if (measured > 4) charW = measured;
     }
-    const optScale = win.width / Math.max(1, show.width);
     const termBarH = 42;
     const lineH = Math.round(fontSize * 1.38);
     const padLeft = Math.round(r.x + 24);
@@ -514,7 +503,7 @@ export function SplashBezelBounceStage({
         y0,
         x: cellCenterX,
         y: y0,
-        rgb,
+        rgbPrefix: `rgba(${rgb[0]},${rgb[1]},${rgb[2]},`,
         kind,
         rowIdx,
         fontWeight,
@@ -621,6 +610,7 @@ export function SplashBezelBounceStage({
     const stepBreakPhysics = (dtSec: number, sinceBreakMs: number) => {
       for (const p of particles) {
         if (p.role === "drop") {
+          if (p.alpha <= 0.01) continue;
           const localMs = sinceBreakMs - p.delay;
           if (localMs <= 0) continue;
           p.vy += 1260 * dtSec;
@@ -713,47 +703,11 @@ export function SplashBezelBounceStage({
       }
     };
 
-    let lastScrubKey = "";
-    let lastChromeHidden = false;
-    const syncNativeScrub = (t: number, force = false) => {
-      if (expandingRef.current) return;
-      const inScrub = t >= SHOWCASE_EXPAND_AT;
-      const rawScale = easeOutQuad(clamp01((t - SHOWCASE_EXPAND_AT) / SHOWCASE_EXPAND_DUR));
-      const scaleProgress = Math.round(rawScale * 1000) / 1000;
-      const hudAlpha =
-        t >= SHOWCASE_EXPAND_AT + 160
-          ? Math.round(easeOutCubic(clamp01((t - (SHOWCASE_EXPAND_AT + 160)) / 220)) * 100) / 100
-          : 0;
-      const beat1Phase = !inScrub
-        ? -1
-        : t < PROMPT_AT
-          ? 0
-          : t < WORK_AT
-            ? 1
-            : t < READ_AT
-              ? 2
-              : t < READ_AT + 240
-                ? 3
-                : 4;
-
-      const chromeHidden = hudAlpha > 0.05;
-      if (chromeHidden !== lastChromeHidden) {
-        lastChromeHidden = chromeHidden;
-        onScrubChromeRef.current?.(chromeHidden);
-      }
-
-      const key = `${inScrub ? 1 : 0}:${scaleProgress.toFixed(3)}:${hudAlpha.toFixed(2)}:${beat1Phase}`;
-      if (!force && key === lastScrubKey) return;
-      lastScrubKey = key;
-      sendRef.current("scrubSplashTransition", {
-        active: inScrub,
-        appVisible: t >= WINDOW_ARRIVE_AT,
-        scaleProgress,
-        blankAlpha: 0,
-        hudAlpha,
-        beat1Phase,
-      });
-    };
+    let lastDomStateKey = "";
+    let lastTermBoundsKey = "";
+    let lastSidebarSizeKey = "";
+    let heroFrameBoundsKey = "";
+    let ctaReadySent = false;
 
     const updateDOMAt = (t: number) => {
       // During native Get Started expansion, leave Splash overlay DOM elements untouched so native
@@ -761,108 +715,132 @@ export function SplashBezelBounceStage({
       // single-frame DOM opacity snap!
       if (expandingRef.current) return;
 
-      const inScrubTransition = t >= GET_STARTED_AT;
-      const chromeExitU = easeOutCubic(clamp01((t - (GET_STARTED_AT + 40)) / 140));
+      const sideU = easeOutCubic(clamp01((t - SIDEBAR_OPEN_AT) / SIDEBAR_OPEN_DUR));
+      const rawExpand = clamp01((t - EXPAND_HERO_AT) / EXPAND_HERO_DUR);
+      const expandU = easeOutCubic(rawExpand);
+      const crossfadeU = easeOutCubic(clamp01((t - CROSSFADE_START_AT) / CROSSFADE_DUR));
+      const sl = sliceStateAt(t);
+      const vOp = clamp01((t - VESSEL_IN_AT) / 220);
+      const vScale = 0.92 + 0.08 * easeOutCubic(clamp01((t - VESSEL_IN_AT) / 280));
+      const wOp = easeOutCubic(clamp01((t - (GUI_AT + 30)) / 240));
+      const tOp = easeOutCubic(clamp01((t - (GUI_AT + 70)) / 240));
+      const cOp = easeOutCubic(clamp01((t - CTA_AT) / 260));
+      const m = sbMetricsRef.current;
+      const tlKey = `${m.trafficLightSize ?? 0},${m.trafficLightLeft ?? 0},${m.trafficLightTop ?? 0},${m.trafficLightGap ?? 0}`;
+      const domStateKey = `${sideU.toFixed(4)}|${expandU.toFixed(4)}|${crossfadeU.toFixed(3)}|${sl.active ? `${sl.xTopPct.toFixed(1)},${sl.xBotPct.toFixed(1)}` : sl.done ? "d" : "0"}|${vOp.toFixed(3)}|${vScale.toFixed(4)}|${wOp.toFixed(3)}|${tOp.toFixed(3)}|${cOp.toFixed(3)}|${tlKey}`;
+      if (domStateKey === lastDomStateKey) return;
+      lastDomStateKey = domStateKey;
 
       // 0. Terminal -> Sidebar (`⌘ B`) -> Expand to exact `splashRect` -> Crossfade onto real 3-pane window.
-      //    All sidebar & traffic-light chrome renders at exact `1.00x` AppKit metrics scaled by
-      //    `optScale = win.width / show.width` so every element aligns to < 1 px during crossfade.
+      //    All sidebar, tab group, shadow, and traffic-light motion stays GPU-composited (`transform`/`opacity`)
+      //    so 120Hz playback never triggers live shadow re-blurring or child layout thrash.
+      const introShadow = introShadowRef.current;
       const introTerm = introTermRef.current;
-      const introTermBar = introTermBarRef.current;
       const introDots = introDotsRef.current;
       const introSidebar = introSidebarRef.current;
-      const introSidebarInner = introSidebarInnerRef.current;
       const introTabGroup = introTabGroupRef.current;
-      const sideU = easeOutCubic(clamp01((t - SIDEBAR_OPEN_AT) / SIDEBAR_OPEN_DUR));
-      const expandU = easeOutCubic(clamp01((t - EXPAND_HERO_AT) / EXPAND_HERO_DUR));
-      const crossfadeU = easeOutCubic(clamp01((t - CROSSFADE_START_AT) / CROSSFADE_DUR));
       const curOptScale = win.width / Math.max(1, show.width);
-      // Render compact terminal at crisp 1.00x real cmux look while typing, then smoothly
-      // interpolate chrome scale (`1.00 -> curOptScale`) during `EXPAND_HERO` so the sidebar
-      // and traffic lights land within < 1 px of the real scaled window at `expandU === 1`.
       const chromeScale = 1 + (curOptScale - 1) * expandU;
       const scaledSidebarW = curLayout.sidebarWidth * chromeScale;
-      const curSidebarW = scaledSidebarW * sideU;
       const curTermW = r.width + (win.width - r.width) * expandU;
       const curTermH = r.height + (win.height - r.height) * expandU;
       const curTermX = r.x + (win.x - r.x) * expandU;
       const curTermY = r.y + (win.y - r.y) * expandU;
+      const curRadius = 15 + (16 * curOptScale - 15) * expandU;
+      const termOp = 1 - crossfadeU;
+      const termVis = termOp <= 0.001 ? "hidden" : "visible";
 
+      if (introShadow) {
+        const sx = curTermW / Math.max(1, r.width);
+        const sy = curTermH / Math.max(1, r.height);
+        introShadow.style.transform = `translate3d(${curTermX.toFixed(2)}px, ${curTermY.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
+        introShadow.style.opacity = termOp.toFixed(3);
+        introShadow.style.visibility = termVis;
+      }
       if (introTerm) {
-        const termOp = inScrubTransition ? 0 : 1 - crossfadeU;
-        introTerm.style.left = `${curTermX.toFixed(2)}px`;
-        introTerm.style.top = `${curTermY.toFixed(2)}px`;
-        introTerm.style.width = `${curTermW.toFixed(2)}px`;
-        introTerm.style.height = `${curTermH.toFixed(2)}px`;
-        introTerm.style.borderRadius = `${(15 + (16 * curOptScale - 15) * expandU).toFixed(2)}px`;
-        // Match `#0f1116` at compact terminal handoff, then settle on `#101216` as it expands to the real app.
-        introTerm.style.background = expandU > 0.01 ? "#101216" : "#0f1116"; // colour-allow: approved immersive onboarding studio palette
+        const boundsKey = `${curTermX.toFixed(2)},${curTermY.toFixed(2)},${curTermW.toFixed(2)},${curTermH.toFixed(2)},${curRadius.toFixed(2)},${expandU > 0.01 ? 1 : 0}`;
+        if (boundsKey !== lastTermBoundsKey) {
+          lastTermBoundsKey = boundsKey;
+          introTerm.style.left = `${curTermX.toFixed(2)}px`;
+          introTerm.style.top = `${curTermY.toFixed(2)}px`;
+          introTerm.style.width = `${curTermW.toFixed(2)}px`;
+          introTerm.style.height = `${curTermH.toFixed(2)}px`;
+          introTerm.style.borderRadius = `${curRadius.toFixed(2)}px`;
+          introTerm.style.background = expandU > 0.01 ? "#101216" : "#0f1116"; // colour-allow: approved immersive onboarding studio palette
+        }
         introTerm.style.opacity = termOp.toFixed(3);
-        introTerm.style.transform = "none";
+        introTerm.style.visibility = termVis;
       }
-      if (introTermBar) {
-        const barH = 42 + (40 * curOptScale - 42) * expandU;
-        introTermBar.style.height = `${barH.toFixed(2)}px`;
+      const heroFrame = heroFrameRef.current;
+      if (heroFrame) {
+        const frameOp = crossfadeU;
+        const nextBoundsKey = `${win.x.toFixed(2)},${win.y.toFixed(2)},${win.width.toFixed(2)},${win.height.toFixed(2)},${curOptScale.toFixed(4)}`;
+        if (nextBoundsKey !== heroFrameBoundsKey) {
+          heroFrameBoundsKey = nextBoundsKey;
+          heroFrame.style.left = `${win.x.toFixed(2)}px`;
+          heroFrame.style.top = `${win.y.toFixed(2)}px`;
+          heroFrame.style.width = `${win.width.toFixed(2)}px`;
+          heroFrame.style.height = `${win.height.toFixed(2)}px`;
+          heroFrame.style.borderRadius = `${(16 * curOptScale).toFixed(2)}px`;
+        }
+        heroFrame.style.visibility = frameOp <= 0.001 ? "hidden" : "visible";
+        heroFrame.style.opacity = frameOp.toFixed(3);
       }
+      const barH = 42 + (40 * curOptScale - 42) * expandU;
       if (introDots) {
-        const dotSize = 12 + (13.5 * curOptScale - 12) * expandU;
-        const dotLeft = 15 + (14.8 * curOptScale - 15) * expandU;
-        const dotTop = 15 + (14.8 * curOptScale - 15) * expandU;
-        const dotGap = 8 + (9.1 * curOptScale - 8) * expandU;
-        introDots.style.left = `${dotLeft.toFixed(2)}px`;
-        introDots.style.top = `${dotTop.toFixed(2)}px`;
-        introDots.style.gap = `${dotGap.toFixed(2)}px`;
-        for (let i = 0; i < introDots.children.length; i++) {
-          const el = introDots.children[i] as HTMLElement;
-          el.style.width = `${dotSize.toFixed(2)}px`;
-          el.style.height = `${dotSize.toFixed(2)}px`;
+        const targetDotSize = (m.trafficLightSize ?? 13.5) * curOptScale;
+        const targetDotLeft = (m.trafficLightLeft ?? 14.8) * curOptScale;
+        const targetDotTop = (m.trafficLightTop ?? 14.8) * curOptScale;
+        const targetDotGap = (m.trafficLightGap ?? 8) * curOptScale;
+        const dotSize = 12 + (targetDotSize - 12) * expandU;
+        const dotLeft = 15 + (targetDotLeft - 15) * expandU;
+        const dotTop = 15 + (targetDotTop - 15) * expandU;
+        const dotGap = 8 + (targetDotGap - 8) * expandU;
+        const dotScale = dotSize / 12;
+        introDots.style.transform = `translate3d(${dotLeft.toFixed(2)}px, ${dotTop.toFixed(2)}px, 0) scale(${dotScale.toFixed(4)})`;
+        const localGapDelta = 12 + dotGap / Math.max(0.01, dotScale) - 20;
+        if (introDotYRef.current) {
+          introDotYRef.current.style.transform = `translate3d(${localGapDelta.toFixed(2)}px, 0, 0)`;
+        }
+        if (introDotGRef.current) {
+          introDotGRef.current.style.transform = `translate3d(${(localGapDelta * 2).toFixed(2)}px, 0, 0)`;
         }
       }
-      if (windowRimRef.current) {
-        // Ease the bright compact-terminal top specular highlight down to macOS's native window rim
-        // during expansion so the top edge crossfades seamlessly onto the real cmux NSWindow.
+      if (windowRimTopRef.current) {
         const topSpecAlpha = (0.22 * (1 - expandU) + 0.03 * expandU).toFixed(3);
-        windowRimRef.current.style.boxShadow = `inset 0 1px 0 rgba(255, 255, 255, ${topSpecAlpha}), inset 0 0 0 0.5px rgba(255, 255, 255, 0.11)`; // colour-allow: approved immersive onboarding studio palette
+        windowRimTopRef.current.style.opacity = topSpecAlpha;
       }
       if (introSidebar) {
-        introSidebar.style.width = `${curSidebarW.toFixed(2)}px`;
+        const sbH = curTermH / Math.max(0.1, chromeScale);
+        const sizeKey = `${curLayout.sidebarWidth.toFixed(1)},${sbH.toFixed(1)}`;
+        if (sizeKey !== lastSidebarSizeKey) {
+          lastSidebarSizeKey = sizeKey;
+          introSidebar.style.width = `${curLayout.sidebarWidth.toFixed(2)}px`;
+          introSidebar.style.height = `${sbH.toFixed(2)}px`;
+        }
+        const slideX = -(1 - sideU) * scaledSidebarW;
+        introSidebar.style.transform = `translate3d(${slideX.toFixed(2)}px, 0, 0) scale(${chromeScale.toFixed(5)})`;
         introSidebar.style.opacity = sideU > 0.005 ? "1" : "0";
-      }
-      if (introSidebarInner) {
-        introSidebarInner.style.width = `${curLayout.sidebarWidth.toFixed(2)}px`;
-        introSidebarInner.style.height = `${(curTermH / Math.max(0.1, chromeScale)).toFixed(2)}px`;
-        introSidebarInner.style.transform = `translateZ(0) scale(${chromeScale.toFixed(5)})`;
       }
       if (introTabGroup) {
         const closedLeft = 79;
         const openLeft = scaledSidebarW + 12 * chromeScale;
         const curTabLeft = closedLeft + (openLeft - closedLeft) * sideU;
-        introTabGroup.style.left = `${curTabLeft.toFixed(2)}px`;
+        introTabGroup.style.transform = `translate3d(${curTabLeft.toFixed(2)}px, ${(barH * 0.5).toFixed(2)}px, 0) translateY(-50%)`;
         introTabGroup.style.opacity = (1 - Math.min(1, expandU * 1.15)).toFixed(3);
       }
 
       // 1. 54x54 icon vessel + diagonal specular reveal (above the real window)
       const vessel = iconVesselRef.current;
       const img = iconImgRef.current;
-      const sl = sliceStateAt(t);
       if (vessel) {
-        if (inScrubTransition) {
-          const vExit = 1 - chromeExitU;
-          vessel.style.opacity = vExit.toFixed(3);
-          vessel.style.transform = `translate(-50%, ${(-50 - 6 * chromeExitU).toFixed(2)}%) scale(${(1 - 0.06 * chromeExitU).toFixed(4)})`;
-          vessel.style.pointerEvents = "none";
-          vessel.dataset.sliced = "true";
-        } else {
-          const vOp = clamp01((t - VESSEL_IN_AT) / 220);
-          const vScale = 0.92 + 0.08 * easeOutCubic(clamp01((t - VESSEL_IN_AT) / 280));
-          vessel.style.opacity = vOp.toFixed(3);
-          vessel.style.transform = `translate(-50%, -50%) scale(${vScale.toFixed(4)})`;
-          vessel.style.pointerEvents = vOp > 0.5 ? "auto" : "none";
-          vessel.dataset.sliced = sl.done ? "true" : "false";
-        }
+        vessel.style.opacity = vOp.toFixed(3);
+        vessel.style.transform = `translate(-50%, -50%) scale(${vScale.toFixed(4)})`;
+        vessel.style.pointerEvents = vOp > 0.5 ? "auto" : "none";
+        vessel.dataset.sliced = sl.done ? "true" : "false";
       }
       if (img) {
-        if (sl.done || inScrubTransition) {
+        if (sl.done) {
           img.style.clipPath = "";
         } else if (!sl.active) {
           img.style.clipPath = "polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)";
@@ -878,144 +856,134 @@ export function SplashBezelBounceStage({
       const wm = wordmarkRef.current;
       const tag = taglineRef.current;
       if (logo && wm && tag) {
-        if (inScrubTransition) {
-          const lExit = 1 - chromeExitU;
-          logo.style.opacity = lExit.toFixed(3);
-          logo.style.transform = `translate(-50%, ${(-6 * chromeExitU).toFixed(2)}px) scale(${(1 - 0.05 * chromeExitU).toFixed(4)})`;
-          logo.style.pointerEvents = "none";
-          wm.style.opacity = "1";
-          wm.style.transform = "translateY(0)";
-          tag.style.opacity = "1";
-          tag.style.transform = "translateY(0)";
-        } else {
-          const wOp = easeOutCubic(clamp01((t - (GUI_AT + 30)) / 240));
-          const tOp = easeOutCubic(clamp01((t - (GUI_AT + 70)) / 240));
-          logo.style.opacity = Math.max(wOp, tOp) > 0.01 ? "1" : "0";
-          logo.style.transform = "translate(-50%, 0)";
-          logo.style.pointerEvents = wOp > 0.5 ? "auto" : "none";
-          wm.style.opacity = wOp.toFixed(3);
-          wm.style.transform = `translateY(${((1 - wOp) * 6).toFixed(2)}px)`;
-          tag.style.opacity = tOp.toFixed(3);
-          tag.style.transform = `translateY(${((1 - tOp) * 6).toFixed(2)}px)`;
-        }
+        logo.style.opacity = Math.max(wOp, tOp) > 0.01 ? "1" : "0";
+        logo.style.transform = "translate(-50%, 0)";
+        logo.style.pointerEvents = wOp > 0.5 ? "auto" : "none";
+        wm.style.opacity = wOp.toFixed(3);
+        wm.style.transform = `translateY(${((1 - wOp) * 6).toFixed(2)}px)`;
+        tag.style.opacity = tOp.toFixed(3);
+        tag.style.transform = `translateY(${((1 - tOp) * 6).toFixed(2)}px)`;
       }
 
       // 3. Get Started CTA dock (below the real window, after `⌘ B` HUD exits)
       const cta = ctaDockRef.current;
-      const ctaBtn = ctaBtnRef.current;
       if (cta) {
-        if (inScrubTransition) {
-          const cExit = 1 - chromeExitU;
-          cta.style.opacity = cExit.toFixed(3);
-          cta.style.transform = `translateX(-50%) translateY(${(6 * chromeExitU).toFixed(2)}px)`;
-          cta.style.pointerEvents = "none";
-        } else {
-          const cOp = easeOutCubic(clamp01((t - CTA_AT) / 260));
-          cta.style.opacity = cOp.toFixed(3);
-          cta.style.transform = `translateX(-50%) translateY(${((1 - cOp) * 6).toFixed(2)}px)`;
-          cta.style.pointerEvents = cOp > 0.5 ? "auto" : "none";
-        }
+        cta.style.opacity = cOp.toFixed(3);
+        cta.style.transform = `translateX(-50%) translateY(${((1 - cOp) * 6).toFixed(2)}px)`;
+        cta.style.pointerEvents = cOp > 0.5 ? "auto" : "none";
       }
-      if (ctaBtn) {
-        const pressWindow = t >= GET_STARTED_AT && t < GET_STARTED_AT + 90;
-        ctaBtn.dataset.scrubPressed = pressWindow ? "true" : "false";
+      if (cOp > 0.5 && !ctaReadySent) {
+        ctaReadySent = true;
+        sendRef.current("splashCtaReady");
       }
       if (dotsWrapRef.current) {
-        const dotsOp = inScrubTransition ? 1 - chromeExitU : 1;
-        dotsWrapRef.current.style.opacity = dotsOp.toFixed(3);
-        dotsWrapRef.current.style.pointerEvents = dotsOp > 0.5 ? "auto" : "none";
-      }
-
-      // 4. Screen Studio Keystroke HUD (`⌘ B | Toggle Sidebar`), placed strictly BELOW the window rect.
-      const hud = keyHudRef.current;
-      const hudKeys = keyHudKeysRef.current;
-      const hudLabel = keyHudLabelRef.current;
-      if (hud && hudKeys && hudLabel) {
-        const computeHudPulse = (startMs: number, holdMs: number, outMs: number) => {
-          const dt = t - startMs;
-          if (dt < 0 || dt > holdMs + outMs) return null;
-          const inU = clamp01(dt / 90);
-          const settleU = clamp01((dt - 90) / 150);
-          const outU = dt > holdMs ? clamp01((dt - holdMs) / outMs) : 0;
-          const opacity = inU * (1 - outU);
-          let scale = 1;
-          if (dt < 90) {
-            scale = 0.93 + (1.055 - 0.93) * easeOutCubic(inU);
-          } else if (dt < 240) {
-            scale = 1.055 - 0.055 * easeOutCubic(settleU);
-          } else if (outU > 0) {
-            scale = 1.0 - 0.05 * easeOutCubic(outU);
-          }
-          const ty = (1 - easeOutCubic(inU)) * 7 + easeOutCubic(outU) * 4;
-          const popped = dt >= 40 && dt < 170;
-          return { opacity, scale, ty, popped };
-        };
-
-        const cmdBPulse = computeHudPulse(SIDEBAR_OPEN_AT - 40, 560, 160);
-        const cmdNPulse = computeHudPulse(BLANK_AT - 40, 740, 180);
-
-        if (cmdBPulse) {
-          if (hudKeys.textContent !== "⌘ B") hudKeys.textContent = "⌘ B";
-          if (hudLabel.textContent !== "Toggle Sidebar") hudLabel.textContent = "Toggle Sidebar";
-          const belowTermTop = Math.min(curLayout.vh - 88, Math.max(curTermY + curTermH, win.y + win.height) + 26);
-          hud.style.left = `${(win.x + win.width * 0.5).toFixed(1)}px`;
-          hud.style.top = `${belowTermTop.toFixed(1)}px`;
-          hud.style.opacity = cmdBPulse.opacity.toFixed(3);
-          hud.style.transform = `translate3d(-50%, ${cmdBPulse.ty.toFixed(2)}px, 0) scale(${cmdBPulse.scale.toFixed(4)})`;
-          hud.dataset.popped = cmdBPulse.popped ? "true" : "false";
-        } else if (cmdNPulse) {
-          if (hudKeys.textContent !== "⌘ N") hudKeys.textContent = "⌘ N";
-          if (hudLabel.textContent !== "New Workspace") hudLabel.textContent = "New Workspace";
-          const hudMidX = show.x + curLayout.sidebarWidth + (show.width - curLayout.sidebarWidth) * 0.5;
-          const belowShowTop = Math.min(curLayout.vh - 76, show.y + show.height + 18);
-          hud.style.left = `${hudMidX.toFixed(1)}px`;
-          hud.style.top = `${belowShowTop.toFixed(1)}px`;
-          hud.style.opacity = cmdNPulse.opacity.toFixed(3);
-          hud.style.transform = `translate3d(-50%, ${cmdNPulse.ty.toFixed(2)}px, 0) scale(${cmdNPulse.scale.toFixed(4)})`;
-          hud.dataset.popped = cmdNPulse.popped ? "true" : "false";
-        } else {
-          hud.style.opacity = "0";
-          hud.style.transform = "translate3d(-50%, 7px, 0) scale(0.93)";
-          hud.dataset.popped = "false";
-        }
+        dotsWrapRef.current.style.opacity = "1";
+        dotsWrapRef.current.style.pointerEvents = "auto";
       }
     };
+
+    // Crop canvas tightly to the union of `introBox` + `iconVessel` (6-9x fewer pixels than full display)
+    // and skip redundant 120Hz redraws whenever static prompt/banner frames have not changed.
+    const cLeft = Math.max(0, Math.floor(Math.min(r.x, tx - 54) - 48));
+    const cTop = Math.max(0, Math.floor(Math.min(r.y, ty - 54) - 24));
+    const cRight = Math.min(curLayout.vw, Math.ceil(Math.max(r.x + r.width, tx + 54) + 48));
+    const cBot = Math.min(curLayout.vh, Math.ceil(r.y + r.height + 24));
+    const cW = Math.max(1, cRight - cLeft);
+    const cH = Math.max(1, cBot - cTop);
+    const canvasEl = canvasRef.current;
+    if (canvasEl) {
+      canvasEl.style.left = `${cLeft}px`;
+      canvasEl.style.top = `${cTop}px`;
+      canvasEl.style.width = `${cW}px`;
+      canvasEl.style.height = `${cH}px`;
+      canvasEl.style.visibility = "visible";
+    }
+    const cachedCtx = canvasEl?.getContext("2d") ?? null;
+    let lastCanvasKey = "";
+    // How far a stage that joined the app's opening terminal is behind the app's timeline (it waited on the banner).
+    let joinHeldMs = 0;
+    let canvasReleased = false;
+    const bannerPrintEndAt = PRINT_START_AT + 18 * 13 + 40;
 
     const drawCanvas = (t: number) => {
       if (expandingRef.current) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
+
+      // Release the canvas backing texture immediately once the diagonal specular slice completes.
+      if (t >= SLICE_END_AT + 120) {
+        if (!canvasReleased) {
+          canvasReleased = true;
+          lastCanvasKey = "";
+          canvas.width = 0;
+          canvas.height = 0;
+          canvas.style.visibility = "hidden";
+        }
+        return;
+      }
+      if (canvasReleased) {
+        canvasReleased = false;
+        lastCanvasKey = "";
+        canvas.style.visibility = "visible";
+      }
+
+      const inBreak = t >= BREAK_STARTED_AT;
+      const promptFade = t <= 0 ? 0 : easeOutQuad(clamp01(t / 45));
+      const typedCount = typedCharCountAt(t);
+
+      if (!inBreak) {
+        const pfKey = t <= 0 ? 0 : t >= 45 ? 10 : Math.round(promptFade * 10);
+        let cursorKey = 0;
+        if (t < RETURN_AT) {
+          const openingCursorOn = t >= TYPE_START_AT || t < 220 || (t >= 420 && t < 620);
+          cursorKey = openingCursorOn ? 1 : 0;
+        } else if (t < PRINT_START_AT) {
+          cursorKey = 2;
+        } else if (hasPostPromptRoom && t >= PRINT_START_AT + 240) {
+          const postAlpha = clamp01((t - (PRINT_START_AT + 240)) / 70);
+          const blinkOn = Math.floor((t + joinHeldMs - (PRINT_START_AT + 240)) / 420) % 2 === 0;
+          cursorKey = 3 + Math.round(postAlpha * 10) * 2 + (blinkOn ? 1 : 0);
+        }
+        const bannerKey = t < PRINT_START_AT ? 0 : t >= bannerPrintEndAt ? 999 : Math.floor((t - PRINT_START_AT) / 8);
+        const key = `${pfKey}|${typedCount}|${cursorKey}|${bannerKey}`;
+        if (key === lastCanvasKey) return;
+        lastCanvasKey = key;
+      } else {
+        lastCanvasKey = "";
+      }
+
       const dpr = Math.min(2, window.devicePixelRatio || 2);
-      const targetW = Math.round(curLayout.vw * dpr);
-      const targetH = Math.round(curLayout.vh * dpr);
+      const targetW = Math.round(cW * dpr);
+      const targetH = Math.round(cH * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
-      const ctx = canvas.getContext("2d");
+      const ctx = cachedCtx ?? canvas.getContext("2d");
       if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, curLayout.vw, curLayout.vh);
-
-      // Nothing left to paint on the canvas after the diagonal specular slice completes.
-      if (t >= SLICE_END_AT + 120) return;
-
-      const inBreak = t >= BREAK_STARTED_AT;
-      // Full opacity from t = 0 so `~ % ▌` matches `SplashOpeningTerminalView` with zero blink.
-      const promptFade = 1;
-      const typedCount = typedCharCountAt(t);
+      ctx.setTransform(dpr, 0, 0, dpr, -cLeft * dpr, -cTop * dpr);
+      ctx.clearRect(cLeft, cTop, cW, cH);
 
       if (!inBreak && promptFade > 0.01) {
-        const blinkOn = Math.floor(t / 520) % 2 === 0;
         const curH = Math.round(fontSize * 1.18);
         const curW = Math.round(charW);
 
-        if (t < PRINT_START_AT) {
-          const curX = Math.round(padLeft + (cmdStartCol + typedCount) * charW);
-          ctx.fillStyle = `rgba(216, 222, 234, ${(0.88 * promptFade).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
-          ctx.fillRect(curX, Math.round(promptY - curH * 0.5), curW, curH);
+        if (t < RETURN_AT) {
+          // Movie-paced opening blinks synced 1:1 to `CURSOR_BLINK_TIMES_MS` (`cursorBlink` SFX),
+          // locking solid while live keystrokes type.
+          const openingCursorOn = t >= TYPE_START_AT || t < 220 || (t >= 420 && t < 620);
+          if (openingCursorOn) {
+            const curX = Math.round(padLeft + (cmdStartCol + typedCount) * charW);
+            ctx.fillStyle = `rgba(216, 222, 234, ${(0.88 * promptFade).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
+            ctx.fillRect(curX, Math.round(promptY - curH * 0.5), curW, curH);
+          }
+        } else if (t < PRINT_START_AT) {
+          // Enter pressed: drop cursor to col 0 of the next line right before banner draws.
+          ctx.fillStyle = `rgba(216, 222, 234, ${(0.84 * promptFade).toFixed(3)})`; // colour-allow: approved immersive onboarding studio palette
+          ctx.fillRect(Math.round(padLeft), Math.round(promptY + lineH - curH * 0.5), curW, curH);
         } else if (hasPostPromptRoom && t >= PRINT_START_AT + 240) {
           const postAlpha = clamp01((t - (PRINT_START_AT + 240)) / 70);
+          const blinkOn = Math.floor((t + joinHeldMs - (PRINT_START_AT + 240)) / 420) % 2 === 0;
           ctx.font = `400 ${fontSize}px ${termFontFamily}`;
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
@@ -1050,6 +1018,7 @@ export function SplashBezelBounceStage({
       let lastFont = "";
       let lastFill = "";
       for (const p of particles) {
+        if (p.alpha <= 0.01) continue;
         let visAlpha = p.alpha;
         if (p.kind === "prompt") {
           if (p.typeCharIndex !== undefined && p.typeCharIndex >= typedCount) continue;
@@ -1063,8 +1032,7 @@ export function SplashBezelBounceStage({
           ctx.font = p.font;
           lastFont = p.font;
         }
-        const [cr, cg, cb] = p.rgb;
-        const fill = `rgba(${cr},${cg},${cb},${visAlpha.toFixed(2)})`;
+        const fill = `${p.rgbPrefix}${visAlpha.toFixed(2)})`;
         if (fill !== lastFill) {
           ctx.fillStyle = fill;
           lastFill = fill;
@@ -1117,115 +1085,282 @@ export function SplashBezelBounceStage({
       }
     };
 
-    const renderAt = (t: number, forceSync = false) => {
-      const clamped = Math.max(0, Math.min(SCRUB_END_AT, t));
+    let lastIdleNotified = false;
+    const notifyIdleIfChanged = (idle: boolean) => {
+      if (idle === lastIdleNotified) return;
+      lastIdleNotified = idle;
+      onSplashIdleRef.current?.(idle);
+    };
+
+    const renderAt = (t: number) => {
+      const clamped = Math.max(0, Math.min(SPLASH_IDLE_AT, t));
       simTRef.current = clamped;
+      notifyIdleIfChanged(clamped >= SPLASH_IDLE_AT);
       ensureParticlesAt(clamped);
-      syncNativeScrub(clamped, forceSync);
       updateDOMAt(clamped);
       drawCanvas(clamped);
     };
 
     if (reducedMotion) {
       fireRealWindowMilestones(SPLASH_IDLE_AT);
-      renderAt(SPLASH_IDLE_AT, true);
-      setScrubberTimeMs(SPLASH_IDLE_AT);
-      setScrubberPlaying(false);
+      renderAt(SPLASH_IDLE_AT);
+      sendRef.current("splashIntroMounted");
+      sendRef.current("splashTypingFinished");
+      sendRef.current("splashCtaReady");
+      sendRef.current("splashSettled");
       return;
     }
 
+    // Cohesive Splash opening sequence synced frame-for-frame to cursor wake, keystrokes,
+    // silent banner print, domino cascade, clean logo swoosh, and warm app-loaded reveal.
     const cueThresholds: Array<{ at: number; cue: string; fired: boolean }> = [
-      { at: 0, cue: "arrival", fired: false },
-      { at: TYPE_START_AT, cue: "typingSplash", fired: false },
-      { at: RETURN_AT, cue: "keyReturn", fired: false },
-      { at: PRINT_START_AT, cue: "terminalPrint", fired: false },
+      { at: 0, cue: "angelicWake", fired: false },
+      ...CURSOR_BLINK_TIMES_MS.map((at) => ({ at, cue: "cursorBlink", fired: false })),
+      ...TYPE_KEY_OFFSETS_MS.map((off) => ({ at: TYPE_START_AT + off, cue: "splashKeystroke", fired: false })),
+      { at: RETURN_AT, cue: "splashReturn", fired: false },
       { at: BREAK_STARTED_AT, cue: "textBreak", fired: false },
-      { at: BEZEL_HIT_AT, cue: "bezelDrop", fired: false },
-      { at: SIDEBAR_OPEN_AT, cue: "interact", fired: false },
       { at: SLICE_START_AT, cue: "logoSwoosh", fired: false },
-      { at: GET_STARTED_AT, cue: "stepForward", fired: false },
-      { at: BLANK_AT, cue: "tourBeat1", fired: false },
+      { at: CROSSFADE_START_AT, cue: "splashReveal", fired: false },
     ];
 
-    const syncCueFlagsTo = (t: number) => {
-      for (const item of cueThresholds) {
-        item.fired = t > 0 && t >= item.at;
-      }
-    };
-
-    const AUDIO_WAIT_TIMEOUT_MS = 450;
-    let audioGatePassed = audioReadyRef.current;
+    const AUDIO_HANDOFF_CAP_MS = 250;
+    let introHandedOff = false;
+    let introCommitFrames = 0;
+    let typingFinishedSent = false;
+    let splashSettledSent = false;
     let mountTs = 0;
     let wallOriginTs = 0;
+    let introStartPending = false;
+    let disposed = false;
+    // What the intro's frames did, for the app's timing log: how late the first one was, and how many came late.
+    const frameReport = { frames: 0, slow: 0, verySlow: 0, maxMs: 0, startLagMs: -1, lastTs: 0 };
+    const stageMountMs = performance.now();
+    let introAskMs = -1;
+    let introBeginMs = -1;
+    // A joined start: the app's opening terminal already plays the intro's first part (the prompt, the
+    // typed command, the printed banner and their sounds), and this stage takes its place at `joinShowAt`
+    // on the same timeline. 1 = it draws unseen (clear) under the terminal until that time, 2 = it asked
+    // the app for the terminal's place, 3 = the app showed it (`window.__cmuxSplashReveal`).
+    let joinStep = 0;
+    let joinShowAt = 0;
+    // The app's timeline zero on the frame clock, and whether the app let this stage go on from the banner.
+    let joinOriginTs = 0;
+    let joinResumed = false;
+    const MAX_VISIBLE_BREAK_STEP_MS = 50;
+    const stageEl = stageRef.current;
+    const setStageSeen = (seen: boolean) => {
+      if (!stageEl) return;
+      if (seen) stageEl.style.removeProperty("opacity");
+      // Keep non-zero opacity (< 0.5/1023, visually invisible even on 10-bit displays) so WebKit
+      // never classifies the stage as occluded and throttles `requestAnimationFrame` to 1 Hz.
+      else stageEl.style.opacity = "0.0005";
+    };
+    let pendingReveal = false;
+    let pendingResumeHeldMs: number | null = null;
+    let rafId = 0;
+    let loopRunning = false;
 
-    seekFnRef.current = (targetMs: number, fromUserScrub = true) => {
-      const clamped = Math.max(0, Math.min(SCRUB_END_AT, targetMs));
-      audioGatePassed = true;
-      wallOriginTs = 0;
-      syncCueFlagsTo(clamped);
-      if (clamped < WINDOW_ARRIVE_AT) {
-        windowRevealed = false;
-        sendRef.current("splashRevealWindow", { alpha: 0, durationMs: 0 });
-      } else if (fromUserScrub) {
-        windowRevealed = true;
-        sendRef.current("splashRevealWindow", { alpha: 1, durationMs: 0 });
-      }
-      renderAt(clamped, true);
-      setScrubberTimeMs(Math.round(clamped));
+    const scheduleNextFrame = () => {
+      if (loopRunning || disposed) return;
+      loopRunning = true;
+      rafId = requestAnimationFrame(tick);
     };
 
-    playTargetRef.current = SPLASH_IDLE_AT;
-    simTRef.current = 0;
-    windowRevealed = false;
-    syncCueFlagsTo(0);
-    setScrubberPlaying(true);
-    setScrubberTimeMs(0);
-    renderAt(0, true);
-    sendRef.current("splashIntroMounted");
+    const restartFrameLoop = () => {
+      if (disposed) return;
+      if (loopRunning) {
+        cancelAnimationFrame(rafId);
+        loopRunning = false;
+      }
+      scheduleNextFrame();
+    };
 
-    let lastTs = 0;
-    let lastUiSyncTs = 0;
-    let rafId = 0;
-
-    const tick = (ts: number) => {
-      if (!mountTs) mountTs = ts;
-      if (!lastTs) lastTs = ts;
-      const rawDt = Math.min(40, ts - lastTs);
-      lastTs = ts;
-
-      // Stay 100% idle during native Get Started expansion so WebKit does zero main-thread
-      // layout/paint work while `RealWindowOpticalScaler` runs at 120Hz.
-      if (expandingRef.current) {
-        wallOriginTs = 0;
-        rafId = requestAnimationFrame(tick);
+    const revealJoinedStage = () => {
+      if (disposed) return;
+      if (joinStep === 0) {
+        pendingReveal = true;
+        setStageSeen(true);
         return;
       }
+      if (joinStep === 3) return;
+      const ts = performance.now();
+      joinStep = 3;
+      setStageSeen(true);
+      frameReport.startLagMs = ts - wallOriginTs - joinShowAt;
+      frameReport.lastTs = ts;
+      restartFrameLoop();
+    };
+    // The app has this stage on screen: the timeline goes on. `heldMs` is how long the app says the stage
+    // waited on the banner (0 for a takeover in time); the app starts the rest of the sounds on the same count.
+    const resumeJoinedStage = (heldMs?: number) => {
+      if (disposed) return;
+      if (joinStep === 0) {
+        pendingResumeHeldMs = typeof heldMs === "number" ? heldMs : 0;
+        return;
+      }
+      if (joinResumed) return;
+      joinResumed = true;
+      const nowTs = performance.now();
+      if (wallOriginTs && typeof heldMs === "number" && heldMs > 0) wallOriginTs += heldMs;
+      if (wallOriginTs && nowTs - wallOriginTs > JOIN_HOLD_AT) {
+        wallOriginTs = nowTs - JOIN_HOLD_AT;
+      }
+      if (joinStep === 3) {
+        frameReport.lastTs = nowTs;
+      }
+      restartFrameLoop();
+    };
 
-      // Wait briefly at t = 0 if CoreAudio + WAV preload is still warming up (typically already
-      // ready before mount because Swift starts `sound.start()` before WebKit construction).
-      if (!audioGatePassed) {
-        if (audioReadyRef.current || ts - mountTs >= AUDIO_WAIT_TIMEOUT_MS) {
-          audioGatePassed = true;
-          wallOriginTs = ts - simTRef.current;
+    // Register takeover hooks up front so an early limit takeover while `splashIntroMounted` is
+    // still in flight buffers cleanly instead of no-oping and freezing the stage on the banner.
+    const splashWindowHooks = window as {
+      __cmuxSplashReveal?: () => void;
+      __cmuxSplashResume?: (heldMs?: number) => void;
+    };
+    splashWindowHooks.__cmuxSplashReveal = revealJoinedStage;
+    splashWindowHooks.__cmuxSplashResume = resumeJoinedStage;
+
+    const completeIntroHandoff = (ts: number) => {
+      if (introHandedOff) return;
+      introHandedOff = true;
+      introCommitFrames = 2;
+      // The app plays its own cues from this one message, each at its time on the audio clock,
+      // so a busy app cannot delay or bunch them. An app without the list gets each cue by `playCue`.
+      const nativeCues = new Set(nativeCuesRef.current ?? []);
+      const cues: Array<{ cue: string; at: number }> = [];
+      for (const item of cueThresholds) {
+        if (item.fired || !nativeCues.has(item.cue)) continue;
+        cues.push({ cue: item.cue, at: item.at });
+      }
+      const askApp = askRef.current;
+      if (!askApp) {
+        wallOriginTs = ts - simTRef.current;
+        sendRef.current("splashIntroMounted");
+        return;
+      }
+      // The page is not on screen until the app handles this message. The timeline holds at its first
+      // frame until the app answers with the start time it gave the sound, so a busy app delays the
+      // intro as a whole and no part of it plays unseen or out of step with its sound.
+      for (const item of cueThresholds) {
+        if (nativeCues.has(item.cue)) item.fired = true;
+      }
+      introStartPending = true;
+      introAskMs = performance.now();
+      // While the app's opening terminal plays the intro, the stage and the controls are clear until the
+      // app answers: the app shows this page with its answer, and a joined stage stays unseen for longer.
+      // With no such terminal (a replay) the stage is on screen already and stays so.
+      if (leadInRef.current && !pendingReveal) {
+        setStageSeen(false);
+        stageEl?.parentElement?.setAttribute("data-splash-join", "wait");
+      }
+      const beginAt = (epochMs: unknown, joinAt?: number) => {
+        if (disposed || !introStartPending) return;
+        introStartPending = false;
+        const nowTs = performance.now();
+        introBeginMs = nowTs;
+        wallOriginTs = (typeof epochMs === "number" ? nowTs + (epochMs - Date.now()) : nowTs) - simTRef.current;
+        joinOriginTs = wallOriginTs;
+        if (joinAt !== undefined) {
+          joinStep = 1;
+          joinShowAt = joinAt;
+          if (!pendingReveal) setStageSeen(false);
+          // The page's own controls (Skip, sound, language) come in now, around the app's terminal.
+          stageEl?.parentElement?.setAttribute("data-splash-join", "true");
+          if (pendingReveal) {
+            pendingReveal = false;
+            revealJoinedStage();
+          }
+          if (pendingResumeHeldMs !== null) {
+            const bufferedHeldMs = pendingResumeHeldMs;
+            pendingResumeHeldMs = null;
+            resumeJoinedStage(bufferedHeldMs);
+          }
         } else {
-          rafId = requestAnimationFrame(tick);
+          pendingReveal = false;
+          pendingResumeHeldMs = null;
+          setStageSeen(true);
+          stageEl?.parentElement?.removeAttribute("data-splash-join");
+        }
+        scheduleNextFrame();
+      };
+      askApp("splashIntroMounted", { cues }).then(
+        (reply) => {
+          const answer = reply as { epochMs?: unknown; joined?: unknown; showAtMs?: unknown } | null | undefined;
+          const showAt = typeof answer?.showAtMs === "number" ? answer.showAtMs : 0;
+          beginAt(answer?.epochMs, answer?.joined === true ? showAt : undefined);
+        },
+        () => beginAt(undefined),
+      );
+    };
+
+    simTRef.current = 0;
+    windowRevealed = false;
+    renderAt(0);
+
+    function tick(ts: number) {
+      loopRunning = false;
+      if (!mountTs) mountTs = ts;
+
+      // Stay 100% idle during native Get Started expansion so WebKit does zero layout/paint work at 120Hz.
+      if (expandingRef.current) {
+        wallOriginTs = 0;
+        return;
+      }
+      // Wait for WebKit to commit frame 0 and CoreAudio to warm (capped at 250ms) so cursor wakes at 0ms lag.
+      if (!introHandedOff) {
+        if (introCommitFrames < 2) {
+          introCommitFrames += 1;
+          scheduleNextFrame();
           return;
         }
+        if (!audioReadyRef.current && ts - mountTs < AUDIO_HANDOFF_CAP_MS) {
+          scheduleNextFrame();
+          return;
+        }
+        completeIntroHandoff(ts);
       }
+      if (introStartPending) return;
 
-      const stopAt = playTargetRef.current;
-      if (playingRef.current && !scrubbingRef.current && simTRef.current < stopAt) {
+      if (simTRef.current < SPLASH_IDLE_AT) {
         const prevT = simTRef.current;
-        const speed = speedRef.current;
-        let nextT: number;
-        if (speed >= 0.99) {
-          // Anchor live 1x playback to monotonic wall time so real-window boot frames can never
-          // slip visual typing/dominoes behind hardware-clocked WAV playback (`typing-splash.wav`).
-          if (!wallOriginTs) wallOriginTs = ts - prevT;
-          nextT = Math.min(stopAt, Math.max(prevT, ts - wallOriginTs));
-        } else {
-          wallOriginTs = 0;
-          nextT = Math.min(stopAt, prevT + rawDt * speed);
+        // Anchor live 1x playback to monotonic wall time so visual frames and audio never drift.
+        if (!wallOriginTs) wallOriginTs = ts - prevT;
+        // The report counts the frames a person can see: a joined page's frames from its takeover.
+        if (ts >= wallOriginTs && (joinStep === 0 || joinStep === 3)) {
+          if (frameReport.startLagMs < 0) {
+            frameReport.startLagMs = ts - wallOriginTs - prevT;
+          } else {
+            const gap = ts - frameReport.lastTs;
+            frameReport.frames += 1;
+            if (gap > 34) frameReport.slow += 1;
+            if (gap > 50) frameReport.verySlow += 1;
+            if (gap > frameReport.maxMs) frameReport.maxMs = gap;
+          }
+          frameReport.lastTs = ts;
+        }
+        let nextT = Math.min(SPLASH_IDLE_AT, Math.max(prevT, ts - wallOriginTs));
+        if (joinStep !== 0) {
+          // The text does not break apart unseen under the app's terminal: the timeline waits on the
+          // banner, and the waiting cursor goes on turning with the app's.
+          if (!joinResumed && nextT > JOIN_HOLD_AT) nextT = JOIN_HOLD_AT;
+          joinHeldMs = Math.max(0, ts - joinOriginTs - nextT);
+        }
+        // Never let a WebKit paint or GC stall jump across BREAK_STARTED_AT and swallow the falling
+        // domino glyphs off-screen in a single frame.
+        const activelyPlaying = joinStep === 0 || (joinStep === 3 && joinResumed);
+        if (activelyPlaying) {
+          if (prevT < BREAK_STARTED_AT && nextT > BREAK_STARTED_AT) {
+            nextT = BREAK_STARTED_AT;
+            wallOriginTs = ts - nextT;
+          } else if (prevT >= BREAK_STARTED_AT && prevT < ARRIVE_AT && nextT - prevT > MAX_VISIBLE_BREAK_STEP_MS) {
+            nextT = prevT + MAX_VISIBLE_BREAK_STEP_MS;
+            wallOriginTs = ts - nextT;
+          }
+        }
+
+        if (!typingFinishedSent && nextT >= RETURN_AT) {
+          typingFinishedSent = true;
+          sendRef.current("splashTypingFinished");
         }
 
         // Hold seamlessly right after the logo lands if the hidden real window is still
@@ -1237,90 +1372,78 @@ export function SplashBezelBounceStage({
 
         fireRealWindowMilestones(nextT);
 
-        if (speed >= 0.99) {
-          for (const item of cueThresholds) {
-            if (!item.fired && nextT >= item.at) {
-              item.fired = true;
-              sendRef.current("playCue", { cue: item.cue });
-            }
+        for (const item of cueThresholds) {
+          if (!item.fired && nextT >= item.at) {
+            item.fired = true;
+            sendRef.current("playCue", { cue: item.cue });
           }
-        } else {
-          syncCueFlagsTo(nextT);
         }
 
         renderAt(nextT);
-        if (ts - lastUiSyncTs >= 32 || nextT >= stopAt) {
-          lastUiSyncTs = ts;
-          setScrubberTimeMs(Math.round(nextT));
+        if (joinStep === 1 && nextT >= joinShowAt) {
+          // This frame is what the app's terminal shows now. The app makes the stage seen and takes its
+          // terminal away in one frame, then lets the timeline go on (`__cmuxSplashResume`). The app has
+          // its own limits for a page that does not ask and for a frame that does not come, so the stage
+          // does not show itself: it would stand over the app's terminal, with its sounds out of step.
+          joinStep = 2;
+          sendRef.current("splashIntroShown");
         }
-        if (nextT >= stopAt) {
+        if (nextT >= SPLASH_IDLE_AT && !splashSettledSent) {
+          splashSettledSent = true;
+          sendRef.current("splashSettled", {
+            frames: frameReport.frames,
+            slowFrames: frameReport.slow,
+            verySlowFrames: frameReport.verySlow,
+            maxFrameMs: Math.round(frameReport.maxMs),
+            startLagMs: Math.round(frameReport.startLagMs),
+            ...pageLoadReport(stageMountMs, introAskMs, introBeginMs),
+          });
+        }
+        if (nextT >= SPLASH_IDLE_AT) {
           wallOriginTs = 0;
-          setScrubberPlaying(false);
+          return;
         }
+        scheduleNextFrame();
       } else {
         wallOriginTs = 0;
       }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(rafId);
-      seekFnRef.current = null;
-      if (lastChromeHidden) {
-        onScrubChromeRef.current?.(false);
-      }
-      if (lastScrubKey.startsWith("1:")) {
-        sendRef.current("scrubSplashTransition", {
-          active: false,
-          appVisible: true,
-          scaleProgress: 0,
-          blankAlpha: 0,
-          hudAlpha: 0,
-          beat1Phase: -1,
-        });
-      }
-    };
-  }, [state.splashReplayNonce, localReplay]);
-
-  const handleScrubTo = useCallback((ms: number) => {
-    setScrubberPlaying(false);
-    seekFnRef.current?.(ms, true);
-  }, []);
-
-  const handleStepFrame = useCallback((deltaMs: number) => {
-    setScrubberPlaying(false);
-    seekFnRef.current?.(simTRef.current + deltaMs, true);
-  }, []);
-
-  const handleReplay = useCallback(() => {
-    sendRef.current("splashRevealWindow", { alpha: 0, durationMs: 0 });
-    setTimeout(() => {
-      setLocalReplay((n) => n + 1);
-    }, 32);
-  }, []);
-
-  const handleTogglePlay = useCallback(() => {
-    if (simTRef.current >= SCRUB_END_AT - 1) {
-      playTargetRef.current = SCRUB_END_AT;
-      handleReplay();
-    } else if (simTRef.current >= SPLASH_IDLE_AT - 1 && !playingRef.current) {
-      playTargetRef.current = SCRUB_END_AT;
-      setScrubberPlaying(true);
-    } else {
-      playTargetRef.current = simTRef.current >= SPLASH_IDLE_AT ? SCRUB_END_AT : SPLASH_IDLE_AT;
-      setScrubberPlaying((p) => !p);
     }
-  }, [handleReplay]);
+
+    scheduleNextFrame();
+    return () => {
+      disposed = true;
+      setStageSeen(true);
+      stageEl?.parentElement?.removeAttribute("data-splash-join");
+      if (splashWindowHooks.__cmuxSplashReveal === revealJoinedStage) delete splashWindowHooks.__cmuxSplashReveal;
+      if (splashWindowHooks.__cmuxSplashResume === resumeJoinedStage) delete splashWindowHooks.__cmuxSplashResume;
+      cancelAnimationFrame(rafId);
+      loopRunning = false;
+      if (lastIdleNotified) {
+        onSplashIdleRef.current?.(false);
+      }
+    };
+  }, [state.splashReplayNonce]);
 
   const initOptScale = layout.window.width / Math.max(1, layout.showcase.width);
 
   return (
-    <div className="imm-bb-stage" data-expanding={expanding}>
+    <div ref={stageRef} className="imm-bb-stage" data-expanding={expanding}>
+      <div
+        ref={introShadowRef}
+        className="imm-bb-intro-shadow"
+        aria-hidden="true"
+        style={{
+          width: layout.introBox.width,
+          height: layout.introBox.height,
+          borderRadius: 15,
+          transform: `translate3d(${layout.introBox.x}px, ${layout.introBox.y}px, 0) scale(1, 1)`,
+          opacity: 1,
+        }}
+      />
       <div
         ref={introTermRef}
         className="imm-bb-intro-terminal"
+        dir="ltr"
         aria-hidden="true"
         style={{
           left: layout.introBox.x,
@@ -1331,24 +1454,25 @@ export function SplashBezelBounceStage({
           opacity: 1,
         }}
       >
-        <div ref={introSidebarRef} className="imm-bb-intro-sidebar" style={{ width: 0, opacity: 0 }}>
-          <div
-            ref={introSidebarInnerRef}
-            className="imm-bb-intro-sidebar-inner"
-            style={{
-              width: layout.sidebarWidth,
-              height: layout.introBox.height / Math.max(0.1, initOptScale),
-              transform: `translateZ(0) scale(${initOptScale.toFixed(5)})`,
-              fontFamily: sbFontFamily,
-            }}
-          >
+        <div
+          ref={introSidebarRef}
+          className="imm-bb-intro-sidebar"
+          style={{
+            width: layout.sidebarWidth,
+            height: layout.introBox.height,
+            transform: `translate3d(${-layout.sidebarWidth}px, 0, 0) scale(1)`,
+            opacity: 0,
+            fontFamily: sbFontFamily,
+          }}
+        >
+          <div className="imm-bb-intro-sidebar-inner">
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
               style={{
                 left: sbMetrics.toggleCenterX,
                 top: sbMetrics.toggleCenterY,
-                color: "rgba(255, 255, 255, 0.56)",
+                color: "var(--imm-ink-56)",
               }}
             >
               <svg width={sbMetrics.toggleSvgSize} height={sbMetrics.toggleSvgSize} viewBox="0 0 24 24" fill="none">
@@ -1363,7 +1487,7 @@ export function SplashBezelBounceStage({
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
-              style={{ left: sbMetrics.backCenterX, top: sbMetrics.backCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+              style={{ left: sbMetrics.backCenterX, top: sbMetrics.backCenterY, color: "var(--imm-ink-58)" }}
             >
               <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
                 <path
@@ -1378,7 +1502,7 @@ export function SplashBezelBounceStage({
               style={{
                 left: sbMetrics.forwardCenterX,
                 top: sbMetrics.forwardCenterY,
-                color: "rgba(255, 255, 255, 0.46)",
+                color: "var(--imm-ink-46)",
               }}
             >
               <svg width={sbMetrics.arrowSvgSize} height={sbMetrics.arrowSvgSize} viewBox="0 0 24 24" fill="none">
@@ -1391,7 +1515,7 @@ export function SplashBezelBounceStage({
             <span
               className="imm-bb-intro-sidebar-icon"
               aria-hidden="true"
-              style={{ left: sbMetrics.plusCenterX, top: sbMetrics.plusCenterY, color: "rgba(255, 255, 255, 0.58)" }}
+              style={{ left: sbMetrics.plusCenterX, top: sbMetrics.plusCenterY, color: "var(--imm-ink-58)" }}
             >
               <svg width={sbMetrics.plusSvgSize} height={sbMetrics.plusSvgSize} viewBox="0 0 24 24" fill="none">
                 <path d="M12 5L12 19M5 12L19 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -1485,21 +1609,23 @@ export function SplashBezelBounceStage({
           </div>
         </div>
 
-        <div ref={introTermBarRef} className="imm-bb-intro-term-bar" style={{ height: 42 }}>
+        <div className="imm-bb-intro-term-bar">
           <div
             ref={introDotsRef}
             className="imm-bb-intro-term-dots"
             style={{
-              left: 15,
-              top: 15,
-              gap: 8,
+              transform: "translate3d(15px, 15px, 0) scale(1)",
             }}
           >
-            <span className="imm-bb-intro-term-dot imm-bb-intro-term-dot-r" style={{ width: 12, height: 12 }} />
-            <span className="imm-bb-intro-term-dot imm-bb-intro-term-dot-y" style={{ width: 12, height: 12 }} />
-            <span className="imm-bb-intro-term-dot imm-bb-intro-term-dot-g" style={{ width: 12, height: 12 }} />
+            <span className="imm-bb-intro-term-dot imm-bb-intro-term-dot-r" />
+            <span ref={introDotYRef} className="imm-bb-intro-term-dot imm-bb-intro-term-dot-y" />
+            <span ref={introDotGRef} className="imm-bb-intro-term-dot imm-bb-intro-term-dot-g" />
           </div>
-          <div ref={introTabGroupRef} className="imm-bb-intro-term-tabgroup" style={{ left: 79, height: 30 }}>
+          <div
+            ref={introTabGroupRef}
+            className="imm-bb-intro-term-tabgroup"
+            style={{ transform: "translate3d(79px, 21px, 0) translateY(-50%)", height: 30 }}
+          >
             <div className="imm-bb-intro-term-pill" style={{ width: 186, height: 30 }}>
               <span className="imm-bb-intro-term-glyph">&gt;_</span>
               <span>~</span>
@@ -1511,8 +1637,24 @@ export function SplashBezelBounceStage({
             </span>
           </div>
         </div>
-        <div ref={windowRimRef} className="imm-bb-window-rim" aria-hidden="true" />
+        <div className="imm-bb-window-rim" aria-hidden="true">
+          <div ref={windowRimTopRef} className="imm-bb-window-rim-top" />
+        </div>
       </div>
+
+      <div
+        ref={heroFrameRef}
+        className="imm-bb-hero-frame"
+        aria-hidden="true"
+        style={{
+          left: layout.window.x,
+          top: layout.window.y,
+          width: layout.window.width,
+          height: layout.window.height,
+          borderRadius: 16 * initOptScale,
+          opacity: 0,
+        }}
+      />
 
       <div
         ref={iconVesselRef}
@@ -1534,7 +1676,7 @@ export function SplashBezelBounceStage({
           cmux
         </h1>
         <p ref={taglineRef} className="imm-bb-logo-tagline">
-          One workspace for your AI agents.
+          {tr(strings, "onboarding.imm.splash.tagline", "One workspace for your AI agents.")}
         </p>
       </div>
 
@@ -1552,7 +1694,7 @@ export function SplashBezelBounceStage({
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("beginTourFromSplash")}
         >
-          <span>Get Started</span>
+          <span>{tr(strings, "onboarding.imm.splash.getStarted", "Get Started")}</span>
           <span className="imm-bb-keycap">↵</span>
         </Button>
       </div>
@@ -1566,142 +1708,7 @@ export function SplashBezelBounceStage({
         {dots}
       </div>
 
-      {!expanding &&
-        state.showDevBar &&
-        (scrubberOpen ? (
-          <div className="imm-bb-scrubber" onPointerDown={(e) => e.stopPropagation()}>
-            <div className="imm-bb-scrubber-row">
-              {/* tooltip-allow: the button draws a glyph, not words */}
-              <Tooltip label={scrubberPlaying ? "Pause (Space)" : "Play (Space)"}>
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label={scrubberPlaying ? "Pause" : "Play"}
-                  onClick={handleTogglePlay}
-                >
-                  {scrubberPlaying ? "⏸" : "▶"}
-                </Button>
-              </Tooltip>
-              <Tooltip label="Replay from 0ms">
-                <Button bare type="button" className="imm-bb-scrubber-btn" aria-label="Replay" onClick={handleReplay}>
-                  ↺
-                </Button>
-              </Tooltip>
-              <Tooltip label="Step back 1 frame (-16ms)">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label="Step back 1 frame"
-                  onClick={() => handleStepFrame(-16)}
-                >
-                  ‹
-                </Button>
-              </Tooltip>
-              <Tooltip label="Step forward 1 frame (+16ms)">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label="Step forward 1 frame"
-                  onClick={() => handleStepFrame(16)}
-                >
-                  ›
-                </Button>
-              </Tooltip>
-
-              <div className="imm-bb-scrubber-track-wrap">
-                <input
-                  type="range"
-                  className="imm-bb-scrubber-range"
-                  min={0}
-                  max={SCRUB_END_AT}
-                  step={1}
-                  value={scrubberTimeMs}
-                  aria-label="Splash and Get Started transition timeline"
-                  onPointerDown={() => {
-                    scrubbingRef.current = true;
-                    setScrubberPlaying(false);
-                  }}
-                  onPointerUp={() => {
-                    scrubbingRef.current = false;
-                  }}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    seekFnRef.current?.(v, true);
-                  }}
-                />
-                <div className="imm-bb-scrubber-markers">
-                  {SCRUB_MARKERS.map((m) => (
-                    <Tooltip key={m.label} /* tooltip-allow: adds the marker's time */ label={`${m.label} (${m.t}ms)`}>
-                      <Button
-                        bare
-                        type="button"
-                        className="imm-bb-scrubber-mark"
-                        style={{ left: `${((m.t / SCRUB_END_AT) * 100).toFixed(2)}%` }}
-                        onClick={() => handleScrubTo(m.t)}
-                      >
-                        {m.label}
-                      </Button>
-                    </Tooltip>
-                  ))}
-                </div>
-              </div>
-
-              <span className="imm-bb-scrubber-time">{String(scrubberTimeMs).padStart(4, "0")}ms</span>
-
-              <div className="imm-bb-scrubber-speeds">
-                {PLAYBACK_SPEEDS.map((spd) => (
-                  <Button
-                    bare
-                    key={spd}
-                    type="button"
-                    className="imm-bb-scrubber-spd"
-                    data-active={scrubberSpeed === spd}
-                    onClick={() => setScrubberSpeed(spd)}
-                  >
-                    {spd}×
-                  </Button>
-                ))}
-              </div>
-
-              <Tooltip label="Hide scrubber">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label="Hide scrubber"
-                  onClick={() => setScrubberOpen(false)}
-                >
-                  ×
-                </Button>
-              </Tooltip>
-            </div>
-          </div>
-        ) : (
-          <Button bare type="button" className="imm-bb-scrubber-pill" onClick={() => setScrubberOpen(true)}>
-            Scrub
-          </Button>
-        ))}
-
-      <div
-        ref={keyHudRef}
-        className="imm-bb-keystroke-hud"
-        data-popped="false"
-        aria-hidden="true"
-        style={{ opacity: 0 }}
-      >
-        <span ref={keyHudKeysRef} className="imm-bb-keystroke-keys">
-          ⌘ B
-        </span>
-        <span className="imm-bb-keystroke-sep" />
-        <span ref={keyHudLabelRef} className="imm-bb-keystroke-label">
-          Toggle Sidebar
-        </span>
-      </div>
-
-      <canvas ref={canvasRef} className="imm-bb-canvas" />
+      <canvas ref={canvasRef} className="imm-bb-canvas" aria-hidden="true" />
     </div>
   );
 }

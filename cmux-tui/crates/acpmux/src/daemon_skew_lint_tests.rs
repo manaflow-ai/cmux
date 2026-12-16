@@ -33,6 +33,14 @@ const OPENERS: &[(&str, &str)] = &[
     ),
 ];
 
+/// The one file that may ask whether an agent runs under a cmux-tui daemon, and the
+/// helper that asks. It answers yes or no, which cannot be dialed, so a file that calls it
+/// and connects elsewhere (agent/session_tmp.rs probes the cmux app's browser host, #81506)
+/// is not an opener. The helper's file must never connect: then the bool would be a path.
+const PRESENCE_FILE: &str = "agent/daemon_presence.rs";
+const PRESENCE_HELPER: &str =
+    "pub(crate) fn under_cmux_daemon(env: impl Fn(&str) -> Option<String>) -> bool";
+
 /// The files under `src/` (relative, `/`-separated) that name the daemon's
 /// socket and open a socket, outside test files.
 fn openers(files: &[(String, String)]) -> Vec<String> {
@@ -72,7 +80,7 @@ fn sources(root: &Path) -> Vec<(String, String)> {
 /// outside the shared path.
 #[test]
 fn only_the_shared_path_opens_the_cmux_daemon_socket() {
-    let tree = sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    let tree = sources(&Path::new(crate::manifest_dir()).join("src"));
     assert!(tree.len() > 100, "read acpmux's sources ({} files)", tree.len());
     let stray = unlisted(&tree);
     assert!(
@@ -112,5 +120,55 @@ fn a_planted_second_caller_is_refused() {
         unlisted(&[planted, windows, unrelated, a_test]),
         ["new_feature.rs", "win.rs"],
         "a file naming the daemon socket and connecting is caught; acpmux's own socket and tests are not"
+    );
+}
+
+/// A file that only asks whether an agent runs under a cmux daemon (through
+/// [`PRESENCE_HELPER`]) and connects to some other socket is not an opener; one that also
+/// names the daemon's socket still is.
+#[test]
+fn the_presence_helper_is_no_daemon_connect() {
+    let presence_only = (
+        "probe.rs".to_owned(),
+        "fn pin(env: impl Fn(&str) -> Option<String>) -> bool { under_cmux_daemon(&env) }\n\
+         fn probe(h: &Path) -> bool { std::os::unix::net::UnixStream::connect(h).is_ok() }"
+            .to_owned(),
+    );
+    let presence_and_daemon = (
+        "sneaky.rs".to_owned(),
+        "fn ask(env: impl Fn(&str) -> Option<String>) { if under_cmux_daemon(&env) {\n\
+         let s = std::os::unix::net::UnixStream::connect(std::env::var(\"CMUX_TUI_SOCKET\").unwrap()); } }"
+            .to_owned(),
+    );
+    assert_eq!(
+        unlisted(&[presence_only, presence_and_daemon]),
+        ["sneaky.rs"],
+        "a presence check alone is no daemon connect; naming the daemon socket and connecting still is"
+    );
+}
+
+/// The presence helper answers a bool, and its file never connects (else the lint would
+/// list it as an opener here).
+#[test]
+fn the_presence_helper_answers_only_yes_or_no() {
+    let tree = sources(&Path::new(crate::manifest_dir()).join("src"));
+    let (_, text) =
+        tree.iter().find(|(p, _)| p == PRESENCE_FILE).expect("the presence helper's file");
+    assert!(text.contains(PRESENCE_HELPER), "{PRESENCE_FILE} defines `{PRESENCE_HELPER}`");
+    assert!(
+        !CONNECTS.iter().any(|connect| text.contains(connect)),
+        "{PRESENCE_FILE} must not connect: its answer would stop being only yes or no"
+    );
+}
+
+/// agent/session_tmp.rs passes with no entry on [`OPENERS`]: it asks through the presence
+/// helper and its one connect is the cmux app's browser host (#81506).
+#[test]
+fn session_tmp_is_no_daemon_opener() {
+    let tree = sources(&Path::new(crate::manifest_dir()).join("src"));
+    assert!(!OPENERS.iter().any(|(ok, _)| *ok == "agent/session_tmp.rs"), "no exemption");
+    assert!(
+        !openers(&tree).iter().any(|f| f == "agent/session_tmp.rs"),
+        "agent/session_tmp.rs names the daemon's socket and connects; ask through under_cmux_daemon"
     );
 }

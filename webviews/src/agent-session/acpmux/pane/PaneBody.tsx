@@ -19,7 +19,7 @@ import { BrowserSidebar } from "../browser/BrowserSidebar";
 import { Activity } from "react";
 import { ChatViewParked } from "../pickerOpeners";
 import { LivePresenceStack, LiveTypingLine } from "../multiplayer/LivePresence";
-import { ShareDialogHost } from "../share/ShareControl";
+import { CloudStartView, ShareDialogHost } from "../lazyScreens";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
@@ -47,7 +47,6 @@ import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
 import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
-import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
@@ -84,7 +83,6 @@ import { ThreadTitle } from "../header/ThreadTitle";
 import { setHeaderState } from "../header/headerState";
 import { tabRowStyle, type TabRow } from "../header/tabRow";
 import { cloudStartFolder, newTabProjectPick, type CloudSignInRetry } from "../cloudRun";
-import { CloudStartView } from "../CloudStartView";
 import { configureQuickActions, quickActions, type QuickActionMode } from "../header/quickActions";
 import { ChatDisplaySettings } from "../ChatDisplaySettings";
 import { afterDeleteDismiss } from "../header/deleteDismiss";
@@ -143,7 +141,6 @@ import type { ComposerWake } from "../Composer";
 import type { Handoff } from "../handoff/protocol";
 import type { HandoffStrings } from "../handoff/strings";
 import type { PastTurn } from "../pastChatModel";
-import type { TourOfferActions } from "../repoTour/TourOffer";
 import type { TourTask } from "../repoTour/tourModel";
 import type { PerfSend } from "../perfReporter";
 import type { NoticeQueue } from "../../../ui/NoticeStack";
@@ -184,6 +181,9 @@ export type PaneBodyDeps = NewTabShown &
     shortcuts: Readonly<Record<string, string>>;
     setShell: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     inTabRow: boolean;
+    hasLivePresence: boolean;
+    nativeHeaderFallback: boolean;
+    setNativeHeaderFallback: (fallenBack: boolean) => void;
     header: ReturnType<typeof paneHeader>;
     soloTab: boolean;
     tabRow: TabRow;
@@ -220,14 +220,13 @@ export type PaneBodyDeps = NewTabShown &
     setPaneMain: (element: HTMLDivElement | null) => void;
     setToastTop: React.Dispatch<React.SetStateAction<HTMLDivElement | null>>;
     harnessesOpen: boolean;
+    postOnboardingAgentsNode?: React.ReactNode;
     newTabApp: string | undefined;
     setNewTab: React.Dispatch<React.SetStateAction<NewTabHost | undefined>>;
     folderAskView: React.JSX.Element | null;
     newTabGeneration: number;
     setNewTabAppGone: React.Dispatch<React.SetStateAction<number | undefined>>;
     newTabAdoptions: number;
-    setupContinuation: React.RefObject<((harness: string) => void) | undefined>;
-    setHarnessesOpen: React.Dispatch<React.SetStateAction<boolean>>;
     handleCmuxCommand: (
       command: CmuxCommand,
       typedArgs?: string,
@@ -423,7 +422,6 @@ export type PaneBodyDeps = NewTabShown &
     githubRepository: string | undefined;
     sandboxView: SandboxRun | undefined;
     sandboxHoldsChat: boolean;
-    tourOffer: TourOfferActions | undefined;
     chatTones: Map<string, number> | undefined;
     chatAgentNames: ReadonlyMap<string, string>;
     chatAgentOpen: { views: ReadonlyMap<string, string>; open: (id: string) => undefined };
@@ -531,6 +529,9 @@ export function drawPaneBody({
   shortcuts,
   setShell,
   inTabRow,
+  hasLivePresence,
+  nativeHeaderFallback,
+  setNativeHeaderFallback,
   header,
   soloTab,
   tabRow,
@@ -566,6 +567,7 @@ export function drawPaneBody({
   setPaneMain,
   setToastTop,
   harnessesOpen,
+  postOnboardingAgentsNode,
   newTab,
   newTabApp,
   setNewTab,
@@ -573,8 +575,6 @@ export function drawPaneBody({
   newTabGeneration,
   setNewTabAppGone,
   newTabAdoptions,
-  setupContinuation,
-  setHarnessesOpen,
   handleCmuxCommand,
   importFile,
   importError,
@@ -735,7 +735,6 @@ export function drawPaneBody({
   cloudStartShown,
   sandboxView,
   sandboxHoldsChat,
-  tourOffer,
   chatTones,
   chatAgentNames,
   chatAgentOpen,
@@ -813,6 +812,9 @@ export function drawPaneBody({
         )}
       </>
     ) : undefined;
+  const nativeHeaderTools = !quick && !parked && !inspectorOpen && tabRow.nativeRowTools === true;
+  const nativeHeaderCollapsed =
+    nativeHeaderTools && !nativeHeaderFallback && !inTabRow && !header.status && !liveTreeEnabled && !hasLivePresence;
   return !knowsWhatItIs ? (
     // Clear until it knows: the pane's background shows, never a chat screen a New Tab replaces.
     <ShortcutsContext.Provider value={shortcuts}>
@@ -820,6 +822,7 @@ export function drawPaneBody({
         ref={setShell}
         className="acpmux-shell"
         data-tab-row={inTabRow ? "" : undefined}
+        data-native-header={nativeHeaderCollapsed ? "" : undefined}
         data-solo-tab={soloTab ? "" : undefined}
         aria-busy="true"
         style={inTabRow ? tabRowStyle(tabRow) : undefined}
@@ -835,6 +838,7 @@ export function drawPaneBody({
         ref={setShell}
         className="acpmux-shell"
         data-tab-row={inTabRow ? "" : undefined}
+        data-native-header={nativeHeaderCollapsed ? "" : undefined}
         data-solo-tab={soloTab ? "" : undefined}
         data-background-pane={ownBackgroundPane ? "" : undefined}
         // The side panel covers the pane: what it covers is hidden (conversation.css).
@@ -961,10 +965,6 @@ export function drawPaneBody({
                         )
                       }
                       {...(newTabAbove ? { above: newTabAbove } : {})}
-                      onSetup={(resume) => {
-                        setupContinuation.current = resume;
-                        setHarnessesOpen(true);
-                      }}
                       onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
                       onImportFile={importFile}
                       importError={importError}
@@ -1144,6 +1144,7 @@ export function drawPaneBody({
                         <>
                           <DictationNotice dictation={dictation} />
                           {sandboxUncheckedNotice && sandboxUnchecked}
+                          {postOnboardingAgentsNode}
                         </>
                       }
                       startNotice={trustQuestion}
@@ -1191,7 +1192,12 @@ export function drawPaneBody({
                       // (never home or above it, cloudStartFolder), and whenever Cloud may be offered, the
                       // host's sandbox check still out included (newTabProjectPick); a home or root answer
                       // asks nothing here (the local start still asks on Return).
-                      {...newTabProjectPick(callNative, cloudOfferable, cloudFolderGrant.granting)}
+                      {...newTabProjectPick(
+                        callNative,
+                        cloudOfferable,
+                        cloudFolderGrant.granting,
+                        !quick && !remoteChat && !newTab.startsRemote && !snapshot.sessionId,
+                      )}
                       {...(!handshaken ? { startPending: true } : {})}
                       {...(newTabChatsPending ? { chatsPending: true } : {})}
                       {...((newTab.host ?? machineName) ? { machineName: (newTab.host ?? machineName)! } : {})}
@@ -1232,10 +1238,10 @@ export function drawPaneBody({
                               (allowReconnect || directClient.current === client);
                           },
                           // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
-                          leave: () => {
+                          leave: (sent) => {
                             holdComposerPlace();
                             // Kept until the start opens a chat or fails (`startLeftNewTab`).
-                            leaveNewTabForStart();
+                            leaveNewTabForStart(sent);
                           },
                           selectSession,
                           showAllChats,
@@ -1406,6 +1412,7 @@ export function drawPaneBody({
                   className="acpmux-header"
                   data-tab-row={inTabRow ? "" : undefined}
                   data-shell-card={shellCardUnder ? "" : undefined}
+                  data-native-header={nativeHeaderCollapsed ? "" : undefined}
                   data-tooltip-covered={inTabRow ? "" : undefined}
                 >
                   {(!shellCardUnder || heading.of) && (
@@ -1413,7 +1420,7 @@ export function drawPaneBody({
                       status={shellCardUnder ? "" : header.status}
                       detail={shellCardUnder ? undefined : header.detail}
                     >
-                      {!inTabRow && !showNewTab && snapshot.sessionId && (
+                      {!inTabRow && !nativeHeaderTools && !showNewTab && snapshot.sessionId && (
                         <span className="acpmux-header-status-content">
                           {!shellCardUnder && (
                             <ThreadTitle
@@ -1470,7 +1477,9 @@ export function drawPaneBody({
                     <ChatHeaderTools
                       chat={snapshot.sessionId}
                       nativeRowTools={{
-                        enabled: inTabRow && tabRow.nativeRowTools === true && !inspectorOpen,
+                        enabled: nativeHeaderTools,
+                        hostCapable: tabRow.nativeRowTools === true,
+                        onFallback: setNativeHeaderFallback,
                         callNative,
                         panel: sessionInfo.on
                           ? {
@@ -1487,7 +1496,12 @@ export function drawPaneBody({
                               run: summaryCard.toggle,
                             },
                       }}
-                      nativeNeedsYou={{ items: needsYou.items, mode: needsYou.mode, actions: needsYou.actions }}
+                      nativeNeedsYou={{
+                        items: needsYou.items,
+                        mode: needsYou.mode,
+                        actions: needsYou.actions,
+                        nativeMenu: nativeHeaderTools,
+                      }}
                       tabTools={!quick}
                       menuHasRows={chatMenuHasRows(quick, snapshot.sessionId)}
                       pullRequestChip={!readOnlySubagent}
@@ -1740,7 +1754,6 @@ export function drawPaneBody({
                   />
                 ) : freshView && !premountsChatView ? (
                   <EmptyState
-                    {...(projectName(composerSnapshot.summary?.cwd) && tourOffer ? { tour: tourOffer } : {})}
                     // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
                     entranceKey={snapshot.sessionId ?? "new-chat"}
                   />

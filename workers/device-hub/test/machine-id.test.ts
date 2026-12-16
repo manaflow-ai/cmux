@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { machineIdFor } from "../src/userDo";
+import { appChannel, machineIdFor } from "../src/userDo";
 import { BASE, Device, signIn, worker } from "./helpers";
 
 const MAC_KEY = "a".repeat(64);
@@ -53,6 +53,46 @@ describe("one record per machine (machineKey, appId)", () => {
     const audit = await phone.call("GET", "/v1/audit");
     const entry = audit.json.entries.find((e: any) => e.event === "device_removed" && e.deviceId === nightly.id);
     expect(entry.detail).toContain(`replaced by ${renewed.id}`);
+  });
+
+  it("each run of a side copy replaces the last run's record; the build and other copies stay", async () => {
+    const account = await signIn();
+    const phone = await Device.create(account, "iPhone", "ios");
+    await phone.register();
+    const nightly = await Device.create(account, "Desk Mac");
+    expect((await registerOn(nightly, MAC_KEY, NIGHTLY)).status).toBe(200);
+    // Every fleet run makes the copy under a new root (and a fresh copy a new nonce): a new bundle id.
+    const viewer = await Device.create(account, "Desk Mac");
+    expect((await registerOn(viewer, MAC_KEY, `${NIGHTLY}.side-pair-viewer-0a1b2c`)).status).toBe(200);
+    const runs: Device[] = [];
+    for (const suffix of ["3d4e5f", "a1b2c3-f00ff00", "c0ffee-fabcdef"]) {
+      const run = await Device.create(account, "Desk Mac");
+      expect((await registerOn(run, MAC_KEY, `${NIGHTLY}.side-pair-host-${suffix}`)).status).toBe(200);
+      runs.push(run);
+    }
+    const ids = (await listed(phone)).map((d) => d.id);
+    expect(ids).toContain(runs[2]!.id);
+    expect(ids).not.toContain(runs[0]!.id);
+    expect(ids).not.toContain(runs[1]!.id);
+    // The build it was copied from and a copy of another NAME are other installs.
+    expect(ids).toContain(nightly.id);
+    expect(ids).toContain(viewer.id);
+    // The build's own registration never retires a copy, nor a copy on another Mac.
+    expect((await registerOn(nightly, MAC_KEY, NIGHTLY)).status).toBe(200);
+    const elsewhere = await Device.create(account, "Other Mac");
+    expect((await registerOn(elsewhere, OTHER_MAC_KEY, `${NIGHTLY}.side-pair-host-123456`)).status).toBe(200);
+    const after = (await listed(phone)).map((d) => d.id);
+    expect(after).toEqual(expect.arrayContaining([runs[2]!.id, viewer.id, nightly.id, elsewhere.id]));
+  });
+
+  it("a side copy's app channel drops only its root hash and fresh nonce", () => {
+    expect(appChannel(NIGHTLY)).toBe(NIGHTLY);
+    expect(appChannel(`${NIGHTLY}.side-pr-123-abcdef`)).toBe(`${NIGHTLY}.side-pr-123`);
+    expect(appChannel(`${NIGHTLY}.side-pr-123456-abcdef-f012345`)).toBe(`${NIGHTLY}.side-pr-123456`);
+    expect(appChannel(`${NIGHTLY}.side-a-b-c-0a1b2c`)).toBe(`${NIGHTLY}.side-a-b-c`);
+    // Not a side copy's shape: its own channel.
+    expect(appChannel(`${NIGHTLY}.side-x-ABCDEF`)).toBe(`${NIGHTLY}.side-x-ABCDEF`);
+    expect(appChannel("com.example.side-")).toBe("com.example.side-");
   });
 
   it("a record still online is kept until a later registration finds it offline", async () => {

@@ -602,6 +602,13 @@ export type SettingsChangedEvent = { event: "settings-changed" } & {
   "revision": bigint;
 };
 
+/** Protocol v12; emission: emitted; streams: subscribe. */
+export type SidebarDocChangedEvent = { event: "sidebar-doc-changed" } & {
+  "changes": Array<T.JsonValue>;
+  "previous_revision": string;
+  "revision": string;
+};
+
 /** Protocol v12; emission: emitted; streams: subscribe, attach-byte, attach-render. */
 export type SizeStateEvent = { event: "size-state" } & {
   "self_participant"?: string;
@@ -908,6 +915,7 @@ export type KnownCmuxEvent =
   | ScrollChangedEvent
   | SelectionChangedEvent
   | SettingsChangedEvent
+  | SidebarDocChangedEvent
   | SizeStateEvent
   | StashChangedEvent
   | StatusEvent
@@ -998,6 +1006,7 @@ export type KnownSubscribeEvent =
   | ScrollChangedEvent
   | SelectionChangedEvent
   | SettingsChangedEvent
+  | SidebarDocChangedEvent
   | SizeStateEvent
   | StashChangedEvent
   | StatusEvent

@@ -49,6 +49,7 @@ import {
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
 import type { HybridLook } from "../hybrid/hybridModel";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
   id: string;
@@ -189,10 +190,7 @@ export function EnvironmentSection({
     () => cloudV2Machine(summary, t, machine.name ?? "", listed),
     [summary, t, machine.name, listed],
   );
-  const screenSharing = useScreenSharing(
-    summary?.sessionId,
-    v2Chat ? undefined : screenSharingKind(machine),
-  );
+  const screenSharing = useScreenSharing(summary?.sessionId, v2Chat ? undefined : screenSharingKind(machine));
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -202,7 +200,9 @@ export function EnvironmentSection({
   const addRepositoryButton = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
   const cloudSession = machine.kind === "cloud" ? summary?.sessionId : undefined;
-  const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable);
+  // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const canUseCloudRepositories = Boolean(cloudSession && cloudRepositoryAvailable && cloudOn);
   // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
   // choices; its name stays, and the choice stands where the kind word was.
   const machinePlace = machineMoves && cloud?.modes?.length ? cloud : undefined;
@@ -241,25 +241,19 @@ export function EnvironmentSection({
       ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
       : undefined;
   // Save keeps a project: a chat in a scratch folder has nothing worth keeping.
-  const save =
-    onSave && project
-      ? async () => {
-          if (pending.current || saved) return;
-          pending.current = true;
-          setSaving(true);
-          setFailed(false);
-          try {
-            await onSave();
-            setSaved(true);
-          } catch {
-            // The host can return internal transport details; keep the visible failure display-safe.
-            setFailed(true);
-          } finally {
-            pending.current = false;
-            setSaving(false);
-          }
-        }
-      : undefined;
+  const canSave = Boolean(onSave && project);
+  const handleSave = () => {
+    if (!onSave || pending.current || saved) return;
+    pending.current = true;
+    setSaving(true);
+    setFailed(false);
+    void runSaveEnvironment(onSave).then((ok) => {
+      if (ok) setSaved(true);
+      else setFailed(true);
+      pending.current = false;
+      setSaving(false);
+    });
+  };
   const parent = project && homePath(project.path.slice(0, project.path.lastIndexOf("/")) || "/");
   useEffect(() => {
     if (!cloudSession || !canUseCloudRepositories) {
@@ -336,13 +330,13 @@ export function EnvironmentSection({
             )}
           </>
         )}
-        {save && (
+        {canSave && (
           <button
             type="button"
             className="acpmux-session-info-link acpmux-session-info-row__end"
             disabled={saved || saving}
             aria-busy={saving}
-            onClick={save}
+            onClick={handleSave}
           >
             {t(saved ? "artifact.saved" : "sessionInfo.environment.save")}
           </button>
@@ -493,4 +487,14 @@ export function EnvironmentSection({
       )}
     </ul>
   );
+}
+
+async function runSaveEnvironment(onSave: () => Promise<unknown> | unknown): Promise<boolean> {
+  try {
+    await onSave();
+    return true;
+  } catch {
+    // The host can return internal transport details; keep the visible failure display-safe.
+    return false;
+  }
 }

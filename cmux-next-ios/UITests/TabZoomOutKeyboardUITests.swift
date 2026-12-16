@@ -104,7 +104,9 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         XCTAssertTrue(kept, "back: an edge swipe let go early took the keyboard")
         if !kept { field.tap(); _ = waitForKeyboard(app, up: true, timeout: 10) }
 
-        let back = app.buttons["Back"].firstMatch
+        // The navigation bar's Back on a pushed workspace; the kit's own where the page draws it.
+        let barBack = app.navigationBars.buttons["BackButton"]
+        let back = barBack.exists ? barBack : app.buttons["Back"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable, "back: Back\n\(app.debugDescription)")
         back.tap()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "back: Workspaces\n\(app.debugDescription)")
@@ -402,7 +404,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
 /// call for it). `pinch(withScale:velocity:)` puts its fingers near the element's corners, so on a
 /// page with the keyboard up the lower one comes down on the keyboard, which is not the app's: the
 /// app sees one finger, no pinch (the first run of this suite, 2026-12-04).
-private enum TwoFingers {
+enum TwoFingers {
     private typealias RecordInit = @convention(c) (Unmanaged<AnyObject>, Selector, NSString, Int) -> Unmanaged<AnyObject>?
     private typealias TouchInit = @convention(c) (Unmanaged<AnyObject>, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
     private typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 use super::*;
 use serde_json::json;
 
@@ -139,6 +140,51 @@ fn refuses_a_tool_call_without_a_result() {
 }
 
 #[test]
+fn rollover_preflight_refuses_unusable_tails_without_writing_a_copy() {
+    let d = dir("preflight");
+    for parts in [
+        vec![prompt("p0", "no boundary")],
+        vec![boundary("b0"), summary("s0"), call("a0", "t0")],
+        vec![boundary("b0"), summary("s0"), "malformed record\n".to_owned()],
+    ] {
+        let f = write(&d, &parts);
+        let before = std::fs::read(&f).unwrap();
+        assert!(preflight_claude(&f, TAIL_MAX_BYTES).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn rollover_preflight_is_read_only_and_final_copy_includes_late_records() {
+    let d = dir("preflight-final");
+    let f = write(&d, &[boundary("b0"), summary("s0"), prompt("p0", "before shutdown")]);
+    let before = std::fs::read(&f).unwrap();
+    preflight_claude(&f, TAIL_MAX_BYTES).unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), before);
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+
+    // Simulate a final write between preflight and harness exit. A newly outstanding
+    // call must cause the final copy to fail, even though the preflight passed.
+    let mut append = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+    append.write_all(call("a0", "t0").as_bytes()).unwrap();
+    assert!(continuation_claude(&f, NEW, TAIL_MAX_BYTES).is_err());
+    assert!(!d.join(format!("{NEW}.jsonl")).exists());
+    append.write_all(result("r0", "t0").as_bytes()).unwrap();
+    drop(append);
+
+    let final_bytes = std::fs::read(&f).unwrap();
+    let c = continuation_claude(&f, NEW, TAIL_MAX_BYTES).unwrap();
+    assert_eq!(c.from_bytes, final_bytes.len() as u64);
+    let ids: Vec<String> =
+        records(&c.path).iter().map(|r| r["uuid"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(ids, ["b0", "s0", "p0", "a0", "r0"]);
+    assert_eq!(std::fs::read(&f).unwrap(), final_bytes);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn never_writes_over_a_file() {
     let d = dir("over");
     let f = write(&d, &[boundary("b0"), summary("s0"), prompt("p1", "go")]);
@@ -181,4 +227,72 @@ fn a_continuation_of_a_big_transcript_reads_only_its_tail() {
     assert!(c.from_bytes > TAIL_MAX_BYTES && c.bytes < 4096, "{c:?}");
     eprintln!("continuation of {} MiB took {took:?}", c.from_bytes >> 20);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_process_on_another_id_is_adopted_and_the_same_or_a_foreign_one_is_not() {
+    // The `claude` wrapper forked the resume: the process runs on NEW, the chat recorded SID.
+    assert_eq!(
+        adoption(Some("claude"), Some(SID), Some(NEW)),
+        Some((SID.to_owned(), NEW.to_owned()))
+    );
+    assert_eq!(adoption(None, Some(SID), Some(NEW)), Some((SID.to_owned(), NEW.to_owned())));
+    assert_eq!(adoption(Some("claude"), Some(SID), Some(SID)), None);
+    assert_eq!(adoption(Some("claude"), Some(SID), None), None);
+    assert_eq!(adoption(Some("claude"), None, Some(NEW)), None);
+    assert_eq!(adoption(Some("non-claude"), Some(SID), Some(NEW)), None);
+    assert_eq!(adoption(Some("claude"), Some(SID), Some("../elsewhere")), None);
+}
+
+#[test]
+fn a_start_continues_a_transcript_at_or_past_the_bound_and_resumes_one_below_it() {
+    let d = dir("start");
+    let f =
+        write(&d, &[prompt("p0", "first"), boundary("b1"), summary("s1"), prompt("p2", "last")]);
+    let len = std::fs::metadata(&f).unwrap().len();
+    // Below the bound: resumed as it is, nothing written.
+    assert!(continuation_at_start(&f, len, len + 1, NEW).is_none());
+    assert!(!d.join(format!("{NEW}.jsonl")).exists());
+    // At the bound: continued from its last compaction under the new id.
+    let c = continuation_at_start(&f, len, len, NEW).unwrap().unwrap();
+    let uuids: Vec<String> =
+        records(&c.path).iter().map(|r| r["uuid"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(uuids, ["b1", "s1", "p2"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_start_past_the_bound_with_a_call_open_resumes_the_original() {
+    let d = dir("start-open");
+    let f = write(&d, &[boundary("b1"), summary("s1"), call("a1", "t1")]);
+    let len = std::fs::metadata(&f).unwrap().len();
+    assert!(continuation_at_start(&f, len, 1, NEW).unwrap().is_err());
+    assert!(!d.join(format!("{NEW}.jsonl")).exists());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_rollover_lookup_cannot_be_reused_for_another_transcript_source() {
+    let before: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "s", "name": "s",
+        "harness": "claude", "cwd": "/tmp", "status": "idle",
+        "createdAt": 1, "updatedAt": 1,
+        "agentSessionId": SID, "agentSessionFamily": "claude"
+    }))
+    .unwrap();
+    let mut now = before.clone();
+    assert!(same_rollover_source(&before, &now));
+    now.name = "renamed".into();
+    assert!(same_rollover_source(&before, &now));
+    now.agent_session_id = Some(NEW.into());
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.harness = "claude-other-account".into();
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.chat_store = Some(PathBuf::from("/tmp/other-store"));
+    assert!(!same_rollover_source(&before, &now));
+    now = before.clone();
+    now.credential_connection = Some("other-account".into());
+    assert!(!same_rollover_source(&before, &now));
 }

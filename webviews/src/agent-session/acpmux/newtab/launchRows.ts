@@ -5,7 +5,7 @@
 // and, for a typed path, from the disk (`folder.complete`, answered later: ``FolderListing``).
 // Pure and synchronous: a keystroke reads only the lists it is given, never the disk.
 import { foldedScore, foldedTexts } from "../omnibar";
-import { type AcpmuxSessionEntry, homePath, isAgentHome } from "../sessionList";
+import { type AcpmuxSessionEntry, homePath, isInternalFolder } from "../sessionList";
 
 /// An agent the page can start: its catalog id (`claude`, `codex`, `opencode`) and name.
 export type LaunchAgent = { id: string; name: string };
@@ -131,7 +131,8 @@ export function folderMatches(
   const out: { folder: string; score: number; index: number }[] = [];
   const add = (folder: string, score: number, index: number) => {
     const key = folder.replace(/(.)\/+$/, "$1");
-    if (seen.has(key)) return;
+    // A peer's scratch folder is never a start, whichever list named it (a host project, the disk).
+    if (seen.has(key) || isInternalFolder(key)) return;
     seen.add(key);
     out.push({ folder: key, score, index });
   };
@@ -265,9 +266,10 @@ export function launchRows(
 /// The most folders the field searches: the projects, then the newest chats' folders.
 export const MAX_KNOWN_FOLDERS = 200;
 
-/// `/`, `/Users`, a home folder, a private agent-home folder: never a folder to start in.
+/// `/`, `/Users`, a home folder, a private agent-home folder, a peer's scratch folder: never a
+/// folder to start in.
 function startable(cwd: string | undefined): cwd is string {
-  return !!cwd && cwd.startsWith("/") && !/^\/(?:(?:Users|home)(?:\/[^/]+)?)?\/?$/.test(cwd) && !isAgentHome(cwd);
+  return !!cwd && cwd.startsWith("/") && !/^\/(?:(?:Users|home)(?:\/[^/]+)?)?\/?$/.test(cwd) && !isInternalFolder(cwd);
 }
 
 /// The folder the field completes from for a chat: its own folder when it works on this Mac and may start one.

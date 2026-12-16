@@ -180,6 +180,7 @@ mod state_root;
 mod supervise;
 mod supervise_hub;
 mod supervise_wire;
+mod ticket_cache;
 pub(crate) mod tunnel;
 mod tunnel_cli;
 pub(crate) mod tunnel_keeper;
@@ -380,6 +381,7 @@ fn process_var(key: &str) -> Option<String> {
 }
 
 /// The cmux-platform source from the flags or the environment.
+#[cfg(test)]
 fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
     source_with(args, &process_var)
 }

@@ -19,9 +19,15 @@ pub const ALLOWED_HOSTS: &[&str] = &[
     "auth.x.ai",
 ];
 
-/// The hosts Cursor's sign-in link may point at (`cursor-agent login`), and only Cursor's: a
-/// Claude, Codex or Grok sign-in never offers one of these, nor Cursor's one of [`ALLOWED_HOSTS`].
+/// The hosts Cursor's sign-in link may point at (`cursor-agent login`): a Claude or Codex
+/// sign-in never offers one of these, nor Cursor's one of [`ALLOWED_HOSTS`]. The unified Grok
+/// CLI (2.x, `grok --version` says `[unified]`) signs in on Cursor's page too ([`GROK_HOSTS`]).
 pub const CURSOR_HOSTS: &[&str] = &["cursor.com"];
+
+/// The hosts Grok's sign-in link may point at: xAI's device page (`grok login --device-auth`
+/// before 2.x prints a link there and a one-time code), or Cursor's page, where the unified
+/// Grok CLI's `--device-auth` sends the person with no code (`surface=grok-build` in its link).
+pub const GROK_HOSTS: &[&str] = &["accounts.x.ai", "auth.x.ai", "cursor.com"];
 
 /// The host GitHub's device sign-in link may point at (`gh auth login --web`), and only GitHub's.
 pub const GITHUB_HOSTS: &[&str] = &["github.com"];
@@ -33,9 +39,10 @@ pub const GOOGLE_HOSTS: &[&str] = &["accounts.google.com"];
 pub fn hosts(agent: Agent) -> &'static [&'static str] {
     match agent {
         Agent::Cursor => CURSOR_HOSTS,
+        Agent::Grok => GROK_HOSTS,
         Agent::Github => GITHUB_HOSTS,
         Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,
-        Agent::Claude | Agent::Codex | Agent::Grok | Agent::OpenCode => ALLOWED_HOSTS,
+        Agent::Claude | Agent::Codex | Agent::OpenCode => ALLOWED_HOSTS,
     }
 }
 
@@ -59,7 +66,7 @@ pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
             "auth.anthropic.com",
         ],
         Agent::Codex => &["auth.openai.com"],
-        Agent::Grok => &["accounts.x.ai", "auth.x.ai"],
+        Agent::Grok => GROK_HOSTS,
         Agent::Cursor => CURSOR_HOSTS,
         Agent::Github => GITHUB_HOSTS,
         Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,
@@ -264,7 +271,8 @@ pub fn github_code(plain: &str) -> Option<String> {
 }
 
 /// What `agent`'s sign-in output offers so far, once it is complete: Claude's
-/// link; Codex's and Grok's link and code; Cursor's link. Gemini signs in with a key only.
+/// link; Codex's link and code; Grok's xAI link and code, or its Cursor link alone (the
+/// unified CLI); Cursor's link. Gemini signs in with a key only.
 pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
     let (plain, links) = strip_terminal(output);
     let url = first_url_on(hosts(agent), &plain, &links)?;
@@ -273,10 +281,23 @@ pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
             Some(Offer { url, user_code: None })
         }
         Agent::Codex => Some(Offer { url, user_code: Some(device_code(&plain)?) }),
+        // The unified CLI's page on cursor.com asks for no code: the CLI polls by itself.
+        Agent::Grok if allowed_url_on(CURSOR_HOSTS, &url).is_some() => {
+            Some(Offer { url, user_code: None })
+        }
         Agent::Grok => Some(Offer { url, user_code: Some(grok_code(&plain)?) }),
         Agent::Github => Some(Offer { url, user_code: Some(github_code(&plain)?) }),
         Agent::OpenCode => None,
     }
+}
+
+/// `codex login`'s printed page (its browser flow, no device code): an allowed link whose
+/// `redirect_uri` is Codex's own listener on this machine, so [`auto_url`] reads its port.
+pub fn browser_offer(output: &str) -> Option<Offer> {
+    let (plain, links) = strip_terminal(output);
+    let url = first_url_on(ALLOWED_HOSTS, &plain, &links)?;
+    auto_url(&url)?;
+    Some(Offer { url, user_code: None })
 }
 
 /// The page a CLI asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
@@ -302,8 +323,13 @@ fn callback_port(url: &str) -> Option<u16> {
         return None;
     }
     let redirect = percent_decode(raw)?;
-    let rest = redirect.strip_prefix("http://localhost:")?;
-    let digits = rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?;
+    // Claude and Google: `localhost` and `/callback` or `/oauth2callback`; Codex: exactly
+    // `127.0.0.1` and `/auth/callback` (its registered redirect).
+    let digits = if let Some(rest) = redirect.strip_prefix("http://localhost:") {
+        rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?
+    } else {
+        redirect.strip_prefix("http://127.0.0.1:")?.strip_suffix("/auth/callback")?
+    };
     let port: u16 = digits.parse().ok().filter(|p| *p > 0)?;
     // No leading zeros, no sign: the port as it is written.
     (port.to_string() == digits).then_some(port)

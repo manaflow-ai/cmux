@@ -105,7 +105,7 @@ fn rows_a_host_reports_at_launch_with_their_owners_gone_are_never_listed_and_end
     ]);
     let pass = state.pass(Source::Remote, Some(rows), NOW, true, &alive);
     assert_eq!(sessions(pass.show.as_ref().unwrap()), vec!["terminal:T1:4242", "chat-live"]);
-    let mut told = pass.tell.clone();
+    let mut told = pass.tell;
     told.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         told,
@@ -212,7 +212,7 @@ fn the_app_hears_only_live_sessions_and_the_status_lists_only_them() {
         row(&format!("terminal:T2:{gone}"), now),
         row("chat-closed", now),
     ]);
-    mux.relay_computer_use_activity(Source::Remote, json!({"sessions": rows.clone()}));
+    mux.relay_computer_use_activity(Source::Remote, json!({"sessions": rows}));
     let sent: Vec<Value> = events
         .try_iter()
         .filter_map(|event| match event {
