@@ -350,6 +350,16 @@ public final class TerminalComputerUsePreview: NSView {
         guard !isHidden else { return }
         fadeGeneration += 1
         let gen = fadeGeneration
+        // An unattached view has no Core Animation presentation tree. Motion accepts the fade,
+        // but AppKit does not reliably deliver its completion until the view enters a window.
+        // Settle it synchronously so an offscreen card reaches the same hidden state as a mounted one.
+        if window == nil {
+            Motion.withoutAnimation { self.animator().alphaValue = 0 }
+            isHidden = true
+            Motion.withoutAnimation { self.animator().alphaValue = 1 }
+            superview?.needsLayout = true
+            return
+        }
         Motion.overlays.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in
             // A card that ran again during the fade stays (``show(_:)`` retargeted its alpha back).
             guard let self, self.fadeGeneration == gen, self.settled == session, self.card?.session == session else { return }

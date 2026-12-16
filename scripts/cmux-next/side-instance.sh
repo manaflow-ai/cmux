@@ -76,6 +76,19 @@
 #   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
 #   side-instance.sh cli NAME -- ARGS...
 #                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh windows NAME [--json]
+#                                   every window the copy has (debug.window_list): id, kind, visible, size, title; sheets,
+#                                   Settings, the palette and popovers included (Computer Use lists only the main window)
+#   side-instance.sh shot NAME --out F.png [--title T | --kind K | --id N] [--all]
+#                                   the app draws one of its own windows into F.png (debug.window_snapshot: webviews and
+#                                   sheets included, no Screen Recording grant, parked copies too). No selector: the key
+#                                   window, with a sheet or card over it winning. --all: OUT-<id>.png for every match
+#   side-instance.sh open-settings NAME [--setting KEY] [--out F.png]
+#                                   open Settings (at the pane that holds KEY, e.g. tabs.newTabTemplate) through the
+#                                   `openSettings` action, not Cmd-comma, which Computer Use blocks; with --out, then
+#                                   wait for the window and shot it
+#   side-instance.sh open-palette NAME [--out F.png]
+#                                   the same for the command palette (`commandPalette` action)
 #   side-instance.sh agents-ready NAME [--timeout S]
 #                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
 #                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
@@ -1268,6 +1281,40 @@ PY
     [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  windows|shot)
+    app_of >/dev/null
+    sock="$(socket_of)"
+    [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
+    [[ "$cmd" == windows ]] && set -- list "$@"
+    touch "$dir/cli-used" 2>/dev/null || true
+    exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" "$@"
+    ;;
+  open-settings|open-palette)
+    copy="$(app_of)"
+    sock="$(socket_of)"
+    out="" setting=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --out) out="${2:?--out needs a file}"; shift 2 ;;
+        --setting) [[ "$cmd" == open-settings ]] || usage 1; setting="${2:?--setting needs a key}"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    touch "$dir/cli-used" 2>/dev/null || true
+    action=openSettings; kind=settings
+    [[ "$cmd" == open-palette ]] && { action=commandPalette; kind=palette; }
+    (eval "$(cli_env)"; "$copy/Contents/Resources/bin/cmux" action run "$action" ${setting:+--setting "$setting"}) || die "the $action action failed in $name"
+    if [[ -n "$out" ]]; then
+      # The action answers while the window still opens: wait for a visible window of the kind, up to 15 s.
+      for _ in $(seq 1 30); do
+        python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" list | grep -qiE "$kind" && break
+        /bin/sleep 0.5
+      done
+      /bin/sleep 1
+      python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" shot --out "$out" --kind "$kind" ||
+        python3 -I "$(dirname "${BASH_SOURCE[0]}")/side_window.py" "$sock" shot --out "$out" --title "$kind"
+    fi
     ;;
   agents-ready)
     timeout=120

@@ -306,3 +306,33 @@ fn other_antigravity_tool_calls_are_not_subagents() {
     );
     assert!(command.is_empty(), "{command:?}");
 }
+
+/// When `invoke_subagent` returns a child `conversationId`, the subagent is marked `background: true`
+/// with `agentId` so it survives parent turn end while its real lifecycle is reconciled from its
+/// conversation transcript.
+#[test]
+fn invoke_subagent_with_conversation_id_survives_parent_turn_end() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    let started = annotate(
+        &mut tree,
+        json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": CALL,
+            "status": "completed",
+            "rawOutput": {"conversationId": "child-conv-live-1"}
+        }),
+    );
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(started[0]["state"], "running");
+    assert_eq!(started[0]["agentId"], "child-conv-live-1");
+    assert_eq!(started[0]["background"], true);
+    assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+    assert_eq!(tree.running_antigravity_children().len(), 1);
+    assert_eq!(tree.running_antigravity_children()[0].1, "child-conv-live-1");
+
+    // Parent turn ends (`end_foreground`): background Antigravity child stays live!
+    tree.end_foreground();
+    assert_eq!(tree.running_now(false), vec![(CALL, Some("Workspace Explorer"))]);
+}

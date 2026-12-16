@@ -394,6 +394,21 @@ class PrSectionTests(unittest.TestCase):
         worker.lane_gh = lane_gh
         return worker
 
+    def test_a_branch_with_no_open_pr_is_no_pr_not_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+
+            def lane_gh(argv, stdin):
+                raise w.LookError("lane-gh get exited 1: lane-gh: --field 0.number: the data is a list of 0")
+            worker.lane_gh = lane_gh
+            self.assertIsNone(worker.open_pr("lane/x"))
+
+            def broken(argv, stdin):
+                raise w.LookError("lane-gh get exited 1: broker unreachable")
+            worker.lane_gh = broken
+            with self.assertRaises(w.LookError):
+                worker.open_pr("lane/x")
+
     def test_a_look_writes_its_pictures_into_the_prs_section(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = self.worker(tmp)

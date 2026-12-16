@@ -33,6 +33,23 @@ class SlotChatSeed(unittest.TestCase):
             self.assertTrue(all("sessionId" not in json.loads(l) for l in lines))
             self.assertEqual(other.read_text(), "{}")
 
+    def test_a_reply_replaces_the_last_assistant_message_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reply = Path(tmp) / "reply.md"
+            reply.write_text("see manaflow-ai/cmux#1 and #2")
+            plain = Path(tmp) / "plain"
+            said = Path(tmp) / "said"
+            self.assertEqual(run(plain).returncode, 0)
+            done = run(said, "--reply", reply)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            read = lambda home: [json.loads(l) for l in (home / "sessions" / "chat-sim-fixture" / "events" / "000001.ndjson").read_text().splitlines()]
+            texts = [r["msg"]["params"]["update"]["content"]["text"] for r in read(said) if r["kind"] == "agent_message_chunk"]
+            self.assertEqual(texts, ["see manaflow-ai/cmux#1 and #2"])
+            self.assertEqual(len(read(said)), len(read(plain)) - 4)
+            self.assertIn("already there", run(said, "--reply", reply).stdout)
+            reply.write_text("other")
+            self.assertIn("seeded", run(said, "--reply", reply).stdout)
+
     def test_a_second_seed_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(run(tmp).returncode, 0)

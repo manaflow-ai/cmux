@@ -5,14 +5,20 @@
 //!
 //! - `invoke_subagent`: `rawInput`/`args` holds `Role`, `TypeName`, `Prompt` (and optional `Model`).
 //!   The call completes once agy has started the child (~1 s in) and its output (`content` /
-//!   `rawOutput`) carries a JSON block with `conversationId` and `logAbsoluteUri`. We record that
-//!   `conversationId` as `agentId` (mapping `conversationId <-> toolCallId`) so live transcript
-//!   tailing (`hub/antigravity_subagents.rs`), `_acpmux/subagent_transcript`, `send_message`, and
-//!   `manage_subagents` all resolve back to the same subagent.
+//!   `rawOutput`) carries a JSON block with `conversationId` and `logAbsoluteUri`. When a real
+//!   child `conversationId` is present, we record it as `agentId` (mapping
+//!   `conversationId <-> toolCallId`) and mark the subagent `background: true` so it survives
+//!   parent turn end while live transcript tailing & reconciliation (`hub/antigravity_subagents.rs`),
+//!   `_acpmux/subagent_transcript`, `send_message`, and `manage_subagents` all resolve back to the
+//!   same subagent. Calls without a `conversationId` stay foreground and end with the parent turn,
+//!   and a failed call ends failed immediately.
 //! - `send_message`: targeting a known subagent's `conversationId` marks it `running` again and
 //!   updates its `action` preview (and populates `_meta.acpmux.recipient`).
 //! - `manage_subagents`: completed `kill` / `kill_all` transitions the targeted running Antigravity
 //!   subagents to `cancelled`; `list` and failed calls leave states untouched.
+//!
+//! The subagent's id is the spawning `invoke_subagent` tool call's id, the one id every update of
+//! it carries.
 
 use super::{SubagentTree, truncate_label, truncate_last_message};
 use serde::{Deserialize, Serialize};
@@ -45,17 +51,30 @@ const MAX_PENDING_MANAGE: usize = 64;
 
 impl SubagentTree {
     /// The subagent events of one agy `invoke_subagent`, `send_message`, or `manage_subagents`
-    /// tool call, or `None` for any other tool call.
+    /// tool call (including follow-up `tool_call_update`s that omit `name` and carry only
+    /// `toolCallId`), or `None` for any other tool call.
     pub(super) fn antigravity_subagent(
         &mut self,
         update: &Value,
         owner: Option<&str>,
     ) -> Option<Vec<Value>> {
-        match update.get("name").and_then(Value::as_str)? {
-            INVOKE_SUBAGENT => self.antigravity_invoke(update, owner),
-            SEND_MESSAGE => self.antigravity_send_message(update, owner),
-            MANAGE_SUBAGENTS => self.antigravity_manage(update, owner),
-            _ => None,
+        match update.get("name").and_then(Value::as_str) {
+            Some(INVOKE_SUBAGENT) => self.antigravity_invoke(update, owner),
+            Some(SEND_MESSAGE) => self.antigravity_send_message(update, owner),
+            Some(MANAGE_SUBAGENTS) => self.antigravity_manage(update, owner),
+            Some(_) => None,
+            None => {
+                let call = update.get("toolCallId").and_then(Value::as_str)?;
+                if self.antigravity.pending_manage.contains_key(call) {
+                    self.antigravity_manage(update, owner)
+                } else if self.antigravity.agents.contains(call)
+                    && self.running.iter().any(|(id, _)| id == call)
+                {
+                    self.antigravity_invoke(update, owner)
+                } else {
+                    None
+                }
+            }
         }
     }
 
@@ -72,6 +91,20 @@ impl SubagentTree {
                     .and_then(|p| p.agent_id.as_deref())
                     .filter(|cid| is_plain_id(cid))?;
                 Some((id.clone(), cid.to_owned()))
+            })
+            .collect()
+    }
+
+    /// Currently-running background Antigravity subagents that carry a child `conversationId`
+    /// (`agentId`), as `(subagent_id, conversation_id, started_at)` tuples.
+    pub(crate) fn running_antigravity_children(&self) -> Vec<(String, String, Option<u64>)> {
+        self.running
+            .iter()
+            .filter(|(id, _)| self.background.contains(id) && self.antigravity.agents.contains(id))
+            .filter_map(|(id, _)| {
+                let preview = self.previews.get(id)?;
+                let conv_id = preview.agent_id.as_deref().filter(|s| is_plain_id(s))?;
+                Some((id.clone(), conv_id.to_owned(), preview.started_at))
             })
             .collect()
     }
@@ -154,6 +187,12 @@ impl SubagentTree {
         }
         if let Some(cid) = extract_conversation_id(update) {
             event.insert("agentId".into(), json!(cid));
+            if !failed {
+                // With a real child conversation id, acpmux tracks and reconciles completion from
+                // the child's transcript (`hub/antigravity_subagents.rs`), so it survives parent
+                // turn end instead of being falsely marked done when the parent turn finishes.
+                event.insert("background".into(), json!(true));
+            }
         }
         if failed && let Some(error) = failure(update) {
             event.insert("error".into(), json!(truncate_last_message(error)));
@@ -300,8 +339,9 @@ fn message_action(message: &str) -> Option<String> {
 }
 
 /// Extracts the child's plain `conversationId` from an `invoke_subagent` tool result (`rawOutput`
-/// or `content`). Handles both structured JSON objects and agy's prose-wrapped JSON output:
-/// `Created the following subagent:\n{"conversationId": "...", "logAbsoluteUri": "file://..."}`.
+/// or `content`). Handles structured JSON objects, agy's prose-wrapped JSON output
+/// (`Created the following subagent:\n{"conversationId": "...", "logAbsoluteUri": "file://..."}`),
+/// plain `conversationId: <id>` text, and `logAbsoluteUri` paths.
 fn extract_conversation_id(update: &Value) -> Option<String> {
     if let Some(raw) = update.get("rawOutput") {
         if let Some(cid) = conversation_id_from_value(raw) {
@@ -334,6 +374,7 @@ fn conversation_id_from_value(value: &Value) -> Option<String> {
         .get("conversationId")
         .or_else(|| value.get("conversation_id"))
         .and_then(Value::as_str)
+        .map(str::trim)
         .filter(|id| is_plain_id(id))
     {
         return Some(cid.to_owned());
@@ -357,6 +398,19 @@ fn conversation_id_from_text(text: &str) -> Option<String> {
             && let Some(cid) = conversation_id_from_value(&val)
         {
             return Some(cid);
+        }
+    }
+    for key in ["conversationId:", "conversation_id:", "conversationId="] {
+        if let Some((_, rest)) = text.split_once(key) {
+            let cid = rest
+                .trim_start()
+                .trim_start_matches(['"', '\''])
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .next()
+                .unwrap_or("");
+            if is_plain_id(cid) {
+                return Some(cid.to_owned());
+            }
         }
     }
     conversation_id_from_uri(text)
