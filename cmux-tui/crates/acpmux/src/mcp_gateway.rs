@@ -71,10 +71,6 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 pub const HANDOVER_WAIT: Duration = Duration::from_secs(10);
 /// How often [`bind_kept`] tries the kept port again.
 const BIND_RETRY_EVERY: Duration = Duration::from_millis(100);
-/// How long [`rebind_later`] looks every [`BIND_RETRY_EVERY`].
-const REBIND_FAST: Duration = Duration::from_secs(60);
-/// How often [`rebind_later`] looks after [`REBIND_FAST`].
-const REBIND_SLOW_EVERY: Duration = Duration::from_secs(5);
 /// How many earlier ports `run/mcp-gateway.json` remembers, for the harnesses configured at them.
 /// A chat keeps dialing the port it was configured at for as long as it lives, and a busy home
 /// holds chats from many daemon runs: on 2026-11-22 one home's live configs named 20 ports, so a
@@ -667,78 +663,6 @@ pub async fn bind_at(
         gateway.scope.spawn_named("mcp gateway rebind", rebind_later(gateway.clone(), port));
     }
     Ok(gateway)
-}
-
-/// Serves an earlier port that was taken when the gateway started, as soon as it is free: every
-/// [`BIND_RETRY_EVERY`] for the first [`REBIND_FAST`], then every [`REBIND_SLOW_EVERY`], for as
-/// long as the gateway lives (a chat configured at it may be alive for days).
-async fn rebind_later(gateway: Arc<Gateway>, port: u16) {
-    let fast_until = Instant::now() + REBIND_FAST;
-    loop {
-        match TcpListener::bind(("127.0.0.1", port)).await {
-            Ok(listener) => {
-                gateway.recovered.lock().unwrap_or_else(PoisonError::into_inner).push(port);
-                tracing::info!("mcp gateway: now also on 127.0.0.1:{port}, let go by its holder");
-                serve(gateway, listener).await;
-                return;
-            }
-            Err(_) => {
-                let wait =
-                    if Instant::now() < fast_until { BIND_RETRY_EVERY } else { REBIND_SLOW_EVERY };
-                tokio::time::sleep(wait).await;
-            }
-        }
-    }
-}
-
-/// The ports this home's chats are configured at: every `http://127.0.0.1:PORT/mcp/` in the
-/// `--mcp-config` files the daemon wrote (`run/mcp/<session>.json`), newest file first. A harness
-/// only ever dials the url its config named at launch, so these are the ports where a chat gets
-/// `ECONNREFUSED` once the gateway moves — ground truth, where `run/mcp-gateway.json` is one
-/// daemon's memory of its own runs and may have been truncated, replaced or lost.
-fn ports_chats_are_configured_at(home: &Path) -> Vec<u16> {
-    let Ok(entries) = std::fs::read_dir(home.join("run").join("mcp")) else {
-        return Vec::new();
-    };
-    let mut found: Vec<(std::time::SystemTime, u16)> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        // `<session>.gateway.json` is the kept launch, which names no url.
-        if !name.ends_with(".json") || name.ends_with(".gateway.json") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
-        let when = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        for port in configured_ports(&text) {
-            found.push((when, port));
-        }
-    }
-    // Newest config first: the ports most likely to belong to a chat that is still running.
-    found.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let mut seen = std::collections::HashSet::new();
-    found.into_iter().map(|(_, port)| port).filter(|p| seen.insert(*p)).collect()
-}
-
-/// Every loopback gateway port named in one config's text.
-fn configured_ports(text: &str) -> Vec<u16> {
-    const MARK: &str = "http://127.0.0.1:";
-    text.split(MARK)
-        .skip(1)
-        .filter_map(|rest| {
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            // Only this gateway's routes: another loopback server's url is not ours. `strip_prefix`
-            // rather than a slice at `digits.len()`, which is an index into `rest` this code would
-            // have to prove is a char boundary.
-            if !rest.strip_prefix(digits.as_str())?.starts_with("/mcp/") {
-                return None;
-            }
-            digits.parse().ok()
-        })
-        .collect()
 }
 
 /// A port derived from the home path, probing upward, instead of a fresh ephemeral one: with no
@@ -1583,7 +1507,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
     // Any port this gateway listens on: a harness configured before a restart names an earlier
     // one ([`bind_at`]), and its `Host` is the port it dialed.
     let host_ok = request.header("host").is_some_and(|h| {
-        gateway.ports().any(|port| {
+        gateway.ports().into_iter().any(|port| {
             h == format!("127.0.0.1:{port}")
                 || h == format!("localhost:{port}")
                 || h == format!("[::1]:{port}")
@@ -1976,6 +1900,9 @@ fn valid_session(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+#[path = "mcp_gateway_earlier_ports.rs"]
+mod earlier_ports;
+use earlier_ports::{ports_chats_are_configured_at, rebind_later};
 #[path = "mcp_gateway_hex.rs"]
 mod hex;
 #[path = "mcp_gateway_per_server.rs"]

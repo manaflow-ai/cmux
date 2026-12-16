@@ -409,79 +409,6 @@ async fn a_port_its_gone_holder_left_to_another_program_is_not_waited_for() {
     assert_ne!(g.port(), kept);
 }
 
-/// The chats stranded by an earlier move: the gateway binds every port it advertised before that
-/// is free again and serves the same routes and tokens there, so a config written at the old port
-/// reaches its tools without being rewritten.
-#[tokio::test]
-async fn a_chat_configured_before_a_restart_moved_the_gateway_is_served_at_its_old_port() {
-    let home = tempfile::tempdir().unwrap();
-    let stranded = free_port().await;
-    let now = free_port().await;
-    keep_record(home.path(), now, &[stranded]);
-    let g = gateway_waiting(home.path(), Duration::ZERO).await;
-    assert_eq!(g.port(), now, "new chats get the port the record advertises");
-    assert_eq!(g.recovered_ports(), vec![stranded], "the stranded port is free, so it is served");
-    g.keep("chat-h", launch(home.path())).unwrap();
-    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
-    let answer = rpc_at(&g, stranded, "chat-h", init).await;
-    assert_eq!(
-        answer.pointer("/result/serverInfo/name"),
-        Some(&json!("fake")),
-        "the old port answers, instead of ECONNREFUSED"
-    );
-    let answer = rpc_at(&g, stranded, "chat-h", call(2)).await;
-    assert!(text(&answer).starts_with(&g.server_pid("chat-h").await.unwrap().to_string()));
-    // Its endpoint still names the current port: the old one is for the chats already configured.
-    assert_eq!(g.endpoint("chat-h").url, format!("http://127.0.0.1:{now}/mcp/chat-h"));
-    assert_eq!(read_record(home.path()).earlier, vec![stranded], "still remembered for the next");
-}
-
-/// The chats a short or lost record forgot: `run/mcp-gateway.json` remembers a bounded list of a
-/// single daemon's runs, but the `--mcp-config` files name every port a live chat still dials, so
-/// the gateway reads those too and serves what it can bind.
-#[tokio::test]
-async fn a_chat_configured_at_a_port_the_record_forgot_is_served_again() {
-    let home = tempfile::tempdir().unwrap();
-    let forgotten = free_port().await;
-    let now = free_port().await;
-    // A record that has nothing to say about `forgotten`: it fell off, or this daemon is new.
-    keep_record(home.path(), now, &[]);
-    write_chat_config(home.path(), "chat-j", forgotten);
-    let g = gateway_waiting(home.path(), Duration::ZERO).await;
-    assert_eq!(g.port(), now, "new chats still get the port the record advertises");
-    assert_eq!(
-        g.recovered_ports(),
-        vec![forgotten],
-        "the port the chat's own config names is served, though no record named it"
-    );
-    g.keep("chat-j", launch(home.path())).unwrap();
-    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
-    let answer = rpc_at(&g, forgotten, "chat-j", init).await;
-    assert_eq!(
-        answer.pointer("/result/serverInfo/name"),
-        Some(&json!("fake")),
-        "the forgotten port answers, instead of ECONNREFUSED"
-    );
-    assert!(
-        read_record(home.path()).earlier.contains(&forgotten),
-        "and it is written down, so the next daemon takes it back too"
-    );
-}
-
-/// A loopback url that is not one of this gateway's routes is not a port to take: another server's.
-#[test]
-fn a_loopback_url_that_is_not_a_gateway_route_is_not_read_as_a_port() {
-    let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(home.path().join("run").join("mcp")).unwrap();
-    std::fs::write(
-        home.path().join("run").join("mcp").join("chat-k.json"),
-        r#"{"mcpServers": {"other": {"url": "http://127.0.0.1:7777/sse"},
-             "acpmux": {"url": "http://127.0.0.1:41227/mcp/chat-k/tools/acpmux"}}}"#,
-    )
-    .unwrap();
-    assert_eq!(ports_chats_are_configured_at(home.path()), vec![41_227]);
-}
-
 /// With no kept port, the port comes from the home path, not from the kernel: a daemon whose
 /// record was lost (a reinstall, a wiped run directory, an unreadable file) lands where its
 /// predecessor landed, which is where the live chats are configured.
@@ -1524,31 +1451,5 @@ fn a_chats_server_never_inherits_the_daemons_tool_list() {
     assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
 }
 
-/// The handover case: the daemon this one replaces still holds the ports it recovered for earlier
-/// chats (only the main listener is handed over) and lets them go a moment after the successor
-/// starts. A chat configured at one of them must be answered once the predecessor is gone, not
-/// get `ECONNREFUSED` for the rest of its life (06:01Z 2026-12-16: every second
-/// handover left the earlier ports unbound).
-#[tokio::test]
-async fn an_earlier_port_the_predecessor_still_holds_is_served_once_it_lets_go() {
-    let home = tempfile::tempdir().unwrap();
-    let stranded = free_port().await;
-    let now = free_port().await;
-    keep_record(home.path(), now, &[stranded]);
-    let predecessor = TcpListener::bind(("127.0.0.1", stranded)).await.expect("holds the port");
-    let g = gateway_waiting(home.path(), Duration::ZERO).await;
-    assert_eq!(g.recovered_ports(), Vec::<u16>::new(), "held at start, so not bound yet");
-    drop(predecessor);
-    g.keep("chat-h", launch(home.path())).unwrap();
-    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "harness"}}});
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if tokio::net::TcpStream::connect(("127.0.0.1", stranded)).await.is_ok() {
-            let answer = rpc_at(&g, stranded, "chat-h", init).await;
-            assert_eq!(answer.pointer("/result/serverInfo/name"), Some(&json!("fake")));
-            return;
-        }
-        assert!(Instant::now() < deadline, "the old port never answered: ECONNREFUSED");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
+#[path = "mcp_gateway_earlier_ports_tests.rs"]
+mod earlier_ports;
