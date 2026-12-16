@@ -71,7 +71,7 @@ if [[ $video == 1 ]]; then
   sleep 1
   # simctl itself (xcrun runs it as a child): the interrupt that closes the file goes to it. Found by
   # its parent, the xcrun just started, never by a name pattern (the fleet rule lints).
-  # pipefail: no child (xcrun exec'd simctl itself) must not end the run.
+  # None when xcrun ran simctl in its own process (no child): pgrep's miss must not end the run (pipefail).
   rec_pid=$(pgrep -P "$xcrun_pid" | tail -1 || true)
   [[ -n "$rec_pid" ]] || rec_pid=$xcrun_pid
 fi

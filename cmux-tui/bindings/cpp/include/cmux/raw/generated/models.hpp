@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77";
+inline constexpr std::string_view kProtocolIrSha256 = "90e9d2639bff46393e8e2ce482f98068ed4487a932290509b25b8363356451a2";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -298,6 +298,9 @@ struct ZoomPaneResult;
 struct AckTabNotificationsRequest;
 struct AddScreensToScreenGroupRequest;
 struct AddTabsToTabGroupRequest;
+struct ApiDescribeRequest;
+struct ApiListRequest;
+struct ApiLlmsRequest;
 struct ApplyLayoutRequest;
 struct AttachSurfaceRequest;
 struct BindConversationTabSessionRequest;
@@ -440,6 +443,7 @@ struct DeleteSavedTabGroupRequest;
 struct DeleteSavedTabGroupResult;
 struct DeleteTerminalCommandsRequest;
 struct DeleteWorkspaceGroupRequest;
+struct DescribeApiRequest;
 struct DetachAttachedViewRequest;
 struct DetachClientRequest;
 struct DeviceSetupRequest;
@@ -984,6 +988,19 @@ struct AgentSessionSource {
     Field<std::string> host_name{};
     Field<std::string> session{};
     friend bool operator==(const AgentSessionSource&, const AgentSessionSource&) = default;
+};
+
+struct ApiDescribeRequest {
+    std::string method{};
+    friend bool operator==(const ApiDescribeRequest&, const ApiDescribeRequest&) = default;
+};
+
+struct ApiListRequest {
+    friend bool operator==(const ApiListRequest&, const ApiListRequest&) = default;
+};
+
+struct ApiLlmsRequest {
+    friend bool operator==(const ApiLlmsRequest&, const ApiLlmsRequest&) = default;
 };
 
 struct AppliedPane {
@@ -3096,6 +3113,10 @@ struct DeleteTerminalCommandsRequest {
 struct DeleteWorkspaceGroupRequest {
     std::string group{};
     friend bool operator==(const DeleteWorkspaceGroupRequest&, const DeleteWorkspaceGroupRequest&) = default;
+};
+
+struct DescribeApiRequest {
+    friend bool operator==(const DescribeApiRequest&, const DescribeApiRequest&) = default;
 };
 
 struct DetachAttachedViewRequest {
@@ -5603,7 +5624,7 @@ struct SendRequest {
     Field<SendExpectAgent> expect_agent{};
     Field<std::string> expect_foreground{};
     Field<std::uint64_t> flow{};
-    Field<std::string> key{};
+    Field<std::string> input_id{};
     std::optional<bool> paste{};
     std::optional<bool> submit{};
     Field<Id> surface{};
@@ -5613,6 +5634,7 @@ struct SendRequest {
 };
 
 struct SendResult {
+    std::optional<bool> duplicate{};
     std::optional<bool> queued{};
     friend bool operator==(const SendResult&, const SendResult&) = default;
 };
@@ -8898,6 +8920,24 @@ struct Codec<AddTabsToTabGroupRequest> {
 };
 
 template <>
+struct Codec<ApiDescribeRequest> {
+    static Result<Json> encode(const ApiDescribeRequest& value);
+    static Result<ApiDescribeRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiListRequest> {
+    static Result<Json> encode(const ApiListRequest& value);
+    static Result<ApiListRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<ApiLlmsRequest> {
+    static Result<Json> encode(const ApiLlmsRequest& value);
+    static Result<ApiLlmsRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<ApplyLayoutRequest> {
     static Result<Json> encode(const ApplyLayoutRequest& value);
     static Result<ApplyLayoutRequest> decode(const Json& value);
@@ -9747,6 +9787,12 @@ template <>
 struct Codec<DeleteWorkspaceGroupRequest> {
     static Result<Json> encode(const DeleteWorkspaceGroupRequest& value);
     static Result<DeleteWorkspaceGroupRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<DescribeApiRequest> {
+    static Result<Json> encode(const DescribeApiRequest& value);
+    static Result<DescribeApiRequest> decode(const Json& value);
 };
 
 template <>

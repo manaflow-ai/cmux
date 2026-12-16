@@ -175,3 +175,38 @@ fn notice_names_the_disk_past_its_included_size() {
          touched. It still uses 3.0 GiB past the 20.0 GiB included."
     );
 }
+
+#[test]
+fn paused_cleanup_keeps_both_sides_of_a_nested_repository_boundary() {
+    let dir = checkout();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "target/\n.vendor/\n").unwrap();
+    let nested = root.join(".vendor/app");
+    fs::create_dir_all(&nested).unwrap();
+    sh(&nested, &["init", "-q"]);
+    write(&nested.join("Cargo.toml"), 1);
+    write(&nested.join("target/source"), 5);
+    sh(&nested, &["add", "-f", "target/source"]);
+    let child = root.join("target/child");
+    sh(root, &["worktree", "add", "--detach", child.to_str().unwrap()]);
+    fs::write(child.join("src/main.rs"), "draft").unwrap();
+    write(&root.join("other/Cargo.toml"), 1);
+    write(&root.join("other/target/debug/big"), 4096);
+
+    let out = apply(root, &Options::default(), &on(root));
+    assert_eq!(out.plan.items.len(), 1, "{out:?}");
+    assert!(!root.join("other/target").exists());
+    assert_eq!(fs::read_to_string(child.join("src/main.rs")).unwrap(), "draft");
+    assert!(nested.join("target/source").is_file());
+}
+
+#[test]
+fn paused_cleanup_rechecks_the_output_before_removal() {
+    let dir = checkout();
+    let root = dir.path();
+    let options = Options::default();
+    let item = plan(root, &options).items.pop().unwrap();
+    assert!(check(root, &options, &on(root), &item).is_ok());
+    fs::create_dir_all(root.join("target/new/.git")).unwrap();
+    assert!(check(root, &options, &on(root), &item).is_err());
+}

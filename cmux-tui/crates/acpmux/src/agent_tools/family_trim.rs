@@ -62,6 +62,6 @@ impl AgentTools {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "family_trim_tests.rs"]
 mod tests;

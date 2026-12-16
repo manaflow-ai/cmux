@@ -244,6 +244,19 @@ class StandaloneCopy(unittest.TestCase):
                     os.environ["HOME"] = old_home
 
 
+class FakeClock:
+    """Stands in for loop's `time` module: time() is the test's, the rest (sleep, monotonic, strftime) is real."""
+
+    def __init__(self):
+        self.now = time.time()
+
+    def time(self) -> float:
+        return self.now
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 class LeaseFileAndKeepWarm(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -266,6 +279,10 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
 
     def tearDown(self):
+        # A beat a test left running (its stop is set) must end before its slot's files go.
+        for t in loop.threading.enumerate():
+            if t.name in ("initial-lease-beat", "push-lease-beat", "test-lease-beat"):
+                t.join(5)
         for k, v in self.saved.items():
             setattr(loop, k, v)
         if self.old_home is None:
@@ -273,6 +290,23 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         else:
             os.environ["HOME"] = self.old_home
         self.tmp.cleanup()
+
+    def fake_clock(self) -> "FakeClock":
+        """loop's wall clock, moved only by the test. The beats are real threads, so a stall longer than a 0.3 s TTL
+        lapsed a claim for good on a loaded runner (5 of 20 packed runs failed on 2026-12-16); on this clock a stall
+        only delays the next beat, and each test waits for the beat it needs."""
+        clock = FakeClock()
+        patcher = mock.patch.object(loop, "time", clock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return clock
+
+    def wait_for_beat(self, until: float) -> None:
+        """Wait (real time, bounded) until the slot's lease record runs to UNTIL on the fake clock."""
+        deadline = time.monotonic() + 20
+        while (loop.read_lease(self.p) or {}).get("expires_at", 0) < until - 1e-6:
+            self.assertLess(time.monotonic(), deadline, f"no beat renewed the lease to {until}")
+            time.sleep(0.01)
 
     def keep_warm(self) -> dict:
         buf = io.StringIO()
@@ -325,7 +359,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         return code, json.loads(buf.getvalue())
 
     def test_a_push_under_a_lapsed_lease_is_refused(self):
-        # 2026-12-16: a push under ultra2:a:d820e14f, lapsed minutes before, rebuilt the slot unrefused.
+        # 2026-12-16: a push under a lease id that had lapsed minutes before rebuilt the slot unrefused.
         loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
         code, out = self.push_under("h:a:1")
         self.assertEqual(code, loop.EXIT_LEASED)
@@ -340,6 +374,57 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         code, out = self.push_under("h:a:9")  # the same holder's other lease is not this one
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased to x", out["error"])
+
+    def rollback_under(self, lease_id):
+        calls = []
+        loop.side = lambda p, *args, **kw: calls.append(args) or types.SimpleNamespace(returncode=0, stdout="",
+                                                                                        stderr="")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.remote_side(argparse.Namespace(slot="a", op="rollback", lease=lease_id, holder="x", to=None))
+        return code, json.loads(buf.getvalue().strip().splitlines()[-1]), calls
+
+    def test_a_rollback_under_a_lapsed_or_unknown_lease_is_refused_and_leaves_the_slot(self):
+        state = loop.load_state(self.p)
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
+        code, out, calls = self.rollback_under("h:a:1")
+        self.assertEqual((code, calls), (5, []))
+        self.assertIn("lease h:a:1 is lapsed at", out["error"])
+        code, out, calls = self.rollback_under("h:a:9")
+        self.assertEqual((code, calls), (5, []))
+        self.assertIn("lease h:a:9 is unknown on this slot", out["error"])
+        self.assertEqual(loop.load_state(self.p), state)
+        with mock.patch.object(loop, "app_commit", lambda p, slot: "c"), \
+                mock.patch.object(loop, "health", lambda p, slot: {"ok": True}):
+            code, out, calls = self.rollback_under(None)  # no lease named, none live: as before
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][0], "rollback")
+
+    def test_a_refusal_returns_the_lease_it_named(self):
+        # A push checked against x's lease; y took the slot before the refusal: words and lease field both say y.
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
+        words, lease = loop.lease_refusal(self.p, "a", "h:a:1", "push")
+        self.assertIn("leased to y", words)
+        self.assertEqual(lease["holder"], "y")
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
+        self.assertIsNone(loop.lease_refusal(self.p, "a", "h:a:1", "push")[1])
+        code, out = self.push_under("h:a:1")
+        self.assertEqual((code, out["lease"]), (loop.EXIT_LEASED, None))
+
+    def test_a_refusal_for_a_lease_gone_since_the_check_says_so(self):
+        # The check saw y's live lease; it lapsed before the message: no "leased to None until 00:00:00Z".
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() - 1})
+        self.assertEqual(loop.lease_refusal(self.p, "a", None, "push")[0], "slot-a was leased when checked and is not now; push again")
+        loop.write_lease(self.p, None)
+        self.assertNotIn("None", loop.lease_refusal(self.p, "a", None, "roll back")[0])
+
+    def test_a_refusal_names_the_holder_from_the_record_it_classified(self):
+        # The id lapsed and someone else took the slot after the caller's check: the refusal says so.
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "y", "expires_at": time.time() + 600})
+        self.assertIn("is unknown on this slot; slot-a is leased to y", loop.lease_refusal(self.p, "a", "h:a:1", "push")[0])
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
+        self.assertIn("is lapsed at", loop.lease_refusal(self.p, "a", "h:a:1", "push")[0])
+        self.assertIn("slot-a is not leased", loop.lease_refusal(self.p, "a", "h:a:1", "push")[0])
 
     def busy_wait_for(self, owner, holder, busy_owner):
         """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""
@@ -416,9 +501,12 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
             loop.fetch_target = lambda p, args: ("sha", "branch")
             loop.preempt_keep_warm = lambda p: None
 
+            clock = self.fake_clock()
+
             def slow(args):
-                for _ in range(3):  # three TTLs long, with keep-warm ticking in between
-                    time.sleep(0.4)
+                for _ in range(4):  # four steps of 0.3 s under a 0.4 s TTL, with keep-warm ticking in between
+                    clock.now += 0.3
+                    self.wait_for_beat(clock.now + 0.4)
                     self.keep_warm()
                     ticks.append(loop.read_lease(self.p))
                 print(json.dumps({"ok": False, "disk_refused": True, "error": "stop after the build"}))
@@ -477,43 +565,66 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.assertEqual((code, out["ok"]), (0, True), out)
 
     def test_the_initial_beat_renews_only_its_own_live_claim_and_stops_at_hand_over(self):
-        now = time.time()
-        mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3}
+        clock = self.fake_clock()
+        mine = {"id": "h:a:1", "holder": "x", "taken_at": clock.now, "expires_at": clock.now + 0.3}
         loop.write_lease(self.p, dict(mine))
         stop = loop.threading.Event()
-        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 0.3, stop), daemon=True)
+        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 0.3, stop),
+                                     name="test-lease-beat", daemon=True)
         beat.start()
-        time.sleep(1.0)
-        self.assertGreater(loop.read_lease(self.p)["expires_at"], time.time())  # three TTLs on, still held
+        for _ in range(4):  # 1.0 s on, past three TTLs: still held
+            clock.now += 0.25
+            self.wait_for_beat(clock.now + 0.3)
         stop.set()
-        beat.join(2)
+        beat.join(5)
         self.assertFalse(beat.is_alive())
-        time.sleep(0.5)
-        self.assertLess(loop.read_lease(self.p)["expires_at"], time.time())  # no beat after hand-over
-        other = {"id": "h:a:2", "holder": "y", "taken_at": now, "expires_at": time.time() + 0.3}
+        clock.now += 0.5
+        self.assertIsNone(loop.live_lease(self.p))  # no beat after hand-over
+        other = {"id": "h:a:2", "holder": "y", "taken_at": clock.now, "expires_at": clock.now + 0.3}
         loop.write_lease(self.p, dict(other))
         stop = loop.threading.Event()
-        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 5, stop), daemon=True)
+        beat = loop.threading.Thread(target=loop.keep_initial_lease, args=(self.p, dict(mine), 0.3, stop),
+                                     name="test-lease-beat", daemon=True)
         beat.start()
-        time.sleep(0.6)
+        clock.now += 0.1
+        time.sleep(0.5)  # several beats' time
         stop.set()
+        beat.join(5)
         self.assertEqual(loop.read_lease(self.p)["expires_at"], other["expires_at"])  # someone else's: untouched
 
     def test_a_holders_push_keeps_its_lease_alive_through_its_build(self):
         """2026-12-16: a 600 s lease lapsed at 17:16:42Z in its holder's rebuild that began 17:12:25Z."""
-        now = time.time()
-        mine = {"id": "h:a:1", "holder": "x", "taken_at": now, "expires_at": now + 0.3, "ttl": 0.3}
+        clock = self.fake_clock()
+        mine = {"id": "h:a:1", "holder": "x", "taken_at": clock.now, "expires_at": clock.now + 0.3, "ttl": 0.3}
         loop.write_lease(self.p, dict(mine))
         saved = {k: getattr(loop, k) for k in ("slot_paths", "_remote_apply")}
         seen = []
+
+        def build(steps):
+            def apply(args):
+                for _ in range(steps):  # 1.0 s on, past three TTLs
+                    clock.now += 0.25
+                    self.wait_for_beat(clock.now + 0.3)
+                seen.append(loop.live_lease(self.p))
+                return 0
+            return apply
+
+        def unbeaten(args):
+            clock.now += 0.25
+            time.sleep(0.5)  # several beats' time: a beat here would run the lease to now + 0.3
+            clock.now += 0.25
+            seen.append(loop.live_lease(self.p))
+            return 0
+
         try:
             loop.slot_paths = lambda slot: self.p
-            loop._remote_apply = lambda args: (time.sleep(1.0), seen.append(loop.live_lease(self.p)), 0)[-1]
+            loop._remote_apply = build(4)
             code = loop.remote_apply(argparse.Namespace(slot="a", lease="h:a:1", owner=None))
             self.assertEqual(code, 0)
-            self.assertIsNotNone(seen[0])  # three TTLs into the build, still held
-            loop.write_lease(self.p, dict(mine, expires_at=time.time() + 0.3))
+            self.assertIsNotNone(seen[0])  # still held
+            loop.write_lease(self.p, dict(mine, expires_at=clock.now + 0.3))
             seen.clear()
+            loop._remote_apply = unbeaten
             loop.remote_apply(argparse.Namespace(slot="a", lease="h:a:1", owner="lease x"))
             self.assertIsNone(seen[0])  # the lease's own setup beats in remote_lease, not here
         finally:
