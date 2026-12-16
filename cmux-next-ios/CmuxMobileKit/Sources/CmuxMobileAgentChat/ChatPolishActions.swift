@@ -24,13 +24,13 @@ public enum AgentChatCopy: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .agentName: String(localized: "Copy Agent Name")
-        case .sessionID: String(localized: "Copy Session ID")
-        case .harnessSessionID: String(localized: "Copy Harness Session ID")
-        case .conversation: String(localized: "Copy Conversation as Markdown")
-        case .details: String(localized: "Copy Session Details")
-        case .workingDirectory: String(localized: "Copy Working Directory")
-        case .host: String(localized: "Copy Chat Host")
+        case .agentName: String(localized: "Copy Agent Name", bundle: .module)
+        case .sessionID: String(localized: "Copy Session ID", bundle: .module)
+        case .harnessSessionID: String(localized: "Copy Harness Session ID", bundle: .module)
+        case .conversation: String(localized: "Copy Conversation as Markdown", bundle: .module)
+        case .details: String(localized: "Copy Session Details", bundle: .module)
+        case .workingDirectory: String(localized: "Copy Working Directory", bundle: .module)
+        case .host: String(localized: "Copy Chat Host", bundle: .module)
         }
     }
 
@@ -52,7 +52,7 @@ public enum AgentChatCopy: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .conversation:
             let text = Self.conversationMarkdown(store.turns)
-            guard !text.isEmpty else { throw AgentFeatureUnavailable(String(localized: "This chat has no conversation to copy yet.")) }
+            guard !text.isEmpty else { throw AgentFeatureUnavailable(String(localized: "This chat has no conversation to copy yet.", bundle: .module)) }
             return text
         case .agentName, .sessionID, .harnessSessionID, .details, .workingDirectory, .host:
             // The chat's acpmux id (a workspace tab's chat is listed under its tab's id).
@@ -72,11 +72,11 @@ public enum AgentChatCopy: String, CaseIterable, Identifiable, Sendable {
 
     private var missing: String {
         switch self {
-        case .agentName: String(localized: "This chat has no agent name yet.")
-        case .harnessSessionID: String(localized: "This chat has no harness session ID yet.")
-        case .workingDirectory: String(localized: "This chat has no working directory yet.")
-        case .host: String(localized: "This chat has no host name yet.")
-        default: String(localized: "This chat has no session details to copy yet.")
+        case .agentName: String(localized: "This chat has no agent name yet.", bundle: .module)
+        case .harnessSessionID: String(localized: "This chat has no harness session ID yet.", bundle: .module)
+        case .workingDirectory: String(localized: "This chat has no working directory yet.", bundle: .module)
+        case .host: String(localized: "This chat has no host name yet.", bundle: .module)
+        default: String(localized: "This chat has no session details to copy yet.", bundle: .module)
         }
     }
 
@@ -166,7 +166,7 @@ struct ChatCopyChoicesSheet: View {
             do {
                 UIPasteboard.general.string = try await row.text(for: store)
                 copied = row
-                UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied"))
+                UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied", bundle: .module))
             } catch {
                 failure = UserFacingError.message(error, fallback: "Couldn't copy that. Try again.")
             }
@@ -287,10 +287,10 @@ struct ChatDisplaySettingsSheet: View {
                             .disabled(!settings.canZoomOut(system: system))
                             .accessibilityIdentifier("chat.display.zoomOut")
                         Spacer()
-                        Text("\(settings.percent(system: system))%")
+                        Text("\(settings.percent(system: system))%", bundle: .module)
                             .font(.title3.monospacedDigit())
                             .contentTransition(.numericText())
-                            .accessibilityLabel(Text("Text size \(settings.percent(system: system)) percent"))
+                            .accessibilityLabel(Text("Text size \(settings.percent(system: system)) percent", bundle: .module))
                             .accessibilityIdentifier("chat.display.percent")
                         Spacer()
                         Button("Zoom In", systemImage: "textformat.size.larger") { zoom(1) }
@@ -304,24 +304,24 @@ struct ChatDisplaySettingsSheet: View {
                         .disabled(settings.zoomStep == 0)
                         .accessibilityIdentifier("chat.display.actualSize")
                 } header: {
-                    Text("Text Size")
+                    Text("Text Size", bundle: .module)
                 } footer: {
-                    Text("Only this chat changes. Other chats keep your text size.")
+                    Text("Only this chat changes. Other chats keep your text size.", bundle: .module)
                 }
                 Section {
                     Picker("Width", selection: Binding(get: { settings.fullWidth }, set: { full in
                         preferences.update(summary) { $0.fullWidth = full }
                     })) {
-                        Text("Full Width").tag(true)
-                        Text("Standard").tag(false)
+                        Text("Full Width", bundle: .module).tag(true)
+                        Text("Standard", bundle: .module).tag(false)
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
                     .accessibilityIdentifier("chat.display.width")
                 } header: {
-                    Text("Width")
+                    Text("Width", bundle: .module)
                 } footer: {
-                    Text("Standard stops the chat at 720 points, as on the Mac. It changes the chat in landscape and on wider screens.")
+                    Text("Standard stops the chat at 720 points, as on the Mac. It changes the chat in landscape and on wider screens.", bundle: .module)
                 }
             }
             .navigationTitle("Text and Width")
@@ -375,7 +375,7 @@ public final class ChatTurnNavigator {
         // The reader may have scrolled since the last step: the bar shows where they are.
         if let reading { position = reading.index }
         guard let index = Self.target(count: turns.count, reading: reading, forward: forward) else {
-            UIAccessibility.post(notification: .announcement, argument: forward ? String(localized: "No later turn") : String(localized: "No earlier turn"))
+            UIAccessibility.post(notification: .announcement, argument: forward ? String(localized: "No later turn", bundle: .module) : String(localized: "No earlier turn", bundle: .module))
             return
         }
         position = index
@@ -400,7 +400,7 @@ struct ChatTurnBar: View {
                     .frame(width: 32, height: 32)
             }
             .accessibilityLabel("Bookmarked prompts only")
-            .accessibilityValue(navigator.bookmarkedOnly ? Text("On") : Text("Off"))
+            .accessibilityValue(navigator.bookmarkedOnly ? Text("On", bundle: .module) : Text("Off", bundle: .module))
             .accessibilityIdentifier("chat.turns.bookmarked")
             Text(label(count: turns.count))
                 .font(.subheadline.monospacedDigit())
@@ -435,12 +435,12 @@ struct ChatTurnBar: View {
     }
 
     private func label(count: Int) -> String {
-        if navigator.bookmarkedOnly && count == 0 { return String(localized: "No bookmarked prompts") }
+        if navigator.bookmarkedOnly && count == 0 { return String(localized: "No bookmarked prompts", bundle: .module) }
         guard let position = navigator.position, position < count else {
-            return navigator.bookmarkedOnly ? String(localized: "\(count) bookmarked") : String(localized: "\(count) turns")
+            return navigator.bookmarkedOnly ? String(localized: "\(count) bookmarked", bundle: .module) : String(localized: "\(count) turns", bundle: .module)
         }
-        return navigator.bookmarkedOnly ? String(localized: "Bookmark \(position + 1) of \(count)")
-            : String(localized: "Turn \(position + 1) of \(count)")
+        return navigator.bookmarkedOnly ? String(localized: "Bookmark \(position + 1) of \(count)", bundle: .module)
+            : String(localized: "Turn \(position + 1) of \(count)", bundle: .module)
     }
 }
 

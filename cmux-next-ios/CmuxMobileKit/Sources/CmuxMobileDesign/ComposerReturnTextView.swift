@@ -259,7 +259,7 @@ open class ComposerReturnTextView: UITextView {
     override open func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         guard offersNewLineMenuItem, isEditable else { return }
-        let newLine = UIAction(title: String(localized: "New Line"), image: UIImage(systemName: "return")) { [weak self] _ in
+        let newLine = UIAction(title: String(localized: "New Line", bundle: .module), image: UIImage(systemName: "return")) { [weak self] _ in
             self?.insertLineBreak()
         }
         builder.insertChild(UIMenu(options: .displayInline, children: [newLine]), atStartOfMenu: .standardEdit)

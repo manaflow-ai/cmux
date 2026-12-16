@@ -99,7 +99,7 @@ struct ScreenSharingTabPage: View {
                     .padding(.leading, context.safeAreaInsets.leading)
                     .padding(.trailing, context.safeAreaInsets.trailing)
             } else {
-                Text("Sign in to cmux to share your Mac's screen.")
+                Text("Sign in to cmux to share your Mac's screen.", bundle: .module)
                     .font(theme.type.rowSubtitle).foregroundStyle(theme.colors.label2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, context.safeAreaInsets.leading)

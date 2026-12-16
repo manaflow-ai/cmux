@@ -49,11 +49,11 @@ struct MacFolderPrompts: ViewModifier {
 
     /// "“cmux” Can See Folders on “Studio”": a note, not a question.
     static func title(_ macName: String) -> String {
-        String(localized: "\u{201C}cmux\u{201D} Can See Folders on \u{201C}\(macName)\u{201D}")
+        String(localized: "\u{201C}cmux\u{201D} Can See Folders on \u{201C}\(macName)\u{201D}", bundle: .module)
     }
 
     static func message(_ macName: String) -> String {
-        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. You can change this in Settings > Folders on Macs.")
+        String(localized: "Browse the folders cmux can open on \(macName) and start a workspace in any of them. You can change this in Settings > Folders on Macs.", bundle: .module)
     }
 }
 
@@ -100,7 +100,7 @@ struct MacFolderBrowser: View {
                 .disabled(WorkspaceFolderPath(folderText) == nil)
                 .keyboardShortcut(.defaultAction)
         } message: {
-            Text("A folder on \(session.macName), starting with / or ~/.")
+            Text("A folder on \(session.macName), starting with / or ~/.", bundle: .module)
         }
         .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
             Button("OK", role: .cancel) {}
@@ -156,8 +156,8 @@ struct MacFolderPage: View {
     }
 
     private var title: String {
-        guard let listing else { return path == "~" ? String(localized: "Home") : (path as NSString).lastPathComponent }
-        if listing.path == listing.home { return String(localized: "Home") }
+        guard let listing else { return path == "~" ? String(localized: "Home", bundle: .module) : (path as NSString).lastPathComponent }
+        if listing.path == listing.home { return String(localized: "Home", bundle: .module) }
         return listing.path == "/" ? session.macName : (listing.path as NSString).lastPathComponent
     }
 
@@ -335,22 +335,22 @@ struct MacFolderPage: View {
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
         if listing.entries.contains(where: { $0.locked == .privacy }) {
-            lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
+            lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access.", bundle: .module))
         }
         if listing.truncated {
-            lines.append(String(localized: "Showing the first \(listing.entries.count) items."))
+            lines.append(String(localized: "Showing the first \(listing.entries.count) items.", bundle: .module))
         }
         return lines
     }
 
     static func errorTitle(_ error: MacFolderError) -> String {
         switch error.code {
-        case "off": String(localized: "Folder Browsing Is Off")
-        case "unknown_service": String(localized: "Update cmux on Your Mac")
-        case "privacy": String(localized: "Needs Full Disk Access")
-        case "not_found": String(localized: "Folder Not Found")
-        case "offline", "timeout": String(localized: "Can't Reach Your Mac")
-        default: String(localized: "Can't Open This Folder")
+        case "off": String(localized: "Folder Browsing Is Off", bundle: .module)
+        case "unknown_service": String(localized: "Update cmux on Your Mac", bundle: .module)
+        case "privacy": String(localized: "Needs Full Disk Access", bundle: .module)
+        case "not_found": String(localized: "Folder Not Found", bundle: .module)
+        case "offline", "timeout": String(localized: "Can't Reach Your Mac", bundle: .module)
+        default: String(localized: "Can't Open This Folder", bundle: .module)
         }
     }
 
@@ -382,7 +382,7 @@ struct MacFolderPage: View {
                 return
             } catch {
                 let failure = error as? MacFolderError
-                    ?? MacFolderError(code: "error", message: String(localized: "Couldn't load folders from \(session.macName)."))
+                    ?? MacFolderError(code: "error", message: String(localized: "Couldn't load folders from \(session.macName).", bundle: .module))
                 let transient = MacFolderRetry.isTransient(failure)
                 quiet.update(down: transient)
                 if !(transient && listing != nil) { load = .failed(failure) }
@@ -439,7 +439,7 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .privacy: return String(localized: "Needs Full Disk Access")
+        case .privacy: return String(localized: "Needs Full Disk Access", bundle: .module)
         case nil: break
         }
         var parts: [String] = []
@@ -452,10 +452,10 @@ struct MacFolderRow: View {
 
     private var accessibilityValue: String {
         switch entry.kind {
-        case .folder: String(localized: "Folder")
-        case .file: String(localized: "File")
-        case .link: String(localized: "Link")
-        case .other: String(localized: "Item")
+        case .folder: String(localized: "Folder", bundle: .module)
+        case .file: String(localized: "File", bundle: .module)
+        case .link: String(localized: "Link", bundle: .module)
+        case .other: String(localized: "Item", bundle: .module)
         }
     }
 }

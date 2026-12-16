@@ -29,7 +29,7 @@ public struct ElevationCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(agentName) asks to run this as root on \(ask.host)")
+            Text("\(agentName) asks to run this as root on \(ask.host)", bundle: .module)
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             if !ask.reason.isEmpty {

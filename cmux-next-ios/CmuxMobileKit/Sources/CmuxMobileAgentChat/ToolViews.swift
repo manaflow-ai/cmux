@@ -89,7 +89,7 @@ struct ToolRowView: View {
                         .truncationMode(call.kind == .execute ? .tail : .middle)
                 }
                 if let code = call.exitCode, code != 0 {
-                    Text("Exit \(code)").font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
+                    Text("Exit \(code)", bundle: .module).font(.footnote).foregroundStyle(Color.cmuxMobileDanger)
                 }
             }
             Spacer(minLength: 4)
@@ -140,7 +140,7 @@ struct ToolOutputView: View {
                     .font(.footnote)
                     .padding(.leading, 26)
                 } else {
-                    Text("Loading the full output…")
+                    Text("Loading the full output…", bundle: .module)
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
                         .padding(.leading, 26)
@@ -296,7 +296,7 @@ struct ThoughtRow: View {
                     if isLive {
                         WorkingLabel("Thinking", font: .subheadline)
                     } else {
-                        Text("Thought").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Thought", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -406,7 +406,7 @@ struct DiffSnippet: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressFill)
-            .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
+            .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff", bundle: .module))
             HorizontalScroll(fillsWidth: wrapCode) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(preview.lines.enumerated()), id: \.offset) { _, line in
@@ -480,7 +480,7 @@ struct EditedFilesCard: View {
                     }
                     Spacer(minLength: 4)
                     if !typeSize.isAccessibilitySize {
-                        Text("Review").font(.subheadline.weight(.semibold))
+                        Text("Review", bundle: .module).font(.subheadline.weight(.semibold))
                     }
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 }
@@ -500,7 +500,7 @@ struct EditedFilesCard: View {
                         let viewed = DiffViewedStore.shared.isViewed(file)
                         Image(systemName: viewed ? "checkmark.circle.fill" : (file.status == .added ? "doc.badge.plus" : "doc.text"))
                             .font(.system(size: 13)).foregroundStyle(viewed ? Color.cmuxMobileSuccess : .secondary).frame(width: 18)
-                            .accessibilityLabel(viewed ? Text("Viewed") : Text(""))
+                            .accessibilityLabel(viewed ? Text("Viewed", bundle: .module) : Text("", bundle: .module))
                         if typeSize.isAccessibilitySize {
                             VStack(alignment: .leading, spacing: 2) {
                                 // The whole name at full size, wrapping when it must (every name

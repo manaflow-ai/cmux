@@ -319,7 +319,7 @@ struct TerminalChatPage<Terminal: View>: View {
                         leadingInset: leadingInset, trailingInset: trailingInset, onUserScroll: reportScroll)
                         .background(CmuxMobileChatBackdrop())
                 } else {
-                    CmuxSpinner(label: Text("Opening chat…"))
+                    CmuxSpinner(label: Text("Opening chat…", bundle: .module))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.cmuxMobileBackground)
                 }

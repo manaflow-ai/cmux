@@ -88,7 +88,7 @@ public struct WorkspaceAddressSuggestions: View {
     private func newTabRow(_ id: TabsKitTab.ID) -> some View {
         let text = editing.query.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 0) {
-            Text("New Tab")
+            Text("New Tab", bundle: .module)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(theme.colors.secondaryLabel)
                 .padding(.horizontal, 32)
@@ -119,7 +119,7 @@ public struct WorkspaceAddressSuggestions: View {
             .buttonStyle(.cmuxPressFill)
             .padding(.horizontal, 16)
             .disabled(source.pendingTabTitle != nil)
-            .accessibilityLabel(Text("\(WorkspaceTabsSource.openAddressTitle): \(text)"))
+            .accessibilityLabel(Text("\(WorkspaceTabsSource.openAddressTitle): \(text)", bundle: .module))
             .accessibilityIdentifier("address.openInNewTab")
         }
     }

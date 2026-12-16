@@ -53,7 +53,7 @@ struct TabGroupPage: View {
                 .disabled(WorkspaceIcon.emoji(emojiText) == nil)
                 .keyboardShortcut(.defaultAction)
             } message: {
-                Text("One emoji.")
+                Text("One emoji.", bundle: .module)
             }
             .sheet(isPresented: $choosingWorkspace) {
                 if let first = members.first {
@@ -100,7 +100,7 @@ struct TabGroupPage: View {
                         Circle().fill(TabGroupChip.color(group.color)).frame(width: 10, height: 10)
                         if let icon = group.icon { TabGroupIcon(icon: icon) }
                         Text(members.count == 1 ? "1 tab" : "\(members.count) tabs").textCase(nil)
-                        if group.isCollapsed { Text("· Collapsed on \(source.macName)").textCase(nil) }
+                        if group.isCollapsed { Text("· Collapsed on \(source.macName)", bundle: .module).textCase(nil) }
                     }
                 }
                 if source.canEditTabs {
@@ -128,7 +128,7 @@ struct TabGroupPage: View {
             .scrollContentBackground(.hidden)
         } else {
             ContentUnavailableView("No Tab Group", systemImage: "rectangle.stack",
-                                   description: Text("This group is no longer in the workspace on \(source.macName)."))
+                                   description: Text("This group is no longer in the workspace on \(source.macName).", bundle: .module))
         }
     }
 

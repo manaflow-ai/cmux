@@ -1306,20 +1306,20 @@ public struct WorkspacesList: View {
                             HStack(spacing: 6) {
                                 Text(fold.mac.name).lineLimit(1)
                                 if let tag = sameNames.tag(for: fold.mac.id) { MacNameTag(tag) }
-                                Text("· \(detail)").lineLimit(1)
+                                Text("· \(detail)", bundle: .module).lineLimit(1)
                             }
-                            Text("\(displayName(fold.mac)) · \(detail)")
+                            Text("\(displayName(fold.mac)) · \(detail)", bundle: .module)
                                 .lineLimit(3)
                         }
                     }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)"))
+                .accessibilityLabel(Text("\(displayName(fold.mac)) · \(detail)", bundle: .module))
                 Spacer(minLength: 8)
                 if fold.reason != .offline {
                     if reconnect != nil { Text(fold.reason == .notConnected ? "Connect" : "Retry") }
                 } else if !fold.isForcedOpen {
-                    Text("\(fold.workspaces.count)")
+                    Text("\(fold.workspaces.count)", bundle: .module)
                         .monospacedDigit()
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
@@ -1496,7 +1496,7 @@ public struct WorkspacesList: View {
         case .connecting:
             VStack(spacing: 12) {
                 CmuxSpinner(role: .connecting)
-                Text("Connecting to \(displayName(mac))…")
+                Text("Connecting to \(displayName(mac))…", bundle: .module)
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
             }
@@ -2182,7 +2182,7 @@ struct WorkspaceRow: View {
     private func nameText(holdingIcon: Bool) -> Text {
         let title = titleText(workspace.title)
         guard let icon = iconText else { return title }
-        return holdingIcon ? Text("\(icon)\u{00A0}\(title)") : Text("\(icon) \(title)")
+        return holdingIcon ? Text("\(icon)\u{00A0}\(title)", bundle: .module) : Text("\(icon) \(title)", bundle: .module)
     }
 
     /// The pieces `nameText(holdingIcon:)` may wrap between, each drawn as it is there
@@ -2191,7 +2191,7 @@ struct WorkspaceRow: View {
         var words = Self.wrapWords(workspace.title).map(titleText)
         guard let icon = iconText else { return words }
         guard holdingIcon, let first = words.first else { return [icon] + words }
-        words[0] = Text("\(icon)\u{00A0}\(first)")
+        words[0] = Text("\(icon)\u{00A0}\(first)", bundle: .module)
         return words
     }
 
@@ -2334,7 +2334,7 @@ struct StatusLine: View {
         Group {
             switch status {
             case .needsYou:
-                if let task { Text("\(emphasis(waiting)) · \(task)") } else { emphasis(waiting) }
+                if let task { Text("\(emphasis(waiting)) · \(task)", bundle: .module) } else { emphasis(waiting) }
             case .working:
                 // One text under the shimmer, so it truncates as one line.
                 ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
@@ -2533,13 +2533,13 @@ struct ConnectMacEmptyState: View {
                     .font(.system(size: 28))
                     .foregroundStyle(theme.colors.label)
                     .accessibilityHidden(true)
-                Text("Connect your Mac")
+                Text("Connect your Mac", bundle: .module)
                     .font(theme.type.emptyTitle)
                     .foregroundStyle(theme.colors.label)
                     .padding(.top, 16)
                     .padding(.bottom, 20)
                 if let teamName {
-                    Text("No Macs in \(teamName).")
+                    Text("No Macs in \(teamName).", bundle: .module)
                         .font(theme.type.rowSubtitle)
                         .foregroundStyle(theme.colors.label2)
                         .multilineTextAlignment(.center)
@@ -2549,7 +2549,7 @@ struct ConnectMacEmptyState: View {
                 }
                 if let elsewhere, let switchTeam {
                     VStack(spacing: 12) {
-                        Text("\(elsewhere.mac.name) is in \(elsewhere.team.name).")
+                        Text("\(elsewhere.mac.name) is in \(elsewhere.team.name).", bundle: .module)
                             .font(theme.type.body)
                             .foregroundStyle(theme.colors.label)
                             .multilineTextAlignment(.center)

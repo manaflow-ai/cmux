@@ -175,7 +175,7 @@ struct SubagentsScreen: View {
         .overlay {
             if store.subagents.isEmpty {
                 ContentUnavailableView("No subagents", systemImage: "person.2.wave.2",
-                                       description: Text("Each subagent has its own transcript."))
+                                       description: Text("Each subagent has its own transcript.", bundle: .module))
             }
         }
         .chatDemoReceiver(store: store, surface: surface)
@@ -349,7 +349,7 @@ struct SubagentOfPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.turn.down.right").font(.system(size: 12, weight: .semibold))
-            Text("Subagent of \(parent)")
+            Text("Subagent of \(parent)", bundle: .module)
         }
         .font(.footnote.weight(.medium))
         .foregroundStyle(.secondary)
@@ -414,7 +414,7 @@ struct CheckpointsScreen: View {
                                 }
                         }
                     } footer: {
-                        Text("Restore puts the files back; the current state is checkpointed first.")
+                        Text("Restore puts the files back; the current state is checkpointed first.", bundle: .module)
                             .cmuxMobileTextColumn(.fixed(CheckpointsScreen.column))
                     }
                 }
@@ -422,7 +422,7 @@ struct CheckpointsScreen: View {
                 .overlay {
                     if checkpoints.isEmpty {
                         ContentUnavailableView("No checkpoints", systemImage: "clock.arrow.circlepath",
-                                               description: Text("A checkpoint is saved before and after file changes."))
+                                               description: Text("A checkpoint is saved before and after file changes.", bundle: .module))
                     }
                 }
             }
@@ -461,7 +461,7 @@ struct CheckpointsScreen: View {
                     // Branch and head on one line, count and age on the next (one line truncated the age).
                     HStack(spacing: 4) {
                         if let branch = checkpoint.branch { Text(branch).font(.footnote.monospaced()).lineLimit(1).truncationMode(.middle) }
-                        if let head = checkpoint.head { Text("· \(head)").font(.footnote.monospaced()).fixedSize() }
+                        if let head = checkpoint.head { Text("· \(head)", bundle: .module).font(.footnote.monospaced()).fixedSize() }
                     }
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -565,9 +565,9 @@ struct HandoffScreen: View {
                             .opacity(target.unavailableReason == nil ? 1 : 0.5)
                         }
                     } header: {
-                        Text("Continue in another agent").cmuxMobileTextColumn(.fixed(HandoffScreen.column))
+                        Text("Continue in another agent", bundle: .module).cmuxMobileTextColumn(.fixed(HandoffScreen.column))
                     } footer: {
-                        Text("Review the summary before sending; the new chat starts on the same Mac and folder.")
+                        Text("Review the summary before sending; the new chat starts on the same Mac and folder.", bundle: .module)
                             .cmuxMobileTextColumn(.fixed(HandoffScreen.column))
                     }
                 }
@@ -626,7 +626,7 @@ struct HandoffReviewScreen: View {
             case .loading:
                 VStack(spacing: 12) {
                     CmuxSpinner(role: .page)
-                    Text("Preparing the summary…").font(.footnote).foregroundStyle(.secondary)
+                    Text("Preparing the summary…", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message), .failed(let message):
@@ -640,7 +640,7 @@ struct HandoffReviewScreen: View {
                     ContentUnavailableView {
                         Label("Continuing in \(receipt.targetName)", systemImage: "checkmark.circle.fill")
                     } description: {
-                        Text("The new chat started on \(store.summary.macName) with your reviewed summary. This chat stays as it is.")
+                        Text("The new chat started on \(store.summary.macName) with your reviewed summary. This chat stays as it is.", bundle: .module)
                     } actions: {
                         Button("Done") { surface.parityRoute = nil }
                             .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary))
@@ -675,8 +675,8 @@ struct HandoffReviewScreen: View {
                     Image(systemName: "arrow.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     AgentGlyph(harness: target.family ?? target.id)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Continue in \(target.name)").font(.headline)
-                        Text("From \(store.summary.agentName) in \(store.summary.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
+                        Text("Continue in \(target.name)", bundle: .module).font(.headline)
+                        Text("From \(store.summary.agentName) in \(store.summary.workspaceTitle)", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.vertical, 4)
@@ -702,9 +702,9 @@ struct HandoffReviewScreen: View {
                     // Green when on, not the chat's neutral tint (a white track in Dark Mode).
                     .toggleStyle(.cmuxMobileSwitch)
             } header: {
-                Text("Repository checkpoint")
+                Text("Repository checkpoint", bundle: .module)
             } footer: {
-                Text("Save a repository checkpoint before continuing.")
+                Text("Save a repository checkpoint before continuing.", bundle: .module)
             }
             Section {
                 TextEditor(text: $capsule)
@@ -712,9 +712,9 @@ struct HandoffReviewScreen: View {
                     .frame(minHeight: 180)
                     .accessibilityLabel("Context to carry forward")
             } header: {
-                Text("Context to carry forward")
+                Text("Context to carry forward", bundle: .module)
             } footer: {
-                Text("\(bytes.formatted()) of \(draft.maxBytes.formatted()) bytes")
+                Text("\(bytes.formatted()) of \(draft.maxBytes.formatted()) bytes", bundle: .module)
                     .foregroundStyle(bytes > draft.maxBytes ? Color.cmuxMobileDanger : .secondary)
             }
             if let error {

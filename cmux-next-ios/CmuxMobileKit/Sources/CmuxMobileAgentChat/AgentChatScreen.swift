@@ -618,14 +618,14 @@ public struct AgentChatScreen: View {
                         .contentTransition(.opacity)
                     HStack(spacing: 5) {
                         Circle().fill(statusColor).frame(width: 6, height: 6)
-                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)").font(.footnote).foregroundStyle(.secondary)
+                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 .foregroundStyle(.primary)
                 .frame(maxWidth: 240)
             }
             .menuOrder(.fixed)
-            .accessibilityLabel(Text("\(store.displayTitle), \(store.summary.agentName) in \(store.summary.workspaceTitle)"))
+            .accessibilityLabel(Text("\(store.displayTitle), \(store.summary.agentName) in \(store.summary.workspaceTitle)", bundle: .module))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
@@ -875,8 +875,8 @@ struct AgentChatEmptyState: View {
             AgentChatLoadingState(store: store)
         } else if store.isNewChat {
             VStack(spacing: 12) {
-                Text("What should \(store.summary.agentName) do?").font(.title3.weight(.semibold))
-                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)").font(.subheadline).foregroundStyle(.secondary)
+                Text("What should \(store.summary.agentName) do?", bundle: .module).font(.title3.weight(.semibold))
+                Text("\(store.summary.workspaceTitle) on \(store.summary.macName)", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .accessibilityElement(children: .combine)
@@ -1410,7 +1410,7 @@ struct SentAttachments: View {
                         thumbnail(image, size: SentAttachmentThumbnails.size(images: images.count))
                             .overlay {
                                 if image.id == images.prefix(3).last?.id, images.count > 3 {
-                                    Text("+\(images.count - 3)").font(.headline).foregroundStyle(.white)
+                                    Text("+\(images.count - 3)", bundle: .module).font(.headline).foregroundStyle(.white)
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                         .background(.black.opacity(0.45), in: .rect(cornerRadius: 16, style: .continuous))
                                         .allowsHitTesting(false)

@@ -104,8 +104,8 @@ struct AgentChatVoiceTracker {
                 case let .permission(record):
                     said.insert(item.id)
                     guard record.resolution == nil else { continue }
-                    let what = speech.speakable(record.request.toolCall.title) ?? String(localized: "a tool")
-                    out.append(String(localized: "Needs your permission: \(what)"))
+                    let what = speech.speakable(record.request.toolCall.title) ?? String(localized: "a tool", bundle: .module)
+                    out.append(String(localized: "Needs your permission: \(what)", bundle: .module))
                 case let .question(question):
                     said.insert(item.id)
                     guard case .pending = question.state else { continue }
@@ -122,11 +122,11 @@ struct AgentChatVoiceTracker {
                 switch turn.status {
                 case .failed:
                     let reason = turn.errorText.flatMap { speech.speakable($0) }
-                    out.append(reason.map { String(localized: "The turn failed: \($0)") } ?? String(localized: "The turn failed."))
+                    out.append(reason.map { String(localized: "The turn failed: \($0)", bundle: .module) } ?? String(localized: "The turn failed.", bundle: .module))
                 case .completed where turn.lastAnswerMarkdown == nil && turn.hasEdits:
                     // Edits with no words: say that much, never the diff.
                     let files = Set(turn.edits.map { $0.path }).count
-                    out.append(files == 1 ? String(localized: "Edited one file.") : String(localized: "Edited \(files) files."))
+                    out.append(files == 1 ? String(localized: "Edited one file.", bundle: .module) : String(localized: "Edited \(files) files.", bundle: .module))
                 default:
                     break
                 }

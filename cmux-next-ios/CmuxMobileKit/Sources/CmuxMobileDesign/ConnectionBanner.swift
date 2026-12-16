@@ -39,7 +39,7 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// connection state applies: "Reconnecting…", "Offline" and the rest win (one toast at a time).
     /// `id` is the toast's accessibility identifier (`home.updating`, `workspaces.updating`).
     public static func updating(id: String, identity: String? = nil) -> Self {
-        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id, kindCode: "updating")
+        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…", bundle: .module), identity: identity ?? id, elementID: id, kindCode: "updating")
     }
     /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
     /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.
@@ -54,11 +54,11 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// The account's session was revoked: nothing reconnects until the person
     /// signs in again, which the banner's one button starts.
     public static let signedOut = Self(symbol: "person.crop.circle.badge.exclamationmark", showsSpinner: false,
-                                       text: String(localized: "This device was signed out. Sign in again"),
-                                       offersRetry: true, actionTitle: String(localized: "Sign in"), kindCode: "signed_out")
+                                       text: String(localized: "This device was signed out. Sign in again", bundle: .module),
+                                       offersRetry: true, actionTitle: String(localized: "Sign in", bundle: .module), kindCode: "signed_out")
     /// The Mac is connected but a list did not load (Home's last read failed): Retry reads again.
     public static func refreshFailed(identity: String? = nil) -> Self {
-        Self(symbol: ToastSymbol.warning, showsSpinner: false, text: String(localized: "Couldn't refresh"),
+        Self(symbol: ToastSymbol.warning, showsSpinner: false, text: String(localized: "Couldn't refresh", bundle: .module),
              offersRetry: true, identity: identity, kindCode: "refresh_failed")
     }
     public static let connectionFailed = Self(symbol: ToastSymbol.warning, showsSpinner: false, text: "Offline", offersRetry: true, kindCode: "connection_failed")
@@ -88,13 +88,13 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// Settings → Mobile on a Mac with #20491, only a cmux dialog on an older
     /// one. "Look for cmux" is true for both.
     public static func waitingForPairing(on mac: String, identity: String? = nil) -> Self {
-        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) on \(mac)"),
-             detail: String(localized: "Look for cmux on your Mac"), identity: identity ?? mac)
+        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) on \(mac)", bundle: .module),
+             detail: String(localized: "Look for cmux on your Mac", bundle: .module), identity: identity ?? mac)
     }
     /// The same after the phone replaced an unreadable stored key.
     public static func waitingForPairingAfterNewKeys(on mac: String, identity: String? = nil) -> Self {
-        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) again on \(mac)"),
-             detail: String(localized: "Its keys were reset. Look for cmux on your Mac."), identity: identity ?? mac)
+        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) again on \(mac)", bundle: .module),
+             detail: String(localized: "Its keys were reset. Look for cmux on your Mac.", bundle: .module), identity: identity ?? mac)
     }
 }
 
@@ -137,7 +137,7 @@ public struct ConnectionBanner: View {
             leading
             Text(state.text).lineLimit(1)
             if let action {
-                Text("·").accessibilityHidden(true)
+                Text("·", bundle: .module).accessibilityHidden(true)
                 actionButton(action)
             }
         }
@@ -164,7 +164,7 @@ public struct ConnectionBanner: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let action, !stacked {
-                    Text("·").accessibilityHidden(true)
+                    Text("·", bundle: .module).accessibilityHidden(true)
                     actionButton(action).fixedSize()
                 }
             }
@@ -185,7 +185,7 @@ public struct ConnectionBanner: View {
     }
 
     private func actionButton(_ action: @escaping () -> Void) -> some View {
-        Button(state.actionTitle ?? String(localized: "Retry"), action: action)
+        Button(state.actionTitle ?? String(localized: "Retry", bundle: .module), action: action)
             .buttonStyle(.cmuxPressFill)
             .accessibilityIdentifier(state.actionID ?? (state.actionTitle == nil ? "connection.retry" : "connection.action"))
     }

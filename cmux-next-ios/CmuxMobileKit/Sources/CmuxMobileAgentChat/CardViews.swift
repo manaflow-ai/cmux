@@ -212,7 +212,7 @@ public struct QuestionCard: View {
                     }
                     Spacer()
                     if count > 1 {
-                        Text("\(state.activeItem + 1) of \(count)")
+                        Text("\(state.activeItem + 1) of \(count)", bundle: .module)
                             .font(.footnote.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .contentTransition(.numericText())
@@ -222,7 +222,7 @@ public struct QuestionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(item.prompt).font(.headline).fixedSize(horizontal: false, vertical: true)
                 if item.multiSelect {
-                    Text("Choose any").font(.footnote).foregroundStyle(.secondary)
+                    Text("Choose any", bundle: .module).font(.footnote).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 6) {
                     ForEach(Array(item.options.enumerated()), id: \.element.id) { index, option in
@@ -323,7 +323,7 @@ public struct QuestionCard: View {
                     send(.click(row: item.options.count))
                 } label: {
                     HStack {
-                        Text("Other…").foregroundStyle(.secondary)
+                        Text("Other…", bundle: .module).foregroundStyle(.secondary)
                         Spacer()
                         Image(systemName: "square.and.pencil").foregroundStyle(.tertiary)
                     }
@@ -402,7 +402,7 @@ struct AnsweredSummary: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            Text("You answered").font(.footnote).foregroundStyle(.secondary)
+            Text("You answered", bundle: .module).font(.footnote).foregroundStyle(.secondary)
             ForEach(question.items) { item in
                 let selection = answer.selections[item.id]
                 let labels = item.options.filter { selection?.optionIDs.contains($0.id) == true }.map(\.label)

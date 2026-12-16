@@ -78,13 +78,13 @@ struct MacStartLine: View {
                     .accessibilityIdentifier("workspaces.asleep.starting")
                 } else {
                     if case .failed = phase, let message = copy.message {
-                        Text("\(copy.title). \(message)")
+                        Text("\(copy.title). \(message)", bundle: .module)
                             .font(theme.type.rowSubtitle)
                             .foregroundStyle(theme.colors.label2)
                             .multilineTextAlignment(.center)
                     }
                     if let action = copy.action {
-                        let title = phase == .available ? String(localized: "Start cmux on \(macName)") : action
+                        let title = phase == .available ? String(localized: "Start cmux on \(macName)", bundle: .module) : action
                         PrimaryCapsule(OfflineMacEmptyState.key(title), size: .inline) { start(macID) }
                             .accessibilityIdentifier("workspaces.asleep.start")
                     }

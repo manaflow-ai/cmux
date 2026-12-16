@@ -259,7 +259,7 @@ struct BrowserBottomRow: View {
         }
         .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(Text("Keyboard"))
+        .accessibilityLabel(Text("Keyboard", bundle: .module))
         .accessibilityIdentifier("browser.keyboard")
     }
 

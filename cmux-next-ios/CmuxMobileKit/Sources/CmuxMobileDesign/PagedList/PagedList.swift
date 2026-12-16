@@ -472,7 +472,7 @@ struct PagedListEdgeView: View {
                 framed
                     .accessibilityElement(children: .ignore)
                     // placeholder-ok: the rows past the ones held are on their way; nothing is kept for them.
-                    .accessibilityLabel(Text("Loading more"))
+                    .accessibilityLabel(Text("Loading more", bundle: .module))
             } else {
                 framed.accessibilityElement(children: .contain)
             }

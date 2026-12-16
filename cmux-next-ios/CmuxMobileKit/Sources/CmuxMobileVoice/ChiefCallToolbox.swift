@@ -84,31 +84,31 @@ public final class ChiefCallToolbox: VoiceCallToolbox {
         guard chief.send(ConversationComposeMessage(text: text), asksForAlerts: false) else {
             return VoiceCallToolResult(
                 object: ["status": "not_sent", "note": "Chief isn't connected, so nothing was sent. Tell the user and offer to try again later."],
-                activity: String(localized: "Not sent to Chief: “\(text)”"))
+                activity: String(localized: "Not sent to Chief: “\(text)”", bundle: .module))
         }
         return VoiceCallToolResult(
             object: ["status": connected ? "sent" : "sending",
                      "note": connected ? "Chief got the message; its reply will arrive as a system message."
                          : "Chief is connecting; the message sends once it does."],
-            activity: String(localized: "Sent to Chief: “\(text)”"))
+            activity: String(localized: "Sent to Chief: “\(text)”", bundle: .module))
     }
 
     public func readChiefMessages(count: Int) -> VoiceCallToolResult {
         guard isScoped else { return outOfScope }
         return VoiceCallToolResult(object: ["messages": recentLines(count: count, limit: 1200)],
-                            activity: String(localized: "Read the Chief chat"))
+                            activity: String(localized: "Read the Chief chat", bundle: .module))
     }
 
     public func listWorkspaces() -> VoiceCallToolResult {
         let lines = workspaceLines
         return VoiceCallToolResult(object: ["workspaces": Array(lines.prefix(40)), "total": lines.count],
-                                   activity: String(localized: "Checked workspaces"))
+                                   activity: String(localized: "Checked workspaces", bundle: .module))
     }
 
     public func listNeedsAttention() -> VoiceCallToolResult {
         let lines = attentionLines
         return VoiceCallToolResult(object: ["items": Array(lines.prefix(20)), "total": lines.count],
-                                   activity: String(localized: "Checked what needs you"))
+                                   activity: String(localized: "Checked what needs you", bundle: .module))
     }
 
     // MARK: Lines

@@ -304,7 +304,7 @@ struct GridPalette: View {
                     .padding(.horizontal, 14)
                     .scaleEffect(shown ? 1 : 0.92)
                     .opacity(shown ? 1 : 0)
-                    Text("Tabs")
+                    Text("Tabs", bundle: .module)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.colors.label2.color)
                         .frame(maxWidth: .infinity, alignment: .leading)

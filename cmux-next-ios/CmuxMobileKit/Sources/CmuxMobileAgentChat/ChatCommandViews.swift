@@ -87,7 +87,7 @@ struct EarlierPromptEditSheet: View {
                         .accessibilityLabel("Message")
                         .accessibilityIdentifier("chat.editEarlier.field")
                 } footer: {
-                    Text("Sends in a new tab with a copy of this chat up to this message. This chat stays as it is.")
+                    Text("Sends in a new tab with a copy of this chat up to this message. This chat stays as it is.", bundle: .module)
                 }
             }
             .navigationTitle("Edit Message")
@@ -160,14 +160,14 @@ struct SessionStatusSheet: View {
                                     copied = field.label
                                 } label: {
                                     LabeledContent(field.label) {
-                                        Text(copied == field.label ? String(localized: "Copied") : field.value)
+                                        Text(copied == field.label ? String(localized: "Copied", bundle: .module) : field.value)
                                             .multilineTextAlignment(.trailing)
                                             .lineLimit(3)
                                             .textSelection(.enabled)
                                     }
                                 }
                                 .tint(.primary)
-                                .accessibilityLabel(Text("\(field.label), \(field.value)"))
+                                .accessibilityLabel(Text("\(field.label), \(field.value)", bundle: .module))
                                 .accessibilityHint("Copies the value")
                                 .accessibilityIdentifier("chat.status.\(field.label)")
                             }
