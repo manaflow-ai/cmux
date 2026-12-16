@@ -341,6 +341,30 @@ impl MacDesktop {
         el.element("AXWindow").filter(|w| w.same(&win)).map(|_| el)
     }
 
+    /// After a background click at `at`: the text input there, if any, is
+    /// kept as the window's field. A background click gives the field its
+    /// window's focus without making the window key, so while another
+    /// window of the app is key the app's focused element is not it.
+    fn remember_clicked_text(&self, t: &Target, at: Point, delivery: Delivery) {
+        let window = if delivery == Delivery::Background { self.ax_window(t).ok() } else { None };
+        let found = window.and_then(|(app, win)| {
+            let el = app.element_at(at.x, at.y)?;
+            let in_window = el.element("AXWindow").is_some_and(|w| w.same(&win));
+            (in_window && is_text_element(&el)).then_some(el)
+        });
+        *self.clicked_text.lock().unwrap_or_else(|e| e.into_inner()) =
+            found.map(|el| (t.window.id, el));
+    }
+
+    /// The text input the last background click in this window landed on,
+    /// still in it and still a text input.
+    fn clicked_text_in(&self, t: &Target) -> Option<Ax> {
+        let kept = self.clicked_text.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (_, el) = kept.filter(|(w, _)| *w == t.window.id)?;
+        let (_, win) = self.ax_window(t).ok()?;
+        (el.element("AXWindow").is_some_and(|w| w.same(&win)) && is_text_element(&el)).then_some(el)
+    }
+
     /// Whether the window's app is the frontmost app, where the person's
     /// keys and caret are.
     pub(super) fn is_persons_app(&self, t: &Target) -> bool {
@@ -636,6 +660,7 @@ fn click_point(
         let front = super::aimed(pid)?;
         input::click(p, at, spec.button, spec.count, flags, spec.gap, front)
     })?;
+    d.remember_clicked_text(t, at, spec.delivery);
     Ok(ActionOutcome::delivered(route.name()).at(at))
 }
 
@@ -2399,9 +2424,20 @@ pub(super) fn type_text(
     delivery: Delivery,
 ) -> DResult<ActionOutcome> {
     let t = d.target(window_id)?;
-    let target = match element_id {
-        Some(id) => Some(d.element(&t, id)?),
-        None => d.focused_in(&t),
+    // Without element_id: the app's focused element when it is in this
+    // window, else the text input a background click in this window landed
+    // on, typed into as if named (that click left another window key).
+    let (target, named) = match element_id {
+        Some(id) => (Some(d.element(&t, id)?), true),
+        None => {
+            let focused = d.focused_in(&t);
+            let clicked = if focused.is_none() { d.clicked_text_in(&t) } else { None };
+            match roles::unnamed_type_target(focused.is_some(), clicked.is_some()) {
+                roles::UnnamedTypeTarget::Focused => (focused, false),
+                roles::UnnamedTypeTarget::Clicked => (clicked, true),
+                roles::UnnamedTypeTarget::None => (None, false),
+            }
+        }
     };
     let has_keys = text.contains(['\n', '\r', '\t']);
     // Plain text typed into a text element shows in its value; into
@@ -2435,7 +2471,7 @@ pub(super) fn type_text(
             }
             // Focusing an element of the app the person is using moves their
             // caret, and keys sent after it would follow.
-            if element_id.is_some() && el.bool("AXFocused") != Some(true) && d.is_persons_app(&t) {
+            if named && el.bool("AXFocused") != Some(true) && d.is_persons_app(&t) {
                 return Err(DesktopError::Unsupported(
                     "this element is in the app the person is using; focusing it would move their caret. Use set_value, type_text without newlines or tabs (inserted through accessibility), or delivery foreground".into(),
                 ));
@@ -2452,9 +2488,20 @@ pub(super) fn type_text(
         }
         // Keys go to the focused element: focus this one first (it changes
         // focus inside the app, not which app is in front).
-        if element_id.is_some() {
+        if named {
             // The route first: a refusal must not move focus.
-            d.key_route(&t, delivery)?;
+            let routed = d.key_route(&t, delivery);
+            // A web field in a window that is not its app's key window (two
+            // agents in two windows of one browser: only one can be key):
+            // keys would reach the key window, a plain input's value is its own.
+            if delivery == Delivery::Background
+                && matches!(routed, Err(DesktopError::Unsupported(_)))
+                && in_web_area(el) == roles::Web::In
+                && let Ok(field) = web_value_eligible(&t, el, text)
+            {
+                return web_value_write(d, &t, el, text, &field);
+            }
+            routed?;
             // Web content in a background app: the field is given its
             // page's focus without the app activating itself, and keys go
             // only where the web keys guard proves they land. When it

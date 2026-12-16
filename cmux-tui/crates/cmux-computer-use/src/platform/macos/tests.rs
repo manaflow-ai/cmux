@@ -1235,6 +1235,15 @@ fn shortcuts_run_the_first_enabled_item_as_appkit_does() {
 }
 
 #[test]
+fn unnamed_typing_goes_to_the_field_clicked_in_a_non_key_window() {
+    use roles::UnnamedTypeTarget as U;
+    assert_eq!(roles::unnamed_type_target(true, true), U::Focused);
+    assert_eq!(roles::unnamed_type_target(true, false), U::Focused);
+    assert_eq!(roles::unnamed_type_target(false, true), U::Clicked);
+    assert_eq!(roles::unnamed_type_target(false, false), U::None);
+}
+
+#[test]
 fn keys_and_menu_commands_reach_only_the_key_window() {
     assert!(roles::keys_reach_target(true, 3, true, false));
     assert!(roles::keys_reach_target(false, 1, true, false));
