@@ -130,8 +130,8 @@ pub(crate) fn said(ok: bool, stdout: &[u8], stderr: &[u8]) -> String {
         (false, false, false) => format!("{out}\n{err}"),
     };
     // The end of it: the result and the why are last.
-    let chars: Vec<char> = joined.chars().collect();
-    chars[chars.len().saturating_sub(6000)..].iter().collect()
+    let skip = joined.chars().count().saturating_sub(6000);
+    joined.chars().skip(skip).collect()
 }
 
 /// Runs the typed request `params.run`: `{ok, output}` (and `line` for a share), `ok` false with the
