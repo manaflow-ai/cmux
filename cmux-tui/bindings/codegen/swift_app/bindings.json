@@ -1666,6 +1666,9 @@
         },
         "list-workspaces": {
           "name": "ListWorkspacesRequest",
+          "omit": [
+            "have"
+          ],
           "fields": {
             "known": {
               "type": "JSONValue"

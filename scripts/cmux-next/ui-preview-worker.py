@@ -2407,10 +2407,17 @@ class Worker:
     def publish_media(self, req: dict, scenes: list[dict], receipt: dict) -> None:
         """Each changed scene's before and after, onto the push's open PR on pr-media (lane-gh call media), so a
         lane with no route to this worker's tailnet port can still read them: row[side + "_public"]. A push with no
-        open PR, or no broker client here, keeps the tailnet URLs only; receipt["media_error"] says why."""
+        open PR, or no broker client here, keeps the tailnet URLs only; receipt["media_error"] says why. A look where
+        no scene changed still sends one picture: the first unchanged scene's after (nochange_shot), so the section
+        shows what the PR looks like. Leo, on a PR without one: "i have no idea what that does and there's no
+        screenshot and no way to try out the thing"."""
         if not self.media_on or not req.get("branch"):
             return
         rows = [s for s in scenes if s.get("changed", True) and s.get("before_path") and s.get("after_path")]
+        sides = ("before", "after")
+        if not rows:
+            rows = [s for s in [nochange_shot(scenes)] if s and s.get("after_path")]
+            sides = ("after",)
         if not rows:
             return
         try:
@@ -2425,7 +2432,7 @@ class Worker:
         sent = 0
         errors = []
         for row in rows:
-            for side in ("before", "after"):
+            for side in sides:
                 if sent >= MEDIA_MAX_FILES:
                     break
                 path = Path(row[f"{side}_path"])

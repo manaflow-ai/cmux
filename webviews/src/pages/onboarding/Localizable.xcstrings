@@ -36508,127 +36508,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "One workspace for your AI agents."
+            "value": "Code, browse, and run agents side by side"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مساحة عمل واحدة لوكلاء الذكاء الاصطناعي."
+            "value": "اكتب الكود وتصفّح وشغّل الوكلاء جنبًا إلى جنب"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jedan radni prostor za vaše AI agente."
+            "value": "Kodiraj, pretražuj i pokreći agente jedno uz drugo"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ét arbejdsområde til dine AI-agenter."
+            "value": "Kod, browse og kør agenter side om side"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ein Arbeitsbereich für deine KI-Agenten."
+            "value": "Coden, surfen und Agenten Seite an Seite ausführen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un espacio de trabajo para tus agentes de IA."
+            "value": "Programa, navega y ejecuta agentes lado a lado"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un seul espace de travail pour vos agents IA."
+            "value": "Codez, naviguez et lancez des agents côte à côte"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un unico spazio di lavoro per i tuoi agenti IA."
+            "value": "Scrivi codice, naviga ed esegui agenti fianco a fianco"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "AIエージェントのためのひとつのワークスペース。"
+            "value": "コード、ブラウザ、エージェントを並べて操作"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "កន្លែងធ្វើការតែមួយសម្រាប់ភ្នាក់ងារ AI របស់អ្នក។"
+            "value": "សរសេរកូដ រុករក និងដំណើរការភ្នាក់ងារទន្ទឹមគ្នា"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI 에이전트를 위한 하나의 워크스페이스."
+            "value": "코드, 브라우저, 에이전트를 나란히 실행"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ett arbeidsområde for AI-agentene dine."
+            "value": "Kod, surf og kjør agenter side om side"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jedno miejsce pracy dla Twoich agentów AI."
+            "value": "Koduj, przeglądaj i uruchamiaj agentów obok siebie"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um só espaço de trabalho para seus agentes de IA."
+            "value": "Programe, navegue e execute agentes lado a lado"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Единое рабочее пространство для ваших ИИ-агентов."
+            "value": "Пишите код, открывайте сайты и запускайте агентов рядом"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "พื้นที่ทำงานเดียวสำหรับเอเจนต์ AI ของคุณ"
+            "value": "เขียนโค้ด เปิดเว็บ และรันเอเจนต์เคียงข้างกัน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yapay zekâ ajanlarınız için tek çalışma alanı."
+            "value": "Kod yaz, gezin ve ajanları yan yana çalıştır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Єдиний робочий простір для ваших ШІ-агентів."
+            "value": "Пишіть код, переглядайте веб і запускайте агентів поруч"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Một không gian làm việc cho các tác nhân AI của bạn."
+            "value": "Viết mã, duyệt web và chạy tác nhân song song"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "专为你的 AI 智能体打造的一体化工作区。"
+            "value": "并排编写代码、浏览网页和运行智能体"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "專為你的 AI 代理打造的一體化工作區。"
+            "value": "並排編寫程式碼、瀏覽網頁與執行代理"
           }
         }
       }

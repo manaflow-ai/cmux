@@ -131,7 +131,7 @@ export function descriptorForConnection(c: ModelConnection): StackDescriptor {
   if (c.kind === "kimi-plan") {
     return FAMILY_DESCRIPTORS["kimi-code"]!;
   }
-  if (c.provider === "google" || c.provider === "vertex-express") {
+  if (c.provider === "google" || c.provider === "vertex-express" || c.provider === "antigravity") {
     return ANTIGRAVITY;
   }
   if (c.kind !== "endpoint") {

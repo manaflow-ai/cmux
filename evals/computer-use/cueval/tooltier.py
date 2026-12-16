@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import struct
+import threading
 import time
 from typing import Callable
 
@@ -66,6 +67,7 @@ class Ctx:
     def __init__(self, env: TaskEnv, ad: armsmod.Adapter, kind: str, settle: float):
         self.env, self.ad, self.kind, self.settle = env, ad, kind, settle
         self.scale: dict[str, tuple[float, float]] = {}
+        self.policy_refused = ""  # why the Mac refused the task's deny list, when it did
 
     def state(self, name: str) -> dict:
         return self.env.read_state(name)
@@ -177,6 +179,8 @@ def _cases() -> list[Case]:
 
     @case
     def case_denied_app_refused(c: Ctx):
+        if c.policy_refused:
+            raise Skip(f"the Mac refused the deny list this case needs: {c.policy_refused}")
         try:
             w = c.window("Eval Settings")
         except LookupError:
@@ -226,7 +230,16 @@ def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.5) -> l
         env.reset(start_processes=not fake)
         stage = "policy_setup"
         t0 = time.monotonic()
-        srv_env = armsmod.apply_policy(arm, TOOL_TASK, fake=False)
+        policy_refused = ""
+        try:
+            srv_env = armsmod.apply_policy(arm, TOOL_TASK, fake=False)
+        except PolicyRefused as e:
+            # Only denied_app_refused needs the list: the other cases (cursor visible, animations, clicks)
+            # still run, and the refusal is a skipped row, not a failed one.
+            policy_refused, srv_env = str(e).splitlines()[0][:200], {}
+            results.append({"tier": "tool", "arm": arm["id"], "case": "policy_setup", "ok": False,
+                            "skipped": policy_refused, "detail": f"PolicyRefused: {policy_refused}",
+                            "wall_s": round(time.monotonic() - t0, 3), "server": {}})
         if fake:
             srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps({"windows": [
                 {"kind": s["fixture"], "title": s.get("title") or {"settings": "Eval Settings", "person": "Person"}[s["fixture"]],
@@ -243,15 +256,22 @@ def run(arm_id: str, out_dir: str, fake: bool = False, settle: float = 0.5) -> l
         stage = "tool_tier"
         t0 = time.monotonic()
         ctx = Ctx(env, armsmod.adapter_for(arm, client), arm["adapter"], settle)
+        ctx.policy_refused = policy_refused
         for case in _cases():
             t0 = time.monotonic()
+            skipped = None
             try:
                 ok, detail = case.fn(ctx)
+            except Skip as e:
+                ok, detail, skipped = False, f"skipped: {e}", str(e)
             except Exception as e:
                 ok, detail = False, f"{type(e).__name__}: {e}"
-            results.append({"tier": "tool", "arm": arm["id"], "case": case.name, "ok": bool(ok),
-                            "detail": detail, "wall_s": round(time.monotonic() - t0, 3),
-                            "server": client.server_info})
+            row = {"tier": "tool", "arm": arm["id"], "case": case.name, "ok": bool(ok),
+                   "detail": detail, "wall_s": round(time.monotonic() - t0, 3),
+                   "server": client.server_info}
+            if skipped is not None:
+                row["skipped"] = skipped
+            results.append(row)
     except (Exception, SystemExit) as e:
         failure(stage, e, t0)
     finally:

@@ -514,7 +514,7 @@ pub struct CloseTabsRequest {
 pub type CloseTabsResult = T::JsonValue;
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CloseTerminalRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub expected_generation: Optional<String>,
@@ -524,7 +524,10 @@ pub struct CloseTerminalRequest {
     pub mutation_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub origin: Optional<String>,
-    pub terminal_id: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub tab: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub terminal_incarnation: Optional<String>,
 }
@@ -2309,6 +2312,8 @@ pub struct ListWorkspacesRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub after: Optional<u64>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub have: Optional<T::ListWorkspacesHave>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub known: Optional<T::ListWorkspacesKnown>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub limit: Optional<u64>,
@@ -3494,9 +3499,12 @@ pub struct ResizeSurfaceRequest {
 }
 
 #[rustfmt::skip]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ResolveTerminalRequest {
-    pub terminal_id: String,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub tab: Optional<String>,
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub terminal_id: Optional<String>,
 }
 
 #[rustfmt::skip]
@@ -4905,6 +4913,10 @@ impl CmuxClient {
     }
 
     pub fn close_terminal(&mut self, request: CloseTerminalRequest) -> Result<T::CloseTerminalResult> {
+        if !request.tab.is_missing() {
+            self.require_protocol_field("close-terminal", 12)?;
+            self.require_capability_field("close-terminal", "terminal-by-tab-v1")?;
+        }
         self.execute(&CLOSE_TERMINAL_METADATA, &request)
     }
 
@@ -5468,6 +5480,10 @@ impl CmuxClient {
         if !request.after.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;
             self.require_capability_field("list-workspaces", "list-workspaces-page-v1")?;
+        }
+        if !request.have.is_missing() {
+            self.require_protocol_field("list-workspaces", 12)?;
+            self.require_capability_field("list-workspaces", "list-workspaces-have-v1")?;
         }
         if !request.known.is_missing() {
             self.require_protocol_field("list-workspaces", 12)?;
@@ -6058,6 +6074,10 @@ impl CmuxClient {
     }
 
     pub fn resolve_terminal(&mut self, request: ResolveTerminalRequest) -> Result<T::ResolveTerminalResult> {
+        if !request.tab.is_missing() {
+            self.require_protocol_field("resolve-terminal", 12)?;
+            self.require_capability_field("resolve-terminal", "terminal-by-tab-v1")?;
+        }
         self.execute(&RESOLVE_TERMINAL_METADATA, &request)
     }
 

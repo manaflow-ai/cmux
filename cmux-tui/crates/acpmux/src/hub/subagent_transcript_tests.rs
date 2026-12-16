@@ -699,3 +699,87 @@ async fn handle_takes_a_tool_use_id_and_refuses_a_path() {
     }
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[tokio::test]
+async fn antigravity_subagent_transcript_reads_owned_child_and_refuses_unowned()
+-> Result<(), Box<dyn std::error::Error>> {
+    let home =
+        std::env::temp_dir().join(format!("acpmux-subagent-transcript-agy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let owned = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+    let foreign = "99999999-46a3-4a30-a067-e04b3951b29d";
+    for (cid, body) in [(owned, "Owned child work"), (foreign, "Foreign secret")] {
+        let logs = home.join("brain").join(cid).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs)?;
+        let text = format!(
+            "{}\n{}\n",
+            json!({"step_index": 0, "type": "SYSTEM_MESSAGE", "content": body}),
+            json!({"step_index": 1, "type": "PLANNER_RESPONSE", "content": format!("Done: {body}")}),
+        );
+        std::fs::write(logs.join("transcript.jsonl"), text)?;
+    }
+
+    let cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"antigravity": {"kind": "acp", "argv": ["agy", "acp"]}},
+        "defaultHarness": "antigravity",
+        "store": {"mode": "memory"}
+    }))?;
+    let store = crate::store::open(&cfg.store, &home)?;
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "agy-chat",
+        "name": "agy-chat",
+        "harness": "antigravity",
+        "family": "antigravity",
+        "cwd": &home,
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+        "agentSessionId": "parent-conv"
+    }))?;
+    store.save(&meta)?;
+    let hub = Hub::new(cfg, store);
+    let mut homes = hub.harness_homes();
+    homes.antigravity = home.clone();
+    hub.set_harness_homes(homes);
+
+    let session = hub.resolve("agy-chat")?;
+    {
+        let mut tree = session.subagents.lock().unwrap_or_else(|e| e.into_inner());
+        tree.set_own(Some("parent-conv"));
+        let mut params = json!({
+            "sessionId": "agy-chat",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call_agy_1",
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": "Scout", "TypeName": "research", "Prompt": "Look"},
+                "rawOutput": {"conversationId": owned}
+            }
+        });
+        tree.annotate_live(&mut params, true);
+    }
+
+    // Readable by agentId (conversationId) and by toolUseId (invoke_subagent call id).
+    let by_agent = handle(&hub, &json!({"sessionId": "agy-chat", "agentId": owned})).await?;
+    assert_eq!(by_agent["lines"], 2);
+    assert_eq!(by_agent.pointer("/updates/0/content/text"), Some(&json!("Owned child work")));
+    assert_eq!(by_agent.pointer("/updates/1/content/text"), Some(&json!("Done: Owned child work")));
+    let by_tool =
+        handle(&hub, &json!({"sessionId": "agy-chat", "toolUseId": "call_agy_1"})).await?;
+    assert_eq!(by_tool["lines"], 2);
+
+    // Unowned conversationId on disk is refused with `transcript.missing`.
+    let refused = handle(&hub, &json!({"sessionId": "agy-chat", "agentId": foreign})).await;
+    assert!(refused.is_err());
+    if let Err(err) = refused {
+        assert_eq!(
+            err.data.as_ref().and_then(|d| d.get("reason")),
+            Some(&json!("transcript.missing"))
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+    Ok(())
+}
