@@ -182,6 +182,54 @@ done
         self.run_step(self.step('release-build', name=lambda n: n.startswith('Install ') and ('Ghostty' in n or 'helpers' in n)))
         self.run_step(self.step('release-build', name=lambda n: n == 'Validate Release artifact slices'))
 
+    def app_helper_fixture(self):
+        steps = 'scripts/ci/nightly-steps/'
+        entry = steps + 'app-bundle-chief-and-mobile-host.sh'
+        for name in (entry, steps + 'last-good-mobile-host.sh', steps + 'stale-part.sh'):
+            self.tool(name, (ROOT / name).read_text())
+        (self.app / 'Contents/Resources').mkdir(parents=True)
+        self.tool('scripts/ci/background_build.py', 'import sys\nassert sys.argv[1] == "join"\n')
+        helpers = ('optchat-chief', 'mobile-host', 'screen-sharing-helper')
+        for helper in helpers:
+            self.tool(f'scripts/cmux-next/bundle-{helper}.sh',
+                      f'#!/bin/bash\necho "{helper} $ARCHS" >> "$RUNNER_TEMP/phases"\n')
+        self.env.update(CMUX_NEXT_OPTCHAT_CHIEF_PENDING_BIN='/chief', CMUX_NEXT_MOBILE_HOST_PENDING_BIN='/host',
+                        CMUX_NEXT_SCREEN_HELPER_PENDING_BIN='/screen', NIGHTLY_COMPONENT_GATES='', GITHUB_STEP_SUMMARY='')
+        return entry, helpers
+
+    def test_app_helpers_require_the_release_matrix_slices(self):
+        # release.yml builds each helper for matrix.arch. Capture what all three Xcode phases require.
+        entry, helpers = self.app_helper_fixture()
+        phases = self.root / 'phases'
+        for archs in ('arm64', 'x86_64', 'arm64 x86_64'):
+            with self.subTest(archs=archs):
+                phases.write_text('')
+                self.env['NIGHTLY_COMPILE_ARCHS'] = archs
+                self.run_step({'run': 'bash ' + entry})
+                self.assertEqual(phases.read_text().splitlines(), [f'{helper} {archs}' for helper in helpers])
+
+    def test_intel_host_fallback_uses_the_intel_cache(self):
+        entry, _ = self.app_helper_fixture()
+        self.tool('scripts/ci/background_build.py', 'import sys\nsys.exit(sys.argv[-1] == "mobile-host")\n')
+        for key in ('x86_64', 'arm64-x86_64'):
+            self.tool(f'cache/source/{key}/cmux-mobile-host', key)
+        self.tool('scripts/cmux-next/bundle-mobile-host.sh',
+                  '#!/bin/bash\ncp "$CMUX_NEXT_MOBILE_HOST_BIN" "$RUNNER_TEMP/chosen"\n')
+        self.env.update(NIGHTLY_COMPILE_ARCHS='x86_64', CMUX_NEXT_MOBILE_HOST_CACHE=str(self.root / 'cache'))
+        self.run_step({'run': 'bash ' + entry})
+        self.assertEqual((self.root / 'chosen').read_text(), 'x86_64')
+
+    def test_unknown_app_helper_archs_fail_before_join(self):
+        entry, _ = self.app_helper_fixture()
+
+        self.tool('scripts/ci/background_build.py', 'raise AssertionError("unexpected join")\n')
+        for invalid in ('', 'i386'):
+            with self.subTest(invalid=invalid):
+                result = subprocess.run(['bash', entry], cwd=self.root, text=True, capture_output=True,
+                                        env=dict(self.env, NIGHTLY_COMPILE_ARCHS=invalid))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn('NIGHTLY_COMPILE_ARCHS', result.stderr)
+
     def test_architecture_policy_flows_through_producer_and_consumer(self):
         for setting, dispatch, expected in [('', 'default', 'arm64 x86_64'), ('arm64', 'default', 'arm64'),
                 ('arm64', 'universal', 'arm64 x86_64'), ('universal', 'arm64', 'arm64')]:

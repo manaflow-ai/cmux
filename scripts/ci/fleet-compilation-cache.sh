@@ -60,8 +60,22 @@ fleet_cache_map_root() { # PATH TARGET: map PATH (absolute, no whitespace, no tr
     /?*) fleet_cache_prefix_maps+=("$path=$2") ;;
   esac
 }
-fleet_cache_map_root "$fleet_cache_repo_root" /^repo
-fleet_cache_map_root "${CMUX_FLEET_CAS_DERIVED_DATA:-}" /^dd
+# Measured on Xcode 27.2 only. Xcode 26.6 does not map these roots back where a build step reads its
+# sources: the app's App Intents metadata step (appintentsmetadataprocessor) looked for
+# "/^repo/cmux-next-ios/App/AgentChatIntents.swift" and failed the build ("Unable to find matching
+# source file", simulator step e853f624, 2026-12-16). An Xcode before 27 keeps its source paths; 27
+# and later map them, and so does an Xcode whose version can't be read (as before).
+fleet_cache_xcode_major() { # the major version of DEVELOPER_DIR's Xcode (else xcode-select's), or nothing
+  local dev="${DEVELOPER_DIR:-}"
+  [ -n "$dev" ] || dev="$(xcode-select -p 2>/dev/null || true)"
+  [ -n "$dev" ] && [ -f "$dev/../version.plist" ] || return 0
+  sed -n '/<key>CFBundleShortVersionString<\/key>/{n;s/.*<string>\([0-9][0-9]*\).*/\1/p;}' "$dev/../version.plist" | head -n 1
+}
+fleet_cache_xcode="$(fleet_cache_xcode_major)"
+if [ -z "$fleet_cache_xcode" ] || [ "$fleet_cache_xcode" -ge 27 ]; then
+  fleet_cache_map_root "$fleet_cache_repo_root" /^repo
+  fleet_cache_map_root "${CMUX_FLEET_CAS_DERIVED_DATA:-}" /^dd
+fi
 if [ "${#fleet_cache_prefix_maps[@]}" -gt 0 ]; then
   fleet_cache_setting+=(
     "SWIFT_OTHER_PREFIX_MAPPINGS=${fleet_cache_prefix_maps[*]}"

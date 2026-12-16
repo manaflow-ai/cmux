@@ -10,7 +10,12 @@
 # its checks and Resources/bin are what the phase made before.
 set -euo pipefail
 state="$RUNNER_TEMP/nightly-helper-builds"
-if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then archs="arm64"; else archs="arm64 x86_64"; fi
+# Release builds thin Intel helpers too. Use the same slices as the three background builds.
+archs="${NIGHTLY_COMPILE_ARCHS:-}"
+case "$archs" in
+  arm64|x86_64|"arm64 x86_64") ;;
+  *) echo "error: unsupported NIGHTLY_COMPILE_ARCHS '$archs' for app helpers" >&2; exit 2 ;;
+esac
 phase_env=(SRCROOT="$PWD" CONFIGURATION=Release ARCHS="$archs"
   TARGET_BUILD_DIR="$PWD/build-universal/Build/Products/Release"
   UNLOCALIZED_RESOURCES_FOLDER_PATH=cmux.app/Contents/Resources
