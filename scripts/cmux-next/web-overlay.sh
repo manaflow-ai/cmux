@@ -682,14 +682,13 @@ PY
 # `cmux` on PATH was a Classic app's CLI that never got past exec (stuck at _dyld_start in the
 # launch check of a quarantined app), and a `timeout` around this script left that child running.
 #
-# $1 and every process under it, from one process listing (a loaded Mac takes a second per `ps`).
-# SIGKILL: these are this script's own children.
+# $1 and every process under it, its own children found by parent (pgrep -P), never by name.
+# SIGKILL: these are this script's own children. $1 stops first, so it starts no new child.
 stop_tree() {
-  local pids
-  pids="$(ps -A -o pid=,ppid= 2>/dev/null | awk -v root="$1" '
-    { parent[$1] = $2 }
-    END { for (p in parent) { q = p; while (q != root && q in parent && q > 1) q = parent[q]; if (q == root && p != root) print p } }')"
-  kill -9 "$1" ${pids} 2>/dev/null || true
+  local kids kid
+  kids="$(pgrep -P "$1" 2>/dev/null || true)"
+  kill -9 "$1" 2>/dev/null || true
+  for kid in $kids; do stop_tree "$kid"; done
 }
 
 # Runs the command after $1 (seconds) and $2 (what it waits on) and prints its stdout. Past the
@@ -947,8 +946,8 @@ PY
       # The stuck step's processes first, then the signal: bash runs the USR1 trap once its
       # foreground child is gone, and that trap's exit stops this watchdog.
       me="$(cat "$step_file.watchdog" 2>/dev/null)"  # this watchdog's pid, which the main shell wrote
-      for child in $(ps -A -o pid=,ppid= 2>/dev/null | awk -v p="$main" -v me="$me" '$2 == p && $1 != me { print $1 }'); do
-        stop_tree "$child"
+      for child in $(pgrep -P "$main" 2>/dev/null); do
+        [[ "$child" == "$me" ]] || stop_tree "$child"
       done
       kill -USR1 "$main" 2>/dev/null || true
     ) >/dev/null &
