@@ -1,4 +1,3 @@
-import { WrittenArtifactButtons } from "./writtenArtifacts";
 // Consecutive calls of one kind under one line ("Ran 3 commands", "Read 4 files", "Edited
 // App.tsx +12 -3"). Opened, commands, reads and searches list as Claude Code desktop lists a run's
 // steps: one bordered, rounded group, the thought that led into the run first as its full text,
@@ -26,6 +25,7 @@ import {
   callDisclosureKeys,
   FoldPin,
   useFoldPin,
+  useKeepThoughtsContext,
   useTranscriptDisclosure,
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
@@ -63,7 +63,20 @@ type StepEntry = { at: number; key: string; thought: number };
 /// takes another's place), never when a call already listed streams output: the transcript replaces
 /// only that call's activity, so the entries, keyed by tool id and place, stay as they were.
 function useStepEntries(items: readonly AcpmuxActivity[]): StepEntry[] {
-  const last = useRef<{ items: readonly AcpmuxActivity[]; entries: StepEntry[] } | undefined>(undefined);
+  const last = useRef<StepEntriesMemo["current"]>(undefined);
+  return useKeptStepEntries(last, items);
+}
+
+/// The last items and their entries, kept across renders (`useStepEntries`).
+type StepEntriesMemo = { current: { items: readonly AcpmuxActivity[]; entries: StepEntry[] } | undefined };
+
+/// A hook of its own, the memo read in a plain function: a hook that reads its ref during render
+/// (or counts with `++` in a closure) stays out of the React Compiler.
+function useKeptStepEntries(last: StepEntriesMemo, items: readonly AcpmuxActivity[]): StepEntry[] {
+  return keptStepEntries(last, items);
+}
+
+function keptStepEntries(last: StepEntriesMemo, items: readonly AcpmuxActivity[]): StepEntry[] {
   const prior = last.current;
   if (
     prior &&
@@ -205,13 +218,12 @@ function StepList({
   const list = useRef<HTMLDivElement>(null);
   // A new array only when the entries are (a step joins or takes another's place), never per chunk.
   const keys = useMemo(() => entries.map((entry) => entry.key), [entries]);
-  const latest = useRef(items);
-  latest.current = items;
   const pieces = useStepWindow({
     list,
     keys,
+    // Read while this render builds the window (useStepWindow `rebuild`), so this render's items are the latest.
     quiet: (at) => {
-      const item = latest.current[at];
+      const item = items[at];
       return Boolean(item && !item.tool && isQuietThought(item));
     },
     pinned: useRevealPins(items),
@@ -302,14 +314,18 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   closedBy,
   foldId,
   onLoadFold,
-  thoughtId = (n) => `${disclosureKey}:thought:${n}`,
+  thoughtId: thoughtIdOf,
 }: GroupProps) {
+  // Not a default parameter: the React Compiler cannot compile a default that is an arrow.
+  const thoughtId = thoughtIdOf ?? ((n: number) => `${disclosureKey}:thought:${n}`);
   const t = useT();
   const reveal = useContext(FindReveal);
   const showFindTitle = Boolean(findTitle && reveal?.needle && foldFind(findTitle).includes(reveal.needle));
-  // The Verbose transcript view opens every group, edits included. Thinking opens a group that
-  // holds a thought, so the thought it opens is on screen.
-  const thinking = useTranscriptViewContext() === "thinking";
+  // The Verbose transcript view opens every group, edits included. Thinking (and Normal chats that
+  // keep thoughts, such as Gemini / Antigravity) opens a group that holds a thought so it stays on screen.
+  const view = useTranscriptViewContext();
+  const keepThoughts = useKeepThoughtsContext();
+  const thinking = view === "thinking" || keepThoughts;
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the group the reader opened, before or after it was grouped, keeps the group open when
   // its run finishes; a choice inside the group pins it (`pin`).
@@ -324,6 +340,8 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   });
   const pin = useFoldPin(disclosureKey);
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  // Read off the hook's result once: `ref={fold.headerRef}` makes the compiler treat `fold` as a ref.
+  const { headerRef } = fold;
   // Find opens the run; its window keeps the steps that hold the match drawn (StepList).
   useFindReveal(items, () => setOpen(true));
   // Every step shows, as Claude Code desktop lists a run's: no "+K more" behind the latest few.
@@ -350,7 +368,7 @@ export const ToolGroupRow = memo(function ToolGroupRow({
         data-tool-group={disclosureKey}
         aria-expanded={open}
         aria-controls={open ? detailsId : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={(event) => {
           // The click itself, so a drag across the line opens nothing (useAnchoredCollapse `deliberateClick`).
           const opening = !open;
@@ -406,7 +424,6 @@ export const ToolGroupRow = memo(function ToolGroupRow({
         )}
         <DisclosureChevron open={open} />
       </button>
-      <WrittenArtifactButtons tools={tools} />
       <ToolFailureCause failure={failure} />
       {fold.present && (
         <FoldPin.Provider value={pin}>

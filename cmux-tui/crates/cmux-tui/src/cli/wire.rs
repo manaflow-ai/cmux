@@ -323,8 +323,7 @@ impl KeyReport {
                     "details": {"idempotency_key": key},
                     "retryable": true,
                 });
-                let _ = serde_json::to_writer(io::stderr().lock(), &error);
-                eprintln!();
+                write_stderr_json_line(&error);
             }
             OutputMode::Quiet | OutputMode::Human => eprintln!("{note}"),
         }
@@ -403,9 +402,7 @@ fn require_server_capability(
             }
         })?;
     let response = read_envelope(reader, false)
-        .map_err(|error| {
-            transport_failure(global.output, envelope_error_code(&error), &error, true)
-        })?
+        .map_err(|error| report_reply_failure(global.output, &error))?
         .ok_or_else(|| {
             transport_failure(
                 global.output,
@@ -597,7 +594,7 @@ fn run_response(
                 if !accepted_stream && tries.may_retry(retry::Failure::from_read_error(&error)) {
                     return retry::AGAIN;
                 }
-                return transport_failure(global.output, envelope_error_code(&error), &error, true);
+                return report_reply_failure(global.output, &error);
             }
         };
         match value.get("type").and_then(Value::as_str) {
@@ -1160,16 +1157,19 @@ fn protocol_failure(output: OutputMode, message: &str) -> i32 {
     )
 }
 
-/// The error code of a [`read_envelope`] failure, from its message.
-fn envelope_error_code(message: &str) -> &'static str {
+/// Classify a reply failure the same way at capability negotiation, selector
+/// lookup and the final response. A truncated line is a lost connection,
+/// matching the existing bounded reconnect policy; a complete invalid reply
+/// is a protocol error and should not be retried.
+pub(super) fn report_reply_failure(output: OutputMode, message: &str) -> i32 {
     if message == hints::no_answer() {
-        "session.no_answer"
-    } else if message.starts_with("protocol error")
-        || message.starts_with("transport closed with a partial")
-    {
-        "protocol.invalid"
+        transport_failure(output, "session.no_answer", message, true)
+    } else if message.starts_with("protocol error") {
+        protocol_failure(output, message)
+    } else if message.starts_with("transport closed") {
+        transport_failure(output, "transport.closed", message, true)
     } else {
-        "transport.failed"
+        transport_failure(output, "transport.failed", message, true)
     }
 }
 
@@ -1197,9 +1197,7 @@ pub(super) fn print_local_error(error: &Value, output: OutputMode, exit_code: i3
     };
     match output {
         OutputMode::Json | OutputMode::JsonLines => {
-            let error = json_error_envelope(error);
-            let _ = serde_json::to_writer(io::stderr().lock(), &error);
-            eprintln!();
+            write_stderr_json_line(&json_error_envelope(error));
         }
         OutputMode::Quiet | OutputMode::Human => {
             eprint!("{}", human_error_lines(error));
@@ -1279,10 +1277,40 @@ fn print_stream_item(value: &Value, output: OutputMode) -> io::Result<()> {
 }
 
 fn write_json_line(value: &Value) -> io::Result<()> {
+    let line = encode_json_line(value)?;
     let mut stdout = io::stdout().lock();
-    serde_json::to_writer(&mut stdout, value).map_err(io::Error::other)?;
-    stdout.write_all(b"\n")?;
+    stdout.write_all(&line)?;
     stdout.flush()
+}
+
+/// One JSON line to stderr (an error envelope). An encoding that fails its
+/// check still prints, through serde_json alone, so a script never gets an
+/// empty stderr with a failing exit.
+fn write_stderr_json_line(value: &Value) {
+    let mut stderr = io::stderr().lock();
+    match encode_json_line(value) {
+        Ok(line) => {
+            let _ = stderr.write_all(&line);
+        }
+        Err(_) => {
+            let _ = serde_json::to_writer(&mut stderr, value);
+            let _ = stderr.write_all(b"\n");
+        }
+    }
+}
+
+/// The one encoder of every `--json` and `--jsonl` line the request path
+/// prints (results, stream items, errors): strict JSON, so a string's
+/// U+0000-U+001F (terminal text carries ESC, BEL, CR) are escapes, never raw
+/// bytes, and `jq` reads any line (FEEDBACK 8). The line ends in one `\n`,
+/// the only raw control byte it holds.
+pub(super) fn encode_json_line(value: &Value) -> io::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
+    if let Some(raw) = line.iter().position(|byte| *byte < 0x20) {
+        return Err(io::Error::other(format!("JSON output held a raw control byte at {raw}")));
+    }
+    line.push(b'\n');
+    Ok(line)
 }
 
 fn write_json_lines(value: &Value) -> io::Result<()> {
@@ -1355,5 +1383,7 @@ pub(super) use socket::routes_to_caller_session;
 pub(super) use socket::routes_to_caller_session_with;
 pub(super) use socket::{RESOLVE_FAILURE_EXIT, resolve_failure, resolve_socket_or_report};
 
+#[cfg(test)]
+mod json_line_tests;
 #[cfg(test)]
 mod tests;

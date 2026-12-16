@@ -68,6 +68,20 @@ const LAUNCH_ENV_TTL_MS: u64 = 10 * 60_000;
 /// (none when its spawn would refuse).
 type LaunchEnv = Option<(bool, BTreeMap<String, String>)>;
 
+/// The Claude Code autocompact window the settings name
+/// ([`crate::harness_limits::claude_autocompact_window`]), read once a pass. Each chat's source
+/// read it, so a pass read and parsed the settings file once per Claude chat it read: on a
+/// heavy daemon host most of a pass's CPU (992 of the 1,388 samples `refresh_usage_stats` held
+/// in a 30 s sample of its daemon, 2026-12-06). Leo, 2026-12-06: "how can we optimize those random
+/// errant processes? let's examine them".
+struct AutocompactWindow(Option<(&'static str, String)>);
+
+impl AutocompactWindow {
+    fn read() -> Self {
+        Self(crate::harness_limits::claude_autocompact_window())
+    }
+}
+
 /// The parts of a chat's metadata its launch env is built from that change after it is made: a
 /// change to any of them builds it again before [`LAUNCH_ENV_TTL_MS`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +172,7 @@ fn transcript_key(source: &Source) -> Option<ChatKey> {
     let harness = match source.family.as_str() {
         "claude" => AdapterKind::ClaudeCode,
         "codex" => AdapterKind::Codex,
+        "antigravity" => AdapterKind::Antigravity,
         _ => return None,
     };
     Some(ChatKey { harness, session_id: source.agent_session_id.clone() })
@@ -206,6 +221,10 @@ pub(crate) struct UsageCache {
     /// How long each pass's read takes on top of its own (a slow reader's stub).
     #[cfg(test)]
     read_delay_ms: std::sync::atomic::AtomicU64,
+    /// The pass clock's fixed time, none (0) for the wall clock: a test that injects stats
+    /// keeps a pass from coming due however slow its host runs ([`Hub::usage_pass_now`]).
+    #[cfg(test)]
+    pass_clock_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Default for UsageCache {
@@ -231,6 +250,8 @@ impl Default for UsageCache {
             sources_read: Default::default(),
             #[cfg(test)]
             read_delay_ms: Default::default(),
+            #[cfg(test)]
+            pass_clock_ms: Default::default(),
         }
     }
 }
@@ -283,23 +304,13 @@ pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
     gone
 }
 
-/// Drops the trackers and stats ids of chats not in `sources` (a whole pass's chats): closed a
-/// day ago or purged. A chat still listed keeps what the last pass found until a pass finds more.
-/// Returns the chats whose stats went. A set of the listed ids: one lookup per chat, where a
-/// walk of every source per chat cost N x N (~9 million compares with 3,000 chats).
-/// The harness whose transcripts a chat of `family` writes: Claude Code's for `claude` and a
-/// profile named for a Claude Code wrapper (`claude-sr2`, `claude-sr2-pipe` declare
-/// `family = "claude-sr2"` and run Claude Code, which writes its own transcript), Codex's for
-/// `codex` and a profile named for a Codex wrapper (`codex-review-box` declares
-/// `family = "codex-review-box"` and runs Codex in a box); None for any other family, whose
-/// usage nothing here reads. Before this, a `claude-sr2` chat had no `usageStats`, so its
-/// machine read as unmetered, and so did a `codex-review-box` reviewer's.
+/// The harness whose transcripts a chat of `family` writes: `claude`, `codex`, or `antigravity`
+/// (including prefixed wrapper profiles); None otherwise.
 pub(super) fn transcript_family(family: &str) -> Option<&'static str> {
-    match family {
-        f if f == "codex" || f.starts_with("codex-") || f.starts_with("codex_") => Some("codex"),
-        f if f == "claude" || f.starts_with("claude-") || f.starts_with("claude_") => {
-            Some("claude")
-        }
+    match family.split(['-', '_']).next().unwrap_or(family) {
+        "codex" => Some("codex"),
+        "claude" => Some("claude"),
+        "antigravity" | "agy" => Some("antigravity"),
         _ => None,
     }
 }
@@ -514,7 +525,10 @@ impl Hub {
                 ChatChange::Upsert { chat } => chat.entry.key(),
                 ChatChange::Removed { key } => key.clone(),
             };
-            if matches!(key.harness, AdapterKind::ClaudeCode | AdapterKind::Codex) {
+            if matches!(
+                key.harness,
+                AdapterKind::ClaudeCode | AdapterKind::Codex | AdapterKind::Antigravity
+            ) {
                 stats.invalidate(UsageTag::Transcript(key));
                 any = true;
             }
@@ -525,11 +539,23 @@ impl Hub {
         }
     }
 
+    /// When a pass would start now: the wall clock, or a test's fixed one.
+    fn usage_pass_now(&self) -> u64 {
+        #[cfg(test)]
+        {
+            let fixed = self.usage_stats.pass_clock_ms.load(Ordering::SeqCst);
+            if fixed != 0 {
+                return fixed;
+            }
+        }
+        crate::store::now_ms()
+    }
+
     /// Reads every chat's usage, after the pass that runs if one does, unless one started in
     /// the last few seconds and no turn ended since.
     pub(crate) async fn refresh_usage_stats(&self) {
         let mut last = self.usage_stats.pass.lock().await;
-        let now = crate::store::now_ms();
+        let now = self.usage_pass_now();
         let dirty = self.usage_stats.dirty.swap(false, Ordering::SeqCst);
         if !dirty && now.saturating_sub(*last) < REFRESH_EVERY_MS {
             return;
@@ -607,6 +633,7 @@ impl Hub {
     /// [`NO_MODEL_FAMILY`]: no records are read for it.
     async fn usage_sources(&self, sessions: &[Arc<Session>], now: u64) -> Vec<(String, Source)> {
         let no_model = self.no_model_harnesses().await;
+        let autocompact = AutocompactWindow::read();
         let mut sources = Vec::new();
         for session in sessions {
             if !session.read_meta(|m| Self::reads_usage(m, now, &no_model)) {
@@ -617,7 +644,7 @@ impl Hub {
             if !Self::reads_usage(&m, now, &no_model) {
                 continue;
             }
-            sources.push((m.id.clone(), self.usage_source(&m, now, &no_model).await));
+            sources.push((m.id.clone(), self.usage_source(&m, now, &no_model, &autocompact).await));
         }
         sources
     }
@@ -635,6 +662,8 @@ impl Hub {
         );
         let no_model =
             if rows.is_empty() { HashSet::new() } else { self.no_model_harnesses().await };
+        let autocompact =
+            if rows.is_empty() { AutocompactWindow(None) } else { AutocompactWindow::read() };
         let mut next = HashMap::with_capacity(rows.len());
         let mut sources = Vec::new();
         for row in rows {
@@ -649,7 +678,7 @@ impl Hub {
                         _ => None,
                     };
                     let source = match &meta {
-                        Some(m) => Some(self.usage_source(m, now, &no_model).await),
+                        Some(m) => Some(self.usage_source(m, now, &no_model, &autocompact).await),
                         None => None,
                     };
                     let size = meta.as_ref().and_then(Self::reported_window);
@@ -684,7 +713,13 @@ impl Hub {
     }
 
     /// The source a pass reads `m`'s chat by, which it reads ([`Self::reads_usage`]).
-    async fn usage_source(&self, m: &SessionMeta, now: u64, no_model: &HashSet<String>) -> Source {
+    async fn usage_source(
+        &self,
+        m: &SessionMeta,
+        now: u64,
+        no_model: &HashSet<String>,
+        autocompact: &AutocompactWindow,
+    ) -> Source {
         let argv = m.spawn_argv.clone().filter(|_| m.watching.is_none());
         // A chat whose agent never ran and never named its session has no transcript to
         // look for: zeros, read as a no-model chat's.
@@ -733,7 +768,7 @@ impl Hub {
         // The window acpmux started it with when the person set none and the settings name
         // one (`harness_limits::lift_claude`).
         if claude_stdio
-            && let Some((key, value)) = crate::harness_limits::claude_autocompact_window()
+            && let Some((key, value)) = autocompact.0.clone()
             && crate::usage_stats::claude_autocompact_unset(&source)
         {
             source.env.insert(key.into(), value);
@@ -964,6 +999,13 @@ impl Hub {
 
 #[cfg(test)]
 impl Hub {
+    /// Fixes the pass clock at now: after the first pass, no pass comes due by time alone,
+    /// however long the test's host takes; a turn's end ([`Self::usage_pass_due_for_test`])
+    /// still runs one.
+    pub(crate) fn fix_usage_pass_clock_for_test(&self) {
+        self.usage_stats.pass_clock_ms.store(crate::store::now_ms(), Ordering::SeqCst);
+    }
+
     /// The next read runs a pass however soon, as after a turn's end.
     pub(crate) fn usage_pass_due_for_test(&self) {
         self.usage_stats.dirty.store(true, Ordering::SeqCst);

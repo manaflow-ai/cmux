@@ -95,6 +95,41 @@ impl VtBoundaryTracker {
         }
     }
 
+    /// Whether a run of printable ASCII (0x20..=0x7e) only appends to the
+    /// pending bytes: inside an OSC, DCS passthrough or ignore, or SOS/PM/APC
+    /// string with no code point in progress. No such byte ends or restarts
+    /// the string there, so [`Self::absorb_printable_run`] equals stepping it.
+    #[inline]
+    pub(super) fn absorbs_printable_run(&self) -> bool {
+        self.utf8_remaining == 0
+            && matches!(
+                self.state,
+                VtBoundaryState::OscString
+                    | VtBoundaryState::SosPmApcString
+                    | VtBoundaryState::DcsPassthrough
+                    | VtBoundaryState::DcsIgnore
+            )
+    }
+
+    /// Steps a run of printable ASCII where [`Self::absorbs_printable_run`]
+    /// holds: [`Self::record_pending`] of each byte, in one copy.
+    #[inline]
+    pub(super) fn absorb_printable_run(&mut self, run: &[u8]) {
+        if run.is_empty() {
+            return;
+        }
+        self.utf8_next = (0x80, 0xbf);
+        if self.pending_overflowed {
+            return;
+        }
+        if run.len() <= VT_PENDING_SEQUENCE_REPLAY_MAX_BYTES.saturating_sub(self.pending.len()) {
+            self.pending.extend_from_slice(run);
+        } else {
+            self.pending = Vec::new();
+            self.pending_overflowed = true;
+        }
+    }
+
     pub(super) fn is_safe(&self) -> bool {
         self.state == VtBoundaryState::Ground && self.utf8_remaining == 0
     }

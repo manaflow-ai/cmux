@@ -27,6 +27,7 @@ import os
 import random
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 STYLE = """body{font:15px -apple-system,system-ui;margin:16px;max-width:30rem}
 label{display:block;margin:.4rem 0}input[type=text]{font:inherit;padding:.2rem;width:16rem}
@@ -54,7 +55,15 @@ var n=0;
 function inc(){{n+=1;document.getElementById('count').textContent='Count: '+n;post({{counter:n}});}}
 function save(){{post({{saved:true,saved_name:document.getElementById('name').value}});}}
 document.getElementById('list').addEventListener('scroll',function(){{post({{first_visible:Math.floor(this.scrollTop/18)+1}})}});
-post({{loaded:true}});
+// The same window and widget frames fixture_app.py writes, in points of the browser's whole window
+// (its title bar and toolbar above the page): the tool and multi-agent tiers aim clicks with them.
+function geo(){{var dx=(outerWidth-innerWidth)/2,dy=outerHeight-innerHeight,w={{}};
+[['name','name'],['subscribe','subscribe'],['increment','inc'],['answer','answer'],['save','save'],['list','list'],['slider','slider']].forEach(function(p){{
+var r=document.getElementById(p[1]).getBoundingClientRect();
+w[p[0]]={{x:Math.round(r.left+dx),y:Math.round(r.top+dy),w:Math.round(r.width),h:Math.round(r.height)}};}});
+post({{window:{{x:screenX,y:screenY,w:outerWidth,h:outerHeight}},widgets:w}});}}
+post({{loaded:true}});geo();
+addEventListener('resize',geo);addEventListener('scroll',geo);addEventListener('focus',geo);
 </script></body></html>"""
 
 CATALOG = """<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>{style}

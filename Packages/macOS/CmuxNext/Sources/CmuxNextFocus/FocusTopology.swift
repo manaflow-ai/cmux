@@ -56,10 +56,34 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
     public struct Column: Hashable, Sendable, Codable {
         public var id: String
         public var panes: [String]
+        /// Pane id -> first pane of the split subtree that takes its space when it closes
+        /// (`cmux-focus-core` `Column.siblings`, issue 38194). Absent for panes with no split sibling.
+        public var siblings: [String: String]
 
-        public init(id: String, panes: [String]) {
+        public init(id: String, panes: [String], siblings: [String: String] = [:]) {
             self.id = id
             self.panes = panes
+            self.siblings = siblings
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, panes, siblings
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(String.self, forKey: .id)
+            panes = try container.decode([String].self, forKey: .panes)
+            siblings = try container.decodeIfPresent([String: String].self, forKey: .siblings) ?? [:]
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(id, forKey: .id)
+            try container.encode(panes, forKey: .panes)
+            if !siblings.isEmpty {
+                try container.encode(siblings, forKey: .siblings)
+            }
         }
     }
 
@@ -92,6 +116,16 @@ public nonisolated struct FocusTopology: Hashable, Sendable, Codable {
             columns.compactMap { column in
                 var column = column
                 column.panes.removeAll { $0 == id }
+                if !column.siblings.isEmpty {
+                    let replacement = column.siblings.removeValue(forKey: id)
+                    for (pane, sibling) in column.siblings where sibling == id {
+                        if let replacement, replacement != pane, column.panes.contains(replacement) {
+                            column.siblings[pane] = replacement
+                        } else {
+                            column.siblings.removeValue(forKey: pane)
+                        }
+                    }
+                }
                 return column.panes.isEmpty ? nil : column
             }
         }

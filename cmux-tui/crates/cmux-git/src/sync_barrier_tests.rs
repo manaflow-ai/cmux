@@ -185,3 +185,192 @@ fn a_partial_sync_reads_ready_with_its_note_until_a_whole_sync_completes_it() {
     assert_eq!(partial(&repo), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A head sync whose process died before its extend (a Cloud machine paused, its daemon
+/// restarted) left the marker at `0`: every turn in that chat was refused "repository sync did
+/// not complete" for good. Mounted whole again, the folder is marked ready; a live producer's
+/// sync, a ready marker and a folder with no sync are left alone.
+#[test]
+fn an_ended_head_sync_is_marked_ready_by_the_whole_remount() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+
+    // No sync ever ran: nothing is made beside the folder.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
+    assert!(!marker(&repo).unwrap().exists());
+
+    // A head sync that ended before its extend.
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    drop(sync);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
+    // Ready already: nothing to do.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Nothing);
+
+    // A live producer keeps its sync.
+    // A live producer (an old daemon still draining in a handover) keeps its sync, and once it
+    // ends short of ready the whole remount's next ask marks the folder.
+    let live = Sync::begin(&repo).unwrap();
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Held);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Syncing));
+    drop(live);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+}
+
+/// A probe leases every folder of a path, and the path itself unless it is a regular file: no
+/// producer begins at a file. Each tool call's probe made one lease file per file it named.
+#[test]
+fn a_probe_leases_no_file_only_its_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let full = root.join("full");
+    std::fs::create_dir(&full).unwrap();
+    let file = full.join("lib.rs");
+    std::fs::write(&file, "fn main() {}").unwrap();
+    let absent = full.join("new.rs");
+    let lease = |path: &Path| creation_lock_path(path);
+    for path in [&full, &file, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+    for path in [&file, &absent] {
+        assert!(matches!(probe(path).unwrap(), Probe::Ready(_)));
+    }
+    assert!(!lease(&file).exists(), "a regular file gets no lease");
+    assert!(lease(&full).exists(), "its folder is leased: a sync may begin on a folder with files");
+    assert!(lease(&absent).exists(), "a path not there yet is leased: a producer may begin there");
+    for path in [&full, &absent] {
+        let _ = std::fs::remove_file(lease(path));
+    }
+}
+
+/// RFD 0206: a path below a partial folder finds it and its note; a count in the note reads as
+/// "N files missing", none leaves the count out.
+#[test]
+fn a_path_below_a_partial_folder_finds_its_note() {
+    let dir = std::env::temp_dir().join(format!("cmux-sync-partial-within-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = dir.canonicalize().unwrap().join("repo");
+    assert_eq!(partial_within(&repo.join("a/b.rs")), None, "no sync: nothing");
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    sync.complete_partial("source_missing").unwrap();
+    let (folder, note) = partial_within(&repo.join("a/b.rs")).unwrap();
+    assert_eq!((folder.as_path(), note.as_str()), (repo.as_path(), "source_missing"));
+    assert!(!crate::native_hook::partial_line(&folder, &note).contains("missing;"));
+    assert!(
+        crate::native_hook::partial_line(&folder, "source_missing 12")
+            .starts_with("this folder is partial: its source was deleted; 12 files missing (")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Non-retaining pre-tool waits (`wait_ready`, `wait_filled`, `wait_filled_shallow`) and
+/// `observe` must not leak `/tmp/cmux-repo-sync-*.lock` files for unsynced folders or
+/// non-existent paths, while still honoring an existing held creation lease and active syncs.
+#[test]
+fn non_retaining_waits_and_observe_do_not_leak_creation_lock_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let nested = root.join("worktree/crates/acpmux/src");
+    std::fs::create_dir_all(&nested).unwrap();
+    let absent = nested.join("brand_new_file.rs");
+
+    let locks: Vec<PathBuf> = [
+        root.join("worktree"),
+        root.join("worktree/crates"),
+        root.join("worktree/crates/acpmux"),
+        nested.clone(),
+        absent.clone(),
+    ]
+    .iter()
+    .map(|p| creation_lock_path(p))
+    .collect();
+    for lock in &locks {
+        let _ = std::fs::remove_file(lock);
+    }
+
+    wait_ready(&absent, Duration::from_secs(1)).unwrap();
+    wait_filled(&absent, Duration::from_secs(1)).unwrap();
+    wait_filled_shallow(&nested, Duration::from_secs(1)).unwrap();
+    assert_eq!(observe(&absent).unwrap(), BarrierState::Ready);
+
+    for lock in &locks {
+        assert!(!lock.exists(), "non-retaining wait/observe must not create {}", lock.display());
+    }
+
+    // An active Sync::begin is still caught immediately by observe and waited on by wait_ready.
+    let repo = root.join("synced-repo");
+    let sync = Sync::begin(&repo).unwrap();
+    assert_eq!(observe(&repo.join("src/lib.rs")).unwrap(), BarrierState::Syncing);
+    let err = wait_ready(&repo.join("src/lib.rs"), Duration::from_millis(40)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    sync.complete().unwrap();
+    assert_eq!(observe(&repo.join("src/lib.rs")).unwrap(), BarrierState::Ready);
+    wait_ready(&repo.join("src/lib.rs"), Duration::from_secs(1)).unwrap();
+
+    // An existing held creation lease is still honored up to deadline.
+    let held_repo = root.join("held-repo");
+    let held_path = creation_lock_path(&held_repo);
+    let held = open(&held_path, true).unwrap();
+    let _guard = try_take(held, Kind::Exclusive).unwrap().expect("free");
+    let err = wait_ready(&held_repo, Duration::from_millis(80)).unwrap_err();
+    assert!(lock_wait_elapsed(&err), "expected LockWaitElapsed, got {err}");
+    drop(_guard);
+    let _ = std::fs::remove_file(&held_path);
+    let _ = std::fs::remove_file(creation_lock_path(&repo));
+}
+
+#[test]
+#[ignore = "micro-benchmark: wait_ready vs leasing probe across 200 unique paths"]
+fn bench_wait_ready_vs_leasing_probe_creation_locks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut paths = Vec::with_capacity(200);
+    for i in 0..200 {
+        let p = root.join(format!("tree-{i}/a/b"));
+        std::fs::create_dir_all(&p).unwrap();
+        paths.push(p.join("new.rs"));
+    }
+    let count_locks = |paths: &[PathBuf]| -> usize {
+        let mut seen = std::collections::HashSet::new();
+        for p in paths {
+            for anc in p.ancestors().take(4) {
+                let l = creation_lock_path(anc);
+                if l.exists() {
+                    seen.insert(l);
+                }
+            }
+        }
+        seen.len()
+    };
+
+    let t0 = Instant::now();
+    for p in &paths {
+        wait_ready(p, Duration::from_secs(1)).unwrap();
+    }
+    let wait_us = t0.elapsed().as_micros();
+    let wait_locks = count_locks(&paths);
+
+    let t1 = Instant::now();
+    for p in &paths {
+        assert!(matches!(probe(p).unwrap(), Probe::Ready(_)));
+    }
+    let probe_us = t1.elapsed().as_micros();
+    let probe_locks = count_locks(&paths);
+
+    // Clean up temporary lock files created by the leasing probe baseline.
+    for p in &paths {
+        for anc in p.ancestors().take(4) {
+            let _ = std::fs::remove_file(creation_lock_path(anc));
+        }
+    }
+    eprintln!(
+        "BENCH sync_barrier n=200: leasing_probe={probe_us}us ({probe_locks} /tmp locks) vs wait_ready={wait_us}us ({wait_locks} /tmp locks) speedup={:.2}x",
+        probe_us as f64 / wait_us.max(1) as f64
+    );
+    assert_eq!(wait_locks, 0);
+    assert!(probe_locks >= 600);
+}

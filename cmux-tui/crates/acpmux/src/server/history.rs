@@ -6,10 +6,10 @@
 //! that proved it runs in that chat, `hub/person.rs` (a)) and the person; a remote WebSocket
 //! device and a peer are refused. It reads the pack from disk, so it runs off the async threads.
 
-use super::{Conn, str_param};
+use super::{Conn, session_key, str_param};
 use crate::hub::Hub;
 use crate::rpc::{RpcError, method};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// The reply to a history method, or None for any other method.
@@ -41,4 +41,21 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, Rp
     tokio::task::spawn_blocking(move || hub.history_read(&session, &params))
         .await
         .map_err(|e| RpcError::internal(format!("history: {e}")))?
+}
+
+/// `_acpmux/history`: turn-by-turn summary from the event log, folded off the async runtime.
+pub(super) async fn handle_turns(
+    hub: &Arc<Hub>,
+    conn: &Conn,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let s = hub.resolve(session_key(params)?)?;
+    let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
+    let hub_read = Arc::clone(hub);
+    let session = Arc::clone(&s);
+    let turns = tokio::task::spawn_blocking(move || hub_read.history(&session, limit))
+        .await
+        .map_err(|e| RpcError::internal(format!("history stopped: {e}")))?;
+    hub.lane_report_history_read(conn.caller(), &s.id, &turns);
+    Ok(json!({"sessionId": s.id, "turns": turns}))
 }

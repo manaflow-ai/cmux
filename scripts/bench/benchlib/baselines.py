@@ -54,6 +54,18 @@ REGRESSED, PASSED, NO_BASELINE, NO_MEASURE = "regressed", "within-baseline", "no
 # Every repeat more than THRESHOLD over the base's median on this same runner (no nightly baseline for this
 # machine class): a notice, never a red.
 BASE_REGRESSED = "slower-than-base"
+# Every repeat more than THRESHOLD over the nightly baseline, but the base on this same runner is as slow (the head
+# is within THRESHOLD of the base's median): the runner is slow, not the change. A notice, never a red.
+RUNNER_SLOW = "over-nightly-base-too"
+# Every repeat more than THRESHOLD over the nightly baseline, but the base could not be measured on this runner (no
+# --base-ref, the base commit is not in this checkout, or the base run failed). The nightly value comes from another
+# host, so it alone never makes a red: a warning that names why the base is missing.
+BASE_UNMEASURED = "base-not-measured"
+# The same-runner rule (`slower_than_base`): the head regresses against its base only when every head repeat is over
+# the base's median plus its noise band, the larger of NOISE_K standard deviations of the repeats (head and base
+# pooled) and RATIO_FLOOR times the median (with 3 repeats a standard deviation alone is too unsure).
+NOISE_K = 3.0
+RATIO_FLOOR = 1.25
 
 
 def base() -> str:
@@ -178,6 +190,22 @@ def judge(repeats: list[float], baseline: float | None, threshold: float = THRES
         return NO_MEASURE
     limit = baseline * (1 + threshold)
     return REGRESSED if all(r > limit for r in repeats) else PASSED
+
+
+def noise_limit(head: list[float], base: list[float]) -> float:
+    """The base's median plus its noise band: max(NOISE_K * pooled sigma, (RATIO_FLOOR - 1) * median)."""
+    median = statistics.median(base)
+    spreads = [statistics.pvariance(x) for x in (head, base) if len(x) >= 2]
+    sigma = (sum(spreads) / len(spreads)) ** 0.5 if spreads else 0.0
+    return median + max(NOISE_K * sigma, (RATIO_FLOOR - 1) * median)
+
+
+def slower_than_base(head: list[float], base: list[float]) -> bool:
+    """True only when there are REPEATS of each and every head repeat is over the base's noise limit."""
+    if len(head) < REPEATS or len(base) < REPEATS:
+        return False
+    limit = noise_limit(head, base)
+    return all(r > limit for r in head)
 
 
 def documents(results: list[dict], mclass: str, sha: str, now: str | None = None) -> dict[str, dict]:

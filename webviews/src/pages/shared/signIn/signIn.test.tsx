@@ -45,6 +45,7 @@ const EXPECTED: Record<keyof typeof SIGN_IN_STATES, string[]> = {
   "code-not-copied": ["copy", "cancel"],
   approve: ["cancel"],
   paste: ["continue", "cancel"],
+  "paste-submitting": ["cancel"],
   "signed-in": ["done"],
   expired: ["newCode"],
   cancelled: ["tryAgain"],
@@ -166,6 +167,16 @@ test("the adapter reads each way of finishing and checks the page", () => {
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 54545 })?.way).toEqual({
     kind: "approve",
   });
+  // Real Claude daemon replies set needsCode: true (for the manual fallback url) alongside autoUrl + callbackPort.
+  expect(
+    adapter.parseSignInStart({
+      ...base,
+      url: "https://claude.ai/oauth/authorize",
+      autoUrl: auto,
+      callbackPort: 54545,
+      needsCode: true,
+    })?.way,
+  ).toEqual({ kind: "approve" });
   // The port must match the daemon's, or the person pastes the code.
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 1 })?.way).toEqual({
     kind: "paste",
@@ -185,6 +196,8 @@ test("the adapter maps the daemon's reasons", () => {
   expect(adapter.signInFailure({ data: { reason: "expired" } })).toBe("expired");
   expect(adapter.signInFailure({ details: { reason: "cancelled" } })).toBe("cancelled");
   expect(adapter.signInFailure({ reason: "shared_machine" })).toBe("shared_machine");
+  // A sign-in page that signed in an account already listed (same email) says so, not "didn't finish".
+  expect(adapter.signInFailure({ data: { reason: "already_signed_in" } })).toBe("already_added");
   expect(adapter.signInFailure({ reason: "boom" })).toBe("other");
   expect(adapter.signInFailure(undefined)).toBe("other");
   expect(adapter.failedView("not_installed")).toEqual({ state: "notInstalled" });
@@ -211,6 +224,21 @@ test("a finished sign-in is titled by its provider, and the paste field says wha
   expect(document.body.querySelector(".signin-title")!.textContent).toBe("Claude");
   await draw(<DeviceSignInCard family="claude" view={SIGN_IN_STATES.paste} {...handlers} />);
   expect(document.body.querySelector(".signin-paste-field")!.getAttribute("placeholder")).toBe("One-time code");
+});
+
+test("submitting a pasted one-time code replaces the input with a loading state and keeps Cancel enabled", async () => {
+  for (const look of ["inline", "sheet", "strip"] as const) {
+    await draw(
+      <DeviceSignInCard family="antigravity" view={SIGN_IN_STATES["paste-submitting"]} look={look} {...handlers} />,
+    );
+    expect(document.body.querySelector(".signin-paste-field")).toBeNull();
+    expect(document.body.querySelector(".signin-line")?.textContent).toContain("Signing in…");
+    expect(document.body.querySelector(".signin-line svg")).not.toBeNull();
+    const cancel = document.body.querySelector<HTMLButtonElement>('[data-sign-in-action="cancel"]');
+    expect(cancel).not.toBeNull();
+    expect(cancel!.disabled).toBe(false);
+    expect(document.body.querySelector('[data-sign-in-action="continue"]')).toBeNull();
+  }
 });
 
 test("a ChatGPT sign-in follows OpenAI's guidance in every arm: its plan, Manage usage, one solid action", async () => {

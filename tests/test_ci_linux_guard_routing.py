@@ -13,6 +13,10 @@ from pathlib import Path
 
 import yaml
 
+# `python3 -I` does not put the tests directory on sys.path.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_change_areas import (
     linux_preflight_needs,
     module,
@@ -25,7 +29,6 @@ from test_ci_change_areas import (
 )
 
 
-ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/detect_linux_guard_changes.py"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import detect_linux_guard_changes
@@ -56,7 +59,8 @@ def all_guards_no_release():
 
 # ci.yml skips label events for labels it does not read (tests/test_ci_label_events_skip_full_ci.py).
 LABEL_EVENT_GUARD = (
-    "!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('[\"full-ci\",\"dev-build\"]'), github.event.label.name))"
+    # Removing a coverage label (full-ci, dev-build, ready-to-land) re-runs nothing (#58222).
+    "!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"dev-build\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))"
 )
 
 
@@ -145,10 +149,12 @@ class LinuxGuardRoutingTests(unittest.TestCase):
                 helper = root / "scripts/ci/detect_linux_guard_changes.py"
                 helper.parent.mkdir(parents=True)
                 helper.write_text('raise SystemExit("candidate helper must not run")\n')
+                # The step reads the changed-file list from $RUNNER_TEMP (#52813).
+                (root / "cmux-ci-changed-files.txt").write_text(changed + "\n")
                 actual_script = script.replace("/tmp/cmux-ci-changed-files.txt", str(changed_file))
                 result = subprocess.run(
                     ["bash", "-c", actual_script], cwd=root, capture_output=True, text=True,
-                    env={**os.environ, "GITHUB_OUTPUT": str(output),
+                    env={**os.environ, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(root),
                          "EVENT_NAME": "pull_request", "MACOS": "false"},
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -193,6 +199,44 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             with self.subTest(changed=changed):
                 _, groups = route_decision([changed])
                 self.assertEqual(groups, GROUPS)
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "product_tree_groups"), "router predates product-tree scoping")
+    def test_a_product_tree_path_runs_ci_and_the_groups_that_scan_that_tree(self):
+        """A product file no guard step runs (Sources/, webviews/, cmux-tui/) is not an unknown input to a pull request
+        into main: it runs `ci` and the groups whose steps, or the tests and scripts they run, name its tree."""
+        readers = workflow_guard_groups._tree_readers()
+        for changed, tree in (("Sources/AppDelegate.swift", "Sources/"), ("webviews/src/a.ts", "webviews/"),
+                              ("cmux-tui/crates/x/src/lib.rs", "cmux-tui/")):
+            with self.subTest(changed=changed):
+                _, groups = route_decision([changed])
+                self.assertIn("ci", groups)
+                self.assertNotEqual(groups, GROUPS)
+                self.assertLessEqual(set(readers[tree]), set(groups))
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "_names_tree"), "router predates product-tree scoping")
+    def test_a_tree_is_named_as_a_path_not_inside_a_longer_name(self):
+        names = workflow_guard_groups._names_tree
+        self.assertTrue(names('ROOT / "Sources" / "App.swift"', "Sources/"))
+        self.assertTrue(names("python3 ios/tests/check.py", "ios/"))
+        self.assertFalse(names("Resources/Info.plist", "Sources/"))
+        self.assertFalse(names("webviews/src/a.ts", "web/"))
+
+    @unittest.skipUnless(hasattr(workflow_guard_groups, "_tree_readers"), "router predates product-tree scoping")
+    def test_an_unreadable_guard_workflow_runs_every_group_for_a_product_path(self):
+        original = workflow_guard_groups.GUARD_WORKFLOW
+        with tempfile.TemporaryDirectory() as temp:
+            broken = Path(temp) / "ci-guards.yml"
+            broken.write_text("jobs:\n  something-else:\n    steps: []\n", encoding="utf-8")
+            workflow_guard_groups.GUARD_WORKFLOW = broken
+            workflow_guard_groups._workflow_path_owners.cache_clear()
+            workflow_guard_groups._tree_readers.cache_clear()
+            try:
+                self.assertEqual(detect_linux_guard_changes.classify_test_groups(
+                    ["Sources/AppDelegate.swift"], event="pull_request", macos="false"), GROUPS)
+            finally:
+                workflow_guard_groups.GUARD_WORKFLOW = original
+                workflow_guard_groups._workflow_path_owners.cache_clear()
+                workflow_guard_groups._tree_readers.cache_clear()
 
     def test_guard_step_scanner_matches_yaml(self):
         # The router reads ci-guards.yml without PyYAML. Hold its scanner to the
@@ -325,8 +369,11 @@ class LinuxGuardRoutingTests(unittest.TestCase):
     def test_linux_preflight_skips_when_macos_route_is_false(self):
         block = workflow_job_block("linux-preflight")
         self.assertIn(
-            "if: ${{ (!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
-            + LABEL_EVENT_GUARD + " }}",
+            "if: ${{ ((!cancelled() && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))) && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false') && "
+            + LABEL_EVENT_GUARD
+            # A failed router skips its jobs on a PR (#58306).
+            + ") && (github.event_name != 'pull_request' || needs.changes.result == 'success' || needs.changes.result == 'skipped')"
+            + " && !(github.event_name == 'workflow_dispatch' && inputs.ghosttykit_only == true) }}",
             block,
         )
 
@@ -789,6 +836,7 @@ class FeatGuardRoutingTests(unittest.TestCase):
         PR failures was the change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md)."""
         for path in (
             ".github/workflows/nightly.yml", ".github/warm-sources.json", ".github/nightly-step-coverage.json",
+            ".github/nightly-step-coverage.d/nightly--build--x.json",
             "scripts/ci/nightly-sparkle-key.sh", "scripts/ci/resume-stapled-app-notarization.sh",
             "scripts/ci/poll-notary-submission.py", "scripts/ci/nightly-steps/release-notes-sign.sh",
             "tests/test_nightly_next_identity.py", "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py",
@@ -863,12 +911,25 @@ class FeatGuardRoutingTests(unittest.TestCase):
         self.assertEqual(self.feat(["scripts/ci/workflow_guard_groups.py"]), detect_linux_guard_changes.FEAT_ROUTED)
 
     def test_main_routing_is_unchanged_by_the_feat_rule(self):
-        # ci.yml's rule for pull requests into main: an unknown product path still runs every group.
-        self.assertEqual(
-            detect_linux_guard_changes.classify_test_groups(
-                ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift"], event="pull_request", macos="false"),
-            GROUPS,
-        )
+        # ci.yml's rule for pull requests into main. A product path no guard step runs takes `ci` and the groups that
+        # scan its tree (cmux-infra#8837: 64 of 137 main-bound heads on 2026-12-14/15 ran every group); an unknown
+        # path outside the product trees still runs every group. The feat rule above does not change either.
+        def main(path):
+            return detect_linux_guard_changes.classify_test_groups([path], event="pull_request", macos="false")
+
+        self.assertEqual(main("new-area/input"), GROUPS)
+        product = main("Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift")
+        if not hasattr(workflow_guard_groups, "product_tree_groups"):
+            # ci-stable's scripts/ci before cmux-infra#8837 lands: the old rule, every group.
+            self.assertEqual(product, GROUPS)
+            return
+        self.assertIn("ci", product)
+        self.assertNotEqual(product, GROUPS)
+        self.assertLessEqual(set(main("webviews/src/a.ts")), set(product) | {"ci", "release-ios", "quality-determinism"})
+        names = workflow_guard_groups._names_tree
+        self.assertTrue(names('ROOT / "Sources" / "App.swift"', "Sources/"))
+        self.assertFalse(names("Resources/Info.plist", "Sources/"))
+        self.assertFalse(names("webviews/src/a.ts", "web/"))
 
 
 if __name__ == "__main__":

@@ -43,5 +43,3 @@ export const threadMinimapWave = defineExperiment({
   },
   defaultArm: "zipper",
 });
-
-export type WaveArm = keyof typeof threadMinimapWave.arms;

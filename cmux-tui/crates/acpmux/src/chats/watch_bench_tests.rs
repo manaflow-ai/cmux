@@ -195,7 +195,7 @@ impl Running {
                 thread_passes.fetch_add(1, Ordering::Relaxed);
                 let now = Instant::now();
                 thread_seen.lock().unwrap().extend(burst.paths.into_iter().map(|p| (p, now)));
-                true
+                Some(now.elapsed())
             });
         });
         Self { stop: tx, thread: Some(thread), deliveries, events, passes, seen, _watch: watch }

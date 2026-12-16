@@ -1,8 +1,8 @@
 // cmux-web-test-timeout: 300
 // l10n-allow-file: test fixture prompts and command output, not shipped UI.
 //
-// Leo, 2026-10-29: "I can't fucking scroll up past the current fucking turn after restarting ...
-// the scroll up thing was because it still took thirty fucking seconds to load anything."
+// Leo, 2026-10-29: "I can't scroll up past the current turn after restarting ...
+// the scroll up thing was because it still took thirty seconds to load anything."
 //
 // After a restart the pane holds nothing of the chat: it opens on one attach page (128 KiB), and a
 // coordinator's current turn is often far larger than that (thousands of tool calls, megabytes of

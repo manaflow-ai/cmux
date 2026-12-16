@@ -162,6 +162,9 @@ final class MessageActionOverlay: UIView {
     /// Whether the custom-emoji circle and the recent-emoji slots are offered
     /// (`ConversationFeatures.customEmojiReactions`).
     private let offersCustomEmoji: Bool
+    /// Whether the tapback bar is offered at all (`ConversationFeatures.iOSTapbacks`):
+    /// without it the long-press shows the lifted bubble and its menu alone.
+    private let offersTapbacks: Bool
     private let mode: Mode
     /// Long-press lifts the bubble by a fixed 26 pt on its long side
     /// (`MessagePressTiming`); double-tap leaves it in place.
@@ -171,6 +174,9 @@ final class MessageActionOverlay: UIView {
     private let tailDot = makeGlassView(cornerRadius: Metrics.tailDot / 2)
     private let menuStack = UIStackView()
     private let detailCard: UIVisualEffectView?
+    /// The reactor card's widest at creation (the screen less the screen
+    /// inset each side); a side safe-area inset narrows it at layout.
+    private var detailCardMaxWidth: CGFloat = 0
     private let isOutgoing: Bool
     private var finalBarFrame: CGRect = .zero
     private var finalPreviewCenter: CGPoint = .zero
@@ -204,10 +210,13 @@ final class MessageActionOverlay: UIView {
         items: [MenuItem],
         mode: Mode,
         reactors: [(name: String, initials: String, reaction: ConversationReaction)],
-        offersCustomEmoji: Bool = ConversationFeatures.customEmojiReactions
+        offersCustomEmoji: Bool = ConversationFeatures.customEmojiReactions,
+        offersTapbacks: Bool = ConversationFeatures.iOSTapbacks
     ) {
         self.mode = mode
-        self.offersCustomEmoji = offersCustomEmoji
+        self.offersTapbacks = offersTapbacks
+        // The custom-emoji circle belongs to the tapback bar: no bar, no circle.
+        self.offersCustomEmoji = offersTapbacks && offersCustomEmoji
         self.snapshot = snapshot
         self.sourceFrame = sourceFrame
         self.isOutgoing = isOutgoing
@@ -263,6 +272,8 @@ final class MessageActionOverlay: UIView {
         addSubview(snapshotClip)
 
         // Tapback capsule: the six tapbacks plus recent emoji, scrollable.
+        // Not offered: the capsule stays empty and hidden.
+        reactionBar.isHidden = !offersTapbacks
         addSubview(reactionBar)
         reactionBar.contentView.addSubview(reactionScroll)
         reactionScroll.showsHorizontalScrollIndicator = false
@@ -274,7 +285,7 @@ final class MessageActionOverlay: UIView {
             recents.removeAll { $0 == mine }
             recents.insert(mine, at: 0)
         }
-        for reaction in ConversationReaction.allCases + recents.map(ConversationReaction.emoji) {
+        for reaction in offersTapbacks ? ConversationReaction.allCases + recents.map(ConversationReaction.emoji) : [] {
             let button = UIButton(type: .custom)
             let glyph: UIView
             if let emoji = reaction.emoji {
@@ -297,7 +308,7 @@ final class MessageActionOverlay: UIView {
             if reaction == currentReaction { button.accessibilityTraits.insert(.selected) }
             button.accessibilityIdentifier = "conversation.tapback.\(reaction.rawValue)"
             button.addAction(UIAction { [weak self, weak button] _ in
-                ConversationHaptics.selectionChanged()
+                UISelectionFeedbackGenerator().selectionChanged()
                 // The pick turns blue at once, then the capsule folds away.
                 button?.backgroundColor = .systemBlue
                 self?.onReaction?(reaction)
@@ -336,13 +347,13 @@ final class MessageActionOverlay: UIView {
         thoughtClose.isHidden = true
         thoughtMidDot.isHidden = true
         emojiField.onEmoji = { [weak self] emoji in
-            ConversationHaptics.selectionChanged()
+            UISelectionFeedbackGenerator().selectionChanged()
             self?.onReaction?(.emoji(emoji))
         }
         addSubview(emojiField)
         // With custom emoji off, only the six classics (and an emoji I
         // already gave, so I can remove it) remain.
-        for view in [emojiButton, tailDot] as [UIView] { view.isHidden = !offersCustomEmoji }
+        for view in [emojiButton, tailDot] as [UIView] { view.isHidden = !self.offersCustomEmoji }
 
         if let detailCard {
             // Messages: a glass card at the top, one column per reactor with
@@ -350,7 +361,8 @@ final class MessageActionOverlay: UIView {
             addSubview(detailCard)
             let content = UIScrollView()
             content.showsHorizontalScrollIndicator = false
-            let cardWidth = ReactionDetailCardGeometry.card(reactorCount: reactors.count, maxWidth: bounds.width - screenInset * 2, width: bounds.width, safeTop: 0).width
+            detailCardMaxWidth = bounds.width - screenInset * 2
+            let cardWidth = ReactionDetailCardGeometry.card(reactorCount: reactors.count, maxWidth: detailCardMaxWidth, width: bounds.width, safeTop: 0).width
             for (index, reactor) in reactors.enumerated() {
                 let column = ReactionDetailCardGeometry.column(index: index, reactorCount: reactors.count, cardWidth: cardWidth)
                 for frame in [column.bubble, column.mediumDot, column.smallDot] {
@@ -424,6 +436,14 @@ final class MessageActionOverlay: UIView {
         window?.rootViewController?.systemMinimumLayoutMargins.leading ?? CGFloat(MessageMenuGeometry.defaultScreenInset)
     }
 
+    /// This overlay's own side safe-area insets, read where it lays out: a
+    /// Duo's vertical system bar sits on one side only (0 on a regular
+    /// iPhone in portrait). Everything the menu clamps to the screen stays
+    /// that much further in on that side.
+    private var sideSafeInsets: ConversationSideInsets {
+        ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right)
+    }
+
     private var barContentWidth: CGFloat {
         CGFloat(reactionButtons.count) * Metrics.barCell + Metrics.barPadding * 2
     }
@@ -432,9 +452,9 @@ final class MessageActionOverlay: UIView {
     /// the screen inset the way Messages keeps a lifted bubble on screen.
     private func liftedFrame(for rest: CGRect) -> (center: CGPoint, frame: CGRect) {
         let size = CGSize(width: rest.width * previewScale, height: rest.height * previewScale)
-        let lo = screenInset + size.width / 2
-        let hi = bounds.width - screenInset - size.width / 2
-        let x = lo <= hi ? min(max(rest.midX, lo), hi) : rest.midX
+        let safe = sideSafeInsets
+        let x = MessageMenuGeometry.liftedCenterX(restMidX: rest.midX, liftedWidth: size.width, width: bounds.width,
+                                                  leftInset: screenInset + safe.left, rightInset: screenInset + safe.right)
         let center = CGPoint(x: x, y: rest.midY)
         return (center, CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
     }
@@ -446,7 +466,8 @@ final class MessageActionOverlay: UIView {
         let menuSize = menuSize
         let lift = (previewScale - 1) / 2
         var rest = sourceFrame
-        let topLimit = max(safe.top, topInset) + 8 + Metrics.barHeight + Metrics.barGap
+        // Room above the bubble for the tapback bar, when there is one.
+        let topLimit = max(safe.top, topInset) + 8 + (offersTapbacks ? Metrics.barHeight + Metrics.barGap : 0)
         let bottomLimit = bounds.height - safe.bottom - 8 - (menu.isHidden ? 0 : menuSize.height + Metrics.menuGap)
         // Keep the bubble in place when possible; shift only as far as needed.
         if rest.maxY + rest.height * lift > bottomLimit { rest.origin.y = bottomLimit - rest.height * (1 + lift) }
@@ -464,10 +485,11 @@ final class MessageActionOverlay: UIView {
 
         // The capsule ends at the bubble's outer edge and runs toward the
         // screen's far side, capped by the margin (its content scrolls).
-        let width = min(barContentWidth, bounds.width - Metrics.barMargin * 2)
-        let barX = isOutgoing
-            ? max(Metrics.barMargin, preview.maxX - width)
-            : min(bounds.width - Metrics.barMargin - width, preview.minX)
+        let sides = sideSafeInsets
+        let barLeft = Metrics.barMargin + sides.left, barRight = Metrics.barMargin + sides.right
+        let width = min(barContentWidth, bounds.width - barLeft - barRight)
+        let barX = MessageMenuGeometry.tapbackBarX(previewMinX: preview.minX, previewMaxX: preview.maxX, isOutgoing: isOutgoing,
+                                                   width: bounds.width, barWidth: width, leftMargin: barLeft, rightMargin: barRight)
         finalBarFrame = CGRect(x: barX, y: preview.minY - Metrics.barGap - Metrics.barHeight, width: width, height: Metrics.barHeight)
         reactionBar.frame = finalBarFrame
         reactionScroll.frame = reactionBar.bounds
@@ -497,16 +519,25 @@ final class MessageActionOverlay: UIView {
         layoutEmojiFace()
 
         if let detailCard {
-            // Centered over the header, like Messages' reactor strip.
+            // Narrower than the safe band allows: it scrolls instead (more
+            // columns than fit never centre, so they keep their places).
+            let maxCard = detailCardMaxWidth - sides.left - sides.right
+            if detailCard.bounds.width > maxCard, maxCard > 0 {
+                detailCard.bounds.size.width = maxCard
+                for case let content as UIScrollView in detailCard.contentView.subviews { content.frame = detailCard.bounds }
+            }
+            // Centered over the header, like Messages' reactor strip (on the
+            // safe band: the screen's centre with no side inset).
             detailCard.frame = CGRect(
-                x: (bounds.width - detailCard.bounds.width) / 2,
+                x: sides.left + (bounds.width - sides.left - sides.right - detailCard.bounds.width) / 2,
                 y: safe.top + ReactionDetailCardGeometry.topOffset,
                 width: detailCard.bounds.width,
                 height: detailCard.bounds.height
             )
         }
         let menuY = min(preview.maxY + Metrics.menuGap, bounds.height - safe.bottom - menuSize.height - 8)
-        let menuX = MessageMenuGeometry.menuX(previewMinX: preview.minX, previewMaxX: preview.maxX, isOutgoing: isOutgoing, width: bounds.width, menuWidth: menuSize.width, inset: screenInset)
+        let menuX = MessageMenuGeometry.menuX(previewMinX: preview.minX, previewMaxX: preview.maxX, isOutgoing: isOutgoing, width: bounds.width, menuWidth: menuSize.width,
+                                              leftInset: screenInset + sides.left, rightInset: screenInset + sides.right)
         menu.frame = CGRect(x: menuX, y: menuY, width: menuSize.width, height: menuSize.height)
         menuStack.frame = menu.bounds.insetBy(dx: 0, dy: Metrics.menuVerticalInset)
     }
@@ -543,7 +574,9 @@ final class MessageActionOverlay: UIView {
             pressHidden = []
         }
         layoutFinal()
-        UIAccessibility.post(notification: .screenChanged, argument: detailCard ?? reactionButtons.first)
+        // VoiceOver starts on the reactor card, the first tapback, or (no bar) the menu's first row.
+        let firstFocus: UIView? = detailCard ?? reactionButtons.first ?? menuStack.arrangedSubviews.first(where: { $0 is MenuRow })
+        UIAccessibility.post(notification: .screenChanged, argument: firstFocus)
         // Reduce Motion: every piece fades in at its place, as system context
         // menus do; no lift, grow or stretch.
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
@@ -735,7 +768,7 @@ final class MessageActionOverlay: UIView {
 
     @objc private func backgroundTapped(_ tap: UITapGestureRecognizer) {
         let point = tap.location(in: self)
-        guard !reactionBar.frame.contains(point) || isPickingCustomEmoji, !menu.frame.contains(point) || menu.isHidden || menu.alpha == 0,
+        guard reactionBar.isHidden || !reactionBar.frame.contains(point) || isPickingCustomEmoji, !menu.frame.contains(point) || menu.isHidden || menu.alpha == 0,
               emojiButton.isHidden || !emojiButton.frame.contains(point), !thoughtClose.frame.contains(point) else { return }
         dismiss()
     }
@@ -763,8 +796,11 @@ final class MessageActionOverlay: UIView {
         }
         var circle = square(10, -42.4, Metrics.thoughtBubble)
         var close = square(42.7, -69.8, Metrics.thoughtClose)
-        // Keep the close button on screen beside a bubble at the screen edge.
-        let shift = max(0, Metrics.barMargin - min(circle.minX, close.minX)) - max(0, max(circle.maxX, close.maxX) - (bounds.width - Metrics.barMargin))
+        // Keep the close button on screen beside a bubble at the screen edge
+        // (inside each side's safe-area inset).
+        let sides = sideSafeInsets
+        let shift = max(0, Metrics.barMargin + sides.left - min(circle.minX, close.minX))
+            - max(0, max(circle.maxX, close.maxX) - (bounds.width - Metrics.barMargin - sides.right))
         circle.origin.x += shift
         close.origin.x += shift
         return (circle, close, square(-7.7, -7.5, Metrics.thoughtMidDot), square(-16, 6.6, Metrics.thoughtSmallDot))
@@ -971,18 +1007,21 @@ extension ConversationViewController {
     /// bubble until `commitPressedActions()` (or `cancelPressedActions()`).
     @discardableResult
     func presentActions(for model: MessageRowModel, cell: MessageCell, mode: MessageActionOverlay.Mode, pressing: Bool = false) -> MessageActionOverlay? {
+        // Without tapbacks (`ConversationFeatures.iOSTapbacks`) only the menu opens: the
+        // double-tap bar and the reactor card have nothing to show.
+        guard ConversationFeatures.iOSTapbacks || mode == .menu else { return nil }
         // A tapped badge becomes the tapback capsule, so that preview leaves it out.
-        let detail = mode == .reactionDetail && !cell.reactionBadge.isHidden
+        let detail = mode == .reactionDetail && cell.reactionBadgeIfLoaded?.isHidden == false
         let contentFrame = detail ? (cell.cellLayout?.contentFrame ?? cell.liftedContentFrame) : cell.liftedContentFrame
         let snapshot: UIView?
         if detail {
             // Render the current model state (badge hidden) synchronously; a
             // screen-update snapshot would capture the cell after it hides.
-            cell.reactionBadge.isHidden = true
+            cell.reactionBadgeIfLoaded?.isHidden = true
             let image = UIGraphicsImageRenderer(bounds: contentFrame).image { context in
                 cell.shiftable.layer.render(in: context.cgContext)
             }
-            cell.reactionBadge.isHidden = false
+            cell.reactionBadgeIfLoaded?.isHidden = false
             snapshot = UIImageView(image: image)
         } else {
             snapshot = cell.shiftable.resizableSnapshotView(from: contentFrame, afterScreenUpdates: false, withCapInsets: .zero)
@@ -991,7 +1030,44 @@ extension ConversationViewController {
         let source = cell.convert(contentFrame, to: view)
         let message = model.message
         let mine = message.reactions.first { $0.participantID == store.meID }?.reaction
-        let items = messageMenuItems(for: model, cell: cell, forSelection: false)
+        var items: [MessageActionOverlay.MenuItem] = [
+            .init(title: String(localized: "conversation.menu.reply", defaultValue: "Reply", bundle: .module), symbol: "arrowshape.turn.up.left", handler: { [weak self] in
+                self?.enterReplyMode(for: message)
+            }, handoff: { [weak self] bubble in
+                self?.enterReplyMode(for: message, anchorStart: bubble)
+            }),
+            .init(title: String(localized: "conversation.menu.copy", defaultValue: "Copy", bundle: .module), symbol: "doc.on.doc") {
+                UIPasteboard.general.string = message.text
+            },
+        ]
+        items.insert(contentsOf: translateMenuItems(for: model, cell: cell), at: 2)
+        // "Select" selects the bubble's text in place; "More…" (below) is the
+        // multi-message select mode. Messages offers Select only for text.
+        if canSelectText(in: cell) {
+            items.append(.init(title: String(localized: "conversation.menu.select", defaultValue: "Select", bundle: .module), symbol: "selection.pin.in.out") { [weak self] in
+                self?.beginTextSelection(rowID: model.rowID)
+            })
+        }
+        if store.canEdit(message) {
+            items.insert(.init(title: String(localized: "conversation.menu.edit", defaultValue: "Edit", bundle: .module), symbol: "pencil") { [weak self] in
+                self?.enterEditMode(for: message)
+            }, at: 1)
+        }
+        if store.canUnsend(message) {
+            let editIndex = items.firstIndex { $0.symbol == "pencil" }.map { $0 + 1 } ?? 1
+            items.insert(.init(title: String(localized: "conversation.menu.undoSend", defaultValue: "Undo Send", bundle: .module), symbol: "arrow.uturn.backward.circle") { [weak self] in
+                self?.store.unsend(messageID: message.id)
+            }, at: editIndex)
+        }
+        if model.message.delivery?.isFailed == true {
+            items.insert(.init(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), symbol: "arrow.clockwise") { [weak self] in
+                self?.store.retry(rowID: model.rowID)
+            }, at: 1)
+        }
+        items += pollMenuItems(for: model)
+        items.append(.init(title: String(localized: "conversation.menu.more", defaultValue: "More…", bundle: .module), symbol: "ellipsis.circle") { [weak self] in
+            self?.setSelecting(true, initial: model.rowID)
+        })
         let reactors = message.reactions.compactMap { mark -> (name: String, initials: String, reaction: ConversationReaction)? in
             guard let participant = store.info?.participant(mark.participantID) else { return nil }
             return (participant.isMe ? String(localized: "conversation.reaction.you", defaultValue: "You", bundle: .module) : participant.name, participant.initials, mark.reaction)
@@ -1042,54 +1118,6 @@ extension ConversationViewController {
         return overlay
     }
 
-    /// Actions available for this message, shared by the media menu and a text selection.
-    func messageMenuItems(for model: MessageRowModel, cell: MessageCell, forSelection: Bool) -> [MessageActionOverlay.MenuItem] {
-        let message = model.message
-        let copyTitle = forSelection
-            ? String(localized: "conversation.menu.copyMessage", defaultValue: "Copy Message", bundle: .module)
-            : String(localized: "conversation.menu.copy", defaultValue: "Copy", bundle: .module)
-        var items: [MessageActionOverlay.MenuItem] = [
-            .init(title: String(localized: "conversation.menu.reply", defaultValue: "Reply", bundle: .module), symbol: "arrowshape.turn.up.left", handler: { [weak self] in
-                self?.enterReplyMode(for: message)
-            }, handoff: { [weak self] bubble in
-                self?.enterReplyMode(for: message, anchorStart: bubble)
-            }),
-            .init(title: copyTitle, symbol: "doc.on.doc") {
-                UIPasteboard.general.string = message.text
-            },
-        ]
-        items.insert(contentsOf: translateMenuItems(for: model, forSelection: forSelection), at: 2)
-        // "Select" selects the bubble's text in place; "More…" (below) is the
-        // multi-message select mode. Messages offers Select only for text.
-        if !forSelection, canSelectText(in: cell) {
-            items.append(.init(title: String(localized: "conversation.menu.select", defaultValue: "Select", bundle: .module), symbol: "selection.pin.in.out") { [weak self] in
-                self?.beginTextSelection(rowID: model.rowID)
-            })
-        }
-        if store.canEdit(message) {
-            items.insert(.init(title: String(localized: "conversation.menu.edit", defaultValue: "Edit", bundle: .module), symbol: "pencil") { [weak self] in
-                self?.enterEditMode(for: message)
-            }, at: 1)
-        }
-        if store.canUnsend(message) {
-            let editIndex = items.firstIndex { $0.symbol == "pencil" }.map { $0 + 1 } ?? 1
-            items.insert(.init(title: String(localized: "conversation.menu.undoSend", defaultValue: "Undo Send", bundle: .module), symbol: "arrow.uturn.backward.circle") { [weak self] in
-                self?.store.unsend(messageID: message.id)
-            }, at: editIndex)
-        }
-        if model.message.delivery?.isFailed == true {
-            // retry-prompt-ok: re-sends a failed message
-            items.insert(.init(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), symbol: "arrow.clockwise") { [weak self] in
-                self?.store.retry(rowID: model.rowID)
-            }, at: 1)
-        }
-        items += pollMenuItems(for: model)
-        items.append(.init(title: String(localized: "conversation.menu.more", defaultValue: "More…", bundle: .module), symbol: "ellipsis.circle") { [weak self] in
-            self?.setSelecting(true, initial: model.rowID)
-        })
-        return items
-    }
-
     /// The menu opens: selection, keyboard and Photos drawer give way (Messages
     /// closes them; the drawer would cover the menu's lower rows).
     func showActions(_ overlay: MessageActionOverlay) {
@@ -1104,8 +1132,7 @@ extension ConversationViewController {
     func landReactionBadge(rowID: String) {
         guard let indexPath = indexPath(for: rowID),
               let cell = collectionView.cellForItem(at: indexPath) as? MessageCell,
-              !cell.reactionBadge.isHidden else { return }
-        let badge = cell.reactionBadge
+              let badge = cell.reactionBadgeIfLoaded, !badge.isHidden else { return }
         let bounds = badge.bounds
         // Grow out of the corner the badge's dots point to.
         let pivot = CGPoint(x: badge.pointsLeft ? 0 : bounds.width, y: bounds.height)

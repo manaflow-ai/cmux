@@ -8,7 +8,8 @@ import { useFindReveal } from "./chatFind";
 import { memo, type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
-import { COMPUTER_USE_TILE } from "../toolMentions";
+import { Icon } from "../icons/Icon";
+import { useToolMentionTile } from "../toolMentionTileStore";
 import { stripsEnvelopeImages, toolImages } from "../toolImages";
 import { ApprovedMark } from "./ApprovedMark";
 import { CodeBrackets, ToolGroup } from "./icons";
@@ -26,6 +27,7 @@ import {
   type McpCall,
 } from "./mcpCalls";
 import { callLine, cmuxTitle, execParts, execView, isCmuxExec } from "./cmuxExec";
+import { computerUseTitle, isComputerUseCall } from "./computerUseCalls";
 import { CODE_ROLE_COLOR, jsTokens, type CodeToken } from "./jsHighlight";
 import { RawToggle } from "./SentMessageLine";
 import { isFailed, isRunning } from "./toolGroups";
@@ -56,29 +58,11 @@ import { DisclosureChevron } from "./DisclosureChevron";
 import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
 import { sameList } from "./toolGroupRowModel";
 
-const COMPUTER_USE_SERVER = /^cmux[-_]computer[-_]use$/i;
-const COMPUTER_USE_TOOL = /^cua?_/i;
-const COMPUTER_USE_SCRIPT = /\b(?:cu|cmux\.cu)_[a-z]|\bcu\.[a-z]/i;
-
-function isComputerUseCall(call: McpCall, tool: NonNullable<AcpmuxActivity["tool"]>): boolean {
-  if (COMPUTER_USE_SERVER.test(call.server) || COMPUTER_USE_TOOL.test(call.tool)) return true;
-  if (!isCmuxExec(call)) return false;
-  const view = execView(tool, call.args);
-  if (view.scriptCalls.some((name) => COMPUTER_USE_TOOL.test(name))) return true;
-  if (view.answer?.callLog.some((entry) => COMPUTER_USE_TOOL.test(entry.name))) return true;
-  return typeof view.script === "string" && COMPUTER_USE_SCRIPT.test(view.script);
-}
-
 function ComputerUseToolIcon() {
+  const tile = useToolMentionTile("computer-use");
+  if (!tile) return <Icon name="computeruse.observe" size={16} />;
   return (
-    <img
-      src={COMPUTER_USE_TILE}
-      width={16}
-      height={16}
-      alt=""
-      draggable={false}
-      style={{ borderRadius: 4, display: "block" }}
-    />
+    <img src={tile} width={16} height={16} alt="" draggable={false} style={{ borderRadius: 4, display: "block" }} />
   );
 }
 
@@ -107,17 +91,15 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
   const detailsId = useId();
   const calls = useMemo(() => items.map((item) => mcpCall(item.tool!)!), [items]);
   const running = items.some((item) => isRunning(item.tool!));
-  // The cmux server's own tools say what they did (cmuxExec.ts); any other server's, mcpLabel's line.
-  const label = useMemo(
-    () =>
-      cmuxTitle(
-        t,
-        calls,
-        items.map((item) => item.tool!),
-        names,
-      ) ?? mcpLabel(t, calls, names, running),
-    [t, calls, items, names, running],
-  );
+  // Computer Use calls say "Using/Used Computer Use: …"; cmux's own tools say what they did; others use mcpLabel.
+  const label = useMemo(() => {
+    const tools = items.map((item) => item.tool!);
+    return (
+      computerUseTitle(t, calls, tools, names, running) ??
+      cmuxTitle(t, calls, tools, names) ??
+      mcpLabel(t, calls, names, running)
+    );
+  }, [t, calls, items, names, running]);
   const failures = items.filter((item) => isFailed(item.tool!)).length;
   const computerUse = useMemo(
     () => calls.some((call, index) => isComputerUseCall(call, items[index]!.tool!)),
@@ -236,7 +218,9 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
       mcpDescription(call) ??
       (video
         ? t("tools.videoFrames", { n: video.count })
-        : (cmuxTitle(t, [call], [tool], names) ?? mcpLabel(t, [call], names, running))),
+        : (computerUseTitle(t, [call], [tool], names, running) ??
+          cmuxTitle(t, [call], [tool], names) ??
+          mcpLabel(t, [call], names, running))),
     [t, video, call, tool, names, running],
   );
   // A condensed tool's one-line outcome trails its words, muted; its own "failed" reads as a

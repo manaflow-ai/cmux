@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_windows_check_nasm.py"
+lane = "linux-guard"

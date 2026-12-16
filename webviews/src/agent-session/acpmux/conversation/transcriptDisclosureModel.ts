@@ -49,21 +49,21 @@ function storageValue(): Record<string, Record<string, boolean>> {
   return Object.fromEntries([...load()].map(([sessionId, session]) => [sessionId, Object.fromEntries(session)]));
 }
 
-/// The one open-state store's notification (disclosureStore.ts): `rows` are the rows of chat
-/// `sessionId` the change shows in, which the list's state signature for each reads.
-function notify(sessionId?: string, rows?: Iterable<string>): void {
-  named.clear();
-  notifyDisclosure(sessionId, rows);
-}
-
-/// Per chat (with its views), each id a stored key names (every stretch between colons) to the
-/// choices that name it, built once per change (`notify` clears it) for a chat a row asks about.
+/// Per chat (with its views), each id a stored key names to the choices that name it. Keep at
+/// most SESSION_LIMIT cached indexes, including indexes for chats with no stored choices.
 const named = new Map<string, Map<string, string>>();
+
+/// An index reads the chat's own choices and those of every view prefixed by that chat.
+function invalidateNamed(sessionId: string): void {
+  for (const chat of named.keys()) {
+    if (sessionId === chat || sessionId.startsWith(`${chat}#`)) named.delete(chat);
+  }
+}
 
 /// The reader's choices on the lines of chat `sessionId` (all its views) whose keys name one of `ids`
 /// (a row's id, its calls' ids), as one string: "" when there are none. A row's placed height and
 /// remembered estimate hold only for the string they were taken with (rowOpenState.ts). O(ids) after
-/// one O(choices) index per change.
+/// one O(choices) index per affected chat change.
 export function choicesNaming(sessionId: string | undefined, ids: Iterable<string>): string {
   const chat = sessionId || DEFAULT_SESSION;
   let index = named.get(chat);
@@ -81,6 +81,7 @@ export function choicesNaming(sessionId: string | undefined, ids: Iterable<strin
         }
     }
     named.set(chat, index);
+    while (named.size > SESSION_LIMIT) named.delete(named.keys().next().value!);
   }
   let out = "";
   for (const id of ids) {
@@ -97,13 +98,18 @@ function save(sessionId: string, key: string, value: boolean, rows?: Iterable<st
   session.delete(key);
   session.set(key, value);
   while (session.size > DISCLOSURE_LIMIT) session.delete(session.keys().next().value!);
-  while (all.size > SESSION_LIMIT) all.delete(all.keys().next().value!);
+  invalidateNamed(sessionId);
+  while (all.size > SESSION_LIMIT) {
+    const evicted = all.keys().next().value!;
+    all.delete(evicted);
+    invalidateNamed(evicted);
+  }
   try {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(storageValue()));
   } catch {
     // The in-memory choice still lasts for this page when storage is unavailable.
   }
-  notify(sessionId, rows);
+  notifyDisclosure(sessionId, rows);
 }
 
 /// Whether disclosure key `key` names one of `ids`: a call's (`row:<id>`), a group's or run's line
@@ -148,9 +154,14 @@ function forgetInside(
   let changed = false;
   for (const [id, session] of load()) {
     if (id !== sessionId && !(views && id.startsWith(`${sessionId}#`))) continue;
+    let changedView = false;
     for (const [key, value] of session) {
       if (!value || keep.has(key) || level(key) >= below || level(key) < from || !namesOne(key, ids)) continue;
       session.delete(key);
+      changedView = true;
+    }
+    if (changedView) {
+      invalidateNamed(id);
       changed = true;
     }
   }
@@ -161,7 +172,7 @@ function forgetInside(
     // The in-memory change still lasts for this page when storage is unavailable.
   }
   // The rows the fold holds are the ones whose lines changed (`ids` names them, and its calls).
-  notify(sessionId, ids);
+  notifyDisclosure(sessionId, ids);
 }
 
 /// A turn's "Worked for" closed (App.tsx): every line inside it closes, in every view of the chat,
@@ -196,6 +207,8 @@ export type RunDisclosure = (anchorRow: string, apply: () => void) => void;
 export const DisclosureMotion = createContext<RunDisclosure | undefined>(undefined);
 /** The chat's transcript view (transcriptView.ts), read once here for every row under it. */
 export const ViewContext = createContext<TranscriptView>("normal");
+/** Whether the shown chat keeps thoughts visible in Normal mode (Gemini / Antigravity sessions). */
+export const KeepThoughtsContext = createContext<boolean>(false);
 
 /// The chat a transcript's disclosure id belongs to, whose view the chat menu sets: a subagent's
 /// transcript (`<chat>:subagent:<id>`) and a replay (`replay:<chat>`) follow their chat's view.
@@ -208,6 +221,8 @@ export function viewChat(sessionId: string | undefined): string | undefined {
 
 /** The chat's transcript view: Normal, Thinking (thoughts open) or Verbose (tool output open too). */
 export const useTranscriptViewContext = (): TranscriptView => useContext(ViewContext);
+/** Whether thoughts are kept visible in Normal mode so tool groups/runs holding thoughts stay open. */
+export const useKeepThoughtsContext = (): boolean => useContext(KeepThoughtsContext);
 
 export type DisclosureSetter = (value: boolean | ((current: boolean) => boolean)) => void;
 
@@ -464,5 +479,6 @@ export function resetTranscriptDisclosure(sessionId?: string): void {
   } catch {
     // Nothing to persist.
   }
-  notify();
+  named.clear();
+  notifyDisclosure();
 }

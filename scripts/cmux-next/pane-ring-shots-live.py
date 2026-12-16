@@ -169,7 +169,9 @@ def write_config(scene, theme):
 
 for tag_state in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),):
     if os.path.isdir(tag_state) and not os.path.islink(tag_state):
-        os.rename(tag_state, f"{tag_state}.old-{int(time.time())}")
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))  # noqa: E402
+        import aside_state  # noqa: E402
+        aside_state.move_aside(tag_state)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 write_config(next(iter(SCENES)), "light")

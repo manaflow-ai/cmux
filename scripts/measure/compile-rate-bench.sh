@@ -160,7 +160,7 @@ timed_build() {
     exit 1
   }
   local wall user sys
-  read -r wall user sys <<<"$times"
+  read -r wall user sys < <(printf '%s\n' "$times")
   note "COMPILE-RATE-BENCH crate=$crate mode=$mode jobs=$jobs run=$run wall_s=$wall user_s=$user sys_s=$sys"
   if [[ -n "$sampler" ]]; then
     kill "$sampler" 2>/dev/null || true

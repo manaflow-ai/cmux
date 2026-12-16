@@ -3,7 +3,7 @@ import CCmuxLayoutCacheFFI
 
 // Every window's last computed layout, kept across restarts so a launch draws it already placed
 // (Leo, 2026-11-24: "we're recalculating positionings of things. but they can be stored. we can
-// cache that shit. for restarts, for anything."). The rules (read, validity against the build and
+// cache that stuff. for restarts, for anything."). The rules (read, validity against the build and
 // the displays, reconcile, the write coalescer) are Rust's, cmux-tui/crates/cmux-layout-cache; these
 // are its JSON model's Swift mirror and thin calls into its C ABI. Swift gathers and applies only.
 
@@ -204,9 +204,10 @@ extension LayoutCacheWindow {
                                          sidebarCollapsed: Bool, workspaceId: String, panes: LayoutCachePaneNode?) -> LayoutCacheWindow {
         let rgba = surface.map(LayoutCacheTheme.byte)
         let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
         return LayoutCacheWindow(
-            id: id, frame: LayoutCacheRect(window.frame), displayId: LayoutCacheDisplay.id(of: window.screen),
-            backingScale: window.backingScaleFactor, fullscreen: window.styleMask.contains(.fullScreen), alpha: window.alphaValue,
+            id: id, frame: LayoutCacheRect(window.frame), displayId: LayoutCacheDisplay.id(of: screen),
+            backingScale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor), fullscreen: window.styleMask.contains(.fullScreen), alpha: window.alphaValue,
             appearance: dark ? .dark : .light, theme: LayoutCacheTheme(backgroundRgba: rgba, barRgba: rgba),
             sidebar: LayoutCacheSidebar(width: sidebarWidth, collapsed: sidebarCollapsed),
             workspaceId: workspaceId, tabId: "", tabStrip: [], panes: panes)
@@ -409,8 +410,6 @@ public struct LayoutCacheLaunch: Sendable {
     /// Reads and gates the cache in the app's support folder; nil when there is none or nothing applies.
     /// One ≤512 KiB file, before the first commit (`LaunchShell.prepare`).
     @MainActor public static func read(support: URL, build: String) -> LayoutCacheLaunch? {
-        // main-actor-ok: launch-critical: the first frame is placed from it, so the main thread waits for it on
-        // any thread; one file Rust caps at 512 KiB, read once, decoded once (Rust's JSON goes to `usable` as is).
         guard let path = LayoutCacheFFI.path(support: support), let json = LayoutCacheFFI.readJSON(path: path),
               let document = try? LayoutCacheFFI.decoder().decode(LayoutCacheDocument.self, from: Data(json.utf8)),
               let usable = LayoutCacheFFI.usable(json: json, build: build, displays: LayoutCacheDisplay.current(),
@@ -437,5 +436,20 @@ public struct LayoutCacheLaunch: Sendable {
     /// Where window `id` goes now (its cached frame, or Rust's clamp onto a display that exists).
     public func frame(for id: String) -> CGRect? {
         usable.frames.first { $0.id == id }?.frame.cgRect
+    }
+
+    /// Where window `id` opens using the same restore rule as `WindowPlacement.restoredFrame`:
+    /// keeps the exact saved coordinates (including windows overhanging a screen edge or spanning
+    /// two displays) while its display is still connected and its title bar is grabbable, falling
+    /// back to `frame(for:)` when the display is gone or changed.
+    @MainActor public func restoredFrame(for id: String) -> CGRect? {
+        guard let cached = window(id) else { return frame(for: id) }
+        guard !cached.fullscreen else { return nil }
+        let raw = cached.frame.cgRect
+        let displayConnected = cached.displayId != 0 && NSScreen.screens.contains { LayoutCacheDisplay.id(of: $0) == cached.displayId }
+        if displayConnected, NSScreen.screens.contains(where: { WindowPlacement.canGrabTitleBar(of: raw, on: $0.visibleFrame) }) {
+            return raw
+        }
+        return frame(for: id)
     }
 }

@@ -248,7 +248,7 @@ export function SessionInfoPanel({
       inert={presence?.leaving}
       className={glass ? "ui-glass ui-glass-floats acpmux-session-info" : "acpmux-session-info"}
       // Its glass is the App's own popover glass, drawn under the page (ui/glass/hostGlass.ts; Leo,
-      // 2026-11-06: "the f***ing session info. Like, wait, why the f*** is this not glass?").
+      // 2026-11-06: "the session info. Like, wait, why is this not glass?").
       data-host-glass={glass ? "popover" : undefined}
       data-placement={placement}
       data-chrome={title ? "title" : onClose ? chrome : "none"}
@@ -343,6 +343,9 @@ export const MemoSessionInfoSections = memo(function MemoSessionInfoSections(pro
 
 const NO_AGENT_SIDE: readonly AgentSideRow[] = [];
 
+const EMPTY_WAITING: ReadonlySet<string> = new Set();
+const EMPTY_ROWS: readonly AcpmuxRow[] = [];
+
 /// The sections for one chat.
 export function SessionInfo({
   summary: drawnSummary,
@@ -354,12 +357,12 @@ export function SessionInfo({
   made,
   artifacts = 0,
   documents = [],
-  rows = [],
+  rows = EMPTY_ROWS,
   outputFiles,
   produced: givenProduced,
   toolCalls,
   agents = [],
-  waiting = new Set(),
+  waiting = EMPTY_WAITING,
   onOpenSubagent,
   resumeSubagent,
   statuses = {},
@@ -563,10 +566,7 @@ export function SessionInfo({
   const local = opensProcessTerminal(summary);
   const showsCalls =
     !!onShowCall && ((!local && commands.some((command) => command.toolCallId)) || (made?.scheduled?.length ?? 0) > 0);
-  const calls = useMemo(
-    () => (showsCalls ? (toolCalls ?? toolCallIds(rows)) : undefined),
-    [showsCalls, toolCalls, rows],
-  );
+  const calls = showsCalls ? (toolCalls ?? toolCallIds(rows)) : undefined;
   const body = useRef<HTMLDivElement>(null);
   // Rows scrolled past the body's top or bottom fade at that edge (scrollEdges.ts, sessionInfo.css).
   // Stops following when the body unmounts.

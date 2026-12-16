@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextSettings
 import CmuxNextSidebar
 import Foundation
@@ -103,7 +104,7 @@ enum NewTabNowPlaying {
             openApp: { bundleIdentifier in
                 Task.detached(priority: .userInitiated) {
                     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else { return }
-                    NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+                    NSWorkspace.shared.openApplicationInBackground(at: url)
                 }
             })
     }

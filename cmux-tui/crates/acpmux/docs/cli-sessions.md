@@ -54,6 +54,7 @@ stopped. Win rates count completed, reviewer-decided races, once per model per r
 | Every message this daemon still delivers or delivered today | `cmux agent send --status` |
 | An agent's send that waits for the reply (it queues and returns by default) | `cmux agent send --wait coord "…"` |
 | From an agent session, message several sessions at once | the `send` tool of the `acpmux` MCP server with `messages: [{to, text}, {to, file}]` (or `tag`), not a shell loop of `cmux agent send --no-wait` |
+| Give a Claude desktop or terminal chat that cmux did not start a name others can send to (a send to it says `no session matches` until then) | in that chat's own shell: `cmux agent register desktop-zoe`; keep it across restarts: `cmux agent register --install-hook`; see them: `cmux agent register --list` ([register.md](register.md)) |
 | Retry a failed last turn | `acpmux retry review-27310` |
 | Cancel the running turn | `cmux agent session cancel coord` |
 

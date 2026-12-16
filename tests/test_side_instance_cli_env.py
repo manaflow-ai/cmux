@@ -21,11 +21,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/side-instance.sh"
 FOREIGN = ("ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_SESSION_ID", "CMUX_CI_SIGNIN_FILE")
 
-# Only `Print :CFBundleIdentifier PLIST`, the call cli_env makes.
+# Only `Print :KEY[:KEY] PLIST`, the calls cli_env makes.
 BUDDY = """#!/usr/bin/env python3
 import plistlib, sys
-key = sys.argv[2].split(" ", 1)[1].lstrip(":")
-print(plistlib.load(open(sys.argv[-1], "rb"))[key])
+value = plistlib.load(open(sys.argv[-1], "rb"))
+for key in sys.argv[2].split(" ", 1)[1].lstrip(":").split(":"):
+    value = value[key]
+print(value)
 """
 
 
@@ -64,6 +66,35 @@ class SideInstanceCliEnvTests(unittest.TestCase):
             self.assertNotIn(key, seen)
         self.assertEqual(seen["CMUX_SOCKET_PATH"], self.sock)
         self.assertEqual(seen["CMUX_BUNDLE_ID"], "com.cmuxterm.app.nightly.side-t")
+
+    def test_a_neutral_shell_copys_cli_runs_under_capture(self):
+        """A look's copy (side-instance.sh make --neutral-shell) names its shell home in LSEnvironment, and its CLI
+        gets it too: a prompt the look sends then names no machine, so its shots show no "via CLI on <worker>"
+        under the prompt (acpmux cli/sender.rs under_capture). A copy with none unsets a caller's."""
+        def seen():
+            script = self.run_side("cli-env", "t") + 'env | sort\n'
+            env = {**self.env, "CMUX_CAPTURE_SHELL_HOME": "/caller/shell-home"}
+            done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+            return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+        self.assertNotIn("CMUX_CAPTURE_SHELL_HOME", seen())
+        home = str(self.tmp / "side/t/shell-home")
+        with open(self.app / "Contents/Info.plist", "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.nightly.side-t", "CFBundleExecutable": "cmux",
+                           "LSEnvironment": {"CMUX_CAPTURE_SHELL_HOME": home}}, f)
+        self.assertEqual(seen()["CMUX_CAPTURE_SHELL_HOME"], home)
+
+    def test_env_names_the_settings_file_as_the_app_does(self):
+        """The app sends its settings file through Swift's standardizedFileURL, which drops /private from an
+        existing /private/tmp or /private/var path; a copy's CMUX_NEXT_CONFIG_FILE that kept /private made its
+        daemon refuse every settings write as another file. The copy's env names it without /private, the same
+        file. (On Linux, with no /private, the physical path stands.)"""
+        out = self.run_side("env", "t")
+        named = re.search(r"CMUX_NEXT_CONFIG_FILE=(\S+)", out).group(1)
+        physical = Path(os.path.realpath(self.tmp / "side/t"))
+        self.assertFalse(named.startswith("/private/"), named)
+        self.assertEqual(Path(named).name, "cmux-next.json")
+        self.assertTrue(os.path.samefile(Path(named).parent.parent, physical), named)
 
     def test_env_carries_the_cli_scoping_too(self):
         out = self.run_side("env", "t")

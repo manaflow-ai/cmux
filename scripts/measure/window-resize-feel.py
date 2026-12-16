@@ -142,11 +142,15 @@ def chat_pane(term):
     chat = wait(new_chat, 90, 2)
     time.sleep(2)
     sent = 0
+    send_errors = []
     if chat:
         rpc("debug.mouse", {"pane": pane, "action": "click"})
         for n in range(opts.prompts):
             reply = rpc("debug.agent_pane", {"action": "send_prompt", "pane": pane, "text": PROMPT.replace("@N@", str(n))}, timeout=60)
-            sent += 0 if isinstance(reply, dict) and reply.get("error") else 1
+            failed = isinstance(reply, dict) and reply.get("error")
+            sent += 0 if failed else 1
+            if failed:
+                send_errors.append(str(reply)[:300])
             time.sleep(1.0)  # the fake agent echoes it back (harness wait)
     def settled():  # the fake agent has echoed every prompt back
         st = rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=40)
@@ -154,7 +158,7 @@ def chat_pane(term):
     wait(settled, 60, 2)
     state = rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, timeout=40)
     shown = {k: state.get(k) for k in ("harness", "connection", "sessionId", "rows", "isWorking")} | {"prompts_pending": sum(1 for p in state.get("prompts") or [] if p.get("pending"))} if isinstance(state, dict) else state
-    return {"pane": pane, "chat": bool(chat), "prompts_sent": sent, "state": shown, "new_chat_replies": [str(r)[:300] for r in replies[-2:]]}
+    return {"pane": pane, "chat": bool(chat), "prompts_sent": sent, "state": shown, "new_chat_replies": [str(r)[:300] for r in replies[-2:]], "send_errors": send_errors[-2:]}
 
 
 def summarize(rep):
@@ -183,7 +187,9 @@ if os.path.exists(SOCKET):
 for tag_state in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
                   os.path.expanduser(f"~/Library/Application Support/cmux/tags/{TAG}")):
     if os.path.isdir(tag_state) and not os.path.islink(tag_state):  # a clean start; the old state is kept aside
-        os.rename(tag_state, f"{tag_state}.old-{int(time.time())}")
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))  # noqa: E402
+        import aside_state  # noqa: E402
+        aside_state.move_aside(tag_state)  # keeps the newest 2 `.old-*` copies
 config = os.path.join(opts.out, "cmux.json")
 with open(config, "w") as f:
     f.write("{}\n")

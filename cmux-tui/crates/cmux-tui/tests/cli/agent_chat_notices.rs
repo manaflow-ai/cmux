@@ -641,7 +641,7 @@ fn daemon_pid(daemon: &Daemon) -> libc::pid_t {
     {
         use std::os::fd::AsRawFd;
         let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let mut len = size_of::<libc::ucred>() as libc::socklen_t;
         // SAFETY: `cred` and `len` are valid for SO_PEERCRED's out-parameters.
         let read = unsafe {
             libc::getsockopt(

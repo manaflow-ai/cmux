@@ -23,8 +23,8 @@ struct WebDevOverrideEngineRepickTests {
         try Data(page.utf8).write(to: root.appendingPathComponent("index.html"))
     }
 
-    /// A page shown in Chromium, in a window, at `hash` and scrolled to `scrollY` (what its state
-    /// capture answers).
+    /// A page shown in Chromium, in a window, loaded, at `hash` and scrolled to `scrollY` (what its
+    /// state capture answers).
     private func shownInChromium(_ hosting: FakeChromiumHosting, scrollY: Int, hash: String = "#/start") async throws -> (PageWebView, FakeChromiumPage, NSWindow) {
         hosting.onMade = { page in
             page.answer = { method, params in
@@ -42,6 +42,10 @@ struct WebDevOverrideEngineRepickTests {
         await view.chromiumStart?.value
         let page = try #require(hosting.made.first)
         try #require(view.chromiumPage != nil)
+        // The host reports the document's load event, as Chromium does for a shown page; a page
+        // still loading waits out its safe point (PageGracefulReload's "page.loading", 10 s).
+        page.onEvent?(.finished)
+        try #require(view.loaded)
         return (view, page, window)
     }
 
@@ -150,6 +154,8 @@ struct WebDevOverrideEngineRepickTests {
 
         await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(), watcher: WebDevOverrideWatcher())?.value
 
+        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
+        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(view.chromiumPage === page)
         #expect(page.reloads == 1, "Chromium serves the loop: the page reloads in place")
     }
@@ -198,6 +204,8 @@ struct WebDevOverrideEngineRepickTests {
         await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
                                                 watcher: WebDevOverrideWatcher(), background: true, deferred: deferred)?.value
 
+        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
+        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
     }
@@ -218,6 +226,8 @@ struct WebDevOverrideEngineRepickTests {
         await WebDevOverrideWatcher.reloadPages(live: true, hosting: hosting, pages: [view], served: WebBundleServedViews(),
                                                 watcher: WebDevOverrideWatcher(), deferred: deferred)?.value
 
+        // The swap starts now and finishes on its own task (PageGracefulReload's swapReload, #50535).
+        for _ in 0..<200 where page.reloads == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(page.reloads == 1)
         #expect(deferred.count == 0)
     }
