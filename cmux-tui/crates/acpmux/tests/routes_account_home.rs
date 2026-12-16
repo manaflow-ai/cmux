@@ -66,6 +66,13 @@ fn an_account_route_points_its_cli_at_the_account_home() {
     );
     assert!(!env.set.contains_key("CLAUDE_CONFIG_DIR"));
 
+    let agy = route(json!({"kind": "direct-subscription", "families": ["antigravity"],
+                           "accountHome": "/Users/x/.cmux/accounts/antigravity-2"}))
+    .unwrap();
+    let env = routes::env_for(&agy, "antigravity", Path::new("/nonexistent")).unwrap();
+    assert_eq!(env.set.get("GEMINI_HOME"), agy.file.account_home.as_ref());
+    assert!(!env.set.contains_key("HOME"));
+
     // A route without one leaves the spawn's own folder alone.
     let plain = route(json!({"kind": "direct-subscription"})).unwrap();
     let env = routes::env_for(&plain, "claude", Path::new("/nonexistent")).unwrap();

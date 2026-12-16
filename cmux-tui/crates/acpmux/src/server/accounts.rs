@@ -64,8 +64,9 @@ pub(super) async fn handle(
                 }
             };
             let filter = family.clone();
+            let config = hub.config.read().await.clone();
             let listed = tokio::task::spawn_blocking(move || {
-                list(dir.as_deref(), &state, &routes::bindings(&state))
+                with_native(&config, dir.as_deref(), &state)
                     .into_iter()
                     .filter(|a| {
                         filter
@@ -186,6 +187,31 @@ pub(super) fn is_default(
     }
 }
 
+pub(super) const AGY_LOGIN: &str = "antigravity-login";
+
+pub(super) fn with_native(
+    config: &crate::config::Config,
+    dir: Option<&Path>,
+    state: &Path,
+) -> Vec<Value> {
+    use crate::agent_login::{Agent, google_account};
+    let bindings = routes::bindings(state);
+    let mut rows = list(dir, state, &bindings);
+    let agent = Agent::Antigravity;
+    if let Some(cli) = super::agent_login::cli_for(config, agent, None) {
+        let store = cli.store(agent);
+        if google_account::signed_in(&cli, agent, &store) {
+            rows.push(json!({
+                "id": AGY_LOGIN, "family": "antigravity", "name": "Antigravity",
+                "signedIn": true, "email": google_account::read(&cli, agent, &store).email,
+                "enabled": true, "builtin": true, "home": null,
+                "default": is_default(&bindings, "antigravity", AGY_LOGIN, true),
+            }));
+        }
+    }
+    rows
+}
+
 fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     if let Ok(builtin) = routes::find(dir, routes::CODEX_LOGIN_ROUTE_ID) {
@@ -227,6 +253,7 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
         let family = match route.file.families.as_slice() {
             [f] if f == "codex"
                 || f == "claude"
+                || (f == "antigravity" && route.file.kind == RouteKind::DirectSubscription)
                 || route.native_key_provider().is_some_and(|provider| provider.name() == f) =>
             {
                 f.clone()
@@ -268,6 +295,17 @@ fn key_view(route: &Route, family: &str, signed_in: bool) -> Value {
     })
 }
 
+pub(super) fn antigravity_login(store: &Path) -> Login {
+    use crate::agent_login::{Agent, Cli, google_account};
+    // A route must never inherit the native CLI token from the daemon's HOME.
+    let mut cli = Cli::default();
+    cli.env.insert("HOME".into(), store.display().to_string());
+    let signed_in = google_account::signed_in(&cli, Agent::Antigravity, store);
+    let email =
+        signed_in.then(|| google_account::read(&cli, Agent::Antigravity, store).email).flatten();
+    Login { signed_in, email, ..Default::default() }
+}
+
 fn view(
     route: &Route,
     family: &str,
@@ -277,6 +315,7 @@ fn view(
 ) -> Value {
     let login = match family {
         "codex" => folder.map(codex_login).unwrap_or_default(),
+        "antigravity" => folder.map(antigravity_login).unwrap_or_default(),
         _ => claude_login(folder),
     };
     // Where Claude Code keeps this login on macOS: the signed app reads it for a usage read.
