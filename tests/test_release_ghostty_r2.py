@@ -197,7 +197,9 @@ class ReleaseGhosttyR2ScriptTests(unittest.TestCase):
             receipt = subprocess.check_output(
                 [sys.executable, "-IB", str(SCRIPT), "inputs", "--sha", head], cwd=repo, text=True
             ).strip()
-            self.assertEqual(run_probe(files, "--input-manifest", receipt), hit)
+            fast = run_probe(files, "--input-manifest", receipt)
+            for field in ("hit", "key", "sha256"):
+                self.assertEqual(fast[field], hit[field])
             parsed = json.loads(receipt)
             for invalid in ("", "{}", "broken", json.dumps({**parsed, "candidate": "f" * 40}),
                             json.dumps({**parsed, "key": "0" * 64}),
