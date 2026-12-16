@@ -729,7 +729,8 @@ class Workflow(unittest.TestCase):
     def test_xcode_verification_dispatch_cannot_enter_another_nightly_mode(self) -> None:
         jobs = DOC["jobs"]
         preflight = jobs["runner-preflight"]
-        step = preflight["steps"][0]
+        # By name: cmux#85667 put a step ahead of the validation, so steps[0] no longer is it.
+        step = next(s for s in preflight["steps"] if s.get("name") == "Validate Xcode 27.2 verification inputs")
         context = {
             "github.event_name": "workflow_dispatch",
             "github.repository": "manaflow-ai/cmux",

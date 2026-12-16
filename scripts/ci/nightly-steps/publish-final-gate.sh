@@ -85,7 +85,17 @@ if [ "$TRACK" = nightly-next ]; then
   # display look on them failed with computer_use_unavailable. The helper build itself stays a stale part (cmux#59422);
   # the refusal names its build step and log (publish-require-computer-use-helper.sh), and report-nightly-failure files it.
   status=0
-  cu_note="$(bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-require-computer-use-helper.sh")" || status=$?
+  # The check ships beside this script in the same overlay, so it is read there first; $PUBLISH_TOOLING is the
+  # fallback for a run with no script path (a test that inlines this body). A check found nowhere refuses naming both
+  # paths, not an unexplained exit 127.
+  cu_check="$(dirname "${BASH_SOURCE[0]:-.}")/publish-require-computer-use-helper.sh"
+  [ -f "$cu_check" ] || cu_check="${PUBLISH_TOOLING:-}/ci/nightly-steps/publish-require-computer-use-helper.sh"
+  if [ -f "$cu_check" ]; then
+    cu_note="$(bash "$cu_check")" || status=$?
+  else
+    status=127
+    cu_note="could not check for the Computer Use helper: publish-require-computer-use-helper.sh is neither beside publish-final-gate.sh nor at $cu_check"
+  fi
   # Fails closed: any status but 0 (a missing helper, a DMG that does not mount, nothing to read, the check itself
   # crashing) refuses; publishing an app nobody checked is how seven builds shipped without the helper.
   case "$status" in

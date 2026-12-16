@@ -254,14 +254,17 @@ class WorkflowRoutingTests(unittest.TestCase):
 
     def test_only_restore_workloads_take_linux_and_fresh_builds_keep_macos(self):
         # Nightlies never run on Blacksmith: a resume restores on our own nightly Macs, as a fresh build does.
-        for name, native_runner, resume_runner in (("build-nightly-app", "glaeda-nightly-only-m4pro", "glaeda-nightly-only-m4pro"),
-                                                   ("build-nightly-ghostty-cli-helper", "mac-nightly", "mac-nightly")):
+        # cmux#85390 moved the nightly-only fallback to the plain label; the old name stays
+        # accepted while classic main still carries it (RFD 0185).
+        nightly_only = ("mac-nightly-only", "glaeda-nightly-only-m4pro")
+        for name, native_runners, resume_runners in (("build-nightly-app", nightly_only, nightly_only),
+                                                     ("build-nightly-ghostty-cli-helper", ("mac-nightly",), ("mac-nightly",))):
             with self.subTest(name=name):
                 cells = workflow_jobs.runs_on_cells(self.jobs[name])
                 self.assertIsNotNone(cells, "a runs-on matrix nothing resolves")
                 self.assertEqual(len(cells), 1, cells)
-                self.assertEqual(self.evaluate(cells[0], True), resume_runner)
-                self.assertEqual(self.evaluate(cells[0], False), native_runner)
+                self.assertIn(self.evaluate(cells[0], True), resume_runners)
+                self.assertIn(self.evaluate(cells[0], False), native_runners)
 
     def test_resume_selects_restore_and_zero_native_or_cache_work(self):
         for name in ("build-nightly-app", "build-nightly-ghostty-cli-helper"):

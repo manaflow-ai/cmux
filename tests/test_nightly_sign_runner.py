@@ -636,7 +636,10 @@ class Workflow(unittest.TestCase):
         for name in OWNED_ONLY_JOBS:
             with self.subTest(job=name):
                 runs_on = runs_on_text(jobs[name], name)
-                self.assertTrue(runs_on.endswith(owned_fallback(name)), runs_on)
+                # A signer job may end on the plain mac-trusted-signing label (RFD 0185).
+                ending = owned_fallback(name)
+                self.assertTrue(runs_on.endswith(SIGNING_FALLBACKS if ending == SIGNING_FALLBACK else (ending,)),
+                                runs_on)
                 self.assertNotIn("blacksmith", runs_on)
                 self.assertNotIn("RUNNER_POOLS", runs_on)
                 self.assertNotIn("MACOS_RUNNER", runs_on)

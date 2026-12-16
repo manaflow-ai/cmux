@@ -974,8 +974,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
         self.assertNotIn("macos", runs_on)
-        self.assertIn("vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro'", runs_on)
-        self.assertTrue(runs_on.endswith("|| vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"))
+        # cmux#85390 moved the nightly-only label to mac-nightly-only; either name is ours (RFD 0185).
+        labels = ("mac-nightly-only", "glaeda-nightly-only-m4pro")
+        self.assertTrue(any(f"vars.CI_NIGHTLY_ONLY_RUNNER == '{label}'" in runs_on for label in labels), runs_on)
+        self.assertTrue(runs_on.endswith(tuple(f"|| vars.CI_NIGHTLY_ONLY_RUNNER || '{label}' }}}}" for label in labels)),
+                        runs_on)
         self.assertNotIn("blacksmith", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         # decide for its pipeline output, and build-nightly-app, which retains the assets in a sign run;

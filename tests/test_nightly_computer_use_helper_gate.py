@@ -203,6 +203,51 @@ class ComputerUseHelperGate(unittest.TestCase):
         self.assertNotIn("Computer Use helper is missing", out.stdout)
         self.assertNotIn("refused=true", outputs)
 
+    def test_the_gate_runs_the_check_from_a_path_that_exists(self) -> None:
+        # Router follow-up F2 on cmux-infra#9720: the gate resolved the check only under $PUBLISH_TOOLING; a path
+        # that is not there exits 127 and, failing closed, refuses every nightly. It reads the check beside itself
+        # first (both ship in one overlay), then under $PUBLISH_TOOLING.
+        text = GATE.read_text()
+        self.assertIn('cu_check="$(dirname "${BASH_SOURCE[0]:-.}")/publish-require-computer-use-helper.sh"', text)
+        self.assertTrue((GATE.parent / "publish-require-computer-use-helper.sh").is_file())
+        self.assertEqual(GATE.parent, CHECK.parent)
+        # nightly.yml sets PUBLISH_TOOLING to .publish-tooling/scripts and runs the gate from
+        # .publish-tooling/scripts/ci/nightly-steps, so $PUBLISH_TOOLING/ci/nightly-steps is the gate's directory too.
+        self.assertTrue((ROOT / "scripts/ci/nightly-steps/publish-require-computer-use-helper.sh").is_file())
+
+    def tooling_without_the_check(self) -> Path:
+        """A PUBLISH_TOOLING that has every scripts/ci entry but publish-require-computer-use-helper.sh."""
+        tooling = self.tmp / "tooling"
+        (tooling / "ci/nightly-steps").mkdir(parents=True)
+        for entry in (ROOT / "scripts/ci").iterdir():
+            if entry.name != "nightly-steps":
+                (tooling / "ci" / entry.name).symlink_to(entry)
+        for entry in (ROOT / "scripts/ci/nightly-steps").iterdir():
+            if entry.name != "publish-require-computer-use-helper.sh":
+                (tooling / "ci/nightly-steps" / entry.name).symlink_to(entry)
+        return tooling
+
+    def test_the_final_gate_finds_the_check_beside_it_when_publish_tooling_lacks_it(self) -> None:
+        self.env["PUBLISH_TOOLING"] = str(self.tooling_without_the_check())
+        out, outputs = self.gate(make_app(self.tmp, helper=True))
+        self.assertIn("Computer Use helper: cmux NIGHTLY.app carries it", out.stdout)
+        self.assertNotIn("exited 127", outputs)
+        self.assertNotIn("refusal_reason=could not check", outputs)
+
+    def test_a_gate_with_no_check_anywhere_refuses_naming_the_path(self) -> None:
+        tooling = self.tooling_without_the_check()
+        gate = tooling / "ci/nightly-steps/publish-final-gate.sh"
+        gate.unlink()
+        shutil.copy(GATE, gate)
+        self.env["PUBLISH_TOOLING"] = str(tooling)
+        env = dict(self.env, CHANNEL_APP_PATH=str(make_app(self.tmp, helper=True)))
+        out = subprocess.run(["bash", str(gate)], env=env, cwd=self.tmp, capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=120)
+        outputs = (self.tmp / "out").read_text() if (self.tmp / "out").exists() else ""
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("refused=true\n", outputs)
+        self.assertIn("publish-require-computer-use-helper.sh is neither beside publish-final-gate.sh nor at", outputs)
+
     def test_the_helper_build_stays_non_blocking(self) -> None:
         bundle = (ROOT / "scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh").read_text()
         self.assertIn("stale-part.sh cmux-screen-sharing", bundle)
