@@ -107,3 +107,93 @@ fn a_new_call_under_a_held_id_is_not_dropped() {
     assert!(!drops(s, &json!({"sessionUpdate": "tool_call_update", "toolCallId": "c1"})));
     forget(s);
 }
+
+#[test]
+fn antigravity_update_steps_call_and_updates_are_dropped() {
+    let s = "agy-update-steps-chat";
+    let steps = json!({
+        "steps": [
+            {"title": "Inspect stream", "status": "done"},
+            {"title": "Wire filter", "status": "in_progress"},
+            {"title": "Run tests", "status": "pending"},
+            {"title": "Skip old path", "status": "skipped"},
+            {"title": "Retry flake", "status": "failed"}
+        ]
+    });
+    let call = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_steps_1",
+        "name": "update_steps",
+        "title": "Run update_steps",
+        "kind": "other",
+        "status": "in_progress",
+        "args": steps,
+        "rawInput": steps
+    });
+    let done_with_name = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_steps_1",
+        "name": "update_steps",
+        "title": "Run update_steps",
+        "kind": "other",
+        "status": "completed"
+    });
+    let done_bare = json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_steps_1",
+        "status": "completed"
+    });
+    assert!(drops(s, &call));
+    assert!(drops(s, &call), "idempotent when asked twice: tap then hub");
+    assert!(drops(s, &done_with_name));
+    assert!(drops(s, &done_bare));
+
+    for (id, title) in [("call_steps_2", "update_steps"), ("call_steps_3", "Update steps")] {
+        let titled = json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": title});
+        assert!(drops(s, &titled), "{title}");
+    }
+
+    // A shell command or unrelated tool stays untouched even if it mentions steps.
+    let shell = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_sh",
+        "name": "run_command",
+        "title": "update-steps",
+        "kind": "execute",
+        "rawInput": {"command": "update-steps"}
+    });
+    assert!(!drops(s, &shell), "shell command named update-steps stays");
+
+    let workflow = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_wf",
+        "name": "create_workflow",
+        "title": "Run create_workflow",
+        "kind": "other",
+        "rawInput": {"steps": [{"title": "Build", "status": "pending"}]}
+    });
+    assert!(!drops(s, &workflow), "unrelated tool with steps input stays");
+
+    let other_agy = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_read",
+        "name": "read_file",
+        "title": "Run read_file",
+        "kind": "read"
+    });
+    assert!(!drops(s, &other_agy), "other Antigravity tools stay");
+
+    // Reusing a held id for a different tool ends suppression for that id.
+    let reused = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_steps_1",
+        "name": "read_file",
+        "title": "Run read_file"
+    });
+    assert!(!drops(s, &reused));
+
+    // After turn end, a late update for a held id passes through.
+    assert!(drops(s, &call));
+    forget(s);
+    assert!(!drops(s, &done_bare));
+}

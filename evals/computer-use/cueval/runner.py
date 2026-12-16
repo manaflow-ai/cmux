@@ -489,6 +489,10 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
             order = [a for a in arm_ids if (a, task["id"]) not in skip]
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
+    if incremental and not schedule:
+        retired = sum(c.get("reason") == "retired" for c in carried)
+        print(f"incremental: nothing changed: 0 run, {len(carried) - retired} unchanged, {retired} retired", flush=True)
+        return results
     if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
         # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
         with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
