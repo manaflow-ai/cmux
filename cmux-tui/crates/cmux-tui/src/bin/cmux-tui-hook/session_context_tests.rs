@@ -65,6 +65,9 @@ fn w5q_the_context_runs_the_sessions_own_cmux_and_names_its_peers() {
         "`\"$CMUX_TUI_CLI\" terminal current screen read`",
         "`\"$CMUX_TUI_CLI\" --json agent list`",
         "kind=terminal",
+        "excluding your own terminal",
+        "status=ended",
+        "name:TABNAME",
         "terminal_id",
         "alpha (claude)",
         "term_2 (codex)",
@@ -78,18 +81,19 @@ fn w5q_the_context_runs_the_sessions_own_cmux_and_names_its_peers() {
     assert!(alone.contains("SendMessage"), "{alone}");
 }
 
-/// A session that did not answer the list of its agents (it refused the
-/// connection at its limit, or the read ended at its deadline) can have
-/// other agents: the context says that they are not known. Only a list
-/// that the session answered with no other agent gives "No other agent".
+/// A missing roster is different from a roster containing only ACP chats.
 #[test]
-fn agent_start_context_peers_with_no_list_are_not_known_and_never_no_other_agent() {
-    let none = "No other agent runs in this session now.";
+fn agent_start_context_distinguishes_unknown_from_no_terminal_peers() {
+    let none = "No other terminal agents were listed at startup.";
     let unanswered = text(&Place { terminal: "term_1".into(), ..Place::default() });
     assert!(unanswered.contains("not known"), "{unanswered}");
     assert!(!unanswered.contains(none), "{unanswered}");
-    let alone =
-        text(&Place { terminal: "term_1".into(), peers: Some(Vec::new()), ..Place::default() });
+    let chats = [json!({"kind": "acp", "address": "acp:x", "state": "idle"})];
+    let alone = text(&Place {
+        terminal: "term_1".into(),
+        peers: Some(peers_from(&chats, &[], "term_1")),
+        ..Place::default()
+    });
     assert!(alone.contains(none), "{alone}");
     assert!(!alone.contains("not known"), "{alone}");
 }

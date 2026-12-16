@@ -200,11 +200,8 @@ pub(crate) fn text(place: &Place) -> String {
         None => ("cmux", "Run cmux as `cmux`.".to_owned()),
     };
     let peers = match place.peers.as_deref() {
-        // No list from the session: it can have other agents.
-        None => "Which other agents run in this session is not known now: the session gave no \
-                 list of them."
-            .to_owned(),
-        Some([]) => "No other agent runs in this session now.".to_owned(),
+        None => "Terminal peers at startup are not known.".to_owned(),
+        Some([]) => "No other terminal agents were listed at startup.".to_owned(),
         Some(peers) => {
             let names: Vec<String> =
                 peers.iter().map(|peer| format!("{} ({})", peer.name, peer.harness)).collect();
@@ -218,8 +215,9 @@ pub(crate) fn text(place: &Place) -> String {
          and see `{cmux} skill show` for the guide. If the person reports a warning missing \
          from your tool output, read `{cmux} terminal current screen read` in your pane. \
          A hook can fail even when the command succeeds. {peers} For the current list, \
-         use `{cmux} --json agent list` and select rows with `kind=terminal`. Send to the \
-         intended peer's `terminal_id` or unique tab name with `{cmux} terminal NAME send \
+         use `{cmux} --json agent list`. Choose `kind=terminal`, excluding your own terminal \
+         and `status=ended`. Use the peer's `terminal_id` or `name:TABNAME` for a unique \
+         tab name in `{cmux} terminal NAME send \
          --text '...' --wait idle`. Claude Code's SendMessage and other cross-session \
          tools do not reach them and can reach another person's session. Do not move the \
          person's focus, type into your own terminal, or close panes you did not open.",
