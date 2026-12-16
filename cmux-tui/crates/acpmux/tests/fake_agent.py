@@ -29,6 +29,7 @@ Behaviour per prompt text:
   "work-gate: <p>" -> a plan step in progress and a running tool call, then as "gate:"
   "plan-json: <entries>" -> a plan update with the JSON list of entries, then "planned" and end_turn
   "wrap-up: <json>" -> a reply, then a completed mcp__acpmux__wrap_up call with <json> as its input
+  "env-sha256: NAME" -> "NAME=<sha256 of its value>", or "NAME=" when unset
   "steps"      -> a finished tool call every 150 ms until session/cancel (see FAKE_STEPS_IN)
   "work-for: S" -> a finished tool call each second for S seconds of wall clock, titled "tick N at
                  <unix ms>", then "worked S s" and end_turn; a session/cancel ends it cancelled
@@ -1878,6 +1879,15 @@ def handle_prompt(rid, params):
         with open(f"{out}.tmp", "w") as f:
             f.write(json.dumps({"sleeper": sleeper.pid, "diskio": own_disk_io()}))
         os.replace(f"{out}.tmp", out)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "env-sha256: NAME" replies with the SHA-256 of that variable (empty when unset): a launch
+    # credential, whose value acpmux replaces with "[redacted]" in the agent's output.
+    if text.startswith("env-sha256:"):
+        name = text[len("env-sha256:"):].strip()
+        value = os.environ.get(name)
+        digest = hashlib.sha256(value.encode()).hexdigest() if value is not None else ""
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{name}={digest}"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "env: NAME" replies with that environment variable, for spawn-time checks.

@@ -6,6 +6,7 @@
   "paths": [
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Artifacts/ArtifactsSheet.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalDemo.swift",
     "cmux-next-ios/UITests/FilesLinksChipClipUITests.swift"
   ]
 }
