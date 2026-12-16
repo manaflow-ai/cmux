@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49837256844",
+  "recorded_at": "2026-12-16T15:59:31Z",
+  "reason": "cmux-tui b073bf5f702a changes the image's cmux-tui (pinned 1d557600bfa8)",
+  "dry_run": false,
+  "cmux_tui": "b073bf5f702a51a9b081f9cb5f9a9338a015bc50",
+  "fixes": [
+    {
+      "sha": "9e5d29eb3f611017b1a1b5b30fb72ee54152e478",
+      "mergedAt": "2026-12-16T15:16:51Z",
+      "subject": "feat(cli): add versioned API registry commands (#85652)"
+    },
+    {
+      "sha": "f2d659dd6d902d9297e7f42d79c6b09f5a090c9b",
+      "mergedAt": "2026-12-16T15:13:49Z",
+      "subject": "perf(acpmux): cache unchanged history walks (#85677)"
+    },
+    {
+      "sha": "6a1a60078d34b288edb8b8a3154ed8f35825ae55",
+      "mergedAt": "2026-12-16T15:13:44Z",
+      "subject": "launch snapshot writer: answer a flush after its write is counted (#85683)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T15:59:31Z",
+    "snapshot_id": "sh-ee818323b1d54d8782b4fd83a8afe169",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49837256844): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2df7186204ce06efca9bc09f9e7934c94d1ab0bc",
+    "image": "cloud-native-auto-b073bf5f-49837256844-1",
+    "revision": "ci-49837256844-1",
+    "at": "2026-12-16T15:59:31Z"
+  },
+  "rolled_back": false
+}
