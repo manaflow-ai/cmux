@@ -2251,7 +2251,7 @@ class ScriptBehavior(unittest.TestCase):
         commit(work, {"docs/note.md": "note\n", "scripts/ci/pr_owned_findings.py": "# changed\n"}, "no ratchet input")
         result = self.script(work, "run", "--base", before, "--web", "true", "--checks", "true")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual({e["gate"] for e in self.gate_log()}, set(GATE_SCRIPTS) - {"crash ratchet"})
+        self.assertEqual({e["gate"] for e in self.gate_log()}, set(GATE_SCRIPTS) - {"crash ratchet", "static capabilities"})
         self.assertIn("crash ratchet: skipped (no change under Packages", result.stdout)
 
     def test_a_change_outside_every_crash_input_skips_the_ratchet_and_the_crash_class_rules(self):
@@ -2261,7 +2261,7 @@ class ScriptBehavior(unittest.TestCase):
         result = self.script(work, "run", "--base", before, "--web", "true", "--checks", "true")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual({e["gate"] for e in self.gate_log()},
-                         set(GATE_SCRIPTS) - {"crash ratchet", "crash-class rules"})
+                         set(GATE_SCRIPTS) - {"crash ratchet", "crash-class rules", "static capabilities"})
         self.assertIn("crash-class rules: skipped (no change under Packages", result.stdout)
 
     def test_every_crash_class_input_runs_the_crash_class_rules(self):

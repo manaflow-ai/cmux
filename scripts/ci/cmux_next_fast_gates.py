@@ -76,6 +76,7 @@ and fails only on counts over the tip's row that BASE does not already reach.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -85,6 +86,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -493,33 +495,64 @@ def prepare(args: argparse.Namespace) -> int:
     return 0
 
 
-def export_tree(repo: Path, ref: str, into: Path) -> None:
-    paths = [p for p in RATCHET_PATHS if git(repo, "cat-file", "-e", f"{ref}:{p}", check=False).returncode == 0]
-    if not paths:
+def export_tree(repo: Path, ref: str, into: Path, paths: tuple[str, ...] = RATCHET_PATHS) -> None:
+    present = [p for p in paths if git(repo, "cat-file", "-e", f"{ref}:{p}", check=False).returncode == 0]
+    if not present:
         return
-    archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", ref, *paths],
-                             check=True, capture_output=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
+    # Stream git archive directly into tar so pack decompression and disk extraction overlap without
+    # buffering hundreds of megabytes in Python memory.
+    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", ref, *present],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert archive.stdout is not None
+    try:
+        extract = subprocess.Popen(["tar", "-x", "-C", str(into)], stdin=archive.stdout,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    finally:
+        archive.stdout.close()
+    _tar_out, tar_err = extract.communicate()
+    _git_out, git_err = archive.communicate()
+    if archive.returncode != 0:
+        raise subprocess.CalledProcessError(archive.returncode, archive.args, stderr=git_err)
+    if extract.returncode != 0:
+        raise subprocess.CalledProcessError(extract.returncode, extract.args, stderr=tar_err)
 
 
 # What the crash ratchet reads beyond its trees: its compare script. A change outside both leaves the head's
 # scan and the base's identical, so the ratchet's verdict is green (or "base already red, not worse", also
 # exit 0) without running it; skipping it then takes ~35-100 s off the gates' critical path.
 RATCHET_INPUTS = (*RATCHET_PATHS, "scripts/ci/crash_ratchet_compare.py")
+# crash-class rules only scan Swift/ObjC packages and scripts/cmux-next, never cmux-tui/crates.
+CRASH_CLASS_TREE_PATHS = ("Packages", "scripts/cmux-next")
+# Only these gates read the exported BASE tree; all other gates can start without waiting for export_tree.
+BASE_TREE_GATES = frozenset({"crash ratchet", "crash-class rules"})
+# What static capabilities (tests/test_cmux_next_static_capability_runtime_only.py) reads:
+# plans/cmux-next/daemon-capabilities.json, scripts/cmux-next/daemon_capability_needs.py (and scripts/cmux-next),
+# cmux-tui/crates/**/*.rs, and the test itself. A change outside all of them cannot alter its result.
+STATIC_CAPABILITY_INPUTS = ("plans/cmux-next/daemon-capabilities.json", "scripts/cmux-next",
+                            "cmux-tui/crates", "tests/test_cmux_next_static_capability_runtime_only.py")
 
 
-def inputs_changed(repo: Path, base: str, merge: str, roots: tuple[str, ...]) -> bool:
-    """Whether BASE..MERGE changes a file under (or at) one of ROOTS. A diff that cannot be read counts as a change,
-    so the gate runs."""
+def changed_paths(repo: Path, base: str, merge: str) -> list[str] | None:
+    """Changed paths in BASE..MERGE, or None when the diff cannot be read."""
     done = git(repo, "diff", "--name-only", base, merge, check=False)
     if done.returncode != 0:
+        return None
+    return done.stdout.split()
+
+
+def inputs_changed(repo: Path, base: str, merge: str, roots: tuple[str, ...], *,
+                   changed: list[str] | None = None) -> bool:
+    """Whether BASE..MERGE changes a file under (or at) one of ROOTS. A diff that cannot be read counts as a change,
+    so the gate runs."""
+    paths = changed_paths(repo, base, merge) if changed is None else changed
+    if paths is None:
         return True
-    return any(path == root or path.startswith(root + "/") for path in done.stdout.split() for root in roots)
+    return any(path == root or path.startswith(root + "/") for path in paths for root in roots)
 
 
-def ratchet_inputs_changed(repo: Path, base: str, merge: str) -> bool:
+def ratchet_inputs_changed(repo: Path, base: str, merge: str, *, changed: list[str] | None = None) -> bool:
     """Whether BASE..MERGE changes a file the crash ratchet reads (RATCHET_INPUTS)."""
-    return inputs_changed(repo, base, merge, RATCHET_INPUTS)
+    return inputs_changed(repo, base, merge, RATCHET_INPUTS, changed=changed)
 
 
 # What the crash-class rules read (crash_class_fast_gate.py): the concurrency rules scan Packages/macOS/CmuxNext with
@@ -535,9 +568,15 @@ CRASH_CLASS_INPUTS = ("Packages", "scripts/cmux-next", "scripts/ci/crash_class_f
                       ".github/workflows/cmux-next-crash-class.yml")
 
 
-def crash_class_inputs_changed(repo: Path, base: str, merge: str) -> bool:
+def crash_class_inputs_changed(repo: Path, base: str, merge: str, *, changed: list[str] | None = None) -> bool:
     """Whether BASE..MERGE changes a file the crash-class rules read (CRASH_CLASS_INPUTS)."""
-    return inputs_changed(repo, base, merge, CRASH_CLASS_INPUTS)
+    return inputs_changed(repo, base, merge, CRASH_CLASS_INPUTS, changed=changed)
+
+
+def static_capabilities_inputs_changed(repo: Path, base: str, merge: str, *,
+                                       changed: list[str] | None = None) -> bool:
+    """Whether BASE..MERGE changes a file the static capabilities check reads (STATIC_CAPABILITY_INPUTS)."""
+    return inputs_changed(repo, base, merge, STATIC_CAPABILITY_INPUTS, changed=changed)
 
 
 # The gates a pull request's own run leaves to the push tier (the same gates run there as cmux-next-web-lint.yml,
@@ -554,12 +593,14 @@ TIER_SKIPPED = "the pull request tier leaves it to the push tier (cmux-next-web-
 SKIPPED = {"web lint": "no web path changed",
            "crash-class rules": "no change under Packages, scripts/cmux-next, its own scripts or its workflow",
            "crash ratchet": "no change under Packages, cmux-tui/crates, scripts/cmux-next or its compare script",
-           "webviews checks": "no change under webviews/, to a string catalog or to the protocol spec"}
+           "webviews checks": "no change under webviews/, to a string catalog or to the protocol spec",
+           "static capabilities": "no change under plans/cmux-next/daemon-capabilities.json, scripts/cmux-next, cmux-tui/crates or its test"}
 
 
 def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
           checks: bool = False, ratchet: bool = True, tier: str = "full",
-          crash_class: bool = True, deferred: set[str] | None = None) -> list[tuple[str, list[str] | None]]:
+          crash_class: bool = True, deferred: set[str] | None = None,
+          static_capabilities: bool = True) -> list[tuple[str, list[str] | None]]:
     """(name, argv) in order; argv None is a skipped gate (SKIPPED says why). DEFERRED, when given, gets the names
     the PR tier skipped that would otherwise run (TIER_SKIPPED says why)."""
     py = sys.executable
@@ -617,10 +658,10 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # verify-local checks whose own declared inputs changed; a failure BASE shares is a note.
         ("verify-local", [py, "scripts/ci/fast_gate_verify_local.py", "--base", base, "--merge", merge,
                            "--repo", str(repo)]),
-        # Every pull request, text only (10 s): a capability identify_capabilities adds at runtime and the app lists is
-        # in daemon_capability_needs.py's RUNTIME_ONLY, or the bundle step refuses every nightly. cmux-next-guards
-        # runs this test only after the merge, so #70486 stopped the NEXT nightly (run 46548440788).
-        ("static capabilities", [py, "tests/test_cmux_next_static_capability_runtime_only.py"]),
+        # Every pull request touching daemon capabilities inputs: a capability identify_capabilities adds at runtime
+        # and the app lists is in daemon_capability_needs.py's RUNTIME_ONLY, or the bundle step refuses every nightly.
+        ("static capabilities", [py, "tests/test_cmux_next_static_capability_runtime_only.py"]
+         if static_capabilities else None),
     ]
     if tier == "pr":
         if deferred is not None:
@@ -775,15 +816,22 @@ def open_gate_log(path: Path):
 
 
 def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadline: float | None,
-                   log_dir: Path) -> dict[str, tuple[int | None, float, str, float | None]]:
+                   log_dir: Path, *,
+                   setup_lanes: list[tuple[list[str], Callable[[], list[list[tuple[str, list[str]]]]]]] | None = None
+                   ) -> dict[str, tuple[int | None, float, str, float | None]]:
     """Run gate lanes side by side, each lane's gates in order, stopping all remaining groups at the shared deadline.
+
+    Optional SETUP_LANES are `(gate_names, prepare_fn)` pairs whose setup (exporting the base tree, preinstalling
+    webviews/node_modules) runs in background threads concurrently with the immediate LANES; each returned lane
+    starts as soon as its setup completes, without delaying unrelated gates.
 
     Gate output is captured separately and printed in declaration order after the batch. This keeps concurrent
     annotations readable while preserving each gate's complete log. A gate whose lane reaches the deadline before
     it starts is left out of the results (``run`` reports it as never started).
     """
     pending = [list(lane) for lane in lanes if lane]
-    if not pending:
+    setups = list(setup_lanes or [])
+    if not pending and not setups:
         return {}
     active: dict[str, tuple[subprocess.Popen, object, float, Path, list[tuple[str, list[str]]]]] = {}
     results: dict[str, tuple[int | None, float, str, float | None]] = {}
@@ -811,28 +859,56 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
     for lane in pending:
         start(lane)
 
-    while active:
-        now = time.monotonic()
-        for name, (process, handle, started, path, lane) in list(active.items()):
-            code = process.poll()
-            if code is None:
-                continue
-            output = read_gate_log(handle)
-            results[name] = (code, now - started, output, child_cpu_seconds(output))
-            del active[name]
-            if lane and (deadline is None or deadline - time.monotonic() >= 1):
-                start(lane)
-        if not active:
-            break
-        if deadline is not None and now >= deadline:
-            stopped = time.monotonic()
-            for name, (process, handle, started, path, _lane) in list(active.items()):
-                stop_gate(process)
+    setup_pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(setups)) if setups else None
+    pending_setups: dict[concurrent.futures.Future, tuple[list[str], float]] = {}
+    try:
+        if setup_pool is not None:
+            for gate_names, prepare_fn in setups:
+                pending_setups[setup_pool.submit(prepare_fn)] = (list(gate_names), time.monotonic())
+
+        while active or pending_setups:
+            now = time.monotonic()
+            for future, (gate_names, started) in list(pending_setups.items()):
+                if not future.done():
+                    continue
+                del pending_setups[future]
+                try:
+                    ready = future.result()
+                except Exception as error:  # noqa: BLE001
+                    elapsed = time.monotonic() - started
+                    for name in gate_names:
+                        results[name] = (127, elapsed, f"(gate setup failed: {error})\n", None)
+                    continue
+                if deadline is None or time.monotonic() < deadline:
+                    for lane in ready:
+                        if lane:
+                            start(list(lane))
+            for name, (process, handle, started, path, lane) in list(active.items()):
+                code = process.poll()
+                if code is None:
+                    continue
                 output = read_gate_log(handle)
-                results[name] = (None, stopped - started, output, None)
+                results[name] = (code, now - started, output, child_cpu_seconds(output))
                 del active[name]
-            break
-        time.sleep(0.05)
+                if lane and (deadline is None or deadline - time.monotonic() >= 1):
+                    start(lane)
+            if not active and not pending_setups:
+                break
+            if deadline is not None and now >= deadline:
+                stopped = time.monotonic()
+                for name, (process, handle, started, path, _lane) in list(active.items()):
+                    stop_gate(process)
+                    output = read_gate_log(handle)
+                    results[name] = (None, stopped - started, output, None)
+                    del active[name]
+                for future in list(pending_setups):
+                    future.cancel()
+                pending_setups.clear()
+                break
+            time.sleep(0.05)
+    finally:
+        if setup_pool is not None:
+            setup_pool.shutdown(wait=False, cancel_futures=True)
     return results
 
 
@@ -912,28 +988,52 @@ def run(args: argparse.Namespace) -> int:
     rows: list[tuple[str, str, float]] = []
     deadline = None if args.budget_seconds is None else time.monotonic() + args.budget_seconds
     try:
-        export_tree(repo, args.base, holder)
-        ratchet = ratchet_inputs_changed(repo, args.base, merge)
-        crash_class = crash_class_inputs_changed(repo, args.base, merge)
+        changed = changed_paths(repo, args.base, merge)
+        ratchet = ratchet_inputs_changed(repo, args.base, merge, changed=changed)
+        crash_class = crash_class_inputs_changed(repo, args.base, merge, changed=changed)
+        static_caps = static_capabilities_inputs_changed(repo, args.base, merge, changed=changed)
         planned = gates(repo, args.base, merge, holder, args.web == "true", args.checks == "true", ratchet,
-                        tier=args.tier, crash_class=crash_class, deferred=(tier_deferred := set()))
+                        tier=args.tier, crash_class=crash_class, deferred=(tier_deferred := set()),
+                        static_capabilities=static_caps)
         active = [(name, argv) for name, argv in planned if argv is not None]
         # Web lint and webviews checks can both run bun install in webviews/, so webviews checks waits for web lint
-        # when both run. Every other gate reads the merge and its exported base tree and starts at once: on
-        # 2026-11-22 webviews checks (93 s) waited out crash-class rules (61 s) in a second batch, a 157 s step whose
-        # critical gate was 93 s (job 137149366688), and fast gates' p90 sat at 4.0 min against its 3.0 min budget.
+        # when both run unless preinstall_webviews prepares node_modules once. Every gate that needs neither the
+        # exported base tree nor webviews/node_modules starts immediately at t=0 while export_tree and
+        # preinstall_webviews run concurrently in background setup threads.
         names = {name for name, _ in active}
         if {"web lint", "webviews checks"} <= names and web_lint_runs_webviews(repo, args.base, merge):
             skips = [flag for check in WEB_LINT_RUNS for flag in ("--skip", check)]
             active = [(n, a + skips if n == "webviews checks" else a) for n, a in active]
             print(f"fast-gates: webviews checks leaves {len(WEB_LINT_RUNS)} checks to web lint's own run of them",
                   flush=True)
-        shared_install = {"web lint", "webviews checks"} <= names and preinstall_webviews(repo)
-        if shared_install:
-            active = [(n, a + ["--no-install"] if n == "webviews checks" else a) for n, a in active]
-        lanes = gate_lanes(active, shared_install)
-        max_parallel = len(lanes)
-        active_results = run_gate_batch(lanes, repo, deadline, holder / "gate-logs")
+        base_tree_entries = [entry for entry in active if entry[0] in BASE_TREE_GATES]
+        bun_entries = [entry for entry in active if entry[0] in {"web lint", "webviews checks"}]
+        async_bun = (len(bun_entries) == 2 and (repo / "webviews").is_dir() and bool(shutil.which("bun")))
+        immediate_entries = [entry for entry in active
+                             if entry[0] not in BASE_TREE_GATES and not (async_bun and entry[0] in {"web lint", "webviews checks"})]
+        lanes = gate_lanes(immediate_entries, shared_install=False)
+        setup_lanes: list[tuple[list[str], Callable[[], list[list[tuple[str, list[str]]]]]]] = []
+        if base_tree_entries:
+            tree_paths = (RATCHET_PATHS if any(n == "crash ratchet" for n, _ in base_tree_entries)
+                          else CRASH_CLASS_TREE_PATHS)
+
+            def prepare_base_tree(entries=base_tree_entries, paths=tree_paths) -> list[list[tuple[str, list[str]]]]:
+                started = time.monotonic()
+                export_tree(repo, args.base, holder, paths=paths)
+                print(f"fast-gates: exported base tree ({', '.join(paths)}) in {time.monotonic() - started:.1f}s",
+                      flush=True)
+                return [[entry] for entry in entries]
+
+            setup_lanes.append(([n for n, _ in base_tree_entries], prepare_base_tree))
+        if async_bun:
+            def prepare_bun(entries=bun_entries) -> list[list[tuple[str, list[str]]]]:
+                if preinstall_webviews(repo):
+                    return [[(n, a + ["--no-install"] if n == "webviews checks" else a)] for n, a in entries]
+                return [entries]
+
+            setup_lanes.append(([n for n, _ in bun_entries], prepare_bun))
+        max_parallel = len(lanes) + len(base_tree_entries) + (len(bun_entries) if async_bun else 0)
+        active_results = run_gate_batch(lanes, repo, deadline, holder / "gate-logs", setup_lanes=setup_lanes)
 
         for name, argv in planned:
             if argv is None:
@@ -1203,7 +1303,22 @@ def run_ts_command(cwd: Path, script: str, bound: float) -> tuple[int, str]:
     return code, text + (f"\nstopped after {bound} s\n" if timed_out else "")
 
 
-def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False) -> tuple[int, str, float]:
+def _is_pure_install_step(step: str) -> bool:
+    """Whether a TS_WORKSPACES setup step only installs node_modules (safe to skip when symlinked from a matching tree)."""
+    stripped = step.strip()
+    return stripped.startswith(("bun install ", "npm ci ")) and "&&" not in stripped
+
+
+def _workspace_shares_deps(repo: Path, base: str, directory: str) -> bool:
+    """Whether repo's and base's DIRECTORY install the same dependencies (reuses web_lint_prepush.shares_deps)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import web_lint_prepush  # noqa: PLC0415
+
+    return web_lint_prepush.shares_deps(repo, base, directory)
+
+
+def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False,
+                 skip_install: bool = False) -> tuple[int, str, float]:
     """(exit code, output, seconds) of NAME's setup and typecheck in ROOT; 127 when ROOT lacks the workspace."""
     directory, setup, command, _ = TS_WORKSPACES[name]
     # The SDK's successful standalone check already installed this exact checkout.
@@ -1212,6 +1327,8 @@ def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False) -> t
         sdk_setup = "cd ../../bindings/typescript && npm ci --no-audit --no-fund && npm run build"
         setup = tuple("cd ../../bindings/typescript && npm run build" if step == sdk_setup else step
                       for step in setup)
+    if skip_install:
+        setup = tuple(step for step in setup if not _is_pure_install_step(step))
     cwd = root / directory
     if not (cwd / "package.json").is_file():
         return 127, f"{directory}/package.json is missing\n", 0.0
@@ -1253,7 +1370,8 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
     return "base-red", "red on the base with the same errors (base debt, not this change)"
 
 
-def ts_typecheck_many(root: Path, names: list[str]) -> dict[str, tuple[int, str, float]]:
+def ts_typecheck_many(root: Path, names: list[str], *,
+                      skip_install: set[str] | frozenset[str] = frozenset()) -> dict[str, tuple[int, str, float]]:
     """Run independent workspaces concurrently, but never run two npm installs in the SDK directory.
 
     The frontend imports the local bindings and its setup builds them in place. The standalone
@@ -1275,15 +1393,38 @@ def ts_typecheck_many(root: Path, names: list[str]) -> dict[str, tuple[int, str,
     def run(group: list[str]) -> list[tuple[str, tuple[int, str, float]]]:
         results = []
         for name in group:
+            reuse = name in skip_install
             if name == frontend and results and results[0][0] == bindings and results[0][1][0] == 0:
-                result = ts_typecheck(root, name, bindings_prepared=True)
+                result = ts_typecheck(root, name, bindings_prepared=True, skip_install=reuse)
             else:
-                result = ts_typecheck(root, name)
+                result = ts_typecheck(root, name, skip_install=reuse)
             results.append((name, result))
         return results
 
     with ThreadPoolExecutor(max_workers=min(4, len(groups))) as pool:
         return {name: result for group in pool.map(run, groups) for name, result in group}
+
+
+def _share_base_node_modules(repo: Path, worktree: Path, base: str, names: list[str]) -> set[str]:
+    """Symlink unchanged node_modules from REPO into WORKTREE for base typechecks; returns workspace names reused."""
+    reused: set[str] = set()
+    for name in names:
+        directory = TS_WORKSPACES[name][0]
+        src = repo / directory / "node_modules"
+        dst = worktree / directory / "node_modules"
+        if not src.is_dir() or dst.exists() or not (worktree / directory / "package.json").is_file():
+            continue
+        try:
+            if not _workspace_shares_deps(repo, base, directory):
+                continue
+            dst.symlink_to(src.resolve())
+        except OSError:
+            continue
+        if name == "webviews" and (worktree / directory / "scripts/pages/gen-strings.mjs").is_file():
+            subprocess.run(["bun", "scripts/pages/gen-strings.mjs", "--best-effort"],
+                           cwd=worktree / directory, capture_output=True)
+        reused.add(name)
+    return reused
 
 
 def ts_check(args: argparse.Namespace) -> int:
@@ -1314,7 +1455,8 @@ def ts_check(args: argparse.Namespace) -> int:
                               capture_output=True, text=True, check=False)
         if made.returncode == 0:
             try:
-                based = ts_typecheck_many(worktree, red)
+                reused = _share_base_node_modules(repo, worktree, args.base, red)
+                based = ts_typecheck_many(worktree, red, skip_install=reused)
             finally:
                 # A pool runner keeps its checkout: the base tree (and its installs) goes with this run.
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],

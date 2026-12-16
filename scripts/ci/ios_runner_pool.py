@@ -930,7 +930,7 @@ def live_free(runners: Sequence[Mapping[str, Any]], pool: str, recent: Sequence[
             if pool in {str(item.get("name")) for item in runner.get("labels") or [] if isinstance(item, Mapping)}]
     if not mine:
         raise RuntimeError(f"no runner carries {pool}")
-    idle = pr_runner_pool.live_owned_free(mine, (pool,))
+    idle = pr_runner_pool.live_owned_free(mine, (pool,), packed=False)
     sim_hosts = {runner_host(runner) for runner in mine if runner.get("status") == "online"
                  and (not idle_sim_only or not runner.get("busy")) and SIM_LABEL in pr_runner_pool.runner_labels(runner)}
     holds = [hold(run, (jobs or {}).get(run.get("id")), pool, placements, now) for run in recent]

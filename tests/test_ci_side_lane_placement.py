@@ -1778,11 +1778,14 @@ class SpillToCompatiblePool(unittest.TestCase):
 
     def test_the_starved_light_snapshot_spills_to_the_idle_std_side_runners(self):
         fleet = json.loads(SNAPSHOT.read_text())
-        runners = fleet["runners"]
+        # The std minis' own busy runners are cleared: this checks the spill from the starved light class, and a
+        # busy neighbour on a mini takes its cores and RAM (test_ci_mac_fit.py). One free std runner per mini.
+        runners = [item if LIGHT_SIDE in {entry["name"] for entry in item["labels"]} else {**item, "busy": False}
+                   for item in fleet["runners"]]
         self.assertEqual(fleet["pools"][LIGHT_SIDE]["queued"], 133)
         self.assertEqual(placement.route_label(LIGHT_SIDE, runners), SIDE)
         self.assertEqual(placement._online(LIGHT_SIDE, runners), 3)
-        self.assertEqual(placement.pool.live_owned_free(runners, [LIGHT_SIDE, SIDE]), {LIGHT_SIDE: 0, SIDE: 51})
+        self.assertEqual(placement.pool.live_owned_free(runners, [LIGHT_SIDE, SIDE]), {LIGHT_SIDE: 0, SIDE: 7})
         owned, _, why = placement.decide(env(SIDE_LABEL=LIGHT_SIDE), runners)
         self.assertEqual(owned, JOBS)
         self.assertIn(SIDE, why)

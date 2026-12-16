@@ -1483,15 +1483,50 @@ def iso(moment: dt.datetime) -> str:
     return moment.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def live_owned_free(runners: Sequence[Mapping[str, Any]], labels: Sequence[str]) -> dict[str, int]:
-    """Runners online, not busy and carrying each owned label: its free machines now."""
+# A Mac's budget (RFD 0106 step 9, packing the Macs): a std mini has 14 cores and 48 GiB. A job takes the
+# cores and GiB of its class: a compile or test 8 cores and 16 GiB, a light job 4 and 8. Runners on one mini
+# (`<mini>-glaeda-<K>`) share that budget, so a second compile does not fit beside the first.
+MAC_CORES = 14
+MAC_GIB = 48
+JOB_SIZE = {"heavy": (8, 16), "light": (4, 8)}
+
+
+def job_size(names: Collection[str]) -> tuple[int, int]:
+    """The (cores, GiB) a job on a runner with these labels takes."""
+    return JOB_SIZE["light" if any("light" in name for name in names) else "heavy"]
+
+
+def live_owned_free(runners: Sequence[Mapping[str, Any]], labels: Sequence[str], *, packed: bool = True) -> dict[str, int]:
+    """Runners online, not busy and carrying each owned label, that their Mac has the cores and RAM to run a job on.
+
+    A runner counts while the cores and GiB its busy neighbours on the same mini leave cover a job of its
+    label's class; a runner alone on its host always counts. `packed=False` counts every idle runner (the iOS
+    pool, whose runners drive simulators, not a Mac's cores).
+    """
     free = {label: 0 for label in labels}
+    used: dict[str, tuple[int, int]] = {}
+    for runner in runners:
+        member = runner_member(str(runner.get("name") or "")) if packed else ""
+        if member and runner.get("status") == "online" and runner.get("busy"):
+            cores, gib = job_size(runner_labels(runner))
+            before = used.get(member, (0, 0))
+            used[member] = (before[0] + cores, before[1] + gib)
+    taken: dict[tuple[str, str], tuple[int, int]] = {}
     for runner in runners:
         if runner.get("status") != "online" or runner.get("busy"):
             continue
+        member = runner_member(str(runner.get("name") or "")) if packed else ""
         for label in labels:
-            if carries_office_pool_label(runner, label):
-                free[label] += 1
+            if not carries_office_pool_label(runner, label):
+                continue
+            if member:
+                cores, gib = job_size((label,))
+                spent = taken.get((member, label), (0, 0))
+                have = used.get(member, (0, 0))
+                if have[0] + spent[0] + cores > MAC_CORES or have[1] + spent[1] + gib > MAC_GIB:
+                    continue
+                taken[(member, label)] = (spent[0] + cores, spent[1] + gib)
+            free[label] += 1
     return free
 
 
@@ -1501,7 +1536,8 @@ def idle_placement(runners: Sequence[Mapping[str, Any]], label: str, jobs: Seque
     The no-queue rule for jobs placed on an owned label as they start: the light
     side lanes here (light_side_lanes()), and the macOS jobs of a side-lane
     workflow, which has no picker (side_lane_placement.py). The rest keep their
-    fallback.
+    fallback. An idle runner counts only while its Mac has the cores and RAM
+    for the job (live_owned_free()).
     """
     if not label:
         return ()
