@@ -251,6 +251,20 @@ struct RemoteLayerFenceComparisonTests {
         inbox.take(through: 3).forEach { RemoteLayerFenceInbox.release($0.port) }
     }
 
+    /// Core Animation keeps the block until the transaction commits: it must be passed as escaping (a non-escaping one
+    /// trapped the first live resize that used it, 2026-12-15).
+    @Test func aBlockForAfterTheCommitRunsOnceTheRealTransactionCommits() async throws {
+        var ran = 0
+        CATransaction.begin()
+        #expect(RemoteLayerSharedFences.afterCommit { ran += 1 })
+        #expect(ran == 0)
+        CATransaction.commit()
+        // An implicit transaction around the test's commits it with the rest.
+        CATransaction.flush()
+        try await RemoteLayerPaneSessionTests.until { ran == 1 }
+        #expect(ran == 1)
+    }
+
     /// The default in a live resize: cmux's real commit (Core Animation's post-commit handler) gets one wait, to the vsync
     /// that commit makes less the margin, then lets the commit go if a fence still holds it; a split moved has only the
     /// helper's deadline.
@@ -268,6 +282,7 @@ struct RemoteLayerFenceComparisonTests {
         #expect(resizing.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), liveResize: true, stamp: stamp) == 1)
         #expect(resizing.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), liveResize: true, stamp: stamp) == 2)
         CATransaction.commit()
+        CATransaction.flush()
         // The backstop's deadline (50 ms) and the commit's own (within a frame).
         try await RemoteLayerPaneSessionTests.until { clock.sleeperCount == 2 }
         let wait = clock.now.duration(to: clock.sleeperDeadlines.min()!)
@@ -279,6 +294,7 @@ struct RemoteLayerFenceComparisonTests {
         CATransaction.begin()
         #expect(resizing.fence(from: context, deadline: RemoteLayerPaneFencesTests.deadline(), liveResize: false, stamp: stamp) == 3)
         CATransaction.commit()
+        CATransaction.flush()
         #expect(clock.sleeperCount == 1)
         clock.advance(by: .nanoseconds(Int64(period)))
         #expect(context.invalidated.withLock { $0 } == 1)

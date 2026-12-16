@@ -96,7 +96,9 @@ final class RemoteLayerSharedFences {
         let selector = #selector(RemoteLayerTransactionMethods.addCommitHandler(_:forPhase:))
         let type: AnyClass = CATransaction.self
         guard let method = class_getClassMethod(type, selector) else { return false }
-        typealias Add = @convention(c) (AnyClass, Selector, @convention(block) () -> Void, UInt32) -> Void
+        // Escaping: Core Animation keeps the block until the commit (a parameter of a function type is non-escaping by
+        // default, and Swift traps when Core Animation keeps a non-escaping block past the call).
+        typealias Add = @convention(c) (AnyClass, Selector, @escaping @convention(block) () -> Void, UInt32) -> Void
         let add = unsafeBitCast(method_getImplementation(method), to: Add.self)
         add(type, selector, { MainActor.assumeIsolated { body() } }, postCommit)  // main-proof: the main thread's transaction commits on it
         return true
