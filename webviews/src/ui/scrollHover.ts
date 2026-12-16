@@ -16,7 +16,6 @@ export type PointerPlace = { x: number; y: number };
 let last: PointerPlace | undefined;
 let installedOn: Document | undefined;
 const wheelListeners = new Set<(target: EventTarget | null) => void>();
-const scrollListeners = new Set<(target: EventTarget | null) => void>();
 
 function install(doc: Document) {
   if (installedOn === doc) return;
@@ -36,14 +35,6 @@ function install(doc: Document) {
     (event) => {
       // A copy: a card's listener may unsubscribe (unmount) while the wheel is handled.
       for (const listener of Array.from(wheelListeners)) listener(event.target);
-    },
-    { capture: true, passive: true },
-  );
-  doc.addEventListener(
-    "scroll",
-    (event) => {
-      // Capture reaches every scrollable container (scrollbar drags, PageDown, Space, programmatic scroll).
-      for (const listener of Array.from(scrollListeners)) listener(event.target);
     },
     { capture: true, passive: true },
   );
@@ -81,17 +72,9 @@ export function onWheel(listener: (target: EventTarget | null) => void): () => v
   return () => wheelListeners.delete(listener);
 }
 
-/** Calls `listener` with the target of every scroll event on the page (scrollbar drag, PageDown, etc.). */
-export function onScroll(listener: (target: EventTarget | null) => void): () => void {
-  trackPointerRest();
-  scrollListeners.add(listener);
-  return () => scrollListeners.delete(listener);
-}
-
 /** @internal Tests: forget the pointer and the document. */
 export function resetPointerRestForTests() {
   last = undefined;
   installedOn = undefined;
   wheelListeners.clear();
-  scrollListeners.clear();
 }

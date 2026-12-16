@@ -5,10 +5,9 @@
 // touchpad scroll puts the card away at once, and a link sliding under a still pointer opens
 // nothing until the pointer moves on it (ui/scrollHover.ts).
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type PointerEvent } from "react";
-import { HOVER_INTENT, HoverBridge, hoverCardGroup, type HoverBridgeGroup, type Point } from "../../../ui/hoverIntent";
+import { HOVER_INTENT, HoverBridge, type Point } from "../../../ui/hoverIntent";
 import {
   movedFrom,
-  onScroll,
   onWheel,
   pointerPlace,
   slidUnderStillPointer,
@@ -57,32 +56,17 @@ function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => vo
     if (event.relatedTarget !== null || card()?.contains(document.activeElement)) return;
     end();
   };
-  const onKeyDown = (event: globalThis.KeyboardEvent) => {
-    if (event.key !== "Escape") return;
-    end();
-  };
   document.addEventListener("pointerout", onOut, true);
-  document.addEventListener("keydown", onKeyDown, true);
   view?.addEventListener("blur", end);
   return () => {
     document.removeEventListener("pointerout", onOut, true);
-    document.removeEventListener("keydown", onKeyDown, true);
     view?.removeEventListener("blur", end);
   };
 }
 
-export interface HoverCardOptions {
-  /** Dismiss the hover card (or cancel a pending dwell) when the trigger is pressed. Default true. */
-  dismissOnPress?: boolean;
-  /** Shared handover group; defaults to the page-wide `hoverCardGroup`. */
-  group?: HoverBridgeGroup;
-}
-
 /// `dwell`: the pointer rest before it opens (the hover-card dwell; an icon-only control whose
 /// card replaces its tooltip waits the tooltip delay).
-export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, options?: HoverCardOptions) {
-  const dismissOnPress = options?.dismissOnPress ?? true;
-  const group = options?.group ?? hoverCardGroup;
+export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell) {
   const [open, setOpen] = useState(false);
   /// The card's Open in menu is open: the card stays until it closes.
   const menuOpen = useRef(false);
@@ -109,7 +93,6 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, options?: H
   bridge.current ??= new HoverBridge({
     dwell,
     grace: HOVER_INTENT.cardGrace,
-    group,
     open: () => {
       setOpen(true);
       // A card whose Open in menu is open stays, as it does for the pointer.
@@ -219,7 +202,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, options?: H
     () => () => {
       stopWatching();
       stopEndWatch();
-      bridge.current?.dispose();
+      bridge.current?.stop();
     },
     [],
   );
@@ -229,7 +212,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, options?: H
   // for the pointer to move again.
   useEffect(() => {
     trackPointerRest();
-    const dismissOnScroll = (target: EventTarget | null) => {
+    return onWheel((target) => {
       const state = bridge.current;
       // Most chips have nothing open and no pointer: they skip the card lookup.
       if (!state || menuOpen.current || !(state.open || onTrigger.current)) return;
@@ -239,13 +222,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, options?: H
       stopEndWatch();
       state.stop();
       setOpen(false);
-    };
-    const stopWheel = onWheel(dismissOnScroll);
-    const stopScroll = onScroll(dismissOnScroll);
-    return () => {
-      stopWheel();
-      stopScroll();
-    };
+    });
   }, []);
 
   // Stable across renders, so a caller's Escape listener can depend on it.
@@ -258,7 +235,6 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, options?: H
       onPointerEnter: (event: PointerEvent<HTMLElement>) => enter("trigger", event),
       onPointerMove: move,
       onPointerLeave: (event: PointerEvent<HTMLElement>) => leave("trigger", event),
-      ...(dismissOnPress ? { onPointerDown: () => dismissNow() } : {}),
       onFocus: (event: FocusEvent<HTMLElement>) => {
         trigger.current = event.currentTarget;
         watch();
