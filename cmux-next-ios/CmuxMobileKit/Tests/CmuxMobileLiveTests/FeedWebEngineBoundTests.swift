@@ -82,11 +82,25 @@ import UIKit
     /// Waits up to `seconds` for `done`, checking it every display frame (laying `window` out first when given).
     /// The bound counts time the test process was awake (``AwakeDeadline``): a stall of the whole process does not
     /// spend it.
-    static func wait(seconds: Double, in window: UIWindow? = nil, until done: () -> Bool) async {
+    ///
+    /// With `progress`, `seconds` bounds a wait that makes none: the budget starts over whenever the value it
+    /// returns changes (a web view made, a drawing shown), so a loaded runner that is slow but moving is not given
+    /// up on, and one that stopped is (after `seconds`, or ten times it at most in all).
+    static func wait(seconds: Double, in window: UIWindow? = nil, progress: (() -> AnyHashable)? = nil,
+                     until done: () -> Bool) async {
         var deadline = AwakeDeadline(.seconds(seconds))
-        while deadline.hasTimeLeft() {
+        var ceiling = AwakeDeadline(.seconds(seconds * 10))
+        var seen = progress?()
+        while deadline.hasTimeLeft(), progress == nil || ceiling.hasTimeLeft() {
             window?.layoutIfNeeded()
             if done() { return }
+            if let progress {
+                let now = progress()
+                if now != seen {
+                    seen = now
+                    deadline = AwakeDeadline(.seconds(seconds))
+                }
+            }
             if let window { await frames(window, 1) } else { try? await Task.sleep(for: .milliseconds(16)) } // test: one display frame between two looks
         }
     }

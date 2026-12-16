@@ -224,10 +224,9 @@ struct ConversationCellPartsTests {
                 info: ConversationInfo(id: "c", title: "Lawrence", kind: group ? .group : .direct, participants: people),
                 meID: "me", lagged: false
             ))
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !(store.hasLoadedNewest && cells().count == messages.count), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-                controller.view.layoutIfNeeded()
+            try await waitUntil("the transcript to show its messages") {
+                self.controller.view.layoutIfNeeded()
+                return store.hasLoadedNewest && self.cells().count == messages.count
             }
             try #require(cells().count == messages.count, "the transcript shows the messages")
         }

@@ -34,7 +34,10 @@ extension FeedWebEngineBoundTests {
         let mine = NSHashTable<WebMarkdownUIView>.weakObjects()
         // A screen down, so blocks above and below are near: the renderer lends its whole cap.
         scroller.setContentOffset(CGPoint(x: 0, y: 874), animated: false)
-        await Self.wait(seconds: 15, in: window) {
+        await Self.wait(seconds: 15, in: window, progress: {
+            AnyHashable([mine.allObjects.filter(\.isShowing).count, Self.blocks(in: scroller, window).onScreen.filter(\.isPainted).count,
+                         places.heldCount])
+        }) {
             Self.webHosts(in: scroller).forEach(mine.add)
             let shown = Self.blocks(in: scroller, window).onScreen
             return !shown.isEmpty && shown.allSatisfy(\.isPainted) && mine.allObjects.filter(\.isShowing).count >= Self.bound
