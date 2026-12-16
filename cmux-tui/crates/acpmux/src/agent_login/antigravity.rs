@@ -48,11 +48,7 @@ pub(super) fn sign_out_in(cli: &Cli, home: Option<&Path>) -> Result<(), LoginErr
 }
 
 /// Arguments for `agy acp --login`, adding `--gemini-dir <store>` when isolated.
-pub(super) fn login_args<'a>(
-    cli: &Cli,
-    home: Option<&Path>,
-    store_arg: &'a str,
-) -> Vec<&'a str> {
+pub(super) fn login_args<'a>(cli: &Cli, home: Option<&Path>, store_arg: &'a str) -> Vec<&'a str> {
     if home.is_some() || cli.var("GEMINI_HOME").is_some() {
         vec!["acp", "--login", "--gemini-dir", store_arg]
     } else {

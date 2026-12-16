@@ -1701,7 +1701,10 @@ pub async fn sign_out_in(cli: &Cli, agent: Agent, home: Option<&Path>) -> Result
         return antigravity::sign_out_in(cli, home);
     }
     let Some(args) = logout_args(agent) else {
-        return Err(LoginError::new(reason::UNSUPPORTED, format!("{} has no sign-out here", agent.name())));
+        return Err(LoginError::new(
+            reason::UNSUPPORTED,
+            format!("{} has no sign-out here", agent.name()),
+        ));
     };
     let mut cli = cli.clone();
     if let Some(home) = home {

@@ -71,11 +71,20 @@ fn enrich_route_view(
         routes::RouteKind::DirectSubscription => {
             if let Some(home) = route.file.account_home.as_deref() {
                 let path = Path::new(home);
-                let login = if route.serves("codex") && !route.serves("claude") && !route.serves("antigravity") {
+                let login = if route.serves("codex")
+                    && !route.serves("claude")
+                    && !route.serves("antigravity")
+                {
                     Some(super::accounts::codex_login(path))
-                } else if route.serves("claude") && !route.serves("codex") && !route.serves("antigravity") {
+                } else if route.serves("claude")
+                    && !route.serves("codex")
+                    && !route.serves("antigravity")
+                {
                     Some(super::accounts::claude_login(Some(path)))
-                } else if route.serves("antigravity") && !route.serves("codex") && !route.serves("claude") {
+                } else if route.serves("antigravity")
+                    && !route.serves("codex")
+                    && !route.serves("claude")
+                {
                     Some(super::accounts::antigravity_login(Some(path)))
                 } else {
                     None

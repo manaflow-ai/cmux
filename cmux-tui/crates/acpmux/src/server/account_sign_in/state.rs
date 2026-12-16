@@ -415,11 +415,8 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 /// The route `account` binds a chat to: none for its family's own login (the chat goes back to
 /// its default), else the account's own id (a route).
 pub fn route_of_account(account: &str) -> Option<String> {
-    let own = [
-        crate::routes::CODEX_LOGIN_ROUTE_ID,
-        life::CLAUDE_LOGIN_ID,
-        life::ANTIGRAVITY_LOGIN_ID,
-    ];
+    let own =
+        [crate::routes::CODEX_LOGIN_ROUTE_ID, life::CLAUDE_LOGIN_ID, life::ANTIGRAVITY_LOGIN_ID];
     (!own.contains(&account) && !READINESS_FAMILIES.iter().any(|(f, _)| *f == account))
         .then(|| account.to_owned())
 }

@@ -435,7 +435,10 @@ pub(super) fn builtin_fallback_id(
                 .as_deref()
                 .map(PathBuf::from)
                 .or_else(crate::route_shadow::codex_base);
-            folder.as_deref().is_some_and(|p| codex_login(p).signed_in).then_some(routes::CODEX_LOGIN_ROUTE_ID)
+            folder
+                .as_deref()
+                .is_some_and(|p| codex_login(p).signed_in)
+                .then_some(routes::CODEX_LOGIN_ROUTE_ID)
         }
         "claude"
             if excluded_id != CLAUDE_LOGIN_ID

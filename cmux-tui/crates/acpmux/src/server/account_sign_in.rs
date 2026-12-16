@@ -1040,8 +1040,10 @@ fn fallback_default_in_config(
     let builtin_excluded = crate::route_account::is_builtin_login_route_id(excluded_id);
     let was_global_default = bindings.global.as_deref() == Some(excluded_id);
     if !force_was_default {
-        let builtin_active = super::accounts::builtin_enabled(dir.as_deref(), &bindings, excluded_id);
-        let was_default = super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
+        let builtin_active =
+            super::accounts::builtin_enabled(dir.as_deref(), &bindings, excluded_id);
+        let was_default =
+            super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
         if !was_default {
             if was_global_default {
                 let _ = routes::set_default_binding(config, "global", None);

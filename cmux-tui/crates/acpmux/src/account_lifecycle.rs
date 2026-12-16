@@ -393,11 +393,11 @@ pub fn credential_ms(store: &std::path::Path) -> Option<u64> {
         store.join("antigravity-cli/antigravity-oauth-token"),
         store.join("antigravity-acp/acp_token.json"),
     ]
-        .iter()
-        .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
-        .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .max()
+    .iter()
+    .filter_map(|p| std::fs::metadata(p).ok()?.modified().ok())
+    .filter_map(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+    .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    .max()
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -1201,7 +1201,9 @@ pub(crate) fn remove_with<T, E>(
 ) -> Result<(String, T), E> {
     let _guard = lock_route_files(dir).map_err(&route_error)?;
     let route = find(dir, id).map_err(&route_error)?;
-    if route.path.as_os_str().is_empty() || crate::route_account::is_builtin_login_route_id(&route.id) {
+    if route.path.as_os_str().is_empty()
+        || crate::route_account::is_builtin_login_route_id(&route.id)
+    {
         return Err(route_error(RouteError::BadParams("built-in routes cannot be removed".into())));
     }
     if instance.is_some_and(|expected| route.file.credential_instance.as_deref() != Some(expected))
@@ -1287,7 +1289,11 @@ fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root:
     } else if route.file.families.is_empty() {
         true
     } else {
-        route.file.families.iter().any(|family| crate::route_account::home_signed_in(family, home_path))
+        route
+            .file
+            .families
+            .iter()
+            .any(|family| crate::route_account::home_signed_in(family, home_path))
     };
     if signed_in {
         return;
