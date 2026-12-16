@@ -42,6 +42,18 @@ struct RemoteLayerCommitSendTests {
         #expect(sent.widths == [3, 4])
     }
 
+    @Test func inThePostCommitPhaseTheSizeGoesAfterTheCommit() {
+        let sent = Sent()
+        let commits = RemoteLayerCommitSend { sent.widths.append($0.width) }
+        commits.sends = true
+        commits.phase = RemoteLayerCommitSend.postCommit
+        CATransaction.begin()
+        #expect(commits.hold(Self.geometry(1)))
+        #expect(commits.hold(Self.geometry(2)))
+        commit()
+        #expect(sent.widths == [2])
+    }
+
     @Test func theEndOfTheLiveResizeSendsWhatIsHeld() {
         let sent = Sent()
         let commits = RemoteLayerCommitSend { sent.widths.append($0.width) }
