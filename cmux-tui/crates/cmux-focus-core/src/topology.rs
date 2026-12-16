@@ -208,7 +208,7 @@ impl Topology {
     }
 
     pub fn pane(&self, id: &str) -> Option<&Pane> {
-        self.panes_by_id.get(id).and_then(|&index| self.panes.get(index))
+        self.panes_by_id.get(id).map(|&index| &self.panes[index])
     }
 
     pub fn contains_pane(&self, id: &str) -> bool {
@@ -221,10 +221,7 @@ impl Topology {
 
     /// Pane and tab holding the tab with this id.
     pub fn location_of_tab(&self, id: &str) -> Option<(String, String)> {
-        self.tabs_by_id
-            .get(id)
-            .and_then(|&(pane, _)| self.panes.get(pane))
-            .map(|p| (p.id.clone(), id.to_owned()))
+        self.tabs_by_id.get(id).map(|&(pane, _)| (self.panes[pane].id.clone(), id.to_owned()))
     }
 
     /// Pane and tab showing this daemon surface.
@@ -245,13 +242,11 @@ impl Topology {
     /// falling back to a pane-local scan only when duplicate tab ids exist across panes.
     pub fn tab_in_pane(&self, pane: &str, tab: &str) -> Option<&Tab> {
         let &(tab_pane, tab_idx) = self.tabs_by_id.get(tab)?;
-        if let Some(model) = self.panes.get(tab_pane)
-            && model.id == pane
-        {
-            return model.tabs.get(tab_idx);
+        if self.panes[tab_pane].id == pane {
+            return self.panes[tab_pane].tabs.get(tab_idx);
         }
         let &pane_idx = self.panes_by_id.get(pane)?;
-        self.panes.get(pane_idx)?.tab(tab)
+        self.panes[pane_idx].tab(tab)
     }
 
     /// O(1) lookup of `pane`'s currently selected tab via the topology indexes.
@@ -267,7 +262,7 @@ impl Topology {
     }
 
     fn selected_tab_at(&self, pane_idx: usize) -> Option<&Tab> {
-        let model = self.panes.get(pane_idx)?;
+        let model = &self.panes[pane_idx];
         let selected = model.selected.as_deref()?;
         if model.tabs.len() <= 8 {
             return model.tab(selected);
@@ -278,10 +273,8 @@ impl Topology {
 
     /// Selects `tab` in `pane` in this copy (the applier makes it real).
     pub fn select(&mut self, tab: &str, pane: &str) {
-        if let Some(&index) = self.panes_by_id.get(pane)
-            && let Some(model) = self.panes.get_mut(index)
-        {
-            match &mut model.selected {
+        if let Some(&index) = self.panes_by_id.get(pane) {
+            match &mut self.panes[index].selected {
                 Some(selected) => tab.clone_into(selected),
                 slot => *slot = Some(tab.to_owned()),
             }
