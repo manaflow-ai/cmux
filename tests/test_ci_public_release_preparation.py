@@ -464,3 +464,19 @@ class TagPreparedReuseBridge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReleaseWarmDerivedDataAndCacheTests(unittest.TestCase):
+    def test_build_app_release_wires_persistent_slot_and_compilation_cache_with_retry(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        steps = doc["jobs"]["build-sign-notarize"]["steps"]
+        build_step = next(step for step in steps if step.get("name") == "Build app (Release)")
+        script = build_step["run"]
+        self.assertIn("CMUX_DERIVED_DATA_SLOT", script)
+        self.assertIn("scripts/ci/apfs_clone.py", script)
+        self.assertIn("scripts/ci/fleet-compilation-cache.sh", script)
+        self.assertIn("CMUX_FLEET_CAS_DERIVED_DATA", script)
+        self.assertIn('COMPILATION_CACHE_ENABLE_CACHING="$caching"', script)
+        self.assertIn("run_build YES", script)
+        self.assertIn("run_build NO", script)
+        self.assertIn("name '*.app' -exec rm -rf", script)
