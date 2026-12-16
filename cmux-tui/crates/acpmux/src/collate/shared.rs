@@ -457,7 +457,7 @@ fn run_kept_with_slot(
     #[cfg(unix)]
     limit_cpu(env_u64(SCAN_CPU_ENV, DEFAULT_SCAN_CPU_S));
     let mut cmd = Command::new(program);
-    cmd.args(args).current_dir(cwd).env("PATH", path_env).env(DONE_ENV, "1");
+    cmd.args(args).current_dir(cwd).env("PATH", path_env).env(DONE_ENV, "1").stdin(Stdio::null());
     #[cfg(unix)]
     {
         use std::os::fd::AsFd;
