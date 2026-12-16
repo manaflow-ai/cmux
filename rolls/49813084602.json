@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49813084602",
+  "recorded_at": "2026-12-16T14:12:34Z",
+  "reason": "cmux-tui d7977f0d3741 changes the image's cmux-tui (pinned 22d00b82cec2)",
+  "dry_run": false,
+  "cmux_tui": "d7977f0d374151ef96e3672cd8647f93c7ec754b",
+  "fixes": [
+    {
+      "sha": "d7977f0d374151ef96e3672cd8647f93c7ec754b",
+      "mergedAt": "2026-12-16T13:46:58Z",
+      "subject": "acpmux: a daemon whose home is gone removes its own login-session job (#85646)"
+    },
+    {
+      "sha": "7bd00eb5cbd310358bc8e63b06426d0d1d20a85d",
+      "mergedAt": "2026-12-16T05:33:14-08:00",
+      "subject": "terminal_respawn: a parked tab whose start fails keeps its folder line; guard test for the kept directory (#85372)"
+    },
+    {
+      "sha": "56c2b2258dfdee1048b5c8557d00162c5cfa94be",
+      "mergedAt": "2026-12-16T13:32:21Z",
+      "subject": "acpmux: a shell reading stdin names no program from its arguments (#85678)"
+    },
+    {
+      "sha": "5edf765f926dd695b3bef64639694ac8a390b1d6",
+      "mergedAt": "2026-12-16T05:07:56-08:00",
+      "subject": "acpmux: every agent's checklist calls are dropped by one rule, Antigravity's update_steps among them (#85500)"
+    },
+    {
+      "sha": "ea4b8bd0eda36ee2b6fc04c58c7ebe32ce2b7e83",
+      "mergedAt": "2026-12-16T13:01:27Z",
+      "subject": "care: back the next pass off when one freed nothing (#85439)"
+    },
+    {
+      "sha": "abfec4a416a5199e005edaa841abb8714217be5f",
+      "mergedAt": "2026-12-16T12:58:41Z",
+      "subject": "refactor(cmux-tui): move the run modes out of main.rs into run_modes.rs (#85428)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T14:12:34Z",
+    "snapshot_id": "sh-7e7bf2676797445a8318d734a1468186",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49813084602): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "921d0206068e8eac253933343dab715a77fe9c6c",
+    "image": "cloud-native-auto-d7977f0d-49813084602-1",
+    "revision": "ci-49813084602-1",
+    "at": "2026-12-16T14:12:34Z"
+  },
+  "rolled_back": false
+}
