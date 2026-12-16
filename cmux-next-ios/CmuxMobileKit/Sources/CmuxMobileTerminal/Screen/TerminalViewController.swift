@@ -2233,7 +2233,35 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// document is measured again, and the offset moves by as much as those rows moved in
     /// it, under the finger. The still over them moves the same way and goes once a frame of
     /// the new rows covers the page.
-    private func placeRebuiltRows() {
+    private func placeRebuiltRows(atReport: Bool = false) {
+        let total = scrollbar.total
+        // The reader's rows, by their own text. Every row of the replay is read once (the whole-screen
+        // read, as `restoreReadingMark` reads it: a row read alone is addressable only near the screen,
+        // and a reader is seldom there).
+        var byText: TerminalScrollModel.Anchor?
+        if let rebuild, !model.isTUI, cell.height > 0 {
+            let screen = surface.screenRows()
+            if let mark = readingMark {
+                let reader = rowReader
+                let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
+                if let hit = placed.find(totalRows: total, rowText: { row in
+                    if let screen, row < screen.count { return screen.rows[row] }
+                    return reader.text(TerminalAbsoluteRow(row))
+                }), hit.byText {
+                    byText = hit.anchor
+                }
+            }
+            if byText == nil, atReport, let screen, screen.count > total {
+                // The terminal holds rows this report does not count: it was taken inside the replay
+                // and is heard after its last batch (reports come from the renderer's thread, in no
+                // order with the feed's batches). The reader's rows are past its count, and the rows
+                // counted from the end would be counted from the wrong end: a page flung up from the
+                // newest rows went 247 rows further up mid-deceleration (2,175 rows -> 3,928 of the
+                // replay's 4,175). The replay's own report is the next one (`armReportFallback` if none).
+                probeNote("a report from inside the replay (\(total) of \(screen.count) rows): the rows wait for the next one")
+                return
+            }
+        }
         rebuildAwaitsReport = false
         readingMarkAwaitsReport = false
         guard let rebuild else { return }
@@ -2247,24 +2275,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             updateDocument()
             return
         }
-        let total = scrollbar.total
-        // By the distance from the end, then by the rows' own text. Every row of the replay is
-        // read once (the whole-screen read, as `restoreReadingMark` reads it: a row read alone is
-        // addressable only near the screen, and a reader is seldom there).
+        // By the distance from the end, or where their text was found.
         var rowShift = total - rebuild.total
         var found = "by the end"
-        if let mark {
-            let reader = rowReader
-            let screen = surface.screenRows()
-            let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
-            if let hit = placed.find(totalRows: total, rowText: { row in
-                if let screen, row < screen.count { return screen.rows[row] }
-                return reader.text(TerminalAbsoluteRow(row))
-            }), hit.byText {
-                // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
-                rowShift = hit.anchor.row - (rebuild.readerRow ?? mark.row)
-                found = "by text"
-            }
+        if let byText, let mark {
+            // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
+            rowShift = byText.row - (rebuild.readerRow ?? mark.row)
+            found = "by text"
         }
         let offsetBefore = scrollView.contentOffset.y
         let topRow = rebuild.document.row(atContentY: max(0, offsetBefore), cellHeight: cell.height)
@@ -2589,7 +2606,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         }
         let restoring = readingMarkAwaitsReport
         if rebuildAwaitsReport {
-            placeRebuiltRows()
+            placeRebuiltRows(atReport: true)
         } else {
             if restoring { restoreReadingMark() }
             updateDocument()
