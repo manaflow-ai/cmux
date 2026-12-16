@@ -491,17 +491,15 @@ pub fn mcp_list() -> Value {
     json!({ "tools": tools })
 }
 
-/// The instructions an agent gets with the server (MCP `instructions`).
+/// The instructions an agent gets with the server (MCP `instructions`): what the tools are and do,
+/// not how to work (Leo, 2026-12-16: "i dont want to have embarassing useless prompts in our app").
 pub const INSTRUCTIONS: &str = "cmux Computer Use is built in (nothing to install; `machine` reaches \
-your other machines). Tool names here are short: call the listed tool ending in that name. Each call \
-is a model turn: use the fewest. A window_id can be a window title or app name; each action returns \
-what changed and a screenshot: never look to check one. When the task names a window and its \
-controls, first call one batch whose steps name elements by target {role, label}, not get_ui_tree; \
-look first only if you cannot name a control. Menu commands are in the tree's menu bar. \"No change\" \
-means it did nothing: try another way. Act in the background; use delivery foreground only when \
-status says the person allowed it, for a system-wide shortcut or to show them a window. If refused, \
-take the setup step it names, else call status and tell the person which Settings > Computer Use \
-setting allows it; never change it yourself.";
+your other machines). Tool names here are short: call the listed tool ending in that name. A \
+window_id can be a window title or app name. Each action returns what changed and a screenshot; \
+\"No change\" means it did nothing. batch runs several steps in one call and names elements by \
+target {role, label}; get_ui_tree lists them, with menu commands in its menu bar. Actions run in the \
+background; delivery foreground needs the person's permission, which status shows. A refusal names \
+the setup step or the Settings > Computer Use setting that allows it.";
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]
