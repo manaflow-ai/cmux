@@ -678,8 +678,11 @@ public struct WorkspacesList: View {
     private func list(_ inbox: WorkspaceInbox) -> some View {
         WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
                              membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
-            // Under the bars, as the Feed's list: UIKit insets the content by them.
-            .ignoresSafeArea(.container, edges: .vertical)
+            // Under the bars, as the Feed's list: UIKit insets the content by them. Under the
+            // keyboard too: the list's bottom inset follows it (`WorkspacesListController.setBottomRoom`),
+            // so the keyboard never resizes the list (a resize in its spring drew the rows 164 pt up
+            // as search opened on iOS 27).
+            .ignoresSafeArea(edges: .vertical)
             .overlay(alignment: .topLeading) { closeAnchor }
             .overlay {
                 // Loading with no Mac line yet: the page's one skeleton (`content`) covers the list.
