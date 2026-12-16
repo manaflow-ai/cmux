@@ -143,7 +143,10 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     func didShow() {
         sendTopology()
         layoutView.syncWithModel()
-        repairIfEmpty(); isParked = false // a new empty workspace opens its composer once a window shows it
+        repairIfEmpty() // a new empty workspace opens its composer once a window shows it
+        // Keep a cold workspace parked through the first frame. Its pane presence callback can otherwise
+        // spend the switch turn constructing the selected surface before the new root has painted.
+        AfterFrameCommit().run { [weak self] in self?.isParked = false }
     }
 
     /// `parked`: mounted beside the shown workspace (`sidebar.multiView`), so its first apply sends the window no topology.
