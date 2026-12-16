@@ -1783,22 +1783,38 @@ export class SettingsStore {
       ...captureKeys(this.getSnapshot(), linked),
       ...(options.themes ? captureThemes(this.getSnapshot()) : []),
     ];
-    const before = read();
+    // A second fast change of the same row while this row's step is still open takes that step
+    // over: it starts from the older step's "before", and the older step records nothing, so
+    // one gesture's quick changes are one undo step.
+    const id = linked.join("\n");
+    const older = this.openSteps.get(id);
+    if (older) older.absorbed = true;
+    // It also keeps the older step's history head, so the older write's own entry (when it went
+    // out before this one overtook it) is part of the step.
+    const headRead = older?.head ?? this.durableHead();
+    const step: OpenStep = { before: older?.before ?? read(), head: headRead, absorbed: false };
+    this.openSteps.set(id, step);
     afterBefore?.();
-    // Writes made while the head is read (a card's write the shown value set off) are sent after
-    // it, so the step's own history entries all come after its head, as when nothing showed early.
-    const headRead = this.durableHead();
-    this.headRead = headRead;
-    const head = await headRead;
-    if (this.headRead === headRead) this.headRead = null;
-    this.tracking += 1;
     let result: T;
+    let head: number | null;
     try {
-      result = await work();
+      // Writes made while the head is read (a card's write the shown value set off) are sent
+      // after it, so the step's own history entries all come after its head, as when nothing
+      // showed early.
+      this.headRead = headRead;
+      head = await headRead;
+      if (this.headRead === headRead) this.headRead = null;
+      this.tracking += 1;
+      try {
+        result = await work();
+      } finally {
+        this.tracking -= 1;
+      }
     } finally {
-      this.tracking -= 1;
+      if (this.openSteps.get(id) === step) this.openSteps.delete(id);
     }
-    const changes = diff(before, read());
+    if (step.absorbed) return result;
+    const changes = diff(step.before, read());
     if (changes.length > 0)
       this.appearance.record({
         label: options.label ?? changeLabel(this.getSnapshot(), changes[0]!.after),
@@ -2228,6 +2244,8 @@ export class SettingsStore {
   /** Per lane: the newest staged write. One that waited behind its lane and is no longer the newest
    * is never sent: the newer one says the same row's last word. */
   private readonly newestInLane = new Map<string, number>();
+  /** Appearance steps not recorded yet, by the keys they track (trackAppearance). */
+  private readonly openSteps = new Map<string, OpenStep>();
 
   /** Shows `write` now (synchronously) and returns its handle; null when cmux is not connected. */
   private stage(write: Write): Staged | null {
@@ -2276,7 +2294,9 @@ export class SettingsStore {
       };
     }
     const lane = laneOf(write);
-    const turn = this.lanes.get(lane);
+    // A row's write goes after the row's earlier writes and after a Reset All made before it;
+    // Reset All goes after every write made before it.
+    const turns = lane === "*" ? [...this.lanes.values()] : [this.lanes.get(lane), this.lanes.get("*")];
     let done!: () => void;
     const mine = new Promise<void>((resolve) => (done = resolve));
     this.lanes.set(lane, mine);
@@ -2284,14 +2304,13 @@ export class SettingsStore {
       done();
       if (this.lanes.get(lane) === mine) this.lanes.delete(lane);
     };
-    if (turn) await turn;
+    // Awaited only when there is something to wait for: the first write goes in this tick.
+    const waits = turns.filter((turn): turn is Promise<void> => turn !== undefined);
+    if (waits.length > 0) await Promise.all(waits);
     while (this.headRead) await this.headRead;
-    if (this.disposed) {
-      leave();
-      return { ok: true };
-    }
-    if (this.newestInLane.get(lane) !== staged.seq && write.kind !== "resetAll") {
-      // A newer write of this row was made while this one waited: it is the one that goes.
+    if (this.overtaken(staged)) {
+      // A newer write of this row (or a Reset All) was made while this one waited: it is the one
+      // that goes, and this value would only show again under it.
       leave();
       this.unstage(staged);
       return { ok: true };
@@ -2313,7 +2332,9 @@ export class SettingsStore {
     }
     // The owner has it: the row's next write may go now, while this one's read runs.
     leave();
-    await this.readShowing(revision ?? undefined, write);
+    // A page closed meanwhile still sent the write (the person made it); nothing is left to show.
+    if (this.disposed) return { ok: true };
+    await this.readShowing(revision ?? undefined, staged);
     this.unstage(staged);
     if (write.kind !== "resetAll") this.setError(write.key, null);
     return { ok: true };
@@ -2321,7 +2342,7 @@ export class SettingsStore {
 
   /** Waits for a read that shows `revision` (the owner's own change event may have started it).
    * When no read could (the link dropped), the cache keeps the written value as the owner took it. */
-  private async readShowing(revision: number | undefined, write: Write): Promise<void> {
+  private async readShowing(revision: number | undefined, staged: Staged): Promise<void> {
     const key = settingsKeys.scope("user");
     if (revision === undefined) {
       // No revision to wait for: a read that starts now has the write.
@@ -2332,8 +2353,17 @@ export class SettingsStore {
       for (let running = this.reading; running && !shows(); running = this.reading) await running;
       if (shows()) return;
     }
+    // A newer write of the row bakes in its own value; this older one must not land over it.
+    if (this.overtaken(staged)) return;
     const data = this.queryClient.getQueryData<ScopeData>(key);
-    if (data) this.queryClient.setQueryData(key, optimistic(data, write));
+    if (data) this.queryClient.setQueryData(key, optimistic(data, staged.write));
+  }
+
+  /** Whether a newer write of `staged`'s row, or a newer Reset All, was made after it. */
+  private overtaken(staged: Staged): boolean {
+    const lane = laneOf(staged.write);
+    if (this.newestInLane.get(lane) !== staged.seq) return true;
+    return lane !== "*" && (this.newestInLane.get("*") ?? 0) > staged.seq;
   }
 
   private async fetchNative(queryKey: readonly string[]): Promise<boolean> {
@@ -2455,6 +2485,10 @@ export class SettingsStore {
     for (const listener of this.listeners) listener();
   }
 }
+
+/** An Appearance step not recorded yet (SettingsStore.trackAppearance): what its keys showed
+ * before it, the durable history's head then, and whether a newer change of its row took it over. */
+type OpenStep = { before: Parameters<typeof diff>[0]; head: Promise<number | null>; absorbed: boolean };
 
 /** A write the page shows before the owner has it (SettingsStore.stage). */
 type Staged = { seq: number; write: Write };

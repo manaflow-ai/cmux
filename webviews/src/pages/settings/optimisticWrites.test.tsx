@@ -11,7 +11,10 @@
 //   come back while a newer write of the row is out, leave the newer value showing.
 // - A refusal takes back only its own write and marks the row.
 // - A row's writes reach the owner in order, and ones that waited behind a newer one are skipped.
-// - A slider drag keeps one preview at a time on the host.
+// - A slider drag keeps one preview at a time on the host, and its end drops a waiting step.
+// - Reset All goes after earlier writes, and writes it overtook are not sent after it.
+// - A write still waiting when the page closes is sent; two fast picks on an Appearance row are
+//   one undo step; a host-op control holds the pick until its op ends.
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 
@@ -107,7 +110,7 @@ test("every control on every Settings page shows its new value before the host a
         done.add(id);
         return true;
       };
-      for (const control of [...container.querySelectorAll<HTMLButtonElement>("[data-row-key] button[role=switch]")]) {
+      for (const control of container.querySelectorAll<HTMLButtonElement>("[data-row-key] button[role=switch]")) {
         if (control.disabled || !control.isConnected || !once(control, "switch")) continue;
         const was = control.getAttribute("aria-checked");
         const ms = await timed(() => control.click());
@@ -119,9 +122,7 @@ test("every control on every Settings page shows its new value before the host a
           shown: control.getAttribute("aria-checked") !== was,
         });
       }
-      for (const control of [
-        ...container.querySelectorAll<HTMLSelectElement>("[data-row-key] select.ui-select-native"),
-      ]) {
+      for (const control of container.querySelectorAll<HTMLSelectElement>("[data-row-key] select.ui-select-native")) {
         if (control.disabled || !control.isConnected || !once(control, "menu")) continue;
         const pick = [...control.options].find(
           (option) => !option.disabled && option.value !== control.value && option.value !== "__custom__",
@@ -139,7 +140,7 @@ test("every control on every Settings page shows its new value before the host a
           shown: control.value === pick.value,
         });
       }
-      for (const control of [...container.querySelectorAll<HTMLInputElement>("[data-row-key] input[type=range]")]) {
+      for (const control of container.querySelectorAll<HTMLInputElement>("[data-row-key] input[type=range]")) {
         if (control.disabled || !control.isConnected || !once(control, "slider")) continue;
         const min = Number(control.min);
         const max = Number(control.max);
@@ -160,7 +161,7 @@ test("every control on every Settings page shows its new value before the host a
         });
       }
       const groups = new Set<string>();
-      for (const control of [...container.querySelectorAll<HTMLInputElement>("[data-row-key] input[type=radio]")]) {
+      for (const control of container.querySelectorAll<HTMLInputElement>("[data-row-key] input[type=radio]")) {
         if (control.disabled || control.checked || !control.isConnected || groups.has(control.name)) continue;
         if (!once(control, `radio:${control.name}`)) continue;
         groups.add(control.name);
@@ -385,18 +386,18 @@ test("a slider drag keeps one preview at a time on the host and ends on the last
   store.dispose();
 });
 
-test("a host-op control shows the pick at once, goes back on a failure and follows the host after", async () => {
+test("a host-op control shows the pick at once and the host's state once its op ends", async () => {
   const { useHeldValue } = await import("./heldValue");
   const { createElement, useState } = await import("react");
   const { renderCard } = await import("./testing");
-  let answer: (ok: boolean) => void = () => {};
+  const answers: Array<() => void> = [];
   let setHost: (value: string) => void = () => {};
   let pick: (value: string) => void = () => {};
   function Probe() {
     const [host, setHostValue] = useState("a");
     const [shown, hold] = useHeldValue(host);
     setHost = setHostValue;
-    pick = (value) => hold(value, () => new Promise<boolean>((resolve) => (answer = resolve)));
+    pick = (value) => hold(value, () => new Promise<void>((resolve) => answers.push(resolve)));
     return createElement("output", { "data-shown": shown });
   }
   const page = await renderCard(createElement(Probe));
@@ -404,21 +405,131 @@ test("a host-op control shows the pick at once, goes back on a failure and follo
   try {
     await act(async () => pick("b"));
     expect(shown()).toBe("b");
-    // Refused: back to the host's value.
-    await act(async () => answer(false));
+    // Refused (the host's re-read still says "a", as a refusal that comes back as state does).
+    await act(async () => answers.shift()!());
     expect(shown()).toBe("a");
-    // Taken, and the host's re-read says the same: no flicker between the answer and the read.
+    // Taken: the host's re-read lands before the op ends, so nothing flickers in between.
     await act(async () => pick("c"));
-    await act(async () => answer(true));
-    expect(shown()).toBe("c");
     await act(async () => setHost("c"));
     expect(shown()).toBe("c");
-    // Taken, but the host's state then says something else: the host wins.
+    await act(async () => answers.shift()!());
+    expect(shown()).toBe("c");
+    // Two fast picks: the first one's end does not take the second one back.
     await act(async () => pick("d"));
-    await act(async () => answer(true));
-    await act(async () => setHost("e"));
+    await act(async () => pick("e"));
+    await act(async () => answers.shift()!());
     expect(shown()).toBe("e");
+    // The host normalized the pick: its state wins once the op ends.
+    await act(async () => setHost("E"));
+    await act(async () => answers.shift()!());
+    expect(shown()).toBe("E");
   } finally {
     page.unmount();
   }
+});
+
+test("Reset All goes after the writes made before it, and a write it overtook never shows again", async () => {
+  const owner = memoryOwner();
+  const store = new SettingsStore(silentHost, { transport: owner.transport });
+  await store.start();
+  const fallback = store.getSnapshot().rows.get(KEY)?.value;
+  const first = store.set(KEY, 41);
+  const second = store.set(KEY, 42);
+  const reset = store.resetAll();
+  await drain();
+  // The reset waits for the row's write that is out; the page already shows the defaults.
+  expect(store.getSnapshot().rows.get(KEY)?.value).toBe(fallback);
+  owner.writes[0]!.answer();
+  await Promise.all([first, second, reset]);
+  await drain();
+  // 42 was made before the reset: the owner never gets it after the reset.
+  expect(owner.writes.map((write) => write.value)).toEqual([41]);
+  expect(owner.values.has(KEY)).toBe(false);
+  expect(store.getSnapshot().rows.get(KEY)?.value).toBe(fallback);
+  // A row's write made after the reset goes after it.
+  const after = store.set(KEY, 45);
+  await drain();
+  owner.writes[1]!.answer();
+  await after;
+  expect(owner.values.get(KEY)).toBe(45);
+  store.dispose();
+});
+
+test("a write still waiting when the page closes reaches the owner", async () => {
+  const owner = memoryOwner();
+  const store = new SettingsStore(silentHost, { transport: owner.transport });
+  await store.start();
+  const first = store.set(KEY, 41);
+  const second = store.set(KEY, 42);
+  await drain();
+  store.dispose();
+  owner.writes[0]!.answer();
+  await first;
+  await drain();
+  expect(owner.writes.map((write) => write.value)).toEqual([41, 42]);
+  owner.writes[1]!.answer();
+  expect((await second).ok).toBe(true);
+  expect(owner.values.get(KEY)).toBe(42);
+});
+
+test("two fast picks on an Appearance row are one undo step", async () => {
+  let answerHistory: () => void = () => {};
+  const client: SettingsClient = {
+    call: (op) =>
+      op === "cmux.settings.history"
+        ? new Promise((_, reject) => {
+            // The first head read is out while the second pick is made; then the host has no history.
+            answerHistory = () => reject({ code: "cmux.protocol.unknown_op", message: "none" });
+          })
+        : Promise.reject({ code: "cmux.protocol.unknown_op", message: "none" }),
+    subscribe: () => Promise.reject(new Error("none")),
+  };
+  const owner = memoryOwner();
+  const store = new SettingsStore(client, { transport: owner.transport });
+  await store.start();
+  const DENSITY = "appearance.density";
+  expect(tracksAppearance(DENSITY)).toBe(true);
+  const original = store.getSnapshot().rows.get(DENSITY)?.value;
+  const first = store.set(DENSITY, "compact");
+  const second = store.set(DENSITY, "spacious");
+  expect(store.getSnapshot().rows.get(DENSITY)?.value).toBe("spacious");
+  answerHistory();
+  await drain();
+  // Only the newest pick goes to the owner.
+  expect(owner.writes.map((write) => write.value)).toEqual(["spacious"]);
+  owner.writes[0]!.answer();
+  await Promise.all([first, second]);
+  await drain();
+  const step = store.appearance.takeUndo();
+  expect(step).toBeTruthy();
+  expect(JSON.stringify(step)).toContain(JSON.stringify(original));
+  expect(JSON.stringify(step)).toContain("spacious");
+  expect(store.appearance.takeUndo()).toBeFalsy();
+  store.dispose();
+});
+
+test("a slider's end drops the step still waiting for the host", async () => {
+  const sent: Array<{ op: string; value?: unknown }> = [];
+  let answer: () => void = () => {};
+  const client: SettingsClient = {
+    call: (op, params) => {
+      sent.push({ op, value: (params as { value?: unknown }).value });
+      if (op === "cmux.settings.preview") return new Promise((resolve) => (answer = () => resolve({} as never)));
+      return Promise.reject({ code: "cmux.protocol.unknown_op", message: "none" });
+    },
+    subscribe: () => Promise.reject(new Error("none")),
+  };
+  const owner = memoryOwner();
+  const store = new SettingsStore(client, { transport: owner.transport });
+  await store.start();
+  sent.length = 0;
+  store.preview("appearance.backgroundOpacity", 0.2);
+  store.preview("appearance.backgroundOpacity", 0.6);
+  store.previewEnd("appearance.backgroundOpacity");
+  answer();
+  await drain();
+  // The waiting 0.6 is not sent after the end (it would show again over the written value).
+  expect(sent.filter((call) => call.op === "cmux.settings.preview").map((call) => call.value)).toEqual([0.2]);
+  expect(sent.some((call) => call.op === "cmux.settings.preview.end")).toBe(true);
+  store.dispose();
 });

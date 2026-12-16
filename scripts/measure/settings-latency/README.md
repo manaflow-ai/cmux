@@ -1,15 +1,17 @@
 # settings-latency
 
-Times every Settings control in a running, isolated, tagged cmux build: the gesture a person makes
-(click a switch, pick a menu item, drag a slider, pick a radio) to the DOM showing the new value and
-to the next frame, and counts the times a control showed its old value again afterwards (a flicker
-or a rollback). It also clicks four Text size steps 40 ms apart and checks that the last one stays.
+Times Settings controls in a running, isolated, tagged cmux DEV build over its debug socket
+(`debug.page`): for every switch on each pane, and for each Text size and Density choice, it
+starts a page-side wait for the new state, clicks the control as a person does, and records the
+time to the state showing. It then watches for the old state coming back (a flicker or a
+rollback), and clicks four Text size steps back to back to check that the last one stays.
 
 ```sh
-cmux --app-socket "$SOCKET" ui goto settings/general
-cmux --app-socket "$SOCKET" browser page eval "$(cat scripts/measure/settings-latency/probe.js)" > general.json
+python3 scripts/measure/settings-latency/drive.py "$TAG_CLI" "$SOCKET" out.json [PANE ...]
 ```
 
+`$TAG_CLI` is the tagged app's own `cmux` (it opens each pane with `ui goto settings/PANE`).
+`floor_ms` in the output is the socket's own cost; subtract it to compare two builds.
 It writes real settings (and puts each back): never run it against the person's own cmux.
 
 The CI check for the same thing, with the host holding every write, is

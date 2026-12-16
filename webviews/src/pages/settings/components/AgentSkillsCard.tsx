@@ -231,10 +231,7 @@ function SkillRow({
               disabled={busy}
               labelId={labelId}
               onToggle={(next) =>
-                holdEnabled(next, async () => {
-                  await onRun({ action: next ? "on" : "off", path: row.path, agent: row.agent });
-                  return true;
-                })
+                holdEnabled(next, async () => onRun({ action: next ? "on" : "off", path: row.path, agent: row.agent }))
               }
             />
           ) : (

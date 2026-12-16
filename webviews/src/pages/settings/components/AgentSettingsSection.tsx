@@ -50,12 +50,7 @@ function CuratedRow({
   // A pick shows at once; the CLI's write and the re-read come after (it snapped back before).
   const [choice, holdChoice] = useHeldValue(row.value ?? "");
   const pick = (value: string) =>
-    holdChoice(value, () =>
-      onRun({ verb: "set", key: row.key, value, scope }).then((failure) => {
-        setError(failure);
-        return failure === null;
-      }),
-    );
+    holdChoice(value, () => onRun({ verb: "set", key: row.key, value, scope }).then(setError));
   const set = (value: string) => run({ verb: "set", key: row.key, value, scope });
   const canUnset = row.value !== null && row.scope !== null && row.writableScopes.includes(row.scope);
   const listId = `${titleId}-choices`;

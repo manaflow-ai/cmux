@@ -648,7 +648,7 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
                 checked={sharingOn}
                 disabled={sharing.busy}
                 labelId={titleId}
-                onToggle={(on) => holdSharing(on, async () => !(await run({ action: "setSharing", on })).error)}
+                onToggle={(on) => holdSharing(on, () => run({ action: "setSharing", on }))}
               />
             </div>
           </div>
@@ -668,9 +668,7 @@ function SharingGroup({ sharing, labels }: { sharing: NonNullable<DevicesState["
                 checked={agentsMayShare}
                 disabled={sharing.busy}
                 labelId={agentsTitleId}
-                onToggle={(on) =>
-                  holdAgents(on, async () => !(await runAgents({ action: "setAgentsMayShare", on })).error)
-                }
+                onToggle={(on) => holdAgents(on, () => runAgents({ action: "setAgentsMayShare", on }))}
               />
             </div>
           </div>
