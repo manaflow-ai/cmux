@@ -388,6 +388,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         }
         guard self.handler == nil else { return }
         self.handler = handler
+        screenAtReset = false
         handler(.connection(connectionState))
         Task { await attach() }
     }
@@ -440,6 +441,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         ahead = nil
         aheadSpoiled = nil
         self.handler = handler
+        screenAtReset = false
         // The page's own claim now (its size, if it claims one, goes once it is attached).
         setClaimsSize(aheadWantsClaim)
         if kept.spoiled {
@@ -1073,6 +1075,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let (sizeState, participant) = Self.attachSizing(reply)
             sizing.apply(sizeState, selfParticipant: participant)
             noteHostGridOwner()
+            logSizeState("attach")
             // The replay rebuilds the screen and scrollback. The reset also
             // tells the screen where the Mac's screen starts in its taller
             // mirror (TerminalRowShift).
@@ -1310,7 +1313,39 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         case .sizeState(let state, let participant):
             sizing.apply(state, selfParticipant: participant)
             noteHostGridOwner()
+            logSizeState("event")
+            showHeldAnswer()
         }
+    }
+
+    /// The grid came before the size state that says whose it is, and is held as one nobody
+    /// asked for: the state now names it as the answer to this page's claim, so it shows.
+    private func showHeldAnswer() {
+        guard claimsSize, reclaimHold.isHolding, let grid = reportedGrid, answersClaim(grid) else { return }
+        log.notice("surface \(self.surface, privacy: .public): the grid held, \(grid.columns, privacy: .public)x\(grid.rows, privacy: .public), is the claim's answer: shown now")
+        releaseReclaimHold(from: grid)
+    }
+
+    /// The Mac's sizing counted this phone's size and decided `grid`: the size state names it as
+    /// the terminal's grid, with this view counting at the size it claims. That is the claim's
+    /// answer, also when it is not the grid asked for (a Mac window with fewer rows than the
+    /// phone's page answers 53x40 with 53x39), and no later one is coming. A page that waited
+    /// for its own grid there waited out ``reclaimWait`` at every open, and then drew what it
+    /// had held, the Mac's wide grid first (Aziz, 2026-12-15: a terminal opened 108 columns
+    /// wide and then re-wrapped).
+    private func answersClaim(_ grid: TerminalReclaimHold.Grid) -> Bool {
+        guard claimsSize, let size = lastSize, let state = sizing.state, let own = sizing.selfParticipant,
+              state.grid.cols == grid.columns, state.grid.rows == grid.rows,
+              let row = state.participants.first(where: { $0.id == own }), row.counts,
+              let viewport = row.viewport else { return false }
+        return viewport.cols == size.columns && viewport.rows == size.rows
+    }
+
+    /// One line per size state (`pair termlog`): the grid, who sets it, and this view's size on it.
+    private func logSizeState(_ source: String) {
+        guard let state = sizing.state else { return }
+        let own = sizing.selfParticipant.flatMap { id in state.participants.first { $0.id == id } }
+        log.notice("surface \(self.surface, privacy: .public): size state (\(source, privacy: .public)) \(state.grid.cols, privacy: .public)x\(state.grid.rows, privacy: .public) \(state.reason, privacy: .public), \(state.participants.count, privacy: .public) views, this one \(own.map { "\($0.viewport?.label ?? "no size")\($0.counts ? "" : " not counting")" } ?? "absent", privacy: .public)\(self.sizing.selfIsOwner ? ", sets it" : "", privacy: .public)")
     }
 
     /// The screen is behind: stop reading output from the Mac until it
@@ -1334,7 +1369,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// It goes after whatever the reclaim hold has, in stream order.
     private func emitText(_ text: String) {
         releaseReclaimHold()
-        handler?(.output(Data(text.utf8)))
+        deliver([.output(Data(text.utf8))])
     }
 
     /// An event for the screen, through the reclaim hold: hidden, the Mac's
@@ -1353,9 +1388,17 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             handler?(event)
             return
         }
-        let phoneGrid = lastSize.map { TerminalReclaimHold.Grid(columns: $0.columns, rows: $0.rows) }
+        var phoneGrid = lastSize.map { TerminalReclaimHold.Grid(columns: $0.columns, rows: $0.rows) }
         var claims = claimsSize
         var unwanted = false
+        if case .hostGrid(let columns, let rows) = event, let asked = phoneGrid {
+            let grid = TerminalReclaimHold.Grid(columns: columns, rows: rows)
+            if asked != grid, answersClaim(grid) {
+                // What the claim brings is this grid, not the one asked for: nothing waits for another.
+                log.notice("surface \(self.surface, privacy: .public): the Mac answered \(asked.columns, privacy: .public)x\(asked.rows, privacy: .public) with \(columns, privacy: .public)x\(rows, privacy: .public): the claim's answer, shown at once")
+                phoneGrid = grid
+            }
+        }
         if case .hostGrid(let columns, let rows) = event, let phoneGrid {
             let grid = TerminalReclaimHold.Grid(columns: columns, rows: rows)
             if phoneGrid == grid {
@@ -1388,7 +1431,23 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 armReclaimDeadline()
             }
         }
-        for event in events { handler?(event) }
+        deliver(events)
+    }
+
+    /// The screen's last drawing event was the reset before a replay (a new screen starts with none).
+    private var screenAtReset = false
+
+    /// Events for the screen, in order. A hold that ends starts its replay from a reset, and a
+    /// `resized` replay brings its own: the screen gets one, so one replay reads as one rebuild.
+    private func deliver(_ events: [TerminalSessionEvent]) {
+        for event in events {
+            if case .output(let data) = event {
+                let reset = data == TerminalReclaimHold.reset
+                if reset, screenAtReset { continue }
+                screenAtReset = reset
+            }
+            handler?(event)
+        }
     }
 
     /// On screen with a grid the phone did not ask for: its size again, at
@@ -1483,10 +1542,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         adoptedGridHeld = false
         reclaimDeadline?.cancel()
         reclaimDeadline = nil
-        let events = reclaimHold.release(from: grid)
+        // The Mac's grid now, when the caller names none: a grid held before it was replaced by
+        // its whole replay, and is never drawn (the Mac's own width for a frame, then the phone's).
+        let events = reclaimHold.release(from: grid ?? reportedGrid)
         guard !events.isEmpty else { return }
         log.notice("surface \(self.surface, privacy: .public): reclaim hold released, \(events.count, privacy: .public) events shown")
-        for event in events { handler?(event) }
+        deliver(events)
     }
 
     /// Shown with the Mac's grid held. The Mac already at the phone's grid
@@ -1499,6 +1560,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         } else if attached {
             armReclaimDeadline()
         }
+    }
+
+    /// The Mac's grid as last reported (`vt-state`, `resized`).
+    private var reportedGrid: TerminalReclaimHold.Grid? {
+        guard let columns = reportedColumns, let rows = reportedRows else { return nil }
+        return TerminalReclaimHold.Grid(columns: columns, rows: rows)
     }
 
     /// Shown and attached with the Mac's grid held: the claim has
