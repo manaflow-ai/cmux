@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "build": "4987665376301",
+  "notes": "notes/4987665376301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85831,
+      "title": "AgentPaneDisplaySettingTests: the floating turn Preview is user-only",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85826,
+      "title": "ci(release): compile universal once, thin 3x, and sign+notarize in parallel",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85873,
+      "title": "device hub: a Mac with many identities no longer 500s every share",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85827,
+      "title": "Move the split spring spec and its pane-close pair with the 0.065 split",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85827/hv-a7e89e835472-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 85877,
+      "title": "measure: map CI dev account for UI timing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85875,
+      "title": "loop lease: adopt a lost-ssh lease only after its own build, at its full sha",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85878,
+      "title": "ci: test that the pairs runner defaults to acpmux and the wrapper asks for both kinds",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85756,
+      "title": "measure: the pack-update-seal bench runs its test, fails loud, counts re-hashed segments",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85865,
+      "title": "cmux-next checks: a script name is not a retry prompt; agent-choice errors say why",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85862,
+      "title": "worktree-care tests: short socket folders and no detached git maintenance",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85872,
+      "title": "test(release): replay checkout, slice cleanup and packaging failures offline",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85870,
+      "title": "ci: test the terminal-host Mac<->cloud pairs (RFD 0247)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85866,
+      "title": "Show saved release TUI slice evidence and draft pins offline",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85813,
+      "title": "test(next): fork strip destinations are offered in the Fork Conversation To submenu",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85838,
+      "title": "Release: reuse candidate inputs for the Ghostty helper probe",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85859,
+      "title": "CMUX-887: tolerate snapshot test doubles in typing bench",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85845,
+      "title": "loop push: a lease holder's push keeps its lease alive through its build",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85858,
+      "title": "Test helper staging before compilation and bundling after the release checkpoint",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85836,
+      "title": "loop lease: an ssh that died reads the host's lease record, never no free slot",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85851,
+      "title": "measure: bound the resize-feel reload, keep the run's logs in the toolbar artifact, name why a chat prompt failed",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85258,
+      "title": "tests: shortcut alternates checks follow the per-build skill split (#83447)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85807,
+      "title": "Computer Use: type into a clicked web field in a non-key window of a multi-window app",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
