@@ -225,7 +225,9 @@ public struct ToolWording: Sendable {
 
     public func duration(_ seconds: TimeInterval) -> String {
         if seconds < 1 { return "\(Int(seconds * 1000))ms" }
-        if seconds < 60 { return String(format: "%.1fs", seconds) }
+        // The unit is picked on the value as shown, to the tenth: 59.96 s printed "%.1f" is "60.0s".
+        let tenths = (seconds * 10).rounded() / 10
+        if tenths < 60 { return String(format: "%.1fs", tenths) }
         return "\(Int(seconds) / 60)m \(Int(seconds) % 60)s"
     }
 }
