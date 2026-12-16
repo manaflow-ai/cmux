@@ -349,7 +349,8 @@ struct OnboardingPlansPage: View {
 /// its saving as a badge. Selected: the label-colored ring (a held card changes
 /// only its fill).
 private struct PeriodCard: View {
-    let title: LocalizedStringKey
+    /// Already localized (this module's catalog), drawn as it is.
+    let title: String
     let perMonth: String
     let billed: String
     let badge: String?
@@ -360,7 +361,7 @@ private struct PeriodCard: View {
         Button(action: select) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(title)
+                    Text(verbatim: title)
                         .font(theme.type.meta.weight(.semibold))
                         .foregroundStyle(theme.colors.label2)
                     Spacer(minLength: 4)
