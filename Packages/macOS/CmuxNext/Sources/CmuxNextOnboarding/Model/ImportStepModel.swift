@@ -81,7 +81,6 @@ public final class ImportStepModel {
     public private(set) var rowCounts: [String: ImportCounts] = [:]
     /// When the last import or consent screen started (a second click on Import must not also skip the step or the consent).
     @ObservationIgnored private var startedAt: ContinuousClock.Instant?
-
     /// True just after Import was clicked: the same click repeated (a double
     /// click, a held Return) is not a Continue.
     public var justStarted: Bool {
