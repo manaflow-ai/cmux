@@ -25,6 +25,7 @@ mod repair_notes;
 mod send_outbox;
 mod sidebar_doc;
 mod terminal_chat;
+mod terminal_size_claim;
 mod terminal_prediction;
 mod vnc;
 mod workspaces_list;
@@ -40,6 +41,10 @@ pub use send_outbox::{
 pub use sidebar_doc::{SidebarDocFollower, SidebarDocStep, sidebar_doc_follower};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
+};
+pub use terminal_size_claim::{
+    terminal_size_claim_default_delay_ms, terminal_size_claim_update, TerminalSizeClaimState,
+    TerminalSizeClaimUpdate,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
 pub use vnc::{VncJsonError, vnc_json};
