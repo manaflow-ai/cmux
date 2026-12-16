@@ -12288,6 +12288,1446 @@
           }
         }
       }
+    },
+    "A Mac's page that opens on this %@ can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Mac's page that opens on this %@ can bring your sign-in for its site: the cookies and site data from the Mac's browser, kept here until they expire, as on the Mac. Each Mac keeps its own choice. On the Mac, Share Cookies and Site Data on iPhone must be on."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Seite eines Macs, die sich auf diesem %@ öffnet, kann deine Anmeldung für ihre Website mitbringen: die Cookies und Websitedaten aus dem Browser des Macs, hier aufbewahrt, bis sie ablaufen, wie auf dem Mac. Jeder Mac behält seine eigene Wahl. Auf dem Mac muss „Cookies und Websitedaten auf dem iPhone teilen“ aktiviert sein."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une page d’un Mac qui s’ouvre sur cet %@ peut apporter votre connexion à son site : les cookies et les données du site du navigateur du Mac, conservés ici jusqu’à leur expiration, comme sur le Mac. Chaque Mac garde son propre choix. Sur le Mac, « Partager les cookies et les données du site sur l’iPhone » doit être activé."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una página de un Mac que se abre en este %@ puede traer tu inicio de sesión en su sitio: las cookies y los datos del sitio del navegador del Mac, guardados aquí hasta que caduquen, como en el Mac. Cada Mac conserva su propia elección. En el Mac, «Compartir cookies y datos del sitio en el iPhone» debe estar activado."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لصفحة من جهاز Mac تُفتح على جهاز %@ هذا أن تجلب تسجيل دخولك إلى موقعها: ملفات تعريف الارتباط وبيانات الموقع من متصفح Mac، محفوظة هنا حتى تنتهي صلاحيتها، كما على Mac. يحتفظ كل Mac باختياره. على Mac، يجب تشغيل „مشاركة ملفات تعريف الارتباط وبيانات الموقع على iPhone“."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@で開いたMacのページは、そのサイトのサインイン情報を持ち込めます。Macのブラウザの Cookie とサイトデータが、Mac と同じく期限が切れるまでここに保存されます。選択はMacごとに保持されます。Mac で「iPhone で Cookie とサイトデータを共有」をオンにしておく必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@에서 열리는 Mac의 페이지는 해당 사이트의 로그인 정보를 가져올 수 있습니다. Mac 브라우저의 쿠키와 사이트 데이터가 Mac에서처럼 만료될 때까지 여기에 보관됩니다. 각 Mac은 자체 선택을 유지합니다. Mac에서 ‘iPhone에서 쿠키 및 사이트 데이터 공유’이(가) 켜져 있어야 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此 %@ 上打开的 Mac 页面可以带上你在该网站的登录信息：来自 Mac 浏览器的 Cookie 和网站数据，会像在 Mac 上一样保留在这里直到过期。每台 Mac 各自保留选择。Mac 上必须开启“在 iPhone 上共享 Cookie 和网站数据”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此 %@ 上打開的 Mac 頁面可以帶上你在該網站的登入資訊：來自 Mac 瀏覽器的 Cookie 與網站資料，會像在 Mac 上一樣保留在這裡直到過期。每台 Mac 各自保留選擇。Mac 上必須開啟「在 iPhone 上分享 Cookie 與網站資料」。"
+          }
+        }
+      }
+    },
+    "Bring Sign-ins to This %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bring Sign-ins to This %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldungen auf dieses %@ bringen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apporter les connexions sur cet %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Traer inicios de sesión a este %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جلب تسجيلات الدخول إلى جهاز %@ هذا"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインイン情報をこの%@に持ち込む"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@으로 로그인 정보 가져오기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将登录信息带到此 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將登入資訊帶到此 %@"
+          }
+        }
+      }
+    },
+    "Chief calls stop working on this %@ until you add a key again.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief calls stop working on this %@ until you add a key again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief-Anrufe funktionieren auf diesem %@ nicht mehr, bis du wieder einen Schlüssel hinzufügst."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les appels Chief ne fonctionnent plus sur cet %@ tant que vous n’ajoutez pas de nouveau une clé."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las llamadas de Chief dejan de funcionar en este %@ hasta que vuelvas a añadir una clave."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تتوقف مكالمات Chief على جهاز %@ هذا حتى تضيف مفتاحًا من جديد."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーを再び追加するまで、この%@ではChiefの通話が使えなくなります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키를 다시 추가할 때까지 이 %@에서 Chief 통화를 사용할 수 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你再次添加密钥之前，此 %@ 上的 Chief 通话将无法使用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在你再次加入金鑰之前，此 %@ 上的 Chief 通話將無法使用。"
+          }
+        }
+      }
+    },
+    "Folders on This %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders on This %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordner auf diesem %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dossiers sur cet %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carpetas en este %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المجلدات على جهاز %@ هذا"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@のフォルダ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@의 폴더"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 上的文件夹"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 上的檔案夾"
+          }
+        }
+      }
+    },
+    "Items you turn off leave the long-press menu on this %@. The Mac's menus stay as they are.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items you turn off leave the long-press menu on this %@. The Mac's menus stay as they are."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deaktivierte Einträge verschwinden aus dem Menü für langes Drücken auf diesem %@. Die Menüs des Macs bleiben unverändert."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les éléments désactivés quittent le menu d’appui prolongé sur cet %@. Les menus du Mac restent inchangés."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los elementos que desactives salen del menú de pulsación prolongada en este %@. Los menús del Mac no cambian."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تختفي العناصر التي توقفها من قائمة الضغط المطوّل على جهاز %@ هذا. تبقى قوائم Mac كما هي."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにした項目は、この%@の長押しメニューから消えます。Macのメニューは変わりません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "끈 항목은 이 %@의 길게 누르기 메뉴에서 사라집니다. Mac의 메뉴는 그대로 유지됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你关闭的项目会从此 %@ 的长按菜单中移除。Mac 的菜单保持不变。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你關閉的項目會從此 %@ 的長按選單中移除。Mac 的選單保持不變。"
+          }
+        }
+      }
+    },
+    "%@ lets iPhones browse its folders. Turning off Let iPhones Browse Folders in cmux Settings > Mobile on that Mac stops every iPhone at once.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ lets iPhones browse its folders. Turning off Let iPhones Browse Folders in cmux Settings > Mobile on that Mac stops every iPhone at once."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ lässt iPhones seine Ordner durchsuchen. Wenn du „iPhones Ordner durchsuchen lassen“ unter cmux-Einstellungen > Mobil auf diesem Mac deaktivierst, werden alle iPhones sofort gestoppt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ autorise les iPhone à parcourir ses dossiers. Désactiver « Autoriser les iPhone à parcourir les dossiers » dans Réglages de cmux > Mobile sur ce Mac arrête tous les iPhone à la fois."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ permite que los iPhone exploren sus carpetas. Desactivar «Permitir que los iPhone exploren carpetas» en Ajustes de cmux > Móvil en ese Mac detiene todos los iPhone a la vez."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يسمح %@ لأجهزة iPhone بتصفح مجلداته. إيقاف „السماح لأجهزة iPhone بتصفح المجلدات“ من إعدادات cmux > الجوال على ذلك الـMac يوقف كل أجهزة iPhone دفعة واحدة."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はiPhoneにフォルダのブラウズを許可しています。そのMacのcmuxの設定 > モバイルで「iPhone でのフォルダのブラウズを許可」をオフにすると、すべてのiPhoneが一度に停止します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@은(는) iPhone에서 폴더를 탐색하도록 허용합니다. 해당 Mac의 cmux 설정 > 모바일에서 ‘iPhone에서 폴더 탐색 허용’을(를) 끄면 모든 iPhone이 한 번에 중지됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 允许 iPhone 浏览其文件夹。在那台 Mac 的“cmux 设置 > 移动设备”中关闭“允许 iPhone 浏览文件夹”会立即停止所有 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 允許 iPhone 瀏覽其檔案夾。在那台 Mac 的「cmux 設定 > 行動裝置」中關閉「允許 iPhone 瀏覽資料夾」會立即停止所有 iPhone。"
+          }
+        }
+      }
+    },
+    "Let iPhones Browse Folders is off on %@. Turn it on in cmux Settings > Mobile on that Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let iPhones Browse Folders is off on %@. Turn it on in cmux Settings > Mobile on that Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„iPhones Ordner durchsuchen lassen“ ist auf %@ deaktiviert. Aktiviere es auf diesem Mac unter cmux-Einstellungen > Mobil."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Autoriser les iPhone à parcourir les dossiers » est désactivé sur %@. Activez-le dans Réglages de cmux > Mobile sur ce Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Permitir que los iPhone exploren carpetas» está desactivado en %@. Actívalo en Ajustes de cmux > Móvil en ese Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„السماح لأجهزة iPhone بتصفح المجلدات“ متوقف على %@. شغّله من إعدادات cmux > الجوال على ذلك الـMac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@で「iPhone でのフォルダのブラウズを許可」がオフになっています。そのMacのcmuxの設定 > モバイルでオンにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 ‘iPhone에서 폴더 탐색 허용’이(가) 꺼져 있습니다. 해당 Mac의 cmux 설정 > 모바일에서 켜세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的“允许 iPhone 浏览文件夹”已关闭。请在那台 Mac 的“cmux 设置 > 移动设备”中开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的「允許 iPhone 瀏覽資料夾」已關閉。請在那台 Mac 的「cmux 設定 > 行動裝置」中開啟。"
+          }
+        }
+      }
+    },
+    "Every page this %@ can load opens in its own browser. Pages only the Mac can open still stream.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every page this %@ can load opens in its own browser. Pages only the Mac can open still stream."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jede Seite, die dieses %@ laden kann, öffnet sich in seinem eigenen Browser. Seiten, die nur der Mac öffnen kann, werden weiterhin gestreamt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chaque page que cet %@ peut charger s’ouvre dans son propre navigateur. Les pages que seul le Mac peut ouvrir sont toujours diffusées."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cada página que este %@ puede cargar se abre en su propio navegador. Las páginas que solo el Mac puede abrir se siguen transmitiendo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفتح كل صفحة يستطيع جهاز %@ هذا تحميلها في متصفحه. أما الصفحات التي لا يفتحها إلا Mac فتُبث كما هي."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@で読み込めるページはすべて、自身のブラウザで開きます。Macでしか開けないページは引き続きストリーミングされます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@에서 불러올 수 있는 모든 페이지는 자체 브라우저에서 열립니다. Mac에서만 열 수 있는 페이지는 계속 스트리밍됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 能载入的每个页面都会在它自己的浏览器中打开。只有 Mac 能打开的页面仍以串流显示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 能載入的每個頁面都會在它自己的瀏覽器中打開。只有 Mac 能打開的頁面仍以串流顯示。"
+          }
+        }
+      }
+    },
+    "For browser tabs opened from now on, here or on the Mac. A tab's menu still switches it with Open on %@ or Mirror from Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For browser tabs opened from now on, here or on the Mac. A tab's menu still switches it with Open on %@ or Mirror from Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für Browser-Tabs, die ab jetzt geöffnet werden, hier oder auf dem Mac. Das Menü eines Tabs wechselt ihn weiterhin mit „Auf %@ öffnen“ oder „Vom Mac spiegeln“."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour les onglets de navigateur ouverts à partir de maintenant, ici ou sur le Mac. Le menu d’un onglet le bascule toujours avec « Ouvrir sur %@ » ou « Dupliquer depuis le Mac »."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para las pestañas del navegador que se abran a partir de ahora, aquí o en el Mac. El menú de una pestaña aún la cambia con «Abrir en %@» o «Duplicar desde el Mac»."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لعلامات تبويب المتصفح التي تُفتح من الآن، هنا أو على Mac. لا تزال قائمة علامة التبويب تبدّلها عبر „فتح على %@“ أو „النسخ المطابق من Mac“."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今後ここまたはMacで開くブラウザタブに適用されます。タブのメニューから「%@で開く」または「Macからミラーリング」で切り替えることもできます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금부터 여기나 Mac에서 여는 브라우저 탭에 적용됩니다. 탭 메뉴에서 ‘%@에서 열기’ 또는 ‘Mac에서 미러링’으로 계속 전환할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "适用于从现在起在这里或 Mac 上打开的浏览器标签页。标签页的菜单仍可通过“在 %@ 上打开”或“从 Mac 镜像”切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "適用於從現在起在這裡或 Mac 上打開的瀏覽器分頁。分頁的選單仍可透過「在 %@ 上打開」或「從 Mac 鏡像輸出」切換。"
+          }
+        }
+      }
+    },
+    "The log could not be read: %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The log could not be read: %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Protokoll konnte nicht gelesen werden: %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de lire le journal : %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo leer el registro: %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّرت قراءة السجل: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログを読み取れませんでした: %@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그를 읽을 수 없습니다: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取日志：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取記錄：%@"
+          }
+        }
+      }
+    },
+    "Couldn’t reach OpenAI (%@).": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach OpenAI (%@)."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI ist nicht erreichbar (%@)."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de joindre OpenAI (%@)."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo conectar con OpenAI (%@)."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر الوصول إلى OpenAI (%@)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAIに接続できませんでした（%@）。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI에 연결할 수 없습니다(%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 OpenAI（%@）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法連線至 OpenAI（%@）。"
+          }
+        }
+      }
+    },
+    "%lld Allowed": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Allowed"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld erlaubt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld autorisés"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld permitidos"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld مسموح"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld台を許可"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld대 허용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允许 %lld 台"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已允許 %lld 台"
+          }
+        }
+      }
+    },
+    "Every Mac without a choice of its own below shows its folders on this %@ without asking.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every Mac without a choice of its own below shows its folders on this %@ without asking."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeder Mac ohne eigene Auswahl unten zeigt seine Ordner auf diesem %@ ohne Nachfrage."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chaque Mac sans choix propre ci-dessous affiche ses dossiers sur cet %@ sans demander."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cada Mac sin una elección propia abajo muestra sus carpetas en este %@ sin preguntar."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعرض كل Mac ليس له اختيار خاص أدناه مجلداته على جهاز %@ هذا دون سؤال."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下で個別に選択していないMacは、確認なしでこの%@にフォルダを表示します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래에서 따로 선택하지 않은 모든 Mac은 묻지 않고 이 %@에 폴더를 보여 줍니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下方没有单独设置的每台 Mac 都会不经询问在此 %@ 上显示其文件夹。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下方沒有個別設定的每台 Mac 都會不經詢問在此 %@ 上顯示其檔案夾。"
+          }
+        }
+      }
+    },
+    "%@ shares its sign-ins with this %@.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ shares its sign-ins with this %2$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ teilt seine Anmeldungen mit diesem %2$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ partage ses connexions avec cet %2$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ comparte sus inicios de sesión con este %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يشارك %1$@ تسجيلات دخوله مع جهاز %2$@ هذا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@はこの%2$@とサインイン情報を共有しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@이(가) 이 %2$@과(와) 로그인 정보를 공유합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 与此 %2$@ 共享其登录信息。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 與此 %2$@ 分享其登入資訊。"
+          }
+        }
+      }
+    },
+    "Preview at %lld points": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview at %lld points"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vorschau mit %lld Punkt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aperçu à %lld points"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vista previa a %lld puntos"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "معاينة بحجم %lld نقطة"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldポイントのプレビュー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld포인트 미리보기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 磅预览"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 點預覽"
+          }
+        }
+      }
+    },
+    "How a terminal is sized when this %@ and other devices show it at once. Each Mac keeps its own setting.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How a terminal is sized when this %@ and other devices show it at once. Each Mac keeps its own setting."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie ein Terminal bemessen wird, wenn dieses %@ und andere Geräte es gleichzeitig zeigen. Jeder Mac behält seine eigene Einstellung."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La taille d’un terminal quand cet %@ et d’autres appareils l’affichent en même temps. Chaque Mac garde son propre réglage."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cómo se dimensiona un terminal cuando este %@ y otros dispositivos lo muestran a la vez. Cada Mac conserva su propio ajuste."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كيف يُحدَّد حجم الطرفية عندما يعرضها جهاز %@ هذا وأجهزة أخرى معًا. يحتفظ كل Mac بإعداده."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@とほかのデバイスで同時に表示するときのターミナルのサイズです。設定はMacごとに保持されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@과(와) 다른 기기에서 동시에 표시할 때 터미널 크기를 정하는 방식입니다. 각 Mac은 자체 설정을 유지합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 和其他设备同时显示终端时终端的尺寸。每台 Mac 各自保留设置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 與其他裝置同時顯示終端機時終端機的尺寸。每台 Mac 各自保留設定。"
+          }
+        }
+      }
+    },
+    "This %@ can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@ can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses %@ kann die Ordner durchsuchen, die cmux auf einem Mac öffnen kann, und darin einen Arbeitsbereich starten. Auf jedem Mac muss „iPhones Ordner durchsuchen lassen“ unter cmux-Einstellungen > Mobil aktiviert sein."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet %@ peut parcourir les dossiers que cmux peut ouvrir sur un Mac et y démarrer un espace de travail. Sur chaque Mac, « Autoriser les iPhone à parcourir les dossiers » doit être activé dans Réglages de cmux > Mobile."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este %@ puede explorar las carpetas que cmux puede abrir en un Mac e iniciar un espacio de trabajo en una. En cada Mac, «Permitir que los iPhone exploren carpetas» debe estar activado en Ajustes de cmux > Móvil."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستطيع جهاز %@ هذا تصفح المجلدات التي يمكن لـcmux فتحها على Mac وبدء مساحة عمل في أحدها. على كل Mac، يجب تشغيل „السماح لأجهزة iPhone بتصفح المجلدات“ من إعدادات cmux > الجوال."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@で、cmuxがMac上で開けるフォルダをブラウズし、そこでワークスペースを開始できます。各Macのcmuxの設定 > モバイルで「iPhone でのフォルダのブラウズを許可」をオンにしておく必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@에서 cmux가 Mac에서 열 수 있는 폴더를 탐색하고 그 안에서 워크스페이스를 시작할 수 있습니다. 각 Mac의 cmux 설정 > 모바일에서 ‘iPhone에서 폴더 탐색 허용’이(가) 켜져 있어야 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 可以浏览 cmux 能在 Mac 上打开的文件夹，并在其中启动工作区。每台 Mac 都必须在“cmux 设置 > 移动设备”中开启“允许 iPhone 浏览文件夹”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 可以瀏覽 cmux 能在 Mac 上打開的檔案夾，並在其中啟動工作區。每台 Mac 都必須在「cmux 設定 > 行動裝置」中開啟「允許 iPhone 瀏覽資料夾」。"
+          }
+        }
+      }
+    },
+    "Share Cookies and Site Data on iPhone is off on %@. Turn it on in cmux Settings > Mobile on that Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Cookies and Site Data on iPhone is off on %@. Turn it on in cmux Settings > Mobile on that Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Cookies und Websitedaten auf dem iPhone teilen“ ist auf %@ deaktiviert. Aktiviere es auf diesem Mac unter cmux-Einstellungen > Mobil."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Partager les cookies et les données du site sur l’iPhone » est désactivé sur %@. Activez-le dans Réglages de cmux > Mobile sur ce Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Compartir cookies y datos del sitio en el iPhone» está desactivado en %@. Actívalo en Ajustes de cmux > Móvil en ese Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„مشاركة ملفات تعريف الارتباط وبيانات الموقع على iPhone“ متوقف على %@. شغّله من إعدادات cmux > الجوال على ذلك الـMac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@で「iPhone で Cookie とサイトデータを共有」がオフになっています。そのMacのcmuxの設定 > モバイルでオンにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 ‘iPhone에서 쿠키 및 사이트 데이터 공유’이(가) 꺼져 있습니다. 해당 Mac의 cmux 설정 > 모바일에서 켜세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的“在 iPhone 上共享 Cookie 和网站数据”已关闭。请在那台 Mac 的“cmux 设置 > 移动设备”中开启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的「在 iPhone 上分享 Cookie 與網站資料」已關閉。請在那台 Mac 的「cmux 設定 > 行動裝置」中開啟。"
+          }
+        }
+      }
+    },
+    "Public pages and HTML files open on this %@; signed-in sites and private hosts stream from the Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Public pages and HTML files open on this %@; signed-in sites and private hosts stream from the Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffentliche Seiten und HTML-Dateien öffnen sich auf diesem %@; angemeldete Websites und private Hosts werden vom Mac gestreamt."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les pages publiques et les fichiers HTML s’ouvrent sur cet %@ ; les sites connectés et les hôtes privés sont diffusés depuis le Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las páginas públicas y los archivos HTML se abren en este %@; los sitios con sesión iniciada y los hosts privados se transmiten desde el Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفتح الصفحات العامة وملفات HTML على جهاز %@ هذا؛ أما المواقع المسجَّل الدخول إليها والمضيفات الخاصة فتُبث من Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開ページとHTMLファイルはこの%@で開きます。サインインが必要なサイトとプライベートホストはMacからストリーミングされます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공개 페이지와 HTML 파일은 이 %@에서 열립니다. 로그인한 사이트와 비공개 호스트는 Mac에서 스트리밍됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公开页面和 HTML 文件在此 %@ 上打开；已登录的网站和私有主机从 Mac 串流。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開頁面與 HTML 檔案在此 %@ 上打開；已登入的網站與私人主機從 Mac 串流。"
+          }
+        }
+      }
+    },
+    "Removes the cookies and site data that pages from %@ keep on this %@, including sign-ins it brought over.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes the cookies and site data that pages from %1$@ keep on this %2$@, including sign-ins it brought over."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernt die Cookies und Websitedaten, die Seiten von %1$@ auf diesem %2$@ speichern, einschließlich mitgebrachter Anmeldungen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprime les cookies et les données de site que les pages de %1$@ conservent sur cet %2$@, y compris les connexions qu’il a apportées."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina las cookies y los datos del sitio que las páginas de %1$@ guardan en este %2$@, incluidos los inicios de sesión que trajo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يزيل ملفات تعريف الارتباط وبيانات المواقع التي تحفظها صفحات %1$@ على جهاز %2$@ هذا، بما فيها تسجيلات الدخول التي جلبها."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@のページがこの%2$@に保存しているCookieとサイトデータを、持ち込んだサインイン情報も含めて削除します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@의 페이지가 이 %2$@에 보관한 쿠키와 사이트 데이터를 가져온 로그인 정보까지 포함해 삭제합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除来自 %1$@ 的页面在此 %2$@ 上保留的 Cookie 和网站数据，包括它带来的登录信息。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除來自 %1$@ 的頁面在此 %2$@ 上保留的 Cookie 與網站資料，包括它帶來的登入資訊。"
+          }
+        }
+      }
+    },
+    "Couldn’t reach OpenAI to check the key (%@). It’s saved; calls will say if it doesn’t work.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t reach OpenAI to check the key (%@). It’s saved; calls will say if it doesn’t work."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI war zur Prüfung des Schlüssels nicht erreichbar (%@). Er ist gespeichert; Anrufe melden, wenn er nicht funktioniert."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de joindre OpenAI pour vérifier la clé (%@). Elle est enregistrée ; les appels indiqueront si elle ne fonctionne pas."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo conectar con OpenAI para comprobar la clave (%@). Está guardada; las llamadas avisarán si no funciona."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر الوصول إلى OpenAI للتحقق من المفتاح (%@). تم حفظه؛ وستُعلمك المكالمات إن لم يعمل."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーを確認するためにOpenAIに接続できませんでした（%@）。キーは保存されています。使えない場合は通話時に表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키를 확인하기 위해 OpenAI에 연결할 수 없습니다(%@). 키는 저장되었으며, 작동하지 않으면 통화 시 알려 줍니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法连接 OpenAI 来检查密钥（%@）。密钥已保存；如果无法使用，通话时会提示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法連線至 OpenAI 來檢查金鑰（%@）。金鑰已儲存；如果無法使用，通話時會提示。"
+          }
+        }
+      }
+    },
+    "Removes the cookies and site data that pages from your Macs keep on this %@. Your Macs keep their own.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes the cookies and site data that pages from your Macs keep on this %@. Your Macs keep their own."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entfernt die Cookies und Websitedaten, die Seiten deiner Macs auf diesem %@ speichern. Deine Macs behalten ihre eigenen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprime les cookies et les données de site que les pages de vos Mac conservent sur cet %@. Vos Mac gardent les leurs."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elimina las cookies y los datos del sitio que las páginas de tus Mac guardan en este %@. Tus Mac conservan los suyos."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يزيل ملفات تعريف الارتباط وبيانات المواقع التي تحفظها صفحات أجهزة Mac على جهاز %@ هذا. تحتفظ أجهزة Mac ببياناتها."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macのページがこの%@に保存しているCookieとサイトデータを削除します。Mac側のデータはそのまま残ります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac의 페이지가 이 %@에 보관한 쿠키와 사이트 데이터를 삭제합니다. Mac의 데이터는 그대로 유지됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除来自你的 Mac 的页面在此 %@ 上保留的 Cookie 和网站数据。你的 Mac 保留自己的数据。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除來自你的 Mac 的頁面在此 %@ 上保留的 Cookie 與網站資料。你的 Mac 保留自己的資料。"
+          }
+        }
+      }
+    },
+    "Give the diagnostic code to cmux support so they can find this %@'s connection report.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Give the diagnostic code to cmux support so they can find this %@'s connection report."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib den Diagnosecode an den cmux-Support weiter, damit er den Verbindungsbericht dieses %@ findet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Donnez le code de diagnostic à l’assistance cmux pour qu’elle trouve le rapport de connexion de cet %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Da el código de diagnóstico al soporte de cmux para que encuentre el informe de conexión de este %@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أعطِ رمز التشخيص لدعم cmux ليتمكن من العثور على تقرير اتصال جهاز %@ هذا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断コードをcmuxサポートに伝えると、この%@の接続レポートを見つけてもらえます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진단 코드를 cmux 지원팀에 전달하면 이 %@의 연결 보고서를 찾을 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将诊断代码提供给 cmux 支持团队，以便他们找到此 %@ 的连接报告。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將診斷代碼提供給 cmux 支援團隊，以便他們找到此 %@ 的連線報告。"
+          }
+        }
+      }
+    },
+    "Calls go from this %@ straight to OpenAI with your key, and OpenAI bills your account. The key stays in this %@’s Keychain, for this cmux account only.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calls go from this %1$@ straight to OpenAI with your key, and OpenAI bills your account. The key stays in this %2$@’s Keychain, for this cmux account only."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anrufe gehen von diesem %1$@ mit deinem Schlüssel direkt an OpenAI, und OpenAI rechnet über dein Konto ab. Der Schlüssel bleibt im Schlüsselbund dieses %2$@, nur für dieses cmux-Konto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les appels partent de cet %1$@ directement vers OpenAI avec votre clé, et OpenAI facture votre compte. La clé reste dans le trousseau de cet %2$@, pour ce compte cmux uniquement."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las llamadas van de este %1$@ directamente a OpenAI con tu clave, y OpenAI las cobra a tu cuenta. La clave se queda en el llavero de este %2$@, solo para esta cuenta de cmux."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنتقل المكالمات من جهاز %1$@ هذا إلى OpenAI مباشرة بمفتاحك، وتُحتسب على حسابك لدى OpenAI. يبقى المفتاح في سلسلة مفاتيح جهاز %2$@ هذا، لحساب cmux هذا فقط."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話はこの%1$@からあなたのキーで直接OpenAIに送られ、OpenAIがあなたのアカウントに請求します。キーはこの%2$@のキーチェーンに、このcmuxアカウント専用で保存されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "통화는 이 %1$@에서 사용자의 키로 OpenAI에 직접 연결되며 OpenAI가 사용자 계정에 요금을 청구합니다. 키는 이 %2$@의 키체인에 이 cmux 계정 전용으로 보관됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通话会使用你的密钥从此 %1$@ 直接发送到 OpenAI，并由 OpenAI 向你的账户计费。密钥仅为此 cmux 账户保存在此 %2$@ 的钥匙串中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通話會使用你的金鑰從此 %1$@ 直接傳送到 OpenAI，並由 OpenAI 向你的帳號收費。金鑰僅為此 cmux 帳號保存在此 %2$@ 的鑰匙圈中。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

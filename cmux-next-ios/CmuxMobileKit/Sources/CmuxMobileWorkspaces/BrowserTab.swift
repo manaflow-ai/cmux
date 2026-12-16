@@ -196,7 +196,7 @@ public final class BrowserTabModel: BrowserTabState {
                 let reason = error is MacHTMLUnavailable ? "" : UserFacingError.message(error, fallback: "")
                 self.refuse(target, detail: reason.isEmpty
                     ? String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac. The mirrored page can show it.", bundle: .module)
-                    : String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it.", bundle: .module))
+                    : String(localized: "mobile.browser.htmlUnreadableReason", defaultValue: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it.", bundle: .module))
             }
         }
     }

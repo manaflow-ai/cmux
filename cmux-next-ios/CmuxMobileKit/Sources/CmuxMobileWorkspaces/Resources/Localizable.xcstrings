@@ -21784,6 +21784,2574 @@
           }
         }
       }
+    },
+    "· Collapsed on %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· Collapsed on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· Eingeklappt auf %@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· Réduit sur %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· Contraído en %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· مطوي على %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· %@で折りたたみ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· %@에서 접힘"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· 已在 %@ 上折叠"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· 已在 %@ 上收合"
+          }
+        }
+      }
+    },
+    "Couldn't load folders from %@.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load folders from %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ordner von %@ konnten nicht geladen werden."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de charger les dossiers de %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudieron cargar las carpetas de %@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر تحميل المجلدات من %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@からフォルダを読み込めませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 폴더를 불러올 수 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从 %@ 载入文件夹。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法從 %@ 載入檔案夾。"
+          }
+        }
+      }
+    },
+    "This %@ couldn't read %@ from the Mac. The mirrored page can show it.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ couldn't read %2$@ from the Mac. The mirrored page can show it."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses %1$@ konnte %2$@ nicht vom Mac lesen. Die gespiegelte Seite kann es zeigen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet %1$@ n’a pas pu lire %2$@ depuis le Mac. La page dupliquée peut l’afficher."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este %1$@ no pudo leer %2$@ desde el Mac. La página duplicada puede mostrarlo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على جهاز %1$@ هذا قراءة %2$@ من Mac. يمكن للصفحة المنسوخة مطابقًا عرضه."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%1$@はMacから%2$@を読み取れませんでした。ミラーリングしたページなら表示できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %1$@이(가) Mac에서 %2$@을(를) 읽을 수 없습니다. 미러링한 페이지에서는 볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 无法从 Mac 读取 %2$@。镜像页面可以显示它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 無法從 Mac 讀取 %2$@。鏡像頁面可以顯示它。"
+          }
+        }
+      }
+    },
+    "Loading screens from %@…": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading screens from %@…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bildschirme von %@ werden geladen …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chargement des écrans de %@…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cargando pantallas de %@…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ تحميل الشاشات من %@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@から画面を読み込み中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 화면을 불러오는 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在从 %@ 载入屏幕…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在從 %@ 載入螢幕…"
+          }
+        }
+      }
+    },
+    "Browse the folders cmux can open on %@ and start a workspace in any of them. You can change this in Settings > Folders on Macs.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browse the folders cmux can open on %@ and start a workspace in any of them. You can change this in Settings > Folders on Macs."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Durchsuche die Ordner, die cmux auf %@ öffnen kann, und starte in einem davon einen Arbeitsbereich. Du kannst das unter Einstellungen > Ordner auf Macs ändern."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parcourez les dossiers que cmux peut ouvrir sur %@ et démarrez un espace de travail dans n’importe lequel. Vous pouvez modifier cela dans Réglages > Dossiers sur les Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Explora las carpetas que cmux puede abrir en %@ e inicia un espacio de trabajo en cualquiera. Puedes cambiarlo en Ajustes > Carpetas en los Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تصفّح المجلدات التي يمكن لـcmux فتحها على %@ وابدأ مساحة عمل في أي منها. يمكنك تغيير ذلك من الإعدادات > المجلدات على أجهزة Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmuxが%@で開けるフォルダをブラウズし、どれでもワークスペースを開始できます。設定 > Mac上のフォルダ で変更できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 %@에서 열 수 있는 폴더를 탐색하고 그중 어디서든 워크스페이스를 시작하세요. 설정 > Mac의 폴더에서 변경할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "浏览 cmux 能在 %@ 上打开的文件夹，并在其中任意一个启动工作区。你可以在“设置 > Mac 上的文件夹”中更改此项。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "瀏覽 cmux 能在 %@ 上打開的檔案夾，並在其中任一個啟動工作區。你可以在「設定 > Mac 上的檔案夾」中更改此項。"
+          }
+        }
+      }
+    },
+    "Loading panes from %@…": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading panes from %@…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bereiche von %@ werden geladen …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chargement des volets de %@…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cargando paneles de %@…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ تحميل الأجزاء من %@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@からペインを読み込み中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 패널을 불러오는 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在从 %@ 载入窗格…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在從 %@ 載入窗格…"
+          }
+        }
+      }
+    },
+    "Each step moves the divider on %@ by 5%%.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each step moves the divider on %@ by 5%%."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeder Schritt verschiebt die Trennlinie auf %@ um 5 %%."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chaque cran déplace le séparateur sur %@ de 5 %%."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cada paso mueve el divisor en %@ un 5 %%."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كل خطوة تحرّك الفاصل على %@ بنسبة 5%%."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1ステップごとに%@の区切り線が5%%移動します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한 단계마다 %@의 구분선이 5%%씩 이동합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每一步将 %@ 上的分隔线移动 5%%。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每一步將 %@ 上的分隔線移動 5%%。"
+          }
+        }
+      }
+    },
+    "It may only be reachable from %@'s network, such as its local network or tailnet.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It may only be reachable from %@'s network, such as its local network or tailnet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie ist möglicherweise nur aus dem Netzwerk von %@ erreichbar, etwa seinem lokalen Netzwerk oder Tailnet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle n’est peut-être accessible que depuis le réseau de %@, comme son réseau local ou son tailnet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puede que solo sea accesible desde la red de %@, como su red local o tailnet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قد لا يمكن الوصول إليها إلا من شبكة %@، مثل شبكته المحلية أو tailnet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@のネットワーク（ローカルネットワークやtailnetなど）からしかアクセスできない可能性があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 네트워크(로컬 네트워크나 tailnet 등)에서만 접근할 수 있을 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它可能只能从 %@ 的网络访问，例如其本地网络或 tailnet。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它可能只能從 %@ 的網路存取，例如其區域網路或 tailnet。"
+          }
+        }
+      }
+    },
+    "Update cmux on the Mac to open its localhost pages on this %@. The mirrored page can show it now.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update cmux on the Mac to open its localhost pages on this %@. The mirrored page can show it now."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiere cmux auf dem Mac, um seine localhost-Seiten auf diesem %@ zu öffnen. Die gespiegelte Seite kann sie jetzt zeigen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mettez à jour cmux sur le Mac pour ouvrir ses pages localhost sur cet %@. La page dupliquée peut l’afficher dès maintenant."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza cmux en el Mac para abrir sus páginas localhost en este %@. La página duplicada puede mostrarla ahora."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدّث cmux على Mac لفتح صفحات localhost الخاصة به على جهاز %@ هذا. يمكن للصفحة المنسوخة مطابقًا عرضها الآن."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macのcmuxをアップデートすると、そのlocalhostページをこの%@で開けます。今はミラーリングしたページで表示できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac의 cmux를 업데이트하면 localhost 페이지를 이 %@에서 열 수 있습니다. 지금은 미러링한 페이지에서 볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 Mac 上的 cmux 即可在此 %@ 上打开其 localhost 页面。现在可由镜像页面显示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 Mac 上的 cmux 即可在此 %@ 上打開其 localhost 頁面。現在可由鏡像頁面顯示。"
+          }
+        }
+      }
+    },
+    "This %@ didn't list its symbols. Type an emoji above.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %@ didn't list its symbols. Type an emoji above."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses %@ hat seine Symbole nicht aufgelistet. Gib oben ein Emoji ein."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet %@ n’a pas listé ses symboles. Saisissez un emoji ci-dessus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este %@ no ha listado sus símbolos. Escribe un emoji arriba."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُدرج جهاز %@ هذا رموزه. اكتب رمزًا تعبيريًا في الأعلى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@はシンボルを一覧にしませんでした。上に絵文字を入力してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@에서 기호 목록을 가져오지 못했습니다. 위에 이모지를 입력하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 未列出其符号。请在上方输入表情符号。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 未列出其符號。請在上方輸入表情符號。"
+          }
+        }
+      }
+    },
+    "Another Mac's tab on this %@ shows localhost:%lld. Mirror this one, or close that tab first.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another Mac's tab on this %1$@ shows localhost:%2$lld. Mirror this one, or close that tab first."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Tab eines anderen Macs auf diesem %1$@ zeigt localhost:%2$lld. Spiegle diesen oder schließe zuerst den anderen Tab."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un onglet d’un autre Mac sur cet %1$@ affiche localhost:%2$lld. Dupliquez celui-ci ou fermez d’abord cet onglet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una pestaña de otro Mac en este %1$@ muestra localhost:%2$lld. Duplica esta o cierra primero esa pestaña."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعرض علامة تبويب من Mac آخر على جهاز %1$@ هذا localhost:%2$lld. انسخ هذه مطابقًا أو أغلق تلك العلامة أولًا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%1$@にある別のMacのタブがlocalhost:%2$lldを表示しています。こちらをミラーリングするか、先にそのタブを閉じてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %1$@에 있는 다른 Mac의 탭이 localhost:%2$lld을(를) 표시하고 있습니다. 이 탭을 미러링하거나 먼저 그 탭을 닫으세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 上另一台 Mac 的标签页正在显示 localhost:%2$lld。请镜像此页，或先关闭那个标签页。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 上另一台 Mac 的分頁正在顯示 localhost:%2$lld。請鏡像此頁，或先關閉那個分頁。"
+          }
+        }
+      }
+    },
+    "It runs on %@ itself, so only the mirrored page can show it.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It runs on %@ itself, so only the mirrored page can show it."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sie läuft auf %@ selbst, daher kann nur die gespiegelte Seite sie zeigen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elle s’exécute sur %@ lui-même, donc seule la page dupliquée peut l’afficher."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se ejecuta en el propio %@, así que solo la página duplicada puede mostrarla."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعمل على %@ نفسه، لذا لا يعرضها إلا الصفحة المنسوخة مطابقًا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@自体で動いているため、ミラーリングしたページでしか表示できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 자체에서 실행되므로 미러링한 페이지에서만 볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它在 %@ 本机上运行，所以只有镜像页面能显示它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它在 %@ 本機上執行，所以只有鏡像頁面能顯示它。"
+          }
+        }
+      }
+    },
+    "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on %@: System Settings > Privacy & Security > Full Disk Access.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on %@: System Settings > Privacy & Security > Full Disk Access."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von macOS geschützte Ordner wie Schreibtisch und Dokumente öffnen sich, nachdem du cmux auf %@ Festplattenvollzugriff gegeben hast: Systemeinstellungen > Datenschutz & Sicherheit > Festplattenvollzugriff."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les dossiers protégés par macOS, comme Bureau et Documents, s’ouvrent une fois que vous avez accordé à cmux l’accès complet au disque sur %@ : Réglages Système > Confidentialité et sécurité > Accès complet au disque."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las carpetas que macOS protege, como Escritorio y Documentos, se abren después de dar a cmux acceso total al disco en %@: Ajustes del Sistema > Privacidad y seguridad > Acceso total al disco."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفتح المجلدات التي يحميها macOS، مثل سطح المكتب والمستندات، بعد منح cmux الوصول الكامل إلى القرص على %@: إعدادات النظام > الخصوصية والأمن > الوصول الكامل إلى القرص."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デスクトップや書類など、macOSが保護しているフォルダは、%@でcmuxにフルディスクアクセスを許可すると開けます: システム設定 > プライバシーとセキュリティ > フルディスクアクセス。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "데스크탑, 문서 등 macOS가 보호하는 폴더는 %@에서 cmux에 전체 디스크 접근 권한을 주면 열립니다: 시스템 설정 > 개인정보 보호 및 보안 > 전체 디스크 접근 권한."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 保护的文件夹（如桌面和文稿）需要你在 %@ 上为 cmux 授予完全磁盘访问权限后才能打开：系统设置 > 隐私与安全性 > 完全磁盘访问权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 保護的檔案夾（如桌面和文件）需要你在 %@ 上為 cmux 授予完整磁碟取用權限後才能打開：系統設定 > 隱私權與安全性 > 完整磁碟取用權限。"
+          }
+        }
+      }
+    },
+    "It isn't a secure (https) page, and iOS opens only secure pages in cmux. %@'s mirrored page can show it.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It isn't a secure (https) page, and iOS opens only secure pages in cmux. %@'s mirrored page can show it."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es ist keine sichere (https-)Seite, und iOS öffnet in cmux nur sichere Seiten. Die gespiegelte Seite von %@ kann sie zeigen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce n’est pas une page sécurisée (https), et iOS n’ouvre que des pages sécurisées dans cmux. La page dupliquée de %@ peut l’afficher."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No es una página segura (https), e iOS solo abre páginas seguras en cmux. La página duplicada de %@ puede mostrarla."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ليست صفحة آمنة (https)، ولا يفتح iOS في cmux إلا الصفحات الآمنة. يمكن للصفحة المنسوخة مطابقًا من %@ عرضها."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全な（https）ページではなく、iOSはcmuxで安全なページしか開きません。%@のミラーリングしたページなら表示できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보안(https) 페이지가 아니며 iOS는 cmux에서 보안 페이지만 엽니다. %@의 미러링한 페이지에서는 볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这不是安全（https）页面，而 iOS 在 cmux 中只打开安全页面。%@ 的镜像页面可以显示它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這不是安全（https）頁面，而 iOS 在 cmux 中只打開安全頁面。%@ 的鏡像頁面可以顯示它。"
+          }
+        }
+      }
+    },
+    "Shows %@'s page instead of this %@'s.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows %1$@'s page instead of this %2$@'s."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeigt die Seite von %1$@ statt der dieses %2$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Affiche la page de %1$@ au lieu de celle de cet %2$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muestra la página de %1$@ en lugar de la de este %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعرض صفحة %1$@ بدلًا من صفحة جهاز %2$@ هذا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%2$@のページの代わりに%1$@のページを表示します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %2$@의 페이지 대신 %1$@의 페이지를 표시합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示 %1$@ 的页面，而不是此 %2$@ 的页面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示 %1$@ 的頁面，而不是此 %2$@ 的頁面。"
+          }
+        }
+      }
+    },
+    "No tabs the %@ shows": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No tabs the %@ shows"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Tabs, die das %@ zeigt"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun onglet affiché par l’%@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay pestañas que muestre el %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا علامات تبويب يعرضها %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に表示するタブはありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 표시할 탭이 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有 %@ 显示的标签页"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有 %@ 顯示的分頁"
+          }
+        }
+      }
+    },
+    "Showing the first %lld items.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Showing the first %lld item."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Showing the first %lld items."
+                }
+              }
+            }
+          }
+        },
+        "de": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Das erste %lld Objekt wird angezeigt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Die ersten %lld Objekte werden angezeigt."
+                }
+              }
+            }
+          }
+        },
+        "fr": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Affichage du premier élément sur %lld."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Affichage des %lld premiers éléments."
+                }
+              }
+            }
+          }
+        },
+        "es": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Se muestra el primer elemento (%lld)."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Se muestran los primeros %lld elementos."
+                }
+              }
+            }
+          }
+        },
+        "ar": {
+          "variations": {
+            "plural": {
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "لا تُعرض أي عناصر."
+                }
+              },
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يُعرض العنصر الأول."
+                }
+              },
+              "two": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يُعرض أول عنصرين."
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "تُعرض أول %lld عناصر."
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يُعرض أول %lld عنصرًا."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "يُعرض أول %lld عنصر."
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "最初の%lld項目を表示しています。"
+                }
+              }
+            }
+          }
+        },
+        "ko": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "처음 %lld개 항목을 표시합니다."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "显示前 %lld 项。"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant": {
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "顯示前 %lld 項。"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Start cmux on %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start cmux on %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux auf %@ starten"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lancer cmux sur %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iniciar cmux en %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغيل cmux على %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@でcmuxを起動"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 cmux 시작"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上启动 cmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 %@ 上啟動 cmux"
+          }
+        }
+      }
+    },
+    "mobile.browser.htmlUnreadableReason": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ couldn't read %2$@ from the Mac: %3$@ The mirrored page can show it."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses %1$@ konnte %2$@ nicht vom Mac lesen: %3$@ Die gespiegelte Seite kann es zeigen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet %1$@ n’a pas pu lire %2$@ depuis le Mac : %3$@ La page dupliquée peut l’afficher."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este %1$@ no pudo leer %2$@ desde el Mac: %3$@ La página duplicada puede mostrarlo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على جهاز %1$@ هذا قراءة %2$@ من Mac: %3$@ يمكن للصفحة المنسوخة مطابقًا عرضه."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%1$@はMacから%2$@を読み取れませんでした: %3$@ ミラーリングしたページなら表示できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %1$@이(가) Mac에서 %2$@을(를) 읽을 수 없습니다: %3$@ 미러링한 페이지에서는 볼 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 无法从 Mac 读取 %2$@：%3$@ 镜像页面可以显示它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 無法從 Mac 讀取 %2$@：%3$@ 鏡像頁面可以顯示它。"
+          }
+        }
+      }
+    },
+    "This %@ can't open %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ can't open %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses %1$@ kann %2$@ nicht öffnen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet %1$@ ne peut pas ouvrir %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este %1$@ no puede abrir %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يستطيع جهاز %1$@ هذا فتح %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%1$@では%2$@を開けません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %1$@에서 %2$@을(를) 열 수 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 无法打开 %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 無法打開 %2$@"
+          }
+        }
+      }
+    },
+    "New tabs from this %@ open on the current screen.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New tabs from this %@ open on the current screen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neue Tabs von diesem %@ öffnen sich auf dem aktuellen Bildschirm."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les nouveaux onglets de cet %@ s’ouvrent sur l’écran actuel."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las pestañas nuevas de este %@ se abren en la pantalla actual."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفتح علامات التبويب الجديدة من جهاز %@ هذا على الشاشة الحالية."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%@からの新しいタブは現在の画面に開きます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %@에서 연 새 탭은 현재 화면에 열립니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 的新标签页会在当前屏幕上打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %@ 的新分頁會在目前螢幕上打開。"
+          }
+        }
+      }
+    },
+    "Connect to %@ to see this simulator.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to %@ to see this simulator."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbinde dich mit %@, um diesen Simulator zu sehen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connectez-vous à %@ pour voir ce simulateur."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conéctate a %@ para ver este simulador."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اتصل بـ%@ لرؤية هذا المحاكي."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このシミュレータを見るには%@に接続してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 시뮬레이터를 보려면 %@에 연결하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到 %@ 以查看此模拟器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線至 %@ 以檢視此模擬器。"
+          }
+        }
+      }
+    },
+    "No Macs in %@.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Macs in %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keine Macs in %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun Mac dans %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No hay Mac en %@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا توجد أجهزة Mac في %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@にMacはありません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 Mac이 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 中没有 Mac。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 中沒有 Mac。"
+          }
+        }
+      }
+    },
+    "%@ Start the server on %@, then try again.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ Start the server on %2$@, then try again."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ Starte den Server auf %2$@ und versuche es dann erneut."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ Démarrez le serveur sur %2$@, puis réessayez."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ Inicia el servidor en %2$@ y vuelve a intentarlo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ شغّل الخادم على %2$@ ثم حاول مرة أخرى."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$@でサーバを起動してから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ %2$@에서 서버를 시작한 다음 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 请在 %2$@ 上启动服务器，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 請在 %2$@ 上啟動伺服器，然後再試一次。"
+          }
+        }
+      }
+    },
+    "%@ hasn't listed this workspace's panes.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hasn't listed this workspace's panes."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hat die Bereiche dieses Arbeitsbereichs nicht aufgelistet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ n’a pas listé les volets de cet espace de travail."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no ha listado los paneles de este espacio de trabajo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُدرج %@ أجزاء مساحة العمل هذه."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はこのワークスペースのペインを一覧にしていません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@이(가) 이 워크스페이스의 패널을 나열하지 않았습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未列出此工作区的窗格。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未列出此工作區的窗格。"
+          }
+        }
+      }
+    },
+    "%@ hasn't listed this workspace's screens.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hasn't listed this workspace's screens."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ hat die Bildschirme dieses Arbeitsbereichs nicht aufgelistet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ n’a pas listé les écrans de cet espace de travail."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no ha listado las pantallas de este espacio de trabajo."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُدرج %@ شاشات مساحة العمل هذه."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@はこのワークスペースの画面を一覧にしていません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@이(가) 이 워크스페이스의 화면을 나열하지 않았습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未列出此工作区的屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 尚未列出此工作區的螢幕。"
+          }
+        }
+      }
+    },
+    "Connecting to %@…": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to %@…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verbindung mit %@ …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connexion à %@…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectando con %@…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جارٍ الاتصال بـ%@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@に接続中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 연결 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接 %@…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在連線至 %@…"
+          }
+        }
+      }
+    },
+    "%@ is on %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ is on %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ist auf %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ est sur %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ está en %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ موجود على %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@は%2$@上にあります"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@은(는) %2$@에 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 位于 %2$@ 上"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 位於 %2$@ 上"
+          }
+        }
+      }
+    },
+    "Use your sign-in from “%@”?": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use your sign-in from “%@”?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deine Anmeldung von „%@“ verwenden?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser votre connexion de « %@ » ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Usar tu inicio de sesión de «%@»?"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هل تريد استخدام تسجيل دخولك من „%@“؟"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”のサインイン情報を使用しますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‘%@’의 로그인 정보를 사용할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要使用来自“%@”的登录信息吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要使用來自「%@」的登入資訊嗎？"
+          }
+        }
+      }
+    },
+    "Sign-ins stay on %@. To bring them here, turn on Share Cookies and Site Data on iPhone in cmux Settings > Mobile on that Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-ins stay on %@. To bring them here, turn on Share Cookies and Site Data on iPhone in cmux Settings > Mobile on that Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldungen bleiben auf %@. Um sie hierher zu bringen, aktiviere „Cookies und Websitedaten auf dem iPhone teilen“ unter cmux-Einstellungen > Mobil auf diesem Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les connexions restent sur %@. Pour les apporter ici, activez « Partager les cookies et les données du site sur l’iPhone » dans Réglages de cmux > Mobile sur ce Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los inicios de sesión se quedan en %@. Para traerlos aquí, activa «Compartir cookies y datos del sitio en el iPhone» en Ajustes de cmux > Móvil en ese Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تبقى تسجيلات الدخول على %@. لجلبها إلى هنا، شغّل „مشاركة ملفات تعريف الارتباط وبيانات الموقع على iPhone“ من إعدادات cmux > الجوال على ذلك الـMac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインイン情報は%@に残ります。ここに持ち込むには、そのMacのcmuxの設定 > モバイルで「iPhone で Cookie とサイトデータを共有」をオンにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인 정보는 %@에 남아 있습니다. 여기로 가져오려면 해당 Mac의 cmux 설정 > 모바일에서 ‘iPhone에서 쿠키 및 사이트 데이터 공유’을(를) 켜세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录信息保留在 %@ 上。要将其带到这里，请在那台 Mac 的“cmux 设置 > 移动设备”中开启“在 iPhone 上共享 Cookie 和网站数据”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登入資訊保留在 %@ 上。要將其帶到這裡，請在那台 Mac 的「cmux 設定 > 行動裝置」中開啟「在 iPhone 上分享 Cookie 與網站資料」。"
+          }
+        }
+      }
+    },
+    "%@ opens signed in with that Mac's cookies and site data for it, kept on this %@ until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ opens signed in with that Mac's cookies and site data for it, kept on this %2$@ until they expire, as on the Mac. Always Allow and Don't Allow apply to every page from that Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ öffnet sich angemeldet mit den Cookies und Websitedaten dieses Macs dafür, auf diesem %2$@ aufbewahrt, bis sie ablaufen, wie auf dem Mac. „Immer erlauben“ und „Nicht erlauben“ gelten für jede Seite dieses Macs."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ s’ouvre connecté avec les cookies et les données de site de ce Mac pour ce site, conservés sur cet %2$@ jusqu’à leur expiration, comme sur le Mac. « Toujours autoriser » et « Ne pas autoriser » s’appliquent à chaque page de ce Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ se abre con la sesión iniciada usando las cookies y los datos del sitio de ese Mac, guardados en este %2$@ hasta que caduquen, como en el Mac. «Permitir siempre» y «No permitir» se aplican a todas las páginas de ese Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُفتح %1$@ مسجَّل الدخول بملفات تعريف الارتباط وبيانات الموقع من ذلك الـMac، محفوظة على جهاز %2$@ هذا حتى تنتهي صلاحيتها، كما على Mac. ينطبق „السماح دائمًا“ و„عدم السماح“ على كل صفحة من ذلك الـMac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@はそのMacのCookieとサイトデータでサインインした状態で開き、Macと同じく期限が切れるまでこの%2$@に保存されます。「常に許可」と「許可しない」はそのMacのすべてのページに適用されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@은(는) 해당 Mac의 쿠키와 사이트 데이터로 로그인된 상태로 열리며, Mac에서처럼 만료될 때까지 이 %2$@에 보관됩니다. ‘항상 허용’과 ‘허용 안 함’은 해당 Mac의 모든 페이지에 적용됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 会使用那台 Mac 的 Cookie 和网站数据以登录状态打开，这些数据会像在 Mac 上一样保留在此 %2$@ 上直到过期。“始终允许”和“不允许”适用于那台 Mac 的所有页面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 會使用那台 Mac 的 Cookie 與網站資料以登入狀態打開，這些資料會像在 Mac 上一樣保留在此 %2$@ 上直到過期。「永遠允許」與「不允許」適用於那台 Mac 的所有頁面。"
+          }
+        }
+      }
+    },
+    "This page is open on this %@. Shows %@'s page instead.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page is open on this %1$@. Shows %2$@'s page instead."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Seite ist auf diesem %1$@ geöffnet. Zeigt stattdessen die Seite von %2$@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette page est ouverte sur cet %1$@. Affiche plutôt la page de %2$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta página está abierta en este %1$@. Muestra en su lugar la página de %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هذه الصفحة مفتوحة على جهاز %1$@ هذا. يعرض صفحة %2$@ بدلًا منها."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページはこの%1$@で開いています。代わりに%2$@のページを表示します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 페이지는 이 %1$@에서 열려 있습니다. 대신 %2$@의 페이지를 표시합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此页面在此 %1$@ 上打开。改为显示 %2$@ 的页面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此頁面在此 %1$@ 上打開。改為顯示 %2$@ 的頁面。"
+          }
+        }
+      }
+    },
+    "This group is no longer in the workspace on %@.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This group is no longer in the workspace on %@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Gruppe ist nicht mehr im Arbeitsbereich auf %@."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce groupe n’est plus dans l’espace de travail sur %@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este grupo ya no está en el espacio de trabajo en %@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم تعد هذه المجموعة في مساحة العمل على %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このグループは%@のワークスペースにもうありません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 그룹은 더 이상 %@의 워크스페이스에 없습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此组已不在 %@ 上的工作区中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此群組已不在 %@ 上的工作區中。"
+          }
+        }
+      }
+    },
+    "Chats you start on %@ show here.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats you start on %@ show here."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats, die du auf %@ startest, erscheinen hier."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les discussions que vous lancez sur %@ s’affichent ici."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los chats que inicies en %@ aparecen aquí."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تظهر هنا المحادثات التي تبدؤها على %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@で始めたチャットがここに表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 시작한 채팅이 여기에 표시됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 %@ 上开始的聊天会显示在这里。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 %@ 上開始的聊天會顯示在這裡。"
+          }
+        }
+      }
+    },
+    "Another app on this %@ uses port %lld, so the mirrored page has to show it.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another app on this %1$@ uses port %2$lld, so the mirrored page has to show it."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine andere App auf diesem %1$@ verwendet Port %2$lld, daher muss die gespiegelte Seite sie zeigen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une autre app sur cet %1$@ utilise le port %2$lld, la page dupliquée doit donc l’afficher."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otra app en este %1$@ usa el puerto %2$lld, así que la página duplicada tiene que mostrarla."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يستخدم تطبيق آخر على جهاز %1$@ هذا المنفذ %2$lld، لذا يجب أن تعرضها الصفحة المنسوخة مطابقًا."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%1$@の別のアプリがポート%2$lldを使っているため、ミラーリングしたページで表示する必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %1$@의 다른 앱이 포트 %2$lld을(를) 사용 중이므로 미러링한 페이지에서 보여야 합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 上的另一个 App 正在使用端口 %2$lld，所以必须由镜像页面显示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 上的另一個 App 正在使用連接埠 %2$lld，所以必須由鏡像頁面顯示。"
+          }
+        }
+      }
+    },
+    "Mirror from %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mirror from %@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von %@ spiegeln"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dupliquer depuis %@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicar desde %@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "النسخ المطابق من %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@からミラーリング"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 미러링"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从 %@ 镜像"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從 %@ 鏡像輸出"
+          }
+        }
+      }
+    },
+    "A page tried to open %@. Type it in the address bar to open it on this %@, or mirror it from the Mac.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A page tried to open %1$@. Type it in the address bar to open it on this %2$@, or mirror it from the Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Seite wollte %1$@ öffnen. Gib es in die Adressleiste ein, um es auf diesem %2$@ zu öffnen, oder spiegle es vom Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une page a tenté d’ouvrir %1$@. Saisissez-le dans la barre d’adresse pour l’ouvrir sur cet %2$@, ou dupliquez-le depuis le Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una página intentó abrir %1$@. Escríbelo en la barra de direcciones para abrirlo en este %2$@, o duplícalo desde el Mac."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حاولت صفحة فتح %1$@. اكتبه في شريط العنوان لفتحه على جهاز %2$@ هذا، أو انسخه مطابقًا من Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページが%1$@を開こうとしました。この%2$@で開くにはアドレスバーに入力するか、Macからミラーリングしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "페이지가 %1$@을(를) 열려고 했습니다. 이 %2$@에서 열려면 주소 표시줄에 입력하거나 Mac에서 미러링하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "某个页面尝试打开 %1$@。在地址栏中输入它即可在此 %2$@ 上打开，或从 Mac 镜像。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "某個頁面嘗試打開 %1$@。在網址列中輸入它即可在此 %2$@ 上打開，或從 Mac 鏡像輸出。"
+          }
+        }
+      }
+    },
+    "“cmux” Can See Folders on “%@”": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“cmux” Can See Folders on “%@”"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„cmux“ kann Ordner auf „%@“ sehen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« cmux » peut voir les dossiers sur « %@ »"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«cmux» puede ver las carpetas en «%@»"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لـ„cmux“ رؤية المجلدات على „%@“"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“cmux”は“%@”上のフォルダを表示できます"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‘cmux’이(가) ‘%@’의 폴더를 볼 수 있습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“cmux”可以查看“%@”上的文件夹"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「cmux」可以檢視「%@」上的檔案夾"
+          }
+        }
+      }
+    },
+    "A folder on %@, starting with / or ~/.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A folder on %@, starting with / or ~/."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Ordner auf %@, beginnend mit / oder ~/."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un dossier sur %@, commençant par / ou ~/."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Una carpeta en %@, que empiece por / o ~/."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مجلد على %@، يبدأ بـ / أو ~/."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上のフォルダ（/ または ~/ で始まる）。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 폴더(/ 또는 ~/로 시작)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的文件夹，以 / 或 ~/ 开头。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 上的檔案夾，以 / 或 ~/ 開頭。"
+          }
+        }
+      }
+    },
+    "This %@ can't reach %@": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This %1$@ can't reach %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieses %1$@ kann %2$@ nicht erreichen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet %1$@ ne peut pas joindre %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este %1$@ no puede acceder a %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يستطيع جهاز %1$@ هذا الوصول إلى %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この%1$@から%2$@に接続できません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 %1$@에서 %2$@에 연결할 수 없습니다"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 无法访问 %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 %1$@ 無法連線至 %2$@"
+          }
+        }
+      }
+    },
+    "Opened on this %@ from %@.": {
+      "comment": "Shown on screen or read by VoiceOver.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opened on this %1$@ from %2$@."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf diesem %1$@ von %2$@ geöffnet."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvert sur cet %1$@ depuis %2$@."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abierto en este %1$@ desde %2$@."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فُتح على جهاز %1$@ هذا من %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@からこの%1$@で開きました。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@에서 이 %1$@으로 열었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已从 %2$@ 在此 %1$@ 上打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已從 %2$@ 在此 %1$@ 上打開。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
