@@ -1516,9 +1516,11 @@ export function ModelPicker(given: ModelPickerProps) {
       : carries
         ? carriedEffort(model)
         : undefined;
+    // Catalog capability data can lag the live session. Preserve an active Fast tier across a
+    // plain model pick unless the target explicitly says it cannot use Fast.
     const fast = searching
       ? landedFast(model, parsed)
-      : carries && model.fast && fastMode !== undefined && fastModeIsOn(fastMode)
+      : carries && model.fast !== false && fastMode !== undefined && fastModeIsOn(fastMode)
         ? true
         : undefined;
     if (needsSetup(owner)) {
