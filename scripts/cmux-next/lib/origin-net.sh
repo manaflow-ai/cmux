@@ -16,11 +16,15 @@
 # A git transfer with no byte for 120 s ends and is tried again, unless the caller set its own
 # GIT_HTTP_LOW_SPEED_*: nightly run 44232805509 lost 9.5 min to a cmux-cua transfer that stalled
 # and then died with `RPC failed; curl 56`.
-# When git reaches github.com through a proxy (a fleet Mac's loopback tunnel), the second and
-# fourth tries go without it: nightly run 47442234064 (2026-12-04) built the app, then lost the
-# notices step to four tries through a runner's 127.0.0.1 proxy that had stopped answering
-# ("Proxy CONNECT aborted", "Failed to connect to github.com:443 over proxy") while github.com
-# answered direct from the same Mac. A direct try that fails too is followed by a proxied one.
+# When git reaches github.com through a proxy (a fleet Mac's loopback tunnel) and that proxy itself
+# takes no connection (refused, or nothing listens), the second and fourth tries go without it:
+# nightly run 47442234064 (2026-12-04) lost the notices step to four tries through a runner's
+# 127.0.0.1 proxy that had stopped answering while github.com answered direct from the same Mac.
+# A proxy that takes the connection is the route even when github.com fails through it: the
+# egress control (and a blocked-egress drill) sits behind that proxy, so going around it hid a
+# missing mirror or cache from the drill (ultra2, 2026-12-16 01:23:59, a direct ls-remote of
+# github.com). CMUX_GITHUB_EGRESS_PROBE=0 (the drill's, and scripts/ci/github-egress-direct.sh's
+# opt-out) never goes direct. A direct try that fails too is followed by a proxied one.
 net_retry() {
   local what="$1" tries="${ORIGIN_NET_TRIES:-4}" pause="${ORIGIN_NET_SLEEP_S:-3}" attempt status=0 proxy="" direct=0
   shift
@@ -32,7 +36,7 @@ net_retry() {
       "$@"; then return 0; else status=$?; fi
     if ((attempt < tries)); then
       ((attempt == 1)) && proxy="$(net_github_proxy)"
-      if [[ -n $proxy ]] && ((attempt % 2 == 1)); then direct=1; else direct=0; fi
+      if [[ -n $proxy ]] && ((attempt % 2 == 1)) && net_proxy_unreachable "$proxy"; then direct=1; else direct=0; fi
       if ((direct)); then
         echo "warn: $what failed (exit $status, try $attempt of $tries); trying again without the proxy $proxy" >&2
       else
@@ -51,6 +55,19 @@ net_github_proxy() {
   p="$(git config --get-urlmatch http.proxy https://github.com/ 2>/dev/null || true)"
   [[ -n $p ]] || p="${HTTPS_PROXY:-${https_proxy:-${ALL_PROXY:-${all_proxy:-}}}}"
   printf '%s' "$p"
+}
+
+# net_proxy_unreachable PROXY: succeeds only when PROXY itself takes no connection: curl exits 7
+# (could not connect to it) or 5 (could not resolve it) on a CONNECT to github.com through it.
+# Anything else (the proxy answered, refused the CONNECT, or github.com failed or timed out behind
+# it), CMUX_GITHUB_EGRESS_PROBE=0, or no curl: fails, so the caller keeps the proxy.
+net_proxy_unreachable() {
+  local proxy="$1" s="${ORIGIN_NET_PROXY_PROBE_S:-5}" rc=0
+  [[ ${CMUX_GITHUB_EGRESS_PROBE:-1} != 0 ]] || return 1
+  command -v curl > /dev/null 2>&1 || return 1
+  env -u NO_PROXY -u no_proxy curl -sS -o /dev/null --head --connect-timeout "$s" -m "$((s * 2))" \
+    -x "$proxy" https://github.com/ < /dev/null > /dev/null 2>&1 || rc=$?
+  ((rc == 7 || rc == 5))
 }
 
 # net_without_proxy [VAR=VALUE...] -- COMMAND...: runs COMMAND with git's proxy off for every URL
