@@ -350,7 +350,6 @@ import { transcriptBackground, type TranscriptBackground } from "./summary/sessi
 import { openSourceFile } from "./session-info/sourcesSectionModel";
 import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
-import { HybridChip } from "./hybrid/HybridMounts";
 import { useSessionInfoCloud } from "./hybrid/useSessionInfoCloud";
 import {
   type BackgroundCommand,
@@ -868,7 +867,6 @@ import { callNative } from "./callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
 import { OfflineSends, lostToLink, untilLinked, withOfflineSends, type OfflineSend } from "./offlineSends";
 import { evacuateActions } from "./place/usePlace";
-import { ComputerStatusLine, PlaceChip } from "./place/PlaceMounts";
 import { awaitsProjectPreview, takeProjectPreview } from "./newtab/newProject";
 import {
   chatSnapshotAnswered,
@@ -3949,6 +3947,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () => ({
       listProcesses: (sessionId, recent, endedWithin) =>
         directClient.current?.listProcesses(sessionId, recent, endedWithin) ?? Promise.reject(new Error()),
+      listFinishedPage: (sessionId, limit, cursor) =>
+        directClient.current?.listFinishedProcessesPage(sessionId, limit, cursor) ?? Promise.reject(new Error()),
       listProcessCalls: (sessionId, calls) =>
         directClient.current?.listProcessCalls(sessionId, calls) ?? Promise.reject(new Error()),
       watchProcesses: (listener) => directClient.current?.watchProcesses(listener) ?? (() => undefined),
@@ -4041,10 +4041,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const fromOwn = shownSubagent === subagentView ? ownLogged?.views[shownSubagent] : undefined;
     return (fromOwn?.length ?? 0) > (fromChat?.length ?? 0) ? fromOwn : fromChat;
   }, [shownSubagent, snapshot.subagentViews, subagentView, ownLogged]);
-  // The whole history is read only while a list of it shows: Session Info, the Background tasks
-  // panel, or the summary card (which lists every task when Session Info is off, SummaryTasks.tsx).
-  const wholeProcessList =
-    (sessionInfoOn && sessionInfoOpened) || backgroundOpen || (!sessionInfoOn && summaryCard.shown);
+  // Background tasks stays windowed and streams older finished pages on demand so opening it with
+  // tens of thousands of finished commands never drains the whole process table over IPC.
+  const wholeProcessList = (sessionInfoOn && sessionInfoOpened) || (!sessionInfoOn && summaryCard.shown);
   // Otherwise the registry holds running processes, those ended last or within the tray's linger
   // (plus a minute for clocks, subagents/trayLinger.ts), and those of every call the transcript's
   // tasks and a subagent view's rows name, so the tray, running line and counts (`backgroundRows`,
@@ -12588,23 +12587,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setTakenOverAt(Date.now());
     composerHandle.current?.focus();
   };
-  // A started chat's Local, Cloud, Auto chips beside the picker (not in the floating chat), memoized per chat: inline in drawPaneComposer it was a new `placeControl` every render, so each streamed chunk redrew the composer (composer-typing L1/L3: 190 renders per 500 keys). A move checks what it would strand at click time, via refs.
-  const placeSession = quick ? undefined : snapshot.sessionId;
-  const placeControl = useMemo(() => {
-    // A Cloud v2 chat runs on its machine: no Local, Cloud, Auto chips under its composer.
-    if (!placeSession || cloudV2Placed) return undefined;
-    const claims = () => ({
-      queued: snapshotRef.current?.queue.length ?? 0,
-      hasDraft: (composerHandle.current?.draftText() ?? "").trim() !== "",
-    });
-    return (
-      <>
-        <PlaceChip session={placeSession} say={notices.transient} claims={claims} />
-        <HybridChip session={placeSession} say={notices.transient} claims={claims} />
-        <ComputerStatusLine session={placeSession} say={notices.transient} claims={claims} />
-      </>
-    );
-  }, [placeSession, cloudV2Placed, notices.transient]);
   const composer = drawPaneComposer({
     held,
     cloudLast,
@@ -12644,7 +12626,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     switchFailedByItself: switchFailedByItself !== undefined,
     switchStillTrying,
     composerHandle,
-    placeControl,
     healthStale,
     connectMachine,
     chooseWorkspaceFolder,
@@ -13406,6 +13387,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     backgroundPanel,
     backgroundList,
     backgroundListing: listedSubagents.loading,
+    backgroundOmittedFinished: processRegistry.omitted ?? 0,
+    backgroundHasMoreFinished: processRegistry.hasMoreFinished ?? false,
+    backgroundLoadingMoreFinished: processRegistry.loadingMoreFinished ?? false,
+    onLoadMoreBackgroundFinished: processRegistry.loadMoreFinished,
     clientEpoch,
     backgroundFocus,
     stopSubagent,

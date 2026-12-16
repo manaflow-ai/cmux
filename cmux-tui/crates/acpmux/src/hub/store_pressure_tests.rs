@@ -201,7 +201,12 @@ fn a_pass_freed_when_it_archived_or_the_store_shrank() {
     };
     assert!(!pass_freed(&report(0, 100, 100)));
     assert!(!pass_freed(&report(0, 100, 120)), "chats still writing grew it");
-    assert!(pass_freed(&report(0, 100, 90)));
+    const GB: u64 = 1 << 30;
+    assert!(pass_freed(&report(0, 17 * GB, 16 * GB)));
+    assert!(
+        !pass_freed(&report(0, 17 * GB, 17 * GB - 60 * 1024 * 1024)),
+        "recompaction churn of a few MB is not freeing: it must not reset the stuck backoff"
+    );
     assert!(pass_freed(&report(2, 100, 100)));
     let uncapped = json!({
         "coldArchived": 0,

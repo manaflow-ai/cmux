@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "22f02f1396b3ecd0ad46133ff003e3b72d6371819085b0d140b4a70b374b6890"
+	SDKIRSHA256        = "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77"
 )
 
 type Authority string
@@ -95,7 +95,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"close-surface":                      {Name: "close-surface", GoMethod: "CloseSurface", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1"}},
 	"close-tab-group":                    {Name: "close-tab-group", GoMethod: "CloseTabGroup", Authority: AuthorityControl, Since: 12, Capability: "tab-groups-v1", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12}, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1", "end_terminals": "batch-close-v1"}},
 	"close-tabs":                         {Name: "close-tabs", GoMethod: "CloseTabs", Authority: AuthorityControl, Since: 12, Capability: "batch-close-v1", Stream: "", FieldSince: nil, FieldCapabilities: map[string]string{"close_sizing": "close-sizing-policy-v1", "reason": "close-reason-v1"}},
-	"close-terminal":                     {Name: "close-terminal", GoMethod: "CloseTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"close-terminal":                     {Name: "close-terminal", GoMethod: "CloseTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"tab": 12}, FieldCapabilities: map[string]string{"tab": "terminal-by-tab-v1"}},
 	"close-workspace":                    {Name: "close-workspace", GoMethod: "CloseWorkspace", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"end_terminals": 12, "expected_generation": 7, "expected_revision": 7, "key": 7, "mutation_id": 7, "origin": 7}, FieldCapabilities: map[string]string{"end_terminals": "batch-close-v1", "if_empty": "close-workspace-if-empty-v1", "key": "workspace-registry-v1", "reason": "close-reason-v1"}},
 	"cloud-attachment-link":              {Name: "cloud-attachment-link", GoMethod: "CloudAttachmentLink", Authority: AuthorityLocalAdmin, Since: 12, Capability: "cloud-attachments-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"cloud-attachment-read":              {Name: "cloud-attachment-read", GoMethod: "CloudAttachmentRead", Authority: AuthorityLocalAdmin, Since: 12, Capability: "cloud-attachments-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -213,7 +213,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-terminal-commands":             {Name: "list-terminal-commands", GoMethod: "ListTerminalCommands", Authority: AuthorityLocalAdmin, Since: 12, Capability: "terminal-command-history-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-terminals":                     {Name: "list-terminals", GoMethod: "ListTerminals", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspace-groups":              {Name: "list-workspace-groups", GoMethod: "ListWorkspaceGroups", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1", "snapshot": "list-workspaces-snapshot-v1"}},
+	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "have": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "have": "list-workspaces-have-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1", "snapshot": "list-workspaces-snapshot-v1"}},
 	"live-auto":                          {Name: "live-auto", GoMethod: "LiveAuto", Authority: AuthorityLocalAdmin, Since: 12, Capability: "live-auto-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-listening-tcp":              {Name: "machine-listening-tcp", GoMethod: "MachineListeningTcp", Authority: AuthorityControl, Since: 12, Capability: "machine-listening-tcp-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-usage":                      {Name: "machine-usage", GoMethod: "MachineUsage", Authority: AuthorityControl, Since: 12, Capability: "machine-usage-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -294,7 +294,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"report-focus":                       {Name: "report-focus", GoMethod: "ReportFocus", Authority: AuthorityControl, Since: 12, Capability: "client-focus-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"resize-attached-view":               {Name: "resize-attached-view", GoMethod: "ResizeAttachedView", Authority: AuthorityFrontend, Since: 10, Capability: "view-attachment-lease-v1", Stream: "", FieldSince: map[string]uint32{"identity": 12, "view": 12}, FieldCapabilities: map[string]string{"identity": "shared-sizing-v1", "view": "shared-sizing-v1"}},
 	"resize-surface":                     {Name: "resize-surface", GoMethod: "ResizeSurface", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
-	"resolve-terminal":                   {Name: "resolve-terminal", GoMethod: "ResolveTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
+	"resolve-terminal":                   {Name: "resolve-terminal", GoMethod: "ResolveTerminal", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: map[string]uint32{"tab": 12}, FieldCapabilities: map[string]string{"tab": "terminal-by-tab-v1"}},
 	"restart-tab":                        {Name: "restart-tab", GoMethod: "RestartTab", Authority: AuthorityControl, Since: 12, Capability: "tab-restart-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"run":                                {Name: "run", GoMethod: "Run", Authority: AuthorityControl, Since: 6, Capability: "", Stream: "", FieldSince: map[string]uint32{"key": 9}, FieldCapabilities: nil},
 	"save-screen-group":                  {Name: "save-screen-group", GoMethod: "SaveScreenGroup", Authority: AuthorityControl, Since: 12, Capability: "screen-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},

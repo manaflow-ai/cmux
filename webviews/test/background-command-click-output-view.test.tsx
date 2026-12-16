@@ -117,6 +117,16 @@ function makeReader(): BackgroundTaskOutputReader {
   };
 }
 
+async function waitForCondition(check: () => boolean, label: string, maxTurns = 100): Promise<void> {
+  for (let turn = 0; turn < maxTurns; turn += 1) {
+    if (check()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+  throw new Error(`Timed out waiting for condition: ${label}`);
+}
+
 describe("background shell command clicks open Background Task Output (no blank terminals)", () => {
   test("matchesBackgroundFocus resolves commands by toolCallId, processId, or taskId", () => {
     expect(
@@ -197,9 +207,10 @@ describe("background shell command clicks open Background Task Output (no blank 
 
     await act(async () => firstCmdBtn!.click());
     await act(async () => firstCmdBtn!.click());
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    await waitForCondition(
+      () => host.querySelectorAll(".acpmux-bg-output__ln").length === 3,
+      "first command live output lines",
+    );
 
     // Zero blank terminal tabs were spawned; every click targeted the single deduped Background tasks pane.
     expect(nativeCalls.filter((call) => call.method === "chat.processTerminal")).toEqual([]);
@@ -225,9 +236,13 @@ describe("background shell command clicks open Background Task Output (no blank 
     const secondCmdBtn = cmdButtons.find((btn) => btn.textContent?.includes("Run daemon unit tests"));
     expect(secondCmdBtn).toBeTruthy();
     await act(async () => secondCmdBtn!.click());
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    await waitForCondition(
+      () =>
+        Boolean(
+          host.querySelector(".acpmux-bg-output__cmd-text")?.textContent?.includes("cargo test -p acpmux --lib"),
+        ) && host.querySelectorAll(".acpmux-bg-output__ln").length === 2,
+      "second command output view switch",
+    );
     expect(host.querySelector(".acpmux-bg-output__cmd-text")?.textContent).toContain("cargo test -p acpmux --lib");
     expect([...host.querySelectorAll(".acpmux-bg-output__ln")].map((el) => el.textContent)).toEqual(["1", "2"]);
     expect(nativeCalls.filter((call) => call.method === "chat.processTerminal")).toEqual([]);
