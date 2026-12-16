@@ -112,10 +112,29 @@ deliver() {
   if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$found"; else echo "optchat-chief $verb at $found"; fi
 }
 
+cache_matches_archs() {
+  [[ -x "$cache_bin" ]] || return 1
+  # Shared runner caches can contain an entry produced for another matrix row.
+  # Inspect the Mach-O itself; the cache path/provenance can be stale.
+  local actual expected
+  if command -v lipo >/dev/null 2>&1; then
+    actual="$(lipo -archs "$cache_bin" 2>/dev/null || true)"
+    expected="$(tr ' ' '\n' <<<"$archs" | sort | paste -sd' ' -)"
+    actual="$(tr ' ' '\n' <<<"$actual" | sort | paste -sd' ' -)"
+    [[ "$actual" == "$expected" ]]
+  else
+    [[ -r "$cache_bin.ref" ]] && grep -Fxq "archs=$archs" "$cache_bin.ref"
+  fi
+}
+
 if [[ -x "$cache_bin" ]]; then
-  prune_input_keyed
-  deliver "already cached"
-  exit 0
+  if cache_matches_archs; then
+    prune_input_keyed
+    deliver "already cached"
+    exit 0
+  fi
+  echo "cached optchat-chief architecture does not match requested slices ($archs); rebuilding" >&2
+  rm -f "$cache_bin" "$cache_bin.ref"
 fi
 if [[ "$cached_only" -eq 1 ]]; then
   [[ "$print_path" -eq 1 ]] || echo "error: no cached optchat-chief at $cache_bin" >&2
