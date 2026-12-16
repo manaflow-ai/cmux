@@ -26,6 +26,15 @@ import subprocess
 import sys
 import threading
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 PAGE = 4096
 MIB = 1 << 20
@@ -60,7 +69,7 @@ def cpu(procs: int, threads: int, seconds: float) -> None:
                                   "--seconds", str(seconds), "--parent", str(me)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
              for _ in range(max(1, procs))]
-    print(json.dumps({"cpu_procs": len(children), "threads_each": threads, "pids": [c.pid for c in children]}), flush=True)
+    safe_print(json.dumps({"cpu_procs": len(children), "threads_each": threads, "pids": [c.pid for c in children]}), flush=True)
     parent = os.getppid()
     deadline = time.monotonic() + seconds + 5
     try:

@@ -30,6 +30,15 @@ import sys
 import tempfile
 import threading
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -268,14 +277,14 @@ def main(argv: list[str] | None = None) -> int:
     report["rows"] = rows
     for s in report["samples"]:
         g = s["groups"]
-        print(f"acpmux-chat-memory {s['label']}: daemon {g['daemon']['pss_mb']} MB, ours {g['ours']['pss_mb']} MB "
-              f"({g['ours']['count']} procs), agent {g['agent']['pss_mb']} MB ({g['agent']['count']} procs)")
+        safe_print(f"acpmux-chat-memory {s['label']}: daemon {g['daemon']['pss_mb']} MB, ours {g['ours']['pss_mb']} MB "
+                   f"({g['ours']['count']} procs), agent {g['agent']['pss_mb']} MB ({g['agent']['count']} procs)")
         for p in s["processes"][:6]:
-            print(f"    {p['pss_mb']:>8.2f} MB  {p['kind']:<6} {p['command'][:100]}")
-    print(f"acpmux-chat-memory per chat (open): {json.dumps(report['per_chat_open'])}; "
-          f"hibernated: {json.dumps(report.get('per_chat_hibernated'))}")
+            safe_print(f"    {p['pss_mb']:>8.2f} MB  {p['kind']:<6} {p['command'][:100]}")
+    safe_print(f"acpmux-chat-memory per chat (open): {json.dumps(report['per_chat_open'])}; "
+               f"hibernated: {json.dumps(report.get('per_chat_hibernated'))}")
     for row in rows:
-        print("PERF_ROW " + json.dumps(row))
+        safe_print("PERF_ROW " + json.dumps(row))
     if args.out:
         with open(args.out, "w") as f:
             json.dump(report, f, indent=1)

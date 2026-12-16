@@ -2116,7 +2116,7 @@ def launch(args):
         if loaded_at is None:
             result["not_loaded_sample"] = sample("not-loaded.sample.txt")
             failures.append(f"the app's model did not load in {args.timeout} s: {json.dumps(seen)[:200]}")
-        print("SESSION-REAL-LAUNCH " + json.dumps(result), flush=True)
+        safe_print("SESSION-REAL-LAUNCH " + json.dumps(result), flush=True)
         me = [sys.executable, os.path.abspath(__file__)]
         for step in [part for part in (args.steps or "").split(",") if part]:
             name, _, extra = step.partition(":")
@@ -2144,7 +2144,7 @@ def launch(args):
                 try:
                     app_rpc(app.socket, "debug.window_snapshot", {"kind": "main", "path": path}, timeout=60)
                 except (RuntimeError, OSError, ValueError) as error:
-                    print(f"still failed: {error}", flush=True)
+                    safe_print(f"still failed: {error}", flush=True)
                     failures.append(f"step {step}: {error}")
                 continue
             if name == "wait":
@@ -2161,7 +2161,7 @@ def launch(args):
             code = subprocess.run(base).returncode
             key = step_key(result["steps"], step)
             result["steps"][key] = {"exit": code, "seconds": round(time.monotonic() - began, 1)}
-            print(f"SESSION-REAL-STEP {key}: exit {code} in {result['steps'][key]['seconds']} s", flush=True)
+            safe_print(f"SESSION-REAL-STEP {key}: exit {code} in {result['steps'][key]['seconds']} s", flush=True)
             if code:
                 failures.append(f"step {key}: exit {code}")
     finally:

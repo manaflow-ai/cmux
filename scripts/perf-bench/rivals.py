@@ -94,6 +94,15 @@ import tempfile
 import time
 import uuid
 from urllib.parse import urlsplit
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -1063,7 +1072,7 @@ class Run:
             sys.exit(1)
         log(f"machine {json.dumps(machine)}; purge {'yes' if purge else 'no (restart rows are null)'}")
         if not self.xbench.can_launch_apps():
-            print("PERF-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)", flush=True)
+            safe_print("PERF-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)", flush=True)
             sys.exit(3)
         caffeinate = subprocess.Popen(["caffeinate", "-dimsu"])
         try:

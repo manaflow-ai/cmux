@@ -669,13 +669,13 @@ try:
         for i in range(opts.close_repeat):
             for delay in (0.05, 0.2, 0.5):
                 video_round(f"fast-close {i + 1} after {delay:g} s", delay, tab_a, before, lambda level: trim_notice(level, settle=0.0))
-        print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
+        safe_print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
         raise SystemExit(1 if failures else 0)
 
     if opts.site:
         for url in opts.site:
             site_round(url)
-        print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
+        safe_print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
         raise SystemExit(1 if failures else 0)
 
     if opts.hidden_minutes:
@@ -689,7 +689,7 @@ try:
         until(lambda: None, 2.0)  # a reload would land in this time
         if sent:
             same_document(before, read_a(tab_a), f"a tab hidden {opts.hidden_minutes:g} min, after the hidden-page trim's notice")
-        print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
+        safe_print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
         raise SystemExit(1 if failures else 0)
 
     point = pane_point() if opts.record else None

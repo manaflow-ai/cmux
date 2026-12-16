@@ -20,6 +20,15 @@ from __future__ import annotations
 
 import argparse, json, math, os, re, shutil, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 
 def update_policy() -> dict:
@@ -133,9 +142,9 @@ def main() -> int:
                 break
         time.sleep(0.5)
     if app_pid is None:
-        print("IDLE-BORN error: app process not found within 60 s")
+        safe_print("IDLE-BORN error: app process not found within 60 s")
         return 1
-    print(f"IDLE-BORN app pid={app_pid} bundle={a.app} launched={start_wall.isoformat()}")
+    safe_print(f"IDLE-BORN app pid={app_pid} bundle={a.app} launched={start_wall.isoformat()}")
     seen: dict = {}
     events = []
     samples = []
@@ -194,26 +203,26 @@ def main() -> int:
                 hits.append(line[:400])
         return hits
 
-    print("\n## Processes (full tree, born/gone seconds after launch)\n")
+    safe_print("\n## Processes (full tree, born/gone seconds after launch)\n")
     for pid, info in sorted(seen.items(), key=lambda kv: kv[1]["born"]):
-        print(f"- pid {pid} {info['kind']} born {info['born']} gone {info['gone']} rss {info['first_rss_mb']} -> {info['last_rss_mb']} MB")
+        safe_print(f"- pid {pid} {info['kind']} born {info['born']} gone {info['gone']} rss {info['first_rss_mb']} -> {info['last_rss_mb']} MB")
     fp = [s for s in samples if s.get("footprint_mb")]
     if fp:
         first, last = fp[0]["footprint_mb"], fp[-1]["footprint_mb"]
         grew = sorted((p for p in last if p in first), key=lambda p: last[p] - first[p], reverse=True)[:4]
-        print("\n## Physical footprint (MB) every few samples, the 4 that grew most\n")
-        print("t_s " + " ".join(f"{p}:{seen[p]['kind'][:40]}" for p in grew))
+        safe_print("\n## Physical footprint (MB) every few samples, the 4 that grew most\n")
+        safe_print("t_s " + " ".join(f"{p}:{seen[p]['kind'][:40]}" for p in grew))
         for s in fp:
-            print(f"{s['t']} " + " ".join(str(s["footprint_mb"].get(p, "-")) for p in grew))
-        print(f"total footprint {round(sum(first.values()), 1)} -> {round(sum(last.values()), 1)} MB")
-    print("\n## Events after launch settled\n")
+            safe_print(f"{s['t']} " + " ".join(str(s["footprint_mb"].get(p, "-")) for p in grew))
+        safe_print(f"total footprint {round(sum(first.values()), 1)} -> {round(sum(last.values()), 1)} MB")
+    safe_print("\n## Events after launch settled\n")
     for e in events:
         info = seen.get(e["pid"], {})
-        print(f"### t={e['t']} s {e['event']} pid {e['pid']} {info.get('kind', '')}")
-        print(f"command: {info.get('command', '')[:2000]}")
+        safe_print(f"### t={e['t']} s {e['event']} pid {e['pid']} {info.get('kind', '')}")
+        safe_print(f"command: {info.get('command', '')[:2000]}")
         for hit in near(e["wall"]) if "wall" in e else []:
-            print(f"    {hit}")
-        print()
+            safe_print(f"    {hit}")
+        safe_print()
     # The log query can take minutes. Check the bundle again before sending a signal.
     current = None if app_gone else tree(app_pid).get(app_pid)
     if current and current[2].startswith(exe_dir):
@@ -221,7 +230,7 @@ def main() -> int:
         time.sleep(10)
     shutil.rmtree(profile, ignore_errors=True)
     if app_gone or not samples:
-        print("IDLE-BORN error:", "app exited during sampling" if app_gone else "no samples collected")
+        safe_print("IDLE-BORN error:", "app exited during sampling" if app_gone else "no samples collected")
         return 1
     return 0
 

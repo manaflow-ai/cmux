@@ -67,6 +67,15 @@ sys.path.insert(0, HERE)
 from bench_idle import usage  # noqa: E402
 from bench_launch import launch_app, pinned_tiles, unlisted_workspaces, wait_for_count  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
 SCRATCH = tempfile.mkdtemp(prefix=f"sbstress-{opts.tag}-")
@@ -1314,7 +1323,7 @@ def main():
         results["made"] = {k: len(v) for k, v in made.items()}
         results["table"] = table(results)
         for row in results["table"]:
-            print("SIDEBAR_STRESS " + json.dumps(row, default=str), flush=True)
+            safe_print("SIDEBAR_STRESS " + json.dumps(row, default=str), flush=True)
         with open(os.path.join(OUT, "results.json"), "w") as f:
             json.dump(results, f, indent=1, default=str)
         if opts.stop:

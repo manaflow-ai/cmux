@@ -35,6 +35,15 @@ o = p.parse_args()
 sys.path.insert(0, o.scripts)
 from bench_launch import LaunchError, launch_app  # noqa: E402
 from state_wait import wait_stable, StateWaitTimeout  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # main_thread_hot + IDLE from anim-perf-terminal.py (that file parses args at import).
 _src = open(os.path.join(o.scripts, "anim-perf-terminal.py")).read()
@@ -301,7 +310,7 @@ def main():
            "CMUX_NEXT_TEST_WINDOW_FRAME": ",".join(str(v) for v in WINDOW),
            "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(SCRATCH, "chief")}
     app, SOCKET = launch_app(APP, env, os.path.join(o.out, "app.log"), timeout=120)
-    print(f"launched pid {app.pid}; load {os.getloadavg()}; file {FILE}", flush=True)
+    safe_print(f"launched pid {app.pid}; load {os.getloadavg()}; file {FILE}", flush=True)
     results = {}
     try:
         settled("launch", timeout=30)
@@ -310,7 +319,7 @@ def main():
             CHAT.update(pane=None, pid=None, rect=None, engine=None, pid_error=None)
             build(layout)
             kinds = pane_kinds()
-            print(f"== {layout}: {len(kinds)} panes {kinds}", flush=True)
+            safe_print(f"== {layout}: {len(kinds)} panes {kinds}", flush=True)
             sampler = None
             spath = os.path.join(o.out, f"sample-{layout}.txt")
             if not o.no_sample:
@@ -328,24 +337,24 @@ def main():
                     time.sleep(0.5)  # sleep-ok: recorder starts
                 r = measure(); rows.append(r)
                 if rec:
-                    rec.wait(timeout=60); print(f"  video {vpath}", flush=True)
-                print(f"  drag run {i+1}: frame p50 {fmt(r['frame_p50'])} p95 {fmt(r['frame_p95'])} max {fmt(r['frame_max'])} "
-                      f"dropped {r['dropped']}  main total {fmt(r['main_ms_total'])} max {fmt(r['main_ms_max'])}  "
-                      f"stalls {r['hang_count']} (>16 {r['stalls_over_16']}, >50 {r['stalls_over_50']}) worst {fmt(r['hang_max_ms'])} "
-                      f"gap max {fmt(r['gap_max_ms'])}  per move: main {fmt(r['main_ms_per_move'])} stall {fmt(r['stall_ms_per_move'])} "
-                      f"page cpu {fmt(r['page_cpu_ms'])}  helper {r['helper'].get('ok')} {r['helper'].get('error','')}", flush=True)
+                    rec.wait(timeout=60); safe_print(f"  video {vpath}", flush=True)
+                safe_print(f"  drag run {i+1}: frame p50 {fmt(r['frame_p50'])} p95 {fmt(r['frame_p95'])} max {fmt(r['frame_max'])} "
+                           f"dropped {r['dropped']}  main total {fmt(r['main_ms_total'])} max {fmt(r['main_ms_max'])}  "
+                           f"stalls {r['hang_count']} (>16 {r['stalls_over_16']}, >50 {r['stalls_over_50']}) worst {fmt(r['hang_max_ms'])} "
+                           f"gap max {fmt(r['gap_max_ms'])}  per move: main {fmt(r['main_ms_per_move'])} stall {fmt(r['stall_ms_per_move'])} "
+                           f"page cpu {fmt(r['page_cpu_ms'])}  helper {r['helper'].get('ok')} {r['helper'].get('error','')}", flush=True)
             if sampler:
                 sampler.wait(timeout=120)
                 if os.path.exists(spath):
-                    print(f"  sample {spath}: main thread hot paths", flush=True)
+                    safe_print(f"  sample {spath}: main thread hot paths", flush=True)
                     for line in main_thread_hot(open(spath, errors="replace").read()):
-                        print("   " + line, flush=True)
+                        safe_print("   " + line, flush=True)
             ctrl = []
             if o.hover_control:
                 for i in range(min(2, o.runs)):
                     r = measure(hover=True); ctrl.append(r)
-                    print(f"  hover run {i+1}: frame p95 {fmt(r['frame_p95'])} max {fmt(r['frame_max'])} main total "
-                          f"{fmt(r['main_ms_total'])}  stalls {r['hang_count']} worst {fmt(r['hang_max_ms'])}", flush=True)
+                    safe_print(f"  hover run {i+1}: frame p95 {fmt(r['frame_p95'])} max {fmt(r['frame_max'])} main total "
+                               f"{fmt(r['main_ms_total'])}  stalls {r['hang_count']} worst {fmt(r['hang_max_ms'])}", flush=True)
             results[layout] = {"panes": kinds, "drag": rows, "hover": ctrl,
                                "chat": dict(CHAT) if CHAT["pid"] or CHAT["pane"] else None}
     finally:
@@ -356,7 +365,7 @@ def main():
                 app.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 app.kill()
-    print(f"results {os.path.join(o.out, 'results.json')}", flush=True)
+    safe_print(f"results {os.path.join(o.out, 'results.json')}", flush=True)
 
 
 main()

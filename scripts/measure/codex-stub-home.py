@@ -31,6 +31,15 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = Path(__file__).resolve().parents[2]
 STUB = ROOT / "tests/fixtures/model-stub/model_stub.py"
@@ -104,11 +113,11 @@ def local(home: Path, logdir: Path) -> int:
         if ready.exists() and ready.stat().st_size:
             break
         if p.poll() is not None:
-            print(f"stub exited {p.returncode}", file=sys.stderr)
+            safe_print(f"stub exited {p.returncode}", file=sys.stderr)
             return 1
         time.sleep(0.1)
     else:
-        print("stub not ready in 10 s", file=sys.stderr)
+        safe_print("stub not ready in 10 s", file=sys.stderr)
         p.kill()
         return 1
     port = str(json.loads(ready.read_text())["port"])
@@ -117,11 +126,11 @@ def local(home: Path, logdir: Path) -> int:
     r = subprocess.run([sys.executable, "-I", "-", port, str(home / "config.toml")], input=CONFIG.read_text(),
                        text=True, capture_output=True)
     if "stub-ready" not in r.stdout:
-        print(f"config: {r.stdout[-200:]} {r.stderr[-200:]}", file=sys.stderr)
+        safe_print(f"config: {r.stdout[-200:]} {r.stderr[-200:]}", file=sys.stderr)
         p.kill()
         return 1
     own_sqlite_home(home / "config.toml")
-    print(f"port {port} pid {p.pid}")
+    safe_print(f"port {port} pid {p.pid}")
     return 0
 
 

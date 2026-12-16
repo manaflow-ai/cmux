@@ -73,6 +73,15 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("cloud_chat_matrix", HERE / "cloud-chat-matrix.py")
@@ -1003,7 +1012,7 @@ def main(argv=None) -> int:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print(f"another driver holds {LIVE_LOCK}; run again when it is done", file=sys.stderr)
+            safe_print(f"another driver holds {LIVE_LOCK}; run again when it is done", file=sys.stderr)
             return 75
     if args.cli and not os.environ.get("CMUX_BUNDLE_ID"):
         # The CLI inside an app bundle talks to that app: name it, so a NIGHTLY's CLI never reaches another cmux.
@@ -1128,9 +1137,9 @@ def main(argv=None) -> int:
                 else:
                     cell = cell_cli(journey, folder_kind, fixtures[folder_kind], account, mode, args.timeout)
                 report["cells"].append(cell)
-                print(f"{folder_kind}/{account}/{mode} outcome={cell.get('outcome', '')} "
-                      f"made={len(cell.get('machines_made') or [])} message={clean(str(cell.get('message') or ''), 160)!r} "
-                      f"[{cell['result'][:400]}]", flush=True)
+                safe_print(f"{folder_kind}/{account}/{mode} outcome={cell.get('outcome', '')} "
+                           f"made={len(cell.get('machines_made') or [])} message={clean(str(cell.get('message') or ''), 160)!r} "
+                           f"[{cell['result'][:400]}]", flush=True)
                 report["result"] = f"running: {len(report['cells'])} cells so far"
                 finish(report, out, 0, quiet=True)
         left = sweep(journey)

@@ -39,6 +39,15 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_stable
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -255,8 +264,8 @@ try:
             step("agent clicks Use passkey", reply=clicked, outcome=outcome, pictures=pictures("2-agent"))
         refused = str(registered).startswith("failed NotAllowedError") and outcome is None
         RESULT["outcome"] = {"register": registered, "sign_in": outcome}
-        print("PASS the agent's passkey requests were refused" if refused
-              else f"FAIL register={registered!r} sign_in={outcome!r}", flush=True)
+        safe_print("PASS the agent's passkey requests were refused" if refused
+                   else f"FAIL register={registered!r} sign_in={outcome!r}", flush=True)
         raise SystemExit(0 if refused else 1)
     devtools("WebAuthn.enable", {"enableUI": False})
     added = devtools("WebAuthn.addVirtualAuthenticator", {"options": {

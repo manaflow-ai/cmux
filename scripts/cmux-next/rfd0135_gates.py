@@ -62,6 +62,15 @@ P95_BUDGET_MS = 10_000
 
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import job_deadline  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # Kept before the job's deadline for the summary and artifact steps after the gate.
 LEAVE_S = 180.0
@@ -101,7 +110,7 @@ def run_bounded(cmd, what: str, *, cwd=None, env=None, shell: bool = False) -> s
     except subprocess.TimeoutExpired:
         cut = (f"{what}: stopped at the job's deadline after {int(left)} s "
                f"(JOB_END_EPOCH {job_deadline.hhmm(end)}, {int(LEAVE_S)} s kept)")
-        print(f"::error title=RFD 0135 gate cut at the job deadline::{cut}", file=sys.stderr, flush=True)
+        safe_print(f"::error title=RFD 0135 gate cut at the job deadline::{cut}", file=sys.stderr, flush=True)
     finally:
         # The whole group: a test's daemons outlive cargo otherwise, and the runner reaps them as orphans.
         try:

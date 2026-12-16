@@ -17,6 +17,15 @@ Run: python3 -I scripts/measure/codex-shared-server-probe.py codex [N]   (a Mac 
 """
 import asyncio, base64, struct, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 MAX_BODY = 8 << 20
 
@@ -347,7 +356,7 @@ requires_openai_auth = false
         server.terminate()
         await server.wait()
         err.close()
-        print((tmp / "server.err").read_text(errors="replace")[-1500:], file=sys.stderr)
+        safe_print((tmp / "server.err").read_text(errors="replace")[-1500:], file=sys.stderr)
 
 
 if __name__ == "__main__":

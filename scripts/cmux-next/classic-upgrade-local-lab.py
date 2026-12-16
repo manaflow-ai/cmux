@@ -63,6 +63,15 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KEYS_SWIFT = REPO_ROOT / "scripts" / "cmux-next" / "update-harness" / "keys.swift"
@@ -1559,7 +1568,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
     stopped = stop_stable_cmux_instances()
     if stopped:
-        print(f"Stopped existing stable cmux / cmux-app processes: {stopped}", flush=True)
+        safe_print(f"Stopped existing stable cmux / cmux-app processes: {stopped}", flush=True)
     state = prepare_lab(args)
 
     if args.seed:
@@ -1569,17 +1578,17 @@ def cmd_run(args: argparse.Namespace) -> int:
         mig = next_migration_dir()
         if mig.exists():
             shutil.rmtree(mig)
-            print(f"Moved aside previous NEXT migration ledger (backed up under {lab_dir / 'backup'})")
+            safe_print(f"Moved aside previous NEXT migration ledger (backed up under {lab_dir / 'backup'})")
         cleared = clear_v2_onboarding_defaults()
         if cleared.get("onboarding.v2.finished"):
-            print("Cleared onboarding.v2.finished so cmux 2.0 first-launch onboarding opens after upgrade.")
+            safe_print("Cleared onboarding.v2.finished so cmux 2.0 first-launch onboarding opens after upgrade.")
 
     cfg_path = next_config_path()
     if cfg_path.is_file():
         try:
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
             if isinstance(cfg.get("sidebar"), dict) and cfg["sidebar"].get("showProjects") is False:
-                print(
+                safe_print(
                     "\n[WARN] ~/.config/cmux/cmux-next.json has sidebar.showProjects=false (runbook B14).\n"
                     "       Migrated workspaces will exist in the daemon but stay hidden until showProjects is true.",
                     flush=True,
@@ -1592,12 +1601,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         (lab_dir / "pre-upgrade-session.sha256").write_text(sha256_file(sess_path) + "\n", encoding="utf-8")
 
     server = start_local_feed_server(Path(state["feed_dir"]), int(state["port"]))
-    print("\n============================================================", flush=True)
-    print(f"Local Sparkle feed running at: {state['feed_url']}", flush=True)
-    print("Zero GitHub releases or production feeds are touched.", flush=True)
-    print("============================================================", flush=True)
-    print(f"Launching classic cmux ({state['classic_version']} build {state['classic_build']}): {state['lab_app']}", flush=True)
-    print(
+    safe_print("\n============================================================", flush=True)
+    safe_print(f"Local Sparkle feed running at: {state['feed_url']}", flush=True)
+    safe_print("Zero GitHub releases or production feeds are touched.", flush=True)
+    safe_print("============================================================", flush=True)
+    safe_print(f"Launching classic cmux ({state['classic_version']} build {state['classic_build']}): {state['lab_app']}", flush=True)
+    safe_print(
         "\nNext steps in the app:\n"
         "  1. In cmux classic, verify or open any terminals & browser tabs you want to migrate.\n"
         "  2. In the macOS menu bar, click:  cmux > Check for Updates…\n"
@@ -1637,7 +1646,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                         (lab_dir / "pre-upgrade-session.sha256").write_text(
                             sha256_file(sess_path) + "\n", encoding="utf-8"
                         )
-                    print(
+                    safe_print(
                         f"\n[detected] {lab_app} upgraded to {info.get('CFBundleShortVersionString')} "
                         f"(build {cur_build})! Waiting for cmux NEXT migration ledger to complete ...",
                         flush=True,
@@ -1656,7 +1665,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         server.server_close()
 
     if stop_event.is_set() and not upgraded:
-        print("Stopped before upgrade completed.")
+        safe_print("Stopped before upgrade completed.")
         return 130
 
     verify_args = argparse.Namespace(
@@ -1927,7 +1936,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     state = json.loads(state_path.read_text(encoding="utf-8"))
     port = args.port if args.port > 0 else int(state["port"])
     server = start_local_feed_server(Path(state["feed_dir"]), port)
-    print(f"Serving local Sparkle feed at http://127.0.0.1:{port}/appcast.xml", flush=True)
+    safe_print(f"Serving local Sparkle feed at http://127.0.0.1:{port}/appcast.xml", flush=True)
     stop_event = threading.Event()
 
     def _sig(_signum: int, _frame: Any) -> None:

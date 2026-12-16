@@ -26,6 +26,15 @@ Run on a fleet GUI Mac (it builds the app at the ref; never on a person's Mac):
 from __future__ import annotations
 
 import argparse, json, os, re, subprocess, sys, time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -140,7 +149,7 @@ def phase(app, bench, name: str, seconds: float, flips_per_second: float, sample
             result.update(rows_pass_share(os.path.join(out, f"sample-{name}.txt")))
         except subprocess.TimeoutExpired:
             sampler.kill()
-    print(f"machine-churn: {name}: " + json.dumps(result), flush=True)
+    safe_print(f"machine-churn: {name}: " + json.dumps(result), flush=True)
     return result
 
 

@@ -36,6 +36,15 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "cmux-next"))
 from bench_launch import BenchApp  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 METRICS = ("parseCompileMs", "mainParseCompileMs", "scriptBytes", "scriptFiles", "cacheConsumed", "cacheProduced")
 
@@ -77,7 +86,7 @@ def one_open(app, out, port, settle, label):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         line = tracer.stdout.readline()
         if "TRACING" not in line:
-            print(f"CHAT-COLD-OPEN {label} tracer did not start: {line!r} {tracer.stderr.read()[-400:]}", flush=True)
+            safe_print(f"CHAT-COLD-OPEN {label} tracer did not start: {line!r} {tracer.stderr.read()[-400:]}", flush=True)
             tracer.kill()
             return None
         opened = bench.rpc("action.run", {"action": "palette.newAgentChat", "focus": True})
@@ -87,12 +96,12 @@ def one_open(app, out, port, settle, label):
             stdout, stderr = tracer.communicate(input="opened\n", timeout=settle / 1000 + 120)
         except subprocess.TimeoutExpired:
             tracer.kill()
-            print(f"CHAT-COLD-OPEN {label} tracer timed out", flush=True)
+            safe_print(f"CHAT-COLD-OPEN {label} tracer timed out", flush=True)
             return None
         try:
             summary = json.loads(stdout.strip().splitlines()[-1])
         except (ValueError, IndexError):
-            print(f"CHAT-COLD-OPEN {label} rc={tracer.returncode} no summary: {stderr[-400:]}", flush=True)
+            safe_print(f"CHAT-COLD-OPEN {label} rc={tracer.returncode} no summary: {stderr[-400:]}", flush=True)
             return None
         summary["opened"] = opened
         return summary

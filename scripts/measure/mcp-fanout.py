@@ -50,6 +50,15 @@ import tempfile
 import threading
 import time
 import uuid
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH_PATH = os.path.join(HERE, "..", "cmux-next", "acpmux-overhead-bench.py")
@@ -506,7 +515,7 @@ def cleanup(client, daemon, sids, known):
         rows = ps_table()
         left = [p for p in left if p in rows]
     if left:
-        print(f"MCP-FANOUT-LEFT {left}", file=sys.stderr)
+        safe_print(f"MCP-FANOUT-LEFT {left}", file=sys.stderr)
 
 
 def latency_line(stand, harness, n, tag, extra=""):

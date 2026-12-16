@@ -40,6 +40,15 @@ system-wide input.
 """
 import argparse, http.server, json, os, socket, subprocess, sys, threading, time
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CUA = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
@@ -496,10 +505,10 @@ try:
                                                           "page_spare_window", "page_placeholders_adopted", "thaw_visibility")}
     in_tree = state.get("in_tree")
     RESULTS["in_tree"] = in_tree
-    print("in_tree=%s page_spare_window=%s" % (in_tree, state.get("page_spare_window")), flush=True)
+    safe_print("in_tree=%s page_spare_window=%s" % (in_tree, state.get("page_spare_window")), flush=True)
     setup_ok = bool(ready)
     if opts.in_tree and (in_tree == "on") != (opts.in_tree == "on"):
-        print("INCONCLUSIVE: the build runs with in_tree=%s, not %s" % (in_tree, opts.in_tree), flush=True)
+        safe_print("INCONCLUSIVE: the build runs with in_tree=%s, not %s" % (in_tree, opts.in_tree), flush=True)
         setup_ok = False
     # A Debug Settings tab a restored session kept: closed, so the open below makes a new page.
     close_page_tabs("cmux-page://cmux.debug-settings", "Debug Settings")
@@ -567,16 +576,16 @@ try:
         save()
         adopted = [p["page"] for p in RESULTS["pages"] if p.get("adopted_placeholder")]
         RESULTS["adopted_pages"] = adopted
-        print("pages that took the placeholder: %s" % adopted, flush=True)
+        safe_print("pages that took the placeholder: %s" % adopted, flush=True)
         if not adopted and status == 0:
-            print("INCONCLUSIVE: no page took the pages' spare placeholder", flush=True)
+            safe_print("INCONCLUSIVE: no page took the pages' spare placeholder", flush=True)
             status = 2
         RESULTS["cef_at_end"] = {k: cef().get(k) for k in ("in_tree", "page_spare_window", "page_placeholders_adopted", "thaw_visibility",
                                                             "spare_pages_taken")}
         if any(not c["ok"] for c in RESULTS["checks"]):
             status = 1
 except Inconclusive as reason:
-    print("INCONCLUSIVE: %s" % reason, flush=True)
+    safe_print("INCONCLUSIVE: %s" % reason, flush=True)
     status = 2
 finally:
     try:

@@ -40,6 +40,15 @@ import shutil
 import subprocess
 import sys
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PERF = os.path.join(HERE, "..", "perf-bench")
@@ -369,7 +378,7 @@ class Bench:
         apps: dict = {}
         log(f"{json.dumps(meta)}")
         if not self.xbench.can_launch_apps():
-            print("RIVALS-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)")
+            safe_print("RIVALS-BENCH-NO-GUI: `open` cannot start an app here (needs a logged-in console user)")
             sys.exit(3)
         caffeinate = subprocess.Popen(["caffeinate", "-dimsu"])
         try:
@@ -406,7 +415,7 @@ class Bench:
         meta["ax_trusted"] = self.ax_trusted
         meta["recording"] = self.recorder.status if self.recorder else "off"
         self.write(meta, apps)
-        print(table(apps))
+        safe_print(table(apps))
 
     def write(self, meta, apps):
         meta = {**meta, "ax_trusted": self.ax_trusted, "recording": self.recorder.status if self.recorder else "off"}

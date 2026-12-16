@@ -47,6 +47,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_memory as bm  # noqa: E402
 import diff_tab_cells as cells  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 # cmux NEXT's config folder: `cmux-next` on macOS (cmux-config NEXT_DIR, location.rs; #53567).
 NEXT_DIR = "cmux-next" if sys.platform == "darwin" else "cmux"
 
@@ -246,7 +255,7 @@ def main() -> int:
     scratch = None
     try:
         out["repository"] = make_repository(repo, args.files, args.lines)
-        print(f"DIFF-FRAMES {args.label} repository {json.dumps(out['repository'])}", flush=True)
+        safe_print(f"DIFF-FRAMES {args.label} repository {json.dumps(out['repository'])}", flush=True)
         stub = os.path.join(work, "summarizer.sh")
         with open(stub, "w") as handle:
             handle.write(STUB)
@@ -296,10 +305,10 @@ def main() -> int:
         out["code_view"] = {"open_to_first_file_header_ms": round(code_ms, 1) if waited.get("matched") is True else None,
                             "open": {k: opened[k] for k in ("created", "state", "error", "code", "message") if k in opened},
                             "wait": waits[-1], "waits": len(waits)}
-        print(f"DIFF-FRAMES {args.label} code_view {json.dumps(out['code_view'])}", flush=True)
+        safe_print(f"DIFF-FRAMES {args.label} code_view {json.dumps(out['code_view'])}", flush=True)
         if waited.get("matched") is not True:
             out["open_failure"] = failure_dump(app, args.dump_dir, args.label, scratch)
-            print(f"DIFF-FRAMES {args.label} open_failure {json.dumps(out['open_failure'])[:1500]}", flush=True)
+            safe_print(f"DIFF-FRAMES {args.label} open_failure {json.dumps(out['open_failure'])[:1500]}", flush=True)
             raise RuntimeError(f"the code view drew no file: {waits[-1]}")
         facts = cells.page_facts(app)
         out["page"] = {k: facts.get(k) for k in ("engine", "browser", "focus", "visibility", "width", "height", "painted")}
@@ -311,14 +320,14 @@ def main() -> int:
         out["summary_check"] = json.dumps(check)[:300]
         state = wait_toggle(app, browser)
         out["toggle_before"] = state
-        print(f"DIFF-FRAMES {args.label} toggle {json.dumps(state)[:400]} summaryCheck {out['summary_check']}", flush=True)
+        safe_print(f"DIFF-FRAMES {args.label} toggle {json.dumps(state)[:400]} summaryCheck {out['summary_check']}", flush=True)
         # The code view's own work after its first file ends before the timed click: its file headers and node
         # count hold for 1 s.
         wait_stable(lambda: (lambda s: (s.get("headers"), s.get("nodes")))(runtime(app, browser, TOGGLE_STATE, timeout=30)),
                     "the code view's DOM", timeout=30, interval=0.25, reads=5, raise_on_timeout=False)
         paint = runtime_long(app, browser, FIRST_PAINT, timeout=150, settle=3)
         out["plain_english"] = paint
-        print(f"DIFF-FRAMES {args.label} plain_english {json.dumps(paint)}", flush=True)
+        safe_print(f"DIFF-FRAMES {args.label} plain_english {json.dumps(paint)}", flush=True)
         if paint.get("error") or paint.get("click_to_paint_ms") is None:
             raise RuntimeError(f"Plain English did not paint: {json.dumps(paint)[:300]}")
         runs = os.path.join(work, "summarizer.runs")
@@ -353,7 +362,7 @@ def main() -> int:
             out["passes"].append(got)
             summary = {k: got.get(k) for k in ("frames", "p50", "p95", "p99", "max", "over_33ms", "over_50ms", "wall_ms",
                                                "mounted_hunks", "nodes", "scrollHeight", "end", "error")}
-            print(f"DIFF-FRAMES {args.label} pass {index + 1} {json.dumps(summary)}", flush=True)
+            safe_print(f"DIFF-FRAMES {args.label} pass {index + 1} {json.dumps(summary)}", flush=True)
             time.sleep(1)  # test script: a pause between the passes, as a reader's
         out["summarizer_runs_total"] = sum(1 for _ in open(runs)) if os.path.exists(runs) else 0
         if recorder is not None:
@@ -369,7 +378,7 @@ def main() -> int:
         out["ok"] = all(not p.get("error") and p.get("frames") for p in out["passes"])
     except (RuntimeError, SystemExit, OSError, subprocess.SubprocessError, ValueError) as error:
         out["errors"].append(str(error)[:600])
-        print(f"DIFF-FRAMES {args.label} error {str(error)[:600]}", file=sys.stderr, flush=True)
+        safe_print(f"DIFF-FRAMES {args.label} error {str(error)[:600]}", file=sys.stderr, flush=True)
     finally:
         if recorder is not None:
             recorder.kill()

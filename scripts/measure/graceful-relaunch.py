@@ -24,6 +24,15 @@ Per round (one JSON line `GRACEFUL-RELAUNCH {...}`, and DIR/round-N.json with th
   windows_saved / windows_restored / frames_restored   counts, and whether every frame came back exactly
 """
 import argparse, json, os, socket, statistics, subprocess, sys, time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FRAME_MS = 1000 / 60
@@ -150,7 +159,7 @@ def one_round(args, n):
     result = analyze(samples, epoch, (trigger * 1000) - epoch, old, real_owner, mains)
     result.update({"round": n, "samples": len(samples), "quit_ms": round((exited - trigger) * 1000),
                    "sample_hz": round(len(samples) / max(1e-6, (samples[-1][0] - samples[0][0]) / 1000), 1) if samples else 0})
-    print("GRACEFUL-RELAUNCH " + json.dumps(result), flush=True)
+    safe_print("GRACEFUL-RELAUNCH " + json.dumps(result), flush=True)
     with open(os.path.join(args.out, f"round-{n}.json"), "w") as f:
         json.dump(result, f)
     wait_socket(args.socket, 30)

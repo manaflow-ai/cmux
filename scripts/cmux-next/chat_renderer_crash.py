@@ -107,22 +107,22 @@ def crash(app) -> dict:
     # it sat in another renderer or made the victim hold more than CAP pages, and both fail.
     unmapped = sum(1 for p in pages if p["renderer"] is None)
     if len(pages) < MIN_PAGES or unmapped == len(pages):
-        print(f"chat-renderer-crash: setup: {len(pages)} live chat pages (need {MIN_PAGES}), "
-              f"{unmapped} with no renderer pid", file=sys.stderr)
+        safe_print(f"chat-renderer-crash: setup: {len(pages)} live chat pages (need {MIN_PAGES}), "
+                   f"{unmapped} with no renderer pid", file=sys.stderr)
         return {"setup_failed": True, "pages": pages, "pass": False}
     mark = uuid.uuid4().hex
     for page in pages:
         value, error = evaluate(app, page["browser"], f"window.__chatRendererCrashMark = {json.dumps(mark)}")
         if value != mark:
-            print(f"chat-renderer-crash: setup: could not mark page {page['browser']}: {error or value}", file=sys.stderr)
+            safe_print(f"chat-renderer-crash: setup: could not mark page {page['browser']}: {error or value}", file=sys.stderr)
             return {"setup_failed": True, "pages": pages, "pass": False}
     counts: dict[int, int] = {}
     for page in pages:
         if page["renderer"] is not None:
             counts[page["renderer"]] = counts.get(page["renderer"], 0) + 1
     victim = max(counts, key=lambda pid: counts[pid])
-    print(f"CHAT-RENDERERS phase=kill pages={len(pages)} renderers={len(counts)} victim_pid={victim} "
-          f"victim_pages={counts[victim]} pages_per_renderer={sorted(counts.values(), reverse=True)}", flush=True)
+    safe_print(f"CHAT-RENDERERS phase=kill pages={len(pages)} renderers={len(counts)} victim_pid={victim} "
+               f"victim_pages={counts[victim]} pages_per_renderer={sorted(counts.values(), reverse=True)}", flush=True)
     os.kill(victim, signal.SIGKILL)
     # The killed renderer's pages reload: none is on the victim any more and each answers in its new renderer.
     # Then the page-to-renderer map settles, so a page another renderer lost late is in the read below.
@@ -151,7 +151,7 @@ def crash(app) -> dict:
               "unmapped_pages": unmapped, "reloaded": len(reloaded), "kept": len(pages) - len(reloaded), "reloaded_outside_victim": elsewhere,
               "pages_after": len(chat_pages(app)), "cap": CAP}
     result["pass"] = len(reloaded) <= CAP and not elsewhere
-    print(f"CHAT-RENDERERS phase=crash pages={len(pages)} reloaded={len(reloaded)} kept={result['kept']} cap={CAP} "
-          f"reloaded_outside_victim={len(elsewhere)} pages_after={result['pages_after']} "
-          f"result={'PASS' if result['pass'] else 'FAIL'}", flush=True)
+    safe_print(f"CHAT-RENDERERS phase=crash pages={len(pages)} reloaded={len(reloaded)} kept={result['kept']} cap={CAP} "
+               f"reloaded_outside_victim={len(elsewhere)} pages_after={result['pages_after']} "
+               f"result={'PASS' if result['pass'] else 'FAIL'}", flush=True)
     return result

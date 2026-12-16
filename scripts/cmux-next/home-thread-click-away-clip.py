@@ -18,6 +18,15 @@ import argparse, json, os, signal, socket, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import home_classic  # noqa: E402
 from state_wait import wait_until, wait_stable  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -212,7 +221,7 @@ try:
         result["clicks"].append({"spot": name, "x": x, "y": y, "t": round(t, 3), "before": before, "after": after,
                                  "closed": after.get("open_thread") is None,
                                  "drilled": len(after.get("thread_path") or []) > len(before.get("thread_path") or [])})
-        print(json.dumps(result["clicks"][-1]), flush=True)
+        safe_print(json.dumps(result["clicks"][-1]), flush=True)
     time.sleep(1.0)  # sleep-ok: the clip's tail, 1 s of the last click's effect on the recording
 finally:
     with open(os.path.join(opts.out, "clicks.json"), "w") as fh:

@@ -131,11 +131,11 @@ try:
     made = subprocess.run([CLI, "workspace", "create", "--name", "glide", "--json"], env=CLI_ENV, capture_output=True, text=True, timeout=60)
     value = (json.loads(made.stdout or "{}").get("value") or {}) if made.returncode == 0 else {}
     pane, workspace = value.get("pane_id"), value.get("workspace_id")
-    print("workspace", workspace, "pane", pane, flush=True)
+    safe_print("workspace", workspace, "pane", pane, flush=True)
     for url in ("https://github.com/manaflow-ai/cmux", "https://www.iana.org/help/example-domains"):
         done = subprocess.run([CLI, "tab", "create", "browser", "--url", url, "--pane", pane], env=CLI_ENV,
                               capture_output=True, text=True, timeout=60)
-        print(f"open {url}: {done.returncode}", flush=True)
+        safe_print(f"open {url}: {done.returncode}", flush=True)
         # The page opened in its tab and loaded (best effort: the hover pass below fetches each picture).
         if not wait(page_loaded, 20):
             safe_print(f"note: {url} not loaded in 20 s", flush=True)
@@ -144,7 +144,7 @@ try:
     if wait_stable(lambda: json.dumps(strip_tabs()), 15) is None:
         safe_print("note: the tab strip did not settle in 15 s", flush=True)
     tabs = wait(lambda: (lambda t: t if len(t) >= 3 else None)(strip_tabs()), 30) or strip_tabs()
-    print("tabs", [(t.get("label"), t["frame"]) for t in tabs], flush=True)
+    safe_print("tabs", [(t.get("label"), t["frame"]) for t in tabs], flush=True)
     if len(tabs) < 3:
         sys.exit("fewer than three tabs to cross")
     centers = [(t["frame"][0] + t["frame"][2] * 0.4, t["frame"][1] + t["frame"][3] / 2) for t in tabs]
@@ -206,8 +206,8 @@ try:
         json.dump(report, f, indent=1)
     with open(os.path.join(opts.out, "path.json"), "w") as f:
         json.dump({"centers": centers, "moves": sent}, f, indent=1)
-    print("frames", report.get("frames") or report.get("frame_count") or len([n for n in os.listdir(opts.out) if n.startswith("frame-")]),
-          "error", report.get("error"), flush=True)
+    safe_print("frames", report.get("frames") or report.get("frame_count") or len([n for n in os.listdir(opts.out) if n.startswith("frame-")]),
+               "error", report.get("error"), flush=True)
 finally:
     try:
         rpc("action.run", {"action": "quitEndSessions", "origin": "script"}, timeout=20)

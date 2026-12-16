@@ -18,6 +18,15 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 
 PRODUCER = """#!{python}
@@ -98,7 +107,7 @@ def main() -> int:
                         process.communicate()
                     results.append({"version": version, "case": mode, "records": count, "trial": trial,
                                     "wall_seconds": time.monotonic() - started, **result})
-    print(json.dumps({"budget_seconds": args.budget, "outer_timeout_seconds": args.outer_timeout,
+    safe_print(json.dumps({"budget_seconds": args.budget, "outer_timeout_seconds": args.outer_timeout,
                       "results": results}, indent=2))
     expected = {"tests/test_one.py": "aaaaaaaaaaaa (addition)"}
     return int(any(row.get("outer_timeout") or "error" in row or row.get("found") != (

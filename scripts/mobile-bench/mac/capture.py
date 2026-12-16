@@ -39,6 +39,15 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CUA = "/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
@@ -457,7 +466,7 @@ class Run:
         meta = self.base_meta(flow_id)
         if spec.get("unsupported"):
             meta["unsupported"] = spec["unsupported"]
-            print(f"MOBILEBENCH flow={flow_id} unsupported reason=\"{spec['unsupported']}\"", flush=True)
+            safe_print(f"MOBILEBENCH flow={flow_id} unsupported reason=\"{spec['unsupported']}\"", flush=True)
             return self.write_meta(folder, meta)
         cold = spec.get("stimulus") == "launch"
         if cold:
@@ -541,10 +550,10 @@ class Run:
         if self.profile.get("unverified"):
             meta["profile_unverified"] = True
         epoch_start = time.time() - (uptime_ns() - video_start) / 1e9
-        print(f"MOBILEBENCH video-start t={epoch_start:.6f} flow={flow_id}", flush=True)
+        safe_print(f"MOBILEBENCH video-start t={epoch_start:.6f} flow={flow_id}", flush=True)
         if meta.get("stimulus_t") is not None:
-            print(f"MOBILEBENCH flow={flow_id} event=stimulus t_video={meta['stimulus_t']:.6f}", flush=True)
-        print(f"MOBILEBENCH flow={flow_id} event=end t_video={stats.get('duration_s') or 0:.6f}", flush=True)
+            safe_print(f"MOBILEBENCH flow={flow_id} event=stimulus t_video={meta['stimulus_t']:.6f}", flush=True)
+        safe_print(f"MOBILEBENCH flow={flow_id} event=end t_video={stats.get('duration_s') or 0:.6f}", flush=True)
         for after in (spec.get("after") or [],):
             if after:
                 self.send(after, folder, "after")

@@ -24,6 +24,15 @@ import signal
 import subprocess
 import sys
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = pathlib.Path(__file__).resolve().parent
 COUNTS = (1, 100, 1000)
@@ -292,8 +301,8 @@ def run_probe(script, args, out, timeout=900, heartbeat=None):
                 except subprocess.TimeoutExpired:
                     if not heartbeat or time.monotonic() - started >= timeout:
                         raise
-                    print(f"workspace-scale: {script.stem} running, {time.monotonic() - started:.0f} s: "
-                          f"{last_line(path)[:200]}", flush=True)
+                    safe_print(f"workspace-scale: {script.stem} running, {time.monotonic() - started:.0f} s: "
+                               f"{last_line(path)[:200]}", flush=True)
         except subprocess.TimeoutExpired:
             log.write(f"workspace-scaling: probe timed out after {timeout}s\n")
             try:

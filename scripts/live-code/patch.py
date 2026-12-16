@@ -43,6 +43,15 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 # Options whose value is an output of the build (or a temporary file the driver removed): the patch
 # writes one object and nothing else.
@@ -400,7 +409,7 @@ def main():
         if missing:
             sys.exit(f"patch.py: not in {module}'s build: {', '.join(missing)} (a new file needs a rebuild for now)")
         if "-Onone" not in frontend or "-enable-testing" not in frontend:
-            print(f"patch.py: warning: {module} was not built -Onone and testable; a patch may not show", file=sys.stderr)
+            safe_print(f"patch.py: warning: {module} was not built -Onone and testable; a patch may not show", file=sys.stderr)
         lookup_s += time.time() - looked  # the command, the module's file list and its real paths
         module_work = os.path.join(work, module)
         os.makedirs(module_work)
@@ -412,7 +421,7 @@ def main():
         compile_started = compile_started or time.time()
         failed = compile_all(argv, module_work, max(1, opts.jobs))
         if failed:
-            sys.stderr.write(failed[0][-6000:])
+            safe_print(failed[0][-6000:], end="", file=sys.stderr)
             sys.exit(f"patch.py: the compile of {module} failed (command in {module_work}/command)")
         objects += module_objects
         all_edited += edited
@@ -440,20 +449,20 @@ def main():
         link += ["-sdk", sdk]
     link_run = subprocess.run(link, capture_output=True, text=True)
     if link_run.returncode != 0:
-        sys.stderr.write(link_run.stderr[-6000:])
+        safe_print(link_run.stderr[-6000:], end="", file=sys.stderr)
         sys.exit("patch.py: the link failed")
     if not opts.unsigned:
         sign = subprocess.run(["codesign", "--force", "--timestamp=none", "--sign", opts.sign, dylib],
                               capture_output=True, text=True)
         if sign.returncode != 0:
-            sys.stderr.write(sign.stderr[-2000:])
+            safe_print(sign.stderr[-2000:], end="", file=sys.stderr)
             sys.exit(f"patch.py: codesign --sign {opts.sign} failed")
     if opts.unsigned:
-        print("patch.py: left unsigned: sign it with the app's team identity before it goes in a live folder",
-              file=sys.stderr)
+        safe_print("patch.py: left unsigned: sign it with the app's team identity before it goes in a live folder",
+                   file=sys.stderr)
     elif opts.sign == "-":
-        print("patch.py: signed ad hoc: only a Debug or bench build loads it (a live code NIGHTLY needs "
-              "--sign with the app's team identity)", file=sys.stderr)
+        safe_print("patch.py: signed ad hoc: only a Debug or bench build loads it (a live code NIGHTLY needs "
+                   "--sign with the app's team identity)", file=sys.stderr)
     linked = time.time()
     os.makedirs(opts.live, exist_ok=True)
     # The sidecar first (`cmux live-code status` shows its commit and files), then the dylib.
@@ -466,10 +475,10 @@ def main():
     shutil.move(dylib, hidden)
     os.replace(hidden, os.path.join(opts.live, name))
     placed = time.time()
-    print(f"patch.py: {os.path.join(opts.live, name)} lookup_s={lookup_s:.3f} "
-          f"compile_s={compiled - (compile_started or started):.2f} link_s={linked - compiled:.2f} "
-          f"place_s={placed - linked:.3f} total_s={placed - started:.2f} "
-          f"started={started:.3f} files={len(objects)} kept_for_state={kept} optimized={int(opts.optimize)}")
+    safe_print(f"patch.py: {os.path.join(opts.live, name)} lookup_s={lookup_s:.3f} "
+               f"compile_s={compiled - (compile_started or started):.2f} link_s={linked - compiled:.2f} "
+               f"place_s={placed - linked:.3f} total_s={placed - started:.2f} "
+               f"started={started:.3f} files={len(objects)} kept_for_state={kept} optimized={int(opts.optimize)}")
 
 
 if __name__ == "__main__":

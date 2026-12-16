@@ -15,6 +15,15 @@ import tarfile
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 ROOT = Path(__file__).resolve().parents[2]
 FEED = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
@@ -205,7 +214,7 @@ def main():
         # RuntimeErrors here contain only our static diagnostics, never command output or credentials.
         reason = str(error) if type(error) is RuntimeError else type(error).__name__
         (evidence / "launcher-error.json").write_text(json.dumps({"ok": False, "reason": reason}) + "\n")
-        print(f"Accounts NIGHTLY probe failed: {reason}", flush=True)
+        safe_print(f"Accounts NIGHTLY probe failed: {reason}", flush=True)
     finally:
         cleanup_ok = True
         owned_now = False
@@ -263,7 +272,7 @@ def main():
             for path in evidence.iterdir():
                 if path.name != "report.tgz":
                     archive.add(path, arcname=path.name)
-        print(f"ACCOUNTS_PROBE exit={status} report={evidence / 'report.tgz'}", flush=True)
+        safe_print(f"ACCOUNTS_PROBE exit={status} report={evidence / 'report.tgz'}", flush=True)
     return status
 
 

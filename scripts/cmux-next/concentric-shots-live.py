@@ -154,7 +154,7 @@ try:
     stop_all = {"stopped": True, "subagents": ["a1", "a3"], "errors": ["a2: its turn did not stop: acpmux refused the cancel"]}
     if wanted("keycaps"):
         # The playground opens in the app's appearance: open it again after each switch.
-        shoot("keycaps", lambda: print("keycaps", rpc("debug.toast", {"perform": "debug.keycapPlayground"}), flush=True),
+        shoot("keycaps", lambda: safe_print("keycaps", rpc("debug.toast", {"perform": "debug.keycapPlayground"}), flush=True),
               window=lambda: playground_window("keycap"))
     if wanted("dialogs"):
         # The quit-style confirm and the three-button save dialog: their keyed buttons' keycaps.
@@ -170,26 +170,26 @@ try:
           lambda: rpc("debug.dialog", {"key": "escape"}))
     shoot("save", lambda: rpc("debug.dialog", {"open": "save", "scope": "window"}),
           lambda: rpc("debug.dialog", {"key": "escape"}))
-    print("stage", rpc("debug.updater", {"action": "stage", "version": "1.0.0-nightly.3932981759301", "changes": 3}), flush=True)
+    safe_print("stage", rpc("debug.updater", {"action": "stage", "version": "1.0.0-nightly.3932981759301", "changes": 3}), flush=True)
     settled("the update card")
     shoot("update")
     rpc("debug.updater", {"action": "unstage"})
     if True:  # the cards with a close x: the Updated card (hovered, so its x shows) and a tip's notice card
-        print("updated", rpc("debug.updater", {"action": "updated", "previous": "0.0.1"}), flush=True)
+        safe_print("updated", rpc("debug.updater", {"action": "updated", "previous": "0.0.1"}), flush=True)
         settled("the Updated card with its words", reads=6)
         shoot("updated", lambda: rpc("debug.update_surfaces", {"action": "hover-updated"}))
-        print("tip", rpc("debug.updater", {"action": "tip"}), flush=True)
+        safe_print("tip", rpc("debug.updater", {"action": "tip"}), flush=True)
         settled("the notice card")
         shoot("notice")
         rpc("debug.updater", {"action": "untip"})
-    print("playground", rpc("debug.toast", {"perform": "debug.toastPlayground"}), flush=True)
+    safe_print("playground", rpc("debug.toast", {"perform": "debug.toastPlayground"}), flush=True)
     # The playground window and its toasts come up: the window is listed, then its image stops changing.
     if wait(lambda: window_with("playground"), 15):
         settled("the playground window", window=lambda: window_with("playground"))
     else:
         safe_print("note: no playground window listed in 15 s", flush=True)
     shoot("playground", window=playground_window)
-    print("toasts", json.dumps(rpc("debug.toast"))[:600], flush=True)
+    safe_print("toasts", json.dumps(rpc("debug.toast"))[:600], flush=True)
 finally:
     rpc("debug.appearance", {"mode": "system"})
     rpc("debug.quit", {"fixture_quit": "end-sessions"})

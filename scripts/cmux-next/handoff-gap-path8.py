@@ -20,6 +20,15 @@ import sys
 import tempfile
 import threading
 import time
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 PROBE_EVERY = 0.010
 READ_BOUND = 2.0
@@ -123,7 +132,7 @@ def main() -> int:
             t0 = time.monotonic()
             r = subprocess.run([a.acpmux, "daemon", "restart"], env=env, capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
-                print(f"swap {i}: daemon restart failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
+                safe_print(f"swap {i}: daemon restart failed: {(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
             time.sleep(0.4)
             windows.append((t0, time.monotonic(), round((time.monotonic() - t0) * 1000)))
         probe.stop.set()
@@ -138,11 +147,11 @@ def main() -> int:
             first_new = min(t for t, p in probe.answers if p == new and t >= last_old)
             gaps.append(round((first_new - last_old) * 1000))
         if not gaps:
-            print("handoff-gap-path8: no swap heard from both daemons", file=sys.stderr)
+            safe_print("handoff-gap-path8: no swap heard from both daemons", file=sys.stderr)
             return 1
         s = sorted(gaps)
-        print(f"handoff-gap-path8: p95_ms={pct(s, 95)} failed={probe.failed}")
-        print(json.dumps({"path": "acpmux-daemon-restart", "n": len(gaps), "p50_ms": pct(s, 50), "p95_ms": pct(s, 95),
+        safe_print(f"handoff-gap-path8: p95_ms={pct(s, 95)} failed={probe.failed}")
+        safe_print(json.dumps({"path": "acpmux-daemon-restart", "n": len(gaps), "p50_ms": pct(s, 50), "p95_ms": pct(s, 95),
                           "max_ms": s[-1], "failed_requests": probe.failed, "gaps_ms": gaps, "start": a.start,
                           "failed_per_swap": [sum(t0 <= t < t1 for t in probe.fails) for t0, t1, _ in windows],
                           "swap_ms": [ms for _, _, ms in windows],

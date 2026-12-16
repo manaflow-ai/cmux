@@ -13,6 +13,16 @@ runs.json and summary.json. `--hold-seconds N` keeps pressing for N s after the 
 app's PID, printed as `PID n`, sees presses). Quits the app with its own quit; signals only the PID it started.
 """
 import argparse, json, os, plistlib, socket, subprocess, tempfile, time
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '.'))
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 p = argparse.ArgumentParser()
 p.add_argument("--app", required=True)
@@ -140,8 +150,8 @@ try:
     for label in ("Show details", "Hide details"):  # warm-up
         rpc("debug.hover_cards", {"press": label})
         time.sleep(0.8)
-    print("CARD", json.dumps(rpc("debug.hover_cards") or {})[:600], flush=True)
-    print("PID", app.pid, flush=True)
+    safe_print("CARD", json.dumps(rpc("debug.hover_cards") or {})[:600], flush=True)
+    safe_print("PID", app.pid, flush=True)
     for i in range(o.cycles):
         cyc = {}
         for label in LABELS:
@@ -160,7 +170,7 @@ try:
                           "refresh_ms": tr.get("refresh_ms")}
             time.sleep(0.3)
         runs.append(cyc)
-        print(i, {l: (c["error"], len(c["ticks"])) for l, c in cyc.items()}, flush=True)
+        safe_print(i, {l: (c["error"], len(c["ticks"])) for l, c in cyc.items()}, flush=True)
     end = time.monotonic() + o.hold_seconds
     while time.monotonic() < end:  # presses for a recorder attached to the PID
         for label in ("Show details", "Hide details"):
@@ -172,7 +182,7 @@ finally:
     summary = summarize(runs)
     with open(os.path.join(o.out, "summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
-    print("SUMMARY", json.dumps(summary), flush=True)
+    safe_print("SUMMARY", json.dumps(summary), flush=True)
     try:
         rpc("action.run", {"action": "quitEndSessions", "origin": "script"}, timeout=20)
     except OSError:
