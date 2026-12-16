@@ -44,7 +44,7 @@ def validate(env, read=get, ls_remote=None):
     ref = env["GITHUB_REF"]
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
             and env["GITHUB_REF_PROTECTED"] == "true"
-            and (ref == "refs/heads/main" or ref.startswith("refs/heads/rc/"))
+            and (ref in ("refs/heads/main", "refs/heads/feat-cmux-next") or ref.startswith("refs/heads/rc/"))
             and env["GITHUB_WORKFLOW_REF"] == f"{REPO}/.github/workflows/release.yml@{ref}",
             "expected a protected release preparation")
     require(re.fullmatch(r"v[0-9]+(?:\.[0-9]+){2,3}", tag) and re.fullmatch("[0-9a-f]{40}", sha)

@@ -49,7 +49,7 @@ def candidate(run, read, download):
     match = TITLE.fullmatch(run["display_title"])
     require(match and run["event"] == "workflow_dispatch" and run["workflow_id"] == 227907677
             and run["path"] == WORKFLOW and run["head_repository"]["id"] == 1144115288
-            and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
+            and (run["head_branch"] in ("main", "feat-cmux-next") or run["head_branch"].startswith("rc/"))
             and re.fullmatch("[0-9a-f]{40}", run["head_sha"]), "unexpected preparation")
     tag, draft, mode = match.groups()
     rid, attempt = run["id"], run["run_attempt"]
@@ -271,7 +271,7 @@ def plan_tag_reuse(env, event, read=None, download=None, required_variants=ALL_V
         and run["workflow_id"] == 227907677
         and run["path"] == WORKFLOW
         and run["head_repository"]["id"] == 1144115288
-        and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
+        and (run["head_branch"] in ("main", "feat-cmux-next") or run["head_branch"].startswith("rc/"))
         and re.fullmatch("[0-9a-f]{40}", run["head_sha"])
         and run["head_sha"] == sha,
         "unexpected preparation",
