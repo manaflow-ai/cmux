@@ -2474,6 +2474,15 @@
       "/personal_revision": {
         "ty": "uint64",
         "required": true
+      },
+      "/pins": {
+        "ty": "json"
+      },
+      "/previous_revision": {
+        "ty": "uint64"
+      },
+      "/workspaces": {
+        "ty": "json"
       }
     },
     "event:phone-open-link": {

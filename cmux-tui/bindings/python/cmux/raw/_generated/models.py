@@ -6635,6 +6635,9 @@ class PersonalChangedEvent(EventBase):
     __cmux_schema_path__: ClassVar[str] = 'events/personal-changed/payload'
     event: Literal['personal-changed']
     personal_revision: int
+    pins: Union[JsonValue, MissingType] = field(default=MISSING)
+    previous_revision: Union[int, MissingType] = field(default=MISSING)
+    workspaces: Union[JsonValue, MissingType] = field(default=MISSING)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
 
 

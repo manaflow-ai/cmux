@@ -155,6 +155,9 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.OutputEvent, "colors");
     try expectExplicitNullRejected(protocol.OverflowEvent, "scope");
     try expectExplicitNullRejected(protocol.OverflowEvent, "surface");
+    try expectExplicitNullRejected(protocol.PersonalChangedEvent, "pins");
+    try expectExplicitNullRejected(protocol.PersonalChangedEvent, "previous_revision");
+    try expectExplicitNullRejected(protocol.PersonalChangedEvent, "workspaces");
     try expectExplicitNullRejected(protocol.RenderDeltaEvent, "default_bg");
     try expectExplicitNullRejected(protocol.RenderDeltaEvent, "default_fg");
     try expectExplicitNullRejected(protocol.RenderDeltaEvent, "graphics");
