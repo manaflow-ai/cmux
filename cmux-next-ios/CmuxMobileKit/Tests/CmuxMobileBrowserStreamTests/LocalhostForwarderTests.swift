@@ -282,6 +282,24 @@ final class OpenLog: @unchecked Sendable {
         #expect(forwarder.ports.isEmpty)
         server.cancel()
     }
+
+    /// A second Mac must not retarget a listener that is still serving the first Mac.
+    /// The browser tab that owns the listener can still have in-flight requests.
+    @Test func aLivePortCannotBeRetargetedToAnotherMac() async throws {
+        let log = OpenLog()
+        let forwarder = LocalhostForwarder { macID, port in
+            log.note(macID, port)
+            return FakeLoopbackChannel(body: macID ?? "none")
+        }
+        let port = try await forwardOnFreePort(forwarder, macID: "mac-a")
+        #expect(await fetch(port)?.body == "mac-a")
+
+        // A second tab must not silently move this listener to another Mac.
+        try await forwarder.forward(port: port, macID: "mac-b")
+        #expect(await fetch(port)?.body == "mac-a")
+        #expect(log.all.allSatisfy { $0.macID == "mac-a" }, "the live listener was retargeted: \(log.all)")
+        forwarder.retain(ports: [])
+    }
 }
 
 /// A Mac's link that serves `localhost` (its other services unused here).
