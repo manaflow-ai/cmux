@@ -123,6 +123,7 @@ test("included models collapse to one provider row (Particle) with the cmux logo
   expect(mark?.getAttribute("data-agent")).toBe("cmux");
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("on");
   expect(toggle(rendered).getAttribute("aria-checked")).toBe("true");
+  expect(toggle(rendered).getAttribute("aria-describedby")).toBe(element.querySelector("[data-included-zdr-note]")?.id);
   // What turning it off gives is the backend's number, whatever it is.
   expect(element.querySelector("[data-included-zdr-note]")?.textContent).toContain("7.5× more included usage");
   expect(element.querySelector("[data-included-team]")).toBeNull();
@@ -166,7 +167,10 @@ test("turning it off warns first: only 'Turn off and share data' changes it, 'Ke
   expect(sets(rendered)).toEqual(["agree"]);
   expect(sheet("inference-consent-agree")).toBeNull();
   expect(zdr(rendered).getAttribute("data-included-zdr")).toBe("off");
-  expect(section(rendered)!.querySelector("[data-included-zdr-note]")?.textContent).toContain("cmux and Particle may retain");
+  const note = section(rendered)!.querySelector("[data-included-zdr-note]")?.textContent;
+  expect(note).toContain("cmux and Particle may retain");
+  expect(note).toContain("Start a new chat to change how your data is handled.");
+  expect(note).not.toContain("from your next message");
 });
 
 test("turning it back on is immediate, with no sheet", async () => {

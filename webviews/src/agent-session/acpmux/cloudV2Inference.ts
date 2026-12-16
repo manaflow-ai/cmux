@@ -8,6 +8,7 @@
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
 import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
+import { isCloudV2Chat } from "./cloudV2";
 import { CLOUD_INFERENCE_OPTION, consentView, zdrTrialOf, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
@@ -176,8 +177,17 @@ export function needsNewInferenceChat(mode: IncludedOffer["inferenceMode"], offe
   return !!offer.inferenceMode && mode !== offer.inferenceMode;
 }
 
-export function expiredZdrChat(tiers: InferenceTiers | undefined, mode: IncludedOffer["inferenceMode"]): boolean {
-  return mode === "free_zdr" && zdrTrialOf(tiers)?.remaining === 0;
+export function expiredZdrChat(
+  tiers: InferenceTiers | undefined,
+  summary: { harness?: string; inferenceMode?: IncludedOffer["inferenceMode"] } | undefined,
+): boolean {
+  // A fork using its own login remembers the route to protect its history if it returns to cmux.
+  // It does not consume a cmux trial while running on that login.
+  return (
+    summary?.inferenceMode === "free_zdr" &&
+    (isLocalCmuxId(summary.harness) || isCloudV2Chat(summary)) &&
+    zdrTrialOf(tiers)?.remaining === 0
+  );
 }
 
 type PickerModel = { id: string; name?: string; shortName?: string; included?: string; includedTitle?: string };

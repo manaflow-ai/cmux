@@ -161,6 +161,8 @@ test("the ask is short: how much more in its title, who may keep the data, where
   // The ask is short: the gain in its title, who may keep the data, and where it is turned off. No list.
   expect(text).toContain("Get 5× more included usage?");
   expect(text).toContain("You can turn this off in Settings");
+  expect(text).toContain("Start a new chat to change how your data is handled.");
+  expect(text).not.toContain("from your next message");
   expect(doc.querySelector('[data-testid="inference-consent-points"]')).toBeNull();
   // It names the models shared-data mode covers.
   expect(doc.querySelector('[data-testid="inference-consent-models"]')?.textContent).toContain("Particle-1");

@@ -861,12 +861,22 @@ test("a protected thread never changes to a shared route or starts spending when
   expect(needsNewInferenceChat("free_zdr", { ...trialOffer, inferenceMode: "zdr" })).toBe(true);
   expect(needsNewInferenceChat("free_zdr", trialOffer)).toBe(false);
   expect(needsNewInferenceChat(undefined, shared)).toBe(false);
+});
+
+test("an exhausted trial holds cmux sends but leaves forks on a personal login usable", () => {
   const exhausted = tiers("retained", {
     included: { plan: "free" },
     zdr_trial: { limit: 7, used: 7, remaining: 0 },
   });
-  expect(expiredZdrChat(exhausted, "free_zdr")).toBe(true);
-  expect(expiredZdrChat(exhausted, "free")).toBe(false);
-  expect(expiredZdrChat(exhausted, "zdr")).toBe(false);
-  expect(expiredZdrChat(undefined, "free_zdr")).toBe(false);
+  for (const harness of ["cmux", "cmux-models", CLOUD_V2_HARNESS]) {
+    expect(expiredZdrChat(exhausted, { harness, inferenceMode: "free_zdr" })).toBe(true);
+    expect(expiredZdrChat(exhausted, { harness, inferenceMode: "free" })).toBe(false);
+    expect(expiredZdrChat(exhausted, { harness, inferenceMode: "zdr" })).toBe(false);
+    expect(expiredZdrChat(undefined, { harness, inferenceMode: "free_zdr" })).toBe(false);
+  }
+  for (const harness of ["codex", "claude"]) {
+    const fork = { harness, inferenceMode: "free_zdr" as const };
+    expect(expiredZdrChat(exhausted, fork)).toBe(false);
+    expect(needsNewInferenceChat(fork.inferenceMode, includedOffer(exhausted)!)).toBe(true);
+  }
 });

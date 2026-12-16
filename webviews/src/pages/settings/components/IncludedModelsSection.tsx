@@ -121,6 +121,7 @@ export function IncludedModelsView({
 }) {
   const t = useT();
   const sharedId = useId();
+  const noteId = useId();
   const teamId = useId();
   const offer = [...(tiers.offer ?? [])].filter((entry) => !entry.credits_required).sort((left, right) => left.rank - right.rank);
   const trial = zdrTrialOf(tiers);
@@ -181,7 +182,7 @@ export function IncludedModelsView({
             <div className="flex items-center justify-between gap-4">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span id={sharedId}>{t("cloudIncluded.settings.zdr")}</span>
-                <p className="row-help m-0" data-included-zdr-note="">
+                <p id={noteId} className="row-help m-0" data-included-zdr-note="">
                   {memberBlocked
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
@@ -197,6 +198,7 @@ export function IncludedModelsView({
                 checked={!r.active}
                 disabled={busy || memberBlocked}
                 aria-labelledby={sharedId}
+                aria-describedby={noteId}
                 data-included-action="zdr"
                 onCheckedChange={(on) => onZdr(on)}
               />

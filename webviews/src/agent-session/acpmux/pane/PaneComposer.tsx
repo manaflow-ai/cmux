@@ -725,7 +725,7 @@ export function drawPaneComposer({
   const inference = useCloudInference();
   const includedProvider = includedOffer(inference)?.provider;
   const inferenceKnown = useCloudInferenceKnown();
-  const trialEnded = inferenceKnown && expiredZdrChat(inference, snapshot.summary?.inferenceMode);
+  const trialEnded = inferenceKnown && expiredZdrChat(inference, snapshot.summary);
   // A remembered model can be restored without going through the picker. Keep its draft if consent
   // has been revoked, and ask again only on Send. A protected chat can never take that path.
   const activeModel = composerSnapshot.summary;
