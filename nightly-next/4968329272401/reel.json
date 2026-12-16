@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "build": "4968329272401",
+  "notes": "notes/4968329272401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 84616,
+      "title": "iOS kit tests: fix three base reds from suites sharing process state and fixed waits",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85038,
+      "title": "test: use published LaunchServices cleanup directly",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 83880,
+      "title": "ios: Chief's pictures get a store and a 512 MB limit of their own",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85032,
+      "title": "ci guard: name the deliberately hosted PR housekeeping and perf request jobs, read the generated dispatch-only gate in next-batch",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 82858,
+      "title": "perf(sidebar): batch ProfileBarView geometry updates in SidebarFooterBand.placeSpaces",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/82858/hv-e991899b5fe9-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85035,
+      "title": "iOS Settings: 20 pt under the search field; Ultra mode's value beside its label",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85039,
+      "title": "Pin the public version before signing a manual macOS release",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85009,
+      "title": "perf-budgets: compare each Mac against its own class, so the gate needs no M4 Pro",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85019,
+      "title": "ci: PR superseded-cancel runs GitHub-hosted on every pull_request attempt",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 84828,
+      "title": "test(SocketSettingsWriteTests): a domain-checked setting round-trips with its samples.json values (swift test base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85007,
+      "title": "acpmux: an ssh peer's first tunnel follows the listener its read records",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
