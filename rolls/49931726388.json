@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49931726388",
+  "recorded_at": "2026-12-16T23:40:32Z",
+  "reason": "cmux-tui 91d3e2c0c4dc changes the image's cmux-tui (pinned 8579b8cede1c)",
+  "dry_run": false,
+  "cmux_tui": "91d3e2c0c4dce97f6d66de16d9f37c3d4379d782",
+  "fixes": [
+    {
+      "sha": "8a08658f4b7a11a66d247a46eaf546efd77d33a2",
+      "mergedAt": "2026-12-16T14:55:48-08:00",
+      "subject": "RFD 0213: move terminal size claim debounce to Rust (#85792)"
+    },
+    {
+      "sha": "bf906279863d550a85bae830048ef79e29c62e44",
+      "mergedAt": "2026-12-16T22:52:59Z",
+      "subject": "perf(computer-use): reuse quiet accessibility burst baseline before capture (#86007)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T23:40:32Z",
+    "snapshot_id": "sh-08f835c2c38042668d6cc822815aba90",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49931726388): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "30e6bba25bbd9ecfbb2c01609def07c83dde3c3b",
+    "image": "cloud-native-auto-91d3e2c0-49931726388-1",
+    "revision": "ci-49931726388-1",
+    "at": "2026-12-16T23:40:32Z"
+  },
+  "rolled_back": false
+}
