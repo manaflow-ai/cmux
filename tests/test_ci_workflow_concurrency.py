@@ -131,9 +131,10 @@ class WorkflowConcurrency(unittest.TestCase):
             self.assertEqual(doc["on"], ["push", "pull_request"])
             self.assertIs(doc["concurrency"], doc["jobs"]["verify"]["concurrency"])
             self.assertIs(doc["concurrency"]["cancel-in-progress"], True)
+            # ALLOW names the real workflows, which the fixture dir does not hold: judge the fixture alone.
             with patch.object(sys.modules[__name__], "WORKFLOWS", root), patch.object(
-                sys.modules[__name__], "load_workflow", wraps=load_workflow
-            ) as load:
+                sys.modules[__name__], "ALLOW", {}
+            ), patch.object(sys.modules[__name__], "load_workflow", wraps=load_workflow) as load:
                 self.test_every_push_and_pr_workflow_has_a_group()
                 load.assert_called_once_with(workflow)
 
