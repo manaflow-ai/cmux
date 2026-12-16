@@ -463,6 +463,55 @@ class ReleasePipelineChaosTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.clock = VirtualClock()
 
+    def test_rc_helper_checkout_populated_index(self) -> None:
+        """RC6 failed before the probe when a file was passed as a cone directory."""
+        import yaml
+
+        job = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"][
+            "resolve-release-ghostty-cli-helper"
+        ]
+        checkout = next(step["with"] for step in job["steps"] if step.get("name") == "Checkout helper key inputs")
+        work = self.tmp / "checkout"
+        git_fixture_env.init_repo(work)
+        helper = "scripts/build-ghostty-cli-helper.sh"
+        paths = [helper, "scripts/ghostty-zig-version.sh", "scripts/cmux-next/probe.sh"]
+        for path in paths:
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / path).touch()
+
+        def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["git", *args], cwd=work, env=git_fixture_env.fixture_env(dict(os.environ, LC_ALL="C")),
+                text=True, capture_output=True, check=check,
+            )
+
+        git("add", "scripts")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "populate index")
+        git("sparse-checkout", "set", "--cone", "scripts")
+        broken = git("sparse-checkout", "set", "--cone", helper, check=False)
+        mode = "--cone" if checkout.get("sparse-checkout-cone-mode", True) else "--no-cone"
+        git("sparse-checkout", "set", mode, *checkout["sparse-checkout"].splitlines())
+        for path in paths:
+            self.assertTrue((work / path).is_file(), path)
+        if broken.returncode == 0:
+            self.skipTest("older Git accepts tracked files in cone mode")
+        self.assertEqual(broken.returncode, 128)
+        self.assertIn(f"'{helper}' is not a directory", broken.stderr)
+
+    def test_rc_before_checkpoint_cannot_resume_at_sign(self) -> None:
+        """A fresh attempt stopped during packaging or helper staging has no reusable compile."""
+        candidate = stage_resume.Candidate(
+            track="release", source=SOURCE_SHA, tag="v2.0.0", version="2.0.0", build="2001", run=99001,
+        )
+        lanes = {arch: ({}, {}) for arch in ("arm64", "x86_64", "universal")}
+        blocked = stage_resume.plan_resume(candidate, "sign", lanes)
+        fresh = stage_resume.plan_resume(candidate, "compile", lanes)
+        for arch in lanes:
+            self.assertEqual(blocked[arch]["next"], "blocked")
+            self.assertEqual(blocked[arch]["error"], f"{arch}/compile/pin")
+            self.assertEqual(fresh[arch]["reuse"], [])
+            self.assertEqual(fresh[arch]["next"], "compile")
+
     def test_chaos_01_universal_json_commit_indirection(self) -> None:
         """universal.json holds only 2 binaries and points via commit -> full 20-binary RC manifest."""
         rc_binaries = _make_tui_binaries(("aarch64-apple-darwin", "x86_64-apple-darwin"))
