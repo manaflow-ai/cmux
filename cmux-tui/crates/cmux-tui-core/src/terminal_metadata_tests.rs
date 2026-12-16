@@ -281,6 +281,101 @@ fn find_esc_or_high_stops_at_the_first_esc_or_high_byte() {
     }
 }
 
+/// String bodies the collector ignores or discards: Kitty graphics uploads
+/// as doom-kitty sends them (`ESC _ G ...;base64 ESC \`, chunked), string
+/// bodies with BEL, ESC ESC, CAN, SUB, C1 ST, UTF-8 whose continuation is
+/// 0x9c and a truncated sequence before a stop, an OSC between them, and
+/// oversized OSC bodies ended by BEL, C1 ST and ST.
+fn string_body_output() -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"\x1b[H\x1b_Ga=T,i=1,p=1,q=2,C=1,f=24,s=8,v=4,m=1;");
+    out.extend_from_slice(&b"QUJDRA+/".repeat(24));
+    out.extend_from_slice(b"\x1b\\\x1b_Gm=0;ZmY=\x1b\\\x1b]9;between\x07");
+    out.extend_from_slice(b"\x1b_Gx\x07y\x1b\x1b\\\x1b_G caf\xc3\xa9 \xc3\x9c \xe2\x94\x9c x\x9c");
+    out.extend_from_slice(b"\x1bPq#0;2;0;0;0\x1b]9;hidden\x07\x1b\\\x1b_Gabc\x18\x1b_Gd\x1a\x9fpm\xc3\x9c");
+    out.extend_from_slice(b"\x1b_G\xe2\x94\x1b\\\x1b^pm \xf0\x9f\x99\x82 \x9c\x1b]9;ok\x07");
+    for end in [&b"\x07"[..], b"\x9c", b"\x1b\\", b"\xc3\x9c\x07"] {
+        out.extend_from_slice(b"\x1b]9;");
+        out.extend_from_slice(&b"QUJDRA+/".repeat(MAX_OSC_BODY_BYTES / 8 + 2));
+        out.extend_from_slice(end);
+    }
+    out.extend_from_slice(b"\x1b]9;after\x07\x1b_Gtail \xe2");
+    out
+}
+
+/// Both jumping scans skip ignored and discarded string bodies and still
+/// match the byte-at-a-time references, for every split of string-body
+/// output with an empty chunk between, and for random soup that opens APCs.
+#[test]
+fn string_body_jumps_match_the_byte_at_a_time_references() {
+    let fast = |collector: &mut OscCollector, bytes: &[u8], receive: &mut dyn FnMut(&[u8])| {
+        collector.observe(bytes, receive);
+    };
+    let reference = |collector: &mut OscCollector, bytes: &[u8], receive: &mut dyn FnMut(&[u8])| {
+        collector.observe_reference(bytes, receive);
+    };
+    let stream = string_body_output();
+    for at in 0..=stream.len() {
+        let chunks: [&[u8]; 3] = [&stream[..at], b"", &stream[at..]];
+        assert_eq!(collect(&chunks, fast), collect(&chunks, reference), "observe split at {at}");
+        assert_eq!(shared_run(&chunks, false), shared_run(&chunks, true), "shared split at {at}");
+    }
+    let alphabet = b"\x1b\x07\x18\x1a\x9c\x9d\x9e\x9f\x90\x80\xbf\xc3\xe0\xed\xf0_^P]\\G9;t[A ";
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    for _ in 0..4_000 {
+        let mut soup = Vec::new();
+        for _ in 0..64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            soup.push(alphabet[(seed % alphabet.len() as u64) as usize]);
+            if seed.is_multiple_of(4) {
+                soup.extend_from_slice("QUJDRA+/QUJDRA+/QUJDRA é ".as_bytes());
+            }
+        }
+        let at = (seed as usize) % (soup.len() + 1);
+        let chunks: [&[u8]; 2] = [&soup[..at], &soup[at..]];
+        assert_eq!(collect(&chunks, fast), collect(&chunks, reference), "observe soup {soup:?}");
+        assert_eq!(shared_run(&chunks, false), shared_run(&chunks, true), "shared soup {soup:?}");
+    }
+}
+
+/// The host parser's shared scan over Kitty graphics uploads (doom-kitty's
+/// 4096-byte base64 chunks): ns per byte, jumping scan against the
+/// byte-at-a-time references. Run on the fleet:
+/// `cargo test -p cmux-tui-core --release --lib kitty_upload_scan_bench -- --ignored --nocapture`
+#[test]
+#[ignore = "bench"]
+fn kitty_upload_scan_bench() {
+    let mut stream = Vec::new();
+    while stream.len() < 1 << 20 {
+        stream.extend_from_slice(b"\x1b_Ga=T,i=1,p=1,q=2,C=1,m=1;");
+        stream.extend_from_slice(&b"QUJDRA+/".repeat(512));
+        stream.extend_from_slice(b"\x1b\\");
+    }
+    let rounds = 200;
+    let time = |reference: bool| {
+        let start = Instant::now();
+        for _ in 0..rounds {
+            let mut collector = OscCollector::default();
+            let mut titles = crate::terminal_title::TitleTracker::default();
+            if reference {
+                collector.observe_reference(&stream, |_| {});
+                std::hint::black_box(titles.rewrite_reference_for_bench(&stream));
+            } else {
+                std::hint::black_box(collector.observe_rewriting_titles(&mut titles, &stream, |_| {}));
+            }
+            std::hint::black_box(collector.state);
+        }
+        start.elapsed().as_nanos() as f64 / (rounds as f64 * stream.len() as f64)
+    };
+    let (reference, fast) = (time(true), time(false));
+    println!(
+        "SCAN-BENCH kitty-upload reference_ns_per_byte={reference:.3} fast_ns_per_byte={fast:.3} mb_s={:.0}",
+        1e3 / fast
+    );
+}
+
 #[test]
 fn osc_9_4_progress_parses_states_and_reports_each_change_once() {
     assert_eq!(

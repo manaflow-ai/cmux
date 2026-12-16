@@ -77,6 +77,15 @@ impl OscCollector {
                     self.utf8_max = 0xbf;
                     continue;
                 }
+            } else if let Some(bel) = self.ignored_body_bel()
+                && self.utf8_continuations == 0
+            {
+                // In an ignored string body (a Kitty image upload's base64)
+                // an ASCII byte other than a stop moves nothing: jump to the
+                // next stop or byte >= 0x80, which is stepped.
+                index = index.saturating_add(find_first(rest, |byte| {
+                    (byte >= 0x80) | is_ignored_body_stop(byte, bel)
+                }));
             }
             let Some(&byte) = bytes.get(index) else { break };
             index = index.saturating_add(1);
@@ -123,6 +132,21 @@ impl OscCollector {
                     index = stop.saturating_add(skip);
                     exact = index;
                     continue;
+                }
+                self.sync_utf8(bytes, exact, stop);
+                index = stop;
+            } else if let Some(bel) = self.ignored_body_bel()
+                && titles.on_ground()
+            {
+                // In an ignored string body (a Kitty image upload's base64)
+                // only a stop moves the collector and only an ESC the title
+                // tracker (an ESC is a stop): jump to the next stop, as on
+                // the ground. Before, every byte of an upload was stepped.
+                let stop = index
+                    .saturating_add(find_first(rest, |byte| is_ignored_body_stop(byte, bel)));
+                if stop >= bytes.len() {
+                    index = bytes.len();
+                    break;
                 }
                 self.sync_utf8(bytes, exact, stop);
                 index = stop;
@@ -317,6 +341,24 @@ impl OscCollector {
         self.utf8_min = 0;
         self.utf8_max = 0;
     }
+
+    /// In a string body the collector ignores (DCS, SOS, PM, APC) or
+    /// discards (an oversized OSC): `Some(true)` when BEL ends it too.
+    fn ignored_body_bel(&self) -> Option<bool> {
+        match self.state {
+            OscState::IgnoringString => Some(false),
+            OscState::Discarding => Some(true),
+            _ => None,
+        }
+    }
+}
+
+/// A byte that moves the collector in an ignored or discarded string body
+/// ([`OscCollector::ignored_body_bel`]): CAN, SUB, ESC, C1 ST, and BEL when
+/// `bel`. Every other byte moves only the UTF-8 fields there. A C1 ST that
+/// is a UTF-8 continuation is told apart only after the scan stops on it.
+fn is_ignored_body_stop(byte: u8, bel: bool) -> bool {
+    (byte == 0x1b) | (byte == 0x18) | (byte == 0x1a) | (byte == 0x9c) | (bel & (byte == 0x07))
 }
 
 fn utf8_sequence_bounds(byte: u8) -> (u8, u8, u8) {
@@ -350,8 +392,15 @@ fn utf8_code_point_len(bytes: &[u8]) -> usize {
 /// Index of the first ESC or byte >= 0x80 in `bytes`, or its length. Whole
 /// 16-byte blocks are tested with a branch-free fold the compiler vectorizes.
 fn find_esc_or_high(bytes: &[u8]) -> usize {
+    find_first(bytes, |byte| (byte == 0x1b) | (byte >= 0x80))
+}
+
+/// Index of the first byte of `bytes` that `is_stop` takes, or its length.
+/// Whole 16-byte blocks are tested with a branch-free fold the compiler
+/// vectorizes.
+#[inline(always)]
+fn find_first(bytes: &[u8], is_stop: impl Fn(u8) -> bool) -> usize {
     const BLOCK: usize = 16;
-    let is_stop = |byte: u8| byte == 0x1b || byte >= 0x80;
     let mut skipped = 0usize;
     for block in bytes.chunks_exact(BLOCK) {
         if block.iter().fold(false, |found, &byte| found | is_stop(byte)) {
@@ -375,16 +424,7 @@ fn is_scan_stop(byte: u8) -> bool {
 /// Whole 16-byte blocks are tested with a branch-free fold the compiler
 /// vectorizes.
 fn find_scan_stop(bytes: &[u8]) -> usize {
-    const BLOCK: usize = 16;
-    let mut skipped = 0usize;
-    for block in bytes.chunks_exact(BLOCK) {
-        if block.iter().fold(false, |found, &byte| found | is_scan_stop(byte)) {
-            break;
-        }
-        skipped = skipped.saturating_add(BLOCK);
-    }
-    let rest = bytes.get(skipped..).unwrap_or_default();
-    skipped.saturating_add(rest.iter().position(|&byte| is_scan_stop(byte)).unwrap_or(rest.len()))
+    find_first(bytes, is_scan_stop)
 }
 
 /// The state of an OSC 9;4 progress report (ConEmu and Windows Terminal).
