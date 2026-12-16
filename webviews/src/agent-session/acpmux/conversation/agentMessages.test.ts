@@ -301,7 +301,8 @@ test("a SendMessage names the subagent the daemon named, with no Agent call on t
   expect(reads(v2!.items![0]!.tool!)).toBe("Watch the cmux-ci run");
 });
 
-test("Antigravity send_message with Recipient/Message and daemon recipient name renders as an agent message", () => {
+test("Antigravity send_message with Recipient/Message and daemon recipient name renders as an agent message", async () => {
+  const { mergeToolItem, withRecipient } = await import("../direct/toolItems");
   const update = {
     sessionUpdate: "tool_call",
     toolCallId: "agy-send-1",
