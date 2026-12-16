@@ -1298,3 +1298,130 @@ fn a_transcript_cut_off_mid_line_by_a_dead_writer_still_reads_to_its_end() {
     let day_later = main_cut.refresh(&source, now + DAY_MS, &models()).unwrap();
     assert_eq!(day_later.tokens24h, Some(0));
 }
+
+/// A chat whose transcript holds `lines`, read once at `now` by a tracker with `limits`.
+fn read_once(lines: &[Value], limits: Option<(u64, u64)>, now: u64) -> UsageStats {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    append(&path, lines);
+    Tracker { limits, ..Tracker::default() }.refresh(&source, now, &models()).unwrap()
+}
+
+/// `unknownWhy` names the cause of each null count, so NOW can tell its unmetered rows apart
+/// (`no_counters` was every cause at once); known counts carry none.
+#[test]
+fn unknown_why_is_none_when_the_counts_are_known() {
+    let now = ms("2026-10-30T12:00:00Z");
+    let stats = read_once(
+        &[assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false)],
+        None,
+        now,
+    );
+    assert_eq!((stats.tokens24h, stats.unknown_why), (Some(2), None));
+}
+
+#[test]
+fn unknown_why_first_read_mid_file() {
+    let now = ms("2026-10-30T12:20:00Z");
+    let late = assistant("msg_1", "2026-10-30T10:30:00Z", usage(3, 0, 0, 4), false);
+    let first = format!("{late}\n").len() as u64;
+    let early = assistant("msg_0", "2026-10-30T02:00:00Z", usage(1, 0, 0, 1), false);
+    let stats = read_once(&[early, late], Some((first, u64::MAX)), now);
+    assert!(stats.tokens_by_model_previous_utc_hour.is_some(), "the read covers from 10:30");
+    assert_eq!(
+        (stats.tokens24h, stats.unknown_why.as_deref()),
+        (None, Some("first_read_mid_file"))
+    );
+}
+
+#[test]
+fn unknown_why_not_read_to_end() {
+    let now = ms("2026-10-30T12:00:00Z");
+    let one = assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false);
+    let step = format!("{one}\n").len() as u64;
+    let two = assistant("msg_2", "2026-10-30T11:10:00Z", usage(1, 0, 0, 1), false);
+    let stats = read_once(&[one, two], Some((u64::MAX, step)), now);
+    assert_eq!(stats.tokens_by_model_previous_utc_hour, None, "a backlog is left");
+    assert_eq!(stats.unknown_why.as_deref(), Some("not_read_to_end"));
+}
+
+#[test]
+fn unknown_why_no_timed_line() {
+    let now = ms("2026-10-30T12:00:00Z");
+    let untimed = json!({"type": "user", "message": {"content": "go"}});
+    let first = format!("{untimed}\n").len() as u64;
+    let timed = assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false);
+    let stats = read_once(&[timed, untimed], Some((first, u64::MAX)), now);
+    assert_eq!(stats.tokens_by_model_previous_utc_hour, None);
+    assert_eq!(stats.unknown_why.as_deref(), Some("no_timed_line"));
+}
+
+#[test]
+fn unknown_why_lost_record() {
+    let now = ms("2026-10-30T12:00:00Z");
+    let mut countless = assistant("msg_2", "2026-10-30T11:30:00Z", usage(1, 0, 0, 1), false);
+    countless["message"]["usage"] = json!({"cache_read_input_tokens": 9});
+    let good = assistant("msg_1", "2026-10-30T10:00:00Z", usage(1, 0, 0, 1), false);
+    let stats = read_once(&[good, countless], None, now);
+    assert_eq!(stats.tokens_by_model_previous_utc_hour, None);
+    assert_eq!(stats.unknown_why.as_deref(), Some("lost_record"));
+}
+
+#[test]
+fn unknown_why_subagent_unread() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    append(&path, &[assistant("msg_1", "2026-10-30T11:00:00Z", usage(1, 0, 0, 1), false)]);
+    // `subagents` is a file, not a folder: it cannot be listed.
+    let dir = path.parent().unwrap().join(SID);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("subagents"), b"").unwrap();
+    let stats = Tracker::default().refresh(&source, ms("2026-10-30T12:00:00Z"), &models()).unwrap();
+    assert_eq!(stats.tokens_by_model_previous_utc_hour, None);
+    assert_eq!(stats.unknown_why.as_deref(), Some("subagent_unread"));
+}
+
+#[test]
+fn unknown_why_archived_recently() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    let now = ms("2026-10-30T12:00:00Z");
+    let archived = path.with_extension("jsonl.zst");
+    std::fs::create_dir_all(archived.parent().unwrap()).unwrap();
+    std::fs::write(&archived, b"compressed bytes are never read").unwrap();
+    let written = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now - 2 * HOUR_MS);
+    std::fs::File::options().write(true).open(&archived).unwrap().set_modified(written).unwrap();
+    let stats = Tracker::default().refresh(&source, now, &models()).unwrap();
+    assert_eq!(stats.tokens24h, None);
+    assert_eq!(stats.unknown_why.as_deref(), Some("archived_recently"));
+}
+
+/// A line still being written leaves the day and the rolling hour unknown, as before, but not a
+/// completed hour that ended before it: every line of that hour was read. Before, a chat writing
+/// its next line read as unmetered for the previous hour (`no_counters`), and its `unknownWhy`
+/// is `line_being_written` either way.
+#[test]
+fn a_line_being_written_leaves_the_completed_hour_known() {
+    let home = tempfile::tempdir().unwrap();
+    let (source, path) = claude(home.path());
+    append(&path, &[assistant("msg_1", "2026-10-30T11:10:00Z", usage(1, 0, 0, 1), false)]);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    write!(f, "{}", assistant("msg_2", "2026-10-30T12:05:00Z", usage(5, 0, 0, 5), false)).unwrap();
+    let mut tracker = Tracker::default();
+    let stats = tracker.refresh(&source, ms("2026-10-30T12:10:00Z"), &models()).unwrap();
+    assert_eq!(stats.tokens_by_model_previous_utc_hour.unwrap()["claude-opus-5-5"], 2);
+    assert_eq!((stats.tokens24h, stats.tokens_by_model1h), (None, None));
+    assert_eq!(stats.unknown_why.as_deref(), Some(BEING_WRITTEN));
+    assert_eq!(tracker.known_since(), None, "the newest hour is short");
+
+    // A line begun inside the previous hour leaves that hour unknown.
+    let stats = tracker.refresh(&source, ms("2026-10-30T13:01:00Z"), &models()).unwrap();
+    assert_eq!(stats.tokens_by_model_previous_utc_hour, None);
+    assert_eq!(stats.unknown_why.as_deref(), Some(BEING_WRITTEN));
+
+    // Once it ends, everything is known again.
+    writeln!(f).unwrap();
+    let stats = tracker.refresh(&source, ms("2026-10-30T13:01:00Z"), &models()).unwrap();
+    assert_eq!(stats.tokens_by_model_previous_utc_hour.unwrap()["claude-opus-5-5"], 10);
+    assert_eq!((stats.tokens24h, stats.unknown_why), (Some(12), None));
+}

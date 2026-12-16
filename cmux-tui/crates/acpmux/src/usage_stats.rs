@@ -190,13 +190,40 @@ struct Tail {
     lost_at: Option<u64>,
     /// The read stopped inside a line longer than a read step: the next drops the rest of it.
     in_long_line: bool,
+    /// The last read stopped at a line still being written ([`settled_end`]): a time (unix ms) at
+    /// or before that line's, so a window that ends by then was read whole. None otherwise.
+    #[serde(skip)]
+    pending_at: Option<u64>,
 }
 
+/// What the last refresh's read of one file covers ([`Tail::cover`]): since when it is read whole
+/// (None: no time), until when (a line still being written after it; `u64::MAX`: none), and why a
+/// window it does not cover reads as unknown (`UsageStats.unknownWhy`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cover {
+    from: Option<u64>,
+    until: u64,
+    why: &'static str,
+}
+
+/// `UsageStats.unknownWhy` of a window that ends after a line still being written.
+const BEING_WRITTEN: &str = "line_being_written";
+
 impl Tail {
-    /// Since when (unix ms) what was read covers the file with nothing lost: 0 from its start;
-    /// None before a read. A window that starts at or after it is known in full.
-    fn covered_since(&self) -> Option<u64> {
-        self.covered_from.map(|from| from.max(self.lost_at.unwrap_or(0)))
+    /// What the read that returned `read` ([`read_new`]) covers; `unread` names a read that did
+    /// not reach the file's end for another cause than a line still being written.
+    fn cover(&self, read: bool, unread: &'static str) -> Cover {
+        let until = self.pending_at.unwrap_or(u64::MAX);
+        let (from, why) = match (self.covered_from, self.lost_at) {
+            _ if !read && self.pending_at.is_none() => (None, unread),
+            // A first read that began mid-file has found no line with a time yet.
+            (None, _) => (None, "no_timed_line"),
+            (Some(from), Some(lost)) if lost > from => (Some(lost), "lost_record"),
+            // Unknown only for a window before `from`: one the first read began after (0 when it
+            // read the file from its start, which covers every window).
+            (Some(from), _) => (Some(from), "first_read_mid_file"),
+        };
+        Cover { from, until, why }
     }
 
     /// Drops the message ids kept to tell repeats: a finished subagent is never read again, so
@@ -254,7 +281,16 @@ pub struct Tracker {
     /// Since when (unix ms) the last refresh's reads cover every file, each read to its end:
     /// None when one was not. A count whose window starts before it is lower than the truth,
     /// so it reads as unknown; the previous UTC hour needs only that hour covered, not the day.
+    /// A line still being written does not clear it: [`Self::pending_from`] bounds it after.
     covered_since: Option<u64>,
+    /// The earliest [`Tail::pending_at`] of the last refresh's reads: a window that ends after it
+    /// misses that line, so it reads as unknown. Before this, a chat writing its next line left
+    /// the completed previous hour unknown too, though every line of that hour had been read.
+    #[serde(skip)]
+    pending_from: Option<u64>,
+    /// Each file's [`Cover`] as of the last refresh, for `unknownWhy`.
+    #[serde(skip)]
+    covers: Vec<Cover>,
     /// When the chat's transcript was last written, while only its compressed copy is found
     /// (`FILE.jsonl.zst`): leo-workspace `tools/transcript_hygiene.py` compresses a transcript in
     /// place, keeping its mtime, only once its session is closed and the file is a day old or more.
@@ -368,6 +404,7 @@ impl Tracker {
         }
         let codex = source.family == "codex";
         let limits = self.limits.unwrap_or((FIRST_READ_BYTES, READ_STEP_BYTES));
+        let mut covers = Vec::new();
         if let Some(mut tail) = self.main.take() {
             let read = read_new(&mut tail, limits, now, |line, tail| {
                 if codex {
@@ -376,12 +413,16 @@ impl Tracker {
                     self.claude_line(line, tail, now, true, models);
                 }
             });
-            self.covered_since = tail.covered_since().filter(|_| read);
+            covers.push(tail.cover(read, "not_read_to_end"));
             if !codex {
                 self.settle_context(&mut tail, now, models);
-                let subagents =
-                    self.claude_subagents(&tail.path, &source.agent_session_id, now, models);
-                self.covered_since = later(self.covered_since, subagents);
+                self.claude_subagents(
+                    &tail.path,
+                    &source.agent_session_id,
+                    now,
+                    models,
+                    &mut covers,
+                );
             }
             self.main = Some(tail);
         }
@@ -390,8 +431,12 @@ impl Tracker {
         let window =
             self.context_window.or_else(|| self.model.as_deref().and_then(|m| models.window(m)));
         if self.main.is_none() {
-            self.covered_since = Some(self.archived_since?);
+            let since = self.archived_since?;
+            covers = vec![Cover { from: Some(since), until: u64::MAX, why: "archived_recently" }];
         }
+        self.covered_since = covers.iter().try_fold(0, |since, c| Some(since.max(c.from?)));
+        self.pending_from = covers.iter().map(|c| c.until).min().filter(|&at| at != u64::MAX);
+        self.covers = covers;
         Some(self.stats(source, now, window))
     }
 
@@ -447,8 +492,17 @@ impl Tracker {
 
     /// Since when (unix ms) the last refresh's reads cover every file: a window that starts at
     /// or after it is known in full ([`Self::hours`] of an earlier one are lower than the truth).
+    /// None while a line is still being written, which leaves the newest hour short.
     pub fn known_since(&self) -> Option<u64> {
-        self.covered_since
+        self.covered_since.filter(|_| self.pending_from.is_none())
+    }
+
+    /// Why the window from `since` to `until` is not known in full; None when it is.
+    fn unknown_why(&self, since: u64, until: u64) -> Option<&'static str> {
+        let before = self.covers.iter().find(|c| c.from.is_none_or(|from| from > since));
+        before
+            .map(|c| c.why)
+            .or_else(|| self.covers.iter().any(|c| c.until < until).then_some(BEING_WRITTEN))
     }
 
     /// The model of the chat's newest call, as its transcript names it.
@@ -457,7 +511,12 @@ impl Tracker {
     }
 
     fn stats(&self, source: &Source, now: u64, window: Option<u64>) -> UsageStats {
-        let covers = |since: u64| self.covered_since.is_some_and(|from| from <= since);
+        // A window that ends at `until` (`u64::MAX`: now, which a line still being written is in).
+        let covers_to = |since: u64, until: u64| {
+            self.covered_since.is_some_and(|from| from <= since)
+                && self.pending_from.is_none_or(|at| at >= until)
+        };
+        let covers = |since: u64| covers_to(since, u64::MAX);
         let complete = covers(now.saturating_sub(DAY_MS));
         let known = |n: u64| complete.then_some(n);
         let rolling_from = now.saturating_sub(HOUR_MS);
@@ -469,7 +528,15 @@ impl Tracker {
         let mut cache_read_previous_hour = BTreeMap::<String, u64>::new();
         let hour_start = now - now % HOUR_MS;
         let previous = hour_start.saturating_sub(HOUR_MS)..hour_start;
-        let previous_known = covers(previous.start);
+        let previous_known = covers_to(previous.start, previous.end);
+        // The previous hour's cause first: NOW meters a machine by that hour.
+        let unknown_why = if !previous_known {
+            self.unknown_why(previous.start, previous.end)
+        } else if !complete {
+            self.unknown_why(now.saturating_sub(DAY_MS), u64::MAX)
+        } else {
+            None
+        };
         for (minute, b) in &self.minutes {
             day.tokens = day.tokens.saturating_add(b.tokens);
             day.cost_usd += b.cost_usd;
@@ -526,6 +593,7 @@ impl Tracker {
             cache_read_share24h: cache_read_share(&day).filter(|_| complete),
             cost_per_call_usd24h: (complete && day.priced_calls > 0)
                 .then(|| (day.cost_usd / day.priced_calls as f64 * 1e8).round() / 1e8),
+            unknown_why: unknown_why.map(str::to_owned),
             updated_at: now,
         }
     }
@@ -651,27 +719,31 @@ impl Tracker {
 
     /// Claude Code's subagents: one transcript per spawn beside the chat's
     /// (`<sid>/subagents/agent-*.jsonl`); its spend is the chat's too.
-    /// Since when every subagent's transcript read covers it, each read to its end (0 with none;
-    /// None when one was not read whole).
+    /// Adds to `covers` what each subagent transcript's read covers ([`Tail::cover`]); one that
+    /// cannot be listed or read to its end is `subagent_unread`.
     fn claude_subagents(
         &mut self,
         main: &Path,
         sid: &str,
         now: u64,
         models: &Models,
-    ) -> Option<u64> {
-        let dir = main.parent().map(|d| d.join(sid).join("subagents"))?;
+        covers: &mut Vec<Cover>,
+    ) {
+        const UNREAD: &str = "subagent_unread";
+        let unread = Cover { from: None, until: u64::MAX, why: UNREAD };
+        let Some(dir) = main.parent().map(|d| d.join(sid).join("subagents")) else {
+            return covers.push(unread);
+        };
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             // A chat that never started one.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(0),
-            Err(_) => return None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => return covers.push(unread),
         };
         let limits = self.limits.unwrap_or((FIRST_READ_BYTES, READ_STEP_BYTES));
-        let mut covered = Some(0);
         for entry in entries {
             let Ok(entry) = entry else {
-                covered = None;
+                covers.push(unread);
                 continue;
             };
             let path = entry.path();
@@ -715,7 +787,7 @@ impl Tracker {
                     b.spawns = b.spawns.saturating_add(1);
                 }
             }
-            covered = later(covered, tail.covered_since().filter(|_| read));
+            covers.push(tail.cover(read, UNREAD));
             agent.tail = tail;
             agent.live = !finished && modified.saturating_add(LIVE_QUIET_MS) > now;
             agent.done = finished && read;
@@ -724,13 +796,7 @@ impl Tracker {
             }
             self.subagents.insert(path, agent);
         }
-        covered
     }
-}
-
-/// Two reads' coverage together: the later start, or None when either is unknown.
-fn later(a: Option<u64>, b: Option<u64>) -> Option<u64> {
-    Some(a?.max(b?))
 }
 
 /// Which records a transcript has, and the parse that reads them.
@@ -956,6 +1022,7 @@ fn read_new(
     now: u64,
     mut each: impl FnMut(&[u8], &mut Tail),
 ) -> bool {
+    tail.pending_at = None;
     let Ok(mut file) = std::fs::File::open(&tail.path) else { return false };
     let Ok(len) = file.metadata().map(|m| m.len()) else { return false };
     if len < tail.offset {
@@ -1030,6 +1097,10 @@ fn read_new(
 fn settled_end(tail: &mut Tail, rest: &[u8], now: u64) -> bool {
     let Some(written) = modified_ms(&tail.path) else { return false };
     if written.saturating_add(LIVE_QUIET_MS) > now {
+        // Its record's time is its own, else no later than a minute before its file was last
+        // written: Claude Code stamps a line as it writes it, the time last.
+        let at = written.saturating_sub(MINUTE_MS);
+        tail.pending_at = Some(quick_timestamp(rest).map_or(at, |own| own.min(at)));
         return false;
     }
     const COUNTED: [&[u8]; 4] = [b"assistant", b"compact", b"token_count", b"spawn_agent"];
