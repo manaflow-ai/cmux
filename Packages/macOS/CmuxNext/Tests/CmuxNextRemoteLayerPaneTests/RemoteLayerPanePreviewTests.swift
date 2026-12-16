@@ -94,6 +94,8 @@ struct RemoteLayerPanePreviewTests {
         window.close()
     }
 
+    /// The refused start alone asks nothing (any program can restart a tab); the person's press on the pane's Add asks
+    /// about that build, once per press.
     @Test func codeThePersonHasNotAddedIsBlockedWithAdd() async throws {
         let launcher = Session.StandInLauncher()
         launcher.refuse(with: RemoteLayerHelperLauncher.Failure.notAdded(Self.build))
@@ -102,9 +104,9 @@ struct RemoteLayerPanePreviewTests {
         session.onBlocked = { blocks.append($0) }
         try await Session.until { if case .blocked = session.phase { true } else { false } }
         #expect(session.view.statusState == "blocked_not_added")
-        #expect(blocks == [.notAdded(Self.build)])
+        #expect(blocks.isEmpty)
         #expect(session.report["phase"] as? String == "blocked: not_added")
         session.askAboutBlockedHelper()
-        #expect(blocks.count == 2)
+        #expect(blocks == [.notAdded(Self.build)])
     }
 }
