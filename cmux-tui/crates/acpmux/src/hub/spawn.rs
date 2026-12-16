@@ -62,15 +62,15 @@ impl Hub {
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // Codex's answer for the person's own `cmux` entry, asked once for this start (its tool
         // rows', `record_spawn_inputs`, or its pool spec's) off the runtime.
-        let codex = crate::agent_tools::is_codex(meta, Some(profile)).then_some(
-            crate::agent_tools::CodexLaunch {
-                cwd: &meta.cwd,
-                argv: &profile.argv,
-                answer: Some(answer),
-            },
-        );
-        let http = crate::agent_tools::takes_http(init.get("agentCapabilities"));
-        let servers = crate::agent_tools::acp_servers_for(
+        use crate::agent_tools as tools;
+        let codex = tools::is_codex(meta, Some(profile)).then_some(tools::CodexLaunch {
+            cwd: &meta.cwd,
+            argv: &profile.argv,
+            answer: Some(answer),
+        });
+        let http = tools::takes_http(init.get("agentCapabilities"));
+        let family = tools::harness_family(meta, Some(profile));
+        let servers = tools::acp_servers_for(
             meta.remote_origin,
             &profile.env,
             id,
@@ -78,20 +78,17 @@ impl Hub {
             http,
             &meta.cwd,
             codex,
+            family.as_deref(),
         );
-        // A harness whose ACP server refuses per-session servers (OpenClaw's bridge) gets none:
-        // its `session/new` would fail whole.
-        let servers = if crate::agent_tools::takes_session_mcp(&meta.harness, profile) {
-            // A harness that scrubs its MCP children's env (Hermes) gets the routing env inline.
-            crate::agent_tools::with_routing_env(servers, &meta.harness, profile, &profile.env)
+        // OpenClaw refuses per-session servers; Hermes scrubs MCP child envs.
+        let servers = if tools::takes_session_mcp(&meta.harness, profile) {
+            tools::with_routing_env(servers, &meta.harness, profile, &profile.env)
         } else {
             json!([])
         };
         *child.given_servers.lock().unwrap_or_else(|e| e.into_inner()) = Some(servers.clone());
-        // The person's own stdio `cmux` entry learns which chat starts it, where cmux gives none.
-        let entry_env = codex.and_then(|launch| {
-            crate::agent_tools::person_entry_env(&servers, launch, &profile.env, id)
-        });
+        let entry_env =
+            codex.and_then(|launch| tools::person_entry_env(&servers, launch, &profile.env, id));
         let mut params = json!({"cwd": meta.cwd, "mcpServers": servers});
         crate::agent_tools::send_person_entry_env(&mut params, entry_env);
         if let Some(dirs) = super::additional_dirs::acp_value(meta) {
@@ -883,7 +880,16 @@ impl Hub {
             && let Some(store) = p.env.get("GEMINI_HOME")
             && (account_home.is_some() || meta.chat_store.as_deref() == Some(Path::new(store)))
         {
+            let store = store.clone();
             p.argv.extend(["--gemini-dir".to_owned(), store.clone()]);
+            // agy reads a Google sign-in from the person's keychain before `--gemini-dir`: the
+            // account's private home has none, so agy runs on this account's own token
+            // (agent_login/antigravity_home.rs), never the default login's.
+            let env = crate::agent_login::antigravity_home::account_env(Path::new(&store))
+                .map_err(|e| {
+                    RpcError::internal(format!("Antigravity account home {store}: {e}"))
+                })?;
+            p.env.extend(env.map(|(k, v)| (k.to_owned(), v)));
             // Never let a machine-wide key take precedence over the selected OAuth account.
             p.env.insert("GEMINI_API_KEY".into(), String::new());
             p.env.insert("GOOGLE_API_KEY".into(), String::new());

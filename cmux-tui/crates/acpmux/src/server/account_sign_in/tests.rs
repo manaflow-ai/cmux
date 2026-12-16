@@ -830,3 +830,119 @@ esac
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Settings > Models' native sign-ins sign out here too; Antigravity's own login keeps its
+/// accounts-list sign-out.
+#[test]
+fn native_sign_ins_name_their_sign_out() {
+    use super::super::connections::{NativeSignOut, native_sign_out};
+    assert_eq!(native_sign_out("grok-native-login"), Some(NativeSignOut::Agent(Agent::Grok)));
+    assert_eq!(native_sign_out("cursor-native-login"), Some(NativeSignOut::Agent(Agent::Cursor)));
+    assert_eq!(native_sign_out("gemini-login"), Some(NativeSignOut::Agent(Agent::Gemini)));
+    assert_eq!(native_sign_out("muse-native-login"), Some(NativeSignOut::Muse));
+    assert_eq!(native_sign_out("antigravity-login"), None);
+    assert_eq!(native_sign_out("codex-login"), None);
+    assert_eq!(native_sign_out("claude-2"), None);
+}
+
+/// A fake CLI whose `logout` takes `auth.json` off in `$STORE` and records its arguments.
+#[cfg(unix)]
+fn fake_logout_cli(root: &Path, name: &str) -> Cli {
+    use std::os::unix::fs::PermissionsExt;
+    let program = root.join(name);
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TEST_LOG\"\n[ \"$1\" = logout ] || exit 2\nrm -f \"$STORE/auth.json\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+    cli.env.insert("TEST_LOG".into(), root.join("log").display().to_string());
+    cli
+}
+
+/// Grok and Cursor sign out with their CLI's own `logout`, in the store the row was read from.
+#[cfg(unix)]
+#[tokio::test]
+async fn grok_and_cursor_native_sign_out_run_the_cli_logout() {
+    let root = dir("native-logout");
+    let grok_store = root.join("grok-home");
+    let cursor_store = root.join(".config/cursor");
+    for (agent, store, var) in
+        [(Agent::Grok, &grok_store, "GROK_HOME"), (Agent::Cursor, &cursor_store, "XDG_CONFIG_HOME")]
+    {
+        std::fs::create_dir_all(store).unwrap();
+        std::fs::write(store.join("auth.json"), "{}").unwrap();
+        let mut cli = fake_logout_cli(&root, agent.program());
+        let value = if agent == Agent::Grok { store.clone() } else { root.join(".config") };
+        cli.env.insert(var.into(), value.display().to_string());
+        cli.env.insert("STORE".into(), store.display().to_string());
+        assert_eq!(&cli.store(agent), store, "{agent:?}");
+        login::sign_out_in(&cli, agent, None).await.expect("signed out");
+        assert!(!store.join("auth.json").exists(), "{agent:?}");
+    }
+    assert_eq!(std::fs::read_to_string(root.join("log")).unwrap(), "logout\nlogout\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A logout that fails or a CLI that is gone answers a reason, and the login stays.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_or_missing_native_logout_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = dir("native-logout-fail");
+    let program = root.join("grok");
+    std::fs::write(&program, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("GROK_HOME".into(), root.display().to_string());
+    let e = login::sign_out_in(&cli, Agent::Grok, None).await.unwrap_err();
+    assert_eq!(e.reason, reason::FAILED);
+    cli.program = root.join("no-such-grok").display().to_string();
+    let e = login::sign_out_in(&cli, Agent::Grok, None).await.unwrap_err();
+    assert_eq!(e.reason, reason::CLI_MISSING);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Gemini CLI has no logout: its sign-out takes only the Google sign-in file off, and a saved
+/// key and its settings stay. A second sign-out finds nothing and is fine.
+#[tokio::test]
+async fn gemini_native_sign_out_takes_only_its_oauth_file() {
+    let root = dir("gemini-logout");
+    let store = root.join(".gemini");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("oauth_creds.json"), "{}").unwrap();
+    std::fs::write(store.join(".env"), "GEMINI_API_KEY=k\n").unwrap();
+    std::fs::write(store.join("settings.json"), "{}").unwrap();
+    let mut cli = Cli { program: root.join("no-gemini").display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+    assert_eq!(cli.store(Agent::Gemini), store);
+    login::sign_out_in(&cli, Agent::Gemini, None).await.expect("signed out");
+    assert!(!store.join("oauth_creds.json").exists());
+    assert!(store.join(".env").exists());
+    assert!(store.join("settings.json").exists());
+    login::sign_out_in(&cli, Agent::Gemini, None).await.expect("nothing left is fine");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Muse Code signs out with `muse logout`: the harness's own `muse` when it names one.
+#[cfg(unix)]
+#[tokio::test]
+async fn muse_native_sign_out_runs_muse_logout() {
+    let root = dir("muse-logout");
+    let store = root.join(".config/muse");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("auth.json"), "{}").unwrap();
+    let mut cli = fake_logout_cli(&root, "muse");
+    cli.env.insert("STORE".into(), store.display().to_string());
+    login::run_logout(&cli, &["logout"], "Muse Code").await.expect("signed out");
+    assert!(!store.join("auth.json").exists());
+
+    let mut config = crate::config::Config::default();
+    let profile = serde_json::from_value(json!({"argv": [cli.program, "acp"]})).unwrap();
+    config.harnesses.insert("muse-code".into(), profile);
+    let found = super::super::connections::muse_cli(&config).expect("the harness's muse");
+    assert_eq!(found.program, cli.program);
+    let _ = std::fs::remove_dir_all(&root);
+}
