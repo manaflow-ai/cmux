@@ -114,4 +114,63 @@ grep -qx "commit=$adopter" "$bin/cmux-tui.version" && grep -qx "adopted_from=$co
 ! wcv "$adopter" "$other" || fail "an adopted build of another tree was accepted"
 ! wcv "$other" "$tree" || fail "a binary of another commit was accepted for a manifest that adopts nothing"
 grep -q "not commit $other" "$TMP/out" || { cat "$TMP/out" >&2; fail "no reason for the refused binary"; }
+
+# A commit whose manifest reuses binary slices without adoptedFrom (e.g. RC universal/x86_64-only
+# reuse or per-binary CAS reuse): accepted when every Mach-O slice in bin/cmux-tui matches the
+# sha256 recorded in that commit's manifest (cmux-tui-ssh/manifest.json or manifest[-universal].json).
+reuser=$(printf 'e%.0s' {1..40})
+reuser_univ=$(printf 'f%.0s' {1..40})
+arm_sha=$(shasum -a 256 "$bin/cmux-tui" | awk '{print $1}')
+mkdir -p "$TMP/fakebin-arm" "$bin/cmux-tui-ssh"
+printf '#!/bin/sh\necho "arm64"\n' > "$TMP/fakebin-arm/lipo"
+chmod 755 "$TMP/fakebin-arm/lipo"
+printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' "$reuser" "$arm_sha" > "$bin/cmux-tui-ssh/manifest.json"
+PATH="$TMP/fakebin-arm:$PATH" CMUX_TUI_MANIFEST_BASE="file://$TMP/cdn" \
+  bash "$ROOT/scripts/cmux-next/write-cmux-tui-version.sh" "$app" "$reuser" "$tree" >"$TMP/out" 2>&1 \
+  || { cat "$TMP/out" >&2; fail "a reused arm64 slice matching local manifest sha256 was refused"; }
+grep -qx "commit=$reuser" "$bin/cmux-tui.version" && grep -qx "reused_from=$commit" "$bin/cmux-tui.version" \
+  || { cat "$bin/cmux-tui.version" >&2; fail "the reused build version file names the wrong commits"; }
+
+# A manifest with a different sha256 for the slice must still be refused.
+bad_sha=$(printf '0%.0s' {1..64})
+printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' "$reuser" "$bad_sha" > "$bin/cmux-tui-ssh/manifest.json"
+if PATH="$TMP/fakebin-arm:$PATH" CMUX_TUI_MANIFEST_BASE="file://$TMP/cdn" \
+  bash "$ROOT/scripts/cmux-next/write-cmux-tui-version.sh" "$app" "$reuser" "$tree" >"$TMP/out" 2>&1; then
+  fail "a binary whose sha256 disagrees with the manifest was accepted"
+fi
+
+# A universal binary must match BOTH arm64 and x86_64 slice digests (lipo -thin).
+mkdir -p "$TMP/fakebin-univ" "$TMP/slices" "$TMP/cdn/$reuser_univ"
+printf 'arm64-slice-bytes\n' > "$TMP/slices/arm64"
+printf 'x86_64-slice-bytes\n' > "$TMP/slices/x86_64"
+univ_arm_sha=$(shasum -a 256 "$TMP/slices/arm64" | awk '{print $1}')
+univ_x64_sha=$(shasum -a 256 "$TMP/slices/x86_64" | awk '{print $1}')
+cat > "$TMP/fakebin-univ/lipo" <<SH
+#!/bin/sh
+if [ "\$1" = "-archs" ]; then echo "x86_64 arm64"; exit 0; fi
+if [ "\$2" = "-thin" ] && [ "\$4" = "-output" ]; then
+  cp "$TMP/slices/\$3" "\$5"
+  exit 0
+fi
+exit 64
+SH
+chmod 755 "$TMP/fakebin-univ/lipo"
+rm -f "$bin/cmux-tui-ssh/manifest.json"
+# Remote fallback: manifest.json is arm64-only, manifest-universal.json has both slices.
+printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\n' "$reuser_univ" "$univ_arm_sha" > "$TMP/cdn/$reuser_univ/manifest.json"
+printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-x86_64-apple-darwin":"%s"}}\n' \
+  "$reuser_univ" "$univ_arm_sha" "$univ_x64_sha" > "$TMP/cdn/$reuser_univ/manifest-universal.json"
+PATH="$TMP/fakebin-univ:$PATH" CMUX_TUI_MANIFEST_BASE="file://$TMP/cdn" \
+  bash "$ROOT/scripts/cmux-next/write-cmux-tui-version.sh" "$app" "$reuser_univ" "$tree" >"$TMP/out" 2>&1 \
+  || { cat "$TMP/out" >&2; fail "a universal binary matching manifest-universal.json slice digests was refused"; }
+grep -qx "commit=$reuser_univ" "$bin/cmux-tui.version" && grep -qx "reused_from=$commit" "$bin/cmux-tui.version" \
+  || { cat "$bin/cmux-tui.version" >&2; fail "the universal reused version file names the wrong commits"; }
+
+# Universal binary where one slice (x86_64) disagrees must be refused.
+printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s","cmux-tui-x86_64-apple-darwin":"%s"}}\n' \
+  "$reuser_univ" "$univ_arm_sha" "$bad_sha" > "$TMP/cdn/$reuser_univ/manifest-universal.json"
+if PATH="$TMP/fakebin-univ:$PATH" CMUX_TUI_MANIFEST_BASE="file://$TMP/cdn" \
+  bash "$ROOT/scripts/cmux-next/write-cmux-tui-version.sh" "$app" "$reuser_univ" "$tree" >"$TMP/out" 2>&1; then
+  fail "a universal binary with a mismatched x86_64 slice was accepted"
+fi
 echo "write-daemon-capabilities: ok"
