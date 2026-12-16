@@ -4,25 +4,9 @@ import { createSessionInfoStore, DEFAULT_SECTIONS } from "./sessionInfoState";
 const memoryStorage = (): Storage => {
   const values = new Map<string, string>();
   return {
-    get length() {
-      return values.size;
-    },
-    clear() {
-      values.clear();
-    },
-    getItem(key) {
-      return values.get(key) ?? null;
-    },
-    key(index) {
-      return [...values.keys()][index] ?? null;
-    },
-    removeItem(key) {
-      values.delete(key);
-    },
-    setItem(key, value) {
-      values.set(key, value);
-    },
-  };
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => void values.set(key, value),
+  } as unknown as Storage;
 };
 
 test("context starts expanded in a fresh Session Info panel", () => {
