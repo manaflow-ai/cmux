@@ -151,6 +151,9 @@ const ANCHOR_REST_MS = 400;
 /// Strictly above 2 px so alternating trackpad settle nudges (`-2, +2, -1, +3`) stay followed,
 /// while slow multi-step scroll-up (`3 x -2 = 6px`) with pauses or horizontal drift always breaks.
 const WHEEL_BREAK_PX = 4;
+/// A pause in the reader's upward scroll events this long ends the gesture whose travel counts toward
+/// WHEEL_BREAK_PX (trackpad and fling frames come every 8 to 16 ms; a busy main thread delays them more).
+const UP_SCROLL_GESTURE_MS = 250;
 /// Overscan rows above and below the viewport (keeps mounted DOM lean while preventing scroll blanks).
 const OVERSCAN = 6;
 /// On default tail open of long chats, lex exact Markdown estimates only for rows within this
@@ -1461,6 +1464,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const wheelGlideRef = useRef<ReturnType<typeof installWheelGlide> | undefined>(undefined);
   const scrollIntentDirRef = useRef<"up" | "down" | null>(null);
   const upwardWheelPxRef = useRef(0);
+  /// Net upward travel of the reader's own scroll events (not this list's writes, not a layout clamp) while
+  /// following. WebKit scrolls a passive-wheel scroller on its scrolling thread and can hand the page the
+  /// scroll before its wheel (later still while a streamed render holds the main thread): counting only
+  /// wheel travel left a gentle scroll up followed, and the next streamed commit pinned it back to the end
+  /// (#85425: "it doesnt let me go up unless i scroll very hard").
+  const upwardScrollPxRef = useRef(0);
+  /// When `upwardScrollPxRef` last grew: a pause longer than a gesture's (UP_SCROLL_GESTURE_MS) starts it over,
+  /// so stray pixel moves spread over a long followed session never add up to a release.
+  const upwardScrollAtRef = useRef(Number.NEGATIVE_INFINITY);
   const activeGlideRef = useRef(false);
   const listGlideFrameRef = useRef(0);
   const pointerInScrollerRef = useRef(false);
@@ -1490,6 +1502,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, []);
 
   const stopFollowing = useCallback(() => {
+    upwardScrollPxRef.current = 0;
     readerActedRef.current = true;
     openAtSettleUntilRef.current = 0;
     recentWritesRef.current.length = 0;
@@ -1741,6 +1754,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     scrollIntentDirRef.current = null;
     upwardWheelPxRef.current = 0;
+    upwardScrollPxRef.current = 0;
     activeGlideRef.current = false;
     positionedSessionRef.current = UNPOSITIONED;
     setPositionedSession(UNPOSITIONED);
@@ -2369,6 +2383,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       virtualApi.cancelScroll();
       scrollIntentDirRef.current = "down";
       upwardWheelPxRef.current = 0;
+      upwardScrollPxRef.current = 0;
       if (canLoadNewer && onReturnToLatest) {
         pendingLatestRef.current = { focused };
         void onReturnToLatest();
@@ -2664,8 +2679,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // Re-engage live-edge following only when user actively scrolls DOWN back to the bottom
       // without an active text selection (never on an upward scroll step near the bottom).
       const resizing = boxResizedNow || performance.now() < resizingUntilRef.current;
+      // Only a move that leaves the view off its end counts: content shrinking under a view at the end clamps
+      // the offset up to the new end, which is no reader's move even inside the input window `scrolledByHand`
+      // keeps (that window lets such a clamp through `isLayoutBottomClamp` as a reader move).
+      if (readerMoved && followingRef.current && !resizing && !clampedOlder && !clampedNewer) {
+        if (delta < -0.5 && domBelow > 1.5) {
+          if (now - upwardScrollAtRef.current > UP_SCROLL_GESTURE_MS) upwardScrollPxRef.current = 0;
+          upwardScrollPxRef.current += -delta;
+          upwardScrollAtRef.current = now;
+        } else if (delta > 0.5) upwardScrollPxRef.current = Math.max(0, upwardScrollPxRef.current - delta);
+      }
       const pulledUpByReader =
         upwardWheelPxRef.current >= WHEEL_BREAK_PX ||
+        upwardScrollPxRef.current >= WHEEL_BREAK_PX ||
         draggingThumbRef.current ||
         (!resizing && (pointerInScrollerRef.current || domBelow > FOLLOW_END_THRESHOLD));
       if (
@@ -2678,9 +2704,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         !hasSelectionInside(el)
       ) {
         upwardWheelPxRef.current = 0;
+        upwardScrollPxRef.current = 0;
         updateFollowing(true, true);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
+        upwardScrollPxRef.current = 0;
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
+        // Off at once, as `stopFollowing` does: a row landing before the next render must not pin the
+        // reader back through TanStack's end anchor (`followOnAppend`, `scrollEndThreshold`).
+        virtualApi.disableEndAnchor();
         updateFollowing(false, true);
       }
       // Genuine non-clamp reader scroll cancels any pending resize anchor restore and captures the
@@ -2818,6 +2849,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const rawBelow = maxTop - (measured ? measured.top : el.scrollTop);
       if (Math.abs(rawBelow) <= REACHED_END_TOLERANCE) {
         upwardWheelPxRef.current = 0;
+        upwardScrollPxRef.current = 0;
         updateFollowing(true, true);
       }
     },

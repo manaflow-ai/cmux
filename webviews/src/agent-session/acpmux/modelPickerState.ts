@@ -191,15 +191,17 @@ export function resolveEntryLogin(
   if (ctx.cloudState !== undefined || entry.notInstalled || entry.accountName) return undefined;
   const id = entry.acpmuxHarness ?? entry.id;
   const fallback = () => entry.login ?? terminalLoginFor([], ctx.catalog, id) ?? "";
-  for (const candidate of [id, ...entry.ids]) {
-    if (ctx.signedOut && Object.hasOwn(ctx.signedOut, candidate)) {
-      return ctx.signedOut[candidate] || fallback();
-    }
-  }
   const coveredByRoute = Boolean(
     ctx.activeFamilyRoutes?.has(id) || (entry.family && ctx.activeFamilyRoutes?.has(entry.family)),
   );
   const fixedOwn = Boolean(ctx.harnessFixed && entry.ids.includes(ctx.harness ?? ""));
+  if (!coveredByRoute && !fixedOwn && ctx.signedOut) {
+    for (const candidate of [id, ...entry.ids]) {
+      if (Object.hasOwn(ctx.signedOut, candidate)) {
+        return ctx.signedOut[candidate] || fallback();
+      }
+    }
+  }
   if (!coveredByRoute && !fixedOwn && ctx.harnessAuth) {
     const health = [id, ...entry.ids]
       .map((candidate) => ctx.harnessAuth?.[candidate])
@@ -212,7 +214,7 @@ export function resolveEntryLogin(
     return fallback();
   }
   if (fixedOwn) return undefined;
-  if (entry.signInRefusal) return fallback();
+  if (!coveredByRoute && entry.signInRefusal) return fallback();
   if (
     !coveredByRoute &&
     !entry.unavailable &&
@@ -223,7 +225,7 @@ export function resolveEntryLogin(
     const login = fallback();
     if (login) return login;
   }
-  if (!entry.unavailable) return undefined;
+  if (coveredByRoute || !entry.unavailable) return undefined;
   if (!isSignInRefusalText(entry.unavailable)) return undefined;
   return fallback();
 }
@@ -274,6 +276,9 @@ export type QuickTabAuthResult = {
   authBlockedOwner: boolean;
   ownerEmptyUnproven: boolean;
   notConnected: boolean;
+  /** The terminal login of the owner tab's harness (ACP Registry's or acpmux's), for the footer's
+   * Log in while it is not connected. */
+  ownerLogInCommand: string | undefined;
   shownAuthBlocked: boolean;
   shownNeedsLogIn: boolean;
   shownLogInCommand: string | undefined;
@@ -327,6 +332,11 @@ export function resolveQuickTabAuth(input: QuickTabAuthInput): QuickTabAuthResul
     !owner.note &&
     owner.models.length === 0 &&
     !owner.more?.length &&
+    // An empty list alone proves no sign-out: a harness whose probe has not run yet lists nothing
+    // too (a Chief daemon probed Antigravity on no read, and its tab read "No Antigravity account"
+    // while `agy` was signed in, 2026-12-16). Only a health check that ran and found no sign-in
+    // (signed out, expired or unknown) reads as not connected.
+    ownerHealthAuth !== undefined &&
     ownerHealthAuth !== "signedIn" &&
     !planAccount &&
     !rawActiveAccount &&
@@ -395,6 +405,7 @@ export function resolveQuickTabAuth(input: QuickTabAuthInput): QuickTabAuthResul
     authBlockedOwner,
     ownerEmptyUnproven,
     notConnected,
+    ownerLogInCommand: ownerLoginCmd,
     shownAuthBlocked,
     shownNeedsLogIn,
     shownLogInCommand,

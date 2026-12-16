@@ -10,7 +10,7 @@
 //! with its own commit.
 
 use cmux_conversation::{
-    SearchHit, SearchInput, SearchReject, fold_query, search_hit, sort_hits, validate_search,
+    CompiledQuery, SearchHit, SearchInput, SearchReject, TopKHits, validate_search,
 };
 use rusqlite::{Connection, Transaction};
 
@@ -46,14 +46,13 @@ pub(crate) fn search(
     input: &SearchInput,
     load_head: impl Fn(&Connection, &str) -> anyhow::Result<Option<cmux_conversation::ConversationHead>>,
 ) -> anyhow::Result<Vec<SearchHit>> {
-    let query = validate_search(input).map_err(ConversationSearchRejected)?;
-    let needle = fold_query(&query);
+    let query = CompiledQuery::new(&validate_search(input).map_err(ConversationSearchRejected)?);
     let transaction = connection.transaction()?;
     let ids = {
         let mut statement = transaction.prepare("SELECT id FROM conversation")?;
         statement.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
     };
-    let mut hits = Vec::new();
+    let mut top = TopKHits::new(input.limit as usize);
     let mut messages =
         transaction.prepare("SELECT message_json FROM message WHERE conversation = ?1")?;
     for id in ids {
@@ -61,17 +60,14 @@ pub(crate) fn search(
         if head.participant(actor).is_none() {
             continue;
         }
-        let rows = messages
-            .query_map(rusqlite::params![id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        for json in rows {
-            let message: cmux_conversation::Message = serde_json::from_str(&json)
+        let mut rows = messages.query(rusqlite::params![id])?;
+        while let Some(row) = rows.next()? {
+            let json = row.get_ref(0)?.as_str()?;
+            let message: cmux_conversation::Message = serde_json::from_str(json)
                 .map_err(|_| anyhow::anyhow!("conversation message is corrupt"))?;
-            hits.extend(search_hit(&head, &message, &needle));
+            top.consider(&head, &message, &query);
         }
     }
     drop(messages);
-    sort_hits(&mut hits);
-    hits.truncate(input.limit as usize);
-    Ok(hits)
+    Ok(top.into_sorted_hits())
 }
