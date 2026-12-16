@@ -8,10 +8,6 @@ rust-file	cmux-tui/bindings/rust/src/resource/model.rs	1611	52
 rust-file	cmux-tui/bindings/rust/src/resource/typed_stream.rs	1465	77
 rust-file	cmux-tui/bindings/rust/src/resource/wire.rs	794	63
 rust-file	cmux-tui/bindings/rust/tests/mock_server.rs	2863	55
-rust-file	cmux-tui/crates/acpmux/src/hub/hosts/journal.rs	1022	31
-rust-file	cmux-tui/crates/acpmux/src/hub/hosts_tests.rs	1616	59
-rust-file	cmux-tui/crates/acpmux/src/store.rs	2367	204
-rust-file	cmux-tui/crates/acpmux/src/store/journal_store.rs	1488	111
 rust-file	cmux-tui/crates/chatmux-relay/src/actions.rs	2863	100
 rust-file	cmux-tui/crates/chatmux-relay/src/journal_forwarder.rs	2274	94
 rust-file	cmux-tui/crates/chatmux-relay/src/preview_proxy.rs	1870	60
@@ -98,3 +94,9 @@ swift-type	CmuxNextDaemon/DaemonConnection	1446	0
 swift-type	CmuxNextTabs/TabStripView	2046	0
 swift-type	CmuxNextTerminal/TerminalSurfaceView	1032	0
 rust-file	cmux-tui/crates/cmux-tui-hooks/src/lib.rs	3941	139
+swift-type	CmuxNextPalette/PaletteController	1196	0
+swift-type	CmuxNextPalette/PaletteModel	1956	0
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts/journal.rs	1022	31
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts_tests.rs	1616	59
+rust-file	cmux-tui/crates/acpmux/src/store.rs	2367	204
+rust-file	cmux-tui/crates/acpmux/src/store/journal_store.rs	1488	111
