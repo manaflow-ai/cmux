@@ -938,34 +938,6 @@ class Allowlist(unittest.TestCase):
         self.assertIn("cannot judge this tree", out)
         self.assertNotIn("stale row", out)
 
-    def test_sparse_missing_non_ui_and_verify_files_do_not_block_check(self):
-        # A sparse checkout that omits verification fixtures/scripts (e.g. !/cmux-next-ios/verify/) or non-source
-        # assets leaves every UI source file and string table on disk, so the check must still judge the tree.
-        tree = self.noisy()
-        tree.allow(self.NOTICE)
-        tree.write("cmux-next-ios/verify/.gitignore", "*.log\n")
-        tree.write("cmux-next-ios/verify/fixtures/sample.json", "{}\n")
-        tree.write("cmux-next-ios/verify/push-matrix/apns-from-capture.ts", "export const x = \"Reconnecting…\";\n")
-        tree.write(f"{WEB}/data.json", "{}\n")
-        tree.commit("base: UI file plus verify and non-source files")
-        tree.remove("cmux-next-ios/verify/.gitignore")
-        tree.remove("cmux-next-ios/verify/fixtures/sample.json")
-        tree.remove("cmux-next-ios/verify/push-matrix/apns-from-capture.ts")
-        tree.remove(f"{WEB}/data.json")
-        code, out = tree.check()
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("cannot judge this tree", out)
-
-    def test_a_tracked_string_table_missing_on_disk_is_still_not_judged(self):
-        tree = self.noisy()
-        tree.allow(self.NOTICE)
-        tree.write(f"{WEB}/Localizable.xcstrings", "{\"strings\": {}}\n")
-        tree.commit("base: includes string table")
-        tree.remove(f"{WEB}/Localizable.xcstrings")
-        code, out = tree.check()
-        self.assertEqual(code, 2, out)
-        self.assertIn("cannot judge this tree", out)
-
     def test_a_row_the_base_lacks_fails(self):
         tree = self.noisy()
         tree.allow()

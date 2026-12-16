@@ -7,8 +7,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_browser_repl_guide.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_browser_repl_guide.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_browser_skill.py"
@@ -29,13 +28,11 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_cmux_dev_manifest.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_dev_manifest.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_diagnostics_skill.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_diagnostics_skill.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_duress_workflow.py"

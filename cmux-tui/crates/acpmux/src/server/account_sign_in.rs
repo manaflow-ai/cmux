@@ -30,10 +30,7 @@
 //!   `_acpmux/route/remove` does (built-ins refused); GitHub runs `gh auth logout`.
 //! - `sign_out {account}`: the CLI's own logout in the account's home (`codex logout`,
 //!   `claude auth logout`, as the Mac's Settings `accountSignOut`; built-in logins too), and
-//!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`). A native sign-in of
-//!   Settings > Models (`grok-native-login`, `cursor-native-login`, `gemini-login`,
-//!   `muse-native-login`) runs `grok logout`, `cursor-agent logout`, `muse logout`, or takes
-//!   Gemini CLI's `oauth_creds.json` off (it has no logout), and its row leaves Models.
+//!   the row stays, signed out; GitHub runs `gh auth logout` (as `remove`).
 //! - `readiness {families?}`: `{providers: [{family, state, ways, account?, label?}]}`, for
 //!   onboarding: `github`, `codex`, `claude` in that order (the first-run Agents step), or the
 //!   `families` asked for, in [`READINESS_FAMILIES`]' order, which adds `antigravity` and
@@ -933,9 +930,6 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
 }
 
 async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
-    if let Some(native) = super::connections::native_sign_out(id) {
-        return sign_out_native(hub, id, native).await;
-    }
     let listed = accounts(hub).await?;
     match resolve(id, &listed).map_err(error)? {
         Target::Github { login } => {
@@ -960,41 +954,6 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             super::connections::announce_later(hub);
         }
     }
-    Ok(json!({"account": id, "signedIn": false}))
-}
-
-/// A native sign-in's sign-out (`connections::native_sign_out`): Grok's and Cursor's own
-/// logout, Gemini CLI's sign-in file, `muse logout`. The CLI keeps that login for the whole
-/// machine, so a team machine refuses it as it refuses the sign-in. The row then leaves Models.
-async fn sign_out_native(
-    hub: &Arc<Hub>,
-    id: &str,
-    native: super::connections::NativeSignOut,
-) -> Result<Value, RpcError> {
-    use super::connections::NativeSignOut;
-    machine(hub).refuse_shared().map_err(error)?;
-    let family = match native {
-        NativeSignOut::Agent(agent) => {
-            let cli = cli(hub, agent).await?;
-            login::sign_out_in(&cli, agent, None).await.map_err(error)?;
-            if let Err(e) = hub.login_changed(agent.name(), &cli.store(agent), None).await {
-                tracing::warn!(agent = agent.name(), error = %e.message, "native sign-out: mark chats");
-            }
-            agent.name()
-        }
-        NativeSignOut::Muse => {
-            let cli = super::connections::muse_cli(&*hub.config.read().await).ok_or_else(|| {
-                error(LoginError::new(
-                    reason::CLI_MISSING,
-                    "Muse Code is not installed on this machine",
-                ))
-            })?;
-            login::run_logout(&cli, &["logout"], "Muse Code").await.map_err(error)?;
-            "muse"
-        }
-    };
-    fallback_default_after_sign_out(hub, family, id).await;
-    super::connections::announce_later(hub);
     Ok(json!({"account": id, "signedIn": false}))
 }
 

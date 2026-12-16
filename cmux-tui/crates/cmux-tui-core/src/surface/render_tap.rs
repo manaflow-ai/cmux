@@ -63,16 +63,14 @@ impl DirtyRowBitset {
         let idx = usize::from(row);
         let word_idx = idx >> 6;
         let bit = 1u64 << (idx & 63);
-        if let Some(word) = self.inline.get_mut(word_idx) {
-            *word |= bit;
+        if word_idx < INLINE_BITSET_WORDS {
+            self.inline[word_idx] |= bit;
         } else {
             let overflow_idx = word_idx - INLINE_BITSET_WORDS;
             if overflow_idx >= self.overflow.len() {
                 self.overflow.resize(overflow_idx + 1, 0);
             }
-            if let Some(word) = self.overflow.get_mut(overflow_idx) {
-                *word |= bit;
-            }
+            self.overflow[overflow_idx] |= bit;
         }
     }
 
@@ -88,8 +86,8 @@ impl DirtyRowBitset {
         let idx = usize::from(row);
         let word_idx = idx >> 6;
         let bit = 1u64 << (idx & 63);
-        if let Some(&word) = self.inline.get(word_idx) {
-            (word & bit) != 0
+        if word_idx < INLINE_BITSET_WORDS {
+            (self.inline[word_idx] & bit) != 0
         } else {
             self.overflow.get(word_idx - INLINE_BITSET_WORDS).is_some_and(|&word| (word & bit) != 0)
         }

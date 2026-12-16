@@ -1435,6 +1435,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             >
               {!willStopTurn && <Icon name="composer.steer" size={14} />}
               <span>{label}</span>
+              {!busy && willStopTurn && <KeyHint keys="⌘↩" aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
@@ -1535,6 +1536,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 onClick={() => sendNow?.(entry)}
               >
                 <span>{label}</span>
+                {!busy && willStopTurn && <KeyHint keys="⌘↩" aria-hidden="true" />}
               </button>
             </Tooltip>
           ) : undefined

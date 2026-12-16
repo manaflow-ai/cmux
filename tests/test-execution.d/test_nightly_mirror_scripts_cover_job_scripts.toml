@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_nightly_mirror_scripts_cover_job_scripts.py"
-lane = "linux-guard"

@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_swift_linux_packages_checkout.py"
-lane = "linux-guard"

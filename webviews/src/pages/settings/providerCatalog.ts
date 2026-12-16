@@ -369,8 +369,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
     id: "minimax-coding-plan",
     dialog: dialog("minimax-coding-plan", "MiniMax", "key", ["region", "key"]),
     regions: minimaxRegions(true),
-    // "Coding Plan" tells it from the MiniMax API key in the same picker.
-    name: "MiniMax Coding Plan",
+    name: "MiniMax",
     group: "codingPlans",
     mark: { agent: "minimax" },
     baseUrl: "https://api.minimax.io/anthropic",

@@ -66,15 +66,7 @@ runs:
           sha=$w; cache="$root/$w"
         }
         url=https://github.com/manaflow-ai/cmux.git
-        # The fleet Macs' mirror is /Users/Shared/cmux-build-fleet/git/cmux.git (glaeda-git-mirror, which fetches
-        # ci-infra/* every 60 s), the default every other reader of GLAEDA_GIT_MIRROR_DIR takes. sched-mac-asker jobs do
-        # not export it, so with /nonexistent here a silent ls-remote found no mirror and the job ran the checkout's
-        # stale scripts/ci: cmux PR #85114's ios job (run 49703949636, 2026-12-16 05:23Z) then built the pool's kit
-        # products into the shared DerivedData that cmux-infra #9040 had moved, a timed-out build kept its build.db,
-        # and ios-kit failed "unable to attach DB ... database is locked".
-        mirrors=(/var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git")
-        # Tests name their own (a host with a real mirror at the paths above otherwise answers for them).
-        [ -n "${CMUX_CI_INFRA_LAY_MIRRORS:-}" ] && read -r -a mirrors <<< "$CMUX_CI_INFRA_LAY_MIRRORS"
+        mirrors=(/var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/nonexistent}/cmux.git")
         # An anonymous ls-remote waits 30-107 s behind GitHub's rate limit; the run's own token answers in about 1 s.
         auth=()
         # actions/checkout leaves its own extraheader in the workspace repo; a second AUTHORIZATION header makes
@@ -82,14 +74,7 @@ runs:
         [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
         if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
         else echo "ci-infra lay: resolving ci-infra/stable (budget ${budget} s)"
-          # Twice while the budget lasts: one try gave up at 20 s with 55 s left (run 49703949636), and the next
-          # lay in the same job answered in 13 s.
-          for try in 1 2; do
-            sha=$(tmo "$(cap 20)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true)
-            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
-            [ "$(cap 20)" -ge 10 ] || break
-            echo "ci-infra lay: ls-remote try $try gave no sha; trying again"
-          done; fi
+          sha=$(tmo "$(cap 20)" git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
         # ls-remote can go 20 s without an answer from a fleet Mac (cmux run 49137621415, aarch64 leg): the job then ran
         # the checkout's stale build_result.py, its pack refused the dSYM link and the leg stored no result. The
         # host's git mirror carries ci-infra/stable too, so a silent ls-remote lays the mirror's copy instead.

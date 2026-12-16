@@ -1087,7 +1087,7 @@ fn batch_encodes_only_the_image_it_returns() {
             let first = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
             assert!(first.png_base64.is_some());
             *d.repaint_from.lock().unwrap() = Some((2, 9));
-            let before = frame::png_encodes();
+            let before = crate::frame::png_encodes();
             let out = e.call(
                 &ctx(),
                 "batch",
@@ -1113,7 +1113,7 @@ fn batch_encodes_only_the_image_it_returns() {
             );
             assert_eq!(*d.captures.lock().unwrap(), if observe { 4 } else { 3 });
             assert_eq!(out.png_base64.is_some(), observe);
-            assert_eq!(frame::png_encodes() - before, usize::from(observe));
+            assert_eq!(crate::frame::png_encodes() - before, usize::from(observe));
             // Internal captures never replace the agent's visible baseline.
             let next = e.call(&ctx(), "screenshot", &json!({"window_id": "1"}));
             assert_eq!(next.body["unchanged"], observe);

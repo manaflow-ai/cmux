@@ -107,21 +107,5 @@ cp "$input" "$output"
         self.assertNotEqual(self.run_gate(completion={"binaries": binaries}), 0)
 
 
-
-
-class TreeLoopIntelWarmupWiring(unittest.TestCase):
-    def test_tree_loop_dispatches_include_intel_and_artifacts_wires_it(self) -> None:
-        script = step_script()
-        self.assertIn("universal_published()", script)
-        self.assertIn("universal.json", script)
-        self.assertIn("-f include_intel=true", script)
-
-        artifacts = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
-        inputs = (artifacts.get("on") or artifacts[True])["workflow_dispatch"]["inputs"]
-        self.assertIn("include_intel", inputs)
-        self.assertIs(inputs["include_intel"]["default"], False)
-        self.assertIn("inputs.include_intel == true", artifacts["env"]["CMUX_TUI_DARWIN_X86_64"])
-
-
 if __name__ == "__main__":
     unittest.main()

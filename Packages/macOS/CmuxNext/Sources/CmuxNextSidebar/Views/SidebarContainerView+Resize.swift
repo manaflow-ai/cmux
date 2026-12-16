@@ -5,7 +5,7 @@ import AppKit
 /// person's own pacing, and an animation would lag behind the pointer.
 extension SidebarContainerView {
     func handleDrag(_ phase: SidebarResizeHandle.Phase) {
-        guard !model.isOnboardingLocked else { handle.endDrag(); return }; switch phase {
+        switch phase {
         case .began:
             liveStartWidth = model.width
         case let .changed(dx):

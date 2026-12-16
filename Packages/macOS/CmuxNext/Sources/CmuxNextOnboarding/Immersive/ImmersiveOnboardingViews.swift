@@ -362,7 +362,12 @@ public final class ImmersiveLaunchCurtain {
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         let metrics = SplashStageGeometry.stageMetrics(screenFrame: frame, notchTop: notchTop)
-        let curtain = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
+        let curtain = NSWindow(
+            contentRect: frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
         let studioDark = NSColor(srgbRed: 8.0 / 255.0, green: 9.0 / 255.0, blue: 14.0 / 255.0, alpha: 1) // colour-allow: approved immersive onboarding studio palette
         curtain.isOpaque = false
         curtain.backgroundColor = .clear
@@ -370,7 +375,7 @@ public final class ImmersiveLaunchCurtain {
         curtain.ignoresMouseEvents = false
         curtain.hidesOnDeactivate = false
         curtain.isReleasedWhenClosed = false
-        curtain.collectionBehavior = OnboardingWindowLock.collectionBehavior
+        curtain.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         // Sit strictly above `StageLayer.overlay` (+5) during handoff so `backdropWindow` (+1)
         // can order in underneath at alpha 1 while the GPU fade completes.
         curtain.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 6)
@@ -403,8 +408,7 @@ public final class ImmersiveLaunchCurtain {
         if savedPresentationOptions == nil {
             savedPresentationOptions = StagePresentation.personal(from: NSApp.presentationOptions)
         }
-        let targetOptions = StagePresentation.target(stageInFront: true, saved: savedPresentationOptions, current: NSApp.presentationOptions)
-        if NSApp.presentationOptions != targetOptions { NSApp.presentationOptions = targetOptions }
+        NSApp.presentationOptions = StagePresentation.stage
         curtain.displayIfNeeded()
         curtain.orderFrontRegardless()
         FocusRoute(.person, "immersive launch curtain").activateApp()
@@ -561,8 +565,6 @@ final class ImmersiveBackdropContainerView: NSView {
             openingTerminalView.frame = terminalRectAppKit
         }
     }
-
-    func invalidateBackdropCache() { lastAuroraSize = .zero; renderStaticAuroraIfNeeded(); studioView.needsDisplay = true }
 
     func warmStaticAuroraIfNeeded() {
         guard deferAuroraRender else { return }

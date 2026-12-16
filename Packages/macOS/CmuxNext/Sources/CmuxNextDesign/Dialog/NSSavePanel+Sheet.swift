@@ -9,9 +9,8 @@ public extension NSSavePanel {
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             done(response == .OK ? self?.url : nil)
         }
-        let host = window ?? [NSApp.keyWindow, NSApp.mainWindow].compactMap(\.self).first { $0.styleMask.contains(.titled) }
-        if let host {
-            beginSheetModal(for: host, completionHandler: finish)
+        if let window = window ?? NSApp.keyWindow ?? NSApp.mainWindow {
+            beginSheetModal(for: window, completionHandler: finish)
         } else {
             begin(completionHandler: finish)
         }

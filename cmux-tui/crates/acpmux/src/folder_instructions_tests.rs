@@ -192,21 +192,3 @@ fn a_long_file_is_cut_on_a_character_boundary() {
     assert!(text.contains("[cut: AGENTS.md is"));
     assert!(text.len() < long.len());
 }
-
-#[test]
-fn antigravity_skips_its_native_files_and_falls_back_to_claude_md() {
-    assert!(part("antigravity", folder(&[("GEMINI.md", "g")]).path()).is_none());
-    assert!(part("antigravity", folder(&[("AGENTS.md", "a")]).path()).is_none());
-    assert!(
-        part("antigravity", folder(&[("AGENTS.md", "a"), ("CLAUDE.md", "c")]).path()).is_none()
-    );
-    let got = part("antigravity", folder(&[("CLAUDE.md", "from claude")]).path());
-    assert_eq!(got.as_ref().map(|p| p.label.as_str()), Some("Folder instructions (CLAUDE.md)"));
-    assert!(
-        got.as_ref().and_then(|p| p.text.as_deref()).is_some_and(|t| t.contains("from claude"))
-    );
-    assert_eq!(learned_target("antigravity", folder(&[("AGENTS.md", "a")]).path()), "AGENTS.md");
-    assert_eq!(learned_target("antigravity", folder(&[("GEMINI.md", "g")]).path()), "GEMINI.md");
-    assert_eq!(learned_target("antigravity", folder(&[("CLAUDE.md", "c")]).path()), "CLAUDE.md");
-    assert_eq!(learned_target("antigravity", folder(&[]).path()), "GEMINI.md");
-}

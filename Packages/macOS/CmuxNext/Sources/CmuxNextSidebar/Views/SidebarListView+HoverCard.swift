@@ -13,7 +13,7 @@ extension SidebarListViewComponents {
     /// scrolling its row into view first.
     @discardableResult
     func showHoverCard(for id: WorkspaceID) -> Bool {
-        guard !model.isOnboardingLocked, let window else { return false }
+        guard let window else { return false }
         if workspaces[id] != nil, let row = displayed.row(for: .workspace(id)) {
             scrollToVisible(frame(for: row))
         } else if let pinned = blockItemView(for: id) {
@@ -32,7 +32,7 @@ extension SidebarListViewComponents {
     /// list's own hover rule, that may have a card now: none during a drag or rename, or off the visible rows.
     /// A pinned workspace's row (an item of a block, `blockWorkspace(at:)`) has the same card.
     func hoverCardWorkspace(at point: CGPoint) -> WorkspaceID? {
-        guard !model.isOnboardingLocked, drag == nil, !inlineRename.isActive, visibleRect.contains(point), !isHiddenOrHasHiddenAncestor else { return nil }
+        guard drag == nil, !inlineRename.isActive, visibleRect.contains(point), !isHiddenOrHasHiddenAncestor else { return nil }
         // The list's own rows (a dictionary): `model.isPlaceholder` walks every section, and this
         // runs on each scroll frame (hover geometry), O(workspaces) per frame at 1,000 rows.
         switch hoverHit(at: point)?.key {
@@ -49,7 +49,7 @@ extension SidebarListViewComponents {
     /// (`sidebar.hoverCards.groups.workspaceGroups`): none during a drag, a rename or an open group
     /// editor. One row lookup by position, like a workspace row's: a hover never walks the groups.
     func hoverCardGroup(at point: CGPoint) -> GroupID? {
-        guard !model.isOnboardingLocked, DesignSettings.shared.groupHoverCard.workspaceGroups, drag == nil, !inlineRename.isActive,
+        guard DesignSettings.shared.groupHoverCard.workspaceGroups, drag == nil, !inlineRename.isActive,
               visibleRect.contains(point), !isHiddenOrHasHiddenAncestor,
               case .group(let id)? = (stuckHit(at: point) ?? displayed.row(at: point.y))?.key, groups[id] != nil, !isEmptyTree(id) else { return nil }
         return id

@@ -10,12 +10,10 @@ import QuartzCore
 /// self-contained (zero real OS permissions or real Calculator.app side effects).
 @MainActor
 final class OnboardingCalculatorDemoController {
-    var window: ImmersiveStageWindow?
+    private var window: NSWindow?
     private var cardView: OnboardingCalculatorDemoCardView?
     private var cursorOverlay: CalculatorCursorOverlayView?
     private var runTask: Task<Void, Never>?
-
-    var demoWindow: NSWindow? { window }
 
     static let cardWidth: CGFloat = 254
     static let cardHeight: CGFloat = 436
@@ -65,17 +63,27 @@ final class OnboardingCalculatorDemoController {
         onClick: @escaping @MainActor () -> Void
     ) async -> Bool {
         dismiss(animated: false)
-        let winSize = Self.windowSize
-        let frame = Self.targetFrame(anchoredTo: appRect)
 
-        let win = ImmersiveStageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false, acceptsKey: false)
+        let winSize = Self.windowSize
+        // Place the Calculator gracefully over the right-side workspace area of the showcase window
+        // so the user watches Agent Chat on the left and native macOS Calculator on the right side by side.
+        let cardTargetX = round(appRect.minX + appRect.width * 0.69 - Self.cardWidth * 0.5)
+        let cardTargetY = round(appRect.midY - Self.cardHeight * 0.5 + 4)
+        let frame = NSRect(
+            x: cardTargetX - Self.padX,
+            y: cardTargetY - Self.padY,
+            width: winSize.width,
+            height: winSize.height
+        )
+
+        let win = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = false
         win.ignoresMouseEvents = true
         win.isReleasedWhenClosed = false
         win.level = level
-        win.collectionBehavior = OnboardingWindowLock.collectionBehavior
+        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
         let bounds = NSRect(origin: .zero, size: winSize)
         let container = CalculatorFlippedContainerView(frame: bounds)

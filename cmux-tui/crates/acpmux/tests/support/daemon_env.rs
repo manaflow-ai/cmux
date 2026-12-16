@@ -350,14 +350,8 @@ impl AsRef<Path> for Scratch {
     }
 }
 
-/// The keyring of kept credentials of the daemons whose scratch folder is `scratch` ([`vars`]).
-pub fn test_keyring(scratch: &Path) -> String {
-    scratch.display().to_string()
-}
-
 impl Drop for Scratch {
     fn drop(&mut self) {
-        acpmux::forget_test_keyring(&test_keyring(&self.path));
         if self.keep {
             eprintln!("{KEEP_SCRATCH}: kept scratch {}", self.path.display());
         } else {
@@ -595,10 +589,6 @@ pub fn vars(scratch: &Path, agents: Agents, tools: &[&str]) -> Vec<(String, Stri
     // Saved peers dial at start, as before they waited to be used (`peer_demand.rs`): a test
     // that writes a peer into config.json reads it linked.
     env.push((acpmux::peer::DIAL_AT_START_ENV.into(), "1".into()));
-    // Kept launch credentials in this test's own keyring (`kept_credential.rs`), dropped with its
-    // scratch folder, never in the user's keyring: left there for 7 days, they filled the CI
-    // user's key quota and a later test's keep was refused on one host and not another.
-    env.push((acpmux::TEST_KEYRING_ENV.into(), test_keyring(scratch)));
     env
 }
 

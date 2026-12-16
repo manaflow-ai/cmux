@@ -393,11 +393,11 @@ public final class SidebarModel {
 
     public var isFiltering: Bool { filterMatches != nil }
 
-    /// Drag and keyboard reorder are off while filtering, grouping, or onboarding-locked.
-    public var locksReorder: Bool { isOnboardingLocked || (isFiltering && docDrag == nil) || grouping.isGrouped }
-    /// When true (the featured window during onboarding), only plain workspace switching is allowed.
-    @ObservationIgnored public var isOnboardingLocked = false { didSet { if oldValue != isOnboardingLocked { onOnboardingLockChange?() } } }
-    @ObservationIgnored public var onOnboardingLockChange: (() -> Void)?
+    /// Drag and keyboard reorder are off while the drawn order is not the
+    /// model's: filtering, or grouping by folder. On the sidebar document a
+    /// drag moves next to the row it is dropped by (an anchor), so it also
+    /// works while filtering.
+    public var locksReorder: Bool { (isFiltering && docDrag == nil) || grouping.isGrouped }
     /// The sidebar document's drag half (sidebar-v2 S5), set by the App
     /// while the document is active.
     @ObservationIgnored public var docDrag: SidebarDocDrag? {

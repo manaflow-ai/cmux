@@ -23,7 +23,7 @@ extension SidebarListViewComponents {
         let hit = clickHit(at: point)
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // A double-click on a group's name renames it in place; its first click's fold never ran, so no row moves.
-        if !model.isOnboardingLocked, case let .group(group)? = hit?.key, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
+        if case let .group(group)? = hit?.key, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
            groupNameClick.take(group) {
             press = nil
             SidebarGroupKeys(list: self).setFocus(group, ring: false)
@@ -34,17 +34,11 @@ extension SidebarListViewComponents {
         guard let row = hit else {
             press = nil
             // Empty space: a double-click makes a workspace there.
-            if !model.isOnboardingLocked, event.clickCount == 2, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+            if event.clickCount == 2, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
                let target = displayed.emptyAreaTarget(at: point.y, metrics: metrics), case let .machine(machine) = target.section {
                 model.send(.newWorkspace(machine: machine, group: target.group))
             }
             return
-        }
-        if model.isOnboardingLocked {
-            guard case .workspace = row.key else {
-                self.press = nil
-                return
-            }
         }
         var press = Press(key: row.key, point: point)
         // A click anywhere but a group header or a disclosure takes keyboard focus off them (and off its ring),
@@ -136,9 +130,6 @@ extension SidebarListViewComponents {
         }
         let point = convert(event.locationInWindow, from: nil)
         guard clickHit(at: point)?.key == press.key else { return syncRowStates() }
-        if model.isOnboardingLocked {
-            guard case .workspace = press.key else { return syncRowStates() }
-        }
         switch press.key {
         case let .workspace(id) where press.clickOnRelease == id:
             let (oldItem, oldSelection) = (model.selectedItem, model.selection)
@@ -192,18 +183,11 @@ extension SidebarListViewComponents {
         return header.convert(header.nameHitFrame, to: self).contains(point)
     }
     // MARK: - Middle click (MIDDLE-CLICK-CLOSES-WORKSPACE; SidebarMiddleClick)
-    override func otherMouseDown(with event: NSEvent) {
-        if model.isOnboardingLocked { return }
-        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
-    }
-    override func otherMouseUp(with event: NSEvent) {
-        if model.isOnboardingLocked { return }
-        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
-    }
+    override func otherMouseDown(with event: NSEvent) { if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) } }
+    override func otherMouseUp(with event: NSEvent) { if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) } }
     // MARK: - Group header hit testing
     // MARK: - Keyboard
     override func keyDown(with event: NSEvent) {
-        if model.isOnboardingLocked { return }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
         // F2 renames the active workspace inline.
         if event.keyCode == 120, flags.isEmpty, let active = model.activeWorkspaceID { return inlineRename.begin(.workspace(active)) }

@@ -15,8 +15,6 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$(pwd)"
 . scripts/measure/remove-scratch.sh
-# shellcheck source=fetch-commit.sh
-. scripts/measure/fetch-commit.sh
 out="$(mktemp -d)"
 cleanup_out() {
   git -C "$root" worktree remove --force "$out/before" 2>/dev/null || true
@@ -53,7 +51,7 @@ mkdir -p artifacts/subagent-open-proof
 status=0
 if [[ -n "$before" ]]; then
   [[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo "subagent-open-proof: --before takes a full SHA" >&2; exit 2; }
-  measure_fetch_commit "$root" "$before" || { echo "subagent-open-proof: cannot fetch $before" >&2; exit 2; }
+  git cat-file -e "$before^{commit}" 2>/dev/null || git fetch --quiet --recurse-submodules=no origin "$before"
   git worktree add --detach "$out/before" "$before" >/dev/null
   before_app="$(build_app "$out/before" sapb)"
   CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/subagent-open-proof.py --app "$before_app" --label before \
@@ -62,7 +60,7 @@ fi
 after_root="$root"
 if [[ -n "$after" ]]; then
   [[ "$after" =~ ^[0-9a-f]{40}$ ]] || { echo "subagent-open-proof: --after takes a full SHA" >&2; exit 2; }
-  measure_fetch_commit "$root" "$after" || { echo "subagent-open-proof: cannot fetch $after" >&2; exit 2; }
+  git cat-file -e "$after^{commit}" 2>/dev/null || git fetch --quiet --recurse-submodules=no origin "$after"
   git worktree add --detach "$out/after" "$after" >/dev/null
   after_root="$out/after"
 fi

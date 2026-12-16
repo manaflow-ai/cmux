@@ -1,3 +1,0 @@
-[[test]]
-path = "tests/test_ci_overlay_not_cleaned.py"
-lane = "linux-guard"

@@ -26,8 +26,6 @@ export interface NativeRowPopupRequest {
   seq: number;
   /// The rows as they were sent to the host for this button; picking one runs it as the host's menu did.
   menu: readonly NativeRowMenuItem[];
-  /// The tools a narrow row folded into this popup (the chat's "..."), in the row's order; it lists them first.
-  folded: readonly string[];
   bindings: () => readonly RowToolBinding[];
   callNative?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
 }
@@ -54,14 +52,6 @@ function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-const MAX_FOLDED = 16;
-
-/// The host's `folded` ids: strings only, at most a row's worth.
-export function parseNativeRowPopupFolded(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, MAX_FOLDED);
-}
-
 export function parseNativeRowPopupRect(value: unknown): NativeRowPopupRect | undefined {
   if (!value || typeof value !== "object") return;
   const raw = value as Record<string, unknown>;
@@ -81,7 +71,7 @@ export function receiveNativeRowPopup(
   callNative?: NativeRowPopupRequest["callNative"],
 ): boolean {
   if (!value || typeof value !== "object" || !("popup" in value)) return false;
-  const event = value as { id?: unknown; popup?: unknown; folded?: unknown };
+  const event = value as { id?: unknown; popup?: unknown };
   if (typeof event.id !== "string") return true;
   if (event.popup === null) {
     if (current?.id === event.id) closeNativeRowPopup("toggle");
@@ -91,8 +81,7 @@ export function receiveNativeRowPopup(
   const binding = bindings().find(({ tool }) => tool.id === event.id);
   if (!rect || !binding?.tool.enabled || !binding.tool.menu?.length) return true;
   if (current && current.id !== event.id) notifyClosed(current, "replaced");
-  const folded = parseNativeRowPopupFolded(event.folded);
-  current = { id: event.id, rect, seq: ++seq, menu: binding.tool.menu, folded, bindings, callNative };
+  current = { id: event.id, rect, seq: ++seq, menu: binding.tool.menu, bindings, callNative };
   emit();
   return true;
 }

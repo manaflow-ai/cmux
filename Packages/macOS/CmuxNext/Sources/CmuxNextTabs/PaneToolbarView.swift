@@ -63,7 +63,7 @@ public final class PaneToolbarView: NSView {
     public var onNativeTool: ((String, String?) -> Void)?
     /// Owner-checked URL selection, paired with the tab-row event publication.
     public var onNativeToolURL: ((String, String?, URL) -> Void)?
-    public var onNativeToolPopup: ((String, NSRect, [String]) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
+    public var onNativeToolPopup: ((String, NSRect) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
     var pagePopup: (id: String, hold: HoverReveal.Hold?)?
     /// Opens a validated native menu URL. Injectable for tests; production uses AppKit's workspace.
     public var openURL: (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }
@@ -209,9 +209,9 @@ public final class PaneToolbarView: NSView {
     }
 
     private func setNativeButtons(_ items: [PaneTabRowTool]) {
-        prunePagePopup(for: items)
         nativeButtons.forEach { reveal.remove($0); $0.removeFromSuperview() }
-        nativeGlassSurfaces.forEach { $0.removeFromSuperview() }; nativeGlassSurfaces = []
+        nativeGlassSurfaces.forEach { $0.removeFromSuperview() }
+        nativeGlassSurfaces = []
         // A chat's own menu ("chat-menu") is a tool like the others, last in the row.
         nativeItems = items
         nativeButtons = items.enumerated().map { index, item in
@@ -293,8 +293,8 @@ public final class PaneToolbarView: NSView {
         if tool.id == "chat-menu", menuItemID == nil {
             let overflow = nativeOverflowItems()
             if !overflow.isEmpty {
-                if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-                overflow.reversed().forEach { menu.insertItem($0, at: 0) }
+                if !menu.items.isEmpty { menu.addItem(.separator()) }
+                overflow.forEach { menu.addItem($0) }
             }
         }
         return menu
@@ -335,9 +335,9 @@ public final class PaneToolbarView: NSView {
     public func nativeOverflowItems() -> [NSMenuItem] {
         let invoke = onNativeTool
         let invokeURL = onNativeToolURL
-        return foldedNativeTools().map { tool in
+        layoutSubtreeIfNeeded()
+        return zip(nativeItems, nativeButtons).compactMap { tool, button in button.isHidden ? tool : nil }.map { tool in
             let row = NSMenuItem(title: tool.text ?? tool.label, action: nil, keyEquivalent: "")
-            row.image = Self.menuGlyph(tool.symbol)
             row.isEnabled = tool.enabled
             row.state = tool.toggled ? .on : .off
             let invoker = NativeMenuInvoker(enabled: { [weak self] in
@@ -420,7 +420,7 @@ public final class PaneToolbarView: NSView {
     /// The bar's width in a pane `width` wide, which gives it at most half: `sharing`, beside a chat's tools in the row
     /// (``tabRowWidth(fitting:)``, only the buttons that still show), else what the strip keeps for it (``fittedWidth(cap:)``).
     public func paneWidth(in width: CGFloat, sharing: Bool) -> CGFloat {
-        sharing ? tabRowWidth(fitting: cap(in: width)) : fittedWidth(cap: width / 2)
+        sharing ? tabRowWidth(fitting: width / 2) : fittedWidth(cap: width / 2)
     }
 
     /// The bar's width beside its tab alone in a pane that gives it at most `cap`: its intrinsic width (with the room kept
@@ -540,7 +540,7 @@ public final class PaneToolbarView: NSView {
     }
 
     /// How much of the narrowing button's glyph still shows (1: all), for its fade.
-    var shrinkLeft: (index: Int, left: CGFloat)?
+    private var shrinkLeft: (index: Int, left: CGFloat)?
 
     /// The gap between the pane's tool buttons: a look's `appearance.metrics.toolbarButtonGap` (its header buttons'
     /// pitch less their size), else half a `space1`.

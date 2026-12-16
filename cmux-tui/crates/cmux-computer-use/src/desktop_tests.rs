@@ -40,7 +40,7 @@ fn unchanged_windows_still_report_other_world_effects() {
     assert!(before.changes_since(&before).is_empty());
     let after = World { pasteboard: Some(2), front_pid: Some(20), ..before.clone() };
     assert_eq!(after.changes_since(&before), ["the pasteboard changed", FRONT_APP_CHANGED]);
-    let after = World { windows: vec!["10".into(), "3".into()], ..before };
+    let after = World { windows: vec!["10".into(), "3".into()], ..before.clone() };
     assert_eq!(
         after.changes_since(&before),
         ["1 window(s) opened on screen", "2 window(s) closed"]

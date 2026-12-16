@@ -93,7 +93,6 @@ class MainSkipsCodeQuality(unittest.TestCase):
                 unittest.mock.patch.object(gate, "compile_ranges", lambda *a: []), \
                 unittest.mock.patch.object(gate, "perf_cron_tests", lambda *a: None), \
                 unittest.mock.patch.object(gate, "stale_hook_warning", lambda *a: None), \
-                unittest.mock.patch.object(gate, "god_file_warning", lambda *a: None), \
                 unittest.mock.patch.object(gate, "advisory_finish", lambda *a: None), \
                 unittest.mock.patch.dict("os.environ", {"GITHUB_ACTIONS": ""}), \
                 unittest.mock.patch("sys.stdin", io.StringIO(line(ref) + "\n")), \

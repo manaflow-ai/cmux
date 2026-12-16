@@ -41,7 +41,6 @@ const NOTES: Record<SignInStateName, string> = {
   "code-not-copied": "GitHub, when the clipboard refused: the code to type. Copy or Cancel.",
   approve: "Claude's page signs in by itself: approve there. Cancel only.",
   paste: "Claude's page shows a code to paste back here. Continue once pasted.",
-  "paste-submitting": "Code submitted: spinner and Signing in… while the account loads. Cancel only.",
   "signed-in": "Turned into the account by itself. Done (it also closes after a few seconds).",
   expired: "The code ran out unused. New Code.",
   cancelled: "Cancelled on the provider's page. Try again.",

@@ -416,12 +416,11 @@ export function AddAccountPanel({
       ? `Add ${brand} account`
       : t("picker.addAccount");
   const brandMark = family === "codex" ? "openai" : family;
-  // The daemon's sign-in in progress (or finished, refused, expired): keep the card in place of
-  // the form (including while `onAdded` settles after `signedIn`) so it never flashes back to the
-  // initial form; Cancel brings the form back.
-  const running = session.running ?? undefined;
+  // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its
+  // Cancel brings the form back.
+  const running = session.running && !signedIn ? session.running : undefined;
   const handleBackOrClose = () => {
-    if (running && !signedIn) {
+    if (running) {
       session.cancel();
       return;
     }
