@@ -84,7 +84,8 @@ test.each(["absent", "empty", "unmarked-empty"] as const)(
   "the real picker preserves %s effort capability",
   async (capability) => {
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
-    const { BUNDLED_MODEL_CATALOG, buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+    const { buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+    const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
     const joined = buildPickerCatalog({
       catalog: BUNDLED_MODEL_CATALOG,
       acpmux: [

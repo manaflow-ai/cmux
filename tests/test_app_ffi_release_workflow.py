@@ -1690,6 +1690,26 @@ class RePinPublication(unittest.TestCase):
         self.assertEqual(read[read.index("--sha") + 1], "c" * 40)
         self.assertIn("--ffi-repin", read)
 
+    # 2026-12-13: a Linux pool infra red (no compile ran) made the head fail-fast cancel every fast tier check of
+    # #81892's head 080b073c; read as failed, the pin stayed on the PR and the app FFI pin fell 124 min behind.
+    CANCELLED_CHECKS = (["cmux-next fast tier", "cancelled"], ["cmux-next fast tier (build fleet)", "cancelled"],
+                        ["cmux-next app compile (build fleet)", "success"])
+
+    def test_a_cancelled_fast_tier_is_decided_by_the_build_fleets_fast_tier(self):
+        result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
+                                       checks=self.CANCELLED_CHECKS, fleet_verdict="pass", fast_tier_verdict="pass")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no re-pin pull request", result.stdout)
+        self.assertEqual(state["base_proofs"][-1], [self.NEWEST, self.NEWEST, "0" * 64])
+        self.assertEqual(len(state["fast_tier_reads"]), 1)
+        for verdict in ("fail", "unavailable"):
+            with self.subTest(verdict):
+                result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
+                                               checks=self.CANCELLED_CHECKS, fleet_verdict="pass",
+                                               fast_tier_verdict=verdict)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("no re-pin pull request", result.stdout)
+
     def test_a_passing_fast_tier_check_needs_no_build_fleet_read(self):
         result, state = self.run_repin(base_result="proven", pr_files=self.pr_head(self.NEWEST),
                                        checks=self.PROVEN_CHECKS, fleet_verdict="pass", fast_tier_verdict="fail")
@@ -2599,4 +2619,11 @@ class PlacementNeverGatesThePublish(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1. Whole it is
+    # 139 cases (about 120 s alone, 320 s recorded, 464 s beside other tests), the longest single command in
+    # python-tests-reading-changes: on 12-13 it hit the budget grace in every sampled pr pipeline / linux run,
+    # was killed (exit 124) and left the step without a verdict. Each case builds its own temporary directory.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()

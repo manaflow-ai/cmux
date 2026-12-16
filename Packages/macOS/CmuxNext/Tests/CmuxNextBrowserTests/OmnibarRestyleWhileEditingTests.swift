@@ -7,7 +7,7 @@ import Testing
 /// Lucas 2026-11-16: "after switching densities it got smaller". The omnibar's own field editor (TextKit 2) kept its
 /// typed text laid out at the previous density's size when a density change restyled it while editing. A restyle now
 /// lays the typed text out again at the new font.
-@MainActor @Suite(.serialized) struct OmnibarRestyleWhileEditingTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarRestyleWhileEditingTests {
     @Test func aRestyleWhileEditingLaysTheTextOutAtTheNewFont() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

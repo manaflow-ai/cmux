@@ -24,6 +24,7 @@ fn conn(id: &str, kind: &'static str, signed_in: bool, default_for: &[&str]) -> 
         endpoint_credentials: None,
         cloud_families: None,
         launch_harness: None,
+        particle: false,
     }
 }
 

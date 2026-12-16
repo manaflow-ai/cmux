@@ -6,11 +6,12 @@
 
 /// What the profile menu holds, laid out as a concise account-and-app menu: the signed-in person's row
 /// (clicking opens Settings > Accounts), New Workspace and New Window with their shortcuts, Settings…,
-/// Cloud, Usage (when available), Appearance › (Match System / Light / Dark) and Help › (with Check for
-/// Updates… tucked inside), then at the foot Switch Team › (team switcher plus bound team management
-/// actions) and destructive red Sign Out (or plain Sign In when signed out). Signed out, no placeholder
-/// "Default" profile row is shown above the actions. A row or action the build does not register is left
-/// out, and a submenu with no row is left out (items whose feature does not exist are omitted, not disabled).
+/// Cloud, Usage (when available), Appearance › (Match System / Light / Dark), Send Feedback, Help › and
+/// Check for Updates… (the app menu's own updater action, one click away), then at the foot Switch Team ›
+/// (team switcher plus bound team management actions) and destructive red Sign Out (or plain Sign In when
+/// signed out). Signed out, no placeholder "Default" profile row is shown above the actions. A row or action
+/// the build does not register is left out, and a submenu with no row is left out (items whose feature does
+/// not exist are omitted, not disabled).
 ///
 /// Extensions, History, Bookmarks, Downloads, Developers, New Tab and Incognito Window stay out:
 /// the browser's More (⋮) menu and the File menu own them.
@@ -48,8 +49,12 @@ public nonisolated struct ProfileMenuSpec: Sendable {
     public var teamManagement: [Row]
     /// Send Feedback, top-level above Help: promoted out of the Help submenu for one-click access (#76542).
     public var feedback: Row
-    /// Help ›: the Help menu's own rows, including Check for Updates….
+    /// Help ›: the Help menu's own rows.
     public var help: [ActionID]
+    /// Check for Updates…, top-level under Help ›: the app menu's own updater action (`palette.checkForUpdates`), one
+    /// click from the footer (https://github.com/manaflow-ai/cmux/issues/82854). The account menu
+    /// (`sidebar.profileMenu.style: "account"`) keeps it in Help ›.
+    public var updates: Row
 
     public init() {
         creation = [
@@ -72,7 +77,8 @@ public nonisolated struct ProfileMenuSpec: Sendable {
             Row(action: "accounts.createTeam", title: nil, symbol: "person.3"),
         ]
         feedback = Row(action: "sendFeedback", title: nil, symbol: "exclamationmark.bubble")
-        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew", "palette.checkForUpdates"]
+        help = ["help.documentation", "palette.searchShortcuts", "updates.whatsNew"]
+        updates = Row(action: "palette.checkForUpdates", title: nil, symbol: "arrow.down.circle")
     }
 
     /// The Appearance row's title and symbol.

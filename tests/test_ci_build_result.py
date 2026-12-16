@@ -193,6 +193,27 @@ class PackUnpackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_result.pack(self.store, self.key, ["dist"], self.src, BASE_ENV)
 
+    def test_a_named_link_into_the_root_is_stored_as_its_target(self):
+        # cargo: release/<bin>.dSYM -> deps/<bin>-<hash>.dSYM (run 49098429344 failed its pack on it).
+        deps = self.src / "deps" / "bin-1234.dSYM" / "Contents"
+        deps.mkdir(parents=True)
+        (deps / "Info.plist").write_text("plist\n")
+        (self.src / "bin.dSYM").symlink_to(self.src / "deps" / "bin-1234.dSYM")
+        build_result.pack(self.store, self.key, ["dist", "bin.dSYM"], self.src, BASE_ENV)
+        hit, line, _ = build_result.unpack(self.store, self.key, self.dest)
+        self.assertTrue(hit, line)
+        restored = self.dest / "bin.dSYM" / "Contents" / "Info.plist"
+        self.assertFalse((self.dest / "bin.dSYM").is_symlink())
+        self.assertEqual(restored.read_text(), "plist\n")
+
+    def test_a_named_link_out_of_the_root_is_refused(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (outside / "f").write_text("x")
+        (self.src / "out.dSYM").symlink_to(outside)
+        with self.assertRaises(ValueError):
+            build_result.pack(self.store, self.key, ["out.dSYM"], self.src, BASE_ENV)
+
 
 # Steps after the lookup that run on a hit too, per job: they verify or publish the restored bytes.
 JOBS = {

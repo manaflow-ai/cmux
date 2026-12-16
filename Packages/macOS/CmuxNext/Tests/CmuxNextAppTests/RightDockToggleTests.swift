@@ -1,5 +1,7 @@
+import CmuxNextAppCore
 import AppKit
 import CmuxNextActions
+import CmuxNextBridge
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -14,6 +16,10 @@ import Testing
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct RightDockToggleTests {
     typealias Fixture = SidebarMultiViewWindowTests.Fixture
+
+    private func rim(of view: NSView) -> NSView? {
+        view.subviews.first { $0.identifier?.rawValue == "cmux.dock.rim" }
+    }
 
     // MARK: - Default shortcut, keybinding wiring & View menu item
 
@@ -185,6 +191,11 @@ struct RightDockToggleTests {
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.frame()
 
+            func listed() -> Set<String> {
+                SidebarRowSection.listed(["k0", "k1"], in: SidebarBridge.passSections(f.services, window: f.state).0)
+            }
+            #expect(listed() == ["k0", "k1"])
+
             // First toggle begins creation; second toggle while in flight does not start a duplicate create.
             #expect(f.controller.frameBeginDockCreation(at: .right) == true)
             #expect(f.controller.frameBeginDockCreation(at: .right) == false)
@@ -193,6 +204,20 @@ struct RightDockToggleTests {
             #expect(f.state.docks.dock(at: .right)?.workspace == "k0")
             #expect(f.state.docks.dock(at: .right)?.hidden == true, "second toggle during create should land hidden")
             #expect(f.shown == ["k1"])
+            #expect(listed() == ["k1"])
+            _ = f.controller.toggleDock(.right, cwd: nil)
+            f.frame()
+            #expect(f.shown == ["k0", "k1"])
+            #expect(listed() == ["k1"])
+
+            let record = try #require(f.services.windows.registry.value.record(f.state.id, state: f.state, order: 0))
+            let saved = try JSONEncoder().encode(record)
+            f.state.docks = WindowDocks(record: try JSONDecoder().decode(WindowRecord.self, from: saved))
+            #expect(listed() == ["k1"])
+            #expect(f.controller.undockWorkspace("k0", show: false))
+            #expect(listed() == ["k0", "k1"])
+            f.controller.dockWorkspace("k0", at: .right)
+            #expect(listed() == ["k0", "k1"], "manually docked workspaces keep their rows")
         }
     }
 
@@ -252,15 +277,18 @@ struct RightDockToggleTests {
         let view = NSView()
         view.applyDockedWorkspaceChrome(floating: false, docked: true)
         let layer = try #require(view.layer)
-        #expect(layer.borderWidth == 1)
+        #expect(layer.borderWidth == 0)
+        #expect(rim(of: view) != nil)
         #expect(layer.cornerRadius > 0)
         #expect(layer.shadowOpacity == 0)
 
         view.applyDockedWorkspaceChrome(floating: true)
-        #expect(layer.borderWidth == 1)
+        #expect(layer.borderWidth == 0)
+        #expect(rim(of: view) != nil)
         #expect(layer.shadowOpacity > 0)
 
         view.applyDockedWorkspaceChrome(floating: false)
+        #expect(rim(of: view) == nil)
         #expect(layer.borderWidth == 0)
         #expect(layer.cornerRadius == 0)
         #expect(layer.shadowOpacity == 0)
@@ -279,8 +307,8 @@ struct RightDockToggleTests {
         right.applyDockedWorkspaceChrome(workspace: "right", in: docks)
         float.applyDockedWorkspaceChrome(workspace: "float", in: docks)
         stage.applyDockedWorkspaceChrome(workspace: "stage", in: docks)
-        #expect(right.layer?.borderWidth == 1 && right.layer?.shadowOpacity == 0)
-        #expect(float.layer?.borderWidth == 1 && (float.layer?.shadowOpacity ?? 0) > 0)
-        #expect(stage.layer?.borderWidth == 0)
+        #expect(right.layer?.borderWidth == 0 && right.layer?.shadowOpacity == 0 && rim(of: right) != nil)
+        #expect(float.layer?.borderWidth == 0 && (float.layer?.shadowOpacity ?? 0) > 0 && rim(of: float) != nil)
+        #expect(stage.layer?.borderWidth == 0 && rim(of: stage) == nil)
     }
 }

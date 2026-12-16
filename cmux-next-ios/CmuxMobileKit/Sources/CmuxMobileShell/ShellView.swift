@@ -119,6 +119,8 @@ struct ShellView: View {
             // The container hosts the tabs in their own hosting controller: pass the
             // root's objects across it (Settings → Plan reads the billing model).
             content: ShellTabs(shell: shell).environment(shell.store).environment(billing)
+                // A screen outside this module (Chief's failed turn) shows the app's top toast below.
+                .environment(\.cmuxMobileToastSlot, $shell.toast)
         )
         .ignoresSafeArea()
         #if DEBUG

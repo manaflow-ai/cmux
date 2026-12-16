@@ -110,6 +110,8 @@ public struct WorkspacesList: View {
     @State private var revealedRequest: Int?
     /// The list is on screen (not under a pushed workspace page): a reveal waits for it.
     @State private var isShown = false
+    /// This list's name to its minute clock (`SurfaceMinuteClock.setShowing`).
+    @State private var clockHold = UUID().uuidString
     /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
     @State var startingNotice = QuietStatusGate()
 
@@ -139,7 +141,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam, connection: store.macConnection).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -249,6 +251,11 @@ public struct WorkspacesList: View {
         let _ = ListApplyProbe.shared.count("ws.list.body")
         #endif
         groupDialogs(page)
+            // The list's minute clock moves only while the list shows (`SurfaceMinuteClock`): not
+            // in a tab that is not selected, nor under a pushed workspace page, where a tick
+            // rebuilt these rows inside a frame of what was on screen.
+            .onAppear { SurfaceMinuteClock.workspaces.setShowing(true, by: clockHold) }
+            .onDisappear { SurfaceMinuteClock.workspaces.setShowing(false, by: clockHold) }
     }
 
     private var page: some View {
@@ -262,7 +269,7 @@ public struct WorkspacesList: View {
                                        startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
                 create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
-            .navigationTitle("Workspaces")
+            .navigationTitle(MobileNavigationText.workspaces)
             .background { WorkspacesToolbarHost(host: self) }
             // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
@@ -367,7 +374,7 @@ public struct WorkspacesList: View {
            let refusal = store.workspacesRefusalNow(mac.id) {
             return refusal.subtitle(macName: displayName(mac))
         }
-        if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: MinuteClock.shared.now) }
+        if let mac = scopedMac { return Self.scopedSubtitle(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now) }
         // Rows are the last known only while none of their Macs is live (a live Mac's rows are current).
         if case .content(refreshFailed: true) = launchState, let inbox, !inbox.rowMacIDs.isEmpty, liveRowMacs(inbox).isEmpty {
             return store.isOffline ? "Offline · last known" : "Couldn't refresh · last known"
@@ -389,11 +396,11 @@ public struct WorkspacesList: View {
 
     private var unavailableTitle: String {
         Self.unavailableAlert(unavailable.flatMap { mac($0.macID) }, name: unavailable.flatMap { mac($0.macID) }.map(displayName),
-                              workspace: unavailable, now: MinuteClock.shared.now).title
+                              workspace: unavailable, now: SurfaceMinuteClock.workspaces.now).title
     }
 
     private func unavailableMessage(_ ws: Workspace) -> String {
-        Self.unavailableAlert(mac(ws.macID), name: mac(ws.macID).map(displayName), workspace: ws, now: MinuteClock.shared.now).message
+        Self.unavailableAlert(mac(ws.macID), name: mac(ws.macID).map(displayName), workspace: ws, now: SurfaceMinuteClock.workspaces.now).message
     }
 
     /// The alert a tap on an offline Mac's workspace shows. A Mac that said why: its own words
@@ -411,7 +418,7 @@ public struct WorkspacesList: View {
 
     /// An offline Mac in this tab's words (``MacOfflineCopy``).
     func offlineCopy(_ mac: MacDevice, lastSeen: Bool = true) -> MacOfflineCopy {
-        Self.offlineCopy(mac, name: displayName(mac), now: MinuteClock.shared.now, lastSeen: lastSeen)
+        Self.offlineCopy(mac, name: displayName(mac), now: SurfaceMinuteClock.workspaces.now, lastSeen: lastSeen)
     }
 
     /// An offline Mac in Workspaces' words (``MacOfflineCopy``): why it went, when it said, and when
@@ -865,7 +872,7 @@ public struct WorkspacesList: View {
             var entries: [(String, WorkspacesListItem)] = []
             if pages.header(inbox.recent.count), !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
-                entries.append(("title.recent", .title(inbox.isMacOrder ? "Workspaces" : "Recent")))
+                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : "Recent")))
             }
             var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
             if inbox.isMacOrder {
@@ -1316,7 +1323,7 @@ public struct WorkspacesList: View {
 
     func allOfflineNote(_ inbox: WorkspaceInbox, overRows: Bool) -> AllOfflineNote {
         Self.allOfflineNote(only: inbox.onlyOfflineMac, name: inbox.onlyOfflineMac.map(displayName), overRows: overRows,
-                            now: MinuteClock.shared.now)
+                            now: SurfaceMinuteClock.workspaces.now)
     }
 
     /// `only`: the one Mac in scope (``WorkspaceInbox/onlyOfflineMac``), `name` as the list names it.
@@ -1482,7 +1489,7 @@ public struct WorkspacesList: View {
         let macs = macs
         let entries = macs.count > 1 ? macText.entries(MacFilterMemo.Input(macs: macs, accountMacs: accountMacs, connection: store.macConnection,
                                                                            linkStatus: store.macLinkStatus, live: store.tracksMacData,
-                                                                           now: MinuteClock.shared.now)) : []
+                                                                           now: SurfaceMinuteClock.workspaces.now)) : []
         let filterValue = scopedMac.map { mac in
             [displayName(mac), entries.first { $0.id == mac.id }?.detail].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
         } ?? "All Macs"
@@ -1732,7 +1739,7 @@ struct WorkspacesFilterMenu: View, Equatable {
     var body: some View {
         Menu {
             // The Mac sidebar's Group ▸ Group by None / Group by Folder, for this list.
-            Section("Group") {
+            Section(String(localized: "mobile.workspaces.group", defaultValue: "Group", bundle: .module)) {
                 ForEach(WorkspaceListGrouping.allCases, id: \.self) { value in
                     Toggle(isOn: Binding(get: { model.grouping == value }, set: { if $0 { host.setGrouping(value) } })) {
                         Label(value.title, systemImage: value.systemImage)
@@ -1743,9 +1750,11 @@ struct WorkspacesFilterMenu: View, Equatable {
             if model.showsFilter { macToggles }
         } label: {
             if model.showsFilter {
-                Label("Filter", systemImage: model.scope == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                Label(String(localized: "mobile.workspaces.filter", defaultValue: "Filter", bundle: .module),
+                      systemImage: model.scope == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             } else {
-                Label("View Options", systemImage: model.grouping == .folder ? "folder.circle" : "line.3.horizontal.decrease")
+                Label(String(localized: "mobile.workspaces.options", defaultValue: "View Options", bundle: .module),
+                      systemImage: model.grouping == .folder ? "folder.circle" : "line.3.horizontal.decrease")
             }
         }
         // `workspaces.filter` only when it filters Macs (the rigs read it as the Mac filter).
@@ -2211,7 +2220,7 @@ struct WorkspaceRow: View {
     /// seen since the phone connected.
     @ViewBuilder private var time: some View {
         if workspace.hasActivityTime {
-            Text(RelativeStamp(now: MinuteClock.shared.now).string(for: workspace.lastActivityAt))
+            Text(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).string(for: workspace.lastActivityAt))
                 .font(theme.type.meta)
                 .monospacedDigit()
                 .foregroundStyle(status == .needsYou ? theme.colors.label : theme.colors.label2)
@@ -2248,7 +2257,7 @@ struct WorkspaceRow: View {
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)
         if workspace.hasActivityTime, status != .creating {
-            parts.append(RelativeStamp(now: MinuteClock.shared.now).spoken(for: workspace.lastActivityAt))
+            parts.append(RelativeStamp(now: SurfaceMinuteClock.workspaces.now).spoken(for: workspace.lastActivityAt))
         }
         return parts.joined(separator: ", ")
     }
@@ -2285,6 +2294,8 @@ struct WholeWordsText: View {
 /// "Codex is working · Fix pricing page" (shimmering), "**Done** · Claude:
 /// Audit runner labels", else the branch or directory.
 struct StatusLine: View {
+    private static let done = String(localized: "mobile.workspaces.done", defaultValue: "Done", bundle: .module)
+
     let workspace: Workspace
     let status: WorkspaceStatus
     var macName: String?
@@ -2298,7 +2309,7 @@ struct StatusLine: View {
                 // One text under the shimmer, so it truncates as one line.
                 ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
             case .done:
-                if let task { Text("\(emphasis("Done")) · \(agentName ?? "Agent"): \(task)") } else { emphasis("Done") }
+                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? "Agent"): \(task)") } else { emphasis(Self.done) }
             case .creating:
                 Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
             case .idle, .offline:
@@ -2345,9 +2356,11 @@ struct StatusLine: View {
         switch status {
         case .needsYou: return [tab?.waitingPhrase ?? "Needs you", tab?.task].compactMap(\.self)
         case .working: return [tab.map { "\($0.agentName) is working" } ?? "Working", tab?.task].compactMap(\.self)
-        case .done: return ["Done", tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
+        case .done: return [done, tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
         case .creating: return ["Creating"]
-        case .idle: return ["idle", place(workspace, macName: macName)].filter { !$0.isEmpty }
+        case .idle:
+            let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
+            return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
         case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
     }

@@ -489,7 +489,7 @@ fn what_a_server_serves_reads_back_as_written() {
 }
 
 fn git_in(dir: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
@@ -542,7 +542,7 @@ fn carry_lists_worktrees_and_submodules_without_packing_subfolders() {
 fn carry_skips_bare_repositories_without_a_worktree_git_directory() {
     let folder = tempfile::tempdir().unwrap();
     let bare = folder.path().join("bare");
-    git_in(&folder.path(), &["init", "--bare", bare.to_str().unwrap()]);
+    git_in(folder.path(), &["init", "--bare", bare.to_str().unwrap()]);
 
     // A bare repository resolves HEAD for Git, but the projection listing treats it as a plain
     // folder. Carry must follow that same classification and never add a synthetic `.git` path.
@@ -622,7 +622,7 @@ fn a_repository_folder_keeps_nothing_home() {
 /// A stand-in machine socket at `path`: each dial's ask is counted, then answered `ok`.
 fn answering(path: &Path) -> Arc<std::sync::atomic::AtomicUsize> {
     use std::sync::atomic::Ordering;
-    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    let listener = UnixListener::bind(path).unwrap();
     let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = dials.clone();
     std::thread::spawn(move || {
@@ -667,13 +667,13 @@ fn a_redial_prefers_the_quiet_socket_and_falls_back_when_there_is_none() {
     std::fs::remove_file(&quiet_path).unwrap();
 
     // A stale quiet socket (nothing accepts on it): the main one.
-    drop(std::os::unix::net::UnixListener::bind(&quiet_path).unwrap());
+    drop(UnixListener::bind(&quiet_path).unwrap());
     // Another test forking a process at that moment holds the listener until its child execs, and
     // a dial in that window is accepted, then reset: wait until the socket refuses.
-    let stale_by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let stale_by = Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(&quiet_path).is_ok() {
-        assert!(std::time::Instant::now() < stale_by, "the dropped listener still accepts");
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        assert!(Instant::now() < stale_by, "the dropped listener still accepts");
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(quiet_socket(&socket), Some(quiet_path.clone()));
     let (dialed, quiet) = redial(&socket, "p1", "/w", None, Offer::Attach);
@@ -697,7 +697,7 @@ fn a_quiet_refusal_is_a_failed_dial_and_the_redial_waits_half_a_second_flat() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("carrier.sock");
     let quiet_path = dir.path().join("carrier.sock.quiet");
-    let quiet = std::os::unix::net::UnixListener::bind(&quiet_path).unwrap();
+    let quiet = UnixListener::bind(&quiet_path).unwrap();
     // The quiet socket closes the dial unanswered, as carrier serve does while the machine sleeps.
     std::thread::spawn(move || {
         for stream in quiet.incoming() {

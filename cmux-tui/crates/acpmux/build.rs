@@ -47,7 +47,16 @@ fn browser_assets() -> Result<()> {
     }
     generated.push_str("];\n");
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    std::fs::write(PathBuf::from(out).join("browser_app_assets.rs"), generated)
+    write_if_changed(&PathBuf::from(out).join("browser_app_assets.rs"), generated.as_bytes())
+}
+
+/// Writes `content` to `path` only when the file is missing or its bytes differ,
+/// preserving mtime so Cargo does not recompile the crate after an identical regeneration.
+fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
+    if std::fs::read(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    std::fs::write(path, content)
 }
 
 /// Every file of the pane at `root`, as (path under `/app/`, file). Each must be one the
@@ -126,10 +135,13 @@ fn test_shards() {
 /// method module (each `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by
 /// name, declared in `mod.rs`) whose `METHOD` is the request's method.
 fn methods_dispatch() -> Result<()> {
-    let folder = std::fs::canonicalize("src/server/methods")?;
-    println!("cargo:rerun-if-changed={}", folder.display());
+    let folder = Path::new("src/server/methods");
+    // Package-relative paths: this script reads only the directory listing and `mod.rs`,
+    // never individual method bodies, so editing a method file does not rerun build.rs.
+    println!("cargo:rerun-if-changed=src/server/methods");
+    println!("cargo:rerun-if-changed=src/server/methods/mod.rs");
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(&folder)? {
+    for entry in std::fs::read_dir(folder)? {
         let path = entry?.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             return Err(Error::other(format!("non-UTF-8 name in {}", folder.display())));
@@ -139,7 +151,6 @@ fn methods_dispatch() -> Result<()> {
             && stem != "mod"
             && !stem.ends_with("_tests")
         {
-            println!("cargo:rerun-if-changed={}", path.display());
             names.push((stem.to_owned(), path));
         }
     }
@@ -179,7 +190,7 @@ fn methods_dispatch() -> Result<()> {
     }
     generated.push_str("        _ => None,\n    }\n}\n");
     let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    std::fs::write(PathBuf::from(out).join("server_methods.rs"), generated)
+    write_if_changed(&PathBuf::from(out).join("server_methods.rs"), generated.as_bytes())
 }
 
 fn main() {

@@ -1,6 +1,141 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.workspaces.done": {
+      "comment": "Workspace status for a completed task.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Done"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erledigt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Terminé"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Listo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已完成"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已完成"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了"}}
+      }
+    },
+    "mobile.workspaces.idle": {
+      "comment": "VoiceOver status of a workspace with no activity.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "idle"}},
+        "de": {"stringUnit": {"state": "translated", "value": "inaktiv"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "inactif"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خامل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "inactivo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "閒置"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "空闲"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대기 중"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "待機中"}}
+      }
+    },
+    "mobile.workspaces.filter": {
+      "comment": "Toolbar button to filter workspaces by Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Filter"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Filtern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Filtrer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تصفية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Filtrar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "篩選"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "筛选"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "필터"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィルタ"}}
+      }
+    },
+    "mobile.workspaces.options": {
+      "comment": "Toolbar menu for workspace grouping.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "View Options"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ansichtsoptionen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Options d’affichage"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خيارات العرض"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Opciones de visualización"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示選項"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示选项"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보기 옵션"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "表示オプション"}}
+      }
+    },
+    "mobile.workspaces.group": {
+      "comment": "Workspace grouping menu section.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Group"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gruppieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Regrouper"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تجميع"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agrupar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分組"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "分组"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "그룹화"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "グループ化"}}
+      }
+    },
+    "mobile.workspaces.group.none": {
+      "comment": "Workspace grouping option.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Group by None"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht gruppieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ne pas regrouper"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بلا تجميع"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sin agrupar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "不分組"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不分组"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "그룹화 안 함"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "グループ化しない"}}
+      }
+    },
+    "mobile.workspaces.group.folder": {
+      "comment": "Workspace grouping option.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Group by Folder"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nach Ordner gruppieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Regrouper par dossier"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تجميع حسب المجلد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agrupar por carpeta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "依檔案夾分組"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按文件夹分组"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "폴더별 그룹화"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フォルダ別にグループ化"}}
+      }
+    },
+    "mobile.workspaces.new": {
+      "comment": "Button for creating a workspace.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New Workspace"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Neuer Arbeitsbereich"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nouvel espace de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مساحة عمل جديدة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuevo espacio de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새 워크스페이스"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規ワークスペース"}}
+      }
+    },
+    "mobile.workspaces.new.hint": {
+      "comment": "VoiceOver hint while the new workspace menu is closed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Shows the ways to start a workspace"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zeigt Möglichkeiten zum Erstellen eines Arbeitsbereichs"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Affiche les options de création d’un espace de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يعرض طرق بدء مساحة عمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Muestra las opciones para crear un espacio de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示建立工作區的方式"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示创建工作区的方式"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "워크스페이스를 만드는 방법을 표시합니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペースの作成方法を表示します"}}
+      }
+    },
     "mobile.folders.newAgentChat": {
       "comment": "Browse Folders… bottom bar: starts an agent chat in a new workspace in the folder on screen.",
       "localizations": {

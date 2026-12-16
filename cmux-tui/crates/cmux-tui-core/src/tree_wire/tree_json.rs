@@ -126,6 +126,12 @@ pub(crate) fn pane_json(
                     state.resource_indexes.content_ids.get(sid).map(|content| content.as_str())
                 });
             let directory = notifications.directories.get(sid);
+            // A terminal on its way: what it showed last (mux/terminal_respawn/shown.rs).
+            let shown = match state.resource_indexes.content_ids.get(sid) {
+                Some(ContentPublicId::Terminal(id)) => notifications.pending_shown.get(id.as_str()),
+                _ => None,
+            };
+            let directory = directory.or(shown.map(|shown| &shown.directory));
             let frontend_browser = surface
                 .and_then(|surface| surface.resource_identity())
                 .and_then(|identity| match &identity.content_id {
@@ -244,6 +250,7 @@ pub(crate) fn pane_json(
                     .map(|s| s.title())
                     .filter(|title| !title.is_empty())
                     .or_else(|| kept.and_then(|k| k.title.clone()))
+                    .or_else(|| shown.and_then(|shown| shown.title.clone()))
                     .unwrap_or_default(),
                 "size": surface.map(|s| {
                     let (c, r) = s.size();
@@ -448,6 +455,42 @@ pub(crate) fn slim_fields(workspace: &mut Value) {
             }
         }
     }
+}
+
+/// A digest of the fields of `workspace` (a whole `list-workspaces` row) that its slim row keeps
+/// ([`slim_fields`]), read in place: two rows with the same digest are the same slim row. The
+/// workspace delta ring keeps it beside the whole row's (workspace_delta.rs), so a row that
+/// changed only in a field the slim row leaves out is not sent again to a phone.
+pub(crate) fn slim_digest(workspace: &Value) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash as _, Hasher as _};
+    /// Hashes the `fields` of `object` it holds, but not `children` (an array hashed by the
+    /// caller, item by item); returns that array's items.
+    fn kept<'a>(
+        hasher: &mut DefaultHasher,
+        object: &'a Value,
+        fields: &[&str],
+        children: &str,
+    ) -> &'a [Value] {
+        for field in fields.iter().filter(|field| **field != children) {
+            if let Some(value) = object.get(*field) {
+                field.hash(hasher);
+                value.to_string().hash(hasher);
+            }
+        }
+        let items = object.get(children).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        items.len().hash(hasher);
+        items
+    }
+    let mut hasher = DefaultHasher::new();
+    for screen in kept(&mut hasher, workspace, SLIM_WORKSPACE, "screens") {
+        for pane in kept(&mut hasher, screen, SLIM_SCREEN, "panes") {
+            for tab in kept(&mut hasher, pane, SLIM_PANE, "tabs") {
+                kept(&mut hasher, tab, SLIM_TAB, "");
+            }
+        }
+    }
+    hasher.finish()
 }
 
 /// The objects of `object[key]`, an array (a row's screens, a screen's panes, a pane's tabs).

@@ -169,6 +169,30 @@ public final class ConversationTranscriptCache: @unchecked Sendable {
         return page
     }
 
+    /// Up to `limit` stored messages older than `beforeSeq`, oldest first, when the device holds
+    /// them in the stretch it stores without a gap and that stretch reaches `beforeSeq`: the page
+    /// above a window, there with no wait for the server (``sync(_:pageSize:fetch:)`` stores a
+    /// conversation's whole history). The store then reads the server's copy of the same page
+    /// behind it (`ConversationStore.loadOlder`), for what changed while the phone was away. Nil
+    /// when the device does not hold the page (the server has it), after an account switch or a
+    /// failed read.
+    @MainActor public func olderStored(_ key: String, beforeSeq: Int, limit: Int) async -> ConversationHistoryPage? {
+        let started = scope
+        let slot = Self.slot(account: started.account, key: key)
+        let page: ConversationHistoryPage?? = try? await run(started) { [self] db in
+            // What the store saved a moment ago is part of the answer.
+            write(slot)
+            guard let range = try db.syncedRange(key), beforeSeq > range.oldestSeq, beforeSeq <= range.newestSeq + 1 else { return nil }
+            let rows = try db.older(key, beforeSeq: beforeSeq, limit: limit).filter { ($0.seq ?? .min) >= range.oldestSeq }
+            guard let first = rows.first?.seq else { return nil }
+            // More above: on the device, or on the server when the stretch stops short of the
+            // conversation's first message.
+            return ConversationHistoryPage(messages: rows, hasMore: first > range.oldestSeq || !range.complete)
+        }
+        guard started == scope, let page else { return nil }
+        return page
+    }
+
     /// Up to `limit` stored messages newer than `afterSeq`, oldest first: the page below a window
     /// that sits far up in history, read from the device. Only messages inside the stretch the
     /// device holds without a gap are returned, so the page continues the window exactly; empty

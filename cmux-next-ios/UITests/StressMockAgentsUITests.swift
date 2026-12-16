@@ -15,7 +15,7 @@ final class StressMockAgentsUITests: XCTestCase {
     @MainActor func testSettingsSeedsAndClearsDark() { settings("dark") }
 
     @MainActor
-    private func launch(_ appearance: String, seed: Int?, tab: String) -> XCUIApplication {
+    private func launch(_ appearance: String, seed: Int?, tab: String, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -25,7 +25,7 @@ final class StressMockAgentsUITests: XCTestCase {
         }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab,
-                                "-cmuxMobile.settings.appearance", appearance, "-devswitch.stress.mockAgents", "on"]
+                                "-cmuxMobile.settings.appearance", appearance, "-devswitch.stress.mockAgents", "on"] + extra
         app.launch()
         app.passFirstRunSetup()
         return app
@@ -117,7 +117,8 @@ final class StressMockAgentsUITests: XCTestCase {
 
     @MainActor
     private func settings(_ appearance: String) {
-        let app = launch(appearance, seed: nil, tab: "settings")
+        // The Stress section sits on Settings → Developer.
+        let app = launch(appearance, seed: nil, tab: "settings", extra: ["-cmux-mobile-settings-page", "developer"])
         defer { app.terminate() }
         let seed = app.buttons["settings.stress.seed"]
         var tries = 0

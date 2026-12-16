@@ -57,7 +57,7 @@ pub async fn serve(
         service,
         channel = sender.id(),
         ?lane,
-        own_stream = sender.on_input_stream(),
+        own_stream = sender.on_own_stream(),
         peer = peer.device_id,
         "channel opened"
     );
@@ -133,7 +133,7 @@ pub async fn serve(
         }
         "echo" => echo(&sender, receiver).await,
         "daemon" => daemon(&config, &peer, machine, &args, &sender, receiver).await,
-        "chief" => chief(&config, &peer, machine, &sender, receiver).await,
+        "chief" => chief(&config, &peer, machine, &args, &sender, receiver).await,
         "acpmux" => acpmux(&config, &peer, machine, &args, &sender, receiver).await,
         "cloud-directory" => cloud_directory(&sender, &args).await,
         "cloud-acpmux" => cloud_acpmux(&sender, receiver, &args).await,
@@ -661,8 +661,9 @@ async fn daemon(
         (None, Some(socket)) => socket.clone(),
         _ => config.tui_socket_dir.join(format!("{session}.sock")),
     };
-    if let Some(chief) = &config.chief_socket
-        && path.to_string_lossy().eq_ignore_ascii_case(&chief.path.to_string_lossy())
+    let is_chief = |socket: &Path| path.to_string_lossy().eq_ignore_ascii_case(&socket.to_string_lossy());
+    if config.chief_socket.as_ref().is_some_and(|chief| is_chief(&chief.path))
+        || crate::chief_place::told().is_some_and(|told| is_chief(&told))
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
@@ -679,6 +680,10 @@ async fn daemon(
     let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
     // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
+    // A phone's channel on a stream of its own may be the one its Workspaces list is read on
+    // (`list_first.rs`): the link's chat rows wait while it reads.
+    let reads_list = crate::list_first::may_read_list(machine, sender.on_input_stream(), sender.lane());
+    let list_gate = reads_list.then(|| crate::list_first::gate(&peer.session_id));
     // A terminal's channel asks for one deflate stream over all its lines instead
     // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
     let framing = DaemonFraming::asked(args);
@@ -694,6 +699,7 @@ async fn daemon(
         receiver,
         peer.session_exposure.clone(),
         framing,
+        list_gate,
     )
     .await
 }
@@ -705,6 +711,7 @@ async fn chief(
     config: &ServiceConfig,
     peer: &Peer,
     machine: bool,
+    args: &serde_json::Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
@@ -724,17 +731,14 @@ async fn chief(
     let policy = if machine { policy.for_machine() } else { policy };
     // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
     let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
-    splice(
-        &owner.path,
-        "chief",
-        LinePolicy::Chief(policy, lane),
-        None,
-        sender,
-        receiver,
-        None,
-        DaemonFraming::Text,
-    )
-    .await
+    // A page of messages or a chunk of a photo as base64 reads as a compressed envelope when the
+    // phone asks (`link_deflate.rs`), as the workspace list's pages do. Never one stream: a
+    // Chief channel's lines are large and unlike.
+    let framing =
+        if crate::link_deflate::asked(args) { DaemonFraming::Envelopes } else { DaemonFraming::Text };
+    // Where the app says the owner listens, once it does (`chief_place.rs`).
+    let path = crate::chief_place::socket(&owner.path).await;
+    splice(&path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, framing, None).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -753,6 +757,7 @@ async fn splice(
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
     mut framing: DaemonFraming,
+    list_gate: Option<Arc<crate::list_first::Gate>>,
 ) -> Result<(), Refusal> {
     // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders =
@@ -898,6 +903,9 @@ async fn splice(
         }
     });
 
+    // This channel's reads of the Workspaces list (`list_first.rs`), gone with the channel.
+    let list_read = list_gate.map(|gate| Arc::new(crate::list_first::Read::new(gate)));
+    let list_asked = list_read.clone();
     // Phone → daemon, filtered.
     let refusals = lines_tx;
     let releases = Arc::clone(&pending);
@@ -960,6 +968,10 @@ async fn splice(
                 }
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
+                }
+                // The list is being read on this channel, until the phone has its last page.
+                if let Some(read) = &list_asked {
+                    read.heard(&line);
                 }
                 let refused = marked.refusal(&line).await;
                 if let Some(answer) =
@@ -1067,11 +1079,17 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
+                    // The list's last page, once the phone has it, ends what waits for the list.
+                    let last_page = list_read.as_ref().filter(|read| read.last_page(&line)).cloned();
                     let Some(frame) = framing.frame(line).await else {
                         ended = "the line compressor failed";
                         break;
                     };
-                    if sender.send(frame).await.is_err() {
+                    let sent = sender.send(frame).await;
+                    if let Some(read) = last_page {
+                        read.last_page_sent(crate::list_first::LAST_PAGE_WAIT);
+                    }
+                    if sent.is_err() {
                         ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
@@ -1457,6 +1475,21 @@ async fn acpmux(
     let mut asked = crate::chat_traffic::Asked::default();
     // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
     let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
+    // A phone that reads its Workspaces list on this link gets the list first: the rows of chats
+    // it has not open wait for it (`list_first.rs`). A machine peer reads no such list.
+    let list_gate =
+        (!machine && crate::list_first::asked(args)).then(|| crate::list_first::gate(&peer.session_id));
+    if list_gate.is_some() {
+        rows.hold_for_list();
+    }
+    let held_for_list = std::time::Instant::now();
+    let list_settled = async {
+        match list_gate {
+            Some(gate) => gate.settled(crate::list_first::GRACE, crate::list_first::MOST).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(list_settled);
     let mut listening = !as_phone;
     let mut exposure = peer.session_exposure.clone();
     let mut bound_sessions = HashSet::<String>::new();
@@ -1499,9 +1532,10 @@ async fn acpmux(
                         continue;
                     }
                     let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
-                    let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
-                        tracing::warn!("acpmux request refused: its session could not be resolved");
-                        let answer = unresolved_reply(&text);
+                    let mut unknown = false;
+                    let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden, &mut unknown).await else {
+                        tracing::warn!(unknown, "acpmux request refused: its session could not be resolved");
+                        let answer = unresolved_reply(&text, unknown);
                         let _ = sender.send(Bytes::from(answer)).await;
                         continue;
                     };
@@ -1542,6 +1576,9 @@ async fn acpmux(
                         (false, Some(lean)) => lean,
                         _ => text,
                     };
+                    // A phone's follow of its chat list goes on only while it may see what it
+                    // saw when it read the list (`acpmux_list_follow.rs`).
+                    let text = crate::acpmux_list_follow::request(&text, &peer.device_id, &latest).unwrap_or(text);
                     asked.note(&text);
                     rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
@@ -1550,6 +1587,18 @@ async fn acpmux(
                 }
                 _ => break,
             },
+            // The list is whole, or nothing waits for it any more: the rows kept for it go.
+            () = &mut list_settled, if rows.holds_for_list() => {
+                let kept = rows.stats();
+                tracing::info!(
+                    phone = %peer.device_id,
+                    held_ms = held_for_list.elapsed().as_millis() as u64,
+                    rows = kept.list_held,
+                    bytes = kept.list_held_bytes,
+                    "acpmux rows waited for the Workspaces list"
+                );
+                rows.list_settled(std::time::Instant::now());
+            }
             // A held row's interval ended.
             _ = async {
                 match rows.due(std::time::Instant::now()) {
@@ -1615,7 +1664,7 @@ async fn acpmux(
     }
     let _ = ws_sink.close().await;
     let paced = rows.stats();
-    if paced.replaced > 0 || paced.told > 0 {
+    if paced.replaced > 0 || paced.told > 0 || paced.list_held > 0 {
         tracing::info!(
             phone = %peer.device_id,
             every_ms = rows.every().as_millis() as u64,
@@ -1625,6 +1674,8 @@ async fn acpmux(
             rows_replaced_bytes = paced.replaced_bytes,
             open_told = paced.told,
             open_last = paced.open,
+            list_held = paced.list_held,
+            list_held_bytes = paced.list_held_bytes,
             "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
         );
     }
@@ -1669,10 +1720,19 @@ async fn connect_dashboard(target: &AcpmuxTarget) -> Result<AcpmuxSocket, Refusa
 /// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
 /// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
 /// spun until the phone's own 30 s timeout, then again on every retry.
-fn unresolved_reply(text: &str) -> String {
-    fn error(id: Value) -> Value {
-        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
-    }
+///
+/// `unknown`: acpmux itself answered that it has no such session ([`Unresolved::Unknown`]). The
+/// error then carries `data.reason` [`SESSION_UNKNOWN`], so the phone tells a chat that is gone
+/// (it stops asking and closes the chat's empty tab) from an agent service that was slow (it
+/// asks again). Without it a deleted chat's tab asked for its history for ever (cmux#82437).
+fn unresolved_reply(text: &str, unknown: bool) -> String {
+    let error = |id: Value| -> Value {
+        let mut error = serde_json::json!({"code":-32602,"message":"Session exposure could not be resolved"});
+        if unknown {
+            error["data"] = serde_json::json!({"reason": SESSION_UNKNOWN});
+        }
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":error})
+    };
     let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
     match serde_json::from_str::<Value>(text) {
         Ok(Value::Array(items)) => {
@@ -1684,9 +1744,37 @@ fn unresolved_reply(text: &str) -> String {
     }
 }
 
+/// `error.data.reason` of [`unresolved_reply`] when acpmux said it has no such session.
+pub const SESSION_UNKNOWN: &str = "session.unknown";
+
+/// Why a request's session was not resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unresolved {
+    /// acpmux answered that no session matches the name: the chat is gone, or never was.
+    Unknown,
+    /// acpmux did not answer in time, could not be reached, or refused for another reason.
+    NoAnswer,
+}
+
+/// Whether `error` is acpmux's not-found for a session (`session_name::not_found`: code -32002,
+/// "no session matches ..."; `tests/fixtures/phone-chat-presence.json` holds acpmux to it).
+fn is_unknown_session(error: &Value) -> bool {
+    error.get("code").and_then(Value::as_i64) == Some(-32002)
+        && error.get("message").and_then(Value::as_str).is_some_and(|m| m.starts_with("no session matches"))
+}
+
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
 /// socket prevent a timed-out info reply from authorizing another target.
 async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Value) -> Option<Value> {
+    trusted_session_reply(target, method, params).await?.ok()
+}
+
+/// [`trusted_session_query`]'s reply: the result, or acpmux's error. None when none came.
+async fn trusted_session_reply(
+    target: &AcpmuxTarget,
+    method: &str,
+    params: Value,
+) -> Option<Result<Value, Value>> {
     let query = async {
         let mut socket = connect_acpmux(target).await.ok()?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -1697,19 +1785,25 @@ async fn trusted_session_query(target: &AcpmuxTarget, method: &str, params: Valu
             if reply.get("id").and_then(Value::as_str) != Some(&id) {
                 continue;
             }
-            return reply.get("result").cloned();
+            if let Some(error) = reply.get("error") {
+                return Some(Err(error.clone()));
+            }
+            return reply.get("result").cloned().map(Ok);
         }
         None
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), query).await.ok().flatten()
 }
 
-async fn canonical_session(target: &AcpmuxTarget, session: &str) -> Option<String> {
-    trusted_session_query(target, "_acpmux/info", serde_json::json!({"sessionId":session,"waitLogs":false}))
-        .await?
-        .get("sessionId")?
-        .as_str()
-        .map(str::to_owned)
+async fn canonical_session(target: &AcpmuxTarget, session: &str) -> Result<String, Unresolved> {
+    let info = serde_json::json!({"sessionId":session,"waitLogs":false});
+    match trusted_session_reply(target, "_acpmux/info", info).await {
+        Some(Ok(result)) => {
+            result.get("sessionId").and_then(Value::as_str).map(str::to_owned).ok_or(Unresolved::NoAnswer)
+        }
+        Some(Err(error)) if is_unknown_session(&error) => Err(Unresolved::Unknown),
+        Some(Err(_)) | None => Err(Unresolved::NoAnswer),
+    }
 }
 
 /// The chat a brief runs in, from acpmux's own brief ledger (`_acpmux/briefs`), never the
@@ -1728,10 +1822,13 @@ async fn brief_session(target: &AcpmuxTarget, brief: &str) -> Option<Option<Stri
 /// Resolve every chat a phone's message reaches before exposure judges it. `hidden`: the person
 /// hid at least one chat, so a request that reaches a chat through a brief (a steer) is resolved
 /// to that chat too; with every chat exposed (the default) it goes as it is (T45).
+/// None when one could not be resolved; `unknown` is then set when acpmux said the chat a
+/// request names does not exist ([`Unresolved::Unknown`]).
 async fn canonicalize_requests(
     target: &AcpmuxTarget,
     text: &str,
     hidden: bool,
+    unknown: &mut bool,
 ) -> Option<(String, HashSet<String>)> {
     let mut value = serde_json::from_str::<Value>(text).ok()?;
     let mut dependencies = HashSet::new();
@@ -1791,13 +1888,19 @@ async fn canonicalize_requests(
         };
         let canonical = match (named.first(), handoff_target) {
             (Some(named), Some(destination)) => {
-                if canonical_session(target, named).await? != destination {
+                if canonical_session(target, named).await.ok()? != destination {
                     return None;
                 }
                 destination
             }
             (None, Some(destination)) => destination,
-            (Some(named), None) => canonical_session(target, named).await?,
+            (Some(named), None) => match canonical_session(target, named).await {
+                Ok(canonical) => canonical,
+                Err(why) => {
+                    *unknown = why == Unresolved::Unknown;
+                    return None;
+                }
+            },
             (None, None) => continue,
         };
         for key in ["sessionId", "session", "name"] {
@@ -2788,12 +2891,25 @@ mod session_exposure_queue_tests {
 
     #[test]
     fn an_unresolved_request_gets_its_own_id_back() {
-        let reply: Value = serde_json::from_str(&unresolved_reply(
-            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
-        ))
-        .unwrap();
+        let request =
+            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#;
+        let reply: Value = serde_json::from_str(&unresolved_reply(request, false)).unwrap();
         assert_eq!(reply["id"], "put-1");
         assert_eq!(reply["error"]["code"], -32602);
+        assert!(reply["error"].get("data").is_none(), "a slow service is not called an unknown chat");
+        let gone: Value = serde_json::from_str(&unresolved_reply(request, true)).unwrap();
+        assert_eq!(gone["error"]["message"], reply["error"]["message"]);
+        assert_eq!(gone["error"]["data"]["reason"], SESSION_UNKNOWN);
+    }
+
+    #[test]
+    fn only_acpmuxs_not_found_for_a_session_is_an_unknown_chat() {
+        assert!(is_unknown_session(&serde_json::json!({"code":-32002,"message":"no session matches \"s\""})));
+        assert!(!is_unknown_session(&serde_json::json!({"code":-32002,"message":"no peer \"far\""})));
+        assert!(!is_unknown_session(
+            &serde_json::json!({"code":-32602,"message":"no session matches \"s\""})
+        ));
+        assert!(!is_unknown_session(&serde_json::json!({"code":-32603,"message":"busy"})));
     }
 
     #[test]
@@ -2802,6 +2918,7 @@ mod session_exposure_queue_tests {
             r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
                {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
                {"jsonrpc":"2.0","id":"r","result":{}}]"#,
+            false,
         ))
         .unwrap();
         let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
@@ -2810,7 +2927,7 @@ mod session_exposure_queue_tests {
 
     #[test]
     fn an_unreadable_message_still_gets_an_error() {
-        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
+        let reply: Value = serde_json::from_str(&unresolved_reply("not json", false)).unwrap();
         assert!(reply["id"].is_null());
         assert_eq!(reply["error"]["code"], -32602);
     }
@@ -2864,6 +2981,67 @@ mod session_exposure_queue_tests {
             serde_json::json!({"id": "m7", "ok": true, "data": {"workspaces": rows, "next": 64}}).to_string();
         line.push('\n');
         line.into_bytes()
+    }
+
+    /// A Chief conversation's newest page as its owner sends it: `count` messages of prose.
+    fn chief_page_line(count: usize) -> Vec<u8> {
+        let words = [
+            "the",
+            "build",
+            "passed",
+            "on",
+            "main",
+            "and",
+            "I",
+            "opened",
+            "a",
+            "pull",
+            "request",
+            "for",
+            "review",
+            "tests",
+            "fail",
+            "in",
+            "terminal",
+            "workspace",
+            "because",
+            "of",
+            "a",
+            "timeout",
+        ];
+        let messages: Vec<serde_json::Value> = (0..count)
+            .map(|index| {
+                // Different text per message, so the ratio is not one of a repeated string.
+                let text: Vec<&str> = (0..120).map(|word| words[(index * 7 + word * (index % 5 + 1)) % words.len()]).collect();
+                serde_json::json!({
+                    "id": format!("msg_{:026}", index * 7919), "conversation": "conv_01JCHIEF0000000000000000",
+                    "seq": index + 1, "client_msg_id": format!("{:032x}", index * 104_729), "author": "agent_mux",
+                    "parts": [{"type": "text", "text": text.join(" ")}], "reactions": [],
+                    "created_at": format!("2026-12-10T09:{:02}:07.000Z", index % 60),
+                })
+            })
+            .collect();
+        let mut line =
+            serde_json::json!({"id": "r3", "ok": true, "data": {"messages": messages}}).to_string();
+        line.push('\n');
+        line.into_bytes()
+    }
+
+    /// The `chief` channel's page for a phone that asked: under a third of its text.
+    #[tokio::test]
+    async fn a_chief_page_goes_compressed_to_a_phone_that_asked() {
+        let line = chief_page_line(50);
+        assert!(crate::link_deflate::asked(&serde_json::json!({"compression": "deflate"})));
+        let framed = DaemonFraming::Envelopes.frame(line.clone()).await.unwrap();
+        assert_eq!(framed[0], crate::link_deflate::MARKER);
+        assert!(
+            framed.len() * 3 < line.len(),
+            "a page of messages deflates: {} of {}",
+            framed.len(),
+            line.len()
+        );
+        // A phone that did not ask reads the line as it was.
+        assert_eq!(DaemonFraming::Text.frame(line.clone()).await.unwrap(), Bytes::from(line));
     }
 
     #[tokio::test]
