@@ -1,4 +1,5 @@
 [package]
+workspace = "../../../../cmux-tui"
 name = "cmux-mobile-link-ffi"
 version = "0.1.0"
 edition.workspace = true

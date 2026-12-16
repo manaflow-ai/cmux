@@ -833,6 +833,12 @@ smoltcp = { path = "vendor/smoltcp" }
 # (cmux-api-compat). acpmux (19.1 MiB of .text, the largest crate) goes to "z".
 # A crate joins the hot list only with a bench that shows "z" costs it more
 # than noise.
+[profile.ios-release]
+inherits = "release"
+opt-level = 3
+lto = "off"
+codegen-units = 16
+
 [profile.release]
 opt-level = "z"
 lto = "thin"
