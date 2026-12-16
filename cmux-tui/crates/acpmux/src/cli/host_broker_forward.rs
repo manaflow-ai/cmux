@@ -61,10 +61,8 @@ pub const OPEN_BOUND: Duration = Duration::from_secs(5);
 /// the relay took 7-10 s while other routes took 0.03 s; the home owner's circuits rode the
 /// relay and the standby's ran direct, and pings through the forward went unanswered in 3 s.
 pub const SLOW_OPEN: Duration = Duration::from_secs(1);
-/// Failed checks in a row (45 s at [`HEALTH_EVERY`]) before the next check cuts the daemon's kept
-/// circuit to the owner and dials a new one. The daemon keeps a circuit whose far end went
-/// away without a close; a ping through it stayed unanswered ("no ping answer within 5 s") until
-/// someone restarted the forward by hand (2026-12-16).
+/// Failed checks in a row (45 s) before the next check has the daemon cut its kept circuit to the
+/// owner and dial a new one: a circuit whose far end vanished unclosed left every ping unanswered.
 pub const REDIAL_AFTER_MISSES: u32 = 3;
 /// How long a call's "no store for this repo" answer keeps that owner last for the repo, without
 /// a ping that lists it: a broker from before `repos_unready` says so only in its answers.
@@ -97,8 +95,7 @@ pub struct OwnerRecord {
     /// Repos a call through this owner was answered "no store" for, and when (unix seconds).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos_unserved: BTreeMap<String, u64>,
-    /// Failed checks and opens in a row; a good check clears it. At [`REDIAL_AFTER_MISSES`] the
-    /// next check asks the daemon to cut its kept circuit to the owner and dial a new one.
+    /// Failed checks and opens in a row; a good check clears it.
     #[serde(skip)]
     pub misses: u32,
 }
@@ -217,13 +214,12 @@ impl Owners {
         }
     }
 
-    /// Whether `owner` failed [`REDIAL_AFTER_MISSES`] checks or opens in a row: its kept circuit
-    /// is probably dead while the daemon still holds it (a ping that stays unanswered).
+    /// Whether `owner` failed [`REDIAL_AFTER_MISSES`] checks or opens in a row.
     pub fn needs_redial(&self, owner: &str) -> bool {
         self.lock().iter().any(|r| r.owner == owner && r.misses >= REDIAL_AFTER_MISSES)
     }
 
-    /// A redial was asked for `owner`: count its misses again from zero.
+    /// A redial was asked for `owner`: count again from zero.
     pub fn note_redial(&self, owner: &str) {
         if let Some(r) = self.lock().iter_mut().find(|r| r.owner == owner) {
             r.misses = 0;
@@ -498,7 +494,7 @@ pub async fn check_ping(
     check_ping_with(owner, daemon, false).await
 }
 
-/// [`check_ping`]; `fresh` has the daemon cut its kept circuit to `owner` before the pipe opens.
+/// [`check_ping`]; `fresh` as in [`open_pipe_with`].
 pub async fn check_ping_with(
     owner: &str,
     daemon: &Path,
@@ -936,8 +932,7 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
     open_pipe_with(owner, daemon, early, false).await
 }
 
-/// [`open_pipe`]; `fresh` asks the daemon to cut its kept circuit to `owner` first (`fresh: true`
-/// in the request), so the pipe rides a newly dialed one. A daemon from before it ignores the field.
+/// [`open_pipe`]; `fresh` has the daemon cut its kept circuit to `owner` first (`fresh: true`).
 pub(crate) async fn open_pipe_with(
     owner: &str,
     daemon: &Path,
