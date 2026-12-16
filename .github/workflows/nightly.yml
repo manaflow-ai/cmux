@@ -5233,7 +5233,13 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         uses: *a-app-token
-        with: *release-app-with
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
       - name: Publish verified nightly release metadata
         id: publish_metadata
         if: *shared-if-4
@@ -6260,7 +6266,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
-        with: *glaeda-app-with
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-administration: read
+          permission-organization-self-hosted-runners: read
       - name: Pick an idle signer Mac, else the one whose build ends soonest
         id: pick
         continue-on-error: true
@@ -6584,8 +6594,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: *pool-spares-5
-          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
-          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_SHA256: &builder-digest ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: &builder-source ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
           PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
           PREBUILT_APP_ARTIFACT_ID: '1'
           PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
@@ -6610,8 +6620,8 @@ jobs:
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
         env:
           NIGHTLY_HELPER_SOURCE: *build-sha
-          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
-          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: *builder-source
+          PREBUILT_APP_SHA256: *builder-digest
           PREBUILT_HELPER_SHA256: ${{ needs.nightly-next-build.outputs.helper_sha256 || needs.nightly-next-prebuild.outputs.helper_sha256 }}
         run: python3 scripts/ci/nightly_prebuild.py install
       # The verified app can supply the stripped arm64 helper. Other builds keep the usual lookup and build.
@@ -6630,7 +6640,8 @@ jobs:
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
       # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
-      - name: Cache Zig packages
+      - &one-zig-cache
+        name: Cache Zig packages
         if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
         uses: *a-cache-restore
         with: *zig-cache
@@ -7295,10 +7306,7 @@ jobs:
           NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
         run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
       - *one-zig-kept
-      - name: Cache Zig packages
-        if: *same-if-23
-        uses: *a-cache-restore
-        with: *zig-cache
+      - *one-zig-cache
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
