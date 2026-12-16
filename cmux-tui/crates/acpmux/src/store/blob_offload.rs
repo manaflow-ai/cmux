@@ -82,6 +82,7 @@ pub struct BlobRef {
 }
 
 /// Resolves the blob offload threshold from `ACPMUX_BLOB_OFFLOAD_MIN_BYTES` (default `16 KiB`).
+#[cfg(not(test))]
 pub fn min_bytes_from_env() -> usize {
     parse_min_bytes(std::env::var(ENV_MIN_BYTES).ok().as_deref())
 }
