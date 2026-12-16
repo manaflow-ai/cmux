@@ -1277,14 +1277,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     else onLeave?.();
   };
   // The row's menu names each action's key on the row.
-  const item = (id: string, label: string, key: string, onSelect: () => void, symbols = false): ContextMenuItem => ({
+  const item = (id: string, label: string, key: string, onSelect: () => void): ContextMenuItem => ({
     id,
     ariaLabel: label,
     label: (
       <>
         {label}
         <span className="ui-menu-shortcut">
-          <KeyHint keys={key} symbols={symbols} />
+          <KeyHint keys={key} />
         </span>
       </>
     ),
@@ -1317,7 +1317,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           ...(canSendNow(entry)
             ? [
                 willStopTurn
-                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry), true)
+                  ? item("steer", sendNowLabel, "⌘↩", () => sendNow?.(entry))
                   : {
                       id: "steer",
                       ariaLabel: sendNowLabel,
@@ -1396,9 +1396,9 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
               onClick={() => sendNow?.(entry)}
             >
-              <Icon name="composer.steer" size={14} />
+              {!willStopTurn && <Icon name="composer.steer" size={14} />}
               <span>{label}</span>
-              {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+              {!busy && willStopTurn && <KeyHint keys="⌘↩" aria-hidden="true" />}
             </button>
           </Tooltip>
         )}
@@ -1498,9 +1498,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 aria-keyshortcuts={!busy && willStopTurn ? "Meta+Enter" : undefined}
                 onClick={() => sendNow?.(entry)}
               >
-                {!busy && willStopTurn && <Icon name="composer.steer" size={14} />}
                 <span>{label}</span>
-                {!busy && willStopTurn && <KeyHint keys="⌘↩" symbols aria-hidden="true" />}
+                {!busy && willStopTurn && <KeyHint keys="⌘↩" aria-hidden="true" />}
               </button>
             </Tooltip>
           ) : undefined
