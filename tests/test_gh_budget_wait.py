@@ -684,7 +684,7 @@ fi
 # Jobs on the nightly publish path whose gh calls go through the wrapper.
 PUBLISH_PATH = (
     "resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
-    "find-nightly-next-recovery", "recover-nightly-next-notarization", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
+    "find-nightly-next-recovery", "publish-nightly", "publish-nightly-next-github", "keep-published-dsyms",
     "republish-nightly-deltas", "published-in", "sign-release-notes",
     "publish-release-notes", "publish-nightly-reel", "build-nightly-app",
     # The dispatches: run 42726398544's dispatch failed on "HTTP 403: API rate limit exceeded for
@@ -774,7 +774,6 @@ SHARED_TOKEN_ONLY = {
     ("prepare-nightly-variant", "Reuse a successful primary preparation"),
     ("prepare-nightly-variant", "Download signing inputs (parallel)"),
     ("prepare-nightly-variant", "Verify shipped libintl has its source"),
-    ("find-nightly-next-recovery", "List newer pending nightly-next notarizations"),
     # The tail's first job runs secret-free on the nightly's Linux label (no App keys there), so its two reads
     # go on github.token and wait through a refusal instead (tail run 45925996466 lost a build's notes on one).
     ("published-build", "Check the run that published"),
@@ -854,6 +853,17 @@ class WorkflowTests(unittest.TestCase):
                 ensure_gh = steps[i].get("run") == "bash scripts/ci/nightly-steps/ensure-gh.sh"
                 self.assertTrue(steps[i].get("id") in ("reuse", "nightly-product") or resume or app_token or ensure_gh,
                                 (name, steps[i].get("name")))
+
+    def test_the_recovery_signer_holds_no_github_token(self) -> None:
+        # RFD 0217 (cmux#84776): find-nightly-next-recovery, on the pool, does the recovery's GitHub reads and stages
+        # the candidates; recover-nightly-next-notarization only signs, so no step of it is handed a GitHub token.
+        for step in self.jobs["recover-nightly-next-notarization"]["steps"]:
+            values = [str(v) for source in (step.get("env") or {}, step.get("with") or {})
+                      for k, v in source.items() if k in TOKEN_KEYS or k in ("GH_APP_TOKEN", "GH_FALLBACK_TOKEN")]
+            self.assertFalse([v for v in values if SHARED_TOKEN.search(v) or APP_TOKEN_FIRST.search(v)],
+                             step.get("name"))
+            self.assertNotIn("gh_app_token.sh", str(step.get("run", "")), step.get("name"))
+            self.assertFalse(INSTALL.search(str(step.get("run", ""))), step.get("name"))
 
     def test_no_new_publish_path_step_reads_github_on_the_shared_token_alone(self) -> None:
         new = [pair for pair in shared_token_only_steps(self.jobs) if pair not in SHARED_TOKEN_ONLY]

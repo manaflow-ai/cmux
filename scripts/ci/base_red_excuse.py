@@ -1931,6 +1931,17 @@ BASE_CHECK_FOR = {
 # PipelineLinuxBaseVerdict.test_a_red_in_any_split_leg_of_base_linux_is_the_bases.
 LEG_SHARD = re.compile(r" \((\d+)/(\d+)\)")
 SPLIT_BASE_CHECKS = frozenset(check for _, check in BASE_CHECK_FOR.values())
+# The legs each split base check runs as (cmux-next-base-linux.yml's matrix: 'base linux (I/4)'), for the check-suite
+# read that passes over a base run with no leg verdict before its job list is read (split_may_hold). A check not
+# here is asked under its own name alone. tests/test_base_red_excuse.py checks the counts against the workflow.
+SPLIT_LEGS = {"base linux": 4}
+
+
+def split_check_names(name: str) -> tuple[str, ...]:
+    """(pure) The check names a run of split base check NAME can carry its verdict under: NAME itself (a run from
+    before the split, or an unsplit check) and its legs 'NAME (I/N)' (SPLIT_LEGS)."""
+    count = SPLIT_LEGS.get(name, 0)
+    return (name, *(f"{name} ({leg}/{count})" for leg in range(1, count + 1)))
 
 
 def leg_of(job_name, name: str) -> bool:
@@ -6999,6 +7010,25 @@ def may_hold(suites: SuiteChecks, runs: list[dict], index: int, name: str, verdi
     return found is None or bool(found & VERDICTS if verdict else found)
 
 
+# A coalesced base window starves the base search (2026-12-16, cmux#85520 at cc367499, cmux#85647, #85538, #85536,
+# #85588). cmux-next-base-linux.yml runs one base-linux run per 20-minute window (base-coalesce.yml): every later push
+# of the window still starts a run, whose gate job passes and whose legs skip in seconds, and a push that waits is
+# replaced (cancelled) before any leg starts. feat-cmux-next took a push a minute, so of its 40 newest runs about 34
+# ran no leg (24 coalesced, 10 pending or replaced) and the 3 that did were still running. base_verdicts asked the check
+# suite about a split check's runs under no name (its legs carry 'NAME (I/N)', not the name the suite is asked for), so
+# it read every one of those job lists, spent the judgement's CALL_JOB_READS on them, and every 'pr pipeline / linux'
+# red, the base's own included, stopped as "base-run search stopped at its read cap with runs unread", retried every
+# 10 min and never judged: no PR that fixed one base red could land past the others. Now a split check's suites are
+# asked under each name it can carry (split_check_names), and a run none of whose names has a verdict costs no job
+# read, as an unsplit check's already did. A suite that cannot be read is read over REST as before; nothing is excused
+# by this, it only finds the base verdict the per-test comparison needs.
+# Detector: tests/test_base_red_excuse.py PipelineLinuxBaseVerdict.test_coalesced_base_runs_cost_no_job_read.
+def split_may_hold(suites: SuiteChecks, runs: list[dict], index: int, name: str) -> bool:
+    """Whether RUNS[INDEX] can hold a verdict for split base check NAME under any name it carries (split_check_names):
+    False only when its check suite was read under every one of them and none has a verdict."""
+    return any(may_hold(suites, runs, index, check, verdict=True) for check in split_check_names(name))
+
+
 def cancelled_tier_without_verdict(suites: SuiteChecks, runs: list[dict], index: int, name: str) -> bool:
     """Whether RUNS[INDEX] is a cancelled base tier run whose check suite shows no verdict for job NAME: passed over
     before it counts toward a job-list limit (never_carries' note)."""
@@ -8081,7 +8111,8 @@ def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", 
                                                                                               name)):
             continue
         if base_jobs.get(candidate_run["id"]) is None:
-            if not split and not may_hold(suites, runs, index, name, verdict=True):
+            if not (split_may_hold(suites, runs, index, name) if split
+                    else may_hold(suites, runs, index, name, verdict=True)):
                 continue  # its suite has no verdict for NAME: no job read, so none counted (the sweep limit's note)
             listed = budgeted_run_jobs(repo, candidate_run, github, workflow, name, job_reads,
                                        reserve=CALL_JOB_READS - search_reads(name))

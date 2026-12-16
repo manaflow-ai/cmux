@@ -4802,6 +4802,74 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
             self.judge(self.split_base((SINGLE_SIZE,), {}, running=(2,)))
 
+    def test_coalesced_base_runs_cost_no_job_read(self):
+        # cmux#85520 at cc367499 (2026-12-16): base-coalesce.yml gives cmux-next-base-linux.yml one run with legs per
+        # 20-minute window; every other push's run only passes its gate (legs skipped) or waits and is replaced.
+        # 34 such runs sat above the one run whose legs ran, so a search that read each one's job list stopped at
+        # CALL_JOB_READS ("incomplete") on every retry, and no 'pr pipeline / linux' red was ever judged, the base's
+        # own included. Their check suites show no leg verdict: passed over with no job read, the base verdict is
+        # found and the reds are judged test by test.
+        gh = self.split_base((SINGLE_SIZE, PERSISTED), {1: (PERSISTED,), 3: (SINGLE_SIZE,)})
+        gh.pushed_runs[0]["check_suite_node_id"] = "CS_40"
+        idle = []
+        for n in range(34):
+            run_id = 100 + n
+            coalesced = n % 3 != 0
+            idle.append({"id": run_id, "event": "push", "head_branch": "feat-cmux-next",
+                         "status": "completed" if coalesced or n % 2 else "pending",
+                         "conclusion": "success" if coalesced else ("cancelled" if n % 2 else None),
+                         "head_sha": f"{run_id:040x}", "check_suite_node_id": f"CS_{run_id}",
+                         "created_at": f"2026-11-26T1{n // 60}:{n % 60:02d}:00Z"})
+            if coalesced:
+                gh.jobs[1000 + n] = dict(failed_job(1000 + n, run_id, f"{run_id:040x}", "coalesce / coalesce", "gate"),
+                                         conclusion="success")
+                gh.jobs[2000 + n] = dict(failed_job(2000 + n, run_id, f"{run_id:040x}", "matrix.name", "legs"),
+                                         conclusion="skipped")
+        gh.pushed_runs = list(reversed(idle)) + gh.pushed_runs
+        asked = []
+
+        def graphql(args, *, repo=None):
+            query = next(arg for arg in args if arg.startswith("query="))
+            name = next(arg for arg in args if arg.startswith("name="))[len("name="):]
+            asked.append(name)
+            return json.dumps({"data": {"nodes": [
+                {"id": f"CS_{run}", "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [
+                    {"conclusion": (job["conclusion"] or "").upper() or None} for job in gh.jobs.values()
+                    if job["run_id"] == int(run) and job["name"] == name]}}
+                for run in re.findall(r'"CS_(\d+)"', query)]}})
+
+        gh.run = graphql
+        with tempfile.TemporaryDirectory() as kept, unittest.mock.patch.dict(os.environ, {excuse.JOBS_CACHE_ENV: kept}):
+            text = self.judge(gh)
+        self.assertIn(f"excused '{PIPELINE_LINUX}'", text)
+        self.assertIn("run 40", text)
+        read = [route for route in gh.routes if "/actions/runs/" in route and "/jobs?" in route
+                and int(route.split("/actions/runs/", 1)[1].split("/", 1)[0]) >= 100]
+        self.assertEqual(read, [])  # no idle run's job list was read
+        self.assertEqual(set(excuse.split_check_names(BASE_LINUX)) - set(asked), set())
+        # The same window with a red the base legs do not share still blocks, test by test: nothing is excused for
+        # want of evidence, only found.
+        gh.logs[1] = linux_log(PIPELINE_LINUX, SINGLE_SIZE, PERSISTED)
+        del gh.jobs[41], gh.logs[41]
+        gh.jobs[41] = dict(failed_job(41, 40, PUSHED_BASE_SHA, f"{BASE_LINUX} (1/4)", LINUX_STEP), conclusion="success")
+        gh.jobs[41]["steps"][2]["conclusion"] = "success"
+        gh.logs[41] = log(f"{BASE_LINUX} (1/4)", LINUX_STEP, "OK")
+        with tempfile.TemporaryDirectory() as kept, unittest.mock.patch.dict(os.environ, {excuse.JOBS_CACHE_ENV: kept}):
+            with self.assertRaisesRegex(excuse.Refused, "pass or do not run on feat-cmux-next run 40: "
+                                        "test_repo_registry_is_clean"):
+                self.judge(gh)
+
+    def test_split_legs_match_the_base_workflow(self):
+        # SPLIT_LEGS is what the check-suite read asks under (split_check_names): the legs cmux-next-base-linux.yml runs.
+        yaml = excuse.yaml_module()
+        doc = yaml.safe_load((excuse.WORKFLOWS / "cmux-next-base-linux.yml").read_text())
+        names = [leg.get("name") for job in doc["jobs"].values() if isinstance(job, dict)
+                 for leg in ((job.get("strategy") or {}).get("matrix") or {}).get("include") or []]
+        for check, count in excuse.SPLIT_LEGS.items():
+            self.assertEqual(sorted(name for name in names if excuse.leg_of(name, check) and name != check),
+                             sorted(excuse.split_check_names(check)[1:]), check)
+            self.assertEqual(len(excuse.split_check_names(check)), count + 1)
+
     def test_split_base_checks_prove_headers_per_leg(self):
         # Base run 47993878160's jobs repeat step numbers and have nested Run headers. The joined job's workflow
         # metadata cannot prove their ownership, but the individual matrix jobs can.
