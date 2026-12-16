@@ -30,19 +30,6 @@ pub(super) struct SteerNow {
     /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
     /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
     pub(super) successors: std::collections::VecDeque<(String, String)>,
-    /// Active Antigravity (`agy acp`) prompt-to-steer handoffs for one turn (`steer_end.rs`).
-    pub(super) handoff: HandoffSteer,
-}
-
-/// Active Antigravity (`agy acp`) prompt-to-steer handoffs for one turn (`steer_end.rs`).
-/// When a mid-turn `session/prompt` arrives, `agy acp` resolves the previous prompt immediately
-/// with `end_turn` and keeps the running turn open under the newest prompt until the turn ends.
-#[derive(Default)]
-pub(super) struct HandoffSteer {
-    pub(super) turn_id: String,
-    pub(super) next_gen: u64,
-    pub(super) live: std::collections::BTreeSet<u64>,
-    pub(super) fallback: Option<Value>,
 }
 
 pub struct Session {
