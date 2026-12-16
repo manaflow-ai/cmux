@@ -1834,6 +1834,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 replayRows = nil
                 replayRowsEpoch &+= 1
                 placeAwaitsRows = false
+                reportOverdue = false
                 rebuildAwaitsReport = false
                 olderFetchOut = false
                 let held = !model.isTUI && document != nil && gestureOwnsPage && scroll.isInteracting
@@ -2431,6 +2432,33 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             placeAwaitsRows = true
             return
         }
+        let total = scrollbar.total
+        // The reader's rows, by their own text, in the rows read for this replay.
+        var byText: (anchor: TerminalScrollModel.Anchor, rowsRead: Int)?
+        if let rebuild, let mark = readingMark, !model.isTUI, cell.height > 0 {
+            let reader = rowReader
+            // (Looked at, not taken: a place that waits for the next report looks in them again.)
+            let screen = replayRows.flatMap { $0.back ? $0.rows : nil }
+            let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
+            if let hit = measured("place-find", { placed.find(totalRows: total, rowText: { row in
+                if let screen, row < screen.count { return screen.rows[row] }
+                return reader.text(TerminalAbsoluteRow(row))
+            }) }), hit.byText {
+                byText = (hit.anchor, screen?.count ?? -1)
+            } else if !late, !reportOverdue, let screen, screen.count > total {
+                // The terminal holds rows the count at hand leaves out: that count was taken inside
+                // the replay and is heard after its last batch (reports come from the renderer's
+                // thread, in no order with the feed's batches; the rows were read behind the last
+                // batch, so they count every row of the replay). The reader's rows are past the
+                // count, and the rows counted from the end would be counted from the wrong end: a
+                // page flung up from the newest rows went 247 rows further up mid-deceleration
+                // (2,175 rows -> 3,928 of the replay's 4,175). The replay's own report is the next
+                // one; the rows read stay for it, and `armReportFallback` ends the wait if none comes.
+                probeNote("a report from inside the replay (\(total) of \(screen.count) rows): the rows wait for the next one")
+                return
+            }
+            _ = takeReplayRows()
+        }
         rebuildAwaitsReport = false
         readingMarkAwaitsReport = false
         guard let rebuild else { return }
@@ -2444,28 +2472,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             updateDocument()
             return
         }
-        let total = scrollbar.total
-        // By the distance from the end, then by the rows' own text. Every row of the replay is
-        // read once (the whole-screen read, as `restoreReadingMark` reads it: a row read alone is
-        // addressable only near the screen, and a reader is seldom there).
+        // By the distance from the end, or where their text was found.
         var rowShift = total - rebuild.total
         var found = "by the end"
-        if let mark {
-            let reader = rowReader
-            let screen = takeReplayRows()
-            let placed = rebuild.olderRows ? mark.rebased(totalRows: total) : mark
-            if let hit = measured("place-find", { placed.find(totalRows: total, rowText: { row in
-                if let screen, row < screen.count { return screen.rows[row] }
-                return reader.text(TerminalAbsoluteRow(row))
-            }) }), hit.byText {
-                // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
-                rowShift = hit.anchor.row - (rebuild.readerRow ?? mark.row)
-                found = "by text"
-                #if DEBUG
-                probePlaced = (Array(mark.rows[mark.anchorIndex..<min(mark.rows.count, mark.anchorIndex + TerminalReadingMark.length)]),
-                               hit.anchor.row, screen?.count ?? -1, total)
-                #endif
-            }
+        if let byText, let mark {
+            // (From the row marked at this reset: a mark kept from an earlier restore has that one's.)
+            rowShift = byText.anchor.row - (rebuild.readerRow ?? mark.row)
+            found = "by text"
+            #if DEBUG
+            probePlaced = (Array(mark.rows[mark.anchorIndex..<min(mark.rows.count, mark.anchorIndex + TerminalReadingMark.length)]),
+                           byText.anchor.row, byText.rowsRead, total)
+            #endif
         }
         let offsetBefore = scrollView.contentOffset.y
         let topRow = rebuild.document.row(atContentY: max(0, offsetBefore), cellHeight: cell.height)
@@ -2535,9 +2552,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// idle terminal sends no other: the rows are placed with the count at hand then. Without
     /// this the place waited for the held frame's cap (1.5 s).
     private func armReportFallback() {
+        reportOverdue = false
+        // (This replay's own: a reset since then has its replay and its fallback to come.)
+        let epoch = replayRowsEpoch
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            guard let self, !self.replayGate.isReplaying else { return }
+            guard let self, !self.replayGate.isReplaying, self.replayRowsEpoch == epoch else { return }
             self.judgeOlderFetch()
+            self.reportOverdue = true
             if self.rebuildAwaitsReport {
                 self.probeNote("no report after the replay: rows placed with the count at hand")
                 self.placeRebuiltRows()
@@ -2548,6 +2569,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
         }
     }
+
+    /// The fallback's time is up: a place no longer waits for the replay's own report (`placeRebuiltRows`).
+    private var reportOverdue = false
 
     /// The replay's rows as text, for the search that puts a reader back on theirs: read off the
     /// main thread (`TerminalSurfaceView.readScreenRows`). Nil: not asked for since the reset.
