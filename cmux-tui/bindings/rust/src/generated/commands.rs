@@ -44,6 +44,31 @@ pub type AddTabsToTabGroupResult = T::TabGroupOutcome;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApiDescribeRequest {
+    pub method: String,
+}
+
+#[rustfmt::skip]
+pub type ApiDescribeResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiListRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiListResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ApiLlmsRequest {
+}
+
+#[rustfmt::skip]
+pub type ApiLlmsResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ApplyLayoutRequest {
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub cols: Optional<u16>,
@@ -1832,6 +1857,14 @@ pub struct DeleteWorkspaceGroupRequest {
 
 #[rustfmt::skip]
 pub type DeleteWorkspaceGroupResult = T::JsonValue;
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DescribeApiRequest {
+}
+
+#[rustfmt::skip]
+pub type DescribeApiResult = T::JsonValue;
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4707,6 +4740,18 @@ impl CmuxClient {
         self.execute(&ADD_TABS_TO_TAB_GROUP_METADATA, &request)
     }
 
+    pub fn api_describe(&mut self, request: ApiDescribeRequest) -> Result<ApiDescribeResult> {
+        self.execute(&API_DESCRIBE_METADATA, &request)
+    }
+
+    pub fn api_list(&mut self, request: ApiListRequest) -> Result<ApiListResult> {
+        self.execute(&API_LIST_METADATA, &request)
+    }
+
+    pub fn api_llms(&mut self, request: ApiLlmsRequest) -> Result<ApiLlmsResult> {
+        self.execute(&API_LLMS_METADATA, &request)
+    }
+
     pub fn apply_layout(&mut self, request: ApplyLayoutRequest) -> Result<T::ApplyLayoutResult> {
         self.execute(&APPLY_LAYOUT_METADATA, &request)
     }
@@ -5292,6 +5337,10 @@ impl CmuxClient {
 
     pub fn delete_workspace_group(&mut self, request: DeleteWorkspaceGroupRequest) -> Result<DeleteWorkspaceGroupResult> {
         self.execute(&DELETE_WORKSPACE_GROUP_METADATA, &request)
+    }
+
+    pub fn describe_api(&mut self, request: DescribeApiRequest) -> Result<DescribeApiResult> {
+        self.execute(&DESCRIBE_API_METADATA, &request)
     }
 
     pub fn detach_attached_view(&mut self, request: DetachAttachedViewRequest) -> Result<DetachAttachedViewResult> {
