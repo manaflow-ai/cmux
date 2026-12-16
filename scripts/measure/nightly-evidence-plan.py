@@ -12,6 +12,11 @@ step outputs to replay the input comparison independently.
 The plan assumes a rebuild when the snapshot cannot establish reuse. A verified
 DMG missing its notary reference needs evidence lookup first.
 
+Use --comparison FILE.json to audit a saved v1 publication comparison for the
+same candidate. This reports the next evidence check separately from would_run,
+which remains the pre-build estimate. A comparison cannot fill a missing local
+file, supply a verification result or establish the digest tool revision.
+
 For the compiled iPhone host, save the resolver's source key as source=...
 and builder-key's key=... and toolchain=... together in DIR/host.env. Supply
 the expected --toolchain hash and the restored DIR/.nightly-mobile-host/.
@@ -55,9 +60,13 @@ def inspect(check, *args):
         return dict(status="invalid", reason=str(error))
 
 
-@functools.lru_cache(None)
 def digest(sha):
     require(isinstance(sha, str) and shadow.SHA.fullmatch(sha), "expected full commit SHA")
+    return commit_digest(sha)
+
+
+@functools.lru_cache(None)
+def commit_digest(sha):
     require(inputs.git("cat-file", "-t", sha).strip() == "commit", "expected a commit")
     # The digest reader tolerates absent blobs while walking old history.
     # Here they could hide a CI dependency, so fail closed on partial snapshots.
@@ -83,12 +92,12 @@ def app_output(root, key):
             "expected arm64 NIGHTLY bundle")
     require(digest(record["commit"]) == key, "producer digest differs")
     require(artifact(root / name) == record["bundle_sha256"], "DMG checksum")
+    output = dict(producer=record["commit"], bundle_name=name, bundle_sha256=record["bundle_sha256"])
     submission = record.get("notarization_submission_id")
     if submission is None:
-        return dict(status="missing", reason="notarization_submission_id", producer=record["commit"])
+        return dict(status="missing", reason="notarization_submission_id", **output)
     require(isinstance(submission, str) and submission.strip(), "notarization submission")
-    return dict(status="completed", producer=record["commit"], bundle_sha256=record["bundle_sha256"],
-                notarization_submission_id=submission)
+    return dict(status="completed", notarization_submission_id=submission, **output)
 
 
 def host_output(root, source, toolchain):
@@ -107,6 +116,52 @@ def host_output(root, source, toolchain):
     return dict(status="completed", key=receipt["key"])
 
 
+def check_attempt(run, attempt):
+    require(isinstance(run, str) and re.fullmatch("[1-9][0-9]{0,19}", run)
+            and type(attempt) is int and 1 <= attempt < 10**9, "invalid attempt")
+
+
+def publication(path, result, app):
+    """Check only the two terminal comparisons for an exact arm64 build."""
+    row = read_record(path)
+    plan, pick, real = (row.get(k) for k in ("plan", "shadow", "real"))
+    require(all(isinstance(obj, dict) for obj in (plan, pick, real)), "incomplete comparison")
+    require(all(type(obj.get("schema")) is int and obj["schema"] == 1 for obj in (row, plan))
+            and plan.get("mode") == "observe" and row.get("comparison_target") == "publication"
+            and row.get("match") is True and row.get("match_by") == "bundle_sha256", "not a v1 publication match")
+    require(result["candidate"] == row.get("head") == plan.get("head") == pick.get("commit"),
+            "different landing")
+    key = result["app_input_digest"]
+    require(key == plan.get("app_input_digest") == pick.get("digest") == real.get("digest")
+            == digest(pick.get("built_commit")) == digest(real.get("source_commit")), "different inputs")
+    build, bundle = real.get("build"), real.get("bundle_sha256")
+    require(type(build) is int and 0 < build < 2**64 and all(type(n) is int and n == build for n in
+            (row.get("shadow_build"), plan.get("candidate_build"), plan.get("published_build")))
+            and pick.get("bundle_name") == f"cmux-nightly-next-macos-arm64-{build}.dmg", "different build")
+    require(isinstance(bundle, str) and shadow.DIGEST.fullmatch(bundle) and bundle == pick.get("bundle_sha256"),
+            "different bundle")
+    run, attempt = row.get("run_id"), row.get("run_attempt")
+    require(isinstance(run, str) and re.fullmatch("[1-9][0-9]{0,19}", run), "invalid run")
+    if "run_attempt" in row:
+        check_attempt(run, attempt)
+    if "skip_unchanged" in result and (attempt is not None or "run_id" in result):
+        require((run, attempt) == (result.get("run_id"), result.get("run_attempt")), "different workflow attempt")
+    submission = pick.get("notarization_submission_id")
+    if submission is not None:
+        require(isinstance(submission, str) and submission.strip(), "invalid notary reference")
+    action = "verify_artifact" if submission else "locate_notarization"
+    require(plan.get("next") == action, "unexpected next check")
+    if "producer" in app:
+        require((app["producer"], app["bundle_name"], app["bundle_sha256"], app.get("notarization_submission_id"))
+                == (pick["built_commit"], pick["bundle_name"], bundle, submission), "different local output")
+    if submission and app["status"] != "completed":
+        action = "locate_head_artifact"
+    elif submission and attempt is None:
+        action = "resolve_attempt"
+    return dict(run_id=run, run_attempt=attempt, next=action, built_commit=pick["built_commit"],
+                source_commit=real["source_commit"], build=build, bundle_sha256=bundle)
+
+
 def compare_decision(path, candidate, key):
     row = read_record(path)
     require(row.get("app_input_digest") == key, "different app digest, check CI overlay")
@@ -118,8 +173,7 @@ def compare_decision(path, candidate, key):
         result["skip_unchanged"] = row["skip_unchanged"]
         if "run_id" in row or "run_attempt" in row:
             run, attempt = row.get("run_id"), row.get("run_attempt")
-            require(isinstance(run, str) and re.fullmatch("[1-9][0-9]{0,19}", run)
-                    and type(attempt) is int and 1 <= attempt < 10**9, "invalid attempt")
+            check_attempt(run, attempt)
             result.update(run_id=run, run_attempt=attempt)
         if row.get("published_digest") is None:
             return dict(result, agrees_with_inputs=None)
@@ -148,6 +202,8 @@ def plan(args):
         result.update(compare_decision(args.decision, args.candidate, key))
 
     app = inspect(app_output, args.directory, key)
+    if args.comparison:
+        result["publication"] = publication(args.comparison, result, app)
 
     def mobile_output():
         source = host.source_key(args.candidate, "arm64")
@@ -173,6 +229,7 @@ def main():
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--decision", type=Path)
     parser.add_argument("--toolchain")
+    parser.add_argument("--comparison", type=Path)
     args = parser.parse_args()
     os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1")
     result = inspect(plan, args)

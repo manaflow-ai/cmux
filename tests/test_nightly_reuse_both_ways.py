@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import app_build_manifest  # noqa: E402
 import nightly_mobile_host_reuse as host  # noqa: E402
+import shadow_release_publisher as publisher  # noqa: E402
 import job_input_fingerprint as fingerprint  # noqa: E402
 from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, git, git_fixture_env  # noqa: E402
 
@@ -252,6 +253,61 @@ class EvidencePlan(NightlyFixture):
         self.assertEqual(plan["would_run"], [])
         decision.write_text(json.dumps(dict(row, run_attempt=True)))
         self.assertEqual(self.plan("--decision", decision, code=2)["status"], "invalid")
+
+    def comparison(self, head):
+        pick = publisher.pick([head], lambda _: self.digest, lambda _: self.manifest.read_bytes(), "")
+        real = dict(source_commit=head, digest=self.digest, build=7701, bundle_sha256=self.record["bundle_sha256"])
+        row = publisher.compare(pick, real, head, "77", "2026-01-01T00:00:00Z")
+        row.update(comparison_target="publication", plan=dict(
+            schema=1, mode="observe", head=head, app_input_digest=self.digest, candidate_build=7701,
+            published_build=7701, next="verify_artifact" if pick["notarization_submission_id"] else "locate_notarization"))
+        return row
+
+    def audit(self, row, *args, code=0):
+        path = self.store / "publication.json"
+        path.write_text(json.dumps(row))
+        return self.plan("--comparison", path, *args, code=code)
+
+    def test_publication_keeps_producer_and_requires_bytes_and_attempt(self):
+        landing = self.edit("docs/guide.md")
+        row = self.comparison(landing)
+        self.assertEqual(self.audit(row)["publication"]["next"], "resolve_attempt")
+        row["run_attempt"] = 2
+        audit = self.audit(row)["publication"]
+        self.assertEqual((audit["built_commit"], audit["source_commit"]), (self.original, landing))
+        self.assertEqual((audit["next"], audit["run_attempt"]), ("verify_artifact", 2))
+        self.dmg.write_bytes(b"other")
+        damaged = self.audit(row)
+        self.assertEqual(damaged["app"]["status"], "invalid")
+        self.assertEqual(damaged["publication"]["next"], "locate_head_artifact")
+
+    def test_publication_with_no_notary_or_local_bytes_stops_before_verification(self):
+        self.manifest.write_text(json.dumps(dict(self.record, notarization_submission_id=None)))
+        row = self.comparison(self.original)
+        self.manifest.unlink()
+        self.dmg.unlink()
+        plan = self.audit(row)
+        self.assertEqual(plan["app"]["status"], "missing")
+        self.assertEqual(plan["publication"]["next"], "locate_notarization")
+        self.assertIsNone(plan["publication"]["run_attempt"])
+        row["plan"]["next"] = "verify_artifact"
+        self.assertEqual(self.audit(row, code=2)["status"], "invalid")
+
+    def test_reject_conflicting_publication_and_cross_attempt_join(self):
+        row = dict(self.comparison(self.original), run_attempt=1)
+        for patch in (dict(comparison_target="current_feed"), dict(schema=True), dict(match_by="build"),
+                      dict(plan=dict(row["plan"], candidate_build=7702)), dict(run_attempt=0),
+                      dict(real=dict(row["real"], source_commit=[])),
+                      dict(real=dict(row["real"], bundle_sha256="e" * 64))):
+            with self.subTest(patch=patch):
+                self.assertEqual(self.audit(dict(row, **patch), code=2)["status"], "invalid")
+        path = self.store / "decision.json"
+        path.write_text(json.dumps(dict(schema=1, mode="observe", head=self.original, app_input_digest=self.digest,
+                                        skip_unchanged=False, run_id="77", run_attempt=2)))
+        self.assertEqual(self.audit(row, "--decision", path, code=2)["status"], "invalid")
+        path.write_text(json.dumps(dict(schema=1, mode="observe", head=self.original, app_input_digest=self.digest,
+                                        skip_unchanged=False)))
+        self.assertEqual(self.audit(row, "--decision", path, code=2)["status"], "invalid")
 
     def test_incomplete_evidence_cannot_skip_work(self):
         self.manifest.write_text(json.dumps(dict(self.record, notarization_submission_id=None)))
