@@ -109,7 +109,7 @@ async fn a_mode_the_agent_refused_at_its_start_comes_back_at_the_next() {
     assert_eq!(s.read_meta(|m| m.mode_set_by_cmux.clone()).as_deref(), Some("full-access"));
     assert_eq!(s.read_meta(|m| m.mode_held.clone()), None);
     let last = sent(&hub, &s, "session/set_mode").last().cloned().unwrap();
-    assert_eq!(last["modeId"], "auto", "Auto again once offered");
+    assert_eq!(last["modeId"], "accept-edits", "its backing mode again once offered");
 }
 
 /// The person's pick while a mode is held wins: the hold ends.
