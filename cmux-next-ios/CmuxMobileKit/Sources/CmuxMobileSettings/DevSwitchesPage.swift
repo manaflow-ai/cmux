@@ -21,7 +21,7 @@ struct DevSwitchesPage: View {
                 Button {
                     OnDeviceLinuxLauncher.shared.open()
                 } label: {
-                    SettingsLabel(verbatim: "Open Linux on This iPhone", symbol: "terminal")
+                    SettingsLabel(verbatim: "Open Linux on This iPhone", action: "terminal")
                 }
                 .accessibilityIdentifier("settings.devswitch.openOndeviceLinux")
             }
