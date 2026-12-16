@@ -70,6 +70,11 @@ struct RowMotion {
         if list.window == nil || !Motion.canAnimate(in: list) { list.settleOpenings() }
         passOver(in: list, from: old, to: layout)
         for (view, end) in leaving { view.closingEnd = end }
+        for view in folding {
+            if let row = old.row(for: view.key) {
+                list.geometryPass.foldingRows[ObjectIdentifier(view)] = (view, row.indentLevel)
+            }
+        }
         let opens = appearing.map(\.0.opens)
         let generations = leaving.map(\.0.reuseGeneration)
         list.rowMoves &+= 1
