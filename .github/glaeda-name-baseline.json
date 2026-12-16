@@ -11,7 +11,7 @@
   ".github/workflows/cmux-next.yml": 2,
   ".github/workflows/ios-review-gate.yml": 1,
   ".github/workflows/nightly-pr-build.yml": 2,
-  ".github/workflows/nightly.yml": 19,
+  ".github/workflows/nightly.yml": 7,
   ".github/workflows/pr-pipeline.yml": 1,
   ".github/workflows/punch-pair-staging.yml": 1,
   ".github/workflows/reload-build.yml": 1,
