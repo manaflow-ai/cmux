@@ -62,6 +62,17 @@ PREPARE_ONLY_TAG_SELECTOR = "b46ef6dfb19b8a02e7b416dbdacfa903e1483036"  # + #853
 PREPARE_ONLY_PRODUCERS = (
     "c4062f711162cfee4e66c1071066a08e8903dc08",  # + #85331/#85348/#85342 (feat-cmux-next b571c7317f09)
 )
+# Auto-synced reviewed producer tuples from feat-cmux-next (human review required on main).
+# sync-reviewed-release-producers:begin
+SYNCED_PRODUCERS = {
+    'd25cb3ceb28640dfe30d23f0bcc5b0eb90bb9e99': {  # feat-cmux-next b6b6347aa82f: feat(release): extract typed release and publish state machine (RFD 0026) (#85623)
+        '.github/workflows/release.yml': 'd25cb3ceb28640dfe30d23f0bcc5b0eb90bb9e99',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
+        '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
+    },
+}
+# sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
     BLOBS[PRODUCER]: BLOBS,
     TAG_ROUTE[PRODUCER]: TAG_ROUTE,
@@ -91,6 +102,7 @@ REVIEWED_PRODUCERS = {
         }
         for workflow_sha in PREPARE_ONLY_PRODUCERS
     },
+    **SYNCED_PRODUCERS,
 }
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
