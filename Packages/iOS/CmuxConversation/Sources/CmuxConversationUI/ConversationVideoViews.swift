@@ -2,6 +2,7 @@
 import AVKit
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxSpinner
 import UIKit
 
 enum ConversationVideoStrings {
@@ -109,7 +110,7 @@ final class ComposerVideoBadge: UIView {
 final class ComposerVideoProgress: UIView {
     private let track = CAShapeLayer()
     private let ring = CAShapeLayer()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let spinner = CmuxSpinnerView(side: 20)
 
     /// 0...1; negative while unknown (the spinner shows).
     var fraction: Double = -1 {
@@ -176,7 +177,7 @@ final class ConversationVideoOverlay: UIView {
     private let backdrop = CALayer()
     private let tint = CALayer()
     private let play = CAShapeLayer()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let spinner = CmuxSpinnerView(side: 20)
     private var backdropKey: BackdropKey?
 
     private struct BackdropKey: Equatable {
