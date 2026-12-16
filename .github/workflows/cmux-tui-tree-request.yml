@@ -130,13 +130,6 @@ jobs:
             if git rev-parse --git-dir >/dev/null 2>&1; then
               git reset -q --hard HEAD
             fi
-            if ! git config --bool core.sparseCheckout | grep -qx true; then
-              git sparse-checkout disable 2>/dev/null || true
-              # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-              if git rev-parse --git-dir >/dev/null 2>&1; then
-                git reset -q --hard HEAD
-              fi
-            fi
           fi
 
       - name: Check the commit is on feat-cmux-next
@@ -505,6 +498,20 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout: scripts/ci
+      # The owned build lanes (cmux-need-l, cmux-need-xl) reuse the workspace: an earlier job left tracked
+      # files missing there (run 44398113924), so write HEAD's files again. This checkout is sparse: it keeps its set.
+      - name: Repair a reused self-hosted checkout
+        if: runner.os == 'Linux'
+        # The checkout above may fail (continue-on-error); a repair of what it left never fails the job.
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
+          fi
       - name: Mint the CI pool's tokens
         continue-on-error: true
         timeout-minutes: 1

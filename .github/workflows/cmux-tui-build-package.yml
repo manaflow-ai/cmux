@@ -279,6 +279,19 @@ jobs:
           sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           sparse-checkout-cone-mode: true
 
+      # The owned build lanes (cmux-need-l, cmux-need-xl) reuse the workspace: an earlier job left tracked
+      # files missing there (run 44398113924), so write HEAD's files again. This checkout is sparse: it keeps its set.
+      - name: Repair a reused self-hosted checkout
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
+          fi
+
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -2777,6 +2790,19 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
+
+      # The owned build lanes (cmux-need-l, cmux-need-xl) reuse the workspace: write HEAD's files again after a
+      # checkout that served (run 44398113924); a stalled one is retried below and repaired after the retry.
+      - name: Repair a reused self-hosted checkout
+        if: runner.os == 'Linux' && steps.checkout.outcome == 'success'
+        shell: bash
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            git sparse-checkout disable 2>/dev/null || true
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
+          fi
 
       # Pool runners' fetches from github.com stall ("Operation too slow. Less than 1 bytes/sec", "RPC
       # failed; curl 28", a blob:none checkout's "could not fetch ... from promisor remote"), which
