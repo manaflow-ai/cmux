@@ -35,6 +35,8 @@ cmux chat --on here --harness cloud-v2 --model claude/particle-ai/particle-1 --i
 
 To keep prompts and replies out of inference transcripts, leave ZDR on. For --inference-mode, use free_zdr for a limited trial if offered, or zdr to use an eligible plan or prepaid credits. ZDR leaves your regular chat history intact. Start a new chat whenever you change modes.
 
+Older Cloud chats may have no saved privacy choice. To use Free · Non-ZDR, start a new chat without copying the old conversation. Changing the setting won’t share that history.
+
 ## Fork a conversation
 
 A fork copies the conversation so you can try another path. Fork to the right, left, above, below, a new column on either side, a new row, a new tab, a new workspace, or a new window.

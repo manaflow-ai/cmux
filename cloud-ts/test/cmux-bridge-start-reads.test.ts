@@ -29,6 +29,7 @@ let admitAnswer: () => Response = () => Response.json({ ok: true });
 let harnessDelay = SLOW;
 let harnessesAnswered = 0;
 let inferenceOffers: Json[] = [];
+let optedIn = false;
 /** What the plan's answer waits for, when a test sets it. */
 let admitGate: (() => Promise<void>) | undefined;
 /** How many times the bridges ran gh. */
@@ -53,7 +54,8 @@ beforeAll(() => {
       }
       const body = req.method === "GET" ? undefined : ((await req.json().catch(() => ({}))) as Json);
       calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body });
-      if (url.pathname === "/v1/model-route/inference") return Response.json({ offer: inferenceOffers });
+      if (url.pathname === "/v1/model-route/inference")
+        return Response.json({ state: "included", included: { plan: "free" }, retention: { active: optedIn }, offer: inferenceOffers });
       if (url.pathname === "/v1/harnesses") {
         await sleep(harnessDelay);
         harnessesAnswered++;
@@ -84,7 +86,7 @@ afterAll(() => {
   removeDir(dir);
 });
 
-function bridge(name: string, o: { loginMs?: number; env?: Record<string, string> } = {}) {
+function bridge(name: string, o: { loginMs?: number; env?: Record<string, string>; keyless?: boolean } = {}) {
   let cmux!: RpcPeer;
   const peer = new RpcPeer((line) => queueMicrotask(() => cmux.feed(line)));
   cmux = new RpcPeer((line) => queueMicrotask(() => peer.feed(line)));
@@ -100,6 +102,7 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
     statePath,
     modelLogin: async () => {
       logins.push(performance.now());
+      if (o.keyless) return undefined;
       await sleep(o.loginMs ?? SLOW);
       return { env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-secret-login" } };
     },
@@ -241,6 +244,28 @@ for (const [name, model, confirmAt, expected] of [
     }
   });
 }
+
+test("only a fresh keyless chat can inherit the opted-in Free default", async () => {
+  for (const scenario of ["fresh", "restored", "no-consent", "own-login", "credit-only"] as const) {
+    calls = [];
+    optedIn = scenario !== "no-consent";
+    inferenceOffers = [{ agent: "claude", model: "particle/shared", inference_mode: "free", preselect: "no_login", credits_required: scenario === "credit-only" }];
+    const x = bridge(`particle-default-${scenario}`, { keyless: scenario !== "own-login" });
+    try {
+      const sessionId = await x.open();
+      const text = scenario === "restored" ? '<restored_transcript note="restored">private history</restored_transcript>' : "hello";
+      void x.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+      await until(created);
+      if (scenario === "fresh") expect(created()!.body).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+      else expect(created()!.body).not.toHaveProperty("inferenceMode");
+      if (scenario === "own-login") expect(created()!.body).toHaveProperty("credentials");
+    } finally {
+      x.b.close();
+      inferenceOffers = [];
+      optedIn = false;
+    }
+  }
+}, 30_000);
 
 test("a start the plan refuses makes no thread, and its folder and login are dropped", async () => {
   calls = [];

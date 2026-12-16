@@ -247,9 +247,10 @@ export type StartStage = "machine" | "clone" | "folder" | "harness";
 /** A chat's inference restriction, including the context it carries into a fork. */
 export type InferenceMode = "free" | "free_zdr" | "zdr";
 export const isInferenceMode = (mode: unknown): mode is InferenceMode => mode === "free" || mode === "free_zdr" || mode === "zdr";
-// A selection constrains both billing and retention. A missing field on an older client keeps the prior choice.
+// A missing field on an older client keeps the prior choice. History with no recorded
+// choice can contain ZDR turns, so only a fresh chat may opt into sharing it.
 export const changesInferenceMode = (prior?: InferenceMode, selected?: InferenceMode) =>
-  prior !== undefined && selected !== undefined && prior !== selected;
+  selected !== undefined && prior !== selected && (prior !== undefined || selected === "free");
 export const NEW_INFERENCE_CHAT = "Start a new chat to change the inference mode.";
 export type ThreadInfo = {
   id: string;

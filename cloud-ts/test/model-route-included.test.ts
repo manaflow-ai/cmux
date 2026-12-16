@@ -198,7 +198,7 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect(seen.map((s) => s.body.model)).toEqual(["anthropic/claude-opus-5.5", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "particle-ai/particle-1"]);
     // As the person: their own cmux token, at the router's Messages path.
     expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/v1/messages")).toBe(true);
-    expect(seen.every((s) => s.mode === null)).toBe(true);
+    expect(seen.every((s) => s.mode === "plan_zdr")).toBe(true);
     // Each call names the chat's reasoning level, which the router lets win over the request's own: none picked is
     // the model's default, and a level picked mid-chat is on the next call.
     expect(seen.every((s) => s.effort === "default")).toBe(true);
@@ -227,17 +227,26 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect((await fromMachine(thread!, "claude-haiku-4-5")).stdout).toContain('"model":"particle-ai/particle-1"');
     plan.byDefault = undefined;
 
-    // A shared-only deployment has no default_model. Its picker and agent aliases must still reach the same model.
+    // Changing the account's offer cannot share this unmarked chat's earlier paid ZDR turns.
     plan.sharedOnly = true;
     try {
       const shared = await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json();
       expect(shared).toMatchObject({ default: { model: "particle-ai/particle-1", tier: "retained", consent_needed: false } });
-      for (const alias of ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"])
-        expect((await fromMachine(thread!, alias)).stdout).toContain('"model":"particle-ai/particle-1"');
-      expect(seen.slice(-3).map((s) => s.mode)).toEqual(["free", "free", "free"]);
-      expect((await threadsOf(token))[0]?.inferenceMode).toBe("free");
+      const before = seen.length;
+      for (const alias of ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"]) {
+        const refused = await fromMachine(thread!, alias);
+        expect(refused.stdout).toContain("Start a new chat");
+        expect(refused.stdout.trim().endsWith("400")).toBe(true);
+      }
+      const client = new CloudClient({ baseUrl: app.url, token });
+      const change = { model: "particle-ai/particle-1", inferenceMode: "free" as const };
+      await expect(client.configure(thread!.id, change)).rejects.toThrow("Start a new chat");
+      await expect(client.createThread({ agent: "echo", forkSourceThreadId: thread!.id, ...change })).rejects.toThrow("Start a new chat");
+      expect(seen).toHaveLength(before);
+      expect((await client.thread(thread!.id)).inferenceMode).toBeUndefined();
     } finally {
       plan.sharedOnly = false;
+      await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json();
     }
 
     // The month's credits used up: the router's 402 reaches the harness as it is, with its words.

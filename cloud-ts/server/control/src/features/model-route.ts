@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AgentKind, Ext, MachineInfo, Principal, ThreadInfo } from "@cloud-ts/protocol";
-import { newId } from "@cloud-ts/protocol";
+import { NEW_INFERENCE_CHAT, newId } from "@cloud-ts/protocol";
 import type {
   AccountTokenResult,
   AccountTokenUpdate,
@@ -710,7 +710,7 @@ export function modelRoute(): ModelRouteFeature {
    * does not know, so the level picked for the chat (the thread's `effort`) cannot arrive in its request. With none
    * picked the model runs at its own default. Whatever the machine sent in this header is replaced.
    */
-  const includedHeaders = (h: Headers, thread: ThreadInfo | null, mode?: ThreadInfo["inferenceMode"]): Headers => {
+  const includedHeaders = (h: Headers, thread: ThreadInfo | null, mode?: ThreadInfo["inferenceMode"] | "plan_zdr"): Headers => {
     h.set(MODEL_ROUTE_EFFORT_HEADER, thread?.effort || "default");
     // A machine cannot override the route, including by supplying its own header.
     if (mode) h.set(MODEL_ROUTE_INFERENCE_HEADER, mode);
@@ -761,12 +761,18 @@ export function modelRoute(): ModelRouteFeature {
       // The router names models `vendor/model`: a Claude harness's model is named its way.
       const pinnedModel = thread?.inferenceMode && thread.model?.includes("/") ? thread.model : undefined;
       const inc = source === "included" && !pinnedModel ? await includedOf(thread?.createdBy) : undefined;
-      // Without a scoped choice the router can spend credits. Only a confirmed paid plan may use its default.
-      if (source === "included" && api.metered && !thread?.inferenceMode && !inc?.freeMode && !inc?.paidPlan)
-        return routeError(family, 503, "api_error", "The included model route could not be confirmed. Try again.");
-      // Pin a legacy free chat on the first call too. Future reads can change after a trial ends or consent changes.
-      if (thread && api.metered && inc?.freeMode && !thread.inferenceMode) ctx.control.updateThread(thread.id, { inferenceMode: inc.freeMode });
-      const inferenceMode = thread?.inferenceMode ?? inc?.freeMode;
+      // Today's preference cannot tell us whether an older chat contains ZDR turns.
+      // Never send its history on a shared route. A free trial can only narrow its use.
+      if (source === "included" && api.method === "POST" && !thread?.inferenceMode) {
+        if (inc?.freeMode === "free") return routeError(family, 400, "invalid_request_error", NEW_INFERENCE_CHAT);
+        if (!inc?.freeMode && !inc?.paidPlan)
+          return routeError(family, 503, "api_error", "The included model route could not be confirmed. Try again.");
+        if (thread && api.metered && inc?.freeMode === "free_zdr") ctx.control.updateThread(thread.id, { inferenceMode: inc.freeMode });
+      }
+      const inferenceMode = thread?.inferenceMode ?? (inc?.freeMode === "free_zdr" ? "free_zdr" : undefined);
+      // The platform rechecks the plan at admission. A concurrent downgrade must not
+      // turn an unmarked chat into a prepaid request, even if the wallet has funds.
+      const requestMode = inferenceMode ?? (inc?.paidPlan ? "plan_zdr" : undefined);
       // A scoped selection applies to the harness's alias and background calls too. The machine cannot
       // redirect an explicitly selected Particle chat to a paid default or a different provider.
       const selected = inferenceMode && thread?.model?.includes("/") ? thread.model : undefined;
@@ -783,7 +789,7 @@ export function modelRoute(): ModelRouteFeature {
       try {
         up = await (source === "included" ? includedFetch : fetch)(upstreamUrl(ctx.env, cred, api.path, rc.url.search), {
           method: req.method,
-          headers: source === "included" ? includedHeaders(upstreamHeaders(req.headers, cred), thread, inferenceMode) : upstreamHeaders(req.headers, cred),
+          headers: source === "included" ? includedHeaders(upstreamHeaders(req.headers, cred), thread, requestMode) : upstreamHeaders(req.headers, cred),
           body,
           signal: abort.signal,
           redirect: "manual",

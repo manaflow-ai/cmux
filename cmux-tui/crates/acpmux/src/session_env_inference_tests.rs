@@ -154,9 +154,23 @@ fn protected_history_cannot_be_switched_to_sharing_even_through_another_provider
                 assert_eq!(forked, parent);
                 let mut requested = Env::from([(KEY.into(), "free".into())]);
                 assert!(fork(prior, harness, &mut requested).is_err());
-                fork(&Env::new(), harness, &mut requested).unwrap();
-                assert_eq!(stored(&requested), Some("free"));
+                assert!(fork(&Env::new(), harness, &mut requested).is_err());
             }
+        }
+    }
+}
+
+#[test]
+fn inference_mode_allows_shared_forks_only_from_shared_history() {
+    for harness in ["cmux", "cmux-models", CLOUD_V2_PROFILE] {
+        let shared = Env::from([(KEY.into(), "free".into())]);
+        let mut child = shared.clone();
+        fork(&shared, harness, &mut child).unwrap();
+        assert_eq!(child, shared);
+        for mode in ["free_zdr", "zdr"] {
+            let mut private = Env::from([(KEY.into(), mode.into())]);
+            fork(&Env::new(), harness, &mut private).unwrap();
+            assert_eq!(stored(&private), Some(mode));
         }
     }
 }

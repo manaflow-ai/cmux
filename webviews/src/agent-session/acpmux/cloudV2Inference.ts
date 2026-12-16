@@ -205,9 +205,9 @@ export function includedNeedsConsent(tiers: InferenceTiers | undefined, offer: I
 /** A private thread cannot contribute its history to the shared route, even after a separate account
  * agreement. A switch to a paid ZDR route also needs a new chat when the original choice was free. */
 export function needsNewInferenceChat(mode: IncludedOffer["inferenceMode"], offer: IncludedOffer): boolean {
-  if (!mode) return false;
+  // Older chats did not save a choice. They may already contain private messages.
   if (mode !== "free" && offer.tier === "retained") return true;
-  return !!offer.inferenceMode && mode !== offer.inferenceMode;
+  return !!mode && !!offer.inferenceMode && mode !== offer.inferenceMode;
 }
 
 export function expiredZdrChat(

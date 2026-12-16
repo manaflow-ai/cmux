@@ -140,6 +140,9 @@ test("a fork of a Cloud chat stays on its parent's machine, in its folder, and i
 
   const fork = await b.peer.request<{ sessionId: string; _meta: Json }>("session/fork", { sessionId: draft.sessionId, cwd: "/tmp", mcpServers: [] });
   expect(fork.sessionId).not.toBe(draft.sessionId);
+  // Neither the old unmarked chat nor its as-yet-unsent fork may relabel the history as shared.
+  for (const sessionId of [draft.sessionId, fork.sessionId])
+    await expect(b.peer.request("session/set_model", { sessionId, modelId: "echo/model-b", _meta: { acpmux: { inferenceMode: "free" } } })).rejects.toThrow("Start a new chat");
   const ran = await b.peer.request<Ran>("session/prompt", { sessionId: fork.sessionId, prompt: [{ type: "text", text: "and then?" }] });
   expect(ran.stopReason).toBe("end_turn");
   expect(machineOf(ran)).toBe(machine);

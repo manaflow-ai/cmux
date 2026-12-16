@@ -939,7 +939,9 @@ test("a protected thread never changes to a shared route or starts spending when
   expect(needsNewInferenceChat("zdr", shared)).toBe(true);
   expect(needsNewInferenceChat("free_zdr", { ...trialOffer, inferenceMode: "zdr" })).toBe(true);
   expect(needsNewInferenceChat("free_zdr", trialOffer)).toBe(false);
-  expect(needsNewInferenceChat(undefined, shared)).toBe(false);
+  expect(needsNewInferenceChat(undefined, shared)).toBe(true);
+  expect(needsNewInferenceChat(undefined, trialOffer)).toBe(false);
+  expect(needsNewInferenceChat("free", shared)).toBe(false);
 });
 
 test("an exhausted trial holds cmux sends but leaves forks on a personal login usable", () => {

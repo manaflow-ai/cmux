@@ -102,10 +102,10 @@ pub(crate) fn inherited(parent: &Env, to: &str) -> Env {
 }
 
 /// No pick may relabel a conversation's history, even after an intermediate fork
-/// to another provider. A new, empty chat can make a different choice.
+/// to another provider. An unmarked parent may contain older ZDR turns.
 pub(crate) fn fork(parent: &Env, to: &str, env: &mut Env) -> Result<(), RpcError> {
     if let Some(request) = stored(env)
-        && (!cmux_harness(to) || stored(parent).is_some_and(|prior| prior != request))
+        && (!cmux_harness(to) || stored(parent).map_or(request == "free", |prior| prior != request))
     {
         return Err(RpcError::invalid_params("Start a new chat to change the inference mode."));
     }

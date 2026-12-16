@@ -24,6 +24,7 @@ import { GITHUB_NS, type GithubProxyRequest } from "@cloud-ts/protocol/ext/githu
 import {
   MODEL_LOGIN_EVENT,
   type AccountTokenUpdate,
+  type InferenceStatus,
   MODEL_ROUTE_ACCOUNT_TOKEN,
   MODEL_ROUTE_NS,
 } from "@cloud-ts/protocol/ext/model-route";
@@ -652,8 +653,8 @@ export class Bridge {
     } catch (e) {
       // A deleted thread can be restored from its transcript only under its previous restriction.
       if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) {
+        if (changesInferenceMode(before.record.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
         if (before.record.inferenceMode) {
-          if (changesInferenceMode(before.record.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
           s.inferenceMode = before.record.inferenceMode;
           s.model ??= before.record.model;
           this.persist(s);
@@ -662,6 +663,7 @@ export class Bridge {
       }
       throw e;
     }
+    if (changesInferenceMode(thread.inferenceMode ?? before.record.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
     this.log(`rejoin: ${s.id} goes on in ${thread.id} (was ${before.id})`);
     Object.assign(s, { cwd: before.record.cwd, repo: before.record.repo, start: before.record.start, movedChat: before.record.movedChat, size: before.record.size });
     s.lastSeq = thread.lastSeq;
@@ -677,7 +679,7 @@ export class Bridge {
     return s;
   }
 
-  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string; inferenceMode?: SessionRecord["inferenceMode"]; creditsRequired?: boolean; prepaidZdr?: boolean }[] };
+  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string; inferenceMode?: SessionRecord["inferenceMode"]; creditsRequired?: boolean; prepaidZdr?: boolean; sharedDefault?: boolean }[] };
   /**
    * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
    * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
@@ -696,7 +698,8 @@ export class Bridge {
   }
 
   private async readIncludedOffers() {
-    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown; inference_mode?: unknown; credits_required?: unknown; prepaid_zdr?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const status = await this.client.call<InferenceStatus>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const said = status?.state === "unavailable" ? undefined : status;
     const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) =>
       typeof o.agent === "string" && typeof o.model === "string"
         ? [
@@ -704,6 +707,8 @@ export class Bridge {
               agent: o.agent,
               model: o.model,
               ...(routeMode(o.inference_mode) ? { inferenceMode: routeMode(o.inference_mode) } : {}),
+              ...(said?.state === "included" && said.included?.plan === "free" && said.retention?.active === true &&
+                o.preselect === "no_login" && o.inference_mode === "free" && !o.credits_required ? { sharedDefault: true } : {}),
               ...(o.credits_required === true ? { creditsRequired: true } : {}),
               ...(o.prepaid_zdr === true ? { prepaidZdr: true } : {}),
               ...(typeof o.name === "string" && o.name ? { name: o.name } : {}),
@@ -941,11 +946,12 @@ export class Bridge {
       const sameModel = (agent ?? s.agent) === s.agent && model === s.model;
       // Replaying a selection after restore must not silently replace a free trial with retained data or credits.
       const hasContext = !!(s.threadId || s.forkOf);
-      if (hasContext && changesInferenceMode(s.inferenceMode, selected)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
       const keep = hasContext || sameModel || !s.model ? s.inferenceMode : undefined;
       // A credit-only row's route is descriptive. Never infer consent to pay from its model id.
       // session/new can carry the confirmation before the app replays the model without metadata.
       const confirmed = selected ?? keep;
+      const nextMode = confirmed ?? offer?.inferenceMode;
+      if (hasContext && changesInferenceMode(s.inferenceMode, nextMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
       if (offer?.creditsRequired && confirmed !== "zdr" && !(hasContext && sameModel && keep)) throw new RpcError(-32602, "This model requires a confirmed prepaid credit selection.");
       if (!hasContext && confirmed === "zdr" && (offer?.inferenceMode === "free" || offer?.inferenceMode === "free_zdr") && !offer.prepaidZdr)
         throw new RpcError(-32602, "Prepaid zero data retention is unavailable for this model.");
@@ -956,7 +962,7 @@ export class Bridge {
         s.config = undefined;
       }
       s.model = model;
-      s.inferenceMode = confirmed ?? offer?.inferenceMode;
+      s.inferenceMode = nextMode;
       sent = model ?? "";
     } else if (key === "effort") s.effort = value as Effort;
     else if (key === "config") s.config = { ...s.config, [configId]: value };
@@ -1162,6 +1168,20 @@ export class Bridge {
         // The account's token reaches the model route before the thread's first model call.
         this.sendAccountToken(this.accountToken);
         const credentials = await login;
+        // Only a fresh, keyless start can take the account's already-consented default.
+        // Persist it before the first call. Never infer sharing from a restored conversation.
+        const carriesHistory = s.forkOf || s.movedChat || req.context || text.includes("<restored_transcript") || text.includes("<forked_conversation>");
+        if (!credentials && !req.inferenceMode && !req.model && !carriesHistory && !stopped()) {
+          if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) await this.readIncludedOffers();
+          const shared = this.includedOffers?.offers.find((o) => o.agent === req.agent && o.sharedDefault);
+          if (shared) {
+            s.model = shared.model;
+            s.inferenceMode = "free";
+            req.model = s.model;
+            req.inferenceMode = s.inferenceMode;
+            this.persist(s);
+          }
+        }
         if (stopped()) {
           s.stage = undefined;
           this.endTurn(s, "cancelled");

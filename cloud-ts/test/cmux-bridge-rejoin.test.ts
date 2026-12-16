@@ -135,6 +135,19 @@ test("another chat's restored transcript (a fork onto Cloud) starts a thread of 
   expect(said(forked)[0]).toContain("<restored_transcript");
 });
 
+test("a replacement session cannot restore old unmarked history onto a shared route", async () => {
+  const { threadId } = await chatWithATurn("legacy-private");
+  const before = app.control.listThreads().length;
+  const b = bridge({ ACPMUX_SESSION_ID: "legacy-private" });
+  await init(b);
+  const fresh = await b.peer.request<{ sessionId: string }>("session/new", {
+    cwd: "/tmp", mcpServers: [], _meta: { acpmux: { inferenceMode: "free" } },
+  });
+  await expect(prompt(b, fresh.sessionId, [RESTORED, { type: "text", text: "two" }])).rejects.toThrow("Start a new chat");
+  expect(said(threadId)).toEqual(["one"]);
+  expect(app.control.listThreads()).toHaveLength(before);
+});
+
 test("an explicitly bound chat (_meta.acpmux.chatId) rejoins its original thread even without <restored_transcript>", async () => {
   const { sessionId, threadId, machineId } = await chatWithATurn("chat-bound-no-transcript");
   const threads = app.control.listThreads().length;

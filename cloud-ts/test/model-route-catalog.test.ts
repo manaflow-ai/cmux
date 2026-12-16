@@ -75,7 +75,7 @@ async function fixture(catalog: () => Response | Promise<Response>, inferenceMod
   };
 }
 
-test("an unscoped chat cannot spend credits on a missing or malformed catalog and can retry immediately", async () => {
+test("an unscoped chat retries a missing catalog but never adopts a shared default", async () => {
   const failures = [
     new Response("unavailable", { status: 503 }),
     new Response("invalid json"),
@@ -91,9 +91,9 @@ test("an unscoped chat cannot spend credits on a missing or malformed catalog an
     for (let i = 0; i < count; i++) expect(await route.call()).toBe(503);
     expect(route.seen).toEqual([]);
     expect(route.thread.inferenceMode).toBeUndefined();
-    expect(await route.call()).toBe(200);
-    expect(route.seen).toEqual([{ model, mode: "free" }]);
-    expect(route.thread.inferenceMode).toBe("free");
+    expect(await route.call()).toBe(400);
+    expect(route.seen).toEqual([]);
+    expect(route.thread.inferenceMode).toBeUndefined();
     expect(route.reads()).toBe(count + 1);
   } finally {
     route.close();
@@ -154,11 +154,16 @@ test("an explicit choice survives a catalog outage and covers background aliases
   }
 });
 
-test("a confirmed paid plan can still use its legacy default", async () => {
-  const route = await fixture(() => Response.json({ ...free, plan: "next_pro", default_model: model }));
+test("an unmarked paid chat stays on the plan's ZDR route after an account opts into sharing", async () => {
+  const route = await fixture(
+    () => Response.json({ ...free, plan: "next_pro", default_model: model }),
+    undefined,
+    () => Response.json({ ...shared, active: true }),
+  );
   try {
     expect(await route.call("claude-sonnet")).toBe(200);
-    expect(route.seen).toEqual([{ model, mode: null }]);
+    expect(route.seen).toEqual([{ model, mode: "plan_zdr" }]);
+    expect(route.thread.inferenceMode).toBeUndefined();
   } finally {
     route.close();
   }
@@ -180,22 +185,23 @@ test("a prepaid-only catalog clears a cached paid default and cannot pin an unsc
     expect(status).toMatchObject({ state: "included", offer: [{ credits_required: true }] });
     expect(status).not.toHaveProperty("default");
     expect(await route.call()).toBe(503);
-    expect(route.seen).toEqual([{ model, mode: null }]);
+    expect(route.seen).toEqual([{ model, mode: "plan_zdr" }]);
     expect(route.thread.inferenceMode).toBeUndefined();
   } finally {
     route.close();
   }
 });
 
-test("a retention outage blocks an unscoped chat until its free route can be confirmed", async () => {
+test("recovering a retention read cannot opt an old chat into sharing", async () => {
   let down = true;
   const route = await fixture(() => Response.json(free), undefined, () => down ? new Response(null, { status: 503 }) : Response.json(shared));
   try {
     expect(await route.call()).toBe(503);
     expect(route.seen).toEqual([]);
     down = false;
-    expect(await route.call()).toBe(200);
-    expect(route.seen).toEqual([{ model, mode: "free" }]);
+    expect(await route.call()).toBe(400);
+    expect(route.seen).toEqual([]);
+    expect(route.thread.inferenceMode).toBeUndefined();
   } finally {
     route.close();
   }
