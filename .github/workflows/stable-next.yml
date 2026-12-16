@@ -116,8 +116,10 @@ jobs:
   # main's copy, every hour of the night: dispatch one publish run on nightly-next.
   tick:
     if: github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 10
+    env:
+      GH_HTTP_DEADLINE_S: "540"
     permissions:
       actions: write
       contents: read
@@ -131,6 +133,7 @@ jobs:
             scripts/ci/stable_next.py
             scripts/ci/deadline_http.py
             scripts/ci/ci_pool_tokens.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/gh_http.py
             scripts/ci/gh_budget_wait.sh
             .gitmodules
@@ -171,7 +174,7 @@ jobs:
 
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: steps.window.outputs.open == 'true' && steps.tonight.outputs.published == 'false'
-        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 10; fi
 
       - name: Dispatch tonight's stable run
         if: steps.window.outputs.open == 'true' && steps.tonight.outputs.published == 'false'
@@ -209,8 +212,10 @@ jobs:
 
   plan:
     if: github.event_name != 'schedule' && github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/nightly-next' || github.event_name == 'push' || inputs.mode == 'dry-run')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 15
+    env:
+      GH_HTTP_DEADLINE_S: "840"
     permissions:
       actions: read
       contents: read
@@ -244,7 +249,7 @@ jobs:
 
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.resume_run != '' || inputs.resume_attempt != '' || inputs.source_sha != '' || inputs.dmg_sha256 != ''
-        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install; fi
+        run: if [ -f scripts/ci/gh_budget_wait.sh ]; then bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15; fi
 
       # Explicit pins select immutable prior work. Never fall through to today's feed on a bad pin.
       - name: Verify the prior Stable signature, source and smoke results
@@ -993,6 +998,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: crash-class
       RESULT: ${{ needs.crash-class.result }}
     steps: &slack-lane-steps
@@ -1003,6 +1009,7 @@ jobs:
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
             scripts/ci/ci_pool_tokens.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/gh_http.py
             .gitmodules
             scripts/ci/github_refusal.py
@@ -1060,6 +1067,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: sign
       RESULT: ${{ needs.sign.result }}
     steps: *slack-lane-steps
@@ -1075,6 +1083,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: smoke-27
       RESULT: ${{ needs.smoke-27.result }}
     steps: *slack-lane-steps
@@ -1090,6 +1099,7 @@ jobs:
       actions: read
       checks: read
     env:
+      GH_HTTP_DEADLINE_S: "240"
       LANE: smoke-26
       RESULT: ${{ needs.smoke-26.result }}
     steps: *slack-lane-steps
@@ -1100,6 +1110,8 @@ jobs:
     environment: release-next
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
+    env:
+      GH_HTTP_DEADLINE_S: "540"
     permissions:
       contents: read
       actions: read
@@ -1112,6 +1124,7 @@ jobs:
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
             scripts/ci/ci_pool_tokens.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/gh_http.py
             .gitmodules
             scripts/ci/github_refusal.py
