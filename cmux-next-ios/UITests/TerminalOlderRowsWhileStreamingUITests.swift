@@ -231,10 +231,17 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
     /// A fetch rebuilds the phone's copy of the terminal from a replay of every row it will hold:
     /// the rows it held, the 2,000 older ones, and every row the agent wrote meanwhile. The agent
     /// writes 120 rows a second here and the reader flings up through four fetches, so the
-    /// rebuilds hold about 2,000, 6,000, 11,000 and 15,000 rows. The probe's watchdog asks the main
-    /// queue for a turn every 5 ms and times every step of a rebuild (`rebuilds`, `work`,
-    /// `stalls` in the result): what the main thread does in a rebuild must not grow with the
-    /// rows held.
+    /// rebuilds hold about 2,000, 10,000 and then 17,000 rows, all the phone's copy keeps. The
+    /// probe's watchdog asks the main queue for a turn every 5 ms and times every step of a
+    /// rebuild (`rebuilds`, `work`, `stalls` in the result): what the main thread does in a
+    /// rebuild must not grow with the rows held.
+    ///
+    /// Prints one `LONG_HISTORY_REBUILD_BENCH` line of JSON. What fails the test: a step of the
+    /// main thread's that ran for more than 30 ms of its own CPU time in a rebuild (the search for
+    /// the reader's rows read every row held there: 11 ms at 2,300 rows, 47 ms at 9,500, 80 to
+    /// 100 ms at 17,500, on the simulator's Mac), and a main queue that waited more than two
+    /// frames in the rebuilds of 8,000 rows and more (their median: XCUITest's own reads of the
+    /// app land in one now and then).
     @MainActor
     func testARebuildOfALongHistoryDoesNotHoldTheMainThread() throws {
         let app = XCUIApplication()
@@ -259,11 +266,11 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         // The screen alone is held: the first pull brings 2,000 rows under the finger.
         drag(.slow, holding: 1.5)
         // Up through the rows held, fling after fling, while the agent writes: each fetch is larger.
-        let result = app.staticTexts["flood-bench.result"]
-        for _ in 0..<30 where !result.exists {
+        for _ in 0..<30 {
             drag(XCUIGestureVelocity(9000))
             hold(0.25)
         }
+        let result = app.staticTexts["flood-bench.result"]
         XCTAssertTrue(result.waitForExistence(timeout: 180), "no bench result")
         print("LONG_HISTORY_REBUILD_BENCH \(result.label)")
         let summary = XCTAttachment(string: result.label)
@@ -276,8 +283,18 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         let fetches = answered.filter { $0["cmd"] as? String == "attach" && ($0["asked"] as? Int ?? 0) >= 2000 }
         XCTAssertGreaterThanOrEqual(fetches.count, 3, "older rows fetched: \(answered)")
         let rebuilds = scroll["rebuilds"] as? [[String: Any]] ?? []
-        let largest = rebuilds.map { $0["rowsAfter"] as? Int ?? 0 }.max() ?? 0
-        XCTAssertGreaterThanOrEqual(largest, 8000, "no rebuild of a long history: \(rebuilds)")
+        func number(_ run: [String: Any], _ key: String) -> Double { (run[key] as? NSNumber)?.doubleValue ?? 0 }
+        let long = rebuilds.filter { number($0, "rowsAfter") >= 8000 }
+        XCTAssertGreaterThanOrEqual(long.count, 2, "no rebuilds of a long history: \(rebuilds)")
+        // The main thread's own time in its longest step of a rebuild, whatever the rows held.
+        for run in rebuilds {
+            XCTAssertLessThanOrEqual(number(run, "stepCPUms"), 30, "the main thread ran `\(run["step"] ?? "?")` for \(number(run, "stepCPUms")) ms in a rebuild of \(Int(number(run, "rowsAfter"))) rows (\(run["how"] ?? "?")): \(run["steps"] ?? "-")")
+        }
+        // The main queue's longest wait in each rebuild of a long history: two frames at most.
+        let waits = long.map { number($0, "stallMs") }.sorted()
+        if !waits.isEmpty {
+            XCTAssertLessThanOrEqual(waits[waits.count / 2], 33, "the main queue waited in the rebuilds of a long history (ms, each one's longest): \(waits); \(scroll["stalls"] ?? "-")")
+        }
     }
 
     /// "a weird large gap at the very top": the page of a terminal running Codex CLI started a
