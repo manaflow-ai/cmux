@@ -115,7 +115,12 @@ test("concurrent calls on a legacy chat share the unresolved catalog and pin its
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(route.seen).toEqual([]);
     expect(route.reads()).toBe(1);
-    answer.resolve(Response.json({ ...free, zdr_trial: { remaining: 1, limit: 5, used: 4 } }));
+    answer.resolve(Response.json({
+      ...free,
+      default_model: model,
+      models: [{ ...free.models[0], zdr: true }],
+      zdr_trial: { remaining: 1, limit: 5, used: 4 },
+    }));
     expect(await Promise.all([first, second])).toEqual([200, 200]);
     expect(route.seen).toEqual([{ model, mode: "free_zdr" }, { model, mode: "free_zdr" }]);
     expect(route.thread.inferenceMode).toBe("free_zdr");
@@ -128,8 +133,10 @@ test("concurrent calls on a legacy chat share the unresolved catalog and pin its
 test("a malformed plan cannot advertise a paid default to a new chat", async () => {
   const route = await fixture(() => Response.json({ ...free, plan: "unknown", default_model: model }));
   try {
-    expect(await route.status()).toEqual({ state: "unavailable", reason: "upstream" });
+    // A machine call establishes the owner's vouch for the subsequent account read.
     expect(await route.call()).toBe(503);
+    expect(await route.status()).toEqual({ state: "unavailable", reason: "upstream" });
+    expect(route.reads()).toBe(2);
     expect(route.seen).toEqual([]);
   } finally {
     route.close();

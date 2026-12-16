@@ -1394,14 +1394,14 @@ export class Control {
       for (const had of this.threads.values()) {
         if (had.clientRef === ref && had.status !== "error" && (had.createdBy ?? null) === (principal?.userId ?? null) && (had.teamId ?? null) === (principal?.teamId ?? null)) {
           if (inferenceMode && had.inferenceMode !== inferenceMode) throw new Error(NEW_INFERENCE_CHAT);
-          if (had.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(had.id, req);
+          if (had.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(had.id, req, this.ctx);
           return had;
         }
       }
     }
     const t0 = performance.now();
     const id = newId("th");
-    if (inferenceMode) for (const f of this.features) f.validateInferenceMode?.(id, req);
+    if (inferenceMode) for (const f of this.features) f.validateInferenceMode?.(id, req, this.ctx);
     const t: ThreadInfo = {
       id,
       title: req.title ?? (req.prompt ? req.prompt.slice(0, 60) : "New thread"),
@@ -1753,7 +1753,7 @@ export class Control {
       // Check after acquiring the link: another request may have pinned the chat while its machine woke.
       // Every model in this thread can see earlier messages, including when an old client omits the mode.
       if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
-      if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id);
+      if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id, undefined, this.ctx);
       next.inferenceMode = patch.inferenceMode ?? t.inferenceMode;
     }
     if (patch.effort !== undefined) next.effort = patch.effort;
