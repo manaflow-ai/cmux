@@ -1202,6 +1202,27 @@ const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
 /// for it; it is listed like the others, named for the person when Muse kept their name.
 pub(super) const MUSE_SIGN_IN_ID: &str = "muse-native-login";
 
+/// What `_acpmux/account/sign_out` runs for a native sign-in the accounts list does not hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NativeSignOut {
+    /// The CLI's own login: its logout, or Gemini CLI's sign-in file (`agent_login::sign_out_in`).
+    Agent(Agent),
+    /// Muse Code's own login: `muse logout`.
+    Muse,
+}
+
+/// The native sign-in `id` names, for its sign-out. Antigravity's own login is in the accounts
+/// list (`accounts::with_native`), so its sign-out stays there.
+pub(super) fn native_sign_out(id: &str) -> Option<NativeSignOut> {
+    if id == MUSE_SIGN_IN_ID {
+        return Some(NativeSignOut::Muse);
+    }
+    NATIVE_SIGN_INS
+        .into_iter()
+        .find(|(agent, native_id, _)| *native_id == id && *agent != Agent::Antigravity)
+        .map(|(agent, _, _)| NativeSignOut::Agent(agent))
+}
+
 /// The CLI owns these credentials. They appear in Models without a route or a Cloud credential.
 fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Connection> {
     cli.has_stored_sign_in(agent).then(|| {
@@ -1342,6 +1363,7 @@ use announce::announce_if_changed_later;
 pub(crate) use announce::announce_later;
 #[cfg(test)]
 pub(super) use announce::announce_scope;
+pub(super) use cli_identity::muse_cli;
 
 /// `_acpmux/connections/chatgpt.import`: refused on any connection but the local socket (the
 /// remote relay and the web listener never reach a login file here) and unless the daemon's
