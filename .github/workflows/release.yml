@@ -581,6 +581,51 @@ jobs:
         with:
           node-version-file: .node-version-22
 
+      - name: Install build deps (release packaging)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 6
+        shell: bash
+        env:
+          RELEASE_CREATE_DMG_KIT_SHA256: ${{ vars.RELEASE_CREATE_DMG_KIT_SHA256 }}
+        run: |
+          set -euo pipefail
+          # Select Xcode exported DEVELOPER_DIR. Resolve its tools without calling Apple.
+          for tool in notarytool stapler; do
+            xcrun --find "$tool" >/dev/null || { echo "::error::Selected Xcode lacks $tool"; exit 1; }
+          done
+          for tool in codesign ditto hdiutil spctl; do
+            command -v "$tool" >/dev/null || { echo "::error::Missing release tool: $tool"; exit 1; }
+          done
+          CMUX_NODE_BIN="$(command -v node)" || { echo "::error::Missing setup-node binary"; exit 1; }
+          expected="v$(tr -d '[:space:]' < .node-version-22)"
+          actual="$("$CMUX_NODE_BIN" --version)" || { echo "::error::Cannot run Node $expected"; exit 1; }
+          [[ "$actual" == "$expected" ]] || { echo "::error::Release Node requires $expected, found $actual"; exit 1; }
+
+          # See docs/ci/release-packaging-tools.md for the private kit and rollout.
+          # Reused Macs can hold an earlier install. Neither route reads that prefix.
+          RUNNER_TEMP="$(mktemp -d "$RUNNER_TEMP/release-packaging.XXXXXX")"
+          export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          if ! bash scripts/cmux-next/restore-release-dmg-kit.sh "$CMUX_NODE_BIN"; then
+            echo "::notice::Using pinned npm fallback for create-dmg $CREATE_DMG_VERSION"
+            mkdir -p "$npm_config_prefix"
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" --fetch-retries=2 --fetch-timeout=30000
+          fi
+          wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
+          mkdir -p "$wrapper_dir"
+          cat > "$wrapper_dir/create-dmg" <<EOF
+          #!/usr/bin/env bash
+          exec "$CMUX_NODE_BIN" "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" "\$@"
+          EOF
+          chmod +x "$wrapper_dir/create-dmg"
+          actual="$("$wrapper_dir/create-dmg" --version)" || { echo "::error::Unable to run create-dmg $CREATE_DMG_VERSION"; exit 1; }
+          if [[ "$actual" != "$CREATE_DMG_VERSION" ]]; then
+            echo "::error::Expected create-dmg $CREATE_DMG_VERSION, found $actual"
+            exit 1
+          fi
+          echo "Release packaging ready: create-dmg $actual with Node $expected"
+          echo "CMUX_RELEASE_DMG_BIN=$wrapper_dir/create-dmg" >> "$GITHUB_ENV"
+          echo "$wrapper_dir" >> "$GITHUB_PATH"
+
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         shell: bash
@@ -609,18 +654,6 @@ jobs:
           test -n "$CMUX_TUI_RUST_TOOLCHAIN"
           ensure_rust_toolchain "$CMUX_TUI_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
           ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
-          CMUX_NODE_BIN="$(command -v node)"
-          export npm_config_prefix="$RUNNER_TEMP/npm-global"
-          mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
-          wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
-          mkdir -p "$wrapper_dir"
-          cat > "$wrapper_dir/create-dmg" <<EOF
-          #!/usr/bin/env bash
-          exec "$CMUX_NODE_BIN" "$npm_config_prefix/lib/node_modules/create-dmg/cli.js" "\$@"
-          EOF
-          chmod +x "$wrapper_dir/create-dmg"
-          echo "$wrapper_dir" >> "$GITHUB_PATH"
 
       - name: Set up Go for bundled daemons
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -1259,6 +1292,8 @@ jobs:
             phase="locate $tool"
             command -v "$tool" >/dev/null
           done
+          phase="check create-dmg path"
+          [[ "$(command -v create-dmg)" == "$CMUX_RELEASE_DMG_BIN" ]]
           APP_PATH="build-universal/Build/Products/Release/cmux.app"
           # verify-dmg-artifact.sh refuses a shipped app with an entry other users cannot read.
           # Check the source app now, before both Apple waits: run 49676786085 found a 0600
