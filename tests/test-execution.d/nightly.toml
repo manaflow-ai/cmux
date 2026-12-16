@@ -639,3 +639,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_workflow_size.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_zig_restore.py"
+lane = "linux-guard"

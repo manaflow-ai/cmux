@@ -6611,10 +6611,17 @@ jobs:
         id: zig-kept
         if: *same-if-3
         env: {KEY: *zig-key}
-        run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
+        run: |
+          bash scripts/ci/nightly-steps/zig-cache-kept.sh check
+          # The classic provider archive extracts into ~/.cache/zig only. A distinct
+          # runner cache fills missing packages through the pinned mirror below.
+          if [[ "$GITHUB_REF" == refs/heads/nightly-next && "${ZIG_GLOBAL_CACHE_DIR:-}" == /* &&
+                -d "$ZIG_GLOBAL_CACHE_DIR" && ! "$ZIG_GLOBAL_CACHE_DIR" -ef "$HOME/.cache/zig" ]]; then
+            echo "managed=true" >> "$GITHUB_OUTPUT"
+          fi
       # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
       - name: Cache Zig packages
-        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && steps.zig-kept.outputs.managed != 'true' && !env.LEFT_SLOT
         uses: *a-cache-restore
         with: *zig-cache
       - &one-helper-key
