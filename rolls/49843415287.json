@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49843415287",
+  "recorded_at": "2026-12-16T16:26:32Z",
+  "reason": "cmux-tui b9f23cfaf2ed changes the image's cmux-tui (pinned 77cad06506f1)",
+  "dry_run": false,
+  "cmux_tui": "b9f23cfaf2ed042c6a3fccf268648f8aed8441c3",
+  "fixes": [
+    {
+      "sha": "b9f23cfaf2ed042c6a3fccf268648f8aed8441c3",
+      "mergedAt": "2026-12-16T15:52:56Z",
+      "subject": "acpmux-client: batch chat cursor advancement (#85665)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T16:26:32Z",
+    "snapshot_id": "sh-9e966e90ef1d440081ae68981968fc92",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49843415287): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b5c4f1a29a746c0b67607352e63b74dc9713867c",
+    "image": "cloud-native-auto-b9f23cfa-49843415287-1",
+    "revision": "ci-49843415287-1",
+    "at": "2026-12-16T16:26:32Z"
+  },
+  "rolled_back": false
+}
