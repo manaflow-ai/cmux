@@ -1244,15 +1244,20 @@ class RePinPublication(unittest.TestCase):
         self.assertTrue(cells, "repin: runs-on reads a matrix value nothing resolves, or is missing")
         for runs_on in cells:
             self.assertNotIn("macos", runs_on)
-        # The dispatched re-pin downloads the workflow's overlay. The release re-pin
-        # fetches the public overlay itself and configures the mirror's push credential.
+        # Both re-pin workflows lay the published overlay in the checkout. The
+        # dispatched workflow uses the shared action directly, while the release
+        # workflow uses its local public wrapper and configures the mirror's push
+        # credential.
         downloads = [s for s in job["steps"] if s.get("uses", "").startswith("actions/download-artifact@")]
-        self.assertEqual([s["with"] for s in downloads], [
-            {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"},
-        ])
+        self.assertEqual(downloads, [])
+        direct_lays = [s for s in job["steps"] if s.get("uses", "").startswith("manaflow-ai/cmux/.github/actions/ci-infra-lay@")]
+        self.assertEqual([s["with"] for s in direct_lays], [{
+            "path": "scripts/ci",
+            "pin": "${{ vars.CI_INFRA_PIN }}",
+        }])
         public_lays = [s for s in release["steps"] if s.get("uses") == "./.github/actions/ci-infra-stable"]
         self.assertEqual([s["with"] for s in public_lays], [{"pin": "${{ vars.CI_INFRA_PIN }}"}])
-        repin_shared_steps = [s for s in job["steps"] if s not in downloads
+        repin_shared_steps = [s for s in job["steps"] if s not in downloads + direct_lays
                               and s.get("name") != "Make the laid scripts/ci runnable (RFD 0284)"]
         release_shared_steps = [s for s in release["steps"] if s not in public_lays
                                 and s.get("name") != "Give the mirror checkout the release App's push credential"]
