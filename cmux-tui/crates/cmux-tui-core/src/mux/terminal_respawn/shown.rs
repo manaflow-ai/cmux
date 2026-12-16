@@ -12,9 +12,15 @@
 //! last one its shell reported, which a new shell starts in; else home, as `launch.rs` chooses),
 //! and the title the terminal showed last. A started-again terminal keeps that title until its
 //! new shell sets one.
-//! An adopted terminal keeps both as a fallback until it sets a title or ends: its own title
-//! and directory win as soon as it has them. A lost plain shell that is parked instead of
-//! started (`lazy.rs`) lists them the same way, parked and while it starts.
+//! An adopted terminal keeps both as a fallback: its own title and directory win as soon as it
+//! has them. A lost plain shell that is parked instead of started (`lazy.rs`) lists them the
+//! same way, parked and while it starts.
+//!
+//! The two are forgotten apart. A title the terminal sets ends the kept title only; the
+//! directory stays listed until the terminal publishes one of its own (`terminal_directory.rs`)
+//! or ends. A shell that never reports a directory (no shell integration) set a title and its
+//! row lost the directory too: the folder line of 3 of 69 started parked shells went from "~"
+//! to nothing, 2 of them for good (pair, 2026-12-15).
 //!
 //! A daemon that starts after a kill has no runtime of the terminal to read a title from, so
 //! the text each tab shows is kept in its relaunch record (`relaunch_store/shown_title.rs`): one
@@ -88,10 +94,20 @@ impl Mux {
         self.note_pending_shown_in(&registry, public_id, terminal_id, None);
     }
 
-    /// The terminal `public_id` has its runtime and title again (adopted), ended, or set a
-    /// title of its own: its tabs list what it says.
+    /// The terminal `public_id` ended: nothing is kept for its tabs.
     pub(in crate::mux) fn forget_pending_shown(&self, public_id: &str) {
         self.terminal_respawns.shown.rows().remove(public_id);
+    }
+
+    /// The terminal `public_id` published a directory of its own (or cleared it): the kept one
+    /// is no longer listed. A kept title stays until the terminal sets one.
+    pub(in crate::mux) fn forget_pending_shown_directory(&self, public_id: &str) {
+        let mut rows = self.terminal_respawns.shown.rows();
+        let Some(row) = rows.get_mut(public_id) else { return };
+        row.cwd = None;
+        if row.title.is_none() {
+            rows.remove(public_id);
+        }
     }
 
     /// What the tabs of the terminals on their way list, each directory with its git HEAD
@@ -164,7 +180,8 @@ impl Mux {
         }
     }
 
-    /// The terminal behind `surface` set a title: the kept one is no longer listed.
+    /// The terminal behind `surface` set a title: the kept one is no longer listed. The kept
+    /// directory still is, until the terminal publishes its own.
     pub(in crate::mux) fn forget_pending_shown_of(&self, surface: SurfaceId) {
         if self.terminal_respawns.shown.rows().is_empty() {
             return;
@@ -177,8 +194,12 @@ impl Mux {
                 .or_else(|| state.terminal_runtime_by_id(surface))
                 .and_then(|runtime| runtime.terminal_public_id().cloned())
         };
-        if let Some(public_id) = public_id {
-            self.forget_pending_shown(public_id.as_str());
+        let Some(public_id) = public_id else { return };
+        let mut rows = self.terminal_respawns.shown.rows();
+        let Some(row) = rows.get_mut(public_id.as_str()) else { return };
+        row.title = None;
+        if row.cwd.is_none() {
+            rows.remove(public_id.as_str());
         }
     }
 }

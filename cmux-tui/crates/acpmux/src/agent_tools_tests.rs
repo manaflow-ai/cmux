@@ -427,7 +427,7 @@ fn the_chief_engine_file_reaches_only_the_cmux_server() {
 
 #[cfg(acpmux_tests_rest)]
 #[test]
-fn the_claude_guidance_switch_also_leaves_the_chat_skill_out_of_the_plugin() {
+fn materialize_leaves_out_a_filtered_skill() {
     let state = tempfile::tempdir().unwrap();
     let on = super::materialize(state.path(), |_| true).unwrap();
     let off = super::materialize(state.path(), |skill| skill != "cmux-chat").unwrap();

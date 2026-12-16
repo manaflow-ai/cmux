@@ -88,13 +88,15 @@ pub(crate) fn login_command(
     let safe = home.chars().all(|c| c.is_ascii_alphanumeric() || "/._-~".contains(c));
     let home = if safe { home } else { format!("'{}'", home.replace('\'', r"'\''")) };
     // agy ignores the environment setting alone. The built-in terminal sign-in must
-    // use the same store as account/sign_in and the chat launch.
+    // use the same store as account/sign_in and the chat launch, and keep its token in that
+    // store's file, never the person's keychain (agent_login/antigravity_home.rs).
     if var == "GEMINI_HOME"
         && command.starts_with("agy acp")
         && !command.contains("--gemini-dir")
         && !command.contains("--gemini_dir")
     {
-        return Some(format!("{var}={home} {command} --gemini-dir {home}"));
+        let (tokens, on) = crate::agent_login::antigravity_home::FILE_TOKENS;
+        return Some(format!("{var}={home} {tokens}={on} {command} --gemini-dir {home}"));
     }
     Some(format!("{var}={home} {command}"))
 }
