@@ -11,6 +11,16 @@ pub(super) mod api_list;
 #[path = "describe_api.rs"]
 pub(super) mod describe_api;
 
+#[macro_export]
+macro_rules! cmux_api_command_arms {
+    () => {
+        Command::DescribeApi => cmd_server::describe_api::describe_api(),
+        Command::ApiDescribe { method } => cmd_server::api_describe::api_describe(&method),
+        Command::ApiList => cmd_server::api_list::api_list(),
+        Command::ApiLlms => cmd_server::api_list::api_llms()
+    };
+}
+
 use crate::panic_free::JsonFields;
 use anyhow::Context;
 

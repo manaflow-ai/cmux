@@ -170,11 +170,7 @@ fn dispatch_command(
             if_idle,
             hand_listener_to,
         ),
-        Command::Ping => cmd_server::ping(),
-        Command::DescribeApi => cmd_server::describe_api::describe_api(),
-        Command::ApiDescribe { method } => cmd_server::api_describe::api_describe(&method),
-        Command::ApiList => cmd_server::api_list::api_list(),
-        Command::ApiLlms => cmd_server::api_list::api_llms(),
+        Command::Ping => cmd_server::ping(), crate::cmux_api_command_arms!(),
         Command::SetClientInfo {
             name,
             kind,
