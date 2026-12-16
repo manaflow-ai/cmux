@@ -70,15 +70,15 @@ struct RemoteLayerCommitFenceTests {
         #expect(pane.context.made.count == 1)
         #expect(pane.sent.isEmpty)
         commit()
-        #expect(pane.sent.map(\.width) == [3])
-        #expect(pane.sent.map(\.fence) == [1])
+        #expect(pane.sent.map { $0.width } == [3])
+        #expect(pane.sent.map { $0.fence } == [1])
         #expect(inbox.take(through: 1).map(\.number) == [1])
         // The next commit makes a fence of its own.
         CATransaction.begin()
         #expect(pane.step(4))
         commit()
         #expect(pane.context.made.count == 2)
-        #expect(pane.sent.map(\.fence) == [1, 2])
+        #expect(pane.sent.map { $0.fence } == [1, 2])
         inbox.take(through: 2).forEach { RemoteLayerFenceInbox.release($0.port) }
         #expect(resizing.report["commit_fences_made"] as? Int == 2)
         #expect(resizing.report["commit_fences_sent"] as? Int == 2)
@@ -98,8 +98,8 @@ struct RemoteLayerCommitFenceTests {
         #expect(pane.step(2))
         commit()
         #expect(pane.context.made.isEmpty)
-        #expect(pane.sent.map(\.width) == [2])
-        #expect(pane.sent.map(\.fence) == [nil])
+        #expect(pane.sent.map { $0.width } == [2])
+        #expect(pane.sent.map { $0.fence } == [nil])
         #expect(resizing.report["commit_fences_made"] as? Int == 0)
         // Resizing in step off for a comparison: none either.
         resizing.fencesCommits = true
