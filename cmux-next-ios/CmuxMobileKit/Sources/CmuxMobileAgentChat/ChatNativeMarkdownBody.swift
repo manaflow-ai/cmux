@@ -24,6 +24,11 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     /// Settings → Terminal → Wrap code and diff lines (the code card's lines).
     @AppStorage(CmuxMobilePreferences.Key.wrapCode) private var wrapCode = CmuxMobilePreferences.defaultWrapCode
 
+    /// About how many characters of text one label draws (about 600 pt at a phone's width): a body's text is cut
+    /// at paragraph ends into labels this long, so the one coming into view draws only its own part
+    /// (`NativeMarkdownView.fillsNearWindow`).
+    nonisolated static let pieceLength = 1_000
+
     /// Bodies longer than this draw natively; shorter ones stay `MarkdownView`.
     static let minBytes = 1_400
     /// Between a text run and a code card, as `MarkdownView`'s blocks.
@@ -56,7 +61,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     }
 
     @MainActor private static func remember(_ key: Supported, draws: Bool) {
-        if supported.count > 64 { supported.removeAll() }
+        if supported.count > 256 { supported.removeAll() }
         supported[key] = draws
     }
 
@@ -76,10 +81,18 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
                                   wrapCode: Bool = false) -> Drawn {
         let key = Key(text: text, width: (width * 3).rounded(), category: category.rawValue, code: code, wrapCode: code && wrapCode)
         if let layout = layouts[key] { return layout }
+        #if DEBUG
+        if madeOnMain.count > 256 { madeOnMain.removeAll() }
+        madeOnMain[text, default: 0] += 1
+        #endif
         let layout = makeLayout(text, width: width, category: category, code: code, wrapCode: wrapCode)
         keep(layout, key)
         return layout
     }
+    #if DEBUG
+    /// Layouts made here, on the main thread, because none was kept, by text (tests).
+    @MainActor private(set) static var madeOnMain: [String: Int] = [:]
+    #endif
 
     /// Lines 5 pt apart, as the chat's SwiftUI `InlineText` sets them (not the Feed's 1.6 line height). Code blocks
     /// (`code`) as the transcript's code card, whole, 12 pt from the text around them.
@@ -87,7 +100,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
                                        wrapCode: Bool) -> Drawn {
         let styles = NativeTextStyles(category: category)
         guard code else {
-            let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: styles, lineSpacing: 5)
+            let layout = NativeMarkdownLayout.make(markdown: text, width: width, styles: styles, lineSpacing: 5, pieceLength: pieceLength)
             return Drawn(parts: [.text(layout, y: 0)], height: layout.height)
         }
         var parts: [Drawn.Part] = []
@@ -100,7 +113,7 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         }
         func flush() {
             guard !run.isEmpty else { return }
-            let layout = NativeMarkdownLayout.make(blocks: run, width: width, styles: styles, lineSpacing: 5)
+            let layout = NativeMarkdownLayout.make(blocks: run, width: width, styles: styles, lineSpacing: 5, pieceLength: pieceLength)
             run = []
             parts.append(.text(layout, y: place(layout.height)))
         }
@@ -118,7 +131,12 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
     }
 
     @MainActor private static func keep(_ layout: Drawn, _ key: Key) {
-        if layouts.count > 48 { layouts.removeAll() }
+        // The oldest goes first. Dropping all of them at once (as before) dropped the ones on screen and the
+        // ones laid out ahead with them, so a row was laid out again on the main thread when it was measured.
+        if layouts[key] == nil {
+            kept.append(key)
+            if kept.count > keptLimit { layouts[kept.removeFirst()] = nil }
+        }
         layouts[key] = layout
     }
 
@@ -135,6 +153,9 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         var wrapCode: Bool
     }
     @MainActor private static var layouts: [Key: Drawn] = [:]
+    /// The kept layouts' keys, oldest first, and how many are kept (a 16 KB message's layout is about 100 KB).
+    @MainActor private static var kept: [Key] = []
+    static let keptLimit = 64
 
     /// Works out off the main thread whether `text` draws here and its layout at `width`, so the frame that
     /// first shows it (a folded notice opened: up to 8 KB of command output) only places views. Its parse,
@@ -155,6 +176,37 @@ struct ChatNativeMarkdownBody: UIViewRepresentable {
         }
     }
     @MainActor private static var warming: Set<Key> = []
+
+    /// From a transcript cell's width to its agent card's body: the cell's 20 pt margins and the card's
+    /// 14 pt padding, each side (`ChatSteadyHeights.measure`, `AgentIncomingCard.card`).
+    static let cardBodyInset: CGFloat = 2 * 20 + 2 * 14
+
+    /// The long body `row` draws here: another agent's one-message card (a notice folds instead,
+    /// `ChatLongBody`; a card of several messages opens them one by one).
+    nonisolated static func longBody(of row: ChatRow) -> String? {
+        let incoming: AgentIncoming?
+        switch row.kind {
+        case .incoming(let card, _, _): incoming = card
+        case .steer(let message): incoming = message.incoming
+        default: incoming = nil
+        }
+        guard let incoming, !incoming.isNotice, incoming.messages.count == 1 else { return nil }
+        let text = incoming.messages[0].text
+        return text.utf8.count > minBytes ? text : nil
+    }
+
+    /// Whether measuring `row` in a cell `cellWidth` wide lays nothing out here on the main thread: it
+    /// has no long body, or its body's parse and layout are known. When not, they are worked out off the
+    /// main thread (`warm`) and the row waits for them: a 16 KB agent message laid out inside an off-screen
+    /// measure took 13 to 17 ms of one frame while an older page went in (the chat bench's stream pass).
+    @MainActor static func isReady(_ row: ChatRow, cellWidth: CGFloat, category: UIContentSizeCategory) -> Bool {
+        guard let text = longBody(of: row) else { return true }
+        let width = cellWidth - cardBodyInset
+        guard width > 0 else { return true }
+        if supported[Supported(text: text, code: false)] == false || isLaidOut(text, width: width, category: category) { return true }
+        warm(text, width: width, category: category)
+        return false
+    }
 
     func makeUIView(context: Context) -> ChatNativeMarkdownBodyView {
         let view = ChatNativeMarkdownBodyView()
@@ -242,6 +294,8 @@ final class ChatNativeMarkdownBodyView: UIView {
             case .text(let layout, let y):
                 if runs == markdowns.count {
                     let view = NativeMarkdownView()
+                    // Up to 9,000 pt of text: only what is near the screen is drawn at once.
+                    view.fillsNearWindow = true
                     markdowns.append(view)
                     addSubview(view)
                 }

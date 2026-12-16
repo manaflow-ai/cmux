@@ -8,9 +8,9 @@ the GIF back. Lines it prints:
   make-gif-max-rss-bytes N
   make-gif-seconds N
   make-gif-gif-bytes N
-  make-gif-mem: frames=N delay=D loop=L size=WxH last_frame_decodes=true
+  make-gif-mem: frames=N delay=D loop=L size=WxH last_frame_decodes=true last_frame_mean_abs_diff=X
 
-Rows (better = lower): peak_footprint (MB), max_rss (MB), seconds (s), gif_size (MB); frames (count, none).
+Rows (better = lower): peak_footprint (MB), max_rss (MB), seconds (s), gif_size (MB), last_frame_diff (%, mean absolute RGB difference of the last composed frame from the clip); frames (count, none).
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ HARNESS = "scripts/measure/make-gif-mem.sh"
 REPORT = ".build/make-gif-mem/report.txt"
 NUMBER = re.compile(r"^make-gif-(peak-footprint-bytes|max-rss-bytes|seconds|gif-bytes) (\d+)$", re.M)
 CHECK = re.compile(r"^make-gif-mem: frames=(\d+) ", re.M)
+DIFF = re.compile(r"^make-gif-mem: frames=.* last_frame_mean_abs_diff=([0-9.]+)", re.M)
 MB = 1 << 20
 
 
@@ -33,8 +34,8 @@ class MakeGifMem(Bench):
     owner = "looks (media/make-gif.swift)"
     hosts = ("fleet",)
     harness = HARNESS
-    version = "1"
-    thresholds = {"peak_footprint": 15.0, "max_rss": 15.0, "seconds": 25.0, "gif_size": 5.0}
+    version = "2"
+    thresholds = {"peak_footprint": 15.0, "max_rss": 15.0, "seconds": 25.0, "gif_size": 5.0, "last_frame_diff": 25.0}
 
     def run(self, ctx: Context) -> None:
         sha = ctx.build.get("sha")
@@ -62,6 +63,9 @@ class MakeGifMem(Bench):
         if "gif-bytes" in found:
             ctx.row("gif_size", found["gif-bytes"] / MB, "MB")
         ctx.row("frames", int(frames[-1]), "count", better="none")
+        diff = DIFF.findall(text)
+        if diff:
+            ctx.row("last_frame_diff", float(diff[-1]) * 100 / 255, "%")
 
 
 BENCH = MakeGifMem()

@@ -1260,6 +1260,68 @@ fn a_menu_item_target_in_a_denied_app_is_refused_before_reading() {
     assert!(d.events().is_empty(), "{:?}", d.events());
 }
 
+/// The floor can consume a complete accessibility burst before the first
+/// capture. Once the burst is quiet, a changed capture is sufficient.
+/// A burst still active at the floor deadline, or a new signal during the
+/// capture, must still take the subsequent visual-settle path.
+#[test]
+fn adaptive_settle_reuses_a_quiet_floor_signal_baseline() {
+    struct CaptureSignalWatch {
+        inner: ScheduledWatch,
+        desktop: Arc<FakeDesktop>,
+        inject_at: Option<u64>,
+    }
+
+    impl Watch for CaptureSignalWatch {
+        fn signals(&self) -> Signals {
+            let mut read = self.inner.signals();
+            if let Some(at) = self.inject_at
+                && *self.desktop.captures.lock().unwrap() >= 2
+            {
+                read.in_window += 1;
+                read.last_ms = Some(at);
+                read.since_last_ms =
+                    Some(self.inner.now.load(Ordering::SeqCst).saturating_sub(at));
+            }
+            read
+        }
+
+        fn listening(&self) -> bool {
+            true
+        }
+
+        fn wait_for_signal(&self, seen: u32, limit: Duration) -> bool {
+            self.inner.wait_for_signal(seen, limit)
+        }
+    }
+
+    for (events, during_capture, expected_ms, expected_captures) in [
+        (vec![20, 40], None, 100, 1),
+        (vec![110], None, 220, 2),
+        (vec![20, 40], Some(100), 200, 2),
+    ] {
+        let d = desktop_with(doc(false, "", "Save"));
+        let now = Arc::new(AtomicU64::new(0));
+        let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
+        assert!(!e.call(&ctx(), "screenshot", &json!({"window_id": "1"})).is_error);
+        *d.repaint_from.lock().unwrap() = Some((2, 77));
+        let watch = CaptureSignalWatch {
+            inner: ScheduledWatch { now, events, on_advance: Box::new(|_| {}) },
+            desktop: d.clone(),
+            inject_at: during_capture,
+        };
+        let app = e.app_of(&e.window("1").unwrap());
+        let mut out = ToolOutput::ok(json!({"evidence": "delivered"}));
+        let settled =
+            e.attach_state(&ctx(), "1", &app, &mut out, SettleMode::Adaptive, false, Some(&watch));
+        assert_eq!(settled, Some(expected_ms), "{}", out.body);
+        assert_eq!(out.body["state"]["captures"], expected_captures, "{}", out.body);
+        assert_eq!(out.body["state"]["unchanged"], false, "{}", out.body);
+        assert!(out.png_base64.is_some());
+        assert_eq!(*d.captures.lock().unwrap(), 1 + expected_captures);
+    }
+}
+
 /// A satisfied predicate or a zero-timeout probe needs no observer at all.
 /// A failed probe with no budget still reports the actual observed state.
 #[test]

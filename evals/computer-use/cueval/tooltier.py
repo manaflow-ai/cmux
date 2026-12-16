@@ -278,6 +278,7 @@ def _cases() -> list[Case]:
 
     @case
     def case_person_undisturbed(c: Ctx):
+        c.env.finish_person_snapshot()
         c.env.stop_sampling()
         bg = c.env._background(Transcript(tool_calls=c.ad.calls))
         return bg["ok"], json.dumps(bg)
