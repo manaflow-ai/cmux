@@ -162,14 +162,25 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         try flickingUp(linkMs: 90, name: "flicks-fast-link")
     }
 
+    /// A fling that does run into the oldest row held (a link slower than the last fetch said, a
+    /// first hard flick) goes on into the rows when they come while the page springs back, at the
+    /// speed it has left: it does not come to rest at a row that is not the start of the history.
+    /// The app asks by where the page is here (`-CmuxMobileOlderRowsByPlace`, the old rule), so
+    /// the flicks run into that row as they did.
     @MainActor
-    private func flickingUp(linkMs: Int, name: String) throws {
+    func testAFlingThatRanIntoTheOldestRowHeldGoesOnIntoTheRowsThatCome() throws {
+        try flickingUp(linkMs: 450, name: "flicks-late", askedByPlace: true)
+    }
+
+    @MainActor
+    private func flickingUp(linkMs: Int, name: String, askedByPlace: Bool = false) throws {
         let app = XCUIApplication()
         app.launchArguments += [
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "90",
             "-CmuxMobileFloodBenchHost", "tab", "-CmuxMobileFloodBenchHistoryRows", "14000", "-CmuxMobileFloodBenchLinkMs", "\(linkMs)",
             "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "2", "-CmuxMobileFloodBenchAgentHz", "30",
         ]
+        if askedByPlace { app.launchArguments.append("-CmuxMobileOlderRowsByPlace") }
         app.launch()
         defer { app.terminate() }
         let phase = app.staticTexts["flood-bench.phase"]
@@ -236,14 +247,19 @@ final class TerminalOlderRowsWhileStreamingUITests: XCTestCase {
         let stopped = later.filter { $0.contains("a fling stopped at the oldest row held") }
         let carried = later.filter { $0.contains("the fling goes on into the older rows") }
         let asks = later.filter { $0.contains("older rows asked") || $0.contains("older rows in ") }
-        let counts = "FLICKS_FALSE_TOP \(name) flickEvery=\(String(format: "%.2f", every)) fetches=\(fetches.count) rows=\(rows) ranInto=\(ran.count) stopped=\(stopped.count) carried=\(carried.count) \(asks) \(ran)"
+        let counts = "FLICKS_FALSE_TOP \(name) flickEvery=\(String(format: "%.2f", every)) fetches=\(fetches.count) rows=\(rows) ranInto=\(ran.count) stopped=\(stopped.count) carried=\(carried.count) \(asks) \(ran) \(carried) \(stopped)"
         print(counts)
         let said = XCTAttachment(string: counts)
         said.name = "\(name)-false-top"
         said.lifetime = .keepAlways
         add(said)
-        XCTAssertEqual(ran.count, 0, "a fling ran into a row that is not the start of the history, \(ran.count) times (it came to rest there \(stopped.count) times): \(ran)")
-        XCTAssertEqual(stopped.count, 0, "a fling stopped at a row that is not the start of the history, \(stopped.count) times: \(stopped)")
+        if askedByPlace {
+            XCTAssertGreaterThan(ran.count, 0, "no fling ran into the oldest row held: nothing was tried")
+            XCTAssertGreaterThan(carried.count, 0, "a fling that ran into the oldest row held did not go on into the rows that came: \(ran) \(stopped)")
+        } else {
+            XCTAssertEqual(ran.count, 0, "a fling ran into a row that is not the start of the history, \(ran.count) times (it came to rest there \(stopped.count) times): \(ran)")
+            XCTAssertEqual(stopped.count, 0, "a fling stopped at a row that is not the start of the history, \(stopped.count) times: \(stopped)")
+        }
         XCTAssertEqual(timeline.filter { $0.contains("place DROPPED") }.count, 0, "a reader lost their place: \(timeline.filter { $0.contains("DROPPED") })")
     }
 

@@ -2201,6 +2201,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// scrolling up reached the top first and waited there.
     static let olderRowsLead: CGFloat = 8
 
+    /// DEBUG A/B (`-CmuxMobileOlderRowsByPlace`): older rows are asked for by where the page is,
+    /// as before 2026-12-16, so a hard fling runs into the oldest row held (`carryFlingIntoOlderRows`).
+    #if DEBUG
+    static let olderRowsByPlace = CommandLine.arguments.contains("-CmuxMobileOlderRowsByPlace")
+    #else
+    static let olderRowsByPlace = false
+    #endif
+
     /// Asks the session for older rows; true when it did.
     @discardableResult
     private func askForOlderRows(_ why: String, wanting more: Int = 0) -> Bool {
@@ -3656,7 +3664,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // and for as many rows as that takes: asked by where the page is, a reader flicking up
         // was at the oldest row held 50 to 100 ms after the ask, every 2,000 rows.
         if !settingOffset, gestureOwnsPage, !olderFetchOut {
-            let reach = olderRowsPlan.reach(offsetY: scrollView.contentOffset.y, speed: pageSpeed.speed, pace: pageSpeed.pace)
+            let reach = Self.olderRowsByPlace ? scrollView.contentOffset.y
+                : olderRowsPlan.reach(offsetY: scrollView.contentOffset.y, speed: pageSpeed.speed, pace: pageSpeed.pace)
             let wanted = olderRowsPlan.rowsWanted(reach: reach, topY: -scrollView.contentInset.top,
                                                   lead: Self.olderRowsLead * scrollView.bounds.height, rowHeight: cell.height)
             // Refused (a key on its way, an attach still out): asked again when the gesture ends.
