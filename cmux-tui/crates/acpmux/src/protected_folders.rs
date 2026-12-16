@@ -201,7 +201,7 @@ fn unattended_fleet_machine() -> bool {
     static FLEET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLEET.get_or_init(|| {
         let registry = crate::placement::load_registry();
-        unattended_fleet_machine_in(registry.as_ref(), crate::hub::host_label())
+        unattended_fleet_machine_in(registry.as_ref(), crate::host_label::host_label())
     })
 }
 

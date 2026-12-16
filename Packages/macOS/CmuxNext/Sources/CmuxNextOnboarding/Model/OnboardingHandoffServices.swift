@@ -18,7 +18,24 @@ final class OnboardingHandoffServices: OnboardingServices {
 
     func detectBrowsers() async -> [BrowserSource] { await inner.detectBrowsers() }
     func runImport(_ plan: ImportPlan, progress: @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary {
-        try await inner.runImport(plan, progress: progress)
+        guard Self.needsPromptHandoff(plan) else {
+            return try await inner.runImport(plan, progress: progress)
+        }
+        return try await router.during(.passwordAuthorization) {
+            try await inner.runImport(plan, progress: progress)
+        }
+    }
+
+    /// Chromium cookies and passwords read `<Browser> Safe Storage` from the login Keychain
+    /// (triggering macOS SecurityAgent prompts), and Firefox passwords can prompt for the
+    /// profile's primary password dialog.
+    nonisolated static func needsPromptHandoff(_ plan: ImportPlan) -> Bool {
+        plan.items.contains { item in
+            if item.profile.browser.safeStorageService != nil {
+                return item.kinds.contains(.cookies) || item.kinds.contains(.passwords)
+            }
+            return item.profile.browser.family == .firefox && item.kinds.contains(.passwords)
+        }
     }
     func canImportPasswords() async -> Bool { await inner.canImportPasswords() }
     func authorizePasswordRead(reason: String) async -> Bool {

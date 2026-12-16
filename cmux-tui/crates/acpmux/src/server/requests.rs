@@ -21,6 +21,7 @@ pub(super) use initialize::note_initialize;
 pub(crate) mod last;
 #[path = "requests/mailbox.rs"]
 mod mailbox;
+mod opencode_access;
 mod permission_respond;
 pub(super) mod person_stop;
 mod prompt_sender;
@@ -31,6 +32,7 @@ mod queued;
 mod session_new;
 mod session_open;
 mod session_resources;
+mod shutdown;
 mod signature;
 mod start_reason;
 pub use session_open::FEATURE as SESSION_RESUME_FEATURE;
@@ -1662,6 +1664,9 @@ async fn dispatch_method(
         method::MUX_WHO_ELSE => {
             hub.who_else(&params, conn.origin == Origin::Local, conn.origin == Origin::Peer).await
         }
+        method::MUX_WORKSPACE_ROSTER if conn.origin == Origin::Local => {
+            hub.workspace_roster(&params)
+        }
         // Counts this machine's own sends only: a peer's note would mix another daemon's callers.
         method::MUX_SEND_FANOUT if conn.origin == Origin::Local => {
             Ok(crate::send_fanout::handle(conn.caller(), &params, crate::store::now_ms()))
@@ -2142,19 +2147,11 @@ async fn dispatch_method(
             // forge durable message records in another session's journal. A paired
             // `client` device is served as a peer too (`pairing::origin_of`), so the
             // proof is the peer token, not the origin.
-            let message_sender =
-                (conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web)
-                    .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
-                    .flatten()
-                    .and_then(|sender| {
-                        let mut sender: crate::protocol::MessageSender =
-                            serde_json::from_value(sender.clone()).ok()?;
-                        sender.display_name =
-                            sender.display_name.filter(|n| crate::session_handle::valid(n));
-                        (!sender.name.is_empty() && !sender.session_id.is_empty())
-                            .then(|| serde_json::to_value(sender).ok())
-                            .flatten()
-                    });
+            let from_peer = conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web;
+            let message_sender = from_peer
+                .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
+                .flatten()
+                .and_then(|raw| crate::prompt_provenance::links::peer(raw, provenance.as_ref()));
             let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.
@@ -2376,6 +2373,9 @@ async fn dispatch_method(
             let s = resolved_session(hub, resolved.as_ref(), &params)?;
             let mode = str_param(&params, "modeId")
                 .ok_or_else(|| RpcError::invalid_params("modeId is required"))?;
+            if let Some(policy) = opencode_access::pick(mode) {
+                return heap(|| opencode_access::apply(hub, conn, &s, policy)).await;
+            }
             // The person's pick of a mode that does not ask widens a narrower policy first
             // (`policy_mode.rs`, user 20336); so does the owner's phone's (T45).
             if conn.picks_as_person(hub) {
@@ -2968,13 +2968,7 @@ async fn dispatch_method(
         method::SESSION_SIGNATURE => signature::handle(params),
         // Read on request from the OS, nothing kept (`requests/session_resources.rs`).
         method::MUX_SESSION_RESOURCES => session_resources::handle(hub, &params).await,
-        method::MUX_HISTORY => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let limit = params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
-            let turns = hub.history(&s, limit);
-            hub.lane_report_history_read(conn.caller(), &s.id, &turns);
-            Ok(json!({"sessionId": s.id, "turns": turns}))
-        }
+        method::MUX_HISTORY => super::history::handle_turns(hub, conn, &params).await,
         method::MUX_SESSION_SEARCH => {
             let s = hub.resolve(session_key(&params)?)?;
             let query = crate::session_search::Query::from_params(&params)
@@ -3535,6 +3529,10 @@ async fn dispatch_method(
             let reader = crate::author::author(&params).ok().flatten();
             let read_through = hub.read_through(&s, crate::hub::reader_of(reader.as_ref()));
             let mut reply = json!({"session": detail, "events": events, "hasMore": page.has_more, "lastSeq": last, "pageThrough": through, "presence": presence, "turnOpener": opener, "readThrough": read_through});
+            // The count of changes to lines already written (`Store::log_stamp`, as
+            // `_acpmux/events` says it): a reader that keeps older pages reads them again when
+            // it differs. Its presence says this daemon sends it on every page.
+            reply["logStamp"] = json!(hub.page_log_stamp(&s.id));
             // Asked `settled` and none answered: say so, and write it for the chat's next open.
             if let Some(key) = settled_key {
                 reply["settled"] = Value::Null;
@@ -3936,29 +3934,7 @@ async fn dispatch_method(
         method::MUX_NATIVE_HISTORY => crate::hub::native_history::handle(hub, &params).await,
         method::MUX_SHUTDOWN => {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: handler");
-            // Stopping the daemon ends what runs at the VM boundary too: the owner's call only
-            // (`hub/vm_boundary.rs`).
-            let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
-            if !crate::hub::vm_boundary::owner(conn.auth, control, &params)
-                && hub.any_at_vm_boundary()
-            {
-                return Err(RpcError::new(
-                    -32000,
-                    "a chat here runs without the sandbox on its owner's own VM; only the owner's own devices stop this daemon",
-                )
-                .with_data(json!({"reason": "remote.unsandboxed_agent"})));
-            }
-            // The person's own daemon is never stopped by a test runner or a client from a
-            // runner's `_work` or a temp folder (`exe_path::shutdown_refusal`). Only the daemon's
-            // own environment can allow those; nothing a client sends does.
-            let allow = crate::daemon::exe_path::allowed_by_env();
-            if let Some(why) =
-                crate::daemon::exe_path::peer_shutdown_refusal(conn.peer.as_ref(), allow)
-            {
-                tracing::warn!("{why}");
-                return Err(RpcError::new(-32000, why)
-                    .with_data(json!({"reason": "shutdown.refused_client"})));
-            }
+            shutdown::check_target(hub, conn, &params)?;
             // `swapIfReplaced` (the app, for a daemon whose bundle an update replaced): swap to the
             // installed build make-before-break instead of stopping, so this daemon serves until
             // the new one asks for the home, and serves on if it never does. A stop here left

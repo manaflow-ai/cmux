@@ -25,6 +25,7 @@ import {
   callDisclosureKeys,
   FoldPin,
   useFoldPin,
+  useKeepThoughtsContext,
   useTranscriptDisclosure,
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
@@ -320,9 +321,11 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   const t = useT();
   const reveal = useContext(FindReveal);
   const showFindTitle = Boolean(findTitle && reveal?.needle && foldFind(findTitle).includes(reveal.needle));
-  // The Verbose transcript view opens every group, edits included. Thinking opens a group that
-  // holds a thought, so the thought it opens is on screen.
-  const thinking = useTranscriptViewContext() === "thinking";
+  // The Verbose transcript view opens every group, edits included. Thinking (and Normal chats that
+  // keep thoughts, such as Gemini / Antigravity) opens a group that holds a thought so it stays on screen.
+  const view = useTranscriptViewContext();
+  const keepThoughts = useKeepThoughtsContext();
+  const thinking = view === "thinking" || keepThoughts;
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the group the reader opened, before or after it was grouped, keeps the group open when
   // its run finishes; a choice inside the group pins it (`pin`).

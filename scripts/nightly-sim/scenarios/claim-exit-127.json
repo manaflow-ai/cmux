@@ -1,5 +1,5 @@
 {
- "description": "The CI-script overlay lacks signing-runner-claim.sh (the earlier break, runs 48463087144, 48464923144, 48469043869): 'Claim the whole Mac for signing' exits 127, nightly-next-one fails, nothing publishes.",
+ "description": "The CI-script overlay lacks signing-runner-claim.sh (the earlier break, runs 48463087144, 48464923144, 48469043869): 'Claim the signing slot' exits 127, nightly-next-one fails, nothing publishes.",
  "missing_files": [
   "scripts/ci/signing-runner-claim.sh"
  ],
@@ -20,7 +20,7 @@
      "nightly-next-one": "failure"
     },
     "why_contains": [
-     "Claim the whole Mac for signing",
+     "Claim the signing slot",
      "127"
     ]
    }

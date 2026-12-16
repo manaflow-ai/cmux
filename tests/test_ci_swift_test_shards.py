@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -19,6 +22,11 @@ from unittest import mock
 from pathlib import Path
 
 import yaml
+
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
+process_gone = importlib.util.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "Packages" / "macOS" / "CmuxNext"
@@ -63,15 +71,19 @@ class Plan(unittest.TestCase):
 
     def test_the_cloud_suites_run_in_a_shard_of_their_own(self) -> None:
         # Run 40723548016, shard 4: three Cloud tests sat 300 s packed beside other suites, and pass alone.
+        # The family later grew to 282 tests and its single own process deadlocked before the first test printed.
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
-        cloud = [s for s in plan if s["filter"] == r"^(CmuxNextAppTests\.Cloud)"]
-        self.assertEqual(len(cloud), 1)
+        cloud = [s for s in plan
+                 if not s["skip"] and r"CmuxNextAppTests\.(?:Cloud" in s["filter"]]
+        self.assertEqual(len(cloud), 2)
+        self.assertEqual(sum(s["tests"] for s in cloud), 282)
+        self.assertLess(max(s["tests"] for s in cloud), 1.5 * sum(s["tests"] for s in cloud) / len(cloud))
         for suite in ("CloudCodexDeviceRecoveryTests", "CloudWorkerMachineFilesTests", "CloudStartSessionTests"):
             with self.subTest(suite=suite):
-                self.assertEqual(matching(plan, f"CmuxNextAppTests.{suite}/aTest()"), [cloud[0]["name"]])
+                self.assertEqual(len(matching(plan, f"CmuxNextAppTests.{suite}/aTest()")), 1)
         self.assertEqual(len(matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()")), 1)
-        self.assertNotIn(cloud[0]["name"], matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()"))
-        self.assertEqual([s for s in plan if s["filter"] == r"^(CmuxNextAppTests\.Cloud)"][0]["skip"], [])
+        self.assertTrue(set(s["name"] for s in cloud).isdisjoint(matching(plan, "CmuxNextAppTests.ClipboardTests/aTest()")))
+        self.assertEqual([s["skip"] for s in cloud], [[], []])
 
     def test_shards_are_balanced_and_the_largest_runs_first(self) -> None:
         plan = shards.plan(PACKAGE / "Tests", PACKAGE / "Package.swift", "all", 10)
@@ -224,6 +236,77 @@ class Run(unittest.TestCase):
         with mock.patch("sys.stdout"):
             self.assertEqual(shards.run_spilled(tmp / "spilled.json", str(tmp / "fake.sh"), time.time() + 60), 0)
             self.assertEqual(shards.run_spilled(tmp / "missing.json", str(tmp / "fake.sh"), time.time() + 60), 1)
+
+
+OVERRUN_SWIFT_TEST = """#!/usr/bin/env bash
+# A stand-in for a shard that runs past its hang limit and ignores TERM: a wrapper still sampling and reporting,
+# or a test helper that never exits.
+trap '' TERM
+echo "◇ Test run started."
+echo "$$" >> "$FAKE_DIR/pids"
+sleep "${FAKE_SLEEP:-30}"
+"""
+
+
+class Overrun(unittest.TestCase):
+    """Run 48967827800, job 150616195132: the broad pass ran 40 m 32 s into its step's 40-minute timeout. The 2,280 s
+    deadline was only read between shards, so one slow shard held the step until GitHub killed it, the spill file
+    was never written, and the spilled step reran nothing (0 s)."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.wrapper = self.tmp / "overrun.sh"
+        self.wrapper.write_text(OVERRUN_SWIFT_TEST)
+        self.wrapper.chmod(0o755)
+        self.plan = [{"name": "shard 1", "filter": "^(T1\\.)", "tests": 1, "skip": []}]
+        self.env = {"FAKE_DIR": str(self.tmp), "GITHUB_STEP_SUMMARY": ""}
+
+    def gone(self) -> None:
+        for pid in (self.tmp / "pids").read_text().split():
+            with self.subTest(pid=pid):
+                self.assertTrue(process_gone.died(int(pid)), f"shard process {pid} outlived the run")
+
+    def run_until(self, left: float, spill: Path | None) -> tuple[int, float]:
+        began = time.time()
+        with mock.patch.dict("os.environ", self.env), mock.patch("sys.stdout"), \
+                mock.patch.object(shards, "SHARD_FLOOR_SECONDS", 0), \
+                mock.patch.object(shards, "KILL_GRACE_SECONDS", 1, create=True):
+            status = shards.run(self.plan, 1, str(self.wrapper), [], began + left, spill)
+        return status, time.time() - began
+
+    def test_a_shard_still_running_past_the_deadline_is_ended_and_spilled_in_time(self) -> None:
+        status, seconds = self.run_until(3, self.tmp / "spilled.json")
+        self.assertLess(seconds, 20)
+        self.assertEqual(status, 0)
+        self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
+                         ["shard 1"])
+        self.gone()
+
+    def test_the_spilled_step_ends_a_shard_past_its_deadline_and_fails_it(self) -> None:
+        status, seconds = self.run_until(3, None)
+        self.assertLess(seconds, 20)
+        self.assertEqual(status, 1)
+        self.gone()
+
+    def test_a_pass_the_step_ends_still_writes_its_spill_file(self) -> None:
+        # The step's own timeout signals the pass: the shards still running or not started go to the spill file.
+        code = ("import importlib.util, sys, time; from pathlib import Path\n"
+                f"spec = importlib.util.spec_from_file_location('s', {str(SCRIPT)!r})\n"
+                "m = importlib.util.module_from_spec(spec); sys.modules['s'] = m; spec.loader.exec_module(m)\n"
+                "plan = [{'name': f'shard {i}', 'filter': '^(T1)', 'tests': 1, 'skip': []} for i in (1, 2)]\n"
+                f"sys.exit(m.run(plan, 1, {str(self.wrapper)!r}, [], time.time() + 900, Path({str(self.tmp / 'spilled.json')!r})))\n")
+        proc = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, **self.env, FAKE_SLEEP="600"),
+                                stdout=subprocess.DEVNULL)
+        deadline = time.time() + 15
+        while not (self.tmp / "pids").exists() and time.time() < deadline:
+            time.sleep(0.2)
+        began = time.time()
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=20)
+        self.assertLess(time.time() - began, 15)
+        self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
+                         ["shard 1", "shard 2"])
+        self.gone()
 
 
 class Width(unittest.TestCase):

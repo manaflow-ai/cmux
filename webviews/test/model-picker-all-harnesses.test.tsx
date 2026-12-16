@@ -221,6 +221,42 @@ describe("harnesses this machine does not have", () => {
     expect(added).toBe(1);
   });
 
+  test("the full picker installs the selected empty harness without an Add Agent callback", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const requests: unknown[] = [];
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <ModelPicker
+          catalog={[claude, pi]}
+          harness="claude"
+          model="opus"
+          label="Opus 5.5"
+          efforts={[]}
+          recents={[]}
+          onLand={() => {}}
+          onCombo={() => {}}
+          onHarness={() => {}}
+          onEffort={() => {}}
+          onSetUpPick={(request) => requests.push(request)}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-picker-button")!.click());
+    await settle();
+    const doc = dom.window.document;
+    const tab = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-harness")].find(
+      (item) => item.textContent?.trim() === "Pi",
+    )!;
+    await act(async () => tab.click());
+    await settle();
+    const install = doc.querySelector<HTMLButtonElement>(".acpmux-mp-models .acpmux-mp-login")!;
+    expect(install.textContent).toContain("Install");
+    await act(async () => install.click());
+    expect(requests).toEqual([{ harness: "pi", name: "Pi", model: "", notInstalled: true }]);
+  });
+
   test("the compact menu lists no model of theirs, only the named note and an Install… row", async () => {
     const { createRoot } = await import("react-dom/client");
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
@@ -504,7 +540,7 @@ test("a harness whose models are still loading is no launch tab", async () => {
 
 // Lucas 2026-11-25: "the icon for account on gemini/antigravity should be gemini". The account
 // avatar's badge on a tab whose routes are other products draws the tab's brand.
-test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity route", async () => {
+test("the Gemini tab's Accounts panel wears the Gemini mark on its Antigravity route", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const geminiCli = {
@@ -541,8 +577,12 @@ test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity r
   );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
-  const badge = dom.window.document.querySelector(".acpmux-cols-corner .acpmux-cols-avatar-badge [data-agent]");
-  expect(badge?.getAttribute("data-agent")).toBe("gemini");
+  const footer = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
+  await act(async () => footer.click());
+  const badge = dom.window.document.querySelector(
+    '[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]',
+  );
+  expect(badge?.getAttribute("data-agent")).toBe("antigravity");
 });
 
 // Lucas 2026-11-25: "resizing seems to move the anchor ... ensure the anchor of the menu is always the
@@ -589,3 +629,183 @@ for (const [where, left, grip] of [
     // width, so a drag could not narrow the menu and its pin moved the menu off the chip.
     expect(dom.window.document.querySelector(".acpmux-cols")?.getAttribute("data-popup-settle")).toBe("own");
   });
+
+for (const [id, command] of [
+  ["kiro", "kiro-cli login"],
+  ["grok", "grok login --device-auth"],
+  ["cursor", "cursor-agent login"],
+] as const) {
+  test(id + " authentication failure offers login instead of selectable stale models", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const logins: string[] = [];
+    root = createRoot(host);
+    const entry = {
+      id,
+      name: id,
+      models: [{ id: "old", name: "Old model" }],
+      pickable: true,
+      probeFailed: true,
+      unavailable: "Authentication required",
+    };
+    await act(async () =>
+      root!.render(
+        <ModelPicker
+          catalog={[claude, entry]}
+          harness="claude"
+          model="opus"
+          label="Opus"
+          efforts={[]}
+          recents={[]}
+          onLand={() => {}}
+          onCombo={() => {}}
+          onHarness={() => {}}
+          onEffort={() => {}}
+          onLogIn={(_, cmd) => logins.push(cmd)}
+          onSetUpPick={() => {}}
+          quick={{}}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    await settle();
+    const doc = dom.window.document;
+    const tab = doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!;
+    await act(async () => tab.click());
+    await settle();
+    const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+    expect(menu.textContent).not.toContain("Old model");
+    const action = [...menu.querySelectorAll<HTMLElement>('[role="button"]')].find((b) =>
+      /log in/i.test(b.textContent ?? ""),
+    );
+    expect(action).toBeDefined();
+    await act(async () => action!.click());
+    expect(logins).toEqual([command]);
+  });
+}
+
+test("Vercel AI Gateway connects through Models without offering a fictitious CLI install", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const gateway = { ...pi, id: "vercel-ai-gateway", name: "Vercel AI Gateway" };
+  let settings = 0;
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, gateway]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        onAddAgent={() => settings++}
+        quick={{}}
+      />,
+    ),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  const doc = dom.window.document;
+  await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
+  await settle();
+  const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+  expect(menu.textContent).not.toContain("Install");
+  const connect = [...menu.querySelectorAll<HTMLElement>('[role="button"]')].find((b) =>
+    /connect/i.test(b.textContent ?? ""),
+  );
+  expect(connect).toBeDefined();
+  await act(async () => connect!.click());
+  expect(settings).toBe(1);
+});
+
+test("Copilot with only foreign OpenCode models offers its own login", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const { buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
+  const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
+  const id = "github-copilot";
+  const catalog = [{ id, name: "GitHub Copilot", models: [{ id: "opencode/free" }], topModels: ["opencode/free"] }];
+  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: catalog });
+  const entry = composerPickerEntries({ catalog } as never, picker).find((e) => e.id === id)!;
+  expect(entry.models).toHaveLength(0);
+  const logins: string[] = [];
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, entry]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        onLogIn={(_, cmd) => logins.push(cmd)}
+        onSetUpPick={() => {}}
+        quick={{}}
+      />,
+    ),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  const doc = dom.window.document;
+  await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
+  await settle();
+  const action = [...doc.querySelectorAll<HTMLElement>('.acpmux-cols [role="listbox"] [role="button"]')].find((b) =>
+    /log in/i.test(b.textContent ?? ""),
+  );
+  expect(action).toBeDefined();
+  await act(async () => action!.click());
+  expect(logins).toEqual(["opencode auth login --provider github-copilot"]);
+});
+
+test("an empty OpenRouter probe still offers Refresh while checking", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  let refreshed = 0;
+  root = createRoot(host);
+  const entry = { id: "openrouter", name: "OpenRouter", checking: true as const, models: [], pickable: true };
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, entry]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        quick={{}}
+        catalogRefresh={{
+          refresh: () => {
+            refreshed++;
+          },
+        }}
+      />,
+    ),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+  await settle();
+  const doc = dom.window.document;
+  await act(async () => doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')[2]!.click());
+  await settle();
+  const list = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+  const action = [...list.querySelectorAll<HTMLElement>('[role="button"]')].find((b) =>
+    /refresh/i.test(b.textContent ?? ""),
+  );
+  expect(action).toBeDefined();
+  await act(async () => action!.click());
+  expect(refreshed).toBe(1);
+});

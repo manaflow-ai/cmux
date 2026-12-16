@@ -8,7 +8,7 @@
 // A chat of N finished replies, each drawing a titled HTML document, then updates: the streaming reply
 // grows, then it finishes. Parses per update stay the same at N = 10 as at N = 1,000.
 import { afterAll, expect, mock, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import * as markdown from "../conversation/markdownModel";
 
 // mock.module replaces a module for the rest of the bun process: the real one goes back after this file.
@@ -72,8 +72,10 @@ test("one streamed update parses no finished reply again, however long the chat"
     })}`,
   );
   expect(thousand.before).toHaveLength(1000);
-  expect(thousand.grown).toEqual(thousand.before);
-  expect(thousand.finished).toEqual(thousand.before);
+  expect(ten.grown).toBe(ten.before);
+  expect(ten.finished).toBe(ten.before);
+  expect(thousand.grown).toBe(thousand.before);
+  expect(thousand.finished).toBe(thousand.before);
   expect(ten.whileStreaming, "parses for one streamed token, N = 10").toBe(0);
   expect(thousand.whileStreaming, "parses for one streamed token, N = 1,000").toBe(0);
   // The reply that finished is read once; no earlier one is.
@@ -87,4 +89,125 @@ test("an open document's version scan parses no finished reply again, however lo
   expect(thousand.versions).toHaveLength(1);
   expect(thousand.versions[0]!.code).toBe(thousand.opened.code);
   expect(thousand.parses, "parses for an open document's versions, N = 1,000").toBe(0);
+});
+
+test("the combined list changes for each actual output change and preserves older snapshots", () => {
+  type Tool = NonNullable<AcpmuxActivity["tool"]>;
+  const call = (id: string, tool: Tool): AcpmuxRow => ({
+    id,
+    version: 1,
+    at: 0,
+    kind: "activity",
+    items: [{ kind: "tool", text: "", tool }],
+    toolCount: 1,
+  });
+  const history = [reply(1), reply(1)];
+  const first = outputArtifacts(history);
+  expect(first.map((item) => item.title)).toEqual(["Page 1"]);
+
+  const rendered = call("render-row", {
+    id: "render-call",
+    title: "cmux.render",
+    kind: "other",
+    status: "completed",
+    inputSummary: JSON.stringify({ html: "<title>Rendered</title><p>Result</p>" }),
+    output: '{"rendered":true}',
+  });
+  const withRender = [...history, rendered];
+  const second = outputArtifacts(withRender);
+  expect(second).not.toBe(first);
+  expect(second.map((item) => item.title)).toEqual(["Rendered", "Page 1"]);
+
+  const written = call("write-row", {
+    id: "write-call",
+    title: "Write report.html",
+    kind: "edit",
+    status: "completed",
+    diffs: [{ path: "report.html", newText: "<!doctype html><title>Written</title><p>Result</p>" }],
+  });
+  const third = outputArtifacts([...withRender, written]);
+  expect(third).not.toBe(second);
+  expect(third.map((item) => item.title)).toEqual(["Rendered", "Page 1", "Written"]);
+
+  const completed = [...withRender, written, reply(2)];
+  const fourth = outputArtifacts(completed);
+  expect(fourth).not.toBe(third);
+  expect(fourth.map((item) => item.title)).toEqual(["Rendered", "Page 1", "Page 2", "Written"]);
+  expect(outputArtifacts(completed)).toBe(fourth);
+  expect(first.map((item) => item.title)).toEqual(["Page 1"]);
+  expect(second.map((item) => item.title)).toEqual(["Rendered", "Page 1"]);
+  expect(third.map((item) => item.title)).toEqual(["Rendered", "Page 1", "Written"]);
+});
+
+test("interleaved chats with finished documents retain separate output lists", () => {
+  const a = [reply(17)];
+  const b = [reply(23)];
+  const aOutputs = outputArtifacts(a);
+  const bOutputs = outputArtifacts(b);
+  expect(outputArtifacts([...a, streaming(18, "Working")])).toBe(aOutputs);
+  expect(outputArtifacts([...b, streaming(24, "Working")])).toBe(bOutputs);
+  expect(aOutputs.map((item) => item.title)).toEqual(["Page 17"]);
+  expect(bOutputs.map((item) => item.title)).toEqual(["Page 23"]);
+});
+
+test("an unrelated token reads no historical artifact bodies in an already-open version group", () => {
+  const history = Array.from({ length: 1000 }, (_, n) => reply(n));
+  const docs = finishedReplyDocuments([...history, streaming(1000, "Working")]);
+  const opened = { ...docs[999]!, code: docs[999]!.code + "\n", identity: "live" };
+  let reads = 0;
+  for (const artifact of docs) {
+    const code = artifact.code;
+    Object.defineProperty(artifact, "code", {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        reads += 1;
+        return code;
+      },
+    });
+  }
+  const first = artifactVersions(docs, opened);
+  expect(first).toHaveLength(2);
+  expect(reads).toBeGreaterThanOrEqual(history.length);
+  const updated = finishedReplyDocuments([...history, streaming(1000, "Working on it")]);
+  expect(updated).toBe(docs);
+  reads = 0;
+  const second = artifactVersions(updated, opened);
+  expect(reads).toBe(0);
+  expect(second).toEqual(first);
+  second.pop();
+  expect(artifactVersions(updated, opened)).toEqual(first);
+});
+
+test("cached version grouping matches direct scans and invalidates for changed document lists", () => {
+  const history = [
+    reply(1, "\x60\x60\x60html\n<title>Report</title><p>First</p>\n\x60\x60\x60"),
+    reply(2, "\x60\x60\x60html\n<title>Report</title><p>First</p>\n\x60\x60\x60"),
+    reply(3, "\x60\x60\x60svg\n<svg><title>Report</title></svg>\n\x60\x60\x60"),
+    reply(4, "\x60\x60\x60html\n<title>Report</title><p>Second</p>\n\x60\x60\x60"),
+  ];
+  const docs = finishedReplyDocuments(history);
+  const live = { ...docs[0]!, code: "<title>Report</title><p>Live</p>", identity: "live" };
+  for (const opened of [
+    docs[0]!,
+    docs[2]!,
+    live,
+    { ...live, identity: undefined },
+    { ...live, code: "<p>Untitled</p>" },
+  ]) {
+    expect(artifactVersions(docs, opened)).toEqual(artifactVersions([...docs], opened));
+    expect(artifactVersions(docs, opened)).toEqual(artifactVersions([...docs], opened));
+  }
+  expect(artifactVersions(docs, live)).toHaveLength(3);
+  const updated = finishedReplyDocuments([
+    ...history,
+    reply(5, "\x60\x60\x60html\n<title>Report</title><p>Third</p>\n\x60\x60\x60"),
+  ]);
+  expect(artifactVersions(updated, live)).toHaveLength(4);
+  expect(artifactVersions(docs, live)).toHaveLength(3);
+
+  const direct = [...docs];
+  expect(artifactVersions(direct, live)).toHaveLength(3);
+  direct.push(updated.at(-1)!);
+  expect(artifactVersions(direct, live)).toHaveLength(4);
 });

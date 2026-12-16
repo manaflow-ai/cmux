@@ -28,6 +28,58 @@ fn description(session: &str) -> String {
     format!("acpmux-launch-credential:{session}")
 }
 
+/// The env that names a test run's own keyring (debug builds only): `tests/support/daemon_env.rs`
+/// gives each test's daemons one and drops it with the test's scratch folder.
+pub const TEST_KEYRING_ENV: &str = "ACPMUX_TEST_KEYRING";
+
+/// A test keyring the kernel drops by itself (a test process killed before its cleanup), with
+/// every key in it. Each use pushes it back.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const TEST_RING_TIMEOUT_S: u32 = 3600;
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn test_ring_description(name: &str) -> String {
+    format!("acpmux-test-keyring:{name}")
+}
+
+/// The test keyring keys go to, in place of the user keyring itself; `None` in a product build.
+/// Tests left kept credentials in the CI user's keyring for [`TIMEOUT_S`] (7 days): the per-user
+/// key quota filled and `keep` was refused on one host and not another. A debug build reads
+/// [`TEST_KEYRING_ENV`]; this crate's unit tests use one keyring per test process, dropped when
+/// it exits.
+fn test_ring() -> Option<String> {
+    #[cfg(debug_assertions)]
+    if let Some(name) = std::env::var(TEST_KEYRING_ENV).ok().filter(|n| !n.is_empty()) {
+        return Some(name);
+    }
+    #[cfg(test)]
+    return Some(unit_test_ring().to_owned());
+    #[cfg(not(test))]
+    None
+}
+
+#[cfg(test)]
+fn unit_test_ring() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            extern "C" fn at_exit() {
+                forget_test_keyring(unit_test_ring());
+            }
+            // SAFETY: registers a plain `extern "C" fn` the C runtime calls at `exit`.
+            unsafe { libc::atexit(at_exit) };
+        }
+        format!("unit-p{}-{}", std::process::id(), uuid::Uuid::now_v7())
+    })
+}
+
+/// Drops the test keyring `name` and every credential kept in it.
+#[doc(hidden)]
+pub fn forget_test_keyring(name: &str) {
+    sys::forget_ring(&test_ring_description(name));
+}
+
 /// The variables of `credential` as one `NAME=value` NUL-separated list (an env's own shape).
 fn payload(credential: &AgentCredential) -> Vec<u8> {
     let mut out = Vec::new();
@@ -54,7 +106,7 @@ fn parse(bytes: &[u8]) -> Option<AgentCredential> {
 /// Keeps `credential` for `session` while its agent sleeps. Whether the kernel took it.
 pub(crate) fn keep(session: &str, credential: &AgentCredential) -> bool {
     let mut bytes = payload(credential);
-    let kept = sys::add(&description(session), &bytes);
+    let kept = sys::add(test_ring().as_deref(), &description(session), &bytes);
     bytes.fill(0);
     let names: Vec<&str> = credential.names().collect();
     match &kept {
@@ -72,7 +124,7 @@ pub(crate) fn keep(session: &str, credential: &AgentCredential) -> bool {
 
 /// The credential [`keep`] kept for `session`, if any. It stays kept until [`forget`].
 pub(crate) fn read(session: &str) -> Option<AgentCredential> {
-    let mut bytes = sys::read(&description(session)).ok()??;
+    let mut bytes = sys::read(test_ring().as_deref(), &description(session)).ok()??;
     let credential = parse(&bytes);
     bytes.fill(0);
     credential
@@ -80,7 +132,7 @@ pub(crate) fn read(session: &str) -> Option<AgentCredential> {
 
 /// Drops what [`keep`] kept for `session`; none kept is no error.
 pub(crate) fn forget(session: &str) {
-    sys::forget(&description(session));
+    sys::forget(test_ring().as_deref(), &description(session));
 }
 
 #[cfg(target_os = "linux")]
@@ -135,34 +187,30 @@ mod sys {
         });
     }
 
-    fn search(desc: &CString) -> io::Result<libc::c_long> {
+    fn search_in(
+        ring: libc::c_long,
+        kind: &std::ffi::CStr,
+        desc: &CString,
+    ) -> io::Result<libc::c_long> {
         // SAFETY: `keyctl(KEYCTL_SEARCH, ring, type, desc, dest)` with NUL-terminated strings.
         ok(unsafe {
             libc::syscall(
                 libc::SYS_keyctl,
                 KEYCTL_SEARCH,
-                KEY_SPEC_USER_KEYRING,
-                c"user".as_ptr(),
+                ring,
+                kind.as_ptr(),
                 desc.as_ptr(),
                 0 as libc::c_long,
             )
         })
     }
 
-    pub(super) fn add(desc: &str, payload: &[u8]) -> io::Result<()> {
-        possess();
-        let desc = CString::new(desc).map_err(io::Error::other)?;
-        // SAFETY: `add_key(type, desc, payload, len, ring)`; the payload outlives the call.
-        let key = ok(unsafe {
-            libc::syscall(
-                libc::SYS_add_key,
-                c"user".as_ptr(),
-                desc.as_ptr(),
-                payload.as_ptr().cast::<libc::c_void>(),
-                payload.len(),
-                KEY_SPEC_USER_KEYRING,
-            )
-        })?;
+    fn search(ring: libc::c_long, desc: &CString) -> io::Result<libc::c_long> {
+        search_in(ring, c"user", desc)
+    }
+
+    /// Sets the permissions and timeout of `key`; on a refusal, drops it.
+    fn settle(key: libc::c_long, timeout_s: u32) -> io::Result<()> {
         // SAFETY: `keyctl(KEYCTL_SETPERM, key, perm)` and `keyctl(KEYCTL_SET_TIMEOUT, key, s)`.
         let set = ok(unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_SETPERM, key, PERM) })
             .and_then(|_| {
@@ -171,7 +219,7 @@ mod sys {
                         libc::SYS_keyctl,
                         KEYCTL_SET_TIMEOUT,
                         key,
-                        super::TIMEOUT_S as libc::c_long,
+                        timeout_s as libc::c_long,
                     )
                 })
             });
@@ -184,19 +232,64 @@ mod sys {
         Ok(())
     }
 
-    pub(super) fn read(desc: &str) -> io::Result<Option<Vec<u8>>> {
+    /// The keyring keys go to: the user keyring, or the test keyring `name` in it (found, else
+    /// made), its timeout pushed back. `make` false: none is made, and a missing one is ENOKEY.
+    fn ring(name: Option<&str>, make: bool) -> io::Result<libc::c_long> {
+        let Some(name) = name else { return Ok(KEY_SPEC_USER_KEYRING) };
+        let desc = CString::new(super::test_ring_description(name)).map_err(io::Error::other)?;
+        let ring = match search_in(KEY_SPEC_USER_KEYRING, c"keyring", &desc) {
+            Ok(ring) => ring,
+            Err(e) if !make || e.raw_os_error() != Some(libc::ENOKEY) => return Err(e),
+            // SAFETY: `add_key("keyring", desc, NULL, 0, ring)`: a new empty keyring. Never one
+            // that exists: a keyring is not updated, `add_key` replaces it with an empty one.
+            Err(_) => ok(unsafe {
+                libc::syscall(
+                    libc::SYS_add_key,
+                    c"keyring".as_ptr(),
+                    desc.as_ptr(),
+                    std::ptr::null::<libc::c_void>(),
+                    0usize,
+                    KEY_SPEC_USER_KEYRING,
+                )
+            })?,
+        };
+        settle(ring, super::TEST_RING_TIMEOUT_S)?;
+        Ok(ring)
+    }
+
+    pub(super) fn add(name: Option<&str>, desc: &str, payload: &[u8]) -> io::Result<()> {
         possess();
+        let ring = ring(name, true)?;
         let desc = CString::new(desc).map_err(io::Error::other)?;
-        let key = match search(&desc) {
+        // SAFETY: `add_key(type, desc, payload, len, ring)`; the payload outlives the call.
+        let key = ok(unsafe {
+            libc::syscall(
+                libc::SYS_add_key,
+                c"user".as_ptr(),
+                desc.as_ptr(),
+                payload.as_ptr().cast::<libc::c_void>(),
+                payload.len(),
+                ring,
+            )
+        })?;
+        settle(key, super::TIMEOUT_S)
+    }
+
+    fn absent(e: &io::Error) -> bool {
+        matches!(e.raw_os_error(), Some(libc::ENOKEY | libc::EKEYEXPIRED | libc::EKEYREVOKED))
+    }
+
+    pub(super) fn read(name: Option<&str>, desc: &str) -> io::Result<Option<Vec<u8>>> {
+        possess();
+        let ring = match ring(name, false) {
+            Ok(ring) => ring,
+            Err(e) if absent(&e) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let desc = CString::new(desc).map_err(io::Error::other)?;
+        let key = match search(ring, &desc) {
             Ok(key) => key,
-            Err(e)
-                if matches!(
-                    e.raw_os_error(),
-                    Some(libc::ENOKEY | libc::EKEYEXPIRED | libc::EKEYREVOKED)
-                ) =>
-            {
-                return Ok(None);
-            }
+            Err(e) if absent(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
         let mut buf = vec![0u8; MAX];
@@ -218,19 +311,30 @@ mod sys {
         Ok(Some(buf))
     }
 
-    pub(super) fn forget(desc: &str) {
+    pub(super) fn forget(name: Option<&str>, desc: &str) {
         possess();
+        let Ok(ring) = ring(name, false) else { return };
         let Ok(desc) = CString::new(desc) else { return };
-        while let Ok(key) = search(&desc) {
-            // SAFETY: `keyctl(KEYCTL_INVALIDATE, key)`, else unlinked from the user keyring.
+        drop_all(ring, c"user", &desc);
+    }
+
+    /// Drops every key `kind`/`desc` `ring` reaches: invalidated, else unlinked from `ring`.
+    fn drop_all(ring: libc::c_long, kind: &std::ffi::CStr, desc: &CString) {
+        while let Ok(key) = search_in(ring, kind, desc) {
+            // SAFETY: `keyctl(KEYCTL_INVALIDATE, key)`, else `keyctl(KEYCTL_UNLINK, key, ring)`.
             let gone = unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_INVALIDATE, key) } == 0
-                || unsafe {
-                    libc::syscall(libc::SYS_keyctl, KEYCTL_UNLINK, key, KEY_SPEC_USER_KEYRING)
-                } == 0;
+                || unsafe { libc::syscall(libc::SYS_keyctl, KEYCTL_UNLINK, key, ring) } == 0;
             if !gone {
                 return;
             }
         }
+    }
+
+    /// Drops the test keyring `desc`; the kernel drops the keys only it held.
+    pub(super) fn forget_ring(desc: &str) {
+        possess();
+        let Ok(desc) = CString::new(desc) else { return };
+        drop_all(KEY_SPEC_USER_KEYRING, c"keyring", &desc);
     }
 }
 
@@ -238,15 +342,17 @@ mod sys {
 mod sys {
     use std::io;
 
-    pub(super) fn add(_desc: &str, _payload: &[u8]) -> io::Result<()> {
+    pub(super) fn add(_ring: Option<&str>, _desc: &str, _payload: &[u8]) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "no kernel keyring here"))
     }
 
-    pub(super) fn read(_desc: &str) -> io::Result<Option<Vec<u8>>> {
+    pub(super) fn read(_ring: Option<&str>, _desc: &str) -> io::Result<Option<Vec<u8>>> {
         Ok(None)
     }
 
-    pub(super) fn forget(_desc: &str) {}
+    pub(super) fn forget(_ring: Option<&str>, _desc: &str) {}
+
+    pub(super) fn forget_ring(_desc: &str) {}
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

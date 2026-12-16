@@ -204,6 +204,165 @@ struct ImmersiveSystemSettingsHandoffTests {
                                      "begin importFiles", "begin passwordCSV", "begin externalLink"])
     }
 
+    @Test func runImportYieldsForKeychainAndFirefoxPromptsAndCompletesOnThrow() async throws {
+        let services = MockOnboardingServices()
+        let router = OnboardingHandoffRouter()
+        let presenter = Presenter()
+        router.presenter = presenter
+        let routed = OnboardingHandoffServices(services, router: router)
+
+        let allAvailable: [ImportDataKind: DataAvailability] = [
+            .bookmarks: .available,
+            .history: .available,
+            .cookies: .available,
+            .passwords: .available,
+        ]
+        let chrome = BrowserSourceProfile(
+            browser: .chrome,
+            directoryName: "Default",
+            displayName: "Default",
+            path: URL(fileURLWithPath: "/tmp/chrome-default"),
+            availability: allAvailable
+        )
+        let firefox = BrowserSourceProfile(
+            browser: .firefox,
+            directoryName: "default-release",
+            displayName: "Personal",
+            path: URL(fileURLWithPath: "/tmp/firefox-default"),
+            availability: allAvailable
+        )
+        let safari = BrowserSourceProfile(
+            browser: .safari,
+            directoryName: "Safari",
+            displayName: "Safari",
+            path: URL(fileURLWithPath: "/tmp/safari"),
+            availability: allAvailable
+        )
+
+        #expect(!OnboardingHandoffServices.needsPromptHandoff(ImportPlan(items: [.init(profile: chrome, kinds: [.bookmarks, .history])])))
+        #expect(!OnboardingHandoffServices.needsPromptHandoff(ImportPlan(items: [.init(profile: safari, kinds: [.cookies, .bookmarks])])))
+        #expect(OnboardingHandoffServices.needsPromptHandoff(ImportPlan(items: [.init(profile: chrome, kinds: [.cookies])])))
+        #expect(OnboardingHandoffServices.needsPromptHandoff(ImportPlan(items: [.init(profile: chrome, kinds: [.passwords])])))
+        #expect(OnboardingHandoffServices.needsPromptHandoff(ImportPlan(items: [.init(profile: firefox, kinds: [.passwords])])))
+
+        // Bookmarks-only import triggers no password/Keychain handoff.
+        _ = try await routed.runImport(ImportPlan(items: [.init(profile: chrome, kinds: [.bookmarks])])) { _ in }
+        #expect(presenter.events.isEmpty)
+
+        // Cookie import triggers an awaited handoff that stays active until runImport finishes.
+        services.holdsImport = true
+        let task = Task {
+            try await routed.runImport(ImportPlan(items: [.init(profile: chrome, kinds: [.cookies])])) { _ in }
+        }
+        while services.importGate == nil { await Task.yield() }
+        #expect(router.isAwaiting)
+        #expect(router.isAwaiting(.passwordAuthorization))
+        #expect(presenter.events == ["begin passwordAuthorization"])
+        services.importGate?.resume()
+        services.importGate = nil
+        _ = try await task.value
+        #expect(!router.isAwaiting)
+        #expect(presenter.events == ["begin passwordAuthorization", "done passwordAuthorization"])
+
+        // Cancellation/throwing inside during(...) always ends the awaited handoff.
+        struct TestFailure: Error {}
+        await #expect(throws: TestFailure.self) {
+            try await router.during(.passwordAuthorization) {
+                #expect(router.isAwaiting(.passwordAuthorization))
+                throw TestFailure()
+            }
+        }
+        #expect(!router.isAwaiting)
+        #expect(presenter.events == [
+            "begin passwordAuthorization", "done passwordAuthorization",
+            "begin passwordAuthorization", "done passwordAuthorization",
+        ])
+    }
+
+    @Test func inAppHandoffReasonsCoverEveryImportPromptAndPicker() {
+        #expect(HandoffWindowMover.isInApp(.folderAccess))
+        #expect(HandoffWindowMover.isInApp(.passwordAuthorization))
+        #expect(HandoffWindowMover.isInApp(.importFiles))
+        #expect(HandoffWindowMover.isInApp(.passwordCSV))
+        #expect(!HandoffWindowMover.isInApp(.accessibility))
+        #expect(!HandoffWindowMover.isInApp(.screenRecording))
+        #expect(!HandoffWindowMover.isInApp(.fullDiskAccess))
+        #expect(!HandoffWindowMover.isInApp(.checkout))
+        #expect(!HandoffWindowMover.isInApp(.cmuxSignIn))
+    }
+
+    @Test func stageNavigationIsBlockedWhileAwaitingExternalPrompt() async {
+        let services = MockOnboardingServices()
+        let model = OnboardingModel(services: services, step: .importData)
+        let state = ImmersiveOnboardingState(model: model, host: nil)
+        state.goTo(stage: .importData, playSound: false)
+        #expect(state.stage == .importData)
+
+        let gate = AsyncStream<Void>.makeStream()
+        let task = Task {
+            await model.handoff.during(.passwordAuthorization) {
+                for await _ in gate.stream { break }
+            }
+        }
+        while !model.handoff.isAwaiting { await Task.yield() }
+
+        state.goTo(stage: .welcomeCard, playSound: false)
+        #expect(state.stage == .importData, "cannot leave stage while an awaited prompt is open")
+        state.goBack()
+        #expect(state.stage == .importData, "cannot step back while an awaited prompt is open")
+
+        gate.continuation.yield()
+        gate.continuation.finish()
+        await task.value
+        #expect(!model.handoff.isAwaiting)
+
+        state.goTo(stage: .welcomeCard, playSound: false)
+        #expect(state.stage == .welcomeCard)
+    }
+
+    @Test func cancellingAndRetryingImportIgnoresStaleCompletion() async {
+        let services = MockOnboardingServices()
+        let chrome = BrowserSourceProfile(
+            browser: .chrome,
+            directoryName: "Default",
+            displayName: "Default",
+            path: URL(fileURLWithPath: "/tmp/chrome-default"),
+            availability: [.bookmarks: .available]
+        )
+        services.sources = [BrowserSource(browser: .chrome, appURL: nil, profiles: [chrome])]
+        services.holdsImport = true
+
+        let model = OnboardingModel(services: services, step: .importData)
+        model.importer.detect()
+        while model.importer.phase != .ready { await Task.yield() }
+
+        // Start import #1 (blocks at importGate).
+        model.importer.start()
+        while services.importGate == nil { await Task.yield() }
+        let staleGate = services.importGate
+        services.importGate = nil
+        #expect(model.importer.isImporting)
+
+        // Cancel #1 and immediately start retry #2.
+        model.importer.cancel()
+        #expect(model.importer.phase == .cancelled)
+        model.importer.start()
+        while services.importGate == nil { await Task.yield() }
+        let activeGate = services.importGate
+        services.importGate = nil
+        #expect(model.importer.isImporting)
+
+        // Letting stale #1 unwind must NOT overwrite active #2's importing state.
+        staleGate?.resume()
+        for _ in 0..<5 { await Task.yield() }
+        #expect(model.importer.isImporting)
+
+        // Finishing active #2 transitions cleanly to finished.
+        activeGate?.resume()
+        while model.importer.isImporting { await Task.yield() }
+        #expect(model.importer.summary != nil)
+    }
+
     /// Lucas's Cloud and Pricing Wall screens (flags `cloud`, `pricingWall`): signing in to cmux, a plan's checkout and
     /// the billing page open cmux.com in the browser, so the stage steps aside first, as for System Settings (Leo: "lucas
     /// also has some screens of cloud and billing so i assume there are similar things that apply there").
@@ -220,6 +379,58 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(presenter.events == ["begin cmuxSignIn", "begin checkout", "begin checkout"])
         #expect(tripsAtBegin == [[], ["signIn"], ["signIn", "checkout:next_pro"]], "the stack steps aside before the browser opens")
         #expect(services.accountTrips == ["signIn", "checkout:next_pro", "billing"])
+    }
+
+    @Test func immersivePricingYieldsForTheLiveAccountFlows() async throws {
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .agents)
+        let state = ImmersiveOnboardingState(model: model, host: nil)
+        let provider = ImmersiveOnboardingPageProvider(state: state, surface: .overlay)
+        let op = "cmux.onboarding.immersive"
+        let scripted = PageCallContext(page: op)
+        let click = PageCallContext(page: op, userGesture: true, gestureEvent: 1)
+        var requestedPlan: String?
+        var browserURLs: [URL] = []
+        let (checkouts, checkoutReady) = AsyncStream<@MainActor (URL) -> Void>.makeStream()
+        let (signIns, signInStarted) = AsyncStream<[OnboardingHandoffReason]>.makeStream()
+        let stop = state.bindRuntimeFeatureFlags(
+            read: { OnboardingFeatureFlags(pricingWall: true) }, isSignedIn: { false },
+            refresh: {}, observe: { _ in {} }, recordExposure: { _ in },
+            openBilling: { plan, open in
+                requestedPlan = plan
+                checkoutReady.yield(open)
+                checkoutReady.finish()
+            },
+            signIn: {
+                signInStarted.yield(model.handoff.log)
+                signInStarted.finish()
+            },
+            openCheckoutURL: { url in
+                #expect(model.handoff.log == [.checkout])
+                browserURLs.append(url)
+            }
+        )
+        defer { stop() }
+        state.stage = .pricingWall
+
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: scripted)
+        }
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: scripted)
+        }
+        #expect(requestedPlan == nil)
+        _ = try await provider.call(op, params: ["action": "openBilling", "plan": "next_pro"], context: click)
+        var checkoutAttempts = checkouts.makeAsyncIterator()
+        let openCheckout = try #require(await checkoutAttempts.next())
+        #expect(requestedPlan == "next_pro")
+        #expect(model.handoff.log.isEmpty)
+        let url = try #require(URL(string: "https://cmux.com/pricing"))
+        openCheckout(url)
+        #expect(browserURLs == [url])
+
+        _ = try await provider.call(op, params: ["action": "cmuxSignIn"], context: click)
+        var attempts = signIns.makeAsyncIterator()
+        #expect(await attempts.next() == [.checkout, .cmuxSignIn])
     }
 
     /// The onboarding page runs no app action itself (no `cmux.app.action.run`): a screen reaches cmux.com, System
