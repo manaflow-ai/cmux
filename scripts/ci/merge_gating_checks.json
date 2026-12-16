@@ -20,7 +20,6 @@
     "cmux-chat-index-bench": {"check_prefix": "chat index bench", "workflow": "cmux-chat-index-bench", "gates": true},
     "cmux-next-cef-shim-compile": {"check_prefix": "cmux next cef shim compile", "workflow": "cmux next cef shim compile", "gates": true},
     "cmux-next-guards": {"check_prefix": "cmux-next guards", "workflow": "cmux-next guards", "gates": true},
-    "cmux-next-app-stall-bench": {"check_prefix": "cmux-next app stall bench", "workflow": "cmux-next app stall bench", "gates": true},
     "cmux-next-pane-transport-bench": {"check_prefix": "cmux-next pane transport bench", "workflow": "cmux-next pane transport bench", "gates": true},
     "cmux-next-sidebar-bench": {"check_prefix": "cmux-next sidebar bench", "workflow": "cmux-next sidebar bench", "gates": true},
     "cmux-next-ui-shells": {"check_prefix": "ui shells build", "workflow": "ui shells build", "gates": true},

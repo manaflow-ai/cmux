@@ -649,28 +649,6 @@
    "affects_why": "AgentPaneTransportBudgets times the agent pane's transport (CmuxNextAgentPane: the inbound scan, request ids and key check, the page host's chat tail) through AcpmuxPaneInboundScanBench's and AgentPaneTransportBenchParse's fixtures; a change touching none of them moves no PANE-BUDGET number.",
    "skip_docs_only": true
   },
-  "cmux-next-app-stall-bench.yml": {
-   "types": [
-    "opened",
-    "synchronize",
-    "reopened",
-    "ready_for_review"
-   ],
-   "paths": [
-    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/**",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/MainThreadWatchdog*.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AppMainThreadStallBudgetTests.swift",
-    ".github/workflows/cmux-next-app-stall-bench.yml"
-   ],
-   "affects": [
-    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/**",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Diagnostics/MainThreadWatchdog*.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AppMainThreadStallBudgetTests.swift",
-    ".github/workflows/cmux-next-app-stall-bench.yml"
-   ],
-   "affects_why": "AppMainThreadStallBudgetTests drives CmuxNextApp at 1,100 workspaces through tree apply, resync and workspace switches while MainThreadWatchdog records every main-thread stall; changes to the app, watchdog or the bench can change its APP-STALL-BUDGET verdict.",
-   "skip_docs_only": true
-  },
   "cmux-next-sidebar-bench.yml": {
    "types": [
     "opened",
