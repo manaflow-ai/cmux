@@ -43,6 +43,10 @@ impl Hub {
                 if crate::byo_endpoint::is_particle(name, p) {
                     o.insert("particle".into(), json!(true));
                 }
+                // Remote pickers cannot see the endpoint and some cannot make a retention choice.
+                if crate::session_env::inference::local_router(name, p).is_some() {
+                    o.insert("requiresInferenceMode".into(), json!(true));
+                }
                 // What a remote device (a phone) may start with it: the modes
                 // a session it starts runs in, the start mode first, or why
                 // not (`web_modes::remote_start`, the remote guard's rules).

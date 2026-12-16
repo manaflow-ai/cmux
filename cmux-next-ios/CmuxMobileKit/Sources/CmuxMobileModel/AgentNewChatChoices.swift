@@ -18,6 +18,8 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// (`ComposerPickers.tsx`), and a pick of another's model switches the chat's agent
     /// (``switched(to:)``). One the Mac can't run now shows with the Mac's reason.
     public var harnesses: [AgentHarnessChoice]
+    /// The Mac's default needs a choice this phone cannot send. Start the agent shown instead.
+    private var nameShownHarness = false
 
     public init(harness: AgentHarnessChoice, harnesses: [AgentHarnessChoice] = []) {
         self.harness = harness
@@ -35,6 +37,7 @@ public struct AgentNewChatChoices: Hashable, Sendable {
         }
         guard let mac = catalog.harnesses.first(where: \.isDefault) ?? catalog.defaultChoice else { return nil }
         self.harness = mac
+        nameShownHarness = catalog.defaultRequiresInferenceMode
     }
 
     /// The choices with `id` as the chat's agent, over the same list: what the first message starts
@@ -104,7 +107,7 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// not one the Mac would pair with another model.
     public func start(_ picks: AgentChatStart) -> AgentChatStart {
         let picked = picks.model != nil || picks.effort != nil || picks.mode != nil || !picks.options.isEmpty
-        guard picked else { return picks }
+        guard picked || nameShownHarness else { return picks }
         var start = picks
         start.harness = picks.harness ?? harness.id
         if picks.model != nil || picks.effort != nil { start.effort = effort(picks) }

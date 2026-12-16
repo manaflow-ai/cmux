@@ -109,6 +109,14 @@ pub(crate) fn fork(parent: &Env, to: &str, env: &mut Env) -> Result<(), RpcError
     Ok(())
 }
 
+/// The picker and the spawn check must agree even when a custom endpoint uses a builtin name.
+pub(crate) fn local_router<'a>(harness: &str, profile: &'a HarnessProfile) -> Option<&'a str> {
+    if !matches!(harness, CMUX_MODELS_PROFILE | "cmux-models") {
+        return None;
+    }
+    profile.env.get("ANTHROPIC_BASE_URL").map(String::as_str).filter(|url| is_cmux_models_url(url))
+}
+
 pub(crate) fn apply(
     env: &Env,
     harness: &str,
@@ -118,12 +126,10 @@ pub(crate) fn apply(
     // A custom profile may have the same name as the builtin one.
     let unavailable =
         || RpcError::invalid_params("the selected cmux inference route is unavailable");
-    let local_cmux = matches!(harness, CMUX_MODELS_PROFILE | "cmux-models");
+    let router = local_router(harness, profile);
     let Some(mode) = env.get(KEY) else {
         // A missing choice must never inherit a server default with different billing or privacy.
-        if local_cmux
-            && profile.env.get("ANTHROPIC_BASE_URL").is_some_and(|url| is_cmux_models_url(url))
-        {
+        if router.is_some() {
             return Err(RpcError::invalid_params(
                 "Choose an inference mode for this cmux model. In the CLI, pass --inference-mode free, free_zdr, or zdr.",
             ));
@@ -134,17 +140,12 @@ pub(crate) fn apply(
     if harness == CLOUD_V2_PROFILE {
         return Ok(());
     }
-    if !local_cmux
-        || profile.kind != HarnessKind::ClaudeStdio
+    if profile.kind != HarnessKind::ClaudeStdio
         || Kind::of_env(&profile.env) != Some(Kind::Anthropic)
     {
         return Err(unavailable());
     }
-    let base = profile
-        .env
-        .get("ANTHROPIC_BASE_URL")
-        .filter(|url| is_cmux_models_url(url))
-        .ok_or_else(unavailable)?;
+    let base = router.ok_or_else(unavailable)?;
     let headers = format!("x-cmux-inference-mode: {mode}");
     // Claude reads settings files over its environment. Pin the same route in its final
     // inline flag so a saved gateway, personal key or project header cannot override it.
@@ -154,8 +155,10 @@ pub(crate) fn apply(
         flag.and_then(|raw| serde_json::from_str(&raw).ok()).ok_or_else(unavailable)?;
     let helper = flag.get("apiKeyHelper").and_then(Value::as_str).ok_or_else(unavailable)?;
     let helper = inference_helper(helper).ok_or_else(unavailable)?;
-    let pair =
-        [("ANTHROPIC_BASE_URL".into(), base.clone()), ("ANTHROPIC_API_KEY".into(), String::new())];
+    let pair = [
+        ("ANTHROPIC_BASE_URL".into(), base.to_owned()),
+        ("ANTHROPIC_API_KEY".into(), String::new()),
+    ];
     let mut settings = team_settings_map(Some(&flag), &pair, &headers);
     settings.insert("apiKeyHelper".into(), Value::String(helper));
     let at = rest.iter().position(|a| a == "--").unwrap_or(rest.len());
