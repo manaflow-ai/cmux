@@ -82,6 +82,9 @@ class LeaseIds(unittest.TestCase):
         self.assertTrue(loop.lease_allows(lease, None, "lane-x"))
         self.assertFalse(loop.lease_allows(lease, "h:a:2", "lane-y"))
         self.assertFalse(loop.lease_allows(lease, None, None))
+        # A named lease must be the live one: a lapsed or unknown id never runs, whoever the holder is.
+        self.assertFalse(loop.lease_allows(None, "h:a:1", None))
+        self.assertFalse(loop.lease_allows(lease, "h:a:2", "lane-x"))
 
     def test_free_for_a_new_lease(self):
         now = time.time()
@@ -312,6 +315,31 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
                                                         holder="other"))
         self.assertEqual(code, loop.EXIT_LEASED)
         self.assertIn("leased", json.loads(buf.getvalue())["error"])
+
+    def push_under(self, lease_id):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = loop.remote_apply(argparse.Namespace(slot="a", sha="y", fetch=None, want_sha=None, branch="b",
+                                                        rebuild=False, background=False, json=True, lease=lease_id,
+                                                        holder="x"))
+        return code, json.loads(buf.getvalue())
+
+    def test_a_push_under_a_lapsed_lease_is_refused(self):
+        # 2026-12-16: a push under ultra2:a:d820e14f, lapsed minutes before, rebuilt the slot unrefused.
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "x", "expires_at": time.time() - 30})
+        code, out = self.push_under("h:a:1")
+        self.assertEqual(code, loop.EXIT_LEASED)
+        self.assertIn("lease h:a:1 is lapsed at", out["error"])
+        self.assertIn("not leased", out["error"])
+
+    def test_a_push_under_an_unknown_lease_is_refused(self):
+        code, out = self.push_under("h:a:9")
+        self.assertEqual(code, loop.EXIT_LEASED)
+        self.assertIn("lease h:a:9 is unknown on this slot", out["error"])
+        loop.write_lease(self.p, {"id": "h:a:2", "holder": "x", "expires_at": time.time() + 600})
+        code, out = self.push_under("h:a:9")  # the same holder's other lease is not this one
+        self.assertEqual(code, loop.EXIT_LEASED)
+        self.assertIn("leased to x", out["error"])
 
     def busy_wait_for(self, owner, holder, busy_owner):
         """The wait_s remote_apply asks of the slot's lock when `busy_owner` holds it."""
