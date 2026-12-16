@@ -8,6 +8,7 @@ real request-tree-publish.sh against a fake pin-cmux-tui.sh and a fake gh, and r
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -60,8 +61,13 @@ def write_exec(path: Path, text: str) -> None:
 
 
 class ResolveReleaseClientTest(unittest.TestCase):
-    def run_script(self, event: str) -> tuple[subprocess.CompletedProcess[str], str, str]:
+    def run_script(self, event: str, store: dict[str, dict] | None = None,
+                   variants: str = "") -> tuple[subprocess.CompletedProcess[str], str, str]:
         tmp = Path(tempfile.mkdtemp(prefix="release-tui-"))
+        files = tmp / "store"
+        for rel, doc in (store or {}).items():
+            (files / rel).parent.mkdir(parents=True, exist_ok=True)
+            (files / rel).write_text(json.dumps(doc))
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
         write_exec(tmp / "pin.sh", FAKE_PIN)
@@ -79,6 +85,9 @@ class ResolveReleaseClientTest(unittest.TestCase):
             "GITHUB_OUTPUT": str(out),
             "GITHUB_EVENT_NAME": event,
             "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+            "CMUX_TUI_BASE_URL": files.as_uri(),
+            "RELEASE_VARIANTS": variants,
+            "PREPARE_TAG": "",
         }
         env.pop("GH_TOKEN_SPARES", None)
         proc = subprocess.run(["bash", str(SCRIPT)], env=env, text=True, capture_output=True, timeout=60)
@@ -98,6 +107,30 @@ class ResolveReleaseClientTest(unittest.TestCase):
         self.assertIn(f"source_commit={SHA}", output.splitlines())
         self.assertIn(f"key={KEY}", output.splitlines())
 
+    def test_release_takes_its_own_complete_manifest_over_an_arm64_only_publisher(self) -> None:
+        """Release macOS app 49715758418: tree 715ac7d was first published by an arm64-only feat-cmux-next push, and
+        the RC commit's own push had published every x86_64 companion; the release must install the RC's manifest."""
+        names = ("cmux-tui", "cmux-tui-app-host", "cmux-tui-cloud-server", "cmux-tui-browser-host", "cmux-tui-host",
+                 "cmux-tui-holder", "cmux-tui-agent-screen-detection")
+        arm = {f"{n}-aarch64-apple-darwin": "a" * 64 for n in names}
+        both = {**arm, **{f"{n}-x86_64-apple-darwin": "b" * 64 for n in names}}
+        store = {f"{PUBLISHER}/manifest.json": {"binaries": arm}, f"{SHA}/manifest.json": {"binaries": both}}
+        proc, _, output = self.run_script("workflow_dispatch", store, "arm64 x86_64 universal")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"commit={SHA}", output.splitlines(), proc.stderr)
+        self.assertIn(f"key={KEY}", output.splitlines())
+
+        # arm64 only: the publisher has every slice it needs, so it stays.
+        proc, _, output = self.run_script("workflow_dispatch", store, "arm64")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"commit={PUBLISHER}", output.splitlines())
+
+        # The release commit's own manifest is incomplete too: nothing to switch to; the preflight fails it next.
+        store[f"{SHA}/manifest.json"] = {"binaries": arm}
+        proc, _, output = self.run_script("workflow_dispatch", store, "arm64 x86_64 universal")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(f"commit={PUBLISHER}", output.splitlines())
+
     def test_pull_request_does_not_request(self) -> None:
         self.assertTrue(SCRIPT.is_file(), f"{SCRIPT.relative_to(ROOT)} is missing")
         proc, calls, _ = self.run_script("pull_request")
@@ -113,6 +146,9 @@ class ResolveReleaseClientTest(unittest.TestCase):
         self.assertIn("run: scripts/cmux-next/release-resolve-cmux-tui-client.sh", job)
         self.assertRegex(job, r"GH_TOKEN: \$\{\{ github\.token \}\}")
         self.assertNotIn("pin-cmux-tui.sh resolve-exact", job, "the job must not wait without requesting")
+        resolve = job[job.index("- name: Resolve this commit's cmux-tui client"):job.index("- name: Verify required")]
+        self.assertIn("RELEASE_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}", resolve)
+        self.assertIn("PREPARE_TAG: ${{ inputs.prepare_tag }}", resolve)
 
     def test_every_release_source_checkout_is_pinned_to_event_commit(self) -> None:
         workflow = yaml.safe_load(RELEASE.read_text())
