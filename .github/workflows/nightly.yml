@@ -941,11 +941,17 @@ jobs:
           path: &same-path-59 ~/Library/Caches/cmux/ghostty-cli-helper
           key: ${{ steps.helper-cache-key.outputs.key }}
       - name: Build Ghostty CLI helper
+        id: rc-helper
         if: *same-if-9
         env: &helper-cache-env
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/helper-build.sh
+      - name: Stage the unstripped RC helper
+        if: steps.rc-helper.outputs.fresh_universal == 'true' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/rc/') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha == github.sha
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/stage-rc-ghostty
       - name: Strip the Ghostty CLI helper
         if: inputs.nightly_next_unsigned_run == '' && env.NIGHTLY_FAST_BUILD != 'true' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
         run: strip -S -x nightly-helper/ghostty
@@ -3650,7 +3656,7 @@ jobs:
         env: *artifact-upload-concurrency
         uses: *a-upload
         with: &rc-variant-upload
-          name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.decide.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
@@ -5774,7 +5780,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [published-build, nightly-next-variant-from-r2]
+    needs: [decide, published-build, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
     permissions:
       contents: read
@@ -5831,7 +5837,7 @@ jobs:
         with:
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           path: ${{ runner.temp }}/nightly-delta/input
       - name: Build the deltas without the key
         env:
@@ -5879,7 +5885,7 @@ jobs:
   # Why: jobs/generate-nightly-deltas.md
   generate-nightly-deltas:
     environment: *release-environment
-    needs: [resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
+    needs: [decide, resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
       contents: read
@@ -5919,7 +5925,7 @@ jobs:
         with: &generate-deltas-variant-download
           run-id: *same-run-id-5
           github-token: *same-github-token-6
-          name: *variant-artifact
+          name: cmux-nightly-variant-${{ matrix.variant }}${{ needs.published-build.outputs.rc_prepare && format('-{0}-{1}', github.sha, github.run_attempt) || '' }}
           path: nightly-delta/input
       - name: Empty the variant download directory before the retry
         if: "!cancelled() && steps.variant-download.outcome == 'failure'"
@@ -8262,6 +8268,7 @@ jobs:
       one_pkg: ${{ steps.record.outputs.one_pkg }}
       publish_attempt: ${{ steps.record.outputs.publish_attempt }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
+      rc_prepare: ${{ needs.decide.outputs.rc_prepare }}
     env:
       GH_TOKEN_SPARES: *pool-spares-r1
       SOURCE: ${{ inputs.nightly_next_post_publish }}
