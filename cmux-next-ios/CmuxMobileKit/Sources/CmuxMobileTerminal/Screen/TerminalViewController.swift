@@ -417,6 +417,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sample.replaying = replayGate.isReplaying
         sample.held = freezeView != nil
         sample.contentHeight = scrollView.contentSize.height
+        sample.displaced = abs(surface.frame.minY - CGFloat(presentedTop - originRow) * cell.height) > 0.5
+        sample.spareRows = max(0, (surfaceRows - Int(ceil(view.bounds.height / cell.height))) / 2)
         // The screen's own account of the frame, for the probe's logs (not on a frame-times-only run).
         if readRows {
             sample.note = String(format: "sb=%d/%d req=%d maxY=%.0f reach=%.1f inset=%.1f stack=%.1f glide=%@ await=%@ presents=%d place=%@",
@@ -2220,6 +2222,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// The still is the surface's own, in the scroll view: it moves with the rows under a
     /// finger or a deceleration (a still of the page would stand over them).
     private var stillScrolls = false
+    /// Where that still's rows belong (content y); it stands there unless the page left them (`coverStill`).
+    private var stillTop: CGFloat = 0
 
     /// A finger, a deceleration or a fling moves the page.
     private var gestureOwnsPage: Bool {
@@ -2320,7 +2324,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         placingRebuild = false
         guard let document else { return }
         let moved = document.contentY(ofRow: topRow + rowShift, cellHeight: cell.height) - topRowY
-        if stillScrolls, let still = freezeView { still.frame.origin.y += moved }
+        if stillScrolls, freezeView != nil { stillTop += moved }
         if scroll.isInteracting {
             // From the offset before the measure: a shorter document clamps it first.
             settingOffset = true
@@ -2328,6 +2332,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             settingOffset = false
             fling?.contentMoved(maxY: maxOffsetY)
         }
+        coverStill()
         probeNote(String(format: "rows placed under the page: %d rows -> %d, the reader's %@ (%+d rows, %+.0f pt), off %.0f -> %.0f, state=%@; %@",
                          rebuild.total, total, found, rowShift, moved, offsetBefore, scrollView.contentOffset.y,
                          String(describing: scroll.state), probeTopRow))
@@ -2742,6 +2747,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             snapshot.frame = surface.frame
             scrollView.insertSubview(snapshot, aboveSubview: surface)
             stillScrolls = true
+            stillTop = snapshot.frame.minY
             holdStill(snapshot)
             return
         }
@@ -3622,11 +3628,53 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     private func place(atRow top: Int) {
         presentedTop = top
-        let origin = CGPoint(x: Self.sidePadding, y: CGFloat(presentedTop - originRow) * cell.height)
+        let origin = CGPoint(x: Self.sidePadding, y: surfaceTop())
         if surface.frame.origin != origin {
             UIView.performWithoutAnimation { surface.frame.origin = origin }
             if finder.isActive { finder.redraw() }
         }
+    }
+
+    /// UIKit moved the page past the rows the frame on screen holds, and no frame that covers
+    /// the page has been placed since.
+    private var pageOutranFrame = false
+
+    /// Where the frame on screen stands (content y): where its rows belong. Except while a
+    /// finger or a deceleration has moved the page past them: the scroll indicator dragged moves
+    /// it a hundred rows or more per display frame, the frame for a viewport comes a display
+    /// frame after it is asked for, and UIKit owns the offset, so the page showed its background
+    /// (four empty frames, then eight with a few rows at the top: Aziz, 2026-12-15). The frame
+    /// goes with the page then (`TerminalScrollGate.coveringTop`), as a move of the screen's own
+    /// keeps the last good frame (`applyScroll`), until one that covers the page is placed.
+    private func surfaceTop() -> CGFloat {
+        let top = CGFloat(presentedTop - originRow) * cell.height
+        guard gestureOwnsPage || pageOutranFrame, !model.isTUI, cell.height > 0, document != nil else {
+            pageOutranFrame = false
+            return top
+        }
+        let offset = scrollView.contentOffset.y
+        let legibleTop = offset + scrollView.contentInset.top
+        let legibleBottom = offset + min(scrollView.bounds.height, bottomStack.frame.minY)
+        let frame = top..<(top + surface.frame.height)
+        let rows = 0..<max(0, scrollView.contentSize.height)
+        // By the measure the page is judged blank by (`legibleRowsBlank`): a row's height of background where a person reads.
+        guard legibleBottom > legibleTop,
+              TerminalBlankWatch.showsBlank(frame: frame, document: rows, legible: legibleTop..<legibleBottom, cellHeight: cell.height) else {
+            pageOutranFrame = false
+            return top
+        }
+        pageOutranFrame = true
+        return TerminalScrollGate.coveringTop(frame: frame, document: rows, page: offset..<(offset + scrollView.bounds.height))
+    }
+
+    /// The still of the rows being rebuilt under a gesture goes with the page the same way
+    /// (`stillTop` is where its rows belong): a fling can leave its rows before the replay is drawn.
+    private func coverStill() {
+        guard stillScrolls, let still = freezeView else { return }
+        let offset = scrollView.contentOffset.y
+        let y = TerminalScrollGate.coveringTop(frame: stillTop..<(stillTop + still.frame.height), document: 0..<max(0, scrollView.contentSize.height),
+                                               page: offset..<(offset + scrollView.bounds.height))
+        if still.frame.origin.y != y { UIView.performWithoutAnimation { still.frame.origin.y = y } }
     }
 
 
@@ -3738,6 +3786,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Not while a replay is parsed: the request takes Ghostty's lock, which the parser holds,
         // for rows that are being rebuilt.
         if !replayGate.isReplaying { updateViewport(visibleMinY: scrollView.contentOffset.y) }
+        // A page moved past the frame's rows takes the frame with it, and gives it back once inside them (`surfaceTop`).
+        if gestureOwnsPage || pageOutranFrame { place(atRow: presentedTop) }
+        coverStill()
         if !settingOffset { scroll.scrolled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY) }
         // The page's speed, and a deceleration that ran into the oldest row held with older rows on the Mac.
         let scrolledAt = CACurrentMediaTime()

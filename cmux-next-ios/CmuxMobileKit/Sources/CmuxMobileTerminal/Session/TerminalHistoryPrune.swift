@@ -110,6 +110,22 @@ struct TerminalScrollGate {
         return target
     }
 
+    /// UIKit moved the page past the rows the frame on screen holds (the scroll indicator
+    /// dragged: a hundred rows or more per display frame, and the frame for a viewport comes a
+    /// display frame after it is asked for). UIKit owns the offset then, so the frame goes with
+    /// the page instead of the page waiting for the frame: its top (content y) where its rows
+    /// belong (`frame`) when they cover the page's rows inside the document, else moved the
+    /// least that covers them. The page shows the frame's rows nearest its own until the frame
+    /// for them is presented, never its background where the terminal has rows.
+    static func coveringTop(frame: Range<CGFloat>, document: Range<CGFloat>, page: Range<CGFloat>) -> CGFloat {
+        let lower = max(page.lowerBound, document.lowerBound), upper = min(page.upperBound, document.upperBound)
+        let height = frame.upperBound - frame.lowerBound
+        guard upper > lower, height >= upper - lower else { return frame.lowerBound }
+        if frame.lowerBound > lower { return lower }
+        if frame.upperBound < upper { return upper - height }
+        return frame.lowerBound
+    }
+
     /// Past `maxWait`: the offset nearest `target` whose rows the frame on
     /// screen (`frame`, content y) shows, so the page makes progress without
     /// leaving the rows it has.
