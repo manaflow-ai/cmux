@@ -59,23 +59,19 @@ public final class ControlService {
     /// place. The caller retries binding after the owner releases its socket.
     public nonisolated static func recoverStaleOwner(at path: String, currentBundlePath: String,
                                                      currentBuild: String, timeout: Duration = .seconds(3)) async -> Bool {
-        let result: JSONValue
         do {
-            result = try await ControlPeerClient.request(path: path, method: "system.identify", timeout: .seconds(1))
+            let result = try await ControlPeerClient.request(path: path, method: "system.identify", timeout: .seconds(1))
+            guard let object = result.objectValue else { return false }
+            let peerPath = object["app_bundle_path"]?.stringValue
+            let peerBuild = object["build"]?.stringValue
+            guard shouldRecoverOwner(peerBundlePath: peerPath, peerBuild: peerBuild,
+                                     currentBundlePath: currentBundlePath, currentBuild: currentBuild),
+                  let pid = object["pid"]?.intValue, pid > 1, pid != Int(getpid()),
+                  let app = NSRunningApplication(processIdentifier: pid_t(pid)), app.isTerminated == false else { return false }
+            guard app.terminate() else { return false }
+            try? await Task.sleep(for: min(timeout, .milliseconds(250)))
+            return !ControlSocketServer.socketIsLive(at: path)
         } catch { return false }
-        guard let object = result.objectValue else { return false }
-        let peerPath = object["app_bundle_path"]?.stringValue
-        let peerBuild = object["build"]?.stringValue
-        guard shouldRecoverOwner(peerBundlePath: peerPath, peerBuild: peerBuild,
-                                 currentBundlePath: currentBundlePath, currentBuild: currentBuild),
-              let pid = object["pid"]?.intValue, pid > 1, pid != Int(getpid()),
-              let app = NSRunningApplication(processIdentifier: pid_t(pid)), app.isTerminated == false else { return false }
-        guard app.terminate() else { return false }
-        // Give the app's normal termination path one bounded turn to close
-        // its listener. This is a single wake, rather than polling a process
-        // or socket in a loop.
-        try? await Task.sleep(for: min(timeout, .milliseconds(250)))
-        return !ControlSocketServer.socketIsLive(at: path)
     }
 
     /// Binds after the first window frame, so the launch probe can observe that frame without waiting for
