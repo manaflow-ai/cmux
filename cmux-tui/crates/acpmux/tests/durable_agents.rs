@@ -250,7 +250,7 @@ impl Daemon {
         daemon_env::apply(&mut command, &self.home, daemon_env::Agents::StandIn, &[]);
         command
             .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log"])
-            .arg(std::env::var("PROBE_DAEMON_LOG").unwrap_or_else(|_| "warn".into()))
+            .arg(std::env::var("RUST_LOG").unwrap_or_else(|_| "warn".into()))
             .args(extra)
             .env("ACPMUX_HOME", &self.home)
             .env("ACPMUX_SOCKET", &self.socket)
@@ -376,7 +376,7 @@ fn ready_line(child: &mut Child) -> String {
     while stdout.read_line(&mut ready).unwrap() > 0 && !ready.contains("\"ready\":true") {
         ready.clear();
     }
-    if std::env::var_os("PROBE_DAEMON_LOG").is_some() {
+    if std::env::var_os("RUST_LOG").is_some() {
         std::thread::spawn(move || {
             use std::io::Write as _;
             let mut line = String::new();
