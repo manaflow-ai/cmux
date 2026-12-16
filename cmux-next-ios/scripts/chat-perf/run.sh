@@ -70,7 +70,7 @@ if [[ $video == 1 ]]; then
   xcrun_pid=$!
   sleep 1
   # simctl itself (xcrun runs it as a child): the interrupt that closes the file goes to it. Found by
-  # its parent, the xcrun just started, never by a pattern (the fleet's pkill rule).
+  # its parent, the xcrun just started, never by a name pattern (the fleet rule lints).
   rec_pid=$(pgrep -P "$xcrun_pid" | tail -1)
   [[ -n "$rec_pid" ]] || rec_pid=$xcrun_pid
 fi
