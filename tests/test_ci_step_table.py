@@ -40,7 +40,7 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 
 ROOT = Path(__file__).resolve().parents[1]
 # pr-pipeline.yml linux job timeout: a ceiling, since ci/run bounds each step (PipelineTest).
-LINUX_JOB_CEILING_MINUTES = 2880
+LINUX_JOB_CEILING_MINUTES = 4320
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402

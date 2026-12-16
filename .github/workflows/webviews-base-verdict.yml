@@ -153,6 +153,7 @@ jobs:
 
       - name: Checkout the pushed commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
         with:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 1
@@ -189,7 +190,8 @@ jobs:
           mkdir -p "$runner"
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/compile_preflight.py \
+            scripts/ci/ci_process_tree.py "$RUNNER_TEMP/"
           if [ -f .node-version ]; then echo "node_version=$(tr -d '[:space:]' < .node-version)"; else echo node_version=24.22.1; fi >> "$GITHUB_OUTPUT" # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
           printf '%s\n' $FILES > "$RUNNER_TEMP/base-early/files"
           count="$(grep -c . "$RUNNER_TEMP/base-early/files" || true)"

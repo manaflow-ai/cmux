@@ -247,7 +247,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-          sparse-checkout: "${{ env.SHARED_SPARSE_CHECKOUT }}\n.github/actions/ci-infra-lay"
+          sparse-checkout: "${{ env.SHARED_SPARSE_CHECKOUT }}\n.github/actions/ci-infra-lay\n/.gitmodules"
           sparse-checkout-cone-mode: false
 
       - name: Discard the workspace repository after a failed checkout

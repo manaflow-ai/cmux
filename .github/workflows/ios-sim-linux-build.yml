@@ -88,6 +88,7 @@ jobs:
             /scripts/ci/fleet_client_fetch.py
             /scripts/ci/fleet_ios_build.py
             scripts/ci/deadline_http.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       # fleet_client_fetch.py and fleet_ios_build.py are cmux-infra's: run ci-stable's, not this commit's copy
