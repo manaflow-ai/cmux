@@ -17,7 +17,8 @@ public final class RemoteLayerPaneSession {
         /// Restored after a relaunch: the helper starts only when the person asks (a route from the store never
         /// starts a program by itself).
         case paused
-        /// Started, no picture yet.
+        /// Started, no picture yet. A helper that has not said `ready` stays here, never not responding, until
+        /// ``readyTimeout``.
         case starting
         case running
         /// Input has gone unacknowledged for ``hangTimeout``.
@@ -32,6 +33,12 @@ public final class RemoteLayerPaneSession {
     public static let hangTimeout: Duration = .seconds(3)
     /// How long a helper that was sent `quit` has before it is killed.
     public static let quitGrace: Duration = .seconds(2)
+    /// How long a started or reached helper has to say `ready` before cmux ends it as one that never connected: an
+    /// ordinary app opened as a helper never speaks the protocol, and its pane spun in Starting for good. The slowest
+    /// real start measured is a whole embedded cmux, about 2 to 5 seconds from its launch to listening (and about 1
+    /// second from its socket to its first picture; fleet runs of 2026-12-15); an SDK helper says `ready` as it
+    /// connects, before it draws. 30 seconds leaves six times that for a cold launch on a loaded Mac.
+    public static let readyTimeout: Duration = .seconds(30)
 
     public private(set) var phase: Phase
     public private(set) var source: RemoteLayerHelperSource?
@@ -73,6 +80,10 @@ public final class RemoteLayerPaneSession {
     private let hangTimer: DemandTimer
     /// The input sequence the armed hang check waits for (nil: none armed).
     @ObservationIgnored private var hangWaitsFor: UInt64?
+    /// Ends a helper that has not said `ready` by ``readyTimeout``.
+    private let readyTimer: DemandTimer
+    /// The helper said `ready` on this connection: it speaks the protocol.
+    private var readySeen = false
     /// The running helper's end, which its exit watcher marks (pid 0: none).
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     private var helloSent = false
@@ -91,6 +102,7 @@ public final class RemoteLayerPaneSession {
         pictures = RemoteLayerPictureRequests(clock: clock)
         resizing = RemoteLayerPaneResizing(clock: clock)
         hangTimer = DemandTimer(owner: "remote-layer.hang-check", clock: clock)
+        readyTimer = DemandTimer(owner: "remote-layer.ready-wait", clock: clock)
         name = source?.displayName ?? RemoteLayerStrings.emptyTitle
         phase = source == nil ? .empty : (restored ? .paused : .starting)
         view = RemoteLayerPaneView(frame: .zero)
@@ -157,6 +169,10 @@ public final class RemoteLayerPaneSession {
             guard let self, self.generation == generation else { return }
             self.channelClosed(reason)
         })
+        readyTimer.schedule(after: Self.readyTimeout) { @MainActor [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.readyWaitEnded()
+        }
         let ending = RemoteLayerHelperEnding(pid: handle.pid)
         self.ending = ending
         launcher.watchExit(of: handle.pid) { exit in
@@ -184,6 +200,15 @@ public final class RemoteLayerPaneSession {
         return killed
     }
 
+    /// No `ready` by ``readyTimeout``: the program never connected, so cmux ends it as Force Quit does (a started one
+    /// is killed, an attached one's socket closed) and the pane shows why, with Reopen.
+    private func readyWaitEnded() {
+        guard !readySeen, channel != nil else { return }
+        lastError = RemoteLayerStrings.didNotConnect
+        endedByCmux = lastError
+        forceQuit()
+    }
+
     /// SIGSTOP / SIGCONT to the helper (the hang check without a helper that hangs on purpose).
     public func suspendForTesting(_ suspend: Bool) {
         if pid > 0 { Darwin.kill(pid, suspend ? SIGSTOP : SIGCONT) }
@@ -193,6 +218,8 @@ public final class RemoteLayerPaneSession {
         launching?.cancel()
         launching = nil
         cancelHangCheck()
+        readyTimer.cancel()
+        readySeen = false
         if let channel {
             channel.send(.quit)
             channel.close()
@@ -291,6 +318,10 @@ public final class RemoteLayerPaneSession {
                 set(.ended(reason: lastError ?? "", crashed: true))
                 return
             }
+            readySeen = true
+            readyTimer.cancel()
+            // Input it had not answered before it was ready (the first ping) now has a deadline.
+            if ackedSeq < sentSeq { armHangCheck() }
             if !ready.name.isEmpty { name = ready.name }
             // The pid the kernel reports for the socket's other end, which sent this `ready`; not `ready.pid`.
             resizing.ready(fenceInbox: ready.fenceInbox, peer: channel?.peerPID)
@@ -342,6 +373,8 @@ public final class RemoteLayerPaneSession {
         // A cancel after the timer claimed its fire still runs this: only the armed check counts.
         guard hangWaitsFor == waitingFor else { return }
         hangWaitsFor = nil
+        // Not ready yet: a helper still starting, or a program that never connects (``readyTimeout``), not a hang.
+        guard readySeen else { return }
         if ackedSeq < waitingFor, channel != nil {
             set(.notResponding)
         } else if ackedSeq < sentSeq {
@@ -388,6 +421,7 @@ public final class RemoteLayerPaneSession {
 
     private func ended(_ exit: RemoteLayerHelperExit) {
         cancelHangCheck()
+        readyTimer.cancel()
         exits.append(exit.description)
         contextID = 0
         view.show(contextID: 0)

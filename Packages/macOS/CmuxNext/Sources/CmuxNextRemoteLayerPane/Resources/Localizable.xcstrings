@@ -2227,6 +2227,138 @@
         }
       }
     },
+    "remoteLayer.didNotConnect": {
+      "comment": "Why an any-content pane's helper ended: the program never spoke cmux's pane protocol (an ordinary app opened as a helper). Shown inside \"The helper ended (%@).\"",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "it never connected to cmux; it may not support cmux panes"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم يتصل بـ cmux مطلقًا؛ قد لا يدعم أجزاء cmux"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "nikada se nije povezala s cmux; možda ne podržava cmux panele"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "den oprettede aldrig forbindelse til cmux; den understøtter måske ikke cmux-paneler"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "sie hat sich nie mit cmux verbunden; sie unterstützt cmux-Bereiche vielleicht nicht"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "nunca se conectó a cmux; puede que no admita paneles de cmux"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "elle ne s’est jamais connectée à cmux ; elle ne prend peut-être pas en charge les panneaux cmux"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "non si è mai collegata a cmux; potrebbe non supportare i pannelli di cmux"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmuxに接続しませんでした。cmuxのペインに対応していない可能性があります"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "វាមិនដែលភ្ជាប់ទៅ cmux ទេ; វាប្រហែលជាមិនគាំទ្រផ្ទាំង cmux ទេ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux에 연결되지 않았습니다. cmux 패널을 지원하지 않을 수 있습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "den koblet seg aldri til cmux; den støtter kanskje ikke cmux-paneler"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "nigdy nie połączyła się z cmux; może nie obsługiwać paneli cmux"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ele nunca se conectou ao cmux; talvez não seja compatível com painéis do cmux"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "она так и не подключилась к cmux; возможно, она не поддерживает панели cmux"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ไม่เคยเชื่อมต่อกับ cmux และอาจไม่รองรับบานหน้าต่างของ cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux’a hiç bağlanmadı; cmux bölmelerini desteklemiyor olabilir"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "вона так і не підключилася до cmux; можливо, вона не підтримує панелі cmux"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ứng dụng chưa từng kết nối với cmux; có thể nó không hỗ trợ khung cmux"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它从未连接到 cmux，可能不支持 cmux 面板"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "它從未連線到 cmux，可能不支援 cmux 面板"
+          }
+        }
+      }
+    },
     "remoteLayer.blocked.notAdded": {
       "extractionState": "manual",
       "localizations": {

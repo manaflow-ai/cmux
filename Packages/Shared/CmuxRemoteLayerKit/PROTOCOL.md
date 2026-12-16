@@ -310,15 +310,22 @@ can move without telling the pane), so anything the helper opens on input lands 
 | --- | --- | --- |
 | Empty | No helper was chosen. | "Choose Helper...", an open panel for an app or executable. |
 | Paused | The pane came back after cmux restarted. A stored route never starts a program by itself. | "Start NAME". |
-| Starting | The helper was started or reached and hasn't sent `context` yet. | A spinner. |
+| Starting | The helper was started or reached and hasn't sent `context` yet. Until it sends `ready`, it is starting, never not responding. | A spinner. |
 | Running | The first `context` arrived. | The helper's picture. A non-fatal `error` shows as a banner over it. |
-| Not responding | Input went unacknowledged for 3 seconds. | The last picture, dimmed, and "Force Quit". |
+| Not responding | Input went unacknowledged for 3 seconds after `ready`. | The last picture, dimmed, and "Force Quit". |
 | Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
 | Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |
 
 "Crashed" covers: a signal or nonzero exit status, a launch failure (for example, the path isn't executable or no
-helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, and a fatal
-`error`.
+helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, a fatal
+`error`, and a helper that never sent `ready`.
+
+A helper has 30 seconds (`RemoteLayerPaneSession.readyTimeout`) from its start, or from cmux reaching its socket, to
+send `ready`. An app that does not speak this protocol (an ordinary app opened as a helper) never does: cmux then ends
+it as Force Quit does (a started helper is killed, an attached one's socket is closed), and the pane says it never
+connected to cmux and may not support cmux panes, with "Reopen". The SDK sends `ready` as soon as it connects, before
+the view draws. The slowest start measured, a whole cmux embedded as a helper, takes about 2 to 5 seconds from its
+launch to listening, and about a second from its socket to its first picture.
 
 ## Which helpers cmux shows
 
