@@ -1280,8 +1280,7 @@ fn adaptive_settle_reuses_a_quiet_floor_signal_baseline() {
             {
                 read.in_window += 1;
                 read.last_ms = Some(at);
-                read.since_last_ms =
-                    Some(self.inner.now.load(Ordering::SeqCst).saturating_sub(at));
+                read.since_last_ms = Some(self.inner.now.load(Ordering::SeqCst).saturating_sub(at));
             }
             read
         }
@@ -1295,11 +1294,9 @@ fn adaptive_settle_reuses_a_quiet_floor_signal_baseline() {
         }
     }
 
-    for (events, during_capture, expected_ms, expected_captures) in [
-        (vec![20, 40], None, 100, 1),
-        (vec![110], None, 220, 2),
-        (vec![20, 40], Some(100), 200, 2),
-    ] {
+    for (events, during_capture, expected_ms, expected_captures) in
+        [(vec![20, 40], None, 100, 1), (vec![110], None, 220, 2), (vec![20, 40], Some(100), 200, 2)]
+    {
         let d = desktop_with(doc(false, "", "Save"));
         let now = Arc::new(AtomicU64::new(0));
         let (e, _) = rig_with_clock(d.clone(), now.clone(), |_, _| {});
