@@ -223,6 +223,7 @@ jobs:
             [[ ! -s "$shallow" ]] || ! grep -Fxq "$candidate" "$shallow"
           }
           merge_base=""
+          deepen=6400
           if git -C pr-head merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null; then
             merge_base="$BASE_SHA"
           else
