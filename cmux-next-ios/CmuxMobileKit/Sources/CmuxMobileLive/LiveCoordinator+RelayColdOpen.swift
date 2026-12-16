@@ -2,6 +2,7 @@
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 import CmuxMobileNotifications
+import CmuxMobileTransport
 import Foundation
 import OSLog
 
