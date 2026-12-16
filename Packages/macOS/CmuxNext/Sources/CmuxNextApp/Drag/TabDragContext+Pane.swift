@@ -26,6 +26,7 @@ extension TabDragContext {
         case .workspaces: []
         }
         let workspace = pane.workspace?.workspace
+        sourceWorkspaceStays = workspace.map { pane.services.windows.holdsDock($0.id) } ?? false
         sourceStaysPut = dragged.isEmpty ? TabPromotion.staysPut(kind: workspace?.kind)
             : dragged.contains { TabPromotion.staysPut(tab: $0, in: workspace) }
     }

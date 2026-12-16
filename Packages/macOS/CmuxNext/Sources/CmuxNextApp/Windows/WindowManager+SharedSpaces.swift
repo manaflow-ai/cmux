@@ -78,6 +78,10 @@ extension WindowManager {
         return registry.value.owner(of: workspaceID)
     }
 
+    /// Whether some window holds workspace `id` as a Dock (docked or still being created). A Dock's workspace is never
+    /// closed by losing its last tab, whether closed or dragged away: it keeps the empty Dock page.
+    func holdsDock(_ id: String) -> Bool { controllers.contains { $0.holdsDock(id) } }
+
     /// The controllers, the one the person acts in first: a pane or tab that two windows show resolves to theirs.
     var controllersActingFirst: [WindowController] {
         guard controllers.count > 1, let acting = active else { return controllers }
