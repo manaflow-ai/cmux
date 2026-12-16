@@ -1,6 +1,6 @@
 """An RC push may stage one fresh universal binary before stripping it.
 
-The store locates candidates only. Verify the signed manifest from nightly or Release
+The store locates candidates only. Verify the signed manifest from nightly
 on this RC branch, then install the bytes it binds, never a resident program.
 """
 import hashlib
@@ -70,29 +70,23 @@ def check_slices(path):
         raise ValueError("expected precisely the two universal slices")
 
 
-def producer():
-    ref = os.environ["GITHUB_WORKFLOW_REF"]
-    for name in ("nightly", "release"):
-        if ref == f"{REPO}/.github/workflows/{name}.yml@" + os.environ["GITHUB_REF"]:
-            return name
-    raise ValueError("unknown producer")
-
-
 def key(expected):
     return digest(json.dumps(expected, sort_keys=True).encode())
 
 
 def prepare(expected):
-    name = producer()
+    workflow = f"{REPO}/.github/workflows/nightly.yml@" + os.environ["GITHUB_REF"]
+    if os.environ["GITHUB_WORKFLOW_REF"] != workflow:
+        raise ValueError("unexpected producer")
     STAGE.mkdir()
-    data = (SOURCE if name == "nightly" else DEST).read_bytes()
+    data = SOURCE.read_bytes()
     BINARY.write_bytes(data)
     check_slices(BINARY)
-    MANIFEST.write_text(json.dumps(dict(inputs=expected, sha256=digest(data), producer=name,
+    MANIFEST.write_text(json.dumps(dict(inputs=expected, sha256=digest(data), producer="nightly",
                                         source=os.environ["GITHUB_SHA"]), sort_keys=True))
 
 
-def restore(expected, wire=None):
+def restore(expected, wire=None, destination=DEST):
     # The worker and the workflow independently verify the very same snapshot.
     if wire is None:
         wire = envelope()
@@ -101,7 +95,7 @@ def restore(expected, wire=None):
         raise ValueError("invalid seed size")
     info = json.loads(raw)
     signer = info["producer"]
-    if (signer not in ("nightly", "release") or info["inputs"] != expected
+    if (signer != "nightly" or info["inputs"] != expected
             or not re.fullmatch("[0-9a-f]{40}", info["source"])
             or digest(data) != info["sha256"]):
         raise ValueError("incompatible helper")
@@ -113,12 +107,12 @@ def restore(expected, wire=None):
         command("gh", "attestation", "verify", str(manifest), "--bundle", str(bundle),
                 "--repo", REPO, "--signer-workflow", f"{REPO}/.github/workflows/{signer}.yml",
                 "--source-ref", os.environ["GITHUB_REF"], "--source-digest", info["source"])
-        DEST.parent.mkdir(exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=DEST.parent) as staged:
+        destination.parent.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=destination.parent) as staged:
             staged.write(data)
             staged.flush()
             check_slices(staged.name)
-            os.link(staged.name, DEST)
+            os.link(staged.name, destination)
         print(f"Verified universal helper from RC commit {info['source']}")
 
 
@@ -145,7 +139,7 @@ def offer(expected):
     request("offer", expected, envelope())
 
 
-def pull(expected):
+def pull(expected, destination=DEST):
     path = STORE / key(expected)
     deadline = time.monotonic() + 25
     previous = None
@@ -159,7 +153,7 @@ def pull(expected):
                     raise ValueError("unsafe seed")
                 if previous != (info.st_ino, info.st_mtime_ns):
                     previous = (info.st_ino, info.st_mtime_ns)
-                    restore(expected, f.read(MAX + 1))
+                    restore(expected, f.read(MAX + 1), destination)
                     return
         except (FileNotFoundError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
             pass
@@ -172,6 +166,19 @@ def pull(expected):
 
 
 def main(mode):
+    if mode == "nightly":
+        # Preserve the original nightly cache when this host cannot participate.
+        try:
+            if not STORE.is_dir() or not os.access(STORE, os.W_OK):
+                return 2
+            expected = inputs()
+        except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+            return 2
+        try:
+            pull(expected, SOURCE)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return 1
+        return 0
     expected = inputs()
     if mode == "prepare":
         prepare(expected)
@@ -186,4 +193,4 @@ def main(mode):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    sys.exit(main(sys.argv[1]))

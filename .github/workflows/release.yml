@@ -160,12 +160,6 @@ jobs:
             lipo ghostty-cli-helper/ghostty -verify_arch "$arch"
           done
 
-      - name: Stage the freshly built Release helper
-        if: inputs.reuse_rc_helper && github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && steps.rc-verify.outputs.hit != 'true'
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: ./.github/actions/stage-rc-ghostty
-
       - name: Upload universal Ghostty CLI helper
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
