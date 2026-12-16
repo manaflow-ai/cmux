@@ -30,6 +30,10 @@ struct ImmersiveStagePresentationTests {
         let current: Options = [.hideDock, .hideMenuBar, .autoHideDock, .autoHideMenuBar, .disableHideApplication]
         #expect(StagePresentation.personal(from: current) == [.disableHideApplication])
         #expect(StagePresentation.personal(from: StagePresentation.stage).isEmpty)
+        let fullScreenCurrent: Options = [.fullScreen, .autoHideDock, .autoHideMenuBar]
+        #expect(StagePresentation.personal(from: fullScreenCurrent).isEmpty)
+        #expect(StagePresentation.target(stageInFront: true, saved: [], current: fullScreenCurrent) == fullScreenCurrent)
+        #expect(StagePresentation.target(stageInFront: false, saved: [], current: fullScreenCurrent) == fullScreenCurrent)
     }
 
     /// Every place onboarding sets the Dock and menu bar goes through `StagePresentation`, so a new path can't

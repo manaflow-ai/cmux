@@ -373,11 +373,23 @@ def under(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory + "/")
 
 
-def plan(repo: Path, base: str, own_only: bool = False, reads_only: bool = False) -> list[dict]:
-    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only)
+def plan(
+    repo: Path,
+    base: str,
+    own_only: bool = False,
+    reads_only: bool = False,
+    only_root: str | None = None,
+) -> list[dict]:
+    return plan_paths(repo, changed(repo, base), own_only=own_only, reads_only=reads_only, only_root=only_root)
 
 
-def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, reads_only: bool = False) -> list[dict]:
+def plan_paths(
+    repo: Path,
+    paths: list[str] | None,
+    own_only: bool = False,
+    reads_only: bool = False,
+    only_root: str | None = None,
+) -> list[dict]:
     """The `run = true` workspaces these changed paths reach (None: every one). scripts/ci/affected_tests.py
     plans the same workspaces for a change, so `cmux-ci test --affected` runs what this workflow would.
     OWN_ONLY: a workspace counts only when a path is its own (its packages, what they read, its `inputs`), not a
@@ -392,6 +404,8 @@ def plan_paths(repo: Path, paths: list[str] | None, own_only: bool = False, read
         if entry.get("run") is not True:
             continue
         root = entry["root"]
+        if only_root and root != only_root:
+            continue
         reach = tree.reach(root)
         if paths is not None:
             own = tree.members(root) | {root}
@@ -797,7 +811,7 @@ def dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace, repo: Pa
             print(f"rust-workspaces: {LIST} lists every Cargo workspace")
         return 1 if problems else 0
     if args.command == "plan":
-        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only)))
+        print(json.dumps(plan(repo, args.base.strip(), own_only=args.own_only, reads_only=args.reads_only, only_root=args.root)))
         return 0
     if not args.root:
         parser.error("run needs a workspace root")

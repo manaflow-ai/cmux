@@ -211,13 +211,20 @@ impl ChildAgent {
     pub async fn await_response(&self, id: Id) -> oneshot::Receiver<Result<Value, RpcError>> {
         let (tx, rx) = oneshot::channel();
         let mut p = self.pending.lock().await;
-        let orphan =
-            p.orphans.iter().position(|(k, _)| *k == key(&id)).and_then(|i| p.orphans.remove(i));
-        if let Some((_, answer)) = orphan {
+        if let Some(answer) = p.orphans.take(&key(&id)) {
             let _ = tx.send(answer);
         } else {
             p.map.insert(key(&id), tx);
         }
+        rx
+    }
+
+    /// The next prompt answer nobody waits for (one with a `stopReason`), taken from those that
+    /// came already or as it comes. A turn settled `outcome_unknown` whose agent runs on claims
+    /// it: the agent's own end of the turn is its real outcome.
+    pub async fn await_unclaimed_prompt_answer(&self) -> oneshot::Receiver<Value> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.orphans.claim(tx);
         rx
     }
 

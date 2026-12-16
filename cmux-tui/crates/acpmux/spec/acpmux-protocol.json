@@ -7584,8 +7584,11 @@
         "cursor": true,
         "endedWithin": true,
         "limit": true,
+        "order": true,
         "recent": true,
-        "sessionId": true
+        "sessionId": true,
+        "state": true,
+        "summary": true
       },
       "type": "object"
     },
