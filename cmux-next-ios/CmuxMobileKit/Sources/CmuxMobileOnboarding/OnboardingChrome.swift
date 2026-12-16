@@ -80,8 +80,8 @@ struct SetupProgressBar: View {
         .animation(.spring(duration: 0.55, bounce: 0.1).unlessReduceMotion, value: index)
         .animation(.spring(duration: 0.55, bounce: 0).unlessReduceMotion, value: count)
         .accessibilityElement()
-        .accessibilityLabel(Text("Setup progress"))
-        .accessibilityValue(Text("Step \(index + 1) of \(max(count, 1))"))
+        .accessibilityLabel(Text("Setup progress", bundle: .module))
+        .accessibilityValue(Text("Step \(index + 1) of \(max(count, 1))", bundle: .module))
         .accessibilityIdentifier("setup.progress")
     }
 }
@@ -110,7 +110,7 @@ struct SetupFinale: View {
         .contentShape(.rect)
         .onTapGesture { end() }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("You're all set"))
+        .accessibilityLabel(Text("You're all set", bundle: .module))
         .accessibilityIdentifier("setup.finale")
         .task {
             start = .now
@@ -155,7 +155,7 @@ struct SetupFinale: View {
                     .opacity(min(1, mark * 1.6))
             }
             .frame(width: 160, height: 160)
-            Text("You're all set")
+            Text("You're all set", bundle: .module)
                 .font(theme.type.welcomeTitle)
                 .foregroundStyle(theme.colors.label)
                 .opacity(line)

@@ -20,7 +20,7 @@ struct NotificationsShot: View {
             .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
             .frame(maxWidth: 340)
             .accessibilityElement()
-            .accessibilityLabel(Text("cmux notifications: Codex asks to run git push origin feat-onboarding, Claude Code finished fixing the failing auth tests, and Chief says the nightly is green again"))
+            .accessibilityLabel(Text("cmux notifications: Codex asks to run git push origin feat-onboarding, Claude Code finished fixing the failing auth tests, and Chief says the nightly is green again", bundle: .module))
             .accessibilityIdentifier("setup.notifications.shot")
     }
 }
