@@ -2,8 +2,7 @@
 // (`quietHidden`, server/delivery.rs), and on a show the pane's wake check (`checkStall`, cause `wake`)
 // asked acpmux for the first record after its own before `_acpmux/view` told acpmux it shows. The records
 // left out answered as missed, written long ago, so the pane reconnected and rebuilt the chat on every
-// show (cosmic-gray, 2026-12-16 03:48Z: "agent pane stall: ... pane at seq 1482779, acpmux at seq 1482782
-// (written 65564 s ago); the page was shown again", then a reconnect in `gui-disconnects`). The view's
+// show (an "agent pane stall: ... the page was shown again" line, then the socket closed). The view's
 // `_acpmux/lagged {reason: "hidden"}` reads that hole on the same connection; the stall check must too.
 //
 // Synthetic, fast and repeated: hide and show the chat SHOWS times against an acpmux that leaves the
