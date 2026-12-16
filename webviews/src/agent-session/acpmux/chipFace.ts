@@ -8,7 +8,8 @@
 // harness. if im using opencode it should show the opencode logo and then model picker please"; and
 // 2026-12-14, on a Grok chat drawn with Grok's logo and Claude's: "there should not be two model pickers
 // here please fix this". So the chip draws one logo: the harness that runs the model when another brand
-// makes it (OpenCode, Antigravity, Grok on Opus), else the model's own provider (Claude Code on Opus).
+// makes it (OpenCode, Grok on Opus), except Antigravity which uses pure per-model brand icons in the
+// composer pill, else the model's own provider (Claude Code on Opus).
 import { agentBrand } from "../shared/agentBrand";
 import { providerMarkId } from "../shared/harnessIcons";
 
@@ -73,11 +74,15 @@ function providerMarkFromName(name: string | undefined): string | undefined {
 }
 
 /// The face of a chip that names `model` as `name`. Its one logo is `harnessMark` when another brand
-/// makes the model, else the model's provider; a model no known provider makes takes `harnessMark`.
+/// makes the model (e.g. OpenCode or Grok), except harnesses that show pure per-model brand icons in
+/// the composer pill (Antigravity) and same-brand harnesses (Claude Code, Codex); a model no known
+/// provider makes takes `harnessMark`.
 export function modelFace(model: string, name: string, harnessMark: string | undefined, detail: Detail = {}): ChipFace {
   const provider = providerMark(model) ?? providerMarkFromName(name);
+  const useProvider =
+    !!provider && (!harnessMark || sameBrand(provider, harnessMark) || usesModelProviderMark(harnessMark));
   return {
-    mark: provider && !(harnessMark && !sameBrand(provider, harnessMark)) ? provider : harnessMark,
+    mark: useProvider ? provider : harnessMark,
     name,
     model,
     ...(detail.detail ? { detail: detail.detail } : {}),
@@ -86,13 +91,16 @@ export function modelFace(model: string, name: string, harnessMark: string | und
   } as ChipFace;
 }
 
-/// Whether two marks draw one logo: Codex's mark is OpenAI's, Antigravity's native Gemini models
-/// show Gemini's sparkle mark in the composer pill, and a router profile's mark is its family's.
+/// Whether two marks draw one logo: Codex's mark is OpenAI's, and a router profile's mark is its family's.
 function sameBrand(a: string, b: string): boolean {
-  const brandA = agentBrand(a) ?? a;
-  const brandB = agentBrand(b) ?? b;
-  if (brandA === brandB) return true;
-  return (brandA === "gemini" && brandB === "antigravity") || (brandA === "antigravity" && brandB === "gemini");
+  return (agentBrand(a) ?? a) === (agentBrand(b) ?? b);
+}
+
+/// Antigravity runs models across providers (Gemini, Claude, GPT/Codex, etc.); in the composer pill,
+/// any recognized model draws its own pure model brand icon while harness-only faces and pickers keep
+/// the Antigravity icon.
+function usesModelProviderMark(harnessMark: string | undefined): boolean {
+  return !!harnessMark && (agentBrand(harnessMark) ?? harnessMark) === "antigravity";
 }
 
 /// The face of a chip that names no model, only a harness (or a step of its setup): its mark.

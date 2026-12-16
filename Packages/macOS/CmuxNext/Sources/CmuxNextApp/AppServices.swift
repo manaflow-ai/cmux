@@ -944,7 +944,7 @@ final class AppServices {
     /// A quit deadline's end: it names and records the state files still saving (a paired-phones save is
     /// marked, and the next launch clears its seal), then ends the process (`AgentPaneStateLoss`).
     func quitDeadlineEnd() -> @Sendable () -> Void {
-        agentPaneStateLoss.deadlineEnd(files: agentPaneStateFiles, alsoCutOff: { [watch = iphone.pairedQuitWatch] in watch.markCutOffIfSaving() })
+        agentPaneStateLoss.deadlineEnd(files: agentPaneStateFiles, alsoCutOff: { [watch = iphone.pairedQuitWatch] in watch.markCutOffIfSaving() }, holdsTrust: { [watch = iphone.pairedQuitWatch] in watch.isSaving })
     }
 
     /// The quit's state-file saves (the agent panes' drafts, scroll places and chat tails (`AgentPaneStateFiles.tails(in:)`),
