@@ -302,9 +302,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     /// Appearance's root value: the mode the cards pick.
     private var appearanceValue: String {
         switch settings.appearance {
-        case .light: String(localized: "Light")
-        case .dark: String(localized: "Dark")
-        case .system: String(localized: "Automatic")
+        case .light: String(localized: "Light", bundle: .module)
+        case .dark: String(localized: "Dark", bundle: .module)
+        case .system: String(localized: "Automatic", bundle: .module)
         }
     }
 

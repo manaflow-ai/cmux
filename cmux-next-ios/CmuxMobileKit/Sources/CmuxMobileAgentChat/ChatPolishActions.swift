@@ -437,7 +437,7 @@ struct ChatTurnBar: View {
     private func label(count: Int) -> String {
         if navigator.bookmarkedOnly && count == 0 { return String(localized: "No bookmarked prompts", bundle: .module) }
         guard let position = navigator.position, position < count else {
-            return navigator.bookmarkedOnly ? String(localized: "\(count) bookmarked", bundle: .module) : String(localized: "\(count) turns", bundle: .module)
+            return navigator.bookmarkedOnly ? String(localized: "mobile.agentChat.turns.bookmarkedCount \(count)", bundle: .module) : String(localized: "mobile.agentChat.turns.count \(count)", bundle: .module)
         }
         return navigator.bookmarkedOnly ? String(localized: "Bookmark \(position + 1) of \(count)", bundle: .module)
             : String(localized: "Turn \(position + 1) of \(count)", bundle: .module)

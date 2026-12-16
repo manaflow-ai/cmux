@@ -198,7 +198,7 @@ struct TerminalComposer: View {
                             : look.wait == .uploadFailed ? String(localized: "An attachment didn't upload", bundle: .module) : "")
         // retry-prompt-ok: only once an upload was cancelled by the person or failed past the quiet
         // bound (AttachmentUploads retries by itself until then, and in the background after).
-        .accessibilityHint(look.wait == .uploadFailed ? String(localized: "Retry or remove the attachments that didn't upload", bundle: .module) : "")
+        .accessibilityHint(look.wait == .uploadFailed ? String(localized: "Retry or remove the attachments that didn't upload.", bundle: .module) : "")
         .accessibilityIdentifier("terminal.composer.send")
     }
 

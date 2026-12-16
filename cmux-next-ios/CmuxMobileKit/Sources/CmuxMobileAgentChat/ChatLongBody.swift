@@ -80,7 +80,7 @@ struct ChatLongBody: View {
             if level > 0 {
                 Button { change(to: 0) } label: {
                     HStack(spacing: 5) {
-                        Text("Show less").fontWeight(.semibold)
+                        Text("Show less", bundle: .module).fontWeight(.semibold)
                         Image(systemName: "chevron.up")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.secondary)
@@ -103,7 +103,7 @@ struct ChatLongBody: View {
 
     private func moreLabel(detail: String?) -> some View {
         HStack(spacing: 5) {
-            Text("Show more").fontWeight(.semibold)
+            Text("Show more", bundle: .module).fontWeight(.semibold)
             if let detail { Text(detail).foregroundStyle(.secondary) }
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.bold))
@@ -194,11 +194,11 @@ struct NoticeFoldLine: View {
                                         category: UIContentSizeCategory(sizeCategory), code: true, wrapCode: wrapCode)
         }
         .accessibilityLabel(summary.title)
-        .accessibilityValue("Collapsed, \(Self.lines(summary.lines))")
-        .accessibilityHint("Shows the whole notice")
+        .accessibilityValue(String(localized: "mobile.agentChat.longBody.collapsed", defaultValue: "Collapsed, \(Self.lines(summary.lines))", bundle: .module))
+        .accessibilityHint(String(localized: "Shows the whole notice", bundle: .module))
         .accessibilityIdentifier("chat.longBody.line")
     }
 
-    static func lines(_ count: Int) -> String { count == 1 ? "1 line" : "\(count.formatted()) lines" }
+    static func lines(_ count: Int) -> String { String(localized: "\(count) lines", bundle: .module) }
 }
 #endif
