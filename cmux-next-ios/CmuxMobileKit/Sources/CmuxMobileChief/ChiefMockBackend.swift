@@ -461,7 +461,7 @@ struct ChiefMockScript {
             let number = seq - older.count
             let id = number > 0 ? "msg_local_\(number)" : "msg_local_older_\(seq)"
             // Chief's Markdown as the wire draws it (ChiefWire.message): bold runs, stars removed.
-            let shown = line.me ? ChiefMarkdownBold.Rendered(text: line.text, runs: [], links: [], mentions: []) : ChiefMarkdownBold.render(line.text)
+            let shown = line.me ? ChiefMarkdown.Rendered(text: line.text, runs: [], links: [], mentions: []) : ChiefMarkdown.render(line.text)
             var message = ConversationMessage(
                 id: id, seq: seq, clientMessageID: "seed-\(seq)",
                 senderID: line.me ? identity.meID : identity.chiefID,

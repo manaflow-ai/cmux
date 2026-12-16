@@ -3,7 +3,7 @@ import Testing
 @testable import MessagesLabHome
 
 /// CMUX-20: the Mac's Home draws `**bold**` and `__bold__` as bold and never bolds code. The
-/// iPhone's Chief (cmux-next-ios ChiefMarkdownBoldTests) checks the same inputs, so the two agree.
+/// iPhone's Chief (cmux-next-ios ChiefMarkdownTests) checks the same inputs, so the two agree.
 @Suite(.serialized) struct HomeMarkdownBoldParityTests {
     init() { HomeMarkdownPolicy.install() }
 
