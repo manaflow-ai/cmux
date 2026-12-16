@@ -1,4 +1,4 @@
-use super::admit::{Admission, Ledger, Reservation};
+use super::{Admission, Ledger, Reservation};
 use std::path::Path;
 use tempfile::tempdir;
 

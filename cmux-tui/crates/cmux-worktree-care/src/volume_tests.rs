@@ -1,4 +1,4 @@
-use super::volume::{CommandSpec, DEFAULT_CAP_GIB, HOST_FREE_FLOOR_GIB, cap_gib, create_spec};
+use super::{CommandSpec, DEFAULT_CAP_GIB, HOST_FREE_FLOOR_GIB, cap_gib, create_spec};
 use std::path::Path;
 
 #[test]
