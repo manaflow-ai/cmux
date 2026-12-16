@@ -198,9 +198,10 @@ pub(crate) fn text(place: &Place) -> String {
     format!(
         "cmux: you run in a cmux terminal (a cmux-tui pane). Session {session}; workspace \
          {workspace}; screen {}; pane {}; tab {}; terminal {}. {own} `current` names your own \
-         pane, not the one the person looks at. Run `{cmux} skill show` for the full agent \
-         guide (identity, targeting, `terminal send --wait`, `screen wait`, reads, errors, \
-         cleanup) and `{cmux} --json identify` to check where you are. {peers} To talk to an \
+         pane, not the one the person looks at. Check your location with `{cmux} --json identify` \
+         and see `{cmux} skill show` for the guide. If the person reports a warning missing \
+         from your tool output, read `{cmux} terminal current screen read` in your pane. \
+         A hook can fail even when the command succeeds. {peers} To talk to an \
          agent of this session, use `{cmux} terminal NAME send --text '...' --wait idle` \
          (`{cmux} agent list` names them); Claude Code's SendMessage and other cross-session \
          tools do not reach them and can reach another person's session. Do not move the \
