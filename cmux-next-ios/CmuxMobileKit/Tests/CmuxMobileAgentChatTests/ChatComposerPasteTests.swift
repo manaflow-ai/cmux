@@ -47,12 +47,12 @@ import UniformTypeIdentifiers
 
     @Test func pasteHoldsSendImmediatelyAndFillsTheSameChipsInOrder() async {
         let view = composer()
-        let read = view.pasteFiles([provider("first", bytes: "one"), provider("second.pdf", bytes: "two")])
+        let reads = view.pasteFiles([provider("first", bytes: "one"), provider("second.pdf", bytes: "two")])
         let ids = view.attachments.map(\.id)
         #expect(view.store.uploads.blocksSend)
         #expect(view.attachments.map(\.name) == ["first.pdf", "second.pdf"])
         #expect(view.attachments.allSatisfy { $0.data == nil })
-        await read.value
+        for read in reads { await read.value }
         defer {
             for url in view.attachments.compactMap(\.fileURL) {
                 try? FileManager.default.removeItem(at: url)
@@ -66,37 +66,39 @@ import UniformTypeIdentifiers
 
     @Test func cancelWhileReadingDoesNotLeaveAnEmptyRetryOrReviveTheChip() async throws {
         let view = composer()
-        let read = view.pasteFiles([provider("cancel", bytes: nil)])
+        let reads = view.pasteFiles([provider("cancel", bytes: nil)])
         let id = try #require(view.attachments.first?.id)
         view.cancelUpload(id)
         #expect(!view.store.uploads.blocksSend)
         #expect(view.attachments.isEmpty)
-        await read.value
+        for read in reads { await read.value }
         #expect(view.store.uploads.phase(id) == nil)
         #expect(view.attachments.isEmpty)
         #expect(view.store.clientError == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func lateFailureCannotDisturbAnotherPasteOfTheSameFile() async throws {
+    func cancelledReadDoesNotDelayOrOverwriteTheNextFileInTheSamePaste() async throws {
         let view = composer()
         let provider = NSItemProvider()
         provider.suggestedName = "notes.pdf"
-        let (reads, callback) = AsyncStream<@Sendable () -> Void>.makeStream()
+        let (callbacks, callback) = AsyncStream<@Sendable () -> Void>.makeStream()
         provider.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { done in
             callback.yield { done(nil, false, CocoaError(.fileReadUnknown)) }
             callback.finish()
             return nil
         }
-        let read = view.pasteFiles([provider])
+        let reads = view.pasteFiles([provider, self.provider("notes.pdf", bytes: "replacement")])
+        try #require(reads.count == 2)
         let first = try #require(view.attachments.first?.id)
-        var iterator = reads.makeAsyncIterator()
+        var iterator = callbacks.makeAsyncIterator()
         let fail = await iterator.next()
         view.cancelUpload(first)
-        let replacement = view.pasteFiles([self.provider("notes.pdf", bytes: "replacement")])
+        // Keep the first provider suspended until the second file is ready.
+        await reads[1].value
+        #expect(!view.store.uploads.blocksSend)
         fail?()
-        await read.value
-        await replacement.value
+        await reads[0].value
         let file = try #require(view.attachments.first)
         defer { if let url = file.fileURL { try? FileManager.default.removeItem(at: url) } }
         #expect(fail != nil)
@@ -109,7 +111,8 @@ import UniformTypeIdentifiers
 
     @Test func unreadableFileReleasesTheDraftAndReportsItsName() async {
         let view = composer()
-        await view.pasteFiles([provider("broken.pdf", bytes: nil)]).value
+        let reads = view.pasteFiles([provider("broken.pdf", bytes: nil)])
+        for read in reads { await read.value }
         #expect(view.attachments.isEmpty)
         #expect(!view.store.uploads.blocksSend)
         #expect(view.store.clientError?.contains("broken.pdf") == true)

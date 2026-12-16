@@ -255,21 +255,20 @@ struct ChatComposer: View {
     /// Reserve every chip during Paste, before yielding to the item provider.
     /// Otherwise Return can send the text alone and leave files in the next draft.
     @discardableResult
-    func pasteFiles(_ providers: [NSItemProvider]) -> Task<Void, Never> {
-        let pending = providers.compactMap { provider -> (NSItemProvider, AgentAttachment)? in
+    func pasteFiles(_ providers: [NSItemProvider]) -> [Task<Void, Never>] {
+        providers.compactMap { provider in
             guard let type = ComposerPastedFiles.fileType(of: provider) else { return nil }
             let name = ComposerPastedFiles.fileName(provider.suggestedName, type: type)
             let chip = AgentAttachment(kind: type.conforms(to: .image) ? .image : .file, name: name)
             prepare(chip)
-            return (provider, chip)
-        }
-        return Task { @MainActor in
-            for (provider, chip) in pending {
-                guard attachments.contains(where: { $0.id == chip.id }) else { continue }
+            // A cancelled provider can outlive its chip. Don't hold later
+            // files or Send behind it. The reserved slots preserve order.
+            return Task { @MainActor in
+                guard attachments.contains(where: { $0.id == chip.id }) else { return }
                 let pasted = await ComposerPastedFiles.load([provider])
                 guard let file = pasted.files.first else {
                     dropPlaceholder(chip.id, error: "Couldn't read \(chip.name).")
-                    continue
+                    return
                 }
                 let image = file.type.conforms(to: .image) ? file.data.flatMap { UIImage(data: $0) } : nil
                 finishPreparing(AgentAttachment(id: chip.id, kind: image == nil ? .file : .image, name: file.name,
@@ -1268,6 +1267,29 @@ struct AttachmentThumb: View {
         self.remove = remove
     }
 
+    @ViewBuilder private var fileDetails: some View {
+        let details = VStack(alignment: .leading, spacing: 1) {
+            Text(attachment.name).font(.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            // One line in every phase: the chip's size never changes.
+            Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
+                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(Color.primary.opacity(0.64)))
+                .lineLimit(1)
+                .contentTransition(.numericText())
+        }
+        if remove == nil {
+            details.frame(width: nameWidth, alignment: .leading)
+        } else {
+            // Leave room for an adjacent photo and both remove targets, even
+            // in a narrow split. Insets 24 + photo with gap 70 + file chrome 76.
+            let preferred = nameWidth
+            details.horizontalContainerRelativeFrame(alignment: .leading) { width in
+                min(preferred, max(100, width - 170))
+            }
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
@@ -1288,18 +1310,8 @@ struct AttachmentThumb: View {
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .frame(width: 44, height: 44)
                             .attachmentUpload(upload, cornerRadius: 8, blursContent: false, cancel: cancel, retry: retry)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(attachment.name).font(.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                            // One line in every phase: the chip's size never changes.
-                            Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
-                                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(Color.primary.opacity(0.64)))
-                                .lineLimit(1)
-                                .contentTransition(.numericText())
-                        }
-                        .frame(width: nameWidth, alignment: .leading)
-                        .padding(.vertical, 6)
+                        fileDetails
+                            .padding(.vertical, 6)
                     }
                     .padding(.leading, 2)
                     .padding(.trailing, 16)
