@@ -1644,8 +1644,8 @@ PYTHON
   local next_repository_guard="github.repository == 'manaflow-ai/cmux' && "
   # Explicit all-nightly reservation, enabled only after managed enrollment.
   # Never exempt a bare label, another track, or an unguarded variable.
-  local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
-  local nightly_only_bootstrap="github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
+  local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER"
+  local nightly_only_bootstrap="github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && (vars.CI_NIGHTLY_ONLY_RUNNER == 'mac-nightly-only' || vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro') && vars.CI_NIGHTLY_ONLY_RUNNER"
   local rc_xl_builder_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
   # Nightly native build selectors are pooled: main cache-writing builds use
   # the trusted pool, and NEXT build/prepare jobs use the controller-managed

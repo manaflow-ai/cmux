@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+#endif
 
 /// Symbols cmux draws itself, beside SF Symbols. A name in the `cmux.` namespace is a custom
 /// symbol in `Symbols/Symbols.xcassets`, which the app target carries (so it lives in the main
@@ -12,13 +13,16 @@ public enum CmuxSymbol {
 
     public static func isCustom(_ name: String) -> Bool { name.hasPrefix("cmux.") }
 
+#if canImport(UIKit)
     /// `name` as a UIKit image: the custom symbol, or the SF Symbol.
     public static func image(_ name: String, configuration: UIImage.Configuration? = nil) -> UIImage? {
         isCustom(name) ? UIImage(named: name, in: .main, with: configuration)
             : UIImage(systemName: name, withConfiguration: configuration)
     }
+#endif
 }
 
+#if canImport(UIKit)
 public extension Image {
     /// `name` as a SwiftUI image: the custom symbol, or the SF Symbol.
     init(symbol name: String) {
