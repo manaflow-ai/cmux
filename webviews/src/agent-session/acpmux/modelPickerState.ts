@@ -191,15 +191,17 @@ export function resolveEntryLogin(
   if (ctx.cloudState !== undefined || entry.notInstalled || entry.accountName) return undefined;
   const id = entry.acpmuxHarness ?? entry.id;
   const fallback = () => entry.login ?? terminalLoginFor([], ctx.catalog, id) ?? "";
-  for (const candidate of [id, ...entry.ids]) {
-    if (ctx.signedOut && Object.hasOwn(ctx.signedOut, candidate)) {
-      return ctx.signedOut[candidate] || fallback();
-    }
-  }
   const coveredByRoute = Boolean(
     ctx.activeFamilyRoutes?.has(id) || (entry.family && ctx.activeFamilyRoutes?.has(entry.family)),
   );
   const fixedOwn = Boolean(ctx.harnessFixed && entry.ids.includes(ctx.harness ?? ""));
+  if (!coveredByRoute && !fixedOwn && ctx.signedOut) {
+    for (const candidate of [id, ...entry.ids]) {
+      if (Object.hasOwn(ctx.signedOut, candidate)) {
+        return ctx.signedOut[candidate] || fallback();
+      }
+    }
+  }
   if (!coveredByRoute && !fixedOwn && ctx.harnessAuth) {
     const health = [id, ...entry.ids]
       .map((candidate) => ctx.harnessAuth?.[candidate])
@@ -212,7 +214,7 @@ export function resolveEntryLogin(
     return fallback();
   }
   if (fixedOwn) return undefined;
-  if (entry.signInRefusal) return fallback();
+  if (!coveredByRoute && entry.signInRefusal) return fallback();
   if (
     !coveredByRoute &&
     !entry.unavailable &&
@@ -223,7 +225,7 @@ export function resolveEntryLogin(
     const login = fallback();
     if (login) return login;
   }
-  if (!entry.unavailable) return undefined;
+  if (coveredByRoute || !entry.unavailable) return undefined;
   if (!isSignInRefusalText(entry.unavailable)) return undefined;
   return fallback();
 }

@@ -2387,11 +2387,15 @@ test("isHarnessUnsigned flags conclusive refusals without false positives on mac
     routes: [
       { id: "claude-token", enabled: true, families: ["claude"] },
       { id: "codex-off", enabled: false, families: ["codex"] },
+      { id: "antigravity-2", enabled: true, signedIn: true, families: ["antigravity"] },
+      { id: "gemini-out", enabled: true, signedIn: false, families: ["gemini"] },
     ],
-    bindings: { families: { claude: "claude-token", codex: "codex-off" } },
+    bindings: { families: { claude: "claude-token", codex: "codex-off", gemini: "gemini-out" } },
   });
   expect(bound.has("claude")).toBe(true);
   expect(bound.has("codex")).toBe(false);
+  expect(bound.has("antigravity")).toBe(true);
+  expect(bound.has("gemini")).toBe(false);
 });
 
 test("UnsignedTopStrip renders lead/detail with Switch model and Add account actions", async () => {
