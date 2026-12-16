@@ -1,24 +1,19 @@
 import CmuxNextWakeups
 import Foundation
 
-/// A handoff of this connection's daemon that cuts no request (hq-6d 2026-10-14: a cut Home send is
-/// the "Not Delivered" class). `quietHandoff` holds every new `request` and `resourceRequest`, waits
-/// until none of this connection is in flight, then runs the handoff. When the daemon accepts it,
-/// the held requests go to the next daemon once the connection is ready again; they go on anyway
-/// (and fail as before) when the connection closes for good or after `handoffHoldLimit`. When it
-/// refuses, they go on at once. One handoff at a time: a second waits until the first's hold ends.
-///
-/// The wait for quiet holds new requests for at most `handoffQuietHoldLimit`. A request already in
-/// flight can take minutes (a terminal start has no deadline, an app run waits on its relay): held
-/// behind it, every write of the app waited too. On 2026-12-06 a nightly's handoff held the
-/// Settings page's writes, Home sends and tab creates for 14 minutes, so no setting changed from
-/// Settings while `cmux settings set` (its own connection) still did. Past the limit the held
-/// requests go on to the running daemon, and the hold is taken again the next time none is in flight.
+/// Drain in-flight writes before a handoff so a send cannot be cut. Hold new
+/// requests until refusal, reconnect, close, or the accepted handoff deadline.
+/// While waiting for quiet, periodically reopen admission. A terminal start
+/// can take minutes and must not freeze unrelated writes for that long.
 extension DaemonConnection {
+    func serves(_ owner: DaemonIdentity) -> Bool {
+        guard let current = ready?.identity else { return false }
+        return current.session == owner.session && current.pid == owner.pid && current.generation == owner.generation
+    }
+
     /// The handoff's own requests pass the hold.
     @TaskLocal static var passesHandoffHold = false
-    /// The longest a request waits for the next daemon: the launcher's 60 s wait for the old
-    /// daemon to exit, plus a request deadline.
+    /// Allow the launcher's 60 s exit wait plus a request deadline.
     static let handoffHoldLimit: Duration = .seconds(65)
     /// The longest a new request waits while the handoff waits for the ones in flight to end.
     static let handoffQuietHoldLimit: Duration = .seconds(5)
@@ -47,9 +42,7 @@ extension DaemonConnection {
         return result
     }
 
-    /// Returns once no request is in flight, with new ones held. While earlier requests still run,
-    /// new ones are held at most `handoffQuietHoldLimit`: then they go on (``openHandoffHold()``)
-    /// and the hold closes again when the connection next has none in flight.
+    /// Close admission again once the last pending request finishes.
     private func waitForQuiet() async {
         while inFlight > 0, handoffHold != nil {
             handoffHoldOpen = false
@@ -63,8 +56,7 @@ extension DaemonConnection {
         handoffHoldOpen = false
     }
 
-    /// The wait for quiet outlasted `handoffQuietHoldLimit`: the held requests and new ones go on
-    /// to the running daemon until the handoff's next try (the hold stays, so no other handoff starts).
+    /// Let requests through until quiet without admitting another handoff.
     func openHandoffHold() {
         guard let held = handoffHold else { return }
         handoffHoldOpen = true

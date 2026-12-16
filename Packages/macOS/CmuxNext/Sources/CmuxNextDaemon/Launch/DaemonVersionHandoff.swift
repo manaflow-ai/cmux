@@ -28,11 +28,14 @@ final class DaemonHandoffState: Sendable {
     }
 
     private let state = Mutex(State())
+    private let enabled: Bool
+
+    init(enabled: Bool = true) { self.enabled = enabled }
 
     /// Records a handoff to `bundled` of the daemon `pid`; false when this
     /// launcher already handed off to that build.
     func begin(bundled: String, pid: Int32) -> Bool {
-        state.withLock {
+        enabled && state.withLock {
             guard $0.handedOffTo.insert(bundled).inserted else { return false }
             $0.exiting = pid
             return true
@@ -42,7 +45,7 @@ final class DaemonHandoffState: Sendable {
     /// Claims the one handoff to `bundled` without marking a daemon exiting, so connects go on
     /// reaching the running daemon until ``exit(pid:)``; false when it was already claimed.
     func reserve(bundled: String) -> Bool {
-        state.withLock { $0.handedOffTo.insert(bundled).inserted }
+        enabled && state.withLock { $0.handedOffTo.insert(bundled).inserted }
     }
 
     /// The daemon `pid` is exiting for the handoff ``reserve(bundled:)`` claimed.
@@ -181,8 +184,7 @@ extension DaemonLauncher {
                 // The bundled build folds what its first start would (a new agent roster version)
                 // while this daemon serves the app.
                 await premigrateRegistry(logger: logger)
-                self.handoff.exit(pid: identity.pid)
-                let handedOff = await requestHandoff(identity: identity, using: connection)
+                let handedOff = await requestHandoff(identity: identity, using: connection, reserved: true)
                 await onHandoffEnd?(handedOff)
             }
             return .handOffAfterPremigrate(running: running, bundled: target)
@@ -301,12 +303,18 @@ extension DaemonLauncher {
 
     /// Sent with no request of `connection` in flight; requests made meanwhile go to the next
     /// daemon (`DaemonConnection.quietHandoff`), so a handoff never cuts a Home send.
-    private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
-        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
-            return await connection.quietHandoff { [self] in await takeOver(identity) }
-        }
+    private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection, reserved: Bool = false) async -> Bool {
+        // A premigration can finish after a successor has already subscribed. Check
+        // before waiting for quiet and again after the wait, before marking an exit.
+        if reserved, !(await connection.serves(identity)) { return false }
         return await connection.quietHandoff { [self] in
-            await shutDown(identity) { try await connection.request($0) }
+            guard await connection.serves(identity) else {
+                if !reserved { handoff.cancel(pid: identity.pid) }
+                return false
+            }
+            if reserved { handoff.exit(pid: identity.pid) }
+            if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) { return await takeOver(identity) }
+            return await shutDown(identity) { try await connection.request($0) }
         }
     }
 

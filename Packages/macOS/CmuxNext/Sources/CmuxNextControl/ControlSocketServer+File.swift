@@ -325,13 +325,6 @@ extension ControlSocketServer {
         // EAGAIN (full backlog) is inconclusive: a live listener is busy.
         return code == ECONNREFUSED ? .refused : .inconclusive(code)
     }
-
-    /// A bounded probe used by app-start recovery. It intentionally treats an
-    /// inconclusive result as live so recovery never removes a socket whose
-    /// listener may simply have a full backlog.
-    static func socketIsLive(at path: String) -> Bool {
-        probe(path) != .refused
-    }
 }
 
 private let socketFileLog = Logger(subsystem: "com.cmuxterm.app.next", category: "control-socket")

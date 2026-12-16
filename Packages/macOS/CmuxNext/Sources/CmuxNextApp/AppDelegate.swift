@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func finishLaunching(_ launch: LaunchSnapshotRead, settings: SettingsController.LaunchRead, debugTunables: TunableStore.LaunchRead?, preloadedSidebar: SidebarSnapshotDocument?, preloadedFaces: KeptChatFaces?) async throws { let launchSnapshot = launch.snapshot; try await LaunchTestDelay.atLaunch { DebugTimings.markLaunch($0) } // launch-tti.sh control=MS: a known wait before any window
         let preparedDaemon = DaemonService.prestart(launch: environment.launch, terminalEnvironment: environment.terminalEnvironment,
             terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }),
-            resolvesShellIntegration: environment.resolvesShellIntegration, echoesPlacementShift: true)
+            resolvesShellIntegration: environment.resolvesShellIntegration, echoesPlacementShift: true, secondCopy: environment.secondCopy)
         // SIGTERM, SIGINT and SIGHUP (dev tooling, `kill`, Ctrl-C) are
         // "Quit, keep sessions" with no alert.
         QuitSignal.install(quit: { [weak self] in
@@ -216,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !Task.isCancelled else { daemonPrestart?.cancel(); throw CancellationError() }
         services.daemon.start(launch: environment.launch, terminalEnvironment: environment.terminalEnvironment,
                               terminalEnvironmentProvider: environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak self] in self?.services?.settings?.snapshot.terminalTerm == .xtermGhostty }),
-                              resolvesShellIntegration: environment.resolvesShellIntegration, prestart: daemonPrestart, launchSnapshot: launchSnapshot)
+                              resolvesShellIntegration: environment.resolvesShellIntegration, prestart: daemonPrestart, launchSnapshot: launchSnapshot, secondCopy: environment.secondCopy)
         FeaturePolicyEnforcer(services: services).start()
         // The non-paint services and the binding checks run as after-open steps (below, after the menu), not inside the
         // first frame's commit turn: firstFrame.open() runs its waiters in that turn, which held `frame.loop_1` ~240 ms
@@ -465,19 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             Task { [daemon = services.daemon] in await settings.waitForLoad(atLeast: 1); await daemon.untilLive(); await settings.runLaunchMigrations(marker: .standard) } // legacy NEXT keys and stored defaults: written by the daemon once it is live; the control socket does not wait
             DebugTimings.markLaunch("app.control_start"); do {
-                do {
-                    try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() })
-                } catch let occupied as ControlSocketServer.StartError {
-                    guard case .addressInUse = occupied,
-                          await ControlService.recoverStaleOwner(
-                              at: environment.launch.socketPath,
-                              currentBundlePath: Bundle.main.bundleURL.path,
-                              currentBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
-                          ) else { throw occupied }
-                    // The daemon and terminal hosts outlive the old UI owner.
-                    try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() })
-                }
-                DebugTimings.markLaunch("app.control_started")
+                try await control.start(registry: registry, settings: settings, launch: environment.launch, services: services, afterFirstFrame: { [firstFrame] in await firstFrame.opened() }); DebugTimings.markLaunch("app.control_started")
                 control.registerCloudMethods(services)
                 control.registerAccountsMethods(services)
                 control.registerBillingMethods(services)
