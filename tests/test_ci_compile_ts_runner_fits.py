@@ -11,12 +11,13 @@ So while the switch is on it reads the m class pool (RUNNER_POOLS.overflow_linux
 from __future__ import annotations
 
 import json
+import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-fast-gates.yml"
 VOCAB = ROOT / ".github" / "runner-vocabulary.json"
 TSGOLINT_PEAK_GIB = 7.71
@@ -24,7 +25,7 @@ TSGOLINT_PEAK_GIB = 7.71
 
 class CompileTsRunnerFits(unittest.TestCase):
     def runs_on(self) -> str:
-        return str(yaml.safe_load(WORKFLOW.read_text())["jobs"]["compile-ts"]["runs-on"])
+        return workflow_jobs.runs_on(workflow_jobs.jobs(WORKFLOW)["compile-ts"])
 
     def test_the_overflow_reads_the_m_pool_not_the_bare_variable(self) -> None:
         runs_on = self.runs_on()

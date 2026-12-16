@@ -30,6 +30,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github/workflows"
 SUBMIT = re.compile(r'ci-client\.py"?\s+run\b')
 PACKED_SLOT = "cmux-ctl-linux-x64"
@@ -63,7 +65,7 @@ def problems(path: Path) -> list[str]:
     for name, job in (document.get("jobs") or {}).items():
         if not isinstance(job, dict):
             continue
-        runs_on = str(job.get("runs-on", ""))
+        runs_on = workflow_jobs.runs_on(job)
         packed = PACKED_SLOT in runs_on
         if packed and f"{path.name}#{name}" in PACKED_CONTROL_JOBS:
             continue

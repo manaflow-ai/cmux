@@ -19,6 +19,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts" / "ci" / "oops"))
 import fixit_handoff as fh  # noqa: E402
 
@@ -393,8 +395,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("environment", jobs["find"])
         self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", jobs["find"]["if"])
         # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
-        environment = jobs["land"]["environment"]
-        self.assertEqual(environment["name"] if isinstance(environment, dict) else environment, "ci-routing-agent")
+        self.assertEqual((workflow_jobs.environment_spec(jobs["land"]) or {}).get("name"), "ci-routing-agent")
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 

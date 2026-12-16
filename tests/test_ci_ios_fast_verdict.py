@@ -24,6 +24,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ios_fast_verdict as fv  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
@@ -714,7 +716,7 @@ class LandAffectedRouteTest(unittest.TestCase):
 class WorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
+        cls.jobs = workflow_jobs.jobs(ROOT / ".github/workflows/pr-pipeline.yml")
 
     def test_the_default_on_switch_normalizes_an_unset_variable(self) -> None:
         # GitHub coerces null and '0' to numeric zero. String normalization keeps an
@@ -726,10 +728,10 @@ class WorkflowTest(unittest.TestCase):
                          "!inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
-        runner = dict(self.jobs["ios-fast-runner"])
+        job = self.jobs["ios-fast-runner"]
         # RFD 0284's lay steps (scripts/ci, and since cmux#79206 the copied tests) are not this job's own.
-        runner["steps"] = [s for s in runner["steps"]
-                           if not str(s.get("name", "")).startswith("Lay ci-stable ")]
+        runner = workflow_jobs.copy_job(job, {"steps": [s for s in job["steps"]
+                                                        if not str(s.get("name", "")).startswith("Lay ci-stable ")]})
         self.assertEqual(runner["steps"][0]["with"]["fetch-depth"], 2)
         self.assertIs(runner["steps"][0]["with"]["persist-credentials"], False)
         plan_index = next(i for i, step in enumerate(runner["steps"]) if step.get("id") == "plan")
@@ -746,7 +748,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--device-family iphone", pick["run"])
         # A secret-holding job reads no overflow switch (cmux#79871; tests/test_secret_jobs_owned_only_overflow.py).
         self.assertEqual(
-            runner["runs-on"],
+            workflow_jobs.runs_on(runner),
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
             "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
             "'ubuntu-24.04' || 'cmux-linux' }}",
@@ -780,7 +782,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(job["needs"], ["ios-fast-runner"])
         # A pass on the same inputs (ios-fast-runner's reuse lookup) skips the Mac.
         self.assertEqual(job["if"], "${{ needs.ios-fast-runner.outputs.run == 'true' && needs.ios-fast-runner.outputs.reused != 'true' }}")
-        self.assertIn("needs.ios-fast-runner.outputs.runs_on", job["runs-on"])
+        self.assertIn("needs.ios-fast-runner.outputs.runs_on", workflow_jobs.runs_on(job))
         owned = next(s for s in job["steps"] if s.get("name") == "Checkout the merge commit")
         self.assertIs(owned["with"]["clean"], False)
         # A hosted Mac starts empty: it fetches blobless and leaves out only the verify/ proof media (47 of 54 s

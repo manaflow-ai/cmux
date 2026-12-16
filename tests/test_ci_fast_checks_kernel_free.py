@@ -22,6 +22,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "fast-checks.yml"
 MAC_JOB = "checks-mac"
 MAC_LABEL = "cmux-mac"
@@ -64,7 +66,7 @@ class KernelFreeMacRouteTests(unittest.TestCase):
     def test_the_mac_job_runs_on_the_owned_side_light_pool(self) -> None:
         # The one own-branch Mac label and nothing else: no caller-chosen label, paid label or variable reaches the
         # Mac job. CI v2 R5 (#75070) folded the old overflow switch (vars.CI_OVERFLOW_MAC, set nowhere) out of it.
-        self.assertEqual(document()["jobs"][MAC_JOB]["runs-on"], "${{ '" + MAC_LABEL + "' }}")
+        self.assertEqual(workflow_jobs.runs_on(workflow_jobs.jobs(WORKFLOW)[MAC_JOB]), "${{ '" + MAC_LABEL + "' }}")
 
     def test_the_mac_job_holds_no_secret_or_write_token(self) -> None:
         job = document()["jobs"][MAC_JOB]

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 # The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
@@ -192,7 +195,7 @@ def reusable_gateway_jobs_the_hook_refuses(root: Path = WORKFLOWS) -> list[str]:
         if not reusable(document):
             continue
         for name, job in (document.get("jobs") or {}).items():
-            runs_on = yaml.safe_dump((job or {}).get("runs-on", ""))
+            runs_on = workflow_jobs.runs_on(job or {})
             if ("glaeda-gateway" in runs_on or "mac-gateway" in runs_on or GATEWAY_VAR.search(runs_on)) and not name.endswith("-fleet"):
                 refused.append(f"{path.name}#{name}")
     return refused
@@ -207,7 +210,7 @@ def jobs():
 
 
 def on_gateway(job: dict) -> bool:
-    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = workflow_jobs.runs_on(job)
     return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
 
 
@@ -255,7 +258,7 @@ MAC_RUNNER = re.compile(r"mac-gateway|glaeda-gateway|macos|-mac\b")
 
 
 def runs_without_an_installed_client(job: dict) -> bool:
-    runs_on = yaml.safe_dump(job.get("runs-on", ""))
+    runs_on = workflow_jobs.runs_on(job)
     return "container" in job or "cmux-ctl-linux-x64" in runs_on or not MAC_RUNNER.search(runs_on)
 
 
@@ -294,7 +297,7 @@ OVERFLOW_ROUTE_TOLERANT = frozenset({
 def overflow_jobs_that_need_the_controller() -> list[str]:
     found = []
     for key, job in jobs():
-        if not OVERFLOW_SWITCH.search(yaml.safe_dump(job.get("runs-on", ""))):
+        if not OVERFLOW_SWITCH.search(workflow_jobs.runs_on(job)):
             continue
         body = yaml.safe_dump({k: job.get(k) for k in ("env", "steps", "with")})
         if NEEDS_CONTROLLER.search(body):
@@ -305,9 +308,9 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
         filename, job = HARNESS_PARITY.split("#")
-        parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
+        parity = workflow_jobs.jobs(WORKFLOWS / filename)[job]
         self.assertEqual(
-            parity["runs-on"],
+            workflow_jobs.runs_on(parity),
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}",
         )
         self.assertNotIn("container", parity)
@@ -328,7 +331,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         for key, job in jobs():
             if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS or tailnet_only(job):
                 continue  # a tailnet-only client is test_signed_in_clients_stay_on_the_tailnet_gateway's
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = workflow_jobs.runs_on(job)
             with self.subTest(job=key):
                 self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
                 self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
@@ -338,7 +341,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         # GitHub counts the container hook's placement wait against the job timeout.
         # Match the slot's 17-minute cap and 10-minute minimum for running the steps.
         for key, job in jobs():
-            if "cmux-ctl-linux-x64" not in str(job.get("runs-on", "")):
+            if "cmux-ctl-linux-x64" not in workflow_jobs.runs_on(job):
                 continue
             timeout = str(job.get("timeout-minutes", ""))
             if timeout.startswith("${{"):  # The performance planner computes its own budget.
@@ -354,7 +357,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         for key, job in jobs():
             if key not in signed_in:
                 continue
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = workflow_jobs.runs_on(job)
             with self.subTest(job=key):
                 self.assertNotIn("cmux-ctl-linux-x64", runs_on,
                                  "a --sign-in step submitted from a packed slot is refused \"script is not a ci-step "
@@ -441,7 +444,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
             # tag:macbuilder-alone refusal again with the run's OIDC token (cmux#78949, cmuxterm-hq#53200).
             fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) \
                 or any("fleet_client_fetch.py fetch" in str(s.get("run", "")) for s in steps)
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            runs_on = workflow_jobs.runs_on(job)
             if fetches and not on_gateway(job) and "vars.CI_EVAL_STEP_GATEWAY" not in runs_on \
                     and ("vars.CI_OVERFLOW_LINUX" in runs_on
                          or "cmux-linux" in runs_on and any(u.endswith("/.github/actions/fleet-client") for u in uses)):
@@ -463,11 +466,13 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_batch_swift_reads_public_results_before_using_a_private_gateway(self) -> None:
         found = dict(jobs())
         read = found["cmux-next-fast-tier-batch.yml#swift-results"]
-        self.assertEqual(read["runs-on"], LINUX)
+        self.assertEqual(workflow_jobs.runs_on(read), LINUX)
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
-        report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
-        report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own
+        fleet = found["cmux-next-fast-tier-batch.yml#swift-fleet"]
+        # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own.
+        report = workflow_jobs.copy_job(fleet, {"steps": [s for s in fleet["steps"]
+                                                          if not str(s.get("name", "")).startswith("Lay ci-stable ")]})
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
@@ -480,13 +485,13 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(fetch["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
-        self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
+        self.assertEqual(workflow_jobs.runs_on(report), "${{ needs.swift-results.outputs.verdict == 'unavailable' "
                          "&& 'cmux-ctl-linux-x64' || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_stable_does_not_repeat_nightly_perf_or_drop_release_checks(self) -> None:
         workflow = (WORKFLOWS / "stable-next.yml").read_text()
-        jobs = yaml.safe_load(workflow)["jobs"]
+        jobs = workflow_jobs.jobs(workflow)
         self.assertNotIn("--suite=budgets", workflow)
         self.assertNotIn("perf-budgets-fleet", jobs)
         self.assertNotIn("slack-perf-budgets", jobs)
@@ -519,10 +524,10 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                 self.assertEqual(step["if"], "steps.resume.outcome == 'skipped'")
         # The shared reporter still displays its speed row. Skipped is distinct from a measured pass.
         self.assertIn("perf-budgets=skipped", jobs["report"]["steps"][-1]["env"]["RESULTS"])
-        lanes = {job_id: job for job_id, job in jobs.items() if (job.get("env") or {}).get("LANE")}
+        lanes = {job_id: job for job_id, job in jobs.items() if workflow_jobs.effective_env(None, job).get("LANE")}
         self.assertCountEqual(lanes, [f"slack-{gate}" for gate in gates])
         for job_id, job in lanes.items():
-            lane = job["env"]["LANE"]
+            lane = workflow_jobs.effective_env(None, job)["LANE"]
             with self.subTest(job=job_id):
                 gates = [need for need in job.get("needs") or [] if jobs[need].get("name", need) == lane]
                 self.assertEqual(len(gates), 1, f"{job_id} needs one job named {lane}: {job.get('needs')}")

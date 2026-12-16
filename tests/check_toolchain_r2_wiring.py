@@ -23,6 +23,9 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+
+import workflow_jobs  # noqa: E402
 pins = (ROOT / "scripts/ci/toolchain-archives.sha256").read_text()
 errors = []
 restored = {}
@@ -34,7 +37,7 @@ for text in ('bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" 24.22.1',
         errors.append(f"ENSURE does not read the version from {text!r}")
 for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    for job, body in (data.get("jobs") or {}).items():
+    for job, body in (workflow_jobs.jobs(data).items() if data.get("jobs") else ()):
         steps = body.get("steps") or []
         for index, step in enumerate(steps):
             m = RUN.search(str(step.get("run", "")))
@@ -58,10 +61,11 @@ for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
                 name = f"node-v{version}-linux-x64.tar.gz" if kind == "node" else f"bun-v{version}-linux-x64.zip"
                 if name not in pins:
                     errors.append(f"{where}: no pin for {name} in toolchain-archives.sha256")
-            if re.search(r"mac", str(body.get("runs-on", "")), re.I) and "1" not in (
-                str((step.get("env") or {}).get("TOOLCHAIN_R2_ALL", "")),
-                str((body.get("env") or {}).get("TOOLCHAIN_R2_ALL", "")),
-            ):
+            # Every label the job's runs-on can resolve to (matrix cells expanded) and each part nothing resolves
+            # (`vars.CI_MAC_RUNNER`): a Mac route named in either needs the self-hosted restore.
+            labels, unresolved = workflow_jobs.runs_on_values(body)
+            on_mac = any(re.search(r"mac", label, re.I) for label in labels | unresolved)
+            if on_mac and str(workflow_jobs.effective_env(data, body, step).get("TOOLCHAIN_R2_ALL", "")) != "1":
                 errors.append(f"{where}: a Mac job's restore step without TOOLCHAIN_R2_ALL \"1\" (it skips the self-hosted Macs)")
             restored[(path.name, job)] = restored.get((path.name, job), 0) + 1
 for wanted in (("ci-web.yml", None), ("cmux-next-pr-autofix.yml", "repair"), ("cmux-next.yml", None)):
@@ -81,7 +85,7 @@ restore_step = next(
     step for step in yaml.safe_load(rust)["runs"]["steps"]
     if step["name"] == "Restore the pinned Rust toolchain from the CI cache bucket"
 )
-seed_job = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text())["jobs"]["toolchains"]
+seed_job = workflow_jobs.jobs(ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml")["toolchains"]
 seed_step = next(step for step in seed_job["steps"] if step.get("name") == "Save the complete Unix cross-target Rust bundle")
 bundle = restore_step["env"]["UNIX_RUST_BUNDLE_TARGETS"]
 assert seed_step["env"]["TOOLCHAIN_R2_RUST_TARGETS"] == bundle
@@ -90,7 +94,7 @@ assert set(bundle.split()) == {
     "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
 }
 assert restore_step["env"]["REQUESTED_RUST_TARGETS"] == "${{ inputs.targets }}"
-assert "next-cache-writer" in seed_job["environment"]
+assert "next-cache-writer" in workflow_jobs.environment_values(seed_job)[0]
 assert "refs/heads/feat-cmux-next" in seed_job["if"]
 assert seed_job["permissions"] == {"contents": "read"}
 

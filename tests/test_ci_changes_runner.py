@@ -9,13 +9,14 @@ while non-PR events keep the base light runner.
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 EXPECTED_RUNNER = (
@@ -26,8 +27,7 @@ EXPECTED_RUNNER = (
 
 class CiChangesRunnerTests(unittest.TestCase):
     def test_changes_uses_hosted_for_prs_and_light_runner_for_non_pr(self) -> None:
-        with WORKFLOW.open(encoding="utf-8") as stream:
-            runs_on = yaml.safe_load(stream)["jobs"]["changes"]["runs-on"]
+        runs_on = workflow_jobs.runs_on(workflow_jobs.jobs(WORKFLOW)["changes"])
         self.assertEqual(runs_on, EXPECTED_RUNNER)
 
 

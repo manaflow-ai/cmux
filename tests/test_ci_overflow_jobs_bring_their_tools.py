@@ -22,6 +22,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 OVERFLOW = re.compile(r"CI_OVERFLOW_LINUX|CI_GATE_LINUX|\boverflow_[a-z_]+|blacksmith-\d+vcpu-ubuntu|nscloud-ubuntu")
 CALL = re.compile(r"(?:^|[\s;|&(`])(bun|bunx|uv|uvx)(?=\s|$)")
@@ -64,7 +66,7 @@ def overflow_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         doc = yaml.load(path.read_text(), Loader=yaml.BaseLoader) or {}
         for name, job in (doc.get("jobs") or {}).items():
-            if isinstance(job, dict) and OVERFLOW.search(str(job.get("runs-on", ""))):
+            if isinstance(job, dict) and OVERFLOW.search(workflow_jobs.runs_on(job)):
                 yield path.name, name, job
 
 

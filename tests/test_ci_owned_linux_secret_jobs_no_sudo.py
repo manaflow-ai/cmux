@@ -17,7 +17,6 @@ a count above its entry (a new call) and a count below it (lower the entry, so t
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
@@ -48,8 +47,7 @@ SCRIPTS: dict[str, tuple[int, str]] = {
 
 
 def reaches_owned_secret_runner(job: dict) -> bool:
-    runs_on = job.get("runs-on")
-    return bool(OWNED_SECRET_ROUTE.search(runs_on if isinstance(runs_on, str) else json.dumps(runs_on)))
+    return bool(OWNED_SECRET_ROUTE.search(workflow_jobs.runs_on(job)))
 
 
 def owned_secret_sudo() -> tuple[dict[tuple[str, str], int], dict[str, tuple[int, tuple[str, str]]]]:
@@ -88,9 +86,10 @@ class OwnedLinuxSecretJobsNoSudo(unittest.TestCase):
     def test_machine_join_is_counted_when_it_names_the_owned_label(self) -> None:
         # The job that went red: back on cmux-need-secret it must fail this test.
         document = workflow_jobs.document(WORKFLOWS / "machine-vault-e2e.yml")
-        job = dict(workflow_jobs.jobs(document)["machine_join"])
+        job = workflow_jobs.jobs(document)["machine_join"]
         self.assertFalse(reaches_owned_secret_runner(job), "machine_join must name a one-job VM label")
-        job["runs-on"] = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"
+        job = workflow_jobs.copy_job(
+            job, {"runs-on": "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}"})
         self.assertTrue(reaches_owned_secret_runner(job))
         self.assertGreater(job_sudo_count(job) + sum(job_script_sudo(job).values()), 0)
 

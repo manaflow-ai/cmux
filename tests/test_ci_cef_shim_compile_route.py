@@ -24,6 +24,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import pr_router  # noqa: E402
 
@@ -84,7 +86,7 @@ class RouteTest(unittest.TestCase):
         self.assertCountEqual(push["paths"], CONFIG["paths"])
         job = workflow["jobs"]["shim-compile-fleet"]
         self.assertIn("github.event_name == 'push'", job["if"])
-        self.assertIn("github.event_name == 'push' && github.sha", job["env"]["SHA"])
+        self.assertIn("github.event_name == 'push' && github.sha", workflow_jobs.effective_env(workflow, job)["SHA"])
 
     def test_workflow_runs_the_step_bounded_and_fails_red(self) -> None:
         text = WORKFLOW.read_text()

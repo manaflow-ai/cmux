@@ -35,8 +35,9 @@ def violations(directory: Path) -> list[str]:
     out = []
     for name, doc in docs.items():
         for job_id, job in ((doc or {}).get("jobs") or {}).items():
-            if not isinstance(job, dict) or "runs-on" not in job or not runs_bwrap(job):
+            if not isinstance(job, dict) or not runs_bwrap(job):
                 continue
+            # A job with no runs-on (a reusable-workflow call) has no cells.
             cells = workflow_jobs.runs_on_label_cells(job, name, tree)
             if cells is None:
                 out.append(f"{name}#{job_id}: runs-on unresolved")

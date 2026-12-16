@@ -19,12 +19,13 @@ pr-router job marked "land waits on it" off the label, fails.
 """
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 GATE_LABEL = "cmux-need-gate"
 FORK = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
@@ -60,7 +61,7 @@ def owned_gate(runs_on: str, lead: str = FORK) -> bool:
 
 
 def jobs(name: str) -> dict:
-    return (yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8")) or {}).get("jobs") or {}
+    return workflow_jobs.jobs(WORKFLOWS / name)
 
 
 def needs(job: dict) -> list[str]:
@@ -86,27 +87,27 @@ class LandGateLabelTest(unittest.TestCase):
         path = status_path(all_jobs, "post")
         # The run's spine: a dispatch with none of these posts nothing.
         self.assertTrue({"resolve", "fast-gates", "post"} <= path, sorted(path))
-        off = {name: all_jobs[name].get("runs-on") for name in sorted(path)
-               if not str(all_jobs[name].get("runs-on", "")).startswith(DISPATCH_LEAD)
-               and not hosted(str(all_jobs[name].get("runs-on", "")))
-               and not owned_gate(str(all_jobs[name].get("runs-on", "")))}
+        off = {name: workflow_jobs.runs_on(all_jobs[name]) for name in sorted(path)
+               if not workflow_jobs.runs_on(all_jobs[name]).startswith(DISPATCH_LEAD)
+               and not hosted(workflow_jobs.runs_on(all_jobs[name]))
+               and not owned_gate(workflow_jobs.runs_on(all_jobs[name]))}
         self.assertEqual(off, {}, "a dispatch's path to cmux-next/fast-gates must lead with " + GATE_LABEL
                          + ", read the hosted gate switch on every event, or (holding a secret) take " + GATE_LABEL
                          + " on attempt 1 and owned cmux-linux after")
 
     def test_the_secret_free_spine_reads_the_hosted_gate_switch(self) -> None:
         all_jobs = jobs("cmux-next-fast-gates.yml")
-        self.assertEqual(str(all_jobs["compile-route"].get("runs-on")), HOSTED_SWITCH)
-        self.assertTrue(hosted(str(all_jobs["resolve"].get("runs-on"))), "resolve")
+        self.assertEqual(workflow_jobs.runs_on(all_jobs["compile-route"]), HOSTED_SWITCH)
+        self.assertTrue(hosted(workflow_jobs.runs_on(all_jobs["resolve"])), "resolve")
 
     def test_the_status_post_holds_a_secret_and_leads_with_the_gate_label_on_owned_runners(self) -> None:
         # post writes the status with an App key (cmux#79871): the gate label first, never a vendor runner.
-        self.assertTrue(owned_gate(str(jobs("cmux-next-fast-gates.yml")["post"].get("runs-on"))), "post")
+        self.assertTrue(owned_gate(workflow_jobs.runs_on(jobs("cmux-next-fast-gates.yml")["post"])), "post")
 
     def test_a_pull_request_event_keeps_its_pool_route(self) -> None:
         # Only the dispatch (land's wait) takes the reserved label; the per-push pull request runs stay off it.
         for name, job in jobs("cmux-next-fast-gates.yml").items():
-            runs_on = str(job.get("runs-on", ""))
+            runs_on = workflow_jobs.runs_on(job)
             if GATE_LABEL in runs_on and not hosted(runs_on) and not owned_gate(runs_on):
                 self.assertTrue(runs_on.startswith(DISPATCH_LEAD), name)
                 self.assertEqual(runs_on.count(GATE_LABEL), 1, name)
