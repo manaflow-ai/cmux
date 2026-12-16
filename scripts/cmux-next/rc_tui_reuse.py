@@ -7,7 +7,9 @@ non-Intel targets (aarch64-apple-darwin, x86_64-unknown-linux-musl,
 aarch64-unknown-linux-musl) already exist on R2. Rebuilding all four targets
 wastes 45-60+ minutes and exposes RC cuts to Linux runner ENOSPC / queue stalls.
 
-This helper powers three fast paths:
+A new versioned release candidate needs its own build: reused binaries
+embed the original publisher's commit. Keep the following fast paths for
+dry runs, non-versioned lanes, and existing write-once manifests:
 1. x86_64-only: tree is published arm64 + Linux -> skip build-linux and skip
    aarch64-apple-darwin, build ONLY x86_64-apple-darwin, then assemble and attest
    the universal commit manifest by fetching the 3 reused targets from R2.
@@ -181,6 +183,7 @@ def inspect_rc_reuse(
     tree_key: str,
     sha: str,
     tree_ready: bool,
+    ref: str = "",
     run_id: str = "0",
     base_url: str = BASE_URL,
     fetch_json: FetchJson = curl_json,
@@ -223,6 +226,12 @@ def inspect_rc_reuse(
         out["rc_build_mode"] = "skip"
         return out
     if commit_manifest is not None and out["commit_manifest_ready"] != "true":
+        return out
+
+    # The first push can publish before a dispatch. Build both Darwin slices
+    # on that push too, before any same-tree publisher can be selected.
+    # Existing arm64 objects are write-once and still need the supplement path.
+    if commit_manifest is None and re.match(r"^refs/heads/rc/v[0-9]+[.][0-9]+[.][0-9]+(?:-|$)", ref):
         return out
 
     # Check if a previous universal run already published tree/$KEY/universal.json.
@@ -602,6 +611,7 @@ def main(argv: list[str]) -> int:
             tree_key=args.tree_key,
             sha=args.sha,
             tree_ready=(args.tree_ready == "true"),
+            ref=os.environ.get("GITHUB_REF", ""),
             run_id=args.run_id,
             base_url=args.base_url,
         )
