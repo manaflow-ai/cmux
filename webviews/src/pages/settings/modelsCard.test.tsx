@@ -9,7 +9,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, changeValue, click, settle } = await import("./testing");
+const { renderPage, changeValue, click, settle, ops } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -64,7 +64,7 @@ test("Connect is the last row and opens a focused picker", async () => {
   const rendered = await render(mockModels.empty);
   const personal = card(rendered).querySelector<HTMLElement>('[data-models-section="personal"]')!;
   expect(personal.textContent).toContain("Your connections");
-  expect([...personal.querySelectorAll("button")]).toEqual([add()]);
+  expect(personal.querySelectorAll("[data-models-add]").length).toBe(1);
   expect(personal.querySelector(".models-rows")?.lastElementChild).toBe(add());
   expect(add().textContent).toBe("Connect providers");
   expect(add().dataset.variant).toBe("ghost");
@@ -2128,17 +2128,51 @@ test.each(separateConnections.map((provider) => provider.id))(
   },
 );
 
-test("Models lists the local harness models even without a saved provider connection", async () => {
+test("Models offers settings for picker harnesses without an account or a model probe", async () => {
   const rendered = await render(mockModels.empty);
-  const section = card(rendered).querySelector<HTMLDetailsElement>("[data-harness-models]")!;
-  expect(section.open).toBe(true);
-  expect(card(rendered).firstElementChild).toBe(section);
   await settle();
-  const codex = section.querySelector('[data-harness-models-for="codex"]')!;
-  const names = [...codex.querySelectorAll("li")].map((item) => item.textContent);
-  expect(names).toContain("GPT-6 Astra");
-  expect(names).toContain("GPT-6 Astra Mini");
-  // Claude reports no models in the mock. Its choices come from the bundled catalog.
-  expect(section.querySelectorAll('[data-harness-models-for="claude"] li').length).toBeGreaterThan(0);
+  const root = card(rendered);
+  for (const id of [
+    "claude",
+    "codex",
+    "antigravity",
+    "grok",
+    "cursor",
+    "opencode",
+    "muse",
+    "copilot",
+    "pi",
+    "kiro",
+    "factory-droid",
+  ]) {
+    const entry = root.querySelector(`[data-model-harness="${id}"]`);
+    expect(entry?.querySelector("button, a")).toBeTruthy();
+  }
+  expect(root.querySelector('[data-model-harness="aider"]')).toBeNull();
   expect(connectionIds(rendered)).toEqual([]);
+  await click(root.querySelector('[data-model-route="github-copilot-cli"] [data-harness-action="check"]')!);
+  expect(ops(rendered.provider, "cmux.settings.harnesses.run")).toContainEqual({
+    action: "check",
+    id: "github-copilot-cli",
+  });
+  await click(root.querySelector('[data-harness-connect="grok"]')!);
+  expect(panel()?.dataset.modelsDialog).toBe("grok");
+});
+
+test("A connected harness keeps one account stack with its picker models", async () => {
+  const rendered = await render(mockModels.macLogins);
+  await settle();
+  const root = card(rendered);
+  expect(root.querySelector('[data-model-harness="codex"]')).toBeNull();
+  const models = root.querySelector('[data-models-stack="codex"] [data-model-choices="codex"]')!;
+  await click(models.querySelector("button")!);
+  expect(models.textContent).toContain("GPT-6 Astra Mini");
+  await click(models.querySelector("button")!);
+  expect(models.querySelector("li")).toBeNull();
+});
+
+test("Cloud connections do not request local picker harnesses", async () => {
+  const rendered = await render(mockModels.macOnly, "/settings/cloud");
+  expect(card(rendered).querySelector("[data-model-harness]")).toBeNull();
+  expect(ops(rendered.provider, "cmux.chief.backend.list")).toEqual([]);
 });

@@ -32,6 +32,7 @@ import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
 import { AccountUsageCells } from "./AccountUsageLine";
 import { usageOut } from "../../shared/accountUsage";
 import { ModelKeyForm } from "./ModelKeyForm";
+import { HarnessChoices, type HarnessSettings } from "./ModelHarnessSettings";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { modelEndpointBackend, type Run, type SetupSelection } from "./modelConnections";
 import type { ProviderStack, StackItem, StackLoginMethod } from "./modelStacks";
@@ -39,6 +40,7 @@ import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 import { collectMemberIds, refreshModelsAndHarnesses } from "./modelStackActions";
 
 export function ModelProviderStack({
+  harness,
   stack,
   adding,
   initialMethod,
@@ -61,6 +63,7 @@ export function ModelProviderStack({
   onSetup,
   onAction,
 }: {
+  harness?: HarnessSettings;
   stack: ProviderStack;
   adding: boolean;
   initialMethod?: StackLoginMethod["id"];
@@ -301,6 +304,7 @@ export function ModelProviderStack({
       </div>
 
       <div className="models-stack-children">
+        {harness && <HarnessChoices harness={harness} />}
         {stack.items.map((item, idx) => {
           if (item.kind === "connection") {
             const connection = item.connection;

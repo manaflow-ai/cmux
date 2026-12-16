@@ -16,12 +16,12 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
-import { HarnessModels } from "./HarnessModels";
 import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
+import { matchesHarness, ModelHarnessRow, useModelHarnesses } from "./ModelHarnessSettings";
 import { ModelProviderStack } from "./ModelProviderStack";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
@@ -478,6 +478,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const localConnectionFocus = focus?.startsWith("models.connection.")
     ? focus.slice("models.connection.".length)
     : focus;
+  const picker = useModelHarnesses(!cloud);
   const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
   const [addingStack, setAddingStack] = useState<{ id: string; method?: StackLoginMethodId } | null>(null);
   const addingStackId = addingStack?.id ?? null;
@@ -503,7 +504,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     : dialogModels;
   return (
     <div className="models" data-card={cloud ? "cloudModels" : "models"} aria-busy={locked || loading}>
-      {!cloud && <HarnessModels />}
       <section className="group" data-models-section="personal" tabIndex={reveal ? -1 : undefined} ref={section}>
         <GroupHeader
           title={t(cloud ? "settingsWindow.cloud.models.title" : "settingsWindow.models.personal.title")}
@@ -542,6 +542,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               <ModelProviderStack
                 key={stack.id}
                 stack={stack}
+                harness={picker.data?.find((harness) => matchesHarness(stack.id, harness))}
                 adding={addingStackId === stack.id}
                 initialMethod={addingStackId === stack.id ? addingStack?.method : undefined}
                 models={models}
@@ -574,6 +575,24 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 onAction={pick}
               />
             ))}
+          {!cloud && picker.isError && (
+            <SettingsErrorRow
+              message={t("settingsWindow.harnesses.problem.unreachable")}
+              retry={() => void picker.refetch()}
+            />
+          )}
+          {!cloud &&
+            picker.data?.map((harness) =>
+              available && stacks.some((stack) => matchesHarness(stack.id, harness)) ? null : (
+                <ModelHarnessRow
+                  key={harness.id}
+                  harness={harness}
+                  state={harnesses}
+                  busy={locked || !available}
+                  connect={(id, trigger) => pick({ id }, trigger)}
+                />
+              ),
+            )}
           {available &&
             cloud &&
             displayed.map((connection, index) => {
