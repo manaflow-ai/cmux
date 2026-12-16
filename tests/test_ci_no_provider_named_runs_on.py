@@ -34,10 +34,10 @@ KEPT = {
 # A blacksmith-*, nscloud-* or namespace-profile-* label in a runs-on, matrix runner or runner-label value is refused
 # like a gcp one. Files that named one before this guard are in VENDOR_KEPT, which only shrinks: move a file's job to
 # its cmux-need-* / size label or a RUNNER_POOLS class and drop it from the list. The re-run spill rung
-# `github.run_attempt == 1 && 'cmux-need-*' || '<shape>'` passes: scripts/ci/owned_linux_spill.py writes it from the
+# `github.run_attempt == 1 && 'cmux-need-*' (or a 'cmux-has-*' trait) || '<shape>'` passes: scripts/ci/owned_linux_spill.py writes it from the
 # vocabulary's smallest fitting shape and its own detector holds it.
 VENDOR_NAMED = re.compile(r"(?<![A-Za-z0-9_.-])(?:blacksmith|nscloud|namespace-profile)-[A-Za-z0-9_.-]+", re.I)
-SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-need-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
+SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-(?:need|has)-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
 VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/app-host-test-rerun.yml",
     ".github/workflows/auth-refresh-tests.yml",
@@ -206,6 +206,9 @@ class NoProviderNamedRunsOn(unittest.TestCase):
         rung = ("jobs:\n  a:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                 "github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }}\n")
         self.assertEqual(vendor_named(rung), [])
+        trait_rung = ("jobs:\n  a:\n    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                      "github.run_attempt == 1 && 'cmux-has-docker' || 'nscloud-ubuntu-24.04-amd64-4x16' }}\n")
+        self.assertEqual(vendor_named(trait_rung), [])
         self.assertEqual(provider_named("jobs:\n  a:\n    runs-on: blacksmith-4vcpu-ubuntu-2404\n"), [],
                          "the gcp guard is unchanged")
 

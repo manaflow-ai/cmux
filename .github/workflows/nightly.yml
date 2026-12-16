@@ -2067,7 +2067,6 @@ jobs:
     # build, not only a warm one.
     timeout-minutes: 90
     env:
-      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -2497,39 +2496,6 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
-      # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
-      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
-      # 15 min, with no API call, and attests again; a second failure still fails the job.
-      - name: Attest immutable SSH daemon assets
-        id: attest_daemon
-        if: needs.decide.outputs.build_only != 'true'
-        continue-on-error: true
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
-          subject-path: remote-daemon-assets/cmuxd-remote-*
-
-      - name: Pause before attesting again
-        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        # A fixed 15 min was not enough: run 47972178136 (1c88fdfdf, 12-08) was refused at 02:43Z and again at
-        # 02:58Z, inside the same rate-limit hour, and the built NIGHTLY failed. The repo's budget wait
-        # (gh_budget_wait.sh --reserve, which honors the job's deadline) holds until the job token's core budget is
-        # back; when it returns at once (the budget reads healthy or is unreadable), the old 15 min pause stands.
-        timeout-minutes: 42
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_BUDGET_WAIT_MAX_SECONDS: "2400"
-        run: |
-          started=$SECONDS
-          bash scripts/ci/gh_budget_wait.sh --reserve 100 || true
-          if (( SECONDS - started < 60 )); then sleep 900; fi
-
-      - name: Attest immutable SSH daemon assets (again)
-        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
-        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
-        with:
-          subject-path: remote-daemon-assets/cmuxd-remote-*
-
       - name: Upload SSH daemon assets
         if: needs.decide.outputs.build_only != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2588,6 +2554,44 @@ jobs:
           SENTRY_PROJECT: cmuxterm-macos
         # Retried, and only a warning when Sentry stays down: a nightly is never lost to symbolication.
         run: ./scripts/upload-sentry-dsyms.sh build-universal/Build/Products/Release/
+
+  # Off the macOS builder and off the publication critical path: a transient Sigstore/OIDC
+  # glitch or installation rate limit must never hold a macOS runner or delay signing and
+  # publishing. Downloads the immutable daemon artifact uploaded by build-nightly-app and
+  # retries once after a short backoff (no 15-minute blind sleep, no 40-minute budget wait).
+  attest-nightly-remote-daemon:
+    needs: [decide, build-nightly-app]
+    if: "!cancelled() && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Download SSH daemon assets
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-nightly-remote-daemon
+          path: remote-daemon-assets
+
+      - name: Attest immutable SSH daemon assets
+        id: attest_daemon
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
+
+      - name: Short backoff before attesting again
+        if: steps.attest_daemon.outcome == 'failure'
+        run: sleep 15
+
+      - name: Attest immutable SSH daemon assets (again)
+        if: steps.attest_daemon.outcome == 'failure'
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
 
   # Runs beside build-nightly-app. Deepening the shallow clone to find the
   # newest published cmux-tui commit took 1.5 to 11 minutes after the Xcode
@@ -3868,6 +3872,7 @@ jobs:
       - name: Cleanup keychain
         if: always()
         run: |
+          # ok-to-fail: keychain cleanup; the keychain is the runner job's own
           ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
             || security delete-keychain build.keychain >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
@@ -4495,6 +4500,7 @@ jobs:
     if: always() && needs.decide.outputs.should_publish == 'true' && (contains(needs.*.result, 'failure') || needs.publish-nightly.outputs.tag_status == 'stale')
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
+    timeout-minutes: 55
     permissions:
       contents: read
       issues: write
@@ -4618,7 +4624,7 @@ jobs:
     needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
     if: "!cancelled()"
     timeout-minutes: 5
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     permissions: {}
     outputs:
       outcome: ${{ steps.outcome.outputs.outcome }}

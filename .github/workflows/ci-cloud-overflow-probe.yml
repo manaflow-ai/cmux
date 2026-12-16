@@ -91,30 +91,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        label: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.probe_label != '' && format('["{0}"]', inputs.probe_label) || '["blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x8", "nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64", "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32", "nscloud-ubuntu-24.04-amd64-32x64", "nscloud-macos-tahoe-arm64-12x28"]') }}
+        label: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.probe_label != '' && format('["{0}"]', inputs.probe_label) || '["blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-2x8", "nscloud-ubuntu-24.04-amd64-4x8", "nscloud-ubuntu-24.04-amd64-4x16", "nscloud-ubuntu-24.04-amd64-8x32", "nscloud-ubuntu-24.04-amd64-16x64", "nscloud-ubuntu-24.04-amd64-2x4", "nscloud-ubuntu-24.04-amd64-16x32", "nscloud-ubuntu-24.04-amd64-32x64"]') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || matrix.label }}
     timeout-minutes: 2
     permissions: {}
     steps:
       - name: Started
         run: echo "Blacksmith started this job on ${RUNNER_NAME:-an unnamed runner}"
-
-      # The macOS member (a health probe of the Namespace macOS 26 pool) selects its Xcode like every
-      # macOS job (tests/test_ci_macos_xcode_selection.py); Linux legs skip both steps.
-      - name: Check out the Xcode selector
-        if: runner.os == 'macOS'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/select-ci-xcode.sh
-            scripts/ci/xcode-pins.txt
-            .xcode-version
-          sparse-checkout-cone-mode: false
-
-      - name: Select Xcode
-        if: runner.os == 'macOS'
-        run: ./scripts/select-ci-xcode.sh
 
   watch:
     name: Watch the probe and switch overflow

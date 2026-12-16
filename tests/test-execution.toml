@@ -2296,6 +2296,10 @@ path = "tests/test_poll_notary_submission.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_prepare_candidate_plan.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_opencode_v2_tui_bridge.py"
 lane = "manual"
 reason = "Focused OpenCode V2 Node bridge harness; it uses a TUI/socket fixture and is run by the OpenCode regression verification command."
@@ -2344,6 +2348,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_compose_stable_appcast.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_stable_candidate_preview.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2895,4 +2903,12 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fast_checks_source_mtimes.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_appstore_distribution_certificate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pipeline_masks_failure.py"
 lane = "linux-guard"

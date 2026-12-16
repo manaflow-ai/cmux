@@ -9,11 +9,28 @@ import importlib.util
 import io
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("merge_check_paths", ROOT / "scripts/ci/merge_check_paths.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+# No test reaches GitHub: the no-API read (public_read) answers "unanswered" unless a test drives it through a
+# faked subprocess.run.
+PUBLIC_READ = getattr(gate, "public_read", None)  # None before the no-API read existed (2026-12-15)
+
+
+def _offline(*args):
+    raise gate.PublicUnanswered("offline in tests")
+
+
+if PUBLIC_READ:
+    gate.public_read = _offline
+
+
+def public_read():
+    """The real no-API read for one test, its git and curl still faked through subprocess.run."""
+    return mock.patch.object(gate, "public_read", PUBLIC_READ) if PUBLIC_READ else contextlib.nullcontext()
 HEAD, OLD, TIP, NEWER = "a" * 40, "b" * 40, "c" * 40, "e" * 40
 CHECK_PATHS = ("# a sample of the base's scripts/ci/check-paths.txt\n\nscripts/check-*\nwebviews/scripts/check-*\n"
                "webviews/scripts/*baseline*\nwebviews/package.json\n.github/workflows/ci-web.yml\n")
@@ -625,6 +642,107 @@ class LocalCheckPathsReadTests(unittest.TestCase):
         with self.assertRaises(gate.Unreadable) as caught:
             api.check_paths(gate.BRANCH)
         self.assertIn("couldn't read", str(caught.exception))
+
+    def test_the_api_fallback_carries_the_wrappers_source_pass(self):
+        """2026-12-14: cmux-gh refuses a contents-API read of source a checkout on the host holds; the list is
+        asked of the API only after local git could not answer, so that read carries GLAEDA_GH_ALLOW_API_SOURCE."""
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs.get("env")))
+            return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run):
+            self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+            api.gh("repos/manaflow-ai/cmux/commits/abc/status")
+        self.assertEqual((calls[0][1] or {}).get("GLAEDA_GH_ALLOW_API_SOURCE"), "1", calls[0])
+        self.assertIsNone(calls[1][1], "a non-source read carries no pass")
+
+    HUB_WAIT = ("gh-quota: waiting up to 80s for the gh hub (pid 46956) to judge this call; the judgment runs there, "
+                "not here\nDeprecated command. Use cmux-gh instead.\n")
+    AUTHORITY = ("gh-quota: shared content authority unavailable (carrier: lane-gh gave no answer in 6s); "
+                 "nothing sent")
+
+    def fake_github(self, calls, tip=TIP, gh_stderr=None, raw_ok=True):
+        """subprocess.run for git ls-remote, curl of raw.githubusercontent.com and gh; each call into CALLS."""
+        def run(argv, **kwargs):
+            calls.append(list(argv))
+            if argv[:2] == ["git", "ls-remote"]:
+                return gate.subprocess.CompletedProcess(argv, 0, f"{tip}\trefs/heads/{gate.BRANCH}\n", "")
+            if argv[0] == "curl":
+                if raw_ok:
+                    return gate.subprocess.CompletedProcess(argv, 0, CHECK_PATHS, "")
+                return gate.subprocess.CompletedProcess(argv, 6, "", "curl: (6) Could not resolve host")
+            if argv[0] == "gh":
+                return gate.subprocess.CompletedProcess(argv, 1, "", gh_stderr or self.HUB_WAIT + self.AUTHORITY)
+            raise AssertionError(f"unexpected command {argv}")
+        return run
+
+    def test_a_host_with_no_local_git_reads_the_list_with_no_api_call(self):
+        """2026-12-15: on a host with no local cmux git the list was read only through gh api, so a gh-quota hub
+        that could not judge the contents call refused #80968 as "couldn't read". The no-API read answers it."""
+        calls = []
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", self.fake_github(calls)), \
+                public_read(), \
+                mock.patch.dict(gate.os.environ, {"GH_MERGE_GREEN_PUBLIC_READ": "1"}):
+            self.assertEqual(api.check_paths(gate.BRANCH), CHECK_PATHS)
+        self.assertEqual([c for c in calls if c[0] == "gh"], [], "the list was read through the GitHub API")
+        curl = [c for c in calls if c[0] == "curl"]
+        self.assertEqual(len(curl), 1, calls)
+        self.assertIn(f"/manaflow-ai/cmux/{TIP}/scripts/ci/check-paths.txt", curl[0][-1],
+                      "the raw read names the branch's commit, never the branch (whose raw URL is cached)")
+
+    def test_a_read_the_wrapper_failed_before_github_answered_is_asked_again(self):
+        """2026-12-15: #80968's gate refused on "gh api repos/manaflow-ai/cmux/actions/runs/N failed: gh-quota:
+        waiting up to 80s for the gh hub (pid 23683) to judge this call": the hub restarted, nothing was sent, and
+        the gate refused the merge on the first such answer."""
+        answers = [(1, "", self.HUB_WAIT), (1, "", self.HUB_WAIT + self.AUTHORITY), (0, '{"status": "completed"}', "")]
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            code, out, err = answers[len(calls) - 1]
+            return gate.subprocess.CompletedProcess(argv, code, out, err)
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run), mock.patch.object(gate.time, "sleep", lambda _: None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(api.json("repos/manaflow-ai/cmux/actions/runs/1"), {"status": "completed"})
+        self.assertEqual(len(calls), 3)
+
+    def test_a_githubs_own_failure_is_not_asked_again(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return gate.subprocess.CompletedProcess(argv, 1, "", self.HUB_WAIT + "gh: Not Found (HTTP 404)")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", run), mock.patch.object(gate.time, "sleep", lambda _: None):
+            with self.assertRaises(gate.Refused) as caught:
+                api.json("repos/manaflow-ai/cmux/actions/runs/1")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("HTTP 404", str(caught.exception))
+
+    def test_an_unreadable_list_names_each_routes_real_failure_not_the_hubs_wait(self):
+        """2026-12-15: #80968's refusal showed only "gh-quota: waiting up to 80s for the gh hub ... to judge this
+        call": the reason kept the first 200 characters of stderr, which the wrapper's progress lines filled."""
+        calls = []
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", self.fake_github(calls, raw_ok=False)), \
+                public_read(), mock.patch.object(gate.time, "sleep", lambda _: None), \
+                contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.dict(gate.os.environ, {"GH_MERGE_GREEN_PUBLIC_READ": "1"}):
+            with self.assertRaises(gate.Unreadable) as caught:
+                api.check_paths(gate.BRANCH)
+        why = str(caught.exception)
+        self.assertIn("shared content authority unavailable", why)
+        self.assertIn("nothing sent", why)
+        self.assertIn("Could not resolve host", why)
+        self.assertNotIn("waiting up to 80s", why)
+        self.assertNotIn("Deprecated command", why)
 
     def test_main_exits_4_with_couldnt_read_for_an_unreadable_list(self):
         original = gate.Api
