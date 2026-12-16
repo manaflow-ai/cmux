@@ -49,8 +49,10 @@ DEFAULT_BASE = "https://ci-cache-next.cmux.com"
 THRESHOLD = 0.15
 REPEATS = 3
 FETCH_TIMEOUT_S = 3.0
-# A baseline older than this is no baseline: the nightly records every machine class it runs on at least every
-# RECORD_HOURS (20), so an older object is a class it no longer records on. From 2026-12-07 (cmux#76467) the Linux
+# A baseline older than this is no baseline. The nightly writes one class per due run (RECORD_HOURS, 20): the class of
+# the host it got, so a pool with several CPU models refreshes a rarely drawn class less often, and the detached
+# fleet-light Mac record can be late. Such a class then reads as missing and the verdict falls to the same-runner
+# base compare (BASE_UNMEASURED/RUNNER_SLOW never block), which is the safe side: a frozen value is not. From 2026-12-07 (cmux#76467) the Linux
 # recorder ran on cmux-need-secret (linux-x86_64-128cpu-amd-epyc-7543) while the pull request job ran on cmux-linux
 # (linux-x86_64-4cpu-amd-epyc-a4207c), so that class kept its 2026-11-29 self-bench value 0.124 s while the code grew
 # to ~0.16 s on one host, and cmux#83625 and cmux#79628 were red against it (job 153724622133).
