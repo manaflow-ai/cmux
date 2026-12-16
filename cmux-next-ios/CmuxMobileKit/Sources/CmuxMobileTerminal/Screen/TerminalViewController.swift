@@ -384,13 +384,22 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// A row's text for the probe. Rows near the end are addressed from the end, by the
     /// scrollbar's last report, and read as a row further down once output is parsed after it
     /// (the same row read twice a millisecond apart gave two lines): those are read from the
-    /// whole screen, which numbers every row from the first.
+    /// whole screen, which numbers every row from the first. So is a row the report does not
+    /// reach: a still can go a moment before the report for the reader's viewport is heard of,
+    /// and their rows read as nothing then (`top row 8032 '?'`).
     private func probeRows(near row: Int) -> (Int) -> String? {
         if row + 2 * TerminalReadingMark.length + 12 > scrollbar.total - surface.grid.rows, let screen = surface.screenRowTexts() {
             return { $0 >= 0 && $0 < screen.count ? screen.rows[$0] : nil }
         }
         let reader = rowReader
-        return { $0 >= 0 ? reader.text(TerminalAbsoluteRow($0)) : nil }
+        var whole: [String]?
+        return { [surface] row in
+            guard row >= 0 else { return nil }
+            if let text = reader.text(TerminalAbsoluteRow(row)) { return text }
+            if whole == nil { whole = surface.screenRowTexts()?.rows ?? [] }
+            guard let whole, row < whole.count else { return nil }
+            return whole[row]
+        }
     }
 
     /// The rows a rebuild put the reader back on (the mark's rows at its anchor) and the row
