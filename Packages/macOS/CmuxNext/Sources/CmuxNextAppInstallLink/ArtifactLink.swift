@@ -41,11 +41,13 @@ public struct ArtifactLink {
         return await parse(result)
     }
 
-    /// `{"ok":true,"path":…}` on success; else the CLI's `{"error":{"message":…}}` or its last stderr line.
+    /// `{"ok":true,"path":…}` on success; else the CLI's error, `{"code":…,"message":…}` on stderr (or a
+    /// `{"error":{"message":…}}` envelope), or its last stderr line.
     @concurrent private static func parse(_ result: ProcessResult) async -> Result<String, Reason> {
         let object = (try? JSONSerialization.jsonObject(with: result.status == 0 ? result.stdout : result.stderr)) as? [String: Any]
         if result.status == 0, let path = object?["path"] as? String, path.hasPrefix("/") { return .success(path) }
         let message = ((object?["error"] as? [String: Any])?["message"] as? String)
+            ?? (object?["message"] as? String)
             ?? BundledCLIRun.lastLine(result.stderr) ?? "cmux artifact open exited \(result.status)"
         return .failure(Reason(text: message))
     }
@@ -55,7 +57,10 @@ public struct ArtifactLink {
             Logger(subsystem: "com.cmuxterm.app.next", category: "artifact-link").info("artifact link: \(message, privacy: .public)")
             return
         }
-        _ = CmuxToastCenter.shared.show(CmuxToast(id: toastID, message: message, duration: .seconds(10)), in: window)
+        // The person clicked the link and waits for its page: the reason it did not open shows in its place,
+        // whoever ran the open (a link click reaches the app as the CLI or a socket call, a background cause).
+        _ = CmuxToastCenter.shared.show(CmuxToast(id: toastID, message: message, duration: .seconds(10), cause: .person),
+                                        in: window)
     }
 }
 
