@@ -8,12 +8,6 @@ public import CmuxNextSettings
 public import Foundation
 
 extension IPhoneHostService {
-    /// The mobile service phones and this Mac meet at: production for production sign-in, the dev
-    /// Worker for development sign-in. `CMUX_NEXT_MOBILE_API_URL` (a launch variable; CMUX_NEXT_*
-    /// survive the launch) points a Debug build at another one.
-    nonisolated static let productionAPI = URL(string: "https://mobile-api.cmux.dev")
-    nonisolated static let developmentAPI = URL(string: "https://cmux-mobile-api-dev.debussy.workers.dev")
-
     /// Hands the host what it needs from the app: the bundled hostd, the account's tokens,
     /// the app's daemon socket and acpmux, the chat roots, the computer name, and the
     /// `mobile.allowIPhoneConnections`, `mobile.siteDataHandoff` and `mobile.phoneFolderAccess` settings it follows.
@@ -64,7 +58,7 @@ extension IPhoneHostService {
         let instanceLabel = BuildIdentity(bundle: .main).instanceLabel
         let executable = [override, bundled].compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
         // Each Worker accepts only its own sign-in project's tokens.
-        guard let base = Self.mobileBase(override: serviceOverride, selected: auth.configuration.runtimeSelection?.mobileOrigin,
+        guard let base = MobileServiceOrigin.resolve(override: serviceOverride, selected: auth.configuration.runtimeSelection?.mobileOrigin,
                                          production: auth.configuration.isProductionAuth) else { return }
         let stateRoot = Self.stateRoot(applicationSupport: DaemonLauncher.applicationSupportDirectory(), bundleID: bundleID)
         let state = MobileHostStateDirectory(parent: auth.configuration.runtimeSelection?.storageNamespace.map {
@@ -174,12 +168,6 @@ extension IPhoneHostService {
     /// hostd's state folder before the Cloud namespace: `<Application Support>/<folder>`, the bundle id's folder
     /// (``BuildIdentity/stateFolderName(for:)`` of `build`, this process's by default), so two DEV copies never
     /// share a phone pairing.
-    /// The mobile service this launch meets: a Debug launch's `CMUX_NEXT_MOBILE_API_URL` first (every launch has a
-    /// runtime selection, so an override behind it never took effect), then the selected backend's, then the default.
-    nonisolated static func mobileBase(override: URL?, selected: URL?, production: Bool) -> URL? {
-        override ?? selected ?? (production ? productionAPI : developmentAPI)
-    }
-
     public nonisolated static func stateRoot(applicationSupport: URL, bundleID: String?,
                                              build: BuildIdentity = BuildStatePaths.current.build) -> URL {
         applicationSupport.appendingPathComponent(build.stateFolderName(for: bundleID) ?? "com.cmuxterm.app.next", isDirectory: true)
