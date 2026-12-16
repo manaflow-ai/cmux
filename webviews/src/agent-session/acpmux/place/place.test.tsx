@@ -33,6 +33,7 @@ import { MoveDock, AutoSizeDock } from "./PlaceMounts";
 import { autoSizeRowsOf } from "../autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
 import { setExperimentSwitches } from "../../../experiments/switches";
+import { setChatDisplay } from "../chatDisplay";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
