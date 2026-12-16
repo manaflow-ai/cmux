@@ -92,7 +92,7 @@ case "${0##*/}:$1" in
   xcrun:stapler)
     echo "$2 $3"
     case "$FAULT:$2:$3" in ticket:validate:*.app|dmg-ticket:validate:*.dmg) exit 65 ;; esac ;;
-  create-dmg:*) touch cmux-test.dmg ;;
+  create-dmg:*) [ "$FAULT" = empty ] || touch "${@: -1}/cmux-test.dmg" ;;
   hdiutil:convert) touch "${@: -1}" ;;
   hdiutil:imageinfo) echo 'Format: ULMO' ;;
   verify-dmg-artifact.sh:*) echo "verified $*"; [ "$FAULT" != verify ] ;;
@@ -107,9 +107,12 @@ esac
                          "scripts/ci/signing-keychain.sh", "scripts/ci/verify-dmg-artifact.sh"):
                 (root / name).write_text("#!/bin/bash\n" + fake)
                 (root / name).chmod(0o755)
+            # A previous variant's image cannot satisfy or confuse this run's packaging.
+            stale = root / "cmux-macos-x86_64.dmg"
+            stale.write_text("unrelated")
             for fault, phase, submissions in (
                 ("stapler", "locate stapler", 0), ("transport", "app submission or wait (transport error)", 1),
-                ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
+                ("empty", "create DMG", 1), ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
                 ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
                 ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
                 ("verify", "verify final DMG", 2), ("", "", 2),
@@ -124,6 +127,7 @@ esac
                     )
                     self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
                     self.assertFalse(list(root.glob("cmux-notary.*")))
+                    self.assertEqual(stale.read_text(), "unrelated")
                     if fault:
                         self.assertNotEqual(result.returncode, 0)
                         if fault in {"ticket", "dmg-ticket"}:
