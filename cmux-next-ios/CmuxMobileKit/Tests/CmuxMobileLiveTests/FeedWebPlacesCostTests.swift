@@ -16,19 +16,9 @@ extension FeedWebEngineBoundTests {
         await placementObserver(timed: false)
     }
 
-    /// What a scrolling turn's placement costs the main thread: a fraction of a millisecond on average, never half a
-    /// frame. It reads the main thread's time, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`: each
-    /// simulator run of the kit runs it after the rest, alone, through scripts/ci/ios_kit_measured_alone.py): beside
-    /// the kit's other `@MainActor` suites their work lands in the measured turns.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
-                   "times the placement observer's turns on the main thread: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
-    func aScrollingTurnsPlacementCostsAFractionOfAFrame() async {
-        await placementObserver(timed: true)
-    }
-
     /// The rig of both: 120 one-line math bodies a screen down, 120 frames at rest, 120 scrolling, then the transcript
     /// goes. `timed`: also judge the scrolling turns' placement time.
-    private func placementObserver(timed: Bool) async {
+    func placementObserver(timed: Bool) async {
         // One-line math bodies: more than the renderer's cap on screen at once.
         let n = 120
         let salt = UUID().uuidString.prefix(8)
@@ -143,4 +133,19 @@ extension FeedWebEngineBoundTests {
         #expect(!places.isObserving, "the placement observer is still installed with \(places.followed) hosts following")
     }
 }
+
+/// The placement observer's time budget, in a suite of its own so a run of the bound suite alone (its
+/// `-only-testing`) picks only the bound suite's own measured test. Same rig, `FeedWebEngineBoundTests.placementObserver`.
+@MainActor @Suite(.serialized) struct FeedWebPlacesMeasuredTests {
+    /// What a scrolling turn's placement costs the main thread: a fraction of a millisecond on average, never half a
+    /// frame. It reads the main thread's time, so it runs only in a run of its own (`CMUX_KIT_MEASURED_ALONE=1`: each
+    /// simulator run of the kit runs it after the rest, alone, through scripts/ci/ios_kit_measured_alone.py): beside
+    /// the kit's other `@MainActor` suites their work lands in the measured turns.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "times the placement observer's turns on the main thread: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func aScrollingTurnsPlacementCostsAFractionOfAFrame() async {
+        await FeedWebEngineBoundTests().placementObserver(timed: true)
+    }
+}
+
 #endif
