@@ -1667,7 +1667,13 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
-        run: &warm-checkout-run bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+        run: &warm-checkout-run |
+          # The pinned overlay replaces both scripts in .publish-tooling while Bash is reading them.
+          stage=$(mktemp -d "$RUNNER_TEMP/warm-checkout.XXXXXXXX")
+          trap 'rm -rf "$stage"' EXIT
+          cp .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh \
+             .publish-tooling/scripts/ci/nightly-steps/relay-infra-overlay.sh "$stage/"
+          bash "$stage/warm-checkout.sh"
       - &ci-infra-scripts-after-warm-checkout
         name: Run cmux-infra's CI scripts at ci-stable, after warm checkout
         if: *warm-checkout-if

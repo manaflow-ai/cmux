@@ -147,8 +147,13 @@ export PATH="$app/Contents/Resources/bin:/opt/homebrew/bin:$PATH" CUEVAL_CMUX_BI
 export CUEVAL_CMUX_CU_COMMAND="$cu_command" CUEVAL_CLAUDE=/opt/homebrew/bin/claude
 args=(--arms cmux-cu --agent claude --model opus --trials "$trials" --out "$work/out")
 if [[ "$trials" == 3 && -z "$tasks" ]]; then
-  args+=(--split all --prereg prereg-cu-hill-climb-macos.json
-    --tasks "$("$py" -I -c 'import json; print(",".join(json.load(open("prereg-cu-hill-climb-macos.json"))["task_ids"]))' 2>/dev/null)")
+  # The registered run is exactly the prereg's task_ids. Read them by absolute path: this shell is not in
+  # evals/computer-use, and a relative read that failed quietly passed --tasks "" (every macOS task, 24 by
+  # 2026-12-16), so every registered run stopped at the digest check with 0 results.
+  prereg="$root/evals/computer-use/prereg-cu-hill-climb-macos.json"
+  reg_tasks=$("$py" -I -c 'import json, sys; print(",".join(json.load(open(sys.argv[1]))["task_ids"]))' "$prereg")
+  [[ -n "$reg_tasks" ]] || { finish "could not read task_ids from $prereg"; exit 4; }
+  args+=(--split all --prereg "$prereg" --tasks "$reg_tasks")
 else
   args+=(--split dev ${tasks:+--tasks "$tasks"})
 fi
