@@ -1,1307 +1,1173 @@
 {
- "harness": "pi",
- "family": "pi",
- "captured": "pi-acp on pi 1.10.0, signed in, 2026-12-14",
- "initialize": {
-  "protocolVersion": 1,
-  "agentCapabilities": {},
-  "authMethods": [],
-  "agentInfo": {
-   "name": "pi-acp",
-   "title": "pi ACP adapter",
-   "version": "0.0.36"
-  }
- },
- "sessionNew": {
-  "sessionId": "parity-1",
-  "configOptions": [
-   {
-    "type": "select",
-    "id": "model",
-    "category": "model",
-    "name": "Model",
-    "description": "Select the model for this session",
-    "currentValue": "anthropic/claude-opus-5-5",
-    "options": [
-     {
-      "value": "anthropic/claude-fable-5",
+  "harness": "pi",
+  "family": "pi",
+  "captured": "pi-acp on pi 1.10.0, signed in, 2026-12-14",
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {},
+    "authMethods": [],
+    "agentInfo": {
+      "name": "pi-acp",
+      "title": "pi ACP adapter",
+      "version": "0.0.36"
+    }
+  },
+  "sessionNew": {
+    "sessionId": "parity-1",
+    "configOptions": [
+      {
+        "type": "select",
+        "id": "model",
+        "category": "model",
+        "name": "Model",
+        "description": "Select the model for this session",
+        "currentValue": "anthropic/claude-opus-5-5",
+        "options": [
+          {
+            "value": "anthropic/claude-fable-5",
+            "name": "anthropic/Claude Fable 5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-fable-5-1",
+            "name": "anthropic/Claude Fable 5.1",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-fable-5-2",
+            "name": "anthropic/Claude Fable 5.2",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-haiku-4-5",
+            "name": "anthropic/Claude Haiku 4.5 (latest)",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-haiku-4-5-20251001",
+            "name": "anthropic/Claude Haiku 4.5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-haiku-5-5",
+            "name": "anthropic/Claude Haiku 5.5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-4-5",
+            "name": "anthropic/Claude Opus 4.5 (latest)",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-4-5-20251101",
+            "name": "anthropic/Claude Opus 4.5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-4-6",
+            "name": "anthropic/Claude Opus 4.6",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-4-7",
+            "name": "anthropic/Claude Opus 4.7",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-4-8",
+            "name": "anthropic/Claude Opus 4.8",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-5",
+            "name": "anthropic/Claude Opus 5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-opus-5-5",
+            "name": "anthropic/Claude Opus 5.5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-sonnet-4-6",
+            "name": "anthropic/Claude Sonnet 4.6",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-sonnet-5",
+            "name": "anthropic/Claude Sonnet 5",
+            "description": null
+          },
+          {
+            "value": "anthropic/claude-sonnet-5-5",
+            "name": "anthropic/Claude Sonnet 5.5",
+            "description": null
+          },
+          {
+            "value": "morph-ultra/morph-dsv41flash",
+            "name": "morph-ultra/DeepSeek V4.1 Flash (Morph Ultra via sr2)",
+            "description": null
+          },
+          {
+            "value": "morph-ultra/morph-dsv41flash-1017",
+            "name": "morph-ultra/DeepSeek V4.1 Flash 1017 (Morph Ultra via sr2)",
+            "description": null
+          },
+          {
+            "value": "morph-ultra/morph-kimik31",
+            "name": "morph-ultra/Kimi K3.1 Pro (Morph Ultra via sr2)",
+            "description": null
+          }
+        ]
+      },
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "models": {
+      "currentModelId": "anthropic/claude-opus-5-5",
+      "availableModels": [
+        {
+          "modelId": "anthropic/claude-fable-5",
+          "name": "anthropic/Claude Fable 5"
+        },
+        {
+          "modelId": "anthropic/claude-fable-5-1",
+          "name": "anthropic/Claude Fable 5.1"
+        },
+        {
+          "modelId": "anthropic/claude-fable-5-2",
+          "name": "anthropic/Claude Fable 5.2"
+        },
+        {
+          "modelId": "anthropic/claude-haiku-4-5",
+          "name": "anthropic/Claude Haiku 4.5 (latest)"
+        },
+        {
+          "modelId": "anthropic/claude-haiku-4-5-20251001",
+          "name": "anthropic/Claude Haiku 4.5"
+        },
+        {
+          "modelId": "anthropic/claude-haiku-5-5",
+          "name": "anthropic/Claude Haiku 5.5"
+        },
+        {
+          "modelId": "anthropic/claude-opus-4-5",
+          "name": "anthropic/Claude Opus 4.5 (latest)"
+        },
+        {
+          "modelId": "anthropic/claude-opus-4-5-20251101",
+          "name": "anthropic/Claude Opus 4.5"
+        },
+        {
+          "modelId": "anthropic/claude-opus-4-6",
+          "name": "anthropic/Claude Opus 4.6"
+        },
+        {
+          "modelId": "anthropic/claude-opus-4-7",
+          "name": "anthropic/Claude Opus 4.7"
+        },
+        {
+          "modelId": "anthropic/claude-opus-4-8",
+          "name": "anthropic/Claude Opus 4.8"
+        },
+        {
+          "modelId": "anthropic/claude-opus-5",
+          "name": "anthropic/Claude Opus 5"
+        },
+        {
+          "modelId": "anthropic/claude-opus-5-5",
+          "name": "anthropic/Claude Opus 5.5"
+        },
+        {
+          "modelId": "anthropic/claude-sonnet-4-6",
+          "name": "anthropic/Claude Sonnet 4.6"
+        },
+        {
+          "modelId": "anthropic/claude-sonnet-5",
+          "name": "anthropic/Claude Sonnet 5"
+        },
+        {
+          "modelId": "anthropic/claude-sonnet-5-5",
+          "name": "anthropic/Claude Sonnet 5.5"
+        },
+        {
+          "modelId": "morph-ultra/morph-dsv41flash",
+          "name": "morph-ultra/DeepSeek V4.1 Flash (Morph Ultra via sr2)"
+        },
+        {
+          "modelId": "morph-ultra/morph-dsv41flash-1017",
+          "name": "morph-ultra/DeepSeek V4.1 Flash 1017 (Morph Ultra via sr2)"
+        },
+        {
+          "modelId": "morph-ultra/morph-kimik31",
+          "name": "morph-ultra/Kimi K3.1 Pro (Morph Ultra via sr2)"
+        }
+      ]
+    },
+    "modes": {
+      "currentModeId": "medium",
+      "availableModes": [
+        {
+          "id": "low",
+          "name": "Thinking: low",
+          "description": null
+        },
+        {
+          "id": "medium",
+          "name": "Thinking: medium",
+          "description": null
+        },
+        {
+          "id": "high",
+          "name": "Thinking: high",
+          "description": null
+        },
+        {
+          "id": "xhigh",
+          "name": "Thinking: xhigh",
+          "description": null
+        },
+        {
+          "id": "max",
+          "name": "Thinking: max",
+          "description": null
+        }
+      ]
+    }
+  },
+  "selected": {
+    "anthropic/claude-fable-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-fable-5-1": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-fable-5-2": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-haiku-4-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-haiku-4-5-20251001": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-haiku-5-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-4-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-4-5-20251101": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-4-6": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-4-7": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-4-8": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-opus-5-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-sonnet-4-6": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-sonnet-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "anthropic/claude-sonnet-5-5": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "morph-ultra/morph-dsv41flash": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "morph-ultra/morph-dsv41flash-1017": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ],
+    "morph-ultra/morph-kimik31": [
+      {
+        "type": "select",
+        "id": "thought_level",
+        "category": "thought_level",
+        "name": "Thinking",
+        "description": "Set the reasoning effort for this session",
+        "currentValue": "medium",
+        "options": [
+          {
+            "value": "off",
+            "name": "Thinking: off",
+            "description": null
+          },
+          {
+            "value": "minimal",
+            "name": "Thinking: minimal",
+            "description": null
+          },
+          {
+            "value": "low",
+            "name": "Thinking: low",
+            "description": null
+          },
+          {
+            "value": "medium",
+            "name": "Thinking: medium",
+            "description": null
+          },
+          {
+            "value": "high",
+            "name": "Thinking: high",
+            "description": null
+          },
+          {
+            "value": "xhigh",
+            "name": "Thinking: xhigh",
+            "description": null
+          },
+          {
+            "value": "max",
+            "name": "Thinking: max",
+            "description": null
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "id": "anthropic/claude-fable-5",
       "name": "anthropic/Claude Fable 5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-fable-5-1",
+      "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-fable-5-1",
       "name": "anthropic/Claude Fable 5.1",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-fable-5-2",
+      "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-fable-5-2",
       "name": "anthropic/Claude Fable 5.2",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-haiku-4-5",
+      "levels": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-haiku-4-5",
       "name": "anthropic/Claude Haiku 4.5 (latest)",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-haiku-4-5-20251001",
+      "levels": ["off", "minimal", "low", "medium", "high"]
+    },
+    {
+      "id": "anthropic/claude-haiku-4-5-20251001",
       "name": "anthropic/Claude Haiku 4.5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-haiku-5-5",
+      "levels": ["off", "minimal", "low", "medium", "high"]
+    },
+    {
+      "id": "anthropic/claude-haiku-5-5",
       "name": "anthropic/Claude Haiku 5.5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-4-5",
+      "levels": ["off", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-opus-4-5",
       "name": "anthropic/Claude Opus 4.5 (latest)",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-4-5-20251101",
+      "levels": ["off", "minimal", "low", "medium", "high"]
+    },
+    {
+      "id": "anthropic/claude-opus-4-5-20251101",
       "name": "anthropic/Claude Opus 4.5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-4-6",
+      "levels": ["off", "minimal", "low", "medium", "high"]
+    },
+    {
+      "id": "anthropic/claude-opus-4-6",
       "name": "anthropic/Claude Opus 4.6",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-4-7",
+      "levels": ["off", "minimal", "low", "medium", "high", "max"]
+    },
+    {
+      "id": "anthropic/claude-opus-4-7",
       "name": "anthropic/Claude Opus 4.7",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-4-8",
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-opus-4-8",
       "name": "anthropic/Claude Opus 4.8",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-5",
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-opus-5",
       "name": "anthropic/Claude Opus 5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-opus-5-5",
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-opus-5-5",
       "name": "anthropic/Claude Opus 5.5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-sonnet-4-6",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-sonnet-4-6",
       "name": "anthropic/Claude Sonnet 4.6",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-sonnet-5",
+      "levels": ["off", "minimal", "low", "medium", "high", "max"]
+    },
+    {
+      "id": "anthropic/claude-sonnet-5",
       "name": "anthropic/Claude Sonnet 5",
-      "description": null
-     },
-     {
-      "value": "anthropic/claude-sonnet-5-5",
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "anthropic/claude-sonnet-5-5",
       "name": "anthropic/Claude Sonnet 5.5",
-      "description": null
-     },
-     {
-      "value": "morph-ultra/morph-dsv41flash",
+      "levels": ["low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "morph-ultra/morph-dsv41flash",
       "name": "morph-ultra/DeepSeek V4.1 Flash (Morph Ultra via sr2)",
-      "description": null
-     },
-     {
-      "value": "morph-ultra/morph-dsv41flash-1017",
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "morph-ultra/morph-dsv41flash-1017",
       "name": "morph-ultra/DeepSeek V4.1 Flash 1017 (Morph Ultra via sr2)",
-      "description": null
-     },
-     {
-      "value": "morph-ultra/morph-kimik31",
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    {
+      "id": "morph-ultra/morph-kimik31",
       "name": "morph-ultra/Kimi K3.1 Pro (Morph Ultra via sr2)",
-      "description": null
-     }
-    ]
-   },
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "models": {
-   "currentModelId": "anthropic/claude-opus-5-5",
-   "availableModels": [
-    {
-     "modelId": "anthropic/claude-fable-5",
-     "name": "anthropic/Claude Fable 5"
-    },
-    {
-     "modelId": "anthropic/claude-fable-5-1",
-     "name": "anthropic/Claude Fable 5.1"
-    },
-    {
-     "modelId": "anthropic/claude-fable-5-2",
-     "name": "anthropic/Claude Fable 5.2"
-    },
-    {
-     "modelId": "anthropic/claude-haiku-4-5",
-     "name": "anthropic/Claude Haiku 4.5 (latest)"
-    },
-    {
-     "modelId": "anthropic/claude-haiku-4-5-20251001",
-     "name": "anthropic/Claude Haiku 4.5"
-    },
-    {
-     "modelId": "anthropic/claude-haiku-5-5",
-     "name": "anthropic/Claude Haiku 5.5"
-    },
-    {
-     "modelId": "anthropic/claude-opus-4-5",
-     "name": "anthropic/Claude Opus 4.5 (latest)"
-    },
-    {
-     "modelId": "anthropic/claude-opus-4-5-20251101",
-     "name": "anthropic/Claude Opus 4.5"
-    },
-    {
-     "modelId": "anthropic/claude-opus-4-6",
-     "name": "anthropic/Claude Opus 4.6"
-    },
-    {
-     "modelId": "anthropic/claude-opus-4-7",
-     "name": "anthropic/Claude Opus 4.7"
-    },
-    {
-     "modelId": "anthropic/claude-opus-4-8",
-     "name": "anthropic/Claude Opus 4.8"
-    },
-    {
-     "modelId": "anthropic/claude-opus-5",
-     "name": "anthropic/Claude Opus 5"
-    },
-    {
-     "modelId": "anthropic/claude-opus-5-5",
-     "name": "anthropic/Claude Opus 5.5"
-    },
-    {
-     "modelId": "anthropic/claude-sonnet-4-6",
-     "name": "anthropic/Claude Sonnet 4.6"
-    },
-    {
-     "modelId": "anthropic/claude-sonnet-5",
-     "name": "anthropic/Claude Sonnet 5"
-    },
-    {
-     "modelId": "anthropic/claude-sonnet-5-5",
-     "name": "anthropic/Claude Sonnet 5.5"
-    },
-    {
-     "modelId": "morph-ultra/morph-dsv41flash",
-     "name": "morph-ultra/DeepSeek V4.1 Flash (Morph Ultra via sr2)"
-    },
-    {
-     "modelId": "morph-ultra/morph-dsv41flash-1017",
-     "name": "morph-ultra/DeepSeek V4.1 Flash 1017 (Morph Ultra via sr2)"
-    },
-    {
-     "modelId": "morph-ultra/morph-kimik31",
-     "name": "morph-ultra/Kimi K3.1 Pro (Morph Ultra via sr2)"
+      "levels": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
     }
-   ]
-  },
-  "modes": {
-   "currentModeId": "medium",
-   "availableModes": [
-    {
-     "id": "low",
-     "name": "Thinking: low",
-     "description": null
-    },
-    {
-     "id": "medium",
-     "name": "Thinking: medium",
-     "description": null
-    },
-    {
-     "id": "high",
-     "name": "Thinking: high",
-     "description": null
-    },
-    {
-     "id": "xhigh",
-     "name": "Thinking: xhigh",
-     "description": null
-    },
-    {
-     "id": "max",
-     "name": "Thinking: max",
-     "description": null
-    }
-   ]
-  }
- },
- "selected": {
-  "anthropic/claude-fable-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-fable-5-1": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-fable-5-2": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-haiku-4-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-haiku-4-5-20251001": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-haiku-5-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-4-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-4-5-20251101": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-4-6": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-4-7": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-4-8": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-opus-5-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-sonnet-4-6": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-sonnet-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "anthropic/claude-sonnet-5-5": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "morph-ultra/morph-dsv41flash": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "morph-ultra/morph-dsv41flash-1017": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
-  ],
-  "morph-ultra/morph-kimik31": [
-   {
-    "type": "select",
-    "id": "thought_level",
-    "category": "thought_level",
-    "name": "Thinking",
-    "description": "Set the reasoning effort for this session",
-    "currentValue": "medium",
-    "options": [
-     {
-      "value": "off",
-      "name": "Thinking: off",
-      "description": null
-     },
-     {
-      "value": "minimal",
-      "name": "Thinking: minimal",
-      "description": null
-     },
-     {
-      "value": "low",
-      "name": "Thinking: low",
-      "description": null
-     },
-     {
-      "value": "medium",
-      "name": "Thinking: medium",
-      "description": null
-     },
-     {
-      "value": "high",
-      "name": "Thinking: high",
-      "description": null
-     },
-     {
-      "value": "xhigh",
-      "name": "Thinking: xhigh",
-      "description": null
-     },
-     {
-      "value": "max",
-      "name": "Thinking: max",
-      "description": null
-     }
-    ]
-   }
   ]
- },
- "expected": [
-  {
-   "id": "anthropic/claude-fable-5",
-   "name": "anthropic/Claude Fable 5",
-   "levels": [
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-fable-5-1",
-   "name": "anthropic/Claude Fable 5.1",
-   "levels": [
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-fable-5-2",
-   "name": "anthropic/Claude Fable 5.2",
-   "levels": [
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-haiku-4-5",
-   "name": "anthropic/Claude Haiku 4.5 (latest)",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high"
-   ]
-  },
-  {
-   "id": "anthropic/claude-haiku-4-5-20251001",
-   "name": "anthropic/Claude Haiku 4.5",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high"
-   ]
-  },
-  {
-   "id": "anthropic/claude-haiku-5-5",
-   "name": "anthropic/Claude Haiku 5.5",
-   "levels": [
-    "off",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-4-5",
-   "name": "anthropic/Claude Opus 4.5 (latest)",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-4-5-20251101",
-   "name": "anthropic/Claude Opus 4.5",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-4-6",
-   "name": "anthropic/Claude Opus 4.6",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-4-7",
-   "name": "anthropic/Claude Opus 4.7",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-4-8",
-   "name": "anthropic/Claude Opus 4.8",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-5",
-   "name": "anthropic/Claude Opus 5",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-opus-5-5",
-   "name": "anthropic/Claude Opus 5.5",
-   "levels": [
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-sonnet-4-6",
-   "name": "anthropic/Claude Sonnet 4.6",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-sonnet-5",
-   "name": "anthropic/Claude Sonnet 5",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "anthropic/claude-sonnet-5-5",
-   "name": "anthropic/Claude Sonnet 5.5",
-   "levels": [
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "morph-ultra/morph-dsv41flash",
-   "name": "morph-ultra/DeepSeek V4.1 Flash (Morph Ultra via sr2)",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "morph-ultra/morph-dsv41flash-1017",
-   "name": "morph-ultra/DeepSeek V4.1 Flash 1017 (Morph Ultra via sr2)",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  },
-  {
-   "id": "morph-ultra/morph-kimik31",
-   "name": "morph-ultra/Kimi K3.1 Pro (Morph Ultra via sr2)",
-   "levels": [
-    "off",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max"
-   ]
-  }
- ]
 }

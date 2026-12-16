@@ -6,6 +6,14 @@ path = "tests/test_release_changelog_lines.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_release_fast_linux_preflight_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_release_ghostty_stage.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_release_homebrew_gate.py"
 lane = "linux-guard"
 
@@ -19,6 +27,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_release_notes_pr_media.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_release_publish_preflight.py"
 lane = "linux-guard"
 
 [[test]]
@@ -39,4 +51,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_release_signer_sign_app.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_release_toolchain_preflight.py"
 lane = "linux-guard"

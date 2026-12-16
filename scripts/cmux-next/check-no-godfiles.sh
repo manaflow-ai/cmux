@@ -106,6 +106,31 @@ pkg_rel() { # root repo -> the package path relative to the repository (symlinks
   r="$(cd "$1" && pwd -P)"; p="$(cd "$2" && pwd -P)"
   echo "${r#"$p"/}"
 }
+promisor_remote() { # the remote missing blobs come from, by any name; empty in a full clone
+  local name
+  name="$(git -C "$repo" config --get extensions.partialclone 2>/dev/null || true)"
+  if [[ -z "$name" ]]; then
+    name="$(git -C "$repo" config --get-regexp '^remote\..*\.promisor$' 2>/dev/null |
+      awk '$2 == "true" { k = $1; sub(/^remote\./, "", k); sub(/\.promisor$/, "", k); print k; exit }' || true)"
+  fi
+  [[ -n "$name" && "$(git -C "$repo" config --get "remote.$name.promisor" 2>/dev/null)" == true ]] && printf '%s\n' "$name"
+  return 0
+}
+fetch_blobs() { # stdin: blob ids a blobless clone lacks; fetch them from its promisor remote in one pack
+  local remote ids
+  ids="$(cat)"
+  # Nothing missing, no fetch: `git fetch --stdin REMOTE` with an empty stdin falls back to the
+  # remote's own refspecs and fetches every branch it names. That took 12-25 s in agent-preflight's
+  # pr-head clone (+refs/heads/*) for a PR whose one base blob was already local, past the check's
+  # 12 s bound (cmux#85044, run 49701921609, 2026-12-16).
+  [[ -n "$ids" ]] || return 0
+  remote="$(promisor_remote)"
+  [[ -n "$remote" ]] || return 0
+  printf '%s\n' "$ids" |
+    GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
+      --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin "$remote" \
+      2>/dev/null || true
+}
 in_files() { if [[ -z "$files" ]]; then cat; else grep -xF -f <(printf '%s' "$files") || true; fi; }
 swift_files() { # root repo -> NUL-separated Swift files to measure
   local root="$1" repo="$2" pkg rel
@@ -325,40 +350,45 @@ if [[ -n "$base_ref" ]] && has_line FAIL; then
     # Without this, a /var versus /private/var spelling mismatch makes the
     # base archive empty and turns inherited god-file debt into new failures.
     package_rel="$(pkg_rel "$root" "$repo")"
-    archive_paths=()
-    add_archive_path() {
-      local path="$1"
-      [[ -n "$path" ]] || return 0
-      if git -C "$repo" cat-file -e "$base_commit:$path" 2>/dev/null; then
-        archive_paths+=("$path")
+    if [[ -n "$files" ]]; then
+      # --file: the base side measures only what the head side does, the named files and the
+      # modules of named Swift Sources files, so write only those. git archive in a blobless
+      # clone fetches every blob of the commit whatever its pathspec: thousands for cmux, before
+      # the first line is counted, and agent-preflight's no-godfiles "timed out after 12s" (run
+      # 49665636337, 2026-12-15). A scratch index of the base (trees are local) names the blobs;
+      # the missing ones come in one fetch, and checkout-index writes only those paths.
+      base_index="$base_tree.index"
+      GIT_INDEX_FILE="$base_index" git -C "$repo" read-tree "$base_commit"
+      base_paths="$(printf '%s' "$files" | while IFS= read -r rel; do
+          printf '%s\n' "$rel"
+          if [[ "$rel" == "$package_rel"/Sources/*.swift ]]; then
+            module="${rel#"$package_rel"/Sources/}"
+            printf '%s\n' "$package_rel/Sources/${module%%/*}"
+          fi
+        done | LC_ALL=C sort -u | tr '\n' '\0' |
+        xargs -0 env GIT_INDEX_FILE="$base_index" git -C "$repo" --literal-pathspecs ls-files -s -- 2>/dev/null || true)"
+      if [[ -n "$base_paths" ]]; then
+        printf '%s\n' "$base_paths" | awk '{ print $2 }' |
+          GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file --batch-check 2>/dev/null |
+          awk '$2 == "missing" { print $1 }' | fetch_blobs
+        printf '%s\n' "$base_paths" | cut -f2- | tr '\n' '\0' |
+          GIT_INDEX_FILE="$base_index" git -C "$repo" checkout-index -f -z --stdin --prefix="$base_tree/" 2>/dev/null || true
       fi
-      return 0
-    }
-    # A --file check needs only the changed Swift modules (to include all type
-    # extensions in a module), the changed Swift test files, and the changed
-    # Rust files. Extracting the whole package and cmux-tui tree made this
-    # focused check spend nearly all of its 12-second preflight budget in tar.
-    if (( check_swift )); then
-      while IFS= read -r module_dir; do
-        [[ -n "$module_dir" ]] || continue
-        add_archive_path "$package_rel/${module_dir#"$root/"}"
-      done < <(type_dirs "$root" "$repo")
-      while IFS= read -r rel; do
-        [[ "$rel" == "$package_rel/Tests/"*.swift ]] && add_archive_path "$rel"
-      done < <(printf '%s' "$files")
-    fi
-    if (( check_rust )); then
-      while IFS= read -r rel; do
-        [[ "$rel" == cmux-tui/*.rs ]] && add_archive_path "$rel"
-      done < <(printf '%s' "$files")
-    fi
-    if ((${#archive_paths[@]})); then
+      rm -f "$base_index"
+    else
+      archive_paths=("$package_rel")
+      # cmux-tui is optional in focused fixtures and partial checkouts. A missing
+      # pathspec makes git archive fail before it writes the Swift package, which
+      # leaves base measurements empty and falsely turns inherited debt into new
+      # failures.
+      if git -C "$repo" cat-file -e "$base_commit:cmux-tui" 2>/dev/null; then
+        archive_paths+=(cmux-tui)
+      fi
       git -C "$repo" archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
         tar -x -C "$base_tree" 2>/dev/null || true
     fi
     # A fixture or a new package can have no matching base path. Keep the
-    # expected root present so scoped measurement can still report an empty
-    # base instead of failing while resolving its package path.
+    # expected root present so scoped Swift measurement can still resolve it.
     mkdir -p "$base_tree/$package_rel"
     measure "$base_tree/$package_rel" "$base_tree" "$base_commit" > "$base_measurements"
     report="$(evaluate 1)"
@@ -410,7 +440,9 @@ prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless cl
   # In a partial clone each blob cat-file --batch lacks is its own lazy fetch, one pack each: 1277 packs/h and
   # 1035 packs in one lane VM's cmux mirror (2026-11-29). Trees are local, so one rev-list per path (lazy
   # fetch off) names the missing blob ids, and one fetch writes one pack. A full clone skips all of it.
-  if [[ "$(git -C "$repo" config --get remote.origin.promisor 2>/dev/null)" != true ]]; then
+  # The promisor remote is whichever remote the blobless fetch came from: origin in a clone,
+  # pr-head in agent-preflight's checkout. Asking for origin alone skipped the prefetch there.
+  if [[ -z "$(promisor_remote)" ]]; then
     cat > /dev/null
     return 0
   fi
@@ -433,10 +465,7 @@ prefetch_blobs() { # stdin: one REV:PATH per line; fetch the blobs a blobless cl
       fi
     } | sed -n 's/^?//p' | LC_ALL=C sort -u)"
   [[ -n "$ids" ]] || return 0
-  printf '%s\n' "$ids" |
-    GIT_NO_LAZY_FETCH=1 git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch --no-recurse-submodules --quiet --no-tags \
-      --no-write-fetch-head --no-auto-maintenance --recurse-submodules=no --filter=blob:none --stdin origin \
-      2>/dev/null || true
+  printf '%s\n' "$ids" | fetch_blobs
 }
 grower() { # key allowed_lines allowed_fns
   local key="$1" allow_lines="$2" allow_fns="$3" commit culprit="" i pair
