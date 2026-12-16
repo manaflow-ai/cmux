@@ -16,6 +16,7 @@
 #                                    (lease). --runtime 23F77: on iOS 26.5 instead of the newest runtime
 #   ios-live undo [--all]            take back the newest live Swift patch (or all of them) (lease)
 #   ios-live relaunch [ARG...] | tap X Y | tap --label TEXT | tap --id ID | type TEXT | tree | log [N]
+#   ios-live swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]   a drag on the phone, in points (lease)
 #   ios-live window                  open the Simulator app (Xcode 27: Device Hub) on the live device, in the background
 #   ios-live phone build             the slot's base as a live code build for a real iPhone, built on the slot's Mac
 #                                    and pulled here (lease); nothing builds on this Mac
@@ -582,6 +583,7 @@ pair_main() {
       host_sh --patch "$tmp" pair-up "$owner" "$base"; local rc=$?; rm -f "$tmp"; exit "$rc" ;;
     tap) pair_need; [[ $# -gt 0 ]] || die "ios-live pair tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
     type) pair_need; host_sh type "$owner" "${1:?text}" ;;
+    swipe) pair_need; [[ $# -ge 4 ]] || die "ios-live pair swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]"; host_sh swipe "$owner" "$@" ;;
     tree) pair_need; host_sh tree ;;
     video)  # video [SECONDS] [OUT.mp4]: the phone's screen for SECONDS (default 10)
       pair_need; local rv="ios-live/pairs/$pair/video.mp4"
@@ -595,7 +597,7 @@ pair_main() {
       host_sh signin-status >/dev/null 2>&1 || signin_host "$host"
       # Detached on the host (a cold build of both apps runs past reach's command bound); `pair list` says when it is up.
       pair_at "$1"; host_sh pair-start ;;
-    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|tree|video|grid|reserve|setup]" ;;
+    *) die "ios-live pair [shot|take|beat|release|list|swap|up|tap|type|swipe|tree|video|grid|reserve|setup]" ;;
   esac
 }
 
@@ -728,6 +730,7 @@ case "$cmd" in
   undo|relaunch) host_sh "$cmd" "$owner" "$@" ;;
   tap) [[ $# -gt 0 ]] || die "ios-live tap X Y | --label TEXT | --id ID"; host_sh tap "$owner" "$@" ;;
   type) host_sh type "$owner" "${1:?text}" ;;
+  swipe) [[ $# -ge 4 ]] || die "ios-live swipe X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]"; host_sh swipe "$owner" "$@" ;;
   phone)  # the phone's own Mac runs this: the slot's Mac builds and compiles, this Mac signs, installs and serves
     phone_out="${IOS_LIVE_PHONE_OUT:-${XDG_CACHE_HOME:-$HOME/.cache}/ios-live/phone}"
     device_sh="$here/../live-code/ios-device.sh"

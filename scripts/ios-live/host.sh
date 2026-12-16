@@ -25,7 +25,7 @@
 #   logs/
 #
 # Read-only commands (status, shot, tree, log) need no lease. Commands that change the app or
-# touch it (up, swap, swift, relaunch, tap, type) need the caller to hold the lease.
+# touch it (up, swap, swift, relaunch, tap, type, swipe) need the caller to hold the lease.
 set -euo pipefail
 
 # Slots (IOS_LIVE_SLOT=N, set by the client in slot mode): many devices on one host, each its own
@@ -682,7 +682,7 @@ print("ios-live: %s: pressure_sim_runtimes false (glaeda-disk keeps a pair phone
       file=sys.stderr)
 PY
 }
-# axe_set AXE_ARGS...: AXe against this slot's or pair's phone (its own set), as `axe` takes them (tap, type, describe-ui).
+# axe_set AXE_ARGS...: AXe against this slot's or pair's phone (its own set), as `axe` takes them (tap, type, swipe, describe-ui).
 axe_set() {
   ensure_axe_set
   AXE_DEVICE_SET="$sims" DYLD_INSERT_LIBRARIES="$axe_set_dir/devset.dylib" "$axe_set_dir/axe" "$@"
@@ -2383,7 +2383,7 @@ esac
 # Commands that change the device or its app run one at a time per device, under its drive lock:
 # a caller who is admitted waits for the one before it (a person slot has no timed lease to wait on).
 case "$cmd" in
-  erase|up|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type)
+  erase|up|swap|swift|phone-build|phone-patch|undo|relaunch|tap|type|swipe)
     if [[ "${IOS_LIVE_LOCKED:-}" != "$drive_lock" ]]; then
       admit "${1:-}"
       with_lock wait "$drive_lock" bash "$self" "$cmd" "$@"
@@ -2767,6 +2767,18 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     [[ $# -gt 0 ]] || die "tap OWNER X Y | --label TEXT | --id ID"
     ensure_device; axe_set tap --udid "$udid" "$@" ;;
   type) ensure_device; axe_set type "${2:?}" --udid "$udid" ;;
+  swipe)  # swipe OWNER X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]: a drag on the phone, COUNT times PAUSE s apart (HID, no window, no focus)
+    owner="${1:?swipe OWNER X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]}"; shift
+    for v in "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-0.3}" "${7:-0}"; do
+      [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "swipe OWNER X1 Y1 X2 Y2 [SECONDS [COUNT [PAUSE]]]: numbers, in points"
+    done
+    count="${6:-1}"; [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 && count <= 60 )) || die "swipe: COUNT is 1 to 60"
+    ensure_device
+    for ((i = 0; i < count; i++)); do
+      axe_set swipe --start-x "$1" --start-y "$2" --end-x "$3" --end-y "$4" --duration "${5:-0.3}" --udid "$udid" >/dev/null
+      (( i + 1 == count )) || sleep "${7:-0}"
+    done
+    echo "ios-live: $count swipe(s) ($1,$2) to ($3,$4) in ${5:-0.3} s" ;;
 
   window)  # open the Simulator app on this device, in the background (for a person at the host).
     # Xcode 27 ships no Simulator.app: its Device Hub (com.apple.dt.Devices) shows simulators instead.
