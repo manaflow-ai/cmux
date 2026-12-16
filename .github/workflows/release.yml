@@ -97,6 +97,9 @@ jobs:
     # as the RC build. Request that capability without a size restriction. Keep
     # the explicit override and use the original pool on a rerun. The stable
     # repository ID scopes this to manaflow-ai/cmux, even among sibling forks.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       contents: read
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || github.repository_id == '1144115288' && github.run_attempt == 1 && fromJSON('["cmux-mac","xcode-27.2"]') || fromJSON(vars.RUNNER_POOLS).macos_15 }}
@@ -216,6 +219,11 @@ jobs:
   resolve-release-cmux-tui-client:
     needs: [pick-sign-runner, resolve-variants]
     if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) && (github.event_name != 'push' || needs.pick-sign-runner.outputs.tag_route == 'build') }}
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "3000"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     permissions:
       # actions: write requests an unpublished tree (cmux-tui-tree-request.yml) and reads its runs.
@@ -1933,6 +1941,8 @@ jobs:
     if: "!cancelled() && needs.pick-sign-runner.outputs.tag_route == 'build' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && (needs.build-sign-notarize-blacksmith.result == 'skipped' && needs.build-sign-notarize.result || needs.build-sign-notarize-blacksmith.result) == 'success'"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 30
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "1500"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
