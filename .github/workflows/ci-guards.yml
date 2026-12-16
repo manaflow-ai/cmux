@@ -822,6 +822,7 @@ jobs:
           python3 tests/test_nightly_job_budget_covers_overlay.py
           python3 tests/test_nightly_helpers_joined_before_stray_fence.py
           python3 tests/test_nightly_overlay_step_finds_its_script.py
+          python3 tests/test_nightly_tooling_skew.py
           python3 tests/test_nightly_split_builder_lease.py
 
       - name: The built-in uBlock fetch retries a dropped download

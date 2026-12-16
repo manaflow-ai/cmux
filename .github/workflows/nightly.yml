@@ -279,7 +279,7 @@ jobs:
         run: |
           set -euo pipefail
           ci=scripts/ci # fetched, not run here: the job has no checkout yet
-          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
+          files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" "$ci/nightly-steps/use-local-cmux-infra.sh" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json .github/scripts/nightly/tooling_skew.py)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           linux=/var/lib/cmux-git/cmux.git
           if [ -e "$linux/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; then
@@ -289,11 +289,19 @@ jobs:
           fi
           if [ -n "$m" ] && git --git-dir="$m" cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null; then
             git --git-dir="$m" archive "$GITHUB_SHA" "${files[@]}" | tar -x -C "$GITHUB_WORKSPACE"; from="the host's git mirror"
+            echo "mirror=$m" >> "$GITHUB_OUTPUT"
           else
             for f in "${files[@]}"; do mkdir -p "$(dirname "$f")"; curl -fsS --retry 2 --max-time 20 -o "$f" -H "Authorization: Bearer $GH_TOKEN" \
               -H 'Accept: application/vnd.github.raw' "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/$f?ref=$GITHUB_SHA"; done; from="the contents API"
           fi
           echo "github.com git fetches this job: 0 (preflight from $from)"; echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Nightly tooling-skew (every scripts/ci path and subcommand this commit runs, it has)
+        if: steps.preflight-src.outputs.mirror != ''
+        timeout-minutes: 1
+        env:
+          MIRROR: ${{ steps.preflight-src.outputs.mirror }}
+          GIT_NO_LAZY_FETCH: "1"
+        run: python3 -I .github/scripts/nightly/tooling_skew.py --git-dir "$MIRROR" --rev "$GITHUB_SHA"
       - name: Check out the preflight
         if: github.repository == 'manaflow-ai/cmux' && steps.preflight-src.outputs.ok != 'true'
         uses: &a-checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
