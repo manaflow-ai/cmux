@@ -118,6 +118,29 @@ import UIKit
         #expect(layout.height > 1_000)
     }
 
+    /// A long card's code labels get their text a few at a time: the ones in view at once, the rest a frame
+    /// at a time, so the frame that shows it whole never draws 9,000 pt of code.
+    @Test func aWholeCardsCodeIsDrawnInViewFirstThenAFrameAtATime() async throws {
+        let layout = try #require(ChatNativeLayout.make(Self.codeRow(lines: 420).kind, id: "code", expanded: true, environment: Self.environment))
+        guard case .code(let code) = layout.content else { Issue.record("not a code card"); return }
+        #expect(code.pieces.count == 7)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let card = ChatCodeCardView()
+        card.frame = CGRect(x: 20, y: 100, width: 350, height: layout.height)
+        window.addSubview(card)
+        window.isHidden = false
+        card.apply(code, showAll: {})
+        card.layoutIfNeeded()
+        // The first pieces (in view, and a screen below) now; the far ones wait.
+        #expect(card.unfilledPieces > 0)
+        #expect(card.unfilledPieces < 7)
+        #expect((card.codeLabels.first?.attributedText?.length ?? 0) > 0)
+        for _ in 0..<200 where card.unfilledPieces > 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(card.unfilledPieces == 0)
+        #expect(card.codeLabels.allSatisfy { ($0.attributedText?.length ?? 0) > 0 })
+        window.isHidden = true
+    }
+
     /// The view draws the head's labels and the card, and a hold selects in both.
     @Test func anOpenNoticeDrawsItsCardAndSelectsInIt() throws {
         let text = ChatLongFold.shown(Self.notice(bytes: 6_000), level: 1).text
