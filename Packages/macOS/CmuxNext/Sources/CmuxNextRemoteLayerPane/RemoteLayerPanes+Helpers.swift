@@ -148,21 +148,21 @@ extension RemoteLayerPanes {
 
     /// `remoteLayer.tree`: the tab's mirrored accessibility nodes.
     public func tree(tab: String) -> [String: Any] {
-        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
-        return ["nodes": session.view.accessibility.treeReport, "untrusted": true]
+        guard let named = self.session(named: tab) else { return ["error": "no remote layer tab \(tab)"] }
+        return ["nodes": named.session.view.accessibility.treeReport, "untrusted": true]
     }
 
     /// `remoteLayer.quit`: quits the tab's helper and leaves the tab, which offers to start it again.
     public func quit(tab: String) -> [String: Any] {
-        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
-        session.close()
-        return session.report
+        guard let named = self.session(named: tab) else { return ["error": "no remote layer tab \(tab)"] }
+        named.session.close()
+        return report(named.key, named.session)
     }
 
     /// `remoteLayer.restart`: starts the tab's helper again.
     public func restart(tab: String) -> [String: Any] {
-        guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
-        session.start()
-        return session.report
+        guard let named = self.session(named: tab) else { return ["error": "no remote layer tab \(tab)"] }
+        named.session.start()
+        return report(named.key, named.session)
     }
 }

@@ -60,7 +60,7 @@ public enum RemoteLayerControlMethods {
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
             .mainActor("remoteLayer.tree") { call in .value(try answer(tab(call, panes.tree(tab:)))) },
             .mainActor("remoteLayer.restart") { call in .value(try answer(tab(call, panes.restart(tab:)))) },
-            // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab close` closes it).
+            // Quits the tab's helper and leaves the tab, which offers to start it again (`cmux tab <store_tab> close` closes it).
             .mainActor("remoteLayer.quit") { call in .value(try answer(tab(call, panes.quit(tab:)))) },
         ]
         #if DEBUG

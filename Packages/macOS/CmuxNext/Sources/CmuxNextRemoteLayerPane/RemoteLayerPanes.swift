@@ -16,6 +16,10 @@ public final class RemoteLayerPanes {
     private var pending: [String: (source: RemoteLayerHelperSource?, restored: Bool)] = [:]
     /// A tab's title or icon changed (by its key).
     public var onTabChange: ((String) -> Void)?
+    /// The id `cmux tab` commands know tab `key` by, its store tab's (the App's; nil for an app-only tab, whose key is
+    /// its id, or before the daemon made it). `remoteLayer.state` prints it as `store_tab`, and every `tab` parameter
+    /// takes it, so `cmux tab <store_tab> close` closes the tab `helper open` opened.
+    public var storeTabID: (String) -> String? = { _ in nil }
     /// The helpers its panes started that are running now: the control socket's `cmuxOnly` mode refuses them and
     /// all they start (``RemoteLayerHelperPIDs``). Read from any thread.
     public nonisolated let helpers = RemoteLayerHelperPIDs()
@@ -123,13 +127,25 @@ public final class RemoteLayerPanes {
         icons.removeValue(forKey: key)
     }
 
-    /// `remoteLayer.state`: one tab's, or every tab's.
+    /// The tab `tab` names, by its key (`helper open`'s `tab`) or its store tab's id (`store_tab`, `cmux tab list`'s).
+    func session(named tab: String) -> (key: String, session: RemoteLayerPaneSession)? {
+        if let session = sessions[tab] { return (tab, session) }
+        return sessions.first { storeTabID($0.key) == tab }.map { ($0.key, $0.value) }
+    }
+
+    /// `remoteLayer.state`: one tab's, or every tab's, each with its `store_tab` (null when it has none).
     public func state(tab: String?) -> [String: Any] {
         if let tab {
-            guard let session = sessions[tab] else { return ["error": "no remote layer tab \(tab)"] }
-            return session.report
+            guard let named = self.session(named: tab) else { return ["error": "no remote layer tab \(tab)"] }
+            return report(named.key, named.session)
         }
-        return ["tabs": Dictionary(uniqueKeysWithValues: sessions.map { ($0.key, $0.value.report) })]
+        return ["tabs": Dictionary(uniqueKeysWithValues: sessions.map { ($0.key, report($0.key, $0.value)) })]
+    }
+
+    func report(_ key: String, _ session: RemoteLayerPaneSession) -> [String: Any] {
+        var report = session.report
+        report["store_tab"] = storeTabID(key) ?? NSNull()
+        return report
     }
 
     #if DEBUG
@@ -138,7 +154,7 @@ public final class RemoteLayerPanes {
     /// reply is the tab's state with the pane's `screen_rect`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         if ["approve", "card"].contains(params["op"] as? String) { return debugTestApproval(params) }  // campaign only
-        guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
+        guard let session = (params["tab"] as? String).flatMap({ self.session(named: $0)?.session }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
         }
         switch params["op"] as? String {

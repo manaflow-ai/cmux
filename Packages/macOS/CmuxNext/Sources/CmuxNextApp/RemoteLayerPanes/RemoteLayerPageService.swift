@@ -27,6 +27,12 @@ final class RemoteLayerPageService: InternalPageProvider {
         #endif
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: storage), ownCode: .of(.main))
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
+        // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
+        panes.storeTabID = { [weak services] key in
+            guard let services, let pane = services.paneController(showingTab: key),
+                  let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }
+            return id.rawValue
+        }
         panes.prompt.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         panes.prompt.anchor = { [weak services] in services?.windows.active?.window ?? services?.windows.controllers.first?.window }
         panes.embedded.startIfAsked(whenShown: { services.launchReveal.whenReady(.tabs, orAfter: .seconds(10), $0) }) { [weak services] in services?.windows.controllers.first?.window }
