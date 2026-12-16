@@ -633,6 +633,9 @@ def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, sa
     only when it was not asked there (a tier-none head). CARRY: same_head_carry (tests pass a fake)."""
     if not web[0] or PREFLIGHT_CALLEE not in callees:
         return web
+    if head_tier.same_head_in_flight(decided):
+        return False, (f"{head_tier.SAME_HEAD_IN_FLIGHT_REASON}: an earlier router run at this exact head already "
+                       f"runs compile preflight: skips ({FULL_CI} or ${head_tier.SAME_HEAD_IN_FLIGHT_VAR}=0 runs it)")
     why = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head built the web bundles green with "
            f"this workflow file: skips ({FULL_CI} or ${SAME_HEAD_RERUN_VAR}=0 runs it)")
     if PREFLIGHT_CALLEE in same_head:
@@ -652,6 +655,8 @@ def same_head_routes(event: dict, decided: tuple[str, str], callees: dict,
                      candidates: set[str], web: tuple[bool, str], carry=None
                      ) -> tuple[set[str], tuple[bool, str]]:
     """Share the receipt search with the independently routed web preflight."""
+    if head_tier.same_head_in_flight(decided):
+        return set(), preflight_same_head(event, decided, callees, set(), None, web)
     carry = carry or same_head_carry
     ordinary = candidates if decided[0] != "none" else set()
     asked = ordinary | ({PREFLIGHT_CALLEE} if web[0] and PREFLIGHT_CALLEE in callees else set())
@@ -1051,7 +1056,8 @@ def land_status(event: dict, decided: tuple[str, str]) -> str:
     if not pr_author.agent_pr(event):
         return "success"
     return ("success" if decided[0] == "full" or head_tier.carried(decided) or head_tier.land_affected(decided)
-            or head_tier.full_carried(decided) or head_tier.same_head_carried(decided) else "pending")
+            or head_tier.full_carried(decided) or head_tier.same_head_carried(decided)
+            or head_tier.same_head_in_flight(decided) else "pending")
 
 
 # A land tier with nothing to compile. Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed
@@ -1106,6 +1112,8 @@ def ios_status(event: dict, files: list[str] | None, start: list[str], land: str
     carries `success` only where cmux/land-tier does (LAND, land_status), else waits for the land handoff."""
     if not head_tier.land_rule_applies(event):
         return "", ""
+    if decided is not None and head_tier.same_head_in_flight(decided):
+        return "", ""
     if not pr_author.agent_pr(event) and "pr-pipeline.yml" not in start:
         return "success", HUMAN_DESC
     if not ios_verdict_on():
@@ -1122,13 +1130,16 @@ def ios_status(event: dict, files: list[str] | None, start: list[str], land: str
     return "pending", "iOS-affecting: the fast verdict runs when ready-to-land or full-ci is added"
 
 
-def ui_status(event: dict, files: list[str] | None) -> tuple[str, str]:
+def ui_status(event: dict, files: list[str] | None,
+              decided: tuple[str, str] | None = None) -> tuple[str, str]:
     """The `cmux/ui-proof` commit status for EVENT's head (pr-router.yml posts it; its ui-proof-status job replaces a
     `pending` one with the proof record's verdict, scripts/ci/ui_proof_verdict.py): ("", "") where the land rule does
     not apply. `success` at once for a head that changes nothing a desktop user sees, so a ruleset can require it;
     `pending` for a visual head until a look at that head is on the PR. Leo, 2026-11-27: "obviously for visuals
     we'll need to do better before getting them in but you know"."""
     if not head_tier.land_rule_applies(event):
+        return "", ""
+    if decided is not None and head_tier.same_head_in_flight(decided):
         return "", ""
     if not pr_author.agent_pr(event):
         return "success", HUMAN_DESC
@@ -1852,7 +1863,7 @@ def main(argv: list[str]) -> int:
         status = "pending" if status and held and pr_author.agent_pr(event) else status
         status, land_desc = land_status_compile_free(event, files, status)
         write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
-                      ui_status(event, files), only, web,
+                      ui_status(event, files, decided), only, web,
                       ios_fast_skip(files, event), land_desc, areas, kit)
         return 0
     if mode == "check":

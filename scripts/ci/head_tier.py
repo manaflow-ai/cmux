@@ -261,6 +261,12 @@ FULL_CARRY_REASON = "full run carried"
 FULL_RERUN_REASON = "full run rerun red only"
 SAME_HEAD_REASON = "same head land carried"  # the same-head land carry rule's reason prefix
 SAME_HEAD_VAR = "CI_SAME_HEAD_LAND_CARRY"  # 0: the same-head land carry rule is off
+SAME_HEAD_IN_FLIGHT_REASON = "same head land in flight"  # earlier pr-router land run already active or green
+SAME_HEAD_IN_FLIGHT_VAR = "CI_SAME_HEAD_IN_FLIGHT_SKIP"  # 0: disable skipping duplicate labeled runs while active
+SAME_HEAD_WAIT_S = 60  # max seconds to wait for an overlapping earlier pr-router route job to post cmux/land-tier
+SAME_HEAD_POLL_S = 10  # poll interval while waiting for an overlapping earlier pr-router route job
+IN_FLIGHT_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
+PR_ROUTER_WORKFLOW = "pr-router.yml"
 CHECK_PAGES = 5  # check-run pages (100 each) the same-head rule reads at most; more is not judged
 FULL_CARRY_LABELS = frozenset({"full-ci", "ready-to-land"})
 IDLE_HOURS = 24
@@ -685,6 +691,22 @@ def same_head_carried(decided: tuple[str, str]) -> bool:
     return decided[0] == "none" and str(decided[1]).startswith(SAME_HEAD_REASON)
 
 
+def same_head_in_flight(decided: tuple[str, str]) -> bool:
+    """Whether DECIDED is the same-head in-flight skip rule's `none` (an earlier land-tier router run at this exact
+    head is already running or passed green with no red checks; `cmux/land-tier` stays success)."""
+    return decided[0] == "none" and str(decided[1]).startswith(SAME_HEAD_IN_FLIGHT_REASON)
+
+
+def same_head_in_flight_rule_applies(event: dict, switch: str = "1", same_head_switch: str = "1") -> bool:
+    """Whether the same-head in-flight skip rule applies to EVENT: switch on, same_head_rule_applies, inside a
+    pr-router.yml Actions run with a numeric GITHUB_RUN_ID."""
+    if (switch or "1").strip() == "0" or not same_head_rule_applies(event, same_head_switch):
+        return False
+    if not re.fullmatch(r"\d+", str(os.environ.get("GITHUB_RUN_ID", ""))):
+        return False
+    return workflow_file(os.environ.get("GITHUB_WORKFLOW_REF")) == PR_ROUTER_WORKFLOW
+
+
 def _epoch(stamp: object) -> float | None:
     try:
         return time.mktime(time.strptime(str(stamp), "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
@@ -692,16 +714,96 @@ def _epoch(stamp: object) -> float | None:
         return None
 
 
-def _land_statuses_green(statuses: list | None) -> bool:
-    """The combined status must prove the land tier and every other context green."""
+def _status_map(statuses: list | None) -> dict[str, dict] | None:
+    """Newest status dict per context from STATUSES, or None when unread or malformed."""
     if not isinstance(statuses, list):
-        return False
-    states: dict[str, str] = {}
+        return None
+    out: dict[str, dict] = {}
     for item in statuses:
         if not isinstance(item, dict):
+            return None
+        out.setdefault(str(item.get("context") or ""), item)
+    return out
+
+
+def _land_statuses_green(statuses: list | None) -> bool:
+    """The combined status must prove the land tier and every other context green."""
+    by_ctx = _status_map(statuses)
+    if not by_ctx:
+        return False
+    return (str((by_ctx.get(LAND_STATUS) or {}).get("state") or "") == "success"
+            and all(str(item.get("state") or "") == "success" for item in by_ctx.values()))
+
+
+def _land_statuses_clean_for_in_flight(statuses: list | None) -> bool:
+    """Whether STATUSES prove cmux/land-tier is success, no status is red (failure/error), and cmux/ios-fast was not
+    explicitly deferred to a ready-to-land label event (CI_IOS_FAST_AT_LAND=1)."""
+    by_ctx = _status_map(statuses)
+    if not by_ctx or str((by_ctx.get(LAND_STATUS) or {}).get("state") or "") != "success":
+        return False
+    if any(str(item.get("state") or "") in ("failure", "error") for item in by_ctx.values()):
+        return False
+    ios = by_ctx.get("cmux/ios-fast")
+    if ios and str(ios.get("state") or "") == "pending":
+        if "when ready-to-land is added" in str(ios.get("description") or "").lower():
             return False
-        states.setdefault(str(item.get("context") or ""), str(item.get("state") or ""))
-    return states.get(LAND_STATUS) == "success" and all(state == "success" for state in states.values())
+    return True
+
+
+def _router_statuses_green(statuses: list | None) -> bool:
+    """Whether every pr-router-owned commit status present in STATUSES is success."""
+    by_ctx = _status_map(statuses)
+    if not by_ctx or str((by_ctx.get(LAND_STATUS) or {}).get("state") or "") != "success":
+        return False
+    for ctx in ("cmux/ios-fast", "cmux/ui-proof"):
+        item = by_ctx.get(ctx)
+        if item is not None and str(item.get("state") or "") != "success":
+            return False
+    return True
+
+
+def _earlier_router_runs_before(runs: list | None, current: str) -> list[dict] | None:
+    """Earlier non-skipped pr-router.yml runs at this head with id < CURRENT, newest first, or None when unread."""
+    if not isinstance(runs, list) or not re.fullmatch(r"\d+", str(current or "")):
+        return None
+    cur = int(current)
+    mine = []
+    for run in runs:
+        if not isinstance(run, dict):
+            return None
+        if run.get("status") == "completed" and run.get("conclusion") == "skipped":
+            continue
+        path = str(run.get("path") or "").split("@")[0].rsplit("/", 1)[-1]
+        rid = str(run.get("id") or "")
+        if path == PR_ROUTER_WORKFLOW and re.fullmatch(r"\d+", rid) and int(rid) < cur:
+            mine.append(run)
+    return sorted(mine, key=lambda r: int(r["id"]), reverse=True)
+
+
+def head_no_red_checks(checks: list | None) -> bool:
+    """Whether CHECKS was read and has no newest non-skipped check run that ended non-green (failure, cancelled,
+    timed_out, etc.). In-flight check runs (even with started_at=None) are allowed."""
+    if not isinstance(checks, list):
+        return False
+    newest: dict[str, tuple[int, float, int, dict]] = {}
+    for run in checks:
+        if not isinstance(run, dict):
+            return False
+        if run.get("status") == "completed" and run.get("conclusion") == "skipped":
+            continue
+        name = str(run.get("name") or "")
+        started = _epoch(run.get("started_at"))
+        key = (1 if started is not None else 0, started or 0.0, int(run.get("id") or 0))
+        if name not in newest or key > newest[name][:3]:
+            newest[name] = (*key, run)
+    for _, _, _, run in newest.values():
+        st = str(run.get("status") or "").lower()
+        if st in IN_FLIGHT_STATUSES:
+            continue
+        if st == "completed" and run.get("conclusion") in ("success", "neutral"):
+            continue
+        return False
+    return True
 
 
 def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
@@ -835,7 +937,7 @@ def land_status_at(repo: str, sha: str, token: str) -> str | None:
                        lambda state: state in ("success", "failure", "error"))
 
 
-def same_head_facts(event: dict) -> dict:
+def same_head_facts(event: dict, _statuses: list | None = None) -> dict:
     """{"same_head_landed"}: whether the event's head passed its land tier and everything else before this event
     (head_green_before at the payload's pull_request.updated_at, when the label went on)."""
     pr = event.get("pull_request") or {}
@@ -845,13 +947,110 @@ def same_head_facts(event: dict) -> dict:
     cutoff = _epoch(pr.get("updated_at"))
     if cutoff is None:
         return {"same_head_landed": False}
-    statuses = statuses_at(repo, sha, token)
+    statuses = statuses_at(repo, sha, token) if _statuses is None else _statuses
     # A red, pending or unread status already rules out reuse. Avoid up to
     # CHECK_PAGES additional REST reads whose result cannot change that verdict.
     if not _land_statuses_green(statuses):
         return {"same_head_landed": False}
     checks = checks_at(repo, sha, token)
     return {"same_head_landed": head_green_before(checks, statuses, cutoff)}
+
+
+def _overlap_wait_needed(land_item: dict | None, in_flight: list[dict]) -> bool:
+    """Whether the newest earlier in-flight pr-router run started after the current cmux/land-tier status (or before
+    any cmux/land-tier status was posted), so its route job may still be about to post cmux/land-tier success."""
+    if not in_flight:
+        return False
+    if land_item is None:
+        return True
+    if str(land_item.get("state") or "") != "pending":
+        return False
+    run_at = _epoch(in_flight[0].get("created_at"))
+    status_at = _epoch(land_item.get("updated_at") or land_item.get("created_at"))
+    return run_at is not None and status_at is not None and run_at > status_at
+
+
+def same_head_in_flight_facts(event: dict, statuses: list | None = None) -> dict:
+    """{"same_head_in_flight", "same_head_run_id"}: whether an earlier pr-router.yml run at this exact head already
+    posted cmux/land-tier success and is still in flight (or completed green with every pr-router status green) with no
+    red/cancelled checks. Briefly waits (at most SAME_HEAD_WAIT_S) only when an earlier in-flight pr-router run started
+    after the last cmux/land-tier post (the <45 s ready_for_review + ready-to-land overlap race)."""
+    current = os.environ.get("GITHUB_RUN_ID", "")
+    if not re.fullmatch(r"\d+", current) or workflow_file(os.environ.get("GITHUB_WORKFLOW_REF")) != PR_ROUTER_WORKFLOW:
+        return {"same_head_in_flight": False}
+    pr = event.get("pull_request") or {}
+    sha = str((pr.get("head") or {}).get("sha") or "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return {"same_head_in_flight": False}
+    if statuses is None:
+        statuses = statuses_at(repo, sha, token)
+    by_ctx = _status_map(statuses)
+    if by_ctx is None:
+        return {"same_head_in_flight": False}
+    if any(str(item.get("state") or "") in ("failure", "error") for item in by_ctx.values()):
+        return {"same_head_in_flight": False}
+    land_item = by_ctx.get(LAND_STATUS)
+    land_state = str((land_item or {}).get("state") or "")
+    runs: list | None = None
+    earlier: list[dict] | None = None
+    if land_state != "success":
+        if land_state not in ("", "pending"):
+            return {"same_head_in_flight": False}
+        runs = runs_at(repo, sha, token)
+        earlier = _earlier_router_runs_before(runs, current)
+        in_flight = [r for r in (earlier or []) if str(r.get("status") or "").lower() in IN_FLIGHT_STATUSES]
+        if not _overlap_wait_needed(land_item, in_flight):
+            return {"same_head_in_flight": False}
+        start_t = time.time()
+        deadline = start_t + SAME_HEAD_WAIT_S
+        job_end = os.environ.get("JOB_END_EPOCH", "").strip()
+        if re.fullmatch(r"\d+", job_end):
+            deadline = min(deadline, float(job_end) - 90.0)
+        while time.time() < deadline:
+            step = min(float(SAME_HEAD_POLL_S), max(0.0, deadline - time.time()))
+            if step <= 0:
+                break
+            time.sleep(step)
+            statuses = statuses_at(repo, sha, token)
+            by_ctx = _status_map(statuses)
+            if by_ctx is None:
+                return {"same_head_in_flight": False}
+            if any(str(item.get("state") or "") in ("failure", "error") for item in by_ctx.values()):
+                return {"same_head_in_flight": False}
+            land_item = by_ctx.get(LAND_STATUS)
+            land_state = str((land_item or {}).get("state") or "")
+            if land_state == "success":
+                break
+            runs = runs_at(repo, sha, token)
+            earlier = _earlier_router_runs_before(runs, current)
+            in_flight = [r for r in (earlier or []) if str(r.get("status") or "").lower() in IN_FLIGHT_STATUSES]
+            if not _overlap_wait_needed(land_item, in_flight):
+                break
+        if land_state != "success":
+            return {"same_head_in_flight": False}
+    if not _land_statuses_clean_for_in_flight(statuses):
+        return {"same_head_in_flight": False}
+    if runs is None:
+        runs = runs_at(repo, sha, token)
+        earlier = _earlier_router_runs_before(runs, current)
+    if not earlier:
+        return {"same_head_in_flight": False}
+    newest = earlier[0]
+    if newest.get("status") == "completed" and newest.get("conclusion") != "success":
+        return {"same_head_in_flight": False}
+    in_flight = [r for r in earlier if str(r.get("status") or "").lower() in IN_FLIGHT_STATUSES]
+    if in_flight:
+        chosen = in_flight[0]
+    elif newest.get("status") == "completed" and newest.get("conclusion") == "success" and _router_statuses_green(statuses):
+        chosen = newest
+    else:
+        return {"same_head_in_flight": False}
+    checks = checks_at(repo, sha, token)
+    if not head_no_red_checks(checks):
+        return {"same_head_in_flight": False}
+    return {"same_head_in_flight": True, "same_head_run_id": int(chosen["id"])}
 
 
 def full_rerun(decided: tuple[str, str]) -> bool:
@@ -969,7 +1168,8 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
          green_switch: str = "1", carry_switch: str = "1", land_full_switch: str = "1",
          labelled_switch: str = "1", rerun_switch: str = "1", full_carry_switch: str = "1",
          heavy_at_land_switch: str = "0", one_shot: str | None = None,
-         same_head_switch: str = "1", land_ask_switch: str = "0") -> tuple[str, str]:
+         same_head_switch: str = "1", land_ask_switch: str = "0",
+         same_head_in_flight_switch: str = "1") -> tuple[str, str]:
     """(tier, reason) for one event. Anything not a draft, idle, green-head or agent-made base merge or (with
     LAND_SWITCH on) not-yet-landing pull request head is `full`. With HEAVY_AT_LAND_SWITCH on, a full head of a pull
     request from this repository is `cheap` unless its event is the land handoff itself (see heavy_at_land)."""
@@ -978,7 +1178,8 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
     if (heavy_at_land_switch or "0").strip() not in ("0", "") and same_repo(event) and not land_handoff(event):
         decided = tier(event_name, event, switch, facts, now, idle_switch, land_switch, sync_switch, green_switch,
                        carry_switch, land_full_switch, labelled_switch, rerun_switch, full_carry_switch,
-                       one_shot=one_shot, same_head_switch=same_head_switch, land_ask_switch=land_ask_switch)
+                       one_shot=one_shot, same_head_switch=same_head_switch, land_ask_switch=land_ask_switch,
+                       same_head_in_flight_switch=same_head_in_flight_switch)
         if decided[0] == "full":
             return "cheap", (f"{HEAVY_AT_LAND_REASON}: heavy jobs run once, on the event that hands this pull "
                              f"request to land (adding `{LAND_LABEL}` or `{FULL_CI}`), not on every push; "
@@ -994,6 +1195,14 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
                         f"{str((pr.get('head') or {}).get('sha') or '')[:10]}, whose land tier already ran and "
                         f"passed here with every check green: nothing runs again and {LAND_STATUS} stays success; "
                         f"a new commit or {FULL_CI} runs it")
+    if (facts and facts.get("same_head_in_flight") is True and same_head_rule_applies(event, same_head_switch)
+            and (same_head_in_flight_switch or "1").strip() != "0"):
+        run_id = facts.get("same_head_run_id")
+        ref = f" (pr router run {run_id})" if run_id else ""
+        return "none", (f"{SAME_HEAD_IN_FLIGHT_REASON}: {LAND_LABEL} added to "
+                        f"{str((pr.get('head') or {}).get('sha') or '')[:10]}, where an earlier land-tier router "
+                        f"run{ref} is already running or passed with no failures: skipping duplicate callees and "
+                        f"keeping {LAND_STATUS} success; a new commit, a failure, or {FULL_CI} runs it")
     if full_ci_applies(event, one_shot):
         return "full", "full-ci label"
     land_on = (land_switch or "0").strip() not in ("0", "") and land_rule_applies(event)
@@ -1303,12 +1512,29 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
     labels = labels_of(event)
     pull = event_name in ("pull_request", "pull_request_target")
     same_head_switch = os.environ.get(SAME_HEAD_VAR, "1")
+    same_head_in_flight_switch = os.environ.get(SAME_HEAD_IN_FLIGHT_VAR, "1")
     if pull and same_head_rule_applies(event, same_head_switch):
-        facts = same_head_facts(event)
-        if facts.get("same_head_landed") is True:
-            return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
-                        carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
-                        one_shot, same_head_switch), facts
+        if same_head_in_flight_rule_applies(event, same_head_in_flight_switch, same_head_switch):
+            pr_ev = event.get("pull_request") or {}
+            sha_ev = str((pr_ev.get("head") or {}).get("sha") or "")
+            statuses_ev = statuses_at(os.environ.get("GITHUB_REPOSITORY", ""), sha_ev,
+                                      os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
+            facts = same_head_facts(event, _statuses=statuses_ev)
+            if facts.get("same_head_landed") is True:
+                return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
+                            carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
+                            one_shot, same_head_switch), facts
+            in_flight = same_head_in_flight_facts(event, statuses=statuses_ev)
+            if in_flight.get("same_head_in_flight") is True:
+                return tier(event_name, event, switch, in_flight, None, idle_switch, land_switch, sync_switch, green_switch,
+                            carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
+                            one_shot, same_head_switch, same_head_in_flight_switch=same_head_in_flight_switch), in_flight
+        else:
+            facts = same_head_facts(event)
+            if facts.get("same_head_landed") is True:
+                return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
+                            carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,
+                            one_shot, same_head_switch), facts
     if pull and full_carry_rule_applies(event, full_carry_switch):
         facts = head_facts(event, actions=("labeled",))
         if facts and facts.get("base_merge_only"):
