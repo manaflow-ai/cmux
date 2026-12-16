@@ -617,8 +617,8 @@ fn a_create_past_the_lane_cap_is_held_unless_the_host_is_not_slowing() {
     let lanes = json!({"max_lanes": 12, "max_cpu_fraction": 0.5});
     let health = |load: f64| json!({"pressure": {"load1": load, "cores": 15.0}});
     // load 12 on 15 cores is 0.8 a core, over its 0.5: held.
-    let why = cap::held_why(Some(&lanes), &health(12.0), false, true).expect("held");
-    assert!(why.contains("0.80 a core"), "{why}");
+    let why = cap::held_why(Some(&lanes), &health(12.0), false, true);
+    assert!(why.as_deref().is_some_and(|w| w.contains("0.80 a core")), "{why:?}");
     // quiet (load 3 on 15 cores), not saturated, room for one more: the cap lifts.
     assert_eq!(cap::held_why(Some(&lanes), &health(3.0), false, true), None);
     // saturated, or no room for one more, or load unread: held.
