@@ -971,6 +971,19 @@ class SlotCapTests(unittest.TestCase):
                 go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], slots)
                 self.assertFalse(go, reason)
 
+    def test_a_run_that_built_nothing_is_no_split_jobs_run(self):
+        """Run 48981037488 (2026-12-12): nightly-next-build, nightly-next-one and build-nightly-app all skipped, its
+        App Store shelf still running. It builds nothing, so it must not hold the promotion as a split-jobs run."""
+        def skipped(name):
+            return {**job(name, "completed"), "conclusion": "skipped"}
+        jobs = [job("decide", "completed", 12, "r"), skipped("build-nightly-app"), skipped("nightly-next-build"),
+                skipped("nightly-next-one"), job("nightly App Store shelf", "in_progress", 10, "x")]
+        self.assertFalse(rolling.split_jobs(jobs))
+        self.assertTrue(rolling.split_jobs([*BUILDING, skipped("nightly-next-one")]))
+        go, reason = self.decide([(run(1, 20, head_sha="c" * 40), jobs)], 3)
+        self.assertNotIn("split jobs", reason)
+        self.assertTrue(go, reason)
+
     def test_split_job_group_does_not_gain_a_second_signer_slot(self):
         jobs = [*BUILDING, {**job("nightly-next-one", "completed"), "conclusion": "skipped"}]
         go, reason = self.decide([(run(1, 20, head_sha=HEAD), jobs)], 2)
@@ -1386,6 +1399,352 @@ class DivergedPromotionTests(unittest.TestCase):
                 self.assertFalse(go, reason)
                 self.assertRegex(reason, r"a build started [0-9]+ s ago")
 
+
+class HoldOnlyTests(unittest.TestCase):
+    """A tick dispatched for one commit (the feed watch's starvation backstop, or a person) gets the rule's hold
+    alone: a running or starting build holds it, the cadence and the window do not.
+
+    2026-11-29: tick 46249552481 promoted 98fdc253 at 09:53Z; the feed watch dispatched tick 46249658748 for one
+    commit, which skipped this rule and promoted 6e5f123e at 10:02 while 98fdc253's push run (46249701256) held the
+    group. That run left its slot unbuilt, 6e5f123e's run failed, and nothing published from 09:33Z to 11:00Z."""
+
+    def decide(self, *, starts=(), promotions=(), jobs=None):
+        return rolling.decide(NOW, head=HEAD, head_runs=[r for r in starts if r.get("head_sha") == HEAD],
+                              jobs_of=lambda r: BUILDING if jobs is None else jobs,
+                              promotions=list(promotions), oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)),
+                              starts=list(starts), hold_only=True)
+
+    def test_the_2026_11_29_dispatch_waits_for_the_promoted_run_holding_the_group(self):
+        holder = run(46249701256, 8, head_sha=HEAD)
+        go, reason = self.decide(starts=[holder])
+        self.assertFalse(go, reason)
+        self.assertIn("runs/46249701256", reason)
+        self.assertIn("superseded", reason)
+
+    def test_a_promotion_still_moving_nightly_next_holds_the_dispatch(self):
+        """The same morning one step earlier: the promotion ran and its push run was not listed yet."""
+        promo = run(46249552481, 1, status="in_progress", display_title="Promote nightly-next to " + WAITING)
+        go, reason = self.decide(promotions=[promo])
+        self.assertFalse(go, reason)
+
+    def test_the_cadence_does_not_hold_a_dispatch(self):
+        """The backstop fires after 20 min with nothing published; a finished start 6 min ago is not a build."""
+        done = run(30, 6, status="completed", head_sha=HEAD)
+        go, reason = self.decide(starts=[done])
+        self.assertTrue(go, reason)
+        # The same start holds a cron tick (even cadence).
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)), starts=[done])
+        self.assertFalse(go, reason)
+
+    def test_a_run_that_never_started_does_not_hold_a_dispatch(self):
+        stuck = run(31, 15, status="queued", head_sha=HEAD)
+        go, reason = self.decide(starts=[stuck], jobs=[job("decide", "queued", 15)])
+        self.assertTrue(go, reason)
+
+    def test_an_unreadable_head_or_run_listing_promotes_a_dispatch(self):
+        """The dispatch is the backstop those waits lean on, so it never waits on a failed read."""
+        api = api_for(compare("ahead", [(WAITING, 30)]), ref=OSError("HTTP 502"))
+        go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api, ls_remote=None, hold_only=True)
+        self.assertTrue(go, reason)
+        api = Api({"/git/ref/heads/nightly-next": {"object": {"sha": HEAD}},
+                   "branch=nightly-next": OSError("HTTP 403: API rate limit exceeded")})
+        go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api, hold_only=True,
+                                      local_gap=lambda head, tip: (WAITING, NOW - dt.timedelta(minutes=30)))
+        self.assertTrue(go, reason)
+        go, _ = rolling.evaluate(NOW, "o/r", TIP, api=api,
+                                 local_gap=lambda head, tip: (WAITING, NOW - dt.timedelta(minutes=30)))
+        self.assertFalse(go, "a cron tick still waits on that read")
+
+    def test_main_passes_hold_only_through(self):
+        seen = {}
+        original = rolling.evaluate
+        output = os.environ.pop("GITHUB_OUTPUT", None)
+        self.addCleanup(lambda: output is None or os.environ.__setitem__("GITHUB_OUTPUT", output))
+        try:
+            rolling.evaluate = lambda *a, **k: seen.update(k) or (False, "x")
+            rolling.main(["--repo", "o/r", "--tip", TIP, "--hold-only"])
+            self.assertTrue(seen["hold_only"])
+            rolling.main(["--repo", "o/r", "--tip", TIP])
+            self.assertFalse(seen["hold_only"])
+        finally:
+            rolling.evaluate = original
+
+    def test_the_rule_and_the_feed_watch_share_the_promotion_predicate(self):
+        self.assertIs(rolling.PROMOTION_MINUTES, rolling.watch.PROMOTION_MINUTES)
+        self.assertIs(rolling.PROMOTION_RACE_MINUTES, rolling.watch.PROMOTION_RACE_MINUTES)
+        self.assertIn("watch.promotion_may_start(", SCRIPT.read_text(encoding="utf-8"))
+
+
+
+class WorkflowOnlyDeployTests(unittest.TestCase):
+    """Workflow/release-tooling-only commits advance nightly-next immediately without waiting for the
+    3-slot Nightly app-build limit (Leo, 2026-12-15, cmux#84998), while app-code and mixed commits still
+    respect the slot limit."""
+
+    CMUX_84998_FILES = (
+        ("100644", "100644", ".github/sparse-checkout-default-path.json"),
+        ("100644", "100644", ".github/workflow-job-bounds.json"),
+        ("100644", "100644", ".github/workflows/stable-next.yml"),
+        ("100644", "100644", "tests/test_ci_gateway_jobs_on_linux.py"),
+    )
+
+    def _three_busy_slots(self):
+        starts = [
+            run(101, 18, head_sha="1" * 40),
+            run(102, 10, head_sha="2" * 40),
+            run(103, 4, head_sha=HEAD),
+        ]
+        jobs_by_run = {
+            101: [job("decide", "completed", 17, "linux"), job("nightly-next-build", "in_progress", 16, "mac-a")],
+            102: [job("decide", "completed", 9, "linux"), job("nightly-next-one", "in_progress", 8, "mac-b")],
+            103: [job("decide", "completed", 3.5, "linux"), job("nightly-next-build", "in_progress", 3.4, "mac-c")],
+        }
+        return starts, jobs_by_run
+
+    def test_classify_workflow_only_cmux_84998_files(self):
+        verdict = rolling.classify_workflow_only(list(self.CMUX_84998_FILES))
+        self.assertTrue(verdict.workflow_only, verdict.reason)
+        self.assertEqual(verdict.files, 4)
+
+    def test_classify_release_scripts_only(self):
+        entries = [
+            ("100644", "100644", "scripts/release/cut-rc.sh"),
+            ("100644", "100644", "scripts/ci/nightly_next_rolling.py"),
+            ("100644", "100644", "scripts/prepare_candidate_plan.py"),
+            ("100644", "100644", "docs/ci/prepare-candidate.md"),
+        ]
+        verdict = rolling.classify_workflow_only(entries)
+        self.assertTrue(verdict.workflow_only, verdict.reason)
+
+    def test_classify_app_code_commit_is_not_workflow_only(self):
+        for path in (
+            "Sources/AppDelegate.swift",
+            "Packages/macOS/CmuxNext/Sources/CmuxNext/App.swift",
+            "cmux-tui/crates/cmux-tui/src/main.rs",
+            "Package.swift",
+            "scripts/build-ghostty-cli-helper.sh",
+            "scripts/sign-cmux-bundle.sh",
+        ):
+            with self.subTest(path=path):
+                verdict = rolling.classify_workflow_only([("100644", "100644", path)])
+                self.assertFalse(verdict.workflow_only, f"{path} must not bypass build slots")
+
+    def test_classify_mixed_commit_is_not_workflow_only(self):
+        entries = [
+            ("100644", "100644", ".github/workflows/stable-next.yml"),
+            ("100644", "100644", "Sources/AppDelegate.swift"),
+        ]
+        verdict = rolling.classify_workflow_only(entries)
+        self.assertFalse(verdict.workflow_only, verdict.reason)
+        self.assertIn("Sources/AppDelegate.swift", verdict.reason)
+
+    def test_classify_rejects_empty_submodule_and_tests_only(self):
+        self.assertFalse(rolling.classify_workflow_only([]).workflow_only)
+        self.assertFalse(rolling.classify_workflow_only([("160000", "160000", ".github/sub")]).workflow_only)
+        self.assertFalse(rolling.classify_workflow_only([("100644", "100644", "tests/test_foo.py")]).workflow_only)
+
+    def test_workflow_only_bypasses_three_full_app_build_slots(self):
+        starts, jobs_by_run = self._three_busy_slots()
+        oldest = (WAITING, NOW - dt.timedelta(minutes=1))
+
+        # Workflow-only deploy advances immediately despite all 3 app-build slots being full.
+        go_wf, reason_wf = rolling.decide(
+            NOW, head=HEAD, head_runs=[starts[-1]], jobs_of=lambda r: jobs_by_run[r["id"]],
+            promotions=[], oldest_waiting=oldest, starts=starts, slots=3, cadence_minutes=10.0,
+            workflow_only=True, workflow_only_reason="4 file(s), all workflow/release tooling",
+        )
+        self.assertTrue(go_wf, reason_wf)
+        self.assertIn("workflow-only deploy", reason_wf)
+        self.assertIn("3-slot", reason_wf)
+
+        # Normal app commit (and mixed commit -> workflow_only=False) still blocks behind the 3 busy slots.
+        go_app, reason_app = rolling.decide(
+            NOW, head=HEAD, head_runs=[starts[-1]], jobs_of=lambda r: jobs_by_run[r["id"]],
+            promotions=[], oldest_waiting=oldest, starts=starts, slots=3, cadence_minutes=10.0,
+            workflow_only=False,
+        )
+        self.assertFalse(go_app, reason_app)
+        self.assertIn("every one of 3 slots is building", reason_app)
+
+    def test_workflow_only_still_waits_for_active_promotion_run(self):
+        starts, jobs_by_run = self._three_busy_slots()
+        active_promo = run(999, 0.5, status="in_progress", display_title="Promote nightly-next to " + WAITING)
+        go, reason = rolling.decide(
+            NOW, head=HEAD, head_runs=[starts[-1]], jobs_of=lambda r: jobs_by_run[r["id"]],
+            promotions=[active_promo], oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=1)),
+            starts=starts, slots=3, workflow_only=True, workflow_only_reason="1 file(s)",
+        )
+        self.assertFalse(go, reason)
+        self.assertIn("is moving nightly-next", reason)
+
+    def test_workflow_only_bypasses_one_slot_and_hold_only(self):
+        holder = run(201, 2, head_sha=HEAD)
+        for slots, hold_only in ((1, False), (3, True)):
+            with self.subTest(slots=slots, hold_only=hold_only):
+                go, reason = rolling.decide(
+                    NOW, head=HEAD, head_runs=[holder], jobs_of=lambda r: BUILDING,
+                    promotions=[], oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=1)),
+                    starts=[holder], slots=slots, hold_only=hold_only,
+                    workflow_only=True, workflow_only_reason="1 file(s)",
+                )
+                self.assertTrue(go, reason)
+                self.assertIn("workflow-only deploy", reason)
+
+    def test_evaluate_workflow_only_bypasses_slot_full_and_skips_nightly_run_list(self):
+        calls = []
+
+        def api(path: str):
+            calls.append(path)
+            if "branch=main" in path:
+                return {"workflow_runs": []}
+            raise AssertionError(f"workflow-only deploy should not read nightly app-build runs: {path}")
+
+        go, reason = rolling.evaluate(
+            NOW, "o/r", TIP, api=api,
+            ls_remote=lambda repo, ref: HEAD,
+            local_gap=lambda h, t: (WAITING, NOW - dt.timedelta(minutes=1)),
+            slots=3,
+            workflow_only=lambda h, t: rolling.WorkflowOnlyVerdict(True, "4 file(s), all workflow/release tooling", 4),
+        )
+        self.assertTrue(go, reason)
+        self.assertIn("workflow-only deploy", reason)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("branch=main", calls[0])
+
+    def test_real_git_replay_workflow_only_vs_app_vs_mixed_under_full_slots(self):
+        """Replay cmux#84998 (workflow-only), an app-code commit, and a mixed commit in a real git repo
+        against 3 occupied Nightly app-build slots through rolling.main()."""
+        now = dt.datetime(2026, 12, 15, 23, 30, tzinfo=dt.timezone.utc)
+
+        def stamp(minutes_ago: float) -> str:
+            return (now - dt.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        with tempfile.TemporaryDirectory() as scratch:
+            tmp = Path(scratch)
+            repo = tmp / "repo"
+            repo.mkdir()
+            server = tmp / "server"
+            (server / "example").mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", "--bare", str(server / "example/repo")], check=True)
+
+            def git(*args: str, minutes_ago: float = 10.0) -> str:
+                env = {
+                    "PATH": os.environ["PATH"],
+                    "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "t@example.org",
+                    "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "t@example.org",
+                    "GIT_AUTHOR_DATE": stamp(minutes_ago), "GIT_COMMITTER_DATE": stamp(minutes_ago),
+                }
+                return subprocess.run(
+                    ["git", "-C", str(repo), "-c", "commit.gpgsign=false", *args],
+                    check=True, capture_output=True, text=True, env=env,
+                ).stdout.strip()
+
+            git("init", "-q", "-b", "feat-cmux-next")
+            (repo / "Sources").mkdir(parents=True)
+            (repo / "Sources/App.swift").write_text("let v = 1\n", encoding="utf-8")
+            (repo / ".github/workflows").mkdir(parents=True)
+            (repo / ".github/workflows/stable-next.yml").write_text("name: stable\n", encoding="utf-8")
+            (repo / ".github/workflow-job-bounds.json").write_text("{}\n", encoding="utf-8")
+            (repo / ".github/sparse-checkout-default-path.json").write_text("{}\n", encoding="utf-8")
+            (repo / "tests").mkdir(parents=True)
+            (repo / "tests/test_ci_gateway_jobs_on_linux.py").write_text("# test\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base", minutes_ago=60)
+            head = git("rev-parse", "HEAD")
+            git("push", "-q", str(server / "example/repo"), f"{head}:refs/heads/nightly-next")
+
+            # Branch 1: workflow-only commit (exact cmux#84998 path set)
+            git("checkout", "-q", "-b", "wf-only", head)
+            (repo / ".github/workflows/stable-next.yml").write_text("name: stable v2\n", encoding="utf-8")
+            (repo / ".github/workflow-job-bounds.json").write_text('{"a": 1}\n', encoding="utf-8")
+            (repo / ".github/sparse-checkout-default-path.json").write_text('{"b": 2}\n', encoding="utf-8")
+            (repo / "tests/test_ci_gateway_jobs_on_linux.py").write_text("# updated\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "workflow only", minutes_ago=2)
+            wf_tip = git("rev-parse", "HEAD")
+
+            # Branch 2: app-code commit
+            git("checkout", "-q", "-b", "app-only", head)
+            (repo / "Sources/App.swift").write_text("let v = 2\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "app change", minutes_ago=2)
+            app_tip = git("rev-parse", "HEAD")
+
+            # Branch 3: mixed commit (workflow + app code)
+            git("checkout", "-q", "-b", "mixed", head)
+            (repo / ".github/workflows/stable-next.yml").write_text("name: stable v3\n", encoding="utf-8")
+            (repo / "Sources/App.swift").write_text("let v = 3\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "mixed change", minutes_ago=2)
+            mixed_tip = git("rev-parse", "HEAD")
+
+            # Fake gh returning 3 occupied Nightly app-build slots
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            (tmp / "pushes.json").write_text(json.dumps({"workflow_runs": [
+                {"id": 301, "event": "push", "head_branch": "nightly-next", "head_sha": "1" * 40,
+                 "status": "in_progress", "conclusion": None, "created_at": stamp(15), "display_title": "b1",
+                 "html_url": "https://github.com/example/repo/actions/runs/301"},
+                {"id": 302, "event": "push", "head_branch": "nightly-next", "head_sha": "2" * 40,
+                 "status": "in_progress", "conclusion": None, "created_at": stamp(9), "display_title": "b2",
+                 "html_url": "https://github.com/example/repo/actions/runs/302"},
+                {"id": 303, "event": "push", "head_branch": "nightly-next", "head_sha": head,
+                 "status": "in_progress", "conclusion": None, "created_at": stamp(4), "display_title": "b3",
+                 "html_url": "https://github.com/example/repo/actions/runs/303"},
+            ]}), encoding="utf-8")
+            (tmp / "jobs.json").write_text(json.dumps({"jobs": [
+                {"name": "decide", "status": "completed", "conclusion": "success",
+                 "created_at": stamp(10), "started_at": stamp(10), "runner_name": "linux"},
+                {"name": "nightly-next-build", "status": "in_progress", "conclusion": None,
+                 "created_at": stamp(9), "started_at": stamp(9), "runner_name": "mac"},
+            ]}), encoding="utf-8")
+            (tmp / "promotions.json").write_text(json.dumps({"workflow_runs": []}), encoding="utf-8")
+            fake_gh = bin_dir / "gh"
+            fake_gh.write_text("""#!/bin/sh
+case "$*" in
+  *branch=main*) cat "$FIXTURES/promotions.json" ;;
+  *branch=nightly-next*) cat "$FIXTURES/pushes.json" ;;
+  */jobs*) cat "$FIXTURES/jobs.json" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+""", encoding="utf-8")
+            fake_gh.chmod(0o755)
+
+            def run_main(tip: str) -> dict[str, str]:
+                out = tmp / f"out-{tip[:8]}"
+                out.write_text("", encoding="utf-8")
+                env = {
+                    "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                    "HOME": str(tmp),
+                    "GITHUB_OUTPUT": str(out),
+                    "GITHUB_SERVER_URL": str(server),
+                    "FIXTURES": str(tmp),
+                    "GIT_TERMINAL_PROMPT": "0",
+                }
+                proc = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--repo", "example/repo", "--tip", tip,
+                     "--window-minutes", "10", "--cadence-minutes", "10", "--slots", "3",
+                     "--now", now.isoformat()],
+                    cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
+
+            wf_out = run_main(wf_tip)
+            self.assertEqual(wf_out["go"], "true", wf_out)
+            self.assertEqual(wf_out["workflow_only"], "true", wf_out)
+            self.assertIn("workflow-only deploy", wf_out["reason"])
+
+            app_out = run_main(app_tip)
+            self.assertEqual(app_out["go"], "false", app_out)
+            self.assertEqual(app_out["workflow_only"], "false", app_out)
+            self.assertIn("every one of 3 slots is building", app_out["reason"])
+
+            mixed_out = run_main(mixed_tip)
+            self.assertEqual(mixed_out["go"], "false", mixed_out)
+            self.assertEqual(mixed_out["workflow_only"], "false", mixed_out)
+            self.assertIn("every one of 3 slots is building", mixed_out["reason"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

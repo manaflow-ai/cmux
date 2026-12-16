@@ -159,6 +159,11 @@ export type NextPlanOffer = {
   /** The same allowance at list rates with 4 GiB per vCPU (Margin.ts included_month_usd), for code that meters dollars. */
   readonly includedUsageUsd: number;
   readonly maxRunningMachines: number;
+  /** vCPUs and memory running at once across the team's machines. */
+  readonly maxRunningAtOnce: { readonly vcpus: number; readonly memoryGib: number };
+  /** Paused storage included each month, in GiB-months. */
+  readonly includedStoredGibMonths: number;
+  readonly storedGibMonthUsd: number;
   /** Machines kept, running plus paused. */
   readonly maxKeptMachines: number;
   readonly maxSnapshots: number;
@@ -167,21 +172,20 @@ export type NextPlanOffer = {
 };
 
 /**
- * The NEXT plans in the order they are offered: the launch plans (RFD 0081,
- * 2026-11-23: three times the 2026-11-17 pools) aligned to the 2026-12-01 final
- * launch limits. Pro and Max include 4,500 machine minutes per dollar of their
- * price; Plus is the $10 entry plan with 9,000 (37.5 hours of the standard
- * machine). The numbers are the Cloud service's own limits (cmux-platform Plan.ts
- * PAID_PLAN_LIMITS and NEXT_*_INCLUDED_MACHINE_MINUTES, Margin.ts
- * NEXT_PLAN_PRICES); keep them in step.
+ * The NEXT plans in the order they are offered, with 1,500 machine minutes
+ * per dollar of the monthly price. Keep these limits in step with cmux-platform
+ * Plan.ts and the list-rate allowances in Margin.ts.
  */
 export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
   {
     id: NEXT_PLUS_PLAN_ID,
-    priceUsdPerMonth: 10,
-    includedMachineMinutes: 9_000,
-    includedUsageUsd: 15.45,
+    priceUsdPerMonth: 20,
+    includedMachineMinutes: 30_000,
+    includedUsageUsd: 51.5,
     maxRunningMachines: 8,
+    maxRunningAtOnce: { vcpus: 32, memoryGib: 128 },
+    includedStoredGibMonths: 50,
+    storedGibMonthUsd: 0.05,
     maxKeptMachines: 32,
     maxSnapshots: 32,
     largestMachine: { vcpus: 4, memoryGib: 16 },
@@ -190,9 +194,12 @@ export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
   {
     id: NEXT_PRO_PLAN_ID,
     priceUsdPerMonth: 50,
-    includedMachineMinutes: 225_000,
-    includedUsageUsd: 386.25,
+    includedMachineMinutes: 75_000,
+    includedUsageUsd: 128.75,
     maxRunningMachines: 32,
+    maxRunningAtOnce: { vcpus: 128, memoryGib: 512 },
+    includedStoredGibMonths: 150,
+    storedGibMonthUsd: 0.05,
     maxKeptMachines: 100,
     maxSnapshots: 100,
     largestMachine: { vcpus: 8, memoryGib: 32 },
@@ -201,12 +208,15 @@ export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
   {
     id: NEXT_MAX_PLAN_ID,
     priceUsdPerMonth: 200,
-    includedMachineMinutes: 900_000,
-    includedUsageUsd: 1545,
+    includedMachineMinutes: 300_000,
+    includedUsageUsd: 515,
     maxRunningMachines: 64,
+    maxRunningAtOnce: { vcpus: 256, memoryGib: 1_024 },
+    includedStoredGibMonths: 600,
+    storedGibMonthUsd: 0.05,
     maxKeptMachines: 300,
     maxSnapshots: 300,
-    largestMachine: { vcpus: 16, memoryGib: 64 },
+    largestMachine: { vcpus: 32, memoryGib: 64 },
     maxDiskGib: 256,
   },
 ];

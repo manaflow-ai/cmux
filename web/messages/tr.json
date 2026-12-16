@@ -229,6 +229,7 @@
     "readTheDocs": "Belgeleri Oku",
     "viewChangelog": "Değişiklik Günlüğünü Görüntüle",
     "otherPlatforms": "Diğer platformlar",
+    "otherBuilds": "Diğer sürümler:",
     "copyCode": "Kodu kopyala",
     "copied": "Kopyalandı"
   },
@@ -3563,7 +3564,6 @@
       "classicCallout": "Eski: <link>cmux classic</link>",
       "tagline": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı.",
       "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir CLI.",
-      "requirements": "Apple silicon · macOS 14 veya üzeri",
       "heroAlt": "cmux: Yana kayan bir şeritte Ghostty terminal sütunları, kenar çubuğunda renkli çalışma alanı grupları",
       "docsLink": "Belgeleri okuyun",
       "showcases": {
@@ -5682,6 +5682,17 @@
     "successBody": "{platform} sürümü hazır olduğunda sana e-posta göndereceğiz.",
     "successBodyAny": "cmux senin platformun için hazır olduğunda sana e-posta göndereceğiz.",
     "done": "Tamam"
+  },
+  "ios": {
+    "ctaAppStore": "App Store’dan indirin",
+    "chiefAlt": "Mac’teki projeler hakkında Chief ile sohbet",
+    "workspacesAlt": "iPhone’da cmux içinde Mac’teki çalışma alanlarının listesi",
+    "galleryTitle": "iPhone için cmux’a göz atın",
+    "terminalLabel": "Terminalde {name}",
+    "chatLabel": "{name} ile sohbet",
+    "browserLabel": "Tarayıcı",
+    "tabsLabel": "Sekmelere genel bakış",
+    "galleryItemAlt": "iPhone’da cmux içinde {name}"
   },
   "browserDownloads": {
     "eyebrow": "cmux tarayıcısı",

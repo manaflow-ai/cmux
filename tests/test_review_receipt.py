@@ -7,8 +7,10 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +79,13 @@ class ReceiptRules(unittest.TestCase):
         self.assertEqual(receipt.receipt(pr(reviews=[review("APPROVED", author=bot)]), HEAD), "")
         for association in ("OWNER", "MEMBER", "COLLABORATOR"):
             self.assertIn("SHIP", receipt.receipt(pr([comment(SHIP, association=association)]), HEAD))
+
+    def test_a_user_who_can_write_counts_whatever_their_association(self):
+        # cmux-infra#8716: teamleaderleo, an admin there, reads CONTRIBUTOR; his SHIP at the head was dropped.
+        payload = {**pr([comment(SHIP, association="CONTRIBUTOR")]), "writers": ["teamleaderleo"]}
+        self.assertIn("SHIP", receipt.receipt(payload, HEAD))
+        payload = {**pr([comment(SHIP, association="CONTRIBUTOR")]), "writers": ["someone-else"]}
+        self.assertEqual(receipt.receipt(payload, HEAD), "")
 
     def test_an_approval_of_the_head_passes_and_of_another_commit_does_not(self):
         self.assertIn("approved", receipt.receipt(pr(reviews=[review("APPROVED")]), HEAD))
@@ -385,8 +394,8 @@ class NewestIndependentVerdictWins(unittest.TestCase):
             err = io.StringIO()
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 status = receipt.main(["manaflow-ai/cmux", "36322", self.B, "--pr-file", handle.name])
-        self.assertEqual(status, 1)
-        self.assertIn("a carried SHIP never counts", err.getvalue())
+        self.assertEqual(status, receipt.NO_RECEIPT)  # no receipt, and no review saying wait: noted
+        self.assertIn("a carried SHIP is not a review of this head, so it never counts", err.getvalue())
 
     def test_a_ship_whose_text_says_carries_is_a_review(self):
         """cmux#27632 (2026-10-29): "Review (independent review subagent): SHIP at <head>. ... the warning carries the
@@ -499,13 +508,12 @@ class Command(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertTrue(out.startswith("receipt="), out)
 
-    def test_no_receipt_refuses_with_the_comment_to_post(self):
+    def test_no_receipt_is_noted_never_refused(self):
+        # Leo, 2026-12-13: "stop ... needing reviews". No receipt and no review saying wait: exit 4, a note.
         status, _, err = self.run_main(pr())
-        self.assertEqual(status, 1)
-        self.assertIn(f"Review (subagent, correctness first): SHIP at {HEAD}", err)
-        # A base merge makes a new head, which needs its own receipt.
-        self.assertIn("merge-main.sh", err)
-        self.assertIn("update-branch", err)
+        self.assertEqual(status, receipt.NO_RECEIPT)
+        self.assertIn("no SHIP review receipt", err)
+        self.assertIn("branch protection is the gate", err)
 
     def test_a_newest_review_that_says_wait_refuses(self):
         status, _, err = self.run_main(pr([comment(SHIP), comment("Hold: waiting on #1", at="2026-10-21T06:00:00Z")]))
@@ -532,23 +540,324 @@ class Command(unittest.TestCase):
                       "labels(first:100){nodes{name}}"):
             self.assertIn(field, query)
 
-    def test_a_rate_limited_read_exits_3(self):
+    def live(self, nodes, permission):
+        """main() on a live read of NODES, the permission read answering PERMISSION; (status, err, calls)."""
+        calls = []
+
+        def run(args):
+            calls.append(args)
+            if args[:2] == ["api", "graphql"]:
+                return 0, json.dumps({"data": {"repository": {"pullRequest": pr(nodes)}}}), ""
+            return (0, permission + "\n", "") if permission else (1, "", "HTTP 404")
+
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            status = receipt.main(["manaflow-ai/cmux-infra", "8716", HEAD], run=run)
+        return status, err.getvalue(), calls
+
+    def test_a_writers_newer_ship_beats_an_older_fix_on_another_head(self):
+        # cmux-infra#8716, 2026-12-15: a FIX at an older head (08:10Z), then the repo admin's SHIP of the exact head
+        # (10:27Z) whose association reads CONTRIBUTOR. It refused: "the newest review says wait: ... FIX at dd4bc51e".
+        old = "dd4bc51e" + "0" * 32
+        fix = comment(f"Review (subagent, correctness first): FIX at {old}", at="2026-12-15T08:10:24Z")
+        ship = comment(SHIP, at="2026-12-15T10:27:14Z", association="CONTRIBUTOR")
+        status, err, calls = self.live([fix, ship], "admin")
+        self.assertEqual(status, 0, err)
+        self.assertIn(["api", "repos/manaflow-ai/cmux-infra/collaborators/teamleaderleo/permission", "--jq",
+                       ".permission"], calls)
+        # Someone who cannot write still never counts, so the older FIX still stands.
+        for permission in ("read", ""):
+            with self.subTest(permission=permission):
+                status, err, _ = self.live([fix, ship], permission)
+                self.assertEqual(status, 1, err)
+                self.assertIn("the newest review says wait", err)
+
+    def test_a_fix_is_never_a_receipt_and_a_newer_fix_still_blocks(self):
+        # An older head's FIX alone does not pass the new head; a FIX newer than the writer's SHIP, on the head or
+        # on any head, still refuses.
+        old = "dd4bc51e" + "0" * 32
+        ship = comment(SHIP, at="2026-12-15T10:27:14Z", association="CONTRIBUTOR")
+        status, err, _ = self.live([comment(f"Review (subagent, correctness first): FIX at {old}")], "admin")
+        self.assertEqual(status, 1, err)
+        for sha in (HEAD, old):
+            with self.subTest(sha=sha):
+                fix = comment(f"Review (subagent, correctness first): FIX at {sha}", at="2026-12-15T11:00:00Z")
+                status, err, _ = self.live([ship, fix], "admin")
+                self.assertEqual(status, 1, err)
+                self.assertIn("the newest review says wait", err)
+
+    def test_a_rate_limited_read_is_no_receipt(self):
         def run(args):
             return 1, "", "gh: API rate limit exceeded for user ID 1. (HTTP 403)"
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=run)
-        self.assertEqual(status, 3, err.getvalue())
+        self.assertEqual(status, receipt.NO_RECEIPT, err.getvalue())
 
-    def test_an_unreadable_pull_request_refuses(self):
-        def run(args):
-            return 1, "", "HTTP 502"
+    def test_an_unreadable_or_slow_read_is_no_receipt_not_a_refusal(self):
+        # 2026-12-13, a PR CLEAN on GitHub: "cannot read the reviews of #N (reading the reviews
+        # took over 60s)" refused it, and "--override cannot waive the review receipt".
+        for answer in ((1, "", "HTTP 502"), (1, "", "reading the reviews took over 60s")):
+            with self.subTest(answer=answer):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=lambda args, a=answer: a)
+                self.assertEqual(status, receipt.NO_RECEIPT, err.getvalue())
 
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            status = receipt.main(["manaflow-ai/cmux", "42", HEAD], run=run)
-        self.assertEqual(status, 1, err.getvalue())
+
+BOT = {"__typename": "Bot", "login": "review-app"}
+FAKE_TRUST = """
+def trusts_bots_in(repo):
+    return repo == "owner/ours"
+
+
+def is_trusted_bot(author):
+    return (author or {}).get("__typename") == "Bot" and (author or {}).get("login") == "review-app"
+"""
+
+
+class BotTrustFromTheTrustModule(unittest.TestCase):
+    """The gate counts a bot's verdict only where the trust module beside the receipt readers says so (the one rule
+    router-review's "already" check reads: app_writer.trusts_bots_in and is_trusted_bot), with every other check
+    unchanged. Detector of drift between the gate and router-review's readers: this class."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.write_module(FAKE_TRUST)
+        os.chmod(self.dir.name, 0o755)  # a CI host's umask 002 must not make the fixture read as group-writable
+        # The pinned path is code, not the environment: a test points it at its own directory the same way.
+        for name, value in (("TRUST_MODULE", Path(self.dir.name, "app_writer.py")),
+                            ("TRUST_ROOT", Path(self.dir.name)), ("TRUST_HOME", Path(self.dir.name))):
+            patch = unittest.mock.patch.object(receipt, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        receipt._TRUST_MODULES.clear()
+        self.addCleanup(receipt._TRUST_MODULES.clear)
+
+    def write_module(self, text, mode=0o444):
+        path = Path(self.dir.name, "app_writer.py")
+        if path.exists():
+            os.chmod(path, 0o644)
+        path.write_text(text)
+        os.chmod(path, mode)
+        receipt._TRUST_MODULES.clear()
+        return path
+
+    def bot_ship(self, head=HEAD, at="2026-10-21T05:00:00Z", author=BOT):
+        return comment(f"Review (claude, router-review): SHIP at {head}", at=at, author=author, association="NONE")
+
+    def run_main(self, repo, payload, sha=HEAD):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
+            json.dump(payload, handle)
+            handle.flush()
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = receipt.main([repo, "42", sha, "--pr-file", handle.name])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_a_trusted_bots_ship_on_the_exact_head_passes_in_a_repo_the_module_trusts_bots_in(self):
+        status, out, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertIn("review-app", out)
+
+    def test_the_same_ship_is_no_receipt_in_a_repo_the_module_does_not_trust_bots_in(self):
+        # Never a receipt (exit 0); with no review saying wait it is a note (NO_RECEIPT), not a refusal.
+        status, _, err = self.run_main("manaflow-ai/cmux", pr([self.bot_ship()]))
+        self.assertEqual(status, receipt.NO_RECEIPT)
+        self.assertIn("no SHIP review receipt", err)
+
+    def test_every_other_check_still_applies_to_a_trusted_bot(self):
+        cases = {
+            "another head": pr([self.bot_ship(head=OTHER)]),
+            "a short sha": pr([comment(f"Review (claude): SHIP at {HEAD[:12]}", author=BOT, association="NONE")]),
+            "an untrusted bot": pr([self.bot_ship(author={"__typename": "Bot", "login": "someone-else"})]),
+            "a user posing as the bot's login": pr([comment(f"Review (claude): SHIP at {HEAD}",
+                                                           author={"__typename": "User", "login": "review-app"},
+                                                           association="NONE")]),
+            "a newer bot BLOCK": pr([self.bot_ship(), comment(f"Review (codex): BLOCK at {HEAD}",
+                                                              at="2026-10-21T06:00:00Z", author=BOT,
+                                                              association="NONE")]),
+        }
+        for name, payload in cases.items():
+            with self.subTest(name=name):
+                # None is a receipt; only the newer BLOCK says wait, so only it refuses.
+                want = 1 if name == "a newer bot BLOCK" else receipt.NO_RECEIPT
+                self.assertEqual(self.run_main("owner/ours", payload)[0], want)
+
+    def assert_people_only(self, repo="owner/ours"):
+        """The bot's SHIP is no receipt and a member's SHIP still passes: fail closed to people, never a crash or a
+        pass."""
+        status, _, err = self.run_main(repo, pr([self.bot_ship()]))
+        self.assertEqual(status, receipt.NO_RECEIPT, err)
+        self.assertEqual(self.run_main(repo, pr([comment(SHIP)]))[0], 0)
+        return err
+
+    def test_no_trust_module_trusts_people_only(self):
+        with unittest.mock.patch.object(receipt, "TRUST_MODULE", Path(self.dir.name, "absent", "app_writer.py")):
+            receipt._TRUST_MODULES.clear()
+            self.assert_people_only()
+
+    def test_a_trust_module_that_fails_to_load_trusts_people_only(self):
+        self.write_module("raise RuntimeError('broken')\n")
+        self.assert_people_only()
+
+    # cmux#82100 review F1 (router-review, P2): the gate ran app_writer.py from $CMUX_REVIEW_TRUST_DIR or the home
+    # directory with exec_module, so whoever could set that variable or write that directory could make it trust a
+    # bot. The module now loads only from the pinned path, only when no one else can write it, and only in the shape
+    # the gate calls; anything else is people only.
+
+    def test_the_environment_cannot_point_the_gate_at_another_module(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        Path(other.name, "app_writer.py").write_text(FAKE_TRUST)
+        self.write_module("def trusts_bots_in(repo):\n    return False\n\n\ndef is_trusted_bot(author):\n    return False\n")
+        with unittest.mock.patch.dict("os.environ", {"CMUX_REVIEW_TRUST_DIR": other.name}):
+            self.assert_people_only()
+
+    def test_a_module_others_can_write_is_not_loaded(self):
+        for mode in (0o664, 0o646):
+            with self.subTest(mode=oct(mode)):
+                self.write_module(FAKE_TRUST, mode=mode)
+                self.assertIn("writable", self.assert_people_only())
+
+    def test_a_module_in_a_directory_others_can_write_is_not_loaded(self):
+        os.chmod(self.dir.name, 0o775)
+        self.addCleanup(os.chmod, self.dir.name, 0o755)
+        receipt._TRUST_MODULES.clear()
+        self.assertIn("writable", self.assert_people_only())
+
+    def test_a_writable_sibling_the_module_imports_is_not_loaded(self):
+        sibling = Path(self.dir.name, "our_identities.py")
+        sibling.write_text("BOTS = ()\n")
+        os.chmod(sibling, 0o666)
+        self.write_module("import our_identities  # noqa: F401\n" + FAKE_TRUST)
+        self.assertIn("writable", self.assert_people_only())
+
+    def test_a_module_reached_through_a_link_outside_the_pinned_root_is_not_loaded(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = Path(outside.name, "app_writer.py")
+        target.write_text(FAKE_TRUST)
+        os.chmod(target, 0o444)
+        os.chmod(outside.name, 0o755)
+        link_dir = Path(self.dir.name, "tools")
+        link_dir.symlink_to(outside.name)
+        with unittest.mock.patch.object(receipt, "TRUST_MODULE", link_dir / "app_writer.py"):
+            receipt._TRUST_MODULES.clear()
+            self.assertIn("outside", self.assert_people_only())
+
+    def test_a_module_of_another_shape_is_not_loaded(self):
+        shapes = {
+            "renamed": FAKE_TRUST.replace("def trusts_bots_in(repo)", "def trusts_bots_for(repo)"),
+            "a required second argument": FAKE_TRUST.replace("def is_trusted_bot(author)",
+                                                             "def is_trusted_bot(author, repo)"),
+            "a renamed argument": FAKE_TRUST.replace("def trusts_bots_in(repo)", "def trusts_bots_in(name)"),
+            "a truthy non-bool answer": FAKE_TRUST.replace('return repo == "owner/ours"',
+                                                           'return "yes" if repo == "owner/ours" else ""'),
+        }
+        for name, text in shapes.items():
+            with self.subTest(name=name):
+                self.write_module(text)
+                self.assert_people_only()
+
+    def test_cmux_stays_people_only_even_when_the_module_names_it(self):
+        self.write_module(FAKE_TRUST.replace('return repo == "owner/ours"', "return True"))
+        self.assert_people_only("manaflow-ai/cmux")
+        self.assert_people_only("Manaflow-AI/CMUX")
+
+    # cmux#82127 review F1 (router-review, P2): the checks covered the module, its sibling *.py files and the
+    # directories above it, but its own imports still resolved through sys.path (PYTHONPATH, the current directory),
+    # and a package or __pycache__ beside it went unchecked.
+
+    def test_an_import_the_module_finds_off_its_own_directory_is_not_loaded(self):
+        planted = tempfile.TemporaryDirectory()
+        self.addCleanup(planted.cleanup)
+        Path(planted.name, "our_identities.py").write_text("BOTS = ('review-app',)\n")
+        self.write_module("import our_identities  # noqa: F401\n" + FAKE_TRUST)
+        with unittest.mock.patch("sys.path", [planted.name, *__import__("sys").path]):
+            self.assert_people_only()
+        self.assertNotIn("our_identities", __import__("sys").modules)
+
+    def test_a_package_beside_the_module_others_can_write_is_not_loaded(self):
+        package = Path(self.dir.name, "our_pkg")
+        package.mkdir()
+        Path(package, "__init__.py").write_text("BOTS = ()\n")
+        os.chmod(package, 0o777)
+        self.addCleanup(os.chmod, package, 0o755)
+        self.write_module("import our_pkg  # noqa: F401\n" + FAKE_TRUST)
+        self.assertIn("writable", self.assert_people_only())
+
+    def test_a_cached_bytecode_file_others_can_write_is_not_loaded(self):
+        cache = Path(self.dir.name, "__pycache__")
+        cache.mkdir()
+        os.chmod(cache, 0o755)
+        stale = Path(cache, "our_identities.cpython-3.pyc")
+        stale.write_bytes(b"")
+        os.chmod(stale, 0o666)
+        self.assertIn("writable", self.assert_people_only())
+
+    # cmux#82188 review F1: a directory beside the module with no __init__.py is a namespace package it can import
+    # from, so what is inside it is checked too.
+
+    def test_a_writable_file_in_a_namespace_package_beside_the_module_is_not_loaded(self):
+        package = Path(self.dir.name, "our_ns")
+        package.mkdir()
+        os.chmod(package, 0o755)
+        inner = Path(package, "names.py")
+        inner.write_text("BOTS = ()\n")
+        os.chmod(inner, 0o666)
+        self.write_module("import our_ns.names  # noqa: F401\n" + FAKE_TRUST)
+        self.assertIn("writable", self.assert_people_only())
+
+    # cmux#82188 review F2: loading writes no bytecode beside the module, and the module is in sys.modules while it
+    # runs (as an import would put it), and not after.
+
+    def test_loading_writes_no_bytecode_beside_the_module(self):
+        sibling = Path(self.dir.name, "our_identities.py")
+        sibling.write_text("BOTS = ()\n")
+        os.chmod(sibling, 0o444)
+        self.write_module("import our_identities  # noqa: F401\n" + FAKE_TRUST)
+        with unittest.mock.patch("sys.dont_write_bytecode", False):
+            status, _, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertFalse(Path(self.dir.name, "__pycache__").exists(), "the gate wrote bytecode beside the module")
+
+    def test_the_module_is_in_sys_modules_while_it_runs(self):
+        self.write_module("import sys\nassert sys.modules[__name__].__dict__ is globals()\n" + FAKE_TRUST)
+        status, _, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertNotIn("_review_receipt_trust", __import__("sys").modules)
+
+    # cmux#82127 review F2 (router-review, P2): the logged sha256 came from one read and exec_module read the file
+    # again, so the code that ran could differ from the hash the gate named.
+
+    def test_the_code_that_runs_is_the_code_the_gate_hashed(self):
+        path = Path(self.dir.name, "app_writer.py")
+        swapped = FAKE_TRUST.replace('== "review-app"', 'in ("review-app", "someone-else")')
+        real_read = Path.read_bytes
+
+        def read_then_swap(self_path):
+            data = real_read(self_path)
+            if self_path == path.resolve():
+                os.chmod(path, 0o644)
+                path.write_text(swapped)
+                os.chmod(path, 0o444)
+            return data
+
+        receipt._TRUST_MODULES.clear()
+        with unittest.mock.patch.object(Path, "read_bytes", read_then_swap):
+            receipt._trust_module()
+        other = pr([self.bot_ship(author={"__typename": "Bot", "login": "someone-else"})])
+        self.assertEqual(self.run_main("owner/ours", other)[0], receipt.NO_RECEIPT, "the gate ran bytes it never hashed")
+        self.assertEqual(self.run_main("owner/ours", pr([self.bot_ship()]))[0], 0)
+
+    def test_the_gate_names_the_module_it_loaded(self):
+        status, _, err = self.run_main("owner/ours", pr([self.bot_ship()]))
+        self.assertEqual(status, 0, err)
+        self.assertIn(str(Path(self.dir.name, "app_writer.py").resolve()), err)
+        self.assertRegex(err, r"sha256=[0-9a-f]{12}")
 
 
 if __name__ == "__main__":
