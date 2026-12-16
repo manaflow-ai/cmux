@@ -83,10 +83,10 @@ public struct ArtifactPreview: View {
             case .failure(let error):
                 // Never a blank page: what the Mac said, and a way to try again.
                 ArtifactDeadEnd(
-                    headline: artifact.kind == .directory ? "Can't open this folder" : "Can't open this file",
+                    headline: artifact.kind == .directory ? String(localized: "Can't open this folder", bundle: .module) : String(localized: "Can't open this file", bundle: .module),
                     systemImage: "exclamationmark.triangle", name: artifact.name, message: error.localizedDescription
                 ) {
-                    RetryButton("Try Again") {
+                    RetryButton(LocalizedStringKey(String(localized: "Try Again", bundle: .module))) {
                         content = nil
                         attempt += 1
                     }
@@ -95,14 +95,14 @@ public struct ArtifactPreview: View {
                         // The file stays on the Mac: share its reference, never
                         // pretend that a failed download produced a local file.
                         ShareLink(item: storage.path) {
-                            Label("Share File Path", systemImage: "square.and.arrow.up")
+                            Label(String(localized: "Share File Path", bundle: .module), systemImage: "square.and.arrow.up")
                         }
                         .accessibilityIdentifier("artifact.shareRemotePath")
                     }
                 }
                 .accessibilityIdentifier(Self.refusedIdentifier)
             case .success(let loaded) where loaded.isEmptyFile:
-                ArtifactDeadEnd(headline: "This file is empty", systemImage: artifact.systemImage, name: artifact.name, message: nil) {
+                ArtifactDeadEnd(headline: String(localized: "This file is empty", bundle: .module), systemImage: artifact.systemImage, name: artifact.name, message: nil) {
                     EmptyView()
                 }
                 .accessibilityIdentifier(Self.emptyIdentifier)
@@ -125,7 +125,7 @@ public struct ArtifactPreview: View {
                         .truncationMode(.middle)
                         .accessibilityAddTraits(.isHeader)
                     if let position, position.count > 1 {
-                        Text("\(position.index + 1) of \(position.count)")
+                        Text("\(position.index + 1) of \(position.count)", bundle: .module)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("artifact.position")
@@ -134,7 +134,7 @@ public struct ArtifactPreview: View {
             }
             if let onClose {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Close", systemImage: "xmark", action: onClose)
+                    Button(String(localized: "Close", bundle: .module), systemImage: "xmark", action: onClose)
                         .accessibilityIdentifier("artifact.close")
                 }
             }
@@ -145,15 +145,15 @@ public struct ArtifactPreview: View {
             if content != nil || artifact.kind == .link {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if rendersAsWeb, !isDeadEnd {
-                        Toggle(isOn: showing(source: false)) { Label("Preview", systemImage: "eye") }
+                        Toggle(isOn: showing(source: false)) { Label(String(localized: "Preview", bundle: .module), systemImage: "eye") }
                             .accessibilityIdentifier("artifact.mode.preview")
                         Toggle(isOn: showing(source: true)) {
-                            Label("Source", systemImage: "chevron.left.forwardslash.chevron.right")
+                            Label(String(localized: "Source", bundle: .module), systemImage: "chevron.left.forwardslash.chevron.right")
                         }
                         .accessibilityIdentifier("artifact.mode.source")
                     }
                     if artifact.kind == .link, let url = URL(string: artifact.reference) {
-                        Button("Open in Safari", systemImage: "safari") { openURL(url) }
+                        Button(String(localized: "Open in Safari", bundle: .module), systemImage: "safari") { openURL(url) }
                     }
                     if content != nil {
                         moreMenu
@@ -202,19 +202,19 @@ public struct ArtifactPreview: View {
             if !isDeadEnd, let shareItem {
                 // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
                 ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
-                    Label("Share or Save", systemImage: "square.and.arrow.up")
+                    Label(String(localized: "Share or Save", bundle: .module), systemImage: "square.and.arrow.up")
                 }
             }
             if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
-                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+                Button(String(localized: "Copy Path", bundle: .module), systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
             }
             if !isDeadEnd, case .success(.text(let text)) = content {
-                Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+                Button(String(localized: "Copy Contents", bundle: .module), systemImage: "text.document") { UIPasteboard.general.string = text }
             }
         } label: {
             Image(systemName: "ellipsis")
         }
-        .accessibilityLabel("More")
+        .accessibilityLabel(Text("More", bundle: .module))
         .accessibilityIdentifier("artifact.more")
     }
 
@@ -233,7 +233,7 @@ public struct ArtifactPreview: View {
                          highlightLine: artifact.line)
             }
         case .image:
-            ZoomableImage(image: decodedImage, label: "Image, \(artifact.name)", onDismissDrag: onClose.map { close in
+            ZoomableImage(image: decodedImage, label: String(format: String(localized: "mobile.artifacts.imageNamed", defaultValue: "Image, %@", bundle: .module), artifact.name), onDismissDrag: onClose.map { close in
                 { translation, ended in
                     if ended {
                         if translation > 120 { close() } else { withAnimation(.cmuxMobileSnap.unlessReduceMotion) { dismissDrag = 0 } }
@@ -283,10 +283,10 @@ public struct ArtifactPreview: View {
                 .accessibilityIdentifier("artifact.quickLook")
         } else {
             // Nothing on the phone shows this type: hand it to another app.
-            ArtifactDeadEnd(headline: "No preview for this file", systemImage: artifact.systemImage, name: artifact.name,
+            ArtifactDeadEnd(headline: String(localized: "No preview for this file", bundle: .module), systemImage: artifact.systemImage, name: artifact.name,
                             message: Self.sizeLine(url)) {
                 ShareLink(item: url, preview: SharePreview(artifact.name)) {
-                    Label("Share or Open In…", systemImage: "square.and.arrow.up")
+                    Label(String(localized: "Share or Open In…", bundle: .module), systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("artifact.share")
@@ -517,7 +517,7 @@ public struct ZoomableImage: View {
 
     /// `onZoomChange`: zoomed in or back at the fitted size. `onDismissDrag`: a downward
     /// drag at the fitted size (translation, ended), for a swipe-to-dismiss host.
-    public init(image: UIImage?, label: String = "Image",
+    public init(image: UIImage?, label: String = String(localized: "Image", bundle: .module),
                 onZoomChange: ((Bool) -> Void)? = nil, onDismissDrag: ((CGFloat, Bool) -> Void)? = nil) {
         self.image = image
         self.label = label
@@ -533,7 +533,7 @@ public struct ZoomableImage: View {
                 .accessibilityElement()
                 .accessibilityLabel(Text(label))
                 .accessibilityAddTraits(.isImage)
-                .accessibilityAction(named: Text("Zoom in or fit")) { zoom.view?.toggleZoomAtCenter() }
+                .accessibilityAction(named: Text("Zoom in or fit", bundle: .module)) { zoom.view?.toggleZoomAtCenter() }
                 #if DEBUG
                 // `-cmux-mobile-image-zoom-demo`: double-tap's zoom path at launch (simulator HID
                 // double-taps do not reach the viewer).
@@ -626,7 +626,7 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
             setNeedsLayout()
         }
         imageView.accessibilityLabel = label
-        imageView.accessibilityHint = geometry.isZoomed(zoomScale) ? "Zoomed in. Double-tap to fit." : "Double-tap to zoom."
+        imageView.accessibilityHint = geometry.isZoomed(zoomScale) ? String(localized: "Zoomed in. Double-tap to fit.", bundle: .module) : String(localized: "Double-tap to zoom.", bundle: .module)
     }
 
     override func layoutSubviews() {
@@ -656,7 +656,7 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate, UIGestur
         let zoomed = geometry.isZoomed(zoomScale)
         if zoomed != wasZoomed {
             wasZoomed = zoomed
-            imageView.accessibilityHint = zoomed ? "Zoomed in. Double-tap to fit." : "Double-tap to zoom."
+            imageView.accessibilityHint = zoomed ? String(localized: "Zoomed in. Double-tap to fit.", bundle: .module) : String(localized: "Double-tap to zoom.", bundle: .module)
             onZoomChange?(zoomed)
         }
     }
@@ -779,7 +779,7 @@ struct CodeView: View {
         .background(Color(uiColor: .secondarySystemBackground))
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
-                Toggle(isOn: $wrap) { Label("Wrap lines", systemImage: "text.word.spacing") }
+                Toggle(isOn: $wrap) { Label(String(localized: "Wrap lines", bundle: .module), systemImage: "text.word.spacing") }
             }
         }
     }

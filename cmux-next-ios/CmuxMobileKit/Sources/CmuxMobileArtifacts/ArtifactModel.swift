@@ -195,7 +195,7 @@ public struct ArtifactUnavailable: Error, LocalizedError, Equatable {
 public struct UnavailableArtifactSource: ArtifactSource {
     public let message: String
 
-    public init(message: String = "Connect to your Mac to preview this.") {
+    public init(message: String = String(localized: "Connect to your Mac to preview this.", bundle: .module)) {
         self.message = message
     }
 

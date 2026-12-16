@@ -28,7 +28,7 @@ final class ArtifactMemo<Value: Sendable>: @unchecked Sendable {
     var makesStarted: Int { lock.withLock { makes } }
 
     static func key(_ artifact: TerminalArtifact, scope: String) -> NSString {
-        let edit = artifact.detail.flatMap { $0.hasPrefix("Edited") ? $0 : nil } ?? ""
+        let edit = artifact.detail.flatMap { ($0.hasPrefix("Edited") || $0.hasPrefix(ArtifactsText.edited)) ? $0 : nil } ?? ""
         // Length prefixes also protect against ids or paths containing '|'.
         return [scope, artifact.kind.rawValue, artifact.id, edit]
             .map { "\($0.utf8.count):\($0)" }.joined(separator: "|") as NSString
