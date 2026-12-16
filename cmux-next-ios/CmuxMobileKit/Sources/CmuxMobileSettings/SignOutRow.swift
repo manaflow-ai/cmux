@@ -10,22 +10,14 @@ private let theme = CmuxMobileTheme.standard
 /// look and behave the same and end on the same signed-out screen.
 struct SignOutRow: View {
     let auth: CmuxMobileAuthModel
-    /// On the Settings root: a red tile in the root's tile column, so the title starts at the other
-    /// root titles' x. On a page (Account): the page's line icon.
-    var tiled = false
     @State private var confirms = false
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(role: .destructive) {
             confirms = true
         } label: {
-            CmuxMobileGutterRow(tiled ? .fixed(SettingsTileMetrics.column(typeSize)) : .grouped) {
-                if tiled {
-                    SettingsTile(symbol: "rectangle.portrait.and.arrow.right", tint: .red)
-                } else {
-                    SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
-                }
+            CmuxMobileGutterRow {
+                SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
             } content: {
                 Text(String(localized: "mobile.signOut.row", defaultValue: "Sign out", bundle: .module))
                     .font(theme.type.rowTitle)
