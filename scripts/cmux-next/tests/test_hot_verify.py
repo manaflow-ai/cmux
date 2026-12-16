@@ -3668,6 +3668,31 @@ class IsolatedHarnessTest(unittest.TestCase):
                 hv.load_steps(str(state), None)
 
 
+    def test_a_look_flows_fake_harness_reaches_the_kit_without_a_steps_file(self):
+        # cmux#74932: a flow-picked look has no --state, so a flow's fakeHarness must come from the flow.
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root, app=lambda: root / "copy.app",
+                                   env=lambda: {"CMUX_NEXT_CONFIG_FILE": str(root / "config.json")})
+            asked = []
+            fake = SimpleNamespace(normalize=lambda value: asked.append(value) or (dict(value) if value else None),
+                                   AGENT_PATH="tests/fake_agent.py", SIBLINGS=())
+            prepared = SimpleNamespace(notes={"fake_harness": {"id": "claude"}}, finish=unittest.mock.Mock())
+            def prepare(env, bundle, capture, **kw):
+                config = capture / "settings.json"
+                config.write_text("{}")
+                env["CMUX_NEXT_CONFIG_FILE"] = str(config)
+                return prepared
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"), _load=lambda *a: fake,
+                                  prepare_home=prepare, acpmux_home=lambda env, app: (env["HOME"] + "/.acpmux", False),
+                                  acpmux_socket=lambda env, app: env["ACPMUX_HOME"] + "/socket")
+            with unittest.mock.patch.object(hv, "git", return_value="agent at head"):
+                hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake={"id": "claude"})
+            self.assertEqual(asked, [{"id": "claude"}])
+            self.assertEqual(json.loads((root / "capture/kit/fake_harness.json").read_text()), {"id": "claude"})
+
+
     def test_preparation_keeps_profiles_and_trust_inside_the_copy(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as tmp:
