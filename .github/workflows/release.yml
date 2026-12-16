@@ -993,12 +993,72 @@ jobs:
       - name: Build app (Release)
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
         run: |
-          CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath build-universal \
-            -destination 'generic/platform=macOS' \
-            -clonedSourcePackagesDirPath .spm-cache \
-            ARCHS="$NIGHTLY_COMPILE_ARCHS" \
-            ONLY_ACTIVE_ARCH=NO \
-            CODE_SIGNING_ALLOWED=NO build
+          set -euo pipefail
+          # Reuse the runner's persistent per-stream DerivedData slot (when provided)
+          # and prefix-mapped compilation cache so Nightly, RC, and Release builds warm
+          # each other incrementally instead of compiling cold on every cut.
+          derived_data="$PWD/build-universal"
+          if [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" && ! -L "$CMUX_DERIVED_DATA_SLOT" ]]; then
+            slot_root="${CMUX_DERIVED_DATA_SLOT%/}"
+            slot_dd="$slot_root/release-${RELEASE_VARIANT}"
+            mkdir -p "$slot_dd" "$slot_root/CompilationCache"
+            if [[ ! -d "$slot_dd/Build" && -f scripts/ci/apfs_clone.py ]]; then
+              seed_build=""
+              if [[ -d "$slot_root/Build" ]]; then
+                seed_build="$slot_root/Build"
+              else
+                for cand in "$slot_root"/release-*/Build; do
+                  [[ -d "$cand" && "$cand" != "$slot_dd/Build" ]] && { seed_build="$cand"; break; }
+                done
+              fi
+              if [[ -n "$seed_build" ]]; then
+                staging="$slot_dd/Build.seed.$$"
+                rm -rf "$staging"
+                if python3 scripts/ci/apfs_clone.py "$seed_build" "$staging" 2>/dev/null; then
+                  rm -rf "$staging/Intermediates.noindex/XCBuildData"
+                  find "$staging/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
+                  mv "$staging" "$slot_dd/Build" || rm -rf "$staging"
+                else
+                  rm -rf "$staging"
+                fi
+              fi
+            fi
+            # Never carry an earlier build's .app bundle forward into this release.
+            find "$slot_dd/Build/Products" -maxdepth 2 -name '*.app' -exec rm -rf {} + 2>/dev/null || true
+            rm -rf "$derived_data"
+            ln -s "$slot_dd" "$derived_data"
+            rm -rf "$slot_dd/CompilationCache.noindex"
+            ln -s "$slot_root/CompilationCache" "$slot_dd/CompilationCache.noindex"
+            derived_data="$slot_dd"
+          fi
+
+          cache_settings=()
+          if [[ -f scripts/ci/fleet-compilation-cache.sh ]]; then
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && cache_settings+=("$setting")
+            done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
+          fi
+
+          run_build() {
+            local caching="$1"
+            shift
+            CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild \
+              -skipPackagePluginValidation -scheme cmux -configuration Release \
+              -derivedDataPath "$derived_data" \
+              -destination 'generic/platform=macOS' \
+              -clonedSourcePackagesDirPath .spm-cache \
+              -showBuildTimingSummary \
+              ARCHS="$NIGHTLY_COMPILE_ARCHS" \
+              ONLY_ACTIVE_ARCH=NO \
+              COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              CODE_SIGNING_ALLOWED=NO \
+              "$@" build
+          }
+
+          if ! run_build YES "${cache_settings[@]}"; then
+            echo "::warning title=Release build cache retry::cached Release build failed; retrying once with compilation caching disabled"
+            run_build NO
+          fi
 
       - name: Bundle the OptChat Chief, the iPhone host and the Screen Sharing helper
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
