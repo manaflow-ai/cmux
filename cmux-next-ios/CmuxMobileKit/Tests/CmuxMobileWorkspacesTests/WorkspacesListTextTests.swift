@@ -1,4 +1,5 @@
 #if os(iOS)
+import Foundation
 import Testing
 @testable import CmuxMobileWorkspaces
 
@@ -26,13 +27,12 @@ import Testing
     /// A row's VoiceOver words "pinned" and "offline" were literals: a German phone read
     /// "cmux, pinned, …" and "…, offline, …" in English inside an otherwise German label.
     @Test func spokenPinnedAndOfflineComeFromTheCatalog() throws {
-        let path = try #require(Bundle.module.path(forResource: "de", ofType: "lproj"))
-        let german = try #require(Bundle(path: path))
-        #expect(german.localizedString(forKey: "mobile.workspaces.spoken.pinned", value: "-", table: nil) == "angeheftet")
-        #expect(german.localizedString(forKey: "mobile.workspaces.offline", value: "-", table: nil) == "offline")
+        let german = Locale(identifier: "de")
+        #expect(PlainCopy.text("mobile.workspaces.spoken.pinned", "pinned", german) == "angeheftet")
+        #expect(PlainCopy.text("mobile.workspaces.offline", "offline", german) == "offline")
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/CmuxMobileWorkspaces/WorkspacesList.swift"), encoding: .utf8)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("../Sources/CmuxMobileWorkspaces/WorkspacesList.swift").standardizedFileURL, encoding: .utf8)
         #expect(!source.contains("parts.append(\"pinned\")"))
         #expect(!source.contains("return [\"offline\""))
     }
