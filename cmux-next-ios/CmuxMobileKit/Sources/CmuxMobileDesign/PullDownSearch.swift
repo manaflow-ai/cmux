@@ -37,6 +37,7 @@ struct PullDownSearch: UIViewRepresentable {
                   let search = Self.navigationItemWithSearch(from: controller)?.searchController?.searchBar,
                   let scroll = Self.firstCollectionView(in: controller.view) else { return }
             done = true
+            SearchDrawerLedger.watch(scroll)
             let height = search.frame.height
             guard height > 0, scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else { return }
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)
