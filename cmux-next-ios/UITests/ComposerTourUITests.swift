@@ -83,6 +83,11 @@ final class ComposerTourUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "12-new-chat", args: Self.newChat + size, settle: 5) { app in Self.rest(app) },
             Scene(group: g, id: "13-new-chat-typed", args: Self.newChat + size, settle: 5) { app in Self.type(app, Self.short) },
+            // Turned on its side (the wide unfolded display, a Plus or Max held sideways): the
+            // card keeps its row, the draft and Send, over the keyboard.
+            Scene(group: g, id: "14-landscape-typed", args: args, settle: 5) { app in
+                C.steps([{ Self.type(app, Self.short) }, { XCUIDevice.shared.orientation = .landscapeLeft; C.pause(1.5); return nil }])
+            },
         ]
     }
 
@@ -95,6 +100,27 @@ final class ComposerTourUITests: UIStateCaptureCase {
     @MainActor
     func testComposerTourLargestText() {
         capture(scenes("Composer AX5", Self.ax5).filter { ["02-focused", "03-typed", "08-attachments", "10-running-draft"].contains($0.id) })
+    }
+
+    /// The agent works and a draft waits: Send sends it, and Stop is still there beside it (before,
+    /// the draft took Stop's place, so stopping meant clearing the draft first).
+    @MainActor
+    func testStopStaysBesideADraft() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        for (key, value) in Self.holdTurn { app.launchEnvironment[key] = value }
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES"] + Self.chat
+        app.launch()
+        defer { app.terminate() }
+        XCTAssertNil(Self.running(app, draft: "Also check the relay"), "a draft while the turn runs")
+        let stop = app.buttons["agentChat.composer.stop"].firstMatch
+        let send = app.buttons["agentChat.composer.send"].firstMatch
+        XCTAssertTrue(stop.waitForExistence(timeout: 5), "Stop beside the draft\n\(app.debugDescription)")
+        XCTAssertEqual(send.label, "Send", "the trailing button sends the draft")
+        XCTAssertLessThanOrEqual(stop.frame.maxX, send.frame.minX + 0.5, "Stop before Send, not over it")
+        stop.tap()
+        XCTAssertTrue(app.buttons["Stop"].firstMatch.waitForNonExistence(timeout: 10), "Stop ends the turn\n\(app.debugDescription)")
+        XCTAssertEqual(Self.field(app).value as? String, "Also check the relay", "the draft stays in the composer")
     }
 
     /// At each text size, with a draft: the + button, the picker, the context meter and Send sit in
@@ -122,7 +148,12 @@ final class ComposerTourUITests: UIStateCaptureCase {
                 XCTAssertGreaterThanOrEqual(frame.minY, fieldFrame.maxY - 1, "\(name): \(what) under the draft")
                 XCTAssertGreaterThanOrEqual(frame.height, 43.5, "\(name): \(what) keeps a 44 pt target")
             }
-            XCTAssertLessThanOrEqual(plus.maxX, picker.minX + 0.5, "\(name): the picker after +, not over it")
+            // Side by side on one row; at accessibility sizes the picker takes its own row over it.
+            if picker.midY > plus.minY, picker.midY < plus.maxY {
+                XCTAssertLessThanOrEqual(plus.maxX, picker.minX + 0.5, "\(name): the picker after +, not over it")
+            } else {
+                XCTAssertLessThanOrEqual(picker.maxY, plus.minY + 0.5, "\(name): the picker's own row is over the controls")
+            }
             if picker.midY > send.minY, picker.midY < send.maxY {
                 XCTAssertLessThanOrEqual(picker.maxX, send.minX + 0.5, "\(name): the picker before Send, not under it")
             }

@@ -366,6 +366,9 @@ struct ChatComposer: View {
                 if shownPrimary == .empty || shownPrimary == .stop, voice.isAvailable {
                     voiceButton.composerSendTransition()
                 }
+                // A draft while the agent works: Send takes the trailing place, and Stop stays
+                // beside it, quieter, so stopping never means clearing the draft first.
+                if shownPrimary == .queue { stopBesideSend.composerSendTransition() }
                 if shownPrimary != .empty { primaryButton.composerSendTransition() }
             }
             // The row makes room for the send button on the same spring, so the context ring
@@ -676,7 +679,7 @@ struct ChatComposer: View {
     /// What the row's trailing controls are: the send button shown or not, and voice beside it.
     /// Changes of it animate the row (stop to queue is the same button, which animates its own fill).
     private var sendSlot: [Bool] {
-        [shownPrimary != .empty, (shownPrimary == .empty || shownPrimary == .stop) && voice.isAvailable]
+        [shownPrimary != .empty, (shownPrimary == .empty || shownPrimary == .stop) && voice.isAvailable, shownPrimary == .queue]
     }
 
     private var primaryState: PrimaryState {
@@ -737,11 +740,6 @@ struct ChatComposer: View {
                 .cmuxMobilePressBackground(idle ? Color.cmuxMobileFill : Color.cmuxMobileAccent, in: .circle)
                 // The circle as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
                 .chatSendTransitionMark(ChatSendTransitionMark.sendButton)
-                .overlay {
-                    if state == .queue {
-                        Circle().strokeBorder(.secondary, lineWidth: 2).padding(-4)
-                    }
-                }
                 // 32 pt drawn, 44 pt to touch.
                 .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
                 .contentShape(.circle)
@@ -761,6 +759,23 @@ struct ChatComposer: View {
         .accessibilityIdentifier("agentChat.composer.send")
         .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
                                                  : Text("An attachment didn't upload")) : Text(""))
+    }
+
+    /// Stop while a draft waits to go (the send button is Send then): the running turn's Stop on
+    /// the plain fill, so the filled arrow stays the row's one strong control.
+    private var stopBesideSend: some View {
+        Button { store.cancel() } label: {
+            Image(systemName: "stop.fill")
+                .font(.system(size: ChatComposerMetrics.stopSize - 1, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: ChatComposerMetrics.sendCircle, height: ChatComposerMetrics.sendCircle)
+                .cmuxMobilePressBackground(Color.cmuxMobileFill, in: .circle)
+                .padding((ChatComposerMetrics.target - ChatComposerMetrics.sendCircle) / 2)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.cmuxPressFillInLabel)
+        .accessibilityLabel("Stop")
+        .accessibilityIdentifier("agentChat.composer.stop")
     }
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
