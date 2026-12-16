@@ -42,7 +42,7 @@ struct LinkReportSection: View {
     }
 
     private func macName(_ macID: String) -> String {
-        store.teams.lazy.flatMap(\.macs).first(where: { $0.id == macID })?.name ?? String(localized: "Mac")
+        store.teams.lazy.flatMap(\.macs).first(where: { $0.id == macID })?.name ?? String(localized: "Mac", bundle: .module)
     }
 }
 

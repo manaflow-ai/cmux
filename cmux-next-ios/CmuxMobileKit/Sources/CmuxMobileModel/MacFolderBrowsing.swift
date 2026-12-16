@@ -198,14 +198,14 @@ public struct MacFolderError: Error, Equatable, Sendable {
     /// The person's sentence for a close code from Mac `macName`.
     public static func from(code: String, reason: String, macName: String) -> MacFolderError {
         let message: String = switch code {
-        case "off": String(localized: "Let iPhones Browse Folders is off on \(macName). Turn it on in cmux Settings > Mobile on that Mac.")
-        case "unknown_service": String(localized: "Update cmux on \(macName) to browse its folders from this iPhone.")
-        case "not_granted": String(localized: "\(macName) hasn't allowed this iPhone to see its folders yet.")
-        case "privacy": String(localized: "macOS protects this folder. To see it, give cmux Full Disk Access on \(macName) (System Settings > Privacy & Security).")
-        case "not_found": String(localized: "This folder isn't on \(macName) anymore.")
-        case "unreadable": String(localized: "cmux on \(macName) can't read this folder.")
-        case "not_a_folder": String(localized: "This isn't a folder.")
-        default: reason.isEmpty ? String(localized: "Couldn't load folders from \(macName).") : reason
+        case "off": String(localized: "Let iPhones Browse Folders is off on \(macName). Turn it on in cmux Settings > Mobile on that Mac.", bundle: .module)
+        case "unknown_service": String(localized: "Update cmux on \(macName) to browse its folders from this iPhone.", bundle: .module)
+        case "not_granted": String(localized: "\(macName) hasn't allowed this iPhone to see its folders yet.", bundle: .module)
+        case "privacy": String(localized: "macOS protects this folder. To see it, give cmux Full Disk Access on \(macName) (System Settings > Privacy & Security).", bundle: .module)
+        case "not_found": String(localized: "This folder isn't on \(macName) anymore.", bundle: .module)
+        case "unreadable": String(localized: "cmux on \(macName) can't read this folder.", bundle: .module)
+        case "not_a_folder": String(localized: "This isn't a folder.", bundle: .module)
+        default: reason.isEmpty ? String(localized: "Couldn't load folders from \(macName).", bundle: .module) : reason
         }
         return MacFolderError(code: code, message: message)
     }
@@ -324,9 +324,9 @@ public final class MacFolderBrowsing {
     /// (sending the person's Allow when it does not), then lists `path` (default home).
     public func open(_ path: String = "~", hidden: Bool = false, on macID: String, macName: String) async throws -> MacFolderListing {
         guard access.choice(for: macID) == .allow else {
-            throw MacFolderError(code: "not_granted", message: String(localized: "Allow cmux to see folders on \(macName) in Settings > Folders on Macs."))
+            throw MacFolderError(code: "not_granted", message: String(localized: "Allow cmux to see folders on \(macName) in Settings > Folders on Macs.", bundle: .module))
         }
-        guard let backend else { throw MacFolderError(code: "offline", message: String(localized: "Not connected to \(macName).")) }
+        guard let backend else { throw MacFolderError(code: "offline", message: String(localized: "Not connected to \(macName).", bundle: .module)) }
         switch backend.folderSupport(on: macID) {
         case .older: throw MacFolderError.from(code: "unknown_service", reason: "", macName: macName)
         case .switchedOff: throw MacFolderError.from(code: "off", reason: "", macName: macName)
@@ -344,7 +344,7 @@ public final class MacFolderBrowsing {
     /// A later listing in the same session. A Mac that lost the grant meanwhile (its switch was
     /// turned off and on) gets the person's standing Allow again, once.
     public func list(_ path: String, hidden: Bool = false, on macID: String, macName: String) async throws -> MacFolderListing {
-        guard let backend else { throw MacFolderError(code: "offline", message: String(localized: "Not connected to \(macName).")) }
+        guard let backend else { throw MacFolderError(code: "offline", message: String(localized: "Not connected to \(macName).", bundle: .module)) }
         return try await worded(macName) {
             do {
                 return try await backend.listFolder(path, hidden: hidden, on: macID)

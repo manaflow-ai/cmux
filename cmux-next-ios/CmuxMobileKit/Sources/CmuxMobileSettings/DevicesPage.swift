@@ -108,13 +108,13 @@ struct DevicesPage: View {
                         CmuxMobileGutterRow {
                             SettingsIcon("qrcode.viewfinder").accessibilityHidden(true)
                         } content: {
-                            Text("Scan QR on your Mac").font(theme.type.rowTitle)
+                            Text("Scan QR on your Mac", bundle: .module).font(theme.type.rowTitle)
                         }
                     }
                     .accessibilityIdentifier("settings.scanMacCode")
                 }
             } header: {
-                Text("Macs")
+                Text("Macs", bundle: .module)
             } footer: {
                 if directory != nil {
                     Text(String(localized: "mobile.devices.macsFooter", defaultValue: "Removed Macs can return when you sign in again.", bundle: .module))

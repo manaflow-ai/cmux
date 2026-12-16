@@ -154,7 +154,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.browser) {
                         tileLabel("Browser", SettingsSearchIndex.browser,
                                   value: settings.browserOpenDefault == .phone && CmuxMobileDevice.isPad
-                                    ? String(localized: "On iPad") : settings.browserOpenDefault.shortTitle)
+                                    ? String(localized: "On iPad", bundle: .module) : settings.browserOpenDefault.shortTitle)
                     }
                     .accessibilityIdentifier("settings.browser.row")
                     NavigationLink(value: SettingsRoute.composer) {
@@ -164,7 +164,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     if showsChiefCalls {
                         NavigationLink(value: SettingsRoute.chiefCalls) {
                             tileLabel("Chief Calls", SettingsSearchIndex.chiefCalls,
-                                      value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up"))
+                                      value: callKeys.hasKey ? callPreferences.model.title : String(localized: "Not set up", bundle: .module))
                         }
                         .accessibilityIdentifier("settings.chiefCalls.row")
                     }
@@ -178,7 +178,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     .accessibilityIdentifier("settings.notifications")
                     NavigationLink(value: SettingsRoute.privacy) {
                         tileLabel("Privacy & Security", SettingsSearchIndex.privacy,
-                                  value: settings.requireFaceID ? String(localized: "Face ID") : nil)
+                                  value: settings.requireFaceID ? String(localized: "Face ID", bundle: .module) : nil)
                     }
                     .accessibilityIdentifier("settings.privacy")
                 }
@@ -224,7 +224,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 }
               }
             }
-            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings", bundle: .module))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
             // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
             .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
@@ -529,7 +529,7 @@ struct SettingsLabel: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ title: LocalizedStringResource, value: String? = nil, detail: LocalizedStringResource? = nil) {
-        self.init(verbatim: String(localized: title), value: value, detail: detail.map { String(localized: $0) })
+        self.init(verbatim: title.settingsText, value: value, detail: detail.map(\.settingsText))
     }
 
     init(verbatim title: String, value: String? = nil, detail: String? = nil) {
@@ -540,7 +540,7 @@ struct SettingsLabel: View {
     }
 
     init(_ title: LocalizedStringResource, action symbol: String, value: String? = nil) {
-        self.init(verbatim: String(localized: title), action: symbol, value: value)
+        self.init(verbatim: title.settingsText, action: symbol, value: value)
     }
 
     init(verbatim title: String, action symbol: String, value: String? = nil) {
@@ -759,7 +759,7 @@ struct LinkRow: View {
             if let url = URL(string: url) { openURL(url) }
         } label: {
             HStack {
-                SettingsLabel(verbatim: String(localized: title), action: glyph)
+                SettingsLabel(verbatim: title.settingsText, action: glyph)
                 Spacer()
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 13, weight: .semibold))
@@ -833,7 +833,7 @@ struct DeveloperSection: View {
             }
             .disabled(!mock.on)
             Picker(selection: $launchDemo) {
-                Text("None").tag("")
+                Text("None", bundle: .module).tag("")
                 ForEach(DeveloperOptions.demos, id: \.id) { demo in
                     Text(verbatim: demo.title).tag(demo.id)
                 }
@@ -870,11 +870,11 @@ struct DeveloperSection: View {
                 }
             }
         } header: {
-            Text("Developer")
+            Text("Developer", bundle: .module)
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 Text(mock.forced ? "Set by the launch environment." : "Sample user, teams and Macs for checking layout. Applies at next launch.")
-                Text("Dev test account: enter 42 as the email.")
+                Text("Dev test account: enter 42 as the email.", bundle: .module)
             }
         }
         if stressMock == "on" { StressMockSection(store: store) }

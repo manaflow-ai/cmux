@@ -32,9 +32,9 @@ public enum TransportKind: String, CaseIterable, Identifiable, Sendable, Codable
     /// The Connection page's row title.
     public var pickerTitle: String {
         switch self {
-        case .webrtc: String(localized: "WebRTC only")
+        case .webrtc: String(localized: "WebRTC only", bundle: .module)
         case .wireguard: String(localized: "mobile.transport.builtIn.recommended", defaultValue: "Built-in (recommended)", bundle: .module)
-        case .tailscale: String(localized: "Tailscale only")
+        case .tailscale: String(localized: "Tailscale only", bundle: .module)
         }
     }
 
@@ -98,17 +98,17 @@ public enum NotificationLevel: String, CaseIterable, Identifiable, Sendable, Cod
 
     public var title: String {
         switch self {
-        case .needed: String(localized: "Only when I'm needed")
-        case .neededAndFinished: String(localized: "Needed and finished")
-        case .everything: String(localized: "Everything")
+        case .needed: String(localized: "Only when I'm needed", bundle: .module)
+        case .neededAndFinished: String(localized: "Needed and finished", bundle: .module)
+        case .everything: String(localized: "Everything", bundle: .module)
         }
     }
 
     public var detail: String {
         switch self {
-        case .needed: String(localized: "Questions and permission requests.")
-        case .neededAndFinished: String(localized: "Also finished tasks and Chief's replies.")
-        case .everything: String(localized: "Also errors and notifications from programs in your terminals.")
+        case .needed: String(localized: "Questions and permission requests.", bundle: .module)
+        case .neededAndFinished: String(localized: "Also finished tasks and Chief's replies.", bundle: .module)
+        case .everything: String(localized: "Also errors and notifications from programs in your terminals.", bundle: .module)
         }
     }
 
@@ -169,18 +169,18 @@ public enum BrowserOpenDefault: String, CaseIterable, Identifiable, Sendable, Co
 
     public var title: String {
         switch self {
-        case .automatic: String(localized: "Automatic")
-        case .phone: String(localized: "Always on iPhone")
-        case .stream: String(localized: "Always Stream from Mac")
+        case .automatic: String(localized: "Automatic", bundle: .module)
+        case .phone: String(localized: "Always on iPhone", bundle: .module)
+        case .stream: String(localized: "Always Stream from Mac", bundle: .module)
         }
     }
 
     /// The Settings root's short value.
     public var shortTitle: String {
         switch self {
-        case .automatic: String(localized: "Automatic")
-        case .phone: String(localized: "On iPhone")
-        case .stream: String(localized: "Stream")
+        case .automatic: String(localized: "Automatic", bundle: .module)
+        case .phone: String(localized: "On iPhone", bundle: .module)
+        case .stream: String(localized: "Stream", bundle: .module)
         }
     }
 

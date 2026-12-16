@@ -28,10 +28,10 @@ public struct MacOfflineCopy: Equatable, Sendable {
         let action: String
         switch reason {
         case nil:
-            title = String(localized: "\(macName) is offline")
+            title = String(localized: "\(macName) is offline", bundle: .module)
             action = switch shows {
-            case .conversations: String(localized: "Open cmux on it to see its conversations.")
-            case .workspaces: String(localized: "Open cmux on it to see its workspaces.")
+            case .conversations: String(localized: "Open cmux on it to see its conversations.", bundle: .module)
+            case .workspaces: String(localized: "Open cmux on it to see its workspaces.", bundle: .module)
             }
         case .quit?:
             title = String(localized: "mobile.mac.offline.quit.title", defaultValue: "cmux isn't open on \(macName)", bundle: .module)

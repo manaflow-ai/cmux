@@ -25,18 +25,18 @@ public enum MacFolderChoice: String, CaseIterable, Identifiable, Sendable, Codab
 
     public var title: String {
         switch self {
-        case .ask: String(localized: "Default")
-        case .allow: String(localized: "Allow")
-        case .deny: String(localized: "Don't Allow")
+        case .ask: String(localized: "Default", bundle: .module)
+        case .allow: String(localized: "Allow", bundle: .module)
+        case .deny: String(localized: "Don't Allow", bundle: .module)
         }
     }
 
     /// The line under the choice on a Mac's page.
     public var detail: String {
         switch self {
-        case .ask: String(localized: "Shows a note the first time you browse this Mac's folders, then opens them.")
-        case .allow: String(localized: "Browse and open any folder cmux can open on this Mac.")
-        case .deny: String(localized: "Only the folders of open workspaces and recent folders.")
+        case .ask: String(localized: "Shows a note the first time you browse this Mac's folders, then opens them.", bundle: .module)
+        case .allow: String(localized: "Browse and open any folder cmux can open on this Mac.", bundle: .module)
+        case .deny: String(localized: "Only the folders of open workspaces and recent folders.", bundle: .module)
         }
     }
 }

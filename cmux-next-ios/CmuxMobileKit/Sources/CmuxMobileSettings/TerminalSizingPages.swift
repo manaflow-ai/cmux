@@ -21,7 +21,7 @@ struct HostSizePolicyEditor: View {
                 CmuxMobileGutterRow {
                     CmuxSpinner()
                 } content: {
-                    Text("Asking the Mac…").foregroundStyle(theme.colors.label2)
+                    Text("Asking the Mac…", bundle: .module).foregroundStyle(theme.colors.label2)
                 }
             }
         case .failed(let message):
@@ -69,12 +69,12 @@ struct HostSizePolicyEditor: View {
             )) {
                 ForEach(HostSizeMode.allCases) { Text($0.title).tag($0) }
             } label: {
-                Text("Size")
+                Text("Size", bundle: .module)
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("sizing.mode")
         } header: {
-            Text("Terminal Size When Shared")
+            Text("Terminal Size When Shared", bundle: .module)
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(info.policy.mode.explanation)
@@ -88,7 +88,7 @@ struct HostSizePolicyEditor: View {
             Section {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     HStack(spacing: 12) {
-                        Text("\(index + 1)")
+                        Text("\(index + 1)", bundle: .module)
                             .font(theme.type.meta.monospacedDigit())
                             .foregroundStyle(theme.colors.label2)
                             .frame(minWidth: 18)
@@ -103,7 +103,7 @@ struct HostSizePolicyEditor: View {
                     Task { await model.save(policy) }
                 }
             } header: {
-                Text("Priority Order")
+                Text("Priority Order", bundle: .module)
             }
             .environment(\.editMode, .constant(.active))
         }
@@ -127,10 +127,10 @@ struct TerminalSizingMacsPage: View {
                     CmuxMobileGutterRow {
                         CmuxSpinner()
                     } content: {
-                        Text("Loading Macs…").foregroundStyle(theme.colors.label2)
+                        Text("Loading Macs…", bundle: .module).foregroundStyle(theme.colors.label2)
                     }
                 } else if macs.isEmpty {
-                    Text("No Macs.").foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
+                    Text("No Macs.", bundle: .module).foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
                 }
                 // Same-name Macs carry their ID tags, as on the Devices page.
                 let sameNames = MacNameDisambiguation(account: store.teams)
@@ -152,7 +152,7 @@ struct TerminalSizingMacsPage: View {
                     }
                 }
             } footer: {
-                Text("How a terminal is sized when this \(CmuxMobileDevice.name) and other devices show it at once. Each Mac keeps its own setting.")
+                Text("How a terminal is sized when this \(CmuxMobileDevice.name) and other devices show it at once. Each Mac keeps its own setting.", bundle: .module)
             }
         }
         .settingsPage("Terminal Size When Shared")
@@ -218,7 +218,7 @@ public struct TerminalConnectedDevicesSheet: View {
                         }
                         .accessibilityIdentifier("sizing.grid")
                     } else {
-                        Text("This Mac doesn't share its terminal size yet.").foregroundStyle(theme.colors.label2)
+                        Text("This Mac doesn't share its terminal size yet.", bundle: .module).foregroundStyle(theme.colors.label2)
                     }
                 }
                 if !presentation.rows.isEmpty {
@@ -232,7 +232,7 @@ public struct TerminalConnectedDevicesSheet: View {
                                 }
                                 Spacer()
                                 if row.setsSize {
-                                    Text("Sets size").font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                    Text("Sets size", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                                 }
                             }
                             .accessibilityElement(children: .combine)
