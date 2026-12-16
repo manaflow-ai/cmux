@@ -5,6 +5,7 @@ use super::*;
 use crate::claude_cloud_auth::cloud_without_route as no_route;
 
 mod legacy_harness_state;
+mod session_settings;
 
 use crate::config::check_preset_args;
 use cmux_json::JsonSet as _;
@@ -94,11 +95,7 @@ impl Hub {
         });
         let mut params = json!({"cwd": meta.cwd, "mcpServers": servers});
         crate::agent_tools::send_person_entry_env(&mut params, entry_env);
-        if meta.harness == crate::config::CLOUD_V2_PROFILE
-            && let Some(mode) = meta.session_env.get(crate::session_env::inference::KEY)
-        {
-            super::merge_mux_meta(&mut params, json!({"inferenceMode": mode}));
-        }
+        session_settings::send_cloud_mode(meta, &mut params);
         if let Some(dirs) = super::additional_dirs::acp_value(meta) {
             params.set(super::additional_dirs::FIELD, dirs);
         }
@@ -306,8 +303,6 @@ impl Hub {
         }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
-        // The session's own env last, over the preset, never expanded: its
-        // values were checked as given (session_env.rs).
         // The Cloud chat proof's model stub on this machine (key_check.rs CI_MODEL_STUB_FILE): the
         // machine's own choice, pointed at the stub, decides the route over the start's.
         let ci_model_stub = crate::key_check::ci_model_stub_base(&home);
@@ -315,15 +310,7 @@ impl Hub {
             tracing::warn!(session = %meta.id, %base, code = "credentials.ci_model_stub", "a CI model stub on this machine's loopback: the start's team route and delivered credential are set aside");
         }
         let requested_claude_team = launch_requires_claude_team(meta) && ci_model_stub.is_none();
-        for (k, v) in &meta.session_env {
-            if k == crate::session_env::inference::KEY
-                || k == crate::session_env::inference::HISTORY
-                || (requested_claude_team && k == "CMUX_CLAUDE_AUTH")
-            {
-                continue;
-            }
-            p.env.insert(k.clone(), v.clone());
-        }
+        session_settings::apply_env(meta, requested_claude_team, &mut p);
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));

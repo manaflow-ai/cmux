@@ -233,6 +233,20 @@ pub struct NewRequest {
     pub priority: Option<String>,
 }
 
+impl NewRequest {
+    /// Side chats and sub-sessions keep the starting Mac's tools answer and the
+    /// history's inference mode. Never copy the rest of the parent's environment.
+    pub(super) fn child_env(
+        parent: &SessionMeta,
+        target: Option<&str>,
+    ) -> std::collections::BTreeMap<String, String> {
+        let env = &parent.session_env;
+        let inherited =
+            crate::session_env::inference::inherited(env, target.unwrap_or(&parent.harness));
+        super::cmux_tools_answer::inherited(inherited, env)
+    }
+}
+
 /// Why the Claude conversation `sid` cannot be resumed on `profile` (None:
 /// it can): it never finished a turn, or the store this profile resumes from
 /// (its CLAUDE_CONFIG_DIR) does not have it.
