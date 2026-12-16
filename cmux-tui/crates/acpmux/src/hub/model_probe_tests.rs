@@ -590,6 +590,71 @@ fn a_background_probe_takes_a_background_cli_slot_and_a_waited_one_none() {
     assert_eq!(super::asker(true), Asker::Person);
 }
 
+/// A launch queued about 25 probes on one background slot; deepseek, muse, grok and muse-code
+/// hung to their 60 s bound, and Antigravity's probe (an 11 s answer) waited 7 minutes. A probe
+/// that hangs now holds the slot only for its startup window (`hold_for_startup`, as the probe
+/// task runs it): the harness queued behind it starts then and answers while the hung one still
+/// waits.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_probe_no_longer_delays_the_next_queued_probe_past_the_startup_window() {
+    use crate::background_cli::{Asker, Gate, hold_for_startup};
+    use std::time::{Duration, Instant};
+    let answers = r#"
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, i = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}
+    elif m == "session/new":
+        result = {"sessionId": "s1", "models": {"availableModels": [{"modelId": "m-fast", "name": "Fast"}], "currentModelId": "m-fast"}}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": result}), flush=True)
+"#;
+    let hub = hub_with_harnesses(json!({
+        // Never answers `initialize`, as a harness hanging on the network does.
+        "hung": {"argv": ["sh", "-c", "exec sleep 30"]},
+        "fast": {"argv": ["python3", "-c", answers]},
+    }));
+    let (hung_profile, fast_profile) = {
+        let cfg = hub.config.read().await;
+        (cfg.harnesses["hung"].clone(), cfg.harnesses["fast"].clone())
+    };
+    let gate: &'static Gate = Box::leak(Box::new(Gate::new(1)));
+    let window = Duration::from_millis(500);
+    let began = Instant::now();
+    let hung = {
+        let hub = hub.clone();
+        let slot = gate.slot(Asker::Background).await;
+        tokio::spawn(async move {
+            tokio::time::timeout(
+                Duration::from_secs(60),
+                hold_for_startup(slot, window, hub.probe_one("hung", &hung_profile)),
+            )
+            .await
+        })
+    };
+    let fast = tokio::time::timeout(Duration::from_secs(20), async {
+        let slot = gate.slot(Asker::Background).await;
+        let started = began.elapsed();
+        let answer = hold_for_startup(slot, window, hub.probe_one("fast", &fast_profile)).await;
+        (started, answer)
+    })
+    .await
+    .expect("the queued probe waited on the hung one");
+    let (started, answer) = fast;
+    assert!(started >= window, "the queued probe started inside the hung one's window");
+    answer.expect("the queued probe answers");
+    assert!(
+        hub.model_lists.acp_list("fast").is_some_and(|l| l.models.iter().any(|(id, _)| id == "m-fast")),
+        "the queued probe's list is kept"
+    );
+    assert!(!hung.is_finished(), "the hung probe still waits, without the slot");
+    hung.abort();
+}
+
 /// A fresh Cloud VM's daemon re-probed every list it served from disk in its first 25 s: two
 /// `opencode acp` at 75 to 88% of a core while the machine's first commands ran. A kept list's
 /// background probe now waits for the first read of the lists, or `KEPT_LIST_PROBE_DEFER`.

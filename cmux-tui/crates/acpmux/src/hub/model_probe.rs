@@ -422,14 +422,20 @@ impl Hub {
                 hub.wait_kept_list_probe(wait).await;
                 // Nobody waits on it: one of the daemon's background CLI slots, shared with the
                 // live lists, the harness check and auto-update (`background_cli`); its 60 s
-                // bound starts then. A refresh someone waits on takes none.
-                let _slot = crate::background_cli::GATE.slot(asker(wait)).await;
+                // bound starts then. A refresh someone waits on takes none. The slot covers the
+                // agent's busy start only (`STARTUP_WINDOW`): a probe still unanswered after it
+                // waits on the network, and must not keep the next harness's probe queued.
+                let slot = crate::background_cli::GATE.slot(asker(wait)).await;
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
                 hub.resolve_launcher(&profile.argv).await;
                 match tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    hub.probe_one_at(&name, &profile, !wait, Some(run.generation())),
+                    crate::background_cli::hold_for_startup(
+                        slot,
+                        crate::background_cli::STARTUP_WINDOW,
+                        hub.probe_one_at(&name, &profile, !wait, Some(run.generation())),
+                    ),
                 )
                 .await
                 {
