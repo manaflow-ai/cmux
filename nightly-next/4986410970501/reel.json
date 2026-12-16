@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "build": "4986410970501",
+  "notes": "notes/4986410970501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 85253,
+      "title": "test: build_class names its own build on the excluded screen-detection crate",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85726,
+      "title": "Browser toolbar: a stored copy of the old default follows the default again, and retired ids are not written back (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/85726/hv-bc6e421682c2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 84785,
+      "title": "cmux next: a pane swap drag always names its drag key",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84785/hv-c87f6e800f60-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 85750,
+      "title": "test(CloudMachineIOTests): a machine op with no answer is timedOut(machineNotAnswering), as #71830 made it (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85840,
+      "title": "Fix device list socket enumeration at scale",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85748,
+      "title": "iOS composers: the bar and keyboard follow the finger when pulled down",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85815,
+      "title": "Release retries can reuse the unsigned app after a helper install failure",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85828,
+      "title": "CMUX-887: pass snapshot params in harness test double",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85842,
+      "title": "Keep the release slice cleanup directory in scope for Bash 3.2 EXIT traps",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85810,
+      "title": "test(acpmux): parity names the fold an unanswered-ask record leaves empty",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85669,
+      "title": "Defer omnibar field editor during launch restore",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85818,
+      "title": "hot-verify: carry the fake agent's data files by its own source, not a kit list",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85723,
+      "title": "test(HomeRulesTests): ops.list starts with ops.classes, as op_names sorts it (swift test base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85812,
+      "title": "CMUX-887: harden typing frame benchmark workspace and drain",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85735,
+      "title": "acpmux: idle daemon CPU — background seals on one low-priority thread, store walk kept across restarts; a take-over holding the socket never gives up",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85820,
+      "title": "Verify each reused cmux-tui slice against its producer before the release build",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85670,
+      "title": "loop: a slot lacking python3 >= 3.10 or a working Xcode reads unhealthy",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85808,
+      "title": "cueval: close the browser windows a scenario leaves before the next one, and save multi-agent forms with their Save button",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85663,
+      "title": "ci: Mac<->cloud runtime pairs hold the Cloud machine channel (RFD 0247)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85654,
+      "title": "mac-move-matrix: bound the job at 130 min and the Mac wait at 30 min",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85436,
+      "title": "acpmux: a Harness Default Claude chat runs the person's saved default mode",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85811,
+      "title": "ci(release): route release Linux control-plane jobs onto deploy pool on attempt 1",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 85806,
+      "title": "loop lease: a lease waits for its own holder's earlier setup instead of refusing busy",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
