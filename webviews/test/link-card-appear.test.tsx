@@ -177,6 +177,61 @@ test("every link's card opens within half a second of a rest on it, and fades in
   }
 });
 
+// The card keeps its anchor while it fades out (LinkHoverCard passes `open`, not a null anchor), so a
+// card that closed must still open again on the next rest on the same link.
+test("a link's card that closed opens again on the next rest on it", async () => {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { UiProvider } = await import("../src/ui/UiProvider");
+  const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { resetPointerRestForTests } = await import("../src/ui/scrollHover");
+  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
+  setPaneLanguage("en");
+  resetPullRequestStore();
+  resetLinkStore();
+  resetPointerRestForTests();
+  setChipHost(async (method) => (method === "pr.inspect" ? full : undefined));
+  const document = dom.window.document;
+  const element = document.getElementById("root")!;
+  const root = createRoot(element);
+  const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  const shown = () => element.querySelector(".cv-link-preview") !== null;
+  const pointer = (target: EventTarget, type: string, x: number, y: number, related?: EventTarget) =>
+    act(async () => {
+      target.dispatchEvent(
+        new dom.window.MouseEvent(type, { bubbles: true, clientX: x, clientY: y, relatedTarget: related as never }),
+      );
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <UiProvider container={element}>
+          <UrlChip href={PR_URL}>{PR_URL}</UrlChip>
+        </UiProvider>,
+      ),
+    );
+    const link = element.querySelector<HTMLElement>("a.cv-chip")!;
+    await pointer(link, "pointerover", 4, 4);
+    await wait(500);
+    expect(shown()).toBe(true);
+    await pointer(link, "pointerout", 200, 200, document.body);
+    await pointer(document.body, "pointermove", 200, 200);
+    await wait(800);
+    expect(shown()).toBe(false);
+    await pointer(document.body, "pointermove", 6, 6);
+    await pointer(link, "pointerover", 6, 6, document.body);
+    await pointer(link, "pointermove", 7, 7);
+    await wait(500);
+    expect(shown()).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    setChipHost(undefined);
+  }
+});
+
 test("a link's card fades in and out on opacity only, and motion off draws it at once", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
