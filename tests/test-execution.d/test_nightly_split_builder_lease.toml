@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_nightly_split_builder_lease.py"
+lane = "linux-guard"

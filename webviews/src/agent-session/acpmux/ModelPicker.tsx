@@ -1689,8 +1689,14 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(statusNote ? { note: statusNote } : {}),
+        // Refresh models also follows a check that answered with no model at all: Antigravity's
+        // `agy` answers an empty list while its keychain read waits on macOS (2026-12-16: the tab
+        // read "No models yet" with nothing to press), and a new check lists them.
         ...(!signInAction &&
-        (status === "unavailable" || (status === "checking" && !shown.length && !more.length)) &&
+        (status === "unavailable" ||
+          ((status === "checking" || (status === undefined && !cloudServed && !ownModelless && !launchSuffix(entry.id))) &&
+            !shown.length &&
+            !more.length)) &&
         catalogRefresh
           ? {
               logIn: refreshCatalog,
@@ -2271,8 +2277,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const chipFace = (
     <>
       {/* One logo left of the model's name (cmux#38053), in its brand colors as the model menu draws it:
-          the harness that runs the chat when another brand makes the model (OpenCode, Antigravity, Grok on
-          Opus), else the model's provider (chipFace.ts `modelFace`). The chip's right-click hides it
+          the harness that runs the chat when another brand makes the model (OpenCode, Grok on Opus),
+          else the model's provider — including pure per-model icons under Antigravity (chipFace.ts `modelFace`). The chip's right-click hides it
           (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
       <span
