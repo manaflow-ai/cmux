@@ -26,6 +26,17 @@
 //! then a hidden tab's, then the least recently used one, whose channel
 //! closes `evicted` (the phone opens it again when it shows the tab).
 //!
+//! `browser {tab, preview: true}` is a preview host: the phone's hidden page for one tab
+//! card's picture (`browser-preview-v1`). It is never a reason to stop another host: the open
+//! is refused `no_room` when every host is taken, a tab that needs room stops a preview host
+//! before any other, and the host is stopped when its channel closes or [`PREVIEW_CAP`] after
+//! it opened, whichever is first, so nothing of a preview stays on the Mac between captures.
+//! One at a time: a second preview host is refused `no_room`, and one starts only once every
+//! host the app was asked to stop has exited (a host takes seconds to quit; the open waits
+//! [`PREVIEW_STOP_WAIT`] for it, then is refused `no_room`), so a row of captures never has
+//! more than one preview host's processes on the Mac.
+//! Its video always rides its channel (never the media lane).
+//!
 //! The phone says which tab it shows (`rb.visibility`, forwarded to the host
 //! too). With `video: "track"` the tab shown last owns the link's media lane:
 //! a newer channel takes the lane, and `rb.visibility` true takes it back
@@ -63,6 +74,17 @@ const INPUT_SERVICE: &str = "input.service";
 /// start on a cold cache takes several seconds).
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// How long a preview host's channel may stay open (a capture takes a second or two; the
+/// phone gives a page ten). Its host is stopped then, whatever the phone does.
+pub const PREVIEW_CAP: Duration = Duration::from_secs(20);
+
+/// How long a preview host's open waits for hosts that are still stopping to exit.
+pub const PREVIEW_STOP_WAIT: Duration = Duration::from_secs(10);
+
+/// A stop the app never reported as done is forgotten after this long (it no longer holds
+/// preview hosts back).
+const STOP_FORGOTTEN: Duration = Duration::from_secs(30);
+
 /// What a launcher starts.
 #[derive(Debug, Clone)]
 pub struct LaunchRequest {
@@ -86,6 +108,10 @@ pub struct RunningHost {
 pub type Launcher =
     Arc<dyn Fn(LaunchRequest) -> BoxFuture<'static, Result<RunningHost, String>> + Send + Sync>;
 
+/// Resolves when a preview host may start: true once every host that was asked to stop has
+/// exited, false when one is still running after the wait.
+pub type PreviewGate = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
 /// Why a viewer's splice ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
@@ -103,6 +129,8 @@ struct Entry {
     /// The phone shows this tab (its viewer's last `rb.visibility`; streams
     /// start shown). Hidden hosts are stopped before shown ones.
     visible: Arc<AtomicBool>,
+    /// A preview host (module docs): stopped before any other, and with its channel.
+    preview: bool,
 }
 
 /// A viewer's hold on a tab's host.
@@ -123,6 +151,8 @@ pub struct BrowserConfig {
     max_tabs: usize,
     hosts: Arc<Mutex<HashMap<String, Entry>>>,
     next_viewer: Arc<std::sync::atomic::AtomicU64>,
+    /// Asked before a preview host starts (None: nothing reports when a stopped host exits).
+    preview_gate: Option<PreviewGate>,
 }
 
 impl std::fmt::Debug for BrowserConfig {
@@ -148,7 +178,20 @@ impl BrowserConfig {
 
     /// `launcher` None refuses every open with `unavailable`.
     pub fn new(launcher: Option<Launcher>, max_tabs: usize) -> Self {
-        Self { launcher, max_tabs: max_tabs.max(1), hosts: Arc::default(), next_viewer: Arc::default() }
+        Self {
+            launcher,
+            max_tabs: max_tabs.max(1),
+            hosts: Arc::default(),
+            next_viewer: Arc::default(),
+            preview_gate: None,
+        }
+    }
+
+    /// Preview hosts start only when `gate` says the hosts asked to stop have exited
+    /// ([`BrowserBroker::preview_gate`]).
+    pub fn with_preview_gate(mut self, gate: PreviewGate) -> Self {
+        self.preview_gate = Some(gate);
+        self
     }
 
     /// Hosts are `exe --serve` processes; each tab's CEF cache lives in
@@ -173,28 +216,51 @@ impl BrowserConfig {
 
     /// The host for `tab`, launched when needed, now owned by a new viewer.
     pub(crate) async fn claim(&self, tab: &str, url: &str) -> Result<Claim, Refusal> {
+        self.claim_as(tab, url, false).await
+    }
+
+    /// A preview host for `tab` (module docs): started only when a host is free, so it stops
+    /// no other; [`Self::release_and_stop`] ends it with its viewer.
+    pub(crate) async fn claim_preview(&self, tab: &str, url: &str) -> Result<Claim, Refusal> {
+        // Waited for before the hosts are locked: a tab that opens meanwhile is not held up.
+        if let Some(gate) = &self.preview_gate
+            && !gate().await
+        {
+            return Err(Refusal::new("no_room", "a browser host on this Mac is still stopping"));
+        }
+        self.claim_as(tab, url, true).await
+    }
+
+    async fn claim_as(&self, tab: &str, url: &str, preview: bool) -> Result<Claim, Refusal> {
         let launcher = self
             .launcher
             .clone()
             .ok_or_else(|| Refusal::new("no_browser_host", "this Mac does not stream browser tabs"))?;
         let mut hosts = self.hosts.lock().await;
         hosts.retain(|_, entry| entry.host.guard.alive());
+        // A preview never takes over a tab's own host, and a tab never a preview's.
+        if hosts.get(tab).is_some_and(|entry| entry.preview != preview) {
+            return Err(Refusal::new("bad_request", "this tab's host is not a preview host"));
+        }
         let launched = !hosts.contains_key(tab);
         if launched {
+            if preview && (hosts.len() >= self.max_tabs || hosts.values().any(|entry| entry.preview)) {
+                return Err(Refusal::new("no_room", "no browser host on this Mac is free for a preview"));
+            }
             while hosts.len() >= self.max_tabs {
-                // Idle hosts go first, then hidden tabs', then the least
-                // recently used: the tab on the phone's screen goes last.
+                // A preview host goes first, then idle hosts, then hidden tabs', then the
+                // least recently used: the tab on the phone's screen goes last.
                 let Some(oldest) = hosts
                     .iter()
                     .min_by_key(|(_, entry)| {
                         let shown = entry.viewer.is_some() && entry.visible.load(Ordering::SeqCst);
-                        (entry.viewer.is_some(), shown, entry.last_used)
+                        (!entry.preview, entry.viewer.is_some(), shown, entry.last_used)
                     })
                     .map(|(tab, _)| tab.clone())
                 else {
                     break;
                 };
-                tracing::info!(tab = oldest, "browser: stopping the least recently used host");
+                tracing::info!(tab = oldest, "browser: stopping a host to make room");
                 if let Some(mut entry) = hosts.remove(&oldest)
                     && let Some((_, viewer)) = entry.viewer.take()
                 {
@@ -206,7 +272,7 @@ impl BrowserConfig {
             tracing::info!(tab, addr = %host.addr, "browser: host started");
             hosts.insert(
                 tab.to_owned(),
-                Entry { host, last_used: Instant::now(), viewer: None, visible: Arc::default() },
+                Entry { host, last_used: Instant::now(), viewer: None, visible: Arc::default(), preview },
             );
         }
         let entry = hosts.get_mut(tab).ok_or_else(|| Refusal::new("unavailable", "browser host vanished"))?;
@@ -232,12 +298,13 @@ impl BrowserConfig {
 
     /// Like [`Self::release`], and stops the host too when `viewer` still owned it: for a host
     /// that must not outlive its viewer (a Cloud desktop holds a VNC session to the machine,
-    /// which keeps it from pausing). A newer viewer's host is left alone.
+    /// which keeps it from pausing; a preview host is one hidden page for one picture). A newer
+    /// viewer's host is left alone.
     pub(crate) async fn release_and_stop(&self, tab: &str, viewer: u64) {
         let mut hosts = self.hosts.lock().await;
         if hosts.get(tab).is_some_and(|entry| entry.viewer.as_ref().is_some_and(|(id, _)| *id == viewer)) {
             hosts.remove(tab);
-            tracing::info!(tab, "surface: host stopped with its last viewer");
+            tracing::info!(tab, "host stopped with its last viewer");
         }
     }
 
@@ -457,10 +524,28 @@ pub async fn serve(
     // A new host starts at a `file:` page only after its file policy is in place:
     // it starts blank, and hostd navigates once the policy is sent.
     let file_page = matches!(crate::browser_policy::classify(&url), crate::browser_policy::Target::File(_));
-    let claim = config.claim(tab, if file_page { "about:blank" } else { &url }).await?;
+    // `preview: true`: a phone's hidden page for one card picture (module docs).
+    let preview = !machine && args.get("preview").and_then(Value::as_bool) == Some(true);
+    let start = if file_page { "about:blank" } else { &url };
+    let claim = match preview {
+        true => config.claim_preview(tab, start).await?,
+        false => config.claim(tab, start).await?,
+    };
     let first = (claim.launched && file_page).then(|| url.clone());
     guard.refresh_view().await;
     let viewer = claim.viewer;
+    if preview {
+        // Stopped with its channel, also when this future is dropped (the link went away).
+        let ended = PreviewEnd { config: config.clone(), tab: tab.to_owned(), viewer };
+        let filter = filter_phone_frame;
+        let spliced = splice(claim, Some(guard), (filter, None), first, peer, sender, receiver, None);
+        let result = match tokio::time::timeout(PREVIEW_CAP, spliced).await {
+            Ok(result) => result,
+            Err(_) => Err(Refusal::new("preview_timeout", "the preview took too long; its host was stopped")),
+        };
+        ended.now().await;
+        return result;
+    }
     // `video: "track"`: the page's video on the link's media lane (a WebRTC
     // track or RTP inside the WireGuard tunnel) when the link has one;
     // otherwise (an older phone, or the lane off) on this channel.
@@ -475,6 +560,33 @@ pub async fn serve(
     let result = splice(claim, Some(guard), (filter, None), first, peer, sender, receiver, track).await;
     config.release(tab, viewer).await;
     result
+}
+
+/// Stops a preview host when its viewer is done: awaited at the end of its splice
+/// ([`PreviewEnd::now`]), and from a task when the splice is dropped instead.
+struct PreviewEnd {
+    config: BrowserConfig,
+    tab: String,
+    viewer: u64,
+}
+
+impl PreviewEnd {
+    async fn now(mut self) {
+        let tab = std::mem::take(&mut self.tab);
+        self.config.release_and_stop(&tab, self.viewer).await;
+    }
+}
+
+impl Drop for PreviewEnd {
+    fn drop(&mut self) {
+        if self.tab.is_empty() {
+            return;
+        }
+        let (config, tab, viewer) = (self.config.clone(), std::mem::take(&mut self.tab), self.viewer);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { config.release_and_stop(&tab, viewer).await });
+        }
+    }
 }
 
 /// Splices a viewer channel to its tab's host (a browser host, or a
@@ -778,6 +890,9 @@ pub struct BrowserBroker {
     next: std::sync::atomic::AtomicU64,
     pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<BrowserAnswer>>>,
     alive: std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    /// Hosts the app was asked to stop and has not reported gone yet (tab, when asked).
+    stopping: std::sync::Mutex<HashMap<String, Instant>>,
+    stopped: tokio::sync::Notify,
 }
 
 impl BrowserBroker {
@@ -819,6 +934,8 @@ impl BrowserBroker {
             next: std::sync::atomic::AtomicU64::new(1),
             pending: std::sync::Mutex::default(),
             alive: std::sync::Mutex::default(),
+            stopping: std::sync::Mutex::default(),
+            stopped: tokio::sync::Notify::new(),
         }
     }
 
@@ -836,6 +953,43 @@ impl BrowserBroker {
         if let Some(flag) = flag {
             flag.store(false, std::sync::atomic::Ordering::SeqCst);
         }
+        let stopped = self.stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(tab);
+        if stopped.is_some() {
+            self.stopped.notify_waiters();
+        }
+    }
+
+    /// Resolves once every host the app was asked to stop has exited (`browser_gone`): true,
+    /// or false when one is still running `within` later.
+    pub async fn stops_done(&self, within: Duration) -> bool {
+        let done = async {
+            loop {
+                let stopped = self.stopped.notified();
+                tokio::pin!(stopped);
+                // Heard from here on: an exit reported between the look and the wait is not missed.
+                stopped.as_mut().enable();
+                {
+                    let mut stopping =
+                        self.stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    stopping.retain(|_, asked| asked.elapsed() < STOP_FORGOTTEN);
+                    if stopping.is_empty() {
+                        return;
+                    }
+                }
+                stopped.await;
+            }
+        };
+        tokio::time::timeout(within, done).await.is_ok()
+    }
+
+    /// The gate of preview hosts ([`BrowserConfig::with_preview_gate`]): the hosts this broker
+    /// asked the app to stop have exited, waited for up to [`PREVIEW_STOP_WAIT`].
+    pub fn preview_gate(self: &Arc<Self>) -> PreviewGate {
+        let broker = Arc::clone(self);
+        Arc::new(move || {
+            let broker = Arc::clone(&broker);
+            Box::pin(async move { broker.stops_done(PREVIEW_STOP_WAIT).await })
+        })
     }
 
     /// A launcher that asks the app.
@@ -899,6 +1053,9 @@ impl Drop for SuppliedGuard {
                 }
             }
             (self.broker.emit)(&(self.broker.stop)(self.tab.clone()));
+            let mut stopping = self.broker.stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            stopping.retain(|_, asked| asked.elapsed() < STOP_FORGOTTEN);
+            stopping.insert(self.tab.clone(), Instant::now());
         }
     }
 }
@@ -1107,6 +1264,17 @@ mod tests {
         drop(pending.await.unwrap().unwrap());
         let stop = events.lock().unwrap()[3].clone();
         assert_eq!(stop, serde_json::json!({"type": "browser_stop", "tab": "s6"}));
+
+        // s6 was asked to stop and is still quitting: a preview host waits for it. s4 exited
+        // by itself and holds nothing back.
+        assert!(!broker.stops_done(Duration::from_millis(20)).await);
+        let gate = broker.preview_gate();
+        let waiting = tokio::spawn(gate());
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        broker.gone("s6");
+        assert!(waiting.await.unwrap(), "the app said the host exited");
+        assert!(broker.stops_done(Duration::ZERO).await);
     }
 
     struct Alive;
@@ -1155,6 +1323,84 @@ mod tests {
         assert_eq!(config.running_tabs().await, vec!["c~vm~team".to_owned()]);
         config.release_and_stop("c~vm~team", second.viewer).await;
         assert!(config.running_tabs().await.is_empty());
+    }
+
+    /// A preview host (one hidden page for a tab card's picture) never costs another host:
+    /// refused when every host is taken, the first to go when a tab needs room, and stopped
+    /// with its viewer.
+    #[tokio::test]
+    async fn a_preview_host_is_refused_when_it_would_stop_another() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 2);
+        let _shown = config.claim("s1", "about:blank").await.unwrap();
+        let left = config.claim("s2", "about:blank").await.unwrap();
+        // s2's viewer left: its host stays idle with the page as the person left it.
+        config.release("s2", left.viewer).await;
+        let refused = config.claim_preview("cardpreview-1", "about:blank").await.err().unwrap();
+        assert_eq!(refused.code, "no_room");
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned(), "s2".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn one_preview_host_at_a_time_and_none_while_a_host_is_still_stopping() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 4);
+        let first = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert_eq!(config.claim_preview("cardpreview-2", "about:blank").await.err().unwrap().code, "no_room");
+        config.release_and_stop("cardpreview-1", first.viewer).await;
+        assert!(config.claim_preview("cardpreview-2", "about:blank").await.is_ok());
+
+        // The app has not said the last stopped host exited: no preview host starts.
+        let held = BrowserConfig::new(Some(fake_launcher()), 4)
+            .with_preview_gate(Arc::new(|| Box::pin(async { false })));
+        assert_eq!(held.claim_preview("cardpreview-1", "about:blank").await.err().unwrap().code, "no_room");
+        assert!(held.running_tabs().await.is_empty());
+        // A tab's own host is never held back.
+        assert!(held.claim("s1", "about:blank").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_needs_room_stops_the_preview_host_first() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 3);
+        let _shown = config.claim("s1", "about:blank").await.unwrap();
+        let left = config.claim("s2", "about:blank").await.unwrap();
+        config.release("s2", left.viewer).await;
+        // The preview is the newest host and has a viewer: by age and use it would go last.
+        let mut preview = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert_eq!(config.running_tabs().await.len(), 3);
+        let _third = config.claim("s3", "about:blank").await.unwrap();
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned(), "s2".to_owned(), "s3".to_owned()]);
+        assert_eq!(preview.stopped.try_recv(), Ok(Stop::Evicted));
+    }
+
+    #[tokio::test]
+    async fn a_preview_host_stops_with_its_viewer_and_tabs_hosts_do_not() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 4);
+        let tab = config.claim("s1", "about:blank").await.unwrap();
+        let preview = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert!(preview.launched);
+        config.release_and_stop("cardpreview-1", preview.viewer).await;
+        config.release("s1", tab.viewer).await;
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned()]);
+        // The next capture starts a host again, and it stops again.
+        let again = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert!(again.launched);
+        // Dropped without its end (the link went away): stopped from a task.
+        drop(PreviewEnd { config: config.clone(), tab: "cardpreview-1".into(), viewer: again.viewer });
+        for _ in 0..100 {
+            if config.running_tabs().await.len() == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(config.running_tabs().await, vec!["s1".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_preview_never_takes_a_tabs_own_host() {
+        let config = BrowserConfig::new(Some(fake_launcher()), 4);
+        let _tab = config.claim("s1", "about:blank").await.unwrap();
+        assert_eq!(config.claim_preview("s1", "about:blank").await.err().unwrap().code, "bad_request");
+        let _preview = config.claim_preview("cardpreview-1", "about:blank").await.unwrap();
+        assert_eq!(config.claim("cardpreview-1", "about:blank").await.err().unwrap().code, "bad_request");
     }
 
     #[tokio::test]

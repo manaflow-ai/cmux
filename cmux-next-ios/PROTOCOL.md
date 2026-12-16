@@ -1716,7 +1716,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   (2026-10-20; before, `replaced`). The phone opens an evicted tab again when
   it is shown (at its current address), and on a new link it opens only the
   tab on screen, never every tab it holds (transport-verify-20261019.md
-  defect 7). `url` must be an allowed address (below; otherwise the channel
+  defect 7). `"preview": true` (a phone only, `browser-preview-v1`, 2026-12-16) asks
+  for a preview host, the hidden page of one card picture, which never costs another
+  host: when the host limit is reached the open closes `no_room` instead of stopping a
+  host, a tab that needs room stops a preview host before any other (its channel closes
+  `evicted`), and hostd stops the host (its processes go and its work folder is removed)
+  when its channel closes, or 20 s after it opened (`preview_timeout`). A preview host
+  is never kept for the next capture: each starts its own, one at a time on the Mac: a
+  second preview host is refused `no_room`, and one starts only once every host the app
+  was asked to stop has exited (`browser_gone`; a host takes seconds to quit), waited
+  for up to 10 s, then `no_room`. Its video always rides the
+  channel, never the media lane, and a preview never takes over a tab's own host nor a
+  tab a preview's (`bad_request`). `url` must be an allowed address (below; otherwise the channel
   closes `bad_request`, or on a Mac before T45 also `forbidden` or
   `not_found`, with the sentence the phone shows as its reason), and a Mac
   with no browser host refuses with `unavailable`.
@@ -2169,6 +2180,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
+| `browser-preview-v1` | hostd `version` | With `browser-stream-v1`: `browser {"preview": true}` is a preview host: refused `no_room` when every host is in use, another preview host runs or a stopped host has not exited yet; stopped first when a tab needs room, and stopped when its channel closes or after 20 s. The phone takes card pictures only from a Mac that says it. |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
