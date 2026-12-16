@@ -22,7 +22,7 @@ struct AccentColorPage: View {
                     }
                 }
             } footer: {
-                Text("Colors Send, armed keys, the Unlock button and other highlights.")
+                Text("Colors Send, armed keys, the Unlock button and other highlights.", bundle: .module)
             }
         }
         .settingsPage("Accent color")
@@ -30,7 +30,7 @@ struct AccentColorPage: View {
 
     /// The Settings row's value: Match Mac, or the chosen accent's name.
     static func title(_ accents: CmuxMobileAccentTheme) -> String {
-        accents.followsMac ? String(localized: "Match Mac") : accents.accent.title
+        accents.followsMac ? String(localized: "Match Mac", bundle: .module) : accents.accent.title
     }
 }
 
@@ -50,7 +50,7 @@ private struct MatchMacRow: View {
                 SettingsIcon("macbook.and.iphone")
                     .foregroundStyle(theme.colors.label)
                     .accessibilityHidden(true)
-                Text("Match Mac")
+                Text("Match Mac", bundle: .module)
                     .font(theme.type.rowTitle)
                     .foregroundStyle(theme.colors.label)
                 Spacer(minLength: 8)

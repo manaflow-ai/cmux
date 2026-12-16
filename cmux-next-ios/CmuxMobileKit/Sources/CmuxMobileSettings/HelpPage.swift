@@ -61,20 +61,20 @@ struct HelpPage: View {
                         codeCopied = true
                         theme.haptics.copy()
                     } label: {
-                        SettingsLabel("Diagnostic code", action: "number", value: codeCopied ? String(localized: "Copied") : code)
+                        SettingsLabel("Diagnostic code", action: "number", value: codeCopied ? String(localized: "Copied", bundle: .module) : code)
                     }
                     .accessibilityIdentifier("settings.diagnostics.code")
                 }
                 CopyLogsRow()
             } header: {
-                Text("Diagnostics")
+                Text("Diagnostics", bundle: .module)
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     DiagnosticsSharingNotice()
                     if !code.isEmpty {
-                        Text("Give the diagnostic code to cmux support so they can find this \(CmuxMobileDevice.name)'s connection report.")
+                        Text("Give the diagnostic code to cmux support so they can find this \(CmuxMobileDevice.name)'s connection report.", bundle: .module)
                     }
-                    Text("Copy Logs puts this app's recent log on the clipboard for a bug report.")
+                    Text("Copy Logs puts this app's recent log on the clipboard for a bug report.", bundle: .module)
                 }
             }
         }
@@ -96,7 +96,7 @@ struct DiagnosticsSharingRow: View {
             }
             .accessibilityIdentifier("settings.diagnostics.share")
         case .always:
-            SettingsLabel(verbatim: title, value: String(localized: "On"))
+            SettingsLabel(verbatim: title, value: String(localized: "On", bundle: .module))
                 .accessibilityIdentifier("settings.diagnostics.share")
         case .none:
             EmptyView()
@@ -110,7 +110,7 @@ struct DiagnosticsSharingNotice: View {
         if sharing != .none {
             VStack(alignment: .leading, spacing: 6) {
                 if sharing == .always {
-                    Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.")
+                    Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.", bundle: .module)
                 }
                 Text(String(localized: "mobile.diagnostics.notice", defaultValue: "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files.", bundle: .module))
                 DiagnosticsSharingPolicyLink()

@@ -264,7 +264,7 @@ extension TerminalChatKeeping {
 extension AgentChatsBackend {
     public func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                                  in workspace: Workspace) async throws -> WorkspaceTab {
-        throw WorkspaceCreationError(String(localized: "This Mac can't open a terminal from iPhone."), isForPerson: true)
+        throw WorkspaceCreationError(String(localized: "This Mac can't open a terminal from iPhone.", bundle: .module), isForPerson: true)
     }
 }
 
@@ -277,8 +277,8 @@ public enum AgentTeamsLaunch: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .claude: String(localized: "Launch Claude Teams")
-        case .codex: String(localized: "Launch Codex Teams")
+        case .claude: String(localized: "Launch Claude Teams", bundle: .module)
+        case .codex: String(localized: "Launch Codex Teams", bundle: .module)
         }
     }
 

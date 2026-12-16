@@ -42,7 +42,7 @@ struct InternalSettingsPage: View {
                 footer
             }
         }
-        .settingsPage(LocalizedStringKey(Self.title))
+        .settingsPage("\(Self.title)")
     }
 
     /// When the choice applies; once it was changed, that it waits for the next launch, in the

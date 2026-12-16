@@ -60,7 +60,7 @@ struct PairCodeScannerSheet: View {
                 ContentUnavailableView {
                     Label("Camera access is off", systemImage: "camera")
                 } description: {
-                    Text("Allow cmux to use the camera in Settings to scan the code on your Mac.")
+                    Text("Allow cmux to use the camera in Settings to scan the code on your Mac.", bundle: .module)
                 } actions: {
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }

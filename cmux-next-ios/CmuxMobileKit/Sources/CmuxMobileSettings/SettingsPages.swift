@@ -22,7 +22,7 @@ extension View {
         }
     }
 
-    func settingsPage(_ title: LocalizedStringKey) -> some View {
+    func settingsPage(_ title: LocalizedStringResource) -> some View {
         listStyle(.insetGrouped)
             // Bold section titles in the label color, as the pages' only structure now that rows carry no
             // icons (Rex's pages: a title over each card, the descriptions inside the rows).
@@ -31,7 +31,7 @@ extension View {
             .scrollContentBackground(.hidden)
             .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
-            .navigationTitle(title)
+            .navigationTitle(Text(verbatim: title.settingsText))
             .navigationBarTitleDisplayMode(.inline)
             #if DEBUG
             .background { SettingsScrollProbe.Attach() }
@@ -84,12 +84,12 @@ struct AccountPage: View {
                     CmuxMobileGutterRow {
                         CmuxSpinner()
                     } content: {
-                        Text("Loading").foregroundStyle(theme.colors.label2)
+                        Text("Loading", bundle: .module).foregroundStyle(theme.colors.label2)
                     }
                 case .failed(let message):
                     SettingsLoadError(message: message) { Task { await loadMethods() } }
                 case .loaded(let list) where list.isEmpty:
-                    Text("No sign-in methods are linked.").foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
+                    Text("No sign-in methods are linked.", bundle: .module).foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
                 case .loaded(let list):
                     ForEach(list) { method in
                         CmuxMobileGutterRow {
@@ -108,7 +108,7 @@ struct AccountPage: View {
                     }
                 }
             } header: {
-                Text("Sign-in methods")
+                Text("Sign-in methods", bundle: .module)
             }
             // Sign out above Delete Account: the same row, confirmation and path as the end of Settings.
             Section {
@@ -127,7 +127,7 @@ struct AccountPage: View {
                         SettingsIcon("trash").accessibilityHidden(true)
                     } content: {
                         HStack {
-                            Text("Delete Account").font(theme.type.rowTitle)
+                            Text("Delete Account", bundle: .module).font(theme.type.rowTitle)
                             if deleting || checkingDeletion {
                                 Spacer()
                                 CmuxSpinner()
@@ -139,7 +139,7 @@ struct AccountPage: View {
                 .disabled(deleting || checkingDeletion)
                 .accessibilityIdentifier("settings.deleteAccount")
             } footer: {
-                Text("Permanently deletes your account and data across all cmux apps.")
+                Text("Permanently deletes your account and data across all cmux apps.", bundle: .module)
             }
         }
         .settingsPage("Account")
@@ -154,9 +154,9 @@ struct AccountPage: View {
             Button("Delete Account", role: .destructive) { Task { await delete() } }
         } message: {
             if CmuxMobileDevice.isPad {
-                Text("Your cmux account is used by every cmux app (Mac, iPhone, iPad and web). Deleting it signs you out everywhere, removes your devices from the cmux service and permanently deletes your account. This can't be undone.")
+                Text("Your cmux account is used by every cmux app (Mac, iPhone, iPad and web). Deleting it signs you out everywhere, removes your devices from the cmux service and permanently deletes your account. This can't be undone.", bundle: .module)
             } else {
-                Text("Your cmux account is used by every cmux app (Mac, iPhone and web). Deleting it signs you out everywhere, removes your Macs and phones from the cmux service and permanently deletes your account. This can't be undone.")
+                Text("Your cmux account is used by every cmux app (Mac, iPhone and web). Deleting it signs you out everywhere, removes your Macs and phones from the cmux service and permanently deletes your account. This can't be undone.", bundle: .module)
             }
         }
         // Deleting the account does not cancel an App Store subscription
@@ -270,14 +270,14 @@ struct TeamPage: View {
                         SettingsTeamAvatar(team: team, size: 28)
                     } content: {
                         HStack {
-                            Text("Color and icon").font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+                            Text("Color and icon", bundle: .module).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
                             Spacer()
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.colors.label3)
                         }
                     }
                 }
             } footer: {
-                Text("Only you see these changes.")
+                Text("Only you see these changes.", bundle: .module)
             }
             Section {
                 switch members {
@@ -285,7 +285,7 @@ struct TeamPage: View {
                     CmuxMobileGutterRow {
                         CmuxSpinner()
                     } content: {
-                        Text("Loading members").foregroundStyle(theme.colors.label2)
+                        Text("Loading members", bundle: .module).foregroundStyle(theme.colors.label2)
                     }
                 case .failed(let message):
                     SettingsLoadError(message: message) { Task { await loadMembers() } }
@@ -298,7 +298,7 @@ struct TeamPage: View {
                                 Text(member.name).font(theme.type.rowTitle)
                                 Spacer()
                                 if member.isYou {
-                                    Text("You").font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                                    Text("You", bundle: .module).font(theme.type.meta).foregroundStyle(theme.colors.label2)
                                 }
                             }
                         }
@@ -306,7 +306,7 @@ struct TeamPage: View {
                     }
                 }
             } header: {
-                Text("Members")
+                Text("Members", bundle: .module)
             }
             // The personal space is just you: nobody to invite.
             if !team.isPersonalSpace {
@@ -317,7 +317,7 @@ struct TeamPage: View {
                 }
             }
         }
-        .settingsPage(LocalizedStringKey(team.name))
+        .settingsPage("\(team.name)")
         .task(id: team.id) { await loadMembers() }
         .cmuxRefreshable { await loadMembers() }
     }
@@ -346,7 +346,7 @@ struct TerminalPage: View {
                 TerminalFontPreview(size: CGFloat(settings.terminalFontSize))
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             } header: {
-                Text("Text")
+                Text("Text", bundle: .module)
             }
             Section {
                 NavigationLink(value: SettingsRoute.terminalSizing) {
@@ -362,13 +362,13 @@ struct TerminalPage: View {
                 }
                 .accessibilityIdentifier("settings.terminalJumpToBottom")
             } header: {
-                Text("Session")
+                Text("Session", bundle: .module)
             }
             Section {
                 Toggle(isOn: $settings.wrapCode) { SettingsLabel("Wrap code and diff lines") }
                 Toggle(isOn: $settings.keyClicks) { SettingsLabel("Key clicks", detail: "Follows the silent switch.") }
             } header: {
-                Text("Code")
+                Text("Code", bundle: .module)
             }
         }
         .settingsPage("Terminal")
@@ -405,7 +405,7 @@ struct TerminalFontPreview: View {
         }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Preview at \(Int(size)) points"))
+        .accessibilityLabel(Text("Preview at \(Int(size)) points", bundle: .module))
         .animation(theme.motion.snap.animation.unlessReduceMotion, value: size)
     }
 
@@ -433,7 +433,7 @@ struct ComposerPage: View {
                 .pickerStyle(.menu)
             } footer: {
                 // The Mac's Toggle Prompt Queueing: Send steers either way, as the Mac's Return does.
-                Text("Send steers the running turn. With Queue, a long press on Send can queue a message for after the turn; with Steer, that steers too.")
+                Text("Send steers the running turn. With Queue, a long press on Send can queue a message for after the turn; with Steer, that steers too.", bundle: .module)
             }
         }
         .settingsPage("Composer")
@@ -482,7 +482,7 @@ struct NotificationsPage: View {
                 .accessibilityIdentifier("settings.notifications.allow")
             } footer: {
                 if !push {
-                    Text("Chief alerts require cmux to stay running.")
+                    Text("Chief alerts require cmux to stay running.", bundle: .module)
                 }
             }
             if push {
@@ -490,7 +490,7 @@ struct NotificationsPage: View {
             } else {
                 Section {
                     // A plain row like the page's others: the note at the row's edge, no icon.
-                    UnbrokenText(String(localized: "Notifications from your Macs need the TestFlight build."))
+                    UnbrokenText(String(localized: "Notifications from your Macs need the TestFlight build.", bundle: .module))
                         .foregroundStyle(theme.colors.label2)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("settings.notifications.macsUnavailable")
@@ -526,9 +526,9 @@ struct NotificationsPage: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
-                Text("Notify me")
+                Text("Notify me", bundle: .module)
             } footer: {
-                if off { Text("Enable notifications in iOS Settings.") }
+                if off { Text("Enable notifications in iOS Settings.", bundle: .module) }
             }
             if !macs.isEmpty {
                 Section {
@@ -540,7 +540,7 @@ struct NotificationsPage: View {
                         .accessibilityIdentifier("settings.notifications.mac.\(mac.id)")
                     }
                 } header: {
-                    Text("Macs")
+                    Text("Macs", bundle: .module)
                 }
             }
             Section {
@@ -601,9 +601,9 @@ struct TransportPage: View {
                 }
             } footer: {
                 if relayAvailable == false {
-                    Text("Relay unavailable. Connections from outside your network may fail. Switching reconnects to your Macs.")
+                    Text("Relay unavailable. Connections from outside your network may fail. Switching reconnects to your Macs.", bundle: .module)
                 } else {
-                    Text("Switching reconnects to your Macs.")
+                    Text("Switching reconnects to your Macs.", bundle: .module)
                 }
             }
             if settings.transport == .tailscale {
@@ -628,9 +628,9 @@ struct TransportPage: View {
                 }
                 .accessibilityIdentifier("settings.transport.agentCLIHybrid")
             } header: {
-                Text("Performance")
+                Text("Performance", bundle: .module)
             } footer: {
-                Text("Ultra mode on Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data. Changes apply at the next connection.")
+                Text("Ultra mode on Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data. Changes apply at the next connection.", bundle: .module)
             }
             #if !DEBUG
             Section {
@@ -669,7 +669,7 @@ struct TransportPage: View {
                 }
                 .accessibilityIdentifier("settings.transport.browserVideoOnChannel")
             } header: {
-                Text("Developer")
+                Text("Developer", bundle: .module)
             }
             #endif
             // Last, below every setting (Aziz, 2026-12-05: "This status section should go at the very last
@@ -677,7 +677,7 @@ struct TransportPage: View {
             // echo; absent with no Mac linked.
             LinkReportSection(store: store)
         }
-        .settingsPage(LocalizedStringKey(Self.title))
+        .settingsPage("\(Self.title)")
         // The link reports the Connection section shows, read once a second only while this page shows.
         .task { await store.followLinkReports() }
         .task(id: settings.transport) {
@@ -699,7 +699,7 @@ struct TransportPage: View {
         Section {
             HStack(spacing: CmuxMobileListColumn.groupedGap) {
                 SettingsIcon("network").foregroundStyle(theme.colors.label).accessibilityHidden(true)
-                Text("Tailscale")
+                Text("Tailscale", bundle: .module)
                     .font(theme.type.rowTitle)
                     .foregroundStyle(theme.colors.label)
                 Spacer(minLength: 8)
@@ -718,7 +718,7 @@ struct TransportPage: View {
                     // The iOS "open another app" row: accent-tinted words, the leave-the-app arrow at the end.
                     HStack(spacing: CmuxMobileListColumn.groupedGap) {
                         SettingsIcon("arrow.up.forward.app").accessibilityHidden(true)
-                        Text("Open Tailscale").font(theme.type.rowTitle)
+                        Text("Open Tailscale", bundle: .module).font(theme.type.rowTitle)
                         Spacer(minLength: 8)
                     }
                     .foregroundStyle(theme.colors.accent)
@@ -731,7 +731,7 @@ struct TransportPage: View {
             }
             .accessibilityIdentifier("settings.transport.tailscale.fallback")
         } header: {
-            Text("Tailscale")
+            Text("Tailscale", bundle: .module)
         } footer: {
             if tailscaleUp {
                 Text(verbatim: String(localized: "mobile.transport.tailscale.footerUp",
@@ -760,12 +760,12 @@ struct TransportDetails: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             if store.macLinkDiagnostics.isEmpty {
-                Text("No active connections.")
+                Text("No active connections.", bundle: .module)
                     .foregroundStyle(theme.colors.label2)
             } else {
                 ForEach(store.macLinkDiagnostics.keys.sorted(), id: \.self) { macID in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: store.teams.lazy.flatMap(\.macs).first(where: { $0.id == macID })?.name ?? String(localized: "Mac"))
+                        Text(verbatim: store.teams.lazy.flatMap(\.macs).first(where: { $0.id == macID })?.name ?? String(localized: "Mac", bundle: .module))
                             .font(theme.type.rowTitle)
                         Text(verbatim: store.macLinkDiagnostics[macID] ?? "")
                             .font(theme.type.meta)
@@ -777,13 +777,13 @@ struct TransportDetails: View {
             }
             #if DEBUG
             if explainsDeveloperOptions {
-                Text("Relay only forces TURN. Block UDP uses TURN over TLS for WireGuard; WebRTC is unchanged. Both reconnect immediately.")
+                Text("Relay only forces TURN. Block UDP uses TURN over TLS for WireGuard; WebRTC is unchanged. Both reconnect immediately.", bundle: .module)
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
-                Text("Proxy only blocks UDP and lets TURN over TLS out only through the system's proxy. Drop WireGuard drops WireGuard over UDP while STUN still answers, as a firewall that inspects packets. Both apply at the next connection.")
+                Text("Proxy only blocks UDP and lets TURN over TLS out only through the system's proxy. Drop WireGuard drops WireGuard over UDP while STUN still answers, as a firewall that inspects packets. Both apply at the next connection.", bundle: .module)
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
-                Text("Browser video on channel skips the media lane at the next connection.")
+                Text("Browser video on channel skips the media lane at the next connection.", bundle: .module)
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.label2)
             }

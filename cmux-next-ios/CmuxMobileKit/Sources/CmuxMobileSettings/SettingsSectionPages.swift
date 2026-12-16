@@ -29,7 +29,7 @@ struct GeneralPage: View {
                 // Rows features register (SettingsFeatureRowCatalog.swift), each in its own file.
                 SettingsFeatureRowList(placement: .general, context: context)
             } header: {
-                Text("Workspaces")
+                Text("Workspaces", bundle: .module)
             }
             Section {
                 Toggle(isOn: $settings.hapticsEnabled) {
@@ -43,7 +43,7 @@ struct GeneralPage: View {
                     .accessibilityIdentifier("settings.longPressMenus")
                 }
             } header: {
-                Text("Touch")
+                Text("Touch", bundle: .module)
             }
         }
         .settingsPage("General")
@@ -65,7 +65,7 @@ struct AppearancePage: View {
                 AppearanceCards(selection: $settings.appearance)
                     .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
             } header: {
-                Text("Theme")
+                Text("Theme", bundle: .module)
             }
             Section {
                 // ask-87d30da8e5: the accent (until one is picked) and the terminals take the Mac's theme;
@@ -81,7 +81,7 @@ struct AppearancePage: View {
                 }
                 .accessibilityIdentifier("settings.accentColor")
             } header: {
-                Text("Color")
+                Text("Color", bundle: .module)
             }
         }
         .settingsPage("Appearance")
@@ -109,7 +109,7 @@ struct PrivacyPage: View {
                 }
                 .accessibilityIdentifier("settings.folderAccess")
             } header: {
-                Text("This iPhone")
+                Text("This iPhone", bundle: .module)
             }
             if HelpPage.currentSharing == .choice {
                 Section {
@@ -166,18 +166,18 @@ struct AboutPage: View {
                 LinkRow("Follow @cmux on X", glyph: .brand("BrandX"), url: "https://x.com/cmux")
                 LinkRow("cmux on GitHub", glyph: .brand("BrandGitHub"), url: "https://github.com/manaflow-ai/cmux")
             } header: {
-                Text("Community")
+                Text("Community", bundle: .module)
             }
             Section {
                 LinkRow("Terms of Use", symbol: "doc.text", url: "https://cmux.com/terms-of-service")
                 LinkRow("Privacy Policy", symbol: "hand.raised", url: "https://cmux.com/privacy-policy")
                 NavigationLink(value: SettingsRoute.acknowledgements) {
                     // An icon like the Legal links beside it, so the card's titles start at one x.
-                    SettingsLabel(verbatim: String(localized: "Acknowledgements"), action: "heart")
+                    SettingsLabel(verbatim: String(localized: "Acknowledgements", bundle: .module), action: "heart")
                 }
                 .accessibilityIdentifier("settings.acknowledgements")
             } header: {
-                Text("Legal")
+                Text("Legal", bundle: .module)
             }
         }
         .settingsPage("About")

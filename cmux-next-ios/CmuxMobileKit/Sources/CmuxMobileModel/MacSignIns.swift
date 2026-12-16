@@ -22,18 +22,18 @@ public enum MacSignInTransfer: String, CaseIterable, Identifiable, Sendable, Cod
 
     public var title: String {
         switch self {
-        case .ask: String(localized: "Ask")
-        case .always: String(localized: "Always Allow")
-        case .never: String(localized: "Never Allow")
+        case .ask: String(localized: "Ask", bundle: .module)
+        case .always: String(localized: "Always Allow", bundle: .module)
+        case .never: String(localized: "Never Allow", bundle: .module)
         }
     }
 
     /// The line under the choice on a Mac's page.
     public var detail: String {
         switch self {
-        case .ask: String(localized: "Each page from this Mac asks before it brings your sign-in.")
-        case .always: String(localized: "Pages from this Mac open signed in, without asking.")
-        case .never: String(localized: "Pages from this Mac open without its sign-ins. What it brought over is removed.")
+        case .ask: String(localized: "Each page from this Mac asks before it brings your sign-in.", bundle: .module)
+        case .always: String(localized: "Pages from this Mac open signed in, without asking.", bundle: .module)
+        case .never: String(localized: "Pages from this Mac open without its sign-ins. What it brought over is removed.", bundle: .module)
         }
     }
 

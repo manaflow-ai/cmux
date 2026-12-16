@@ -235,8 +235,8 @@ public struct TeamAppearanceEditor: View {
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!available)
         .opacity(available ? 1 : 0.35)
-        .accessibilityLabel(Text("Transparent"))
-        .accessibilityHint(available ? Text("Shows the icon with no background.") : Text("Choose a custom icon first."))
+        .accessibilityLabel(Text("Transparent", bundle: .module))
+        .accessibilityHint(available ? Text("Shows the icon with no background.", bundle: .module) : Text("Choose a custom icon first.", bundle: .module))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("teamAppearance.transparent")
     }
@@ -330,7 +330,7 @@ public struct TeamAppearanceEditor: View {
                     .allowsHitTesting(false)
             }
             EmojiCharacterField(text: $customText, isFocused: $customFocused)
-                .accessibilityLabel(Text("Character"))
+                .accessibilityLabel(Text("Character", bundle: .module))
                 .accessibilityValue(Text(verbatim: customText))
                 .accessibilityIdentifier("teamAppearance.character")
         }
