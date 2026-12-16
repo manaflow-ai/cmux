@@ -2,6 +2,7 @@ public import CoreGraphics
 public import Observation
 import Foundation
 public import CmuxNextDesignTokens
+import CmuxAgentBrands
 
 /// Metrics a user may override individually on top of a density preset.
 /// Raw values are the cmux.json keys under `appearance.metrics`.
@@ -217,6 +218,18 @@ public final class DesignSettings {
     /// agent pages get it with the theme (`AgentPaneTheme`) and the sidebar rows redraw (`SidebarTunablesWatch`).
     public var agentSignature = false {
         didSet { if agentSignature != oldValue { ThemeScope.app.store.repaintAll() } }
+    }
+    /// `appearance.officialAgentIcons`: Claude Code and Codex draw their own app marks (Claude Code's
+    /// mascot, the Codex mark) instead of the Claude spark and the OpenAI logo. Off by default (Austin
+    /// 2026-12-15: the Mac keeps the old marks unless a person opts in). It sets
+    /// ``AgentBrandCatalog/officialMarks``, which every native mark resolves through; pages get it through
+    /// ``WebTheme`` (`data-agent-icons`, carried in ``WebTheme/pushInputs``, so a change repaints every page).
+    public var officialAgentIcons = false {
+        didSet {
+            guard officialAgentIcons != oldValue else { return }
+            AgentBrandCatalog.officialMarks = officialAgentIcons
+            ThemeScope.app.store.repaintAll()
+        }
     }
     /// `appearance.backgroundPlacement`: where each picture lies, by picture id; a picture with no
     /// entry is centered and fills (today's look). Every window and pane backdrop observes it

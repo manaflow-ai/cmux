@@ -485,18 +485,18 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "campfire": null,
   "cerebras": "cerebras",
   "chatgpt": "openai",
-  "claude": "claudecode",
-  "claude-code": "claudecode",
+  "claude": "claude",
+  "claude-code": "claude",
   "claude-model": "claude",
-  "claude-sr": "claudecode",
-  "claude_code": "claudecode",
-  "claudecode": "claudecode",
+  "claude-sr": "claude",
+  "claude_code": "claude",
+  "claudecode": "claude",
   "cloudflare": "cloudflare",
   "cmux": "cmux",
   "codebuddy": "codebuddy",
-  "codex": "codex",
-  "codex-acp": "codex",
-  "codex-cli": "codex",
+  "codex": "openai",
+  "codex-acp": "openai",
+  "codex-cli": "openai",
   "copilot": "copilot",
   "copilot-cli": "copilot",
   "cursor": "cursor",
@@ -565,10 +565,23 @@ export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> =
   "zhipu": "zai",
 };
 
+/// Agent and alias ids, lowercased, to the official mark their agent draws while official agent icons
+/// are on (the manifest's `officialBrand`; `agentBrand(agent, true)`).
+export const AGENT_BRAND_OFFICIAL_LOOKUP: Readonly<Record<string, AgentBrandId>> = {
+  "claude": "claudecode",
+  "claude-code": "claudecode",
+  "claude-sr": "claudecode",
+  "claude_code": "claudecode",
+  "claudecode": "claudecode",
+  "codex": "codex",
+  "codex-acp": "codex",
+  "codex-cli": "codex",
+};
+
 /// The agents and harnesses cmux supports, with their display names.
-export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: AgentBrandId | null }[] = [
-  { id: "claude", name: "Claude Code", brand: "claudecode" },
-  { id: "codex", name: "Codex", brand: "codex" },
+export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: AgentBrandId | null; officialBrand?: AgentBrandId }[] = [
+  { id: "claude", name: "Claude Code", brand: "claude", officialBrand: "claudecode" },
+  { id: "codex", name: "Codex", brand: "openai", officialBrand: "codex" },
   { id: "chatgpt", name: "ChatGPT", brand: "openai" },
   { id: "opencode", name: "OpenCode", brand: "opencode" },
   { id: "pi", name: "Pi", brand: "pi" },
@@ -599,11 +612,11 @@ export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: Agent
 
 /// Inputs and the brand they must resolve to; shared with the Swift resolver's tests.
 export const AGENT_BRAND_RESOLUTION_CASES: readonly (readonly [input: string, brand: AgentBrandId | null])[] = [
-  ["Claude", "claudecode"],
-  ["  claude-code ", "claudecode"],
-  ["acp:claude", "claudecode"],
-  ["/usr/local/bin/codex", "codex"],
-  ["codex-acp", "codex"],
+  ["Claude", "claude"],
+  ["  claude-code ", "claude"],
+  ["acp:claude", "claude"],
+  ["/usr/local/bin/codex", "openai"],
+  ["codex-acp", "openai"],
   ["cursor-agent", "cursor"],
   ["hermes-agent", "hermes"],
   ["oh-my-pi", "omp"],
@@ -631,6 +644,23 @@ export const AGENT_BRAND_RESOLUTION_CASES: readonly (readonly [input: string, br
   ["", null],
 ];
 
+/// Inputs and the brand they must resolve to while official agent icons are on; shared with the Swift
+/// resolver's tests.
+export const AGENT_BRAND_OFFICIAL_RESOLUTION_CASES: readonly (readonly [input: string, brand: AgentBrandId | null])[] = [
+  ["Claude", "claudecode"],
+  ["  claude-code ", "claudecode"],
+  ["acp:claude", "claudecode"],
+  ["claudecode", "claudecode"],
+  ["/usr/local/bin/codex", "codex"],
+  ["codex-acp", "codex"],
+  ["claude-model", "claude"],
+  ["anthropic", "anthropic"],
+  ["openai", "openai"],
+  ["chatgpt", "openai"],
+  ["cursor-agent", "cursor"],
+  ["campfire", null],
+];
+
 /// The ids an agent string may be known by, most specific first. Must match
 /// AgentBrandCatalog.candidates in Packages/Shared/CmuxAgentBrands (both run
 /// AGENT_BRAND_RESOLUTION_CASES).
@@ -651,16 +681,19 @@ function candidates(raw: string): string[] {
 
 /// The brand for an agent, harness, alias, binary path or provider id ("claude-sr",
 /// "acp:claude", "/usr/local/bin/codex", "xai"), or undefined when it has no mark. The
-/// first candidate the catalog knows decides, including ids known to have no mark.
-export function agentBrand(agent: string | undefined): AgentBrandId | undefined {
+/// first candidate the catalog knows decides, including ids known to have no mark. With
+/// `official`, an agent with an official mark draws it (AGENT_BRAND_OFFICIAL_LOOKUP).
+export function agentBrand(agent: string | undefined, official = false): AgentBrandId | undefined {
   if (!agent) return undefined;
-  for (const candidate of candidates(agent))
+  for (const candidate of candidates(agent)) {
+    if (official && Object.hasOwn(AGENT_BRAND_OFFICIAL_LOOKUP, candidate)) return AGENT_BRAND_OFFICIAL_LOOKUP[candidate];
     if (Object.hasOwn(AGENT_BRAND_LOOKUP, candidate)) return AGENT_BRAND_LOOKUP[candidate] ?? undefined;
+  }
   return undefined;
 }
 
-/// The mark to draw for an agent id, or undefined for the generic glyph.
-export function agentBrandSpec(agent: string | undefined): AgentBrandSpec | undefined {
-  const brand = agentBrand(agent);
+/// The mark to draw for an agent id, or undefined for the generic glyph (`official` as agentBrand's).
+export function agentBrandSpec(agent: string | undefined, official = false): AgentBrandSpec | undefined {
+  const brand = agentBrand(agent, official);
   return brand ? AGENT_BRANDS[brand] : undefined;
 }

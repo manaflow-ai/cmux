@@ -297,6 +297,7 @@ pub fn change_effects(key: &str, old: &Value, new: &Value, state: &Value) -> Vec
         "wallpaperLighting" if changed => vec![WallpaperLighting],
         // :215, :387, :392, :466, :471, :481, :486, :495
         "agentSignature"
+        | "officialAgentIcons"
         | "terminalConfigFontFamilies"
         | "themeSlots"
         | "titleAreaContrast"

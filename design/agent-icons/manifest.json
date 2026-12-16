@@ -1,5 +1,5 @@
 {
-  "about": "Brand marks for the coding agents, harnesses and model providers cmux supports. svg/<brand>.svg is the monochrome mark (currentColor); `color` says how the brand style paints it; `import` is the recipe scripts/agent-icons/import.py re-imports it from. scripts/agent-icons/generate.py turns this file into the Swift catalog (Packages/Shared/CmuxAgentBrands) and the TS module (webviews/src/agent-session/shared/agentBrands.generated.ts); --check fails when they drift. Each mark is the owner's trademark and identifies the agent or provider a session uses; it implies no endorsement. Path data is the owner's artwork, minimized with svgo (merged paths, rounded coordinates); nothing is redrawn.",
+  "about": "Brand marks for the coding agents, harnesses and model providers cmux supports. svg/<brand>.svg is the monochrome mark (currentColor); `color` says how the brand style paints it; `import` is the recipe scripts/agent-icons/import.py re-imports it from. scripts/agent-icons/generate.py turns this file into the Swift catalog (Packages/Shared/CmuxAgentBrands) and the TS module (webviews/src/agent-session/shared/agentBrands.generated.ts); --check fails when they drift. An agent's `officialBrand` is the mark it draws instead while official agent icons are on (the Mac's appearance.officialAgentIcons, off by default; always on in the iPhone app); `officialResolutionCases` hold the ids and what they resolve to then. Each mark is the owner's trademark and identifies the agent or provider a session uses; it implies no endorsement. Path data is the owner's artwork, minimized with svgo (merged paths, rounded coordinates); nothing is redrawn.",
   "retrieved": "2026-10-04",
   "sizeBudgetBytes": 4096,
   "brands": [
@@ -1616,7 +1616,8 @@
     {
       "id": "claude",
       "name": "Claude Code",
-      "brand": "claudecode",
+      "brand": "claude",
+      "officialBrand": "claudecode",
       "aliases": [
         "claude-code",
         "claude_code",
@@ -1627,7 +1628,8 @@
     {
       "id": "codex",
       "name": "Codex",
-      "brand": "codex",
+      "brand": "openai",
+      "officialBrand": "codex",
       "aliases": [
         "codex-acp",
         "codex-cli"
@@ -1844,7 +1846,7 @@
     {
       "id": "claude-model",
       "brand": "claude",
-      "note": "A Claude model's own mark (the spark), for a line that draws its model's maker: the id claude is Claude Code's."
+      "note": "A Claude model's own mark (the spark), for a line that draws its model's maker: the id claude is the agent Claude Code, which draws Claude Code's mark while official agent icons are on (officialBrand)."
     },
     {
       "id": "openai",
@@ -1907,23 +1909,23 @@
   "resolutionCases": [
     [
       "Claude",
-      "claudecode"
+      "claude"
     ],
     [
       "  claude-code ",
-      "claudecode"
+      "claude"
     ],
     [
       "acp:claude",
-      "claudecode"
+      "claude"
     ],
     [
       "/usr/local/bin/codex",
-      "codex"
+      "openai"
     ],
     [
       "codex-acp",
-      "codex"
+      "openai"
     ],
     [
       "cursor-agent",
@@ -2025,5 +2027,19 @@
       "",
       null
     ]
+  ],
+  "officialResolutionCases": [
+    ["Claude", "claudecode"],
+    ["  claude-code ", "claudecode"],
+    ["acp:claude", "claudecode"],
+    ["claudecode", "claudecode"],
+    ["/usr/local/bin/codex", "codex"],
+    ["codex-acp", "codex"],
+    ["claude-model", "claude"],
+    ["anthropic", "anthropic"],
+    ["openai", "openai"],
+    ["chatgpt", "openai"],
+    ["cursor-agent", "cursor"],
+    ["campfire", null]
   ]
 }

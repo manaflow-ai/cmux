@@ -79,6 +79,10 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// empty for the system font. The bootstrap script puts it in its own `:root` rule, under the
     /// page's inline styles, so a chat Interface Font the person picked still wins in the chat.
     public let appFont: String
+    /// `appearance.officialAgentIcons` (``DesignSettings/officialAgentIcons``): `data-agent-icons="official"`
+    /// on `<html>` while on, under which every page's agent marks draw Claude Code's and Codex's own app marks
+    /// (webviews shared/officialAgentIcons.ts). Off sends no `agentIcons` key and the attribute goes.
+    public let officialAgentIcons: Bool
 
     /// The terminal colors a page highlights code with: the scope's opaque background and
     /// readable foreground, and its ANSI palette as the theme names it (the page lifts each
@@ -262,6 +266,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         wallpaperLight = BackdropImageStore.shared.light.pageStyle != nil
         experiments = DesignSettings.shared.pageExperiments
         appFont = Self.appFontStack(DesignSettings.shared.appFont)
+        officialAgentIcons = DesignSettings.shared.officialAgentIcons
     }
 
     /// The system UI stack every page's `--font-ui` holds by default (schemas/type-scale/ui-font-pin.json).
@@ -309,6 +314,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         if !slots.isEmpty { object["slots"] = slots }
         if wallpaperLight { object["wallpaperLight"] = true }
         if !experiments.isEmpty { object["experiments"] = experiments }
+        if officialAgentIcons { object["agentIcons"] = "official" }
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return "{}" }
         return json
@@ -488,6 +494,9 @@ public nonisolated struct WebTheme: Equatable, Sendable {
           else if (payload.glassLevels) root.removeAttribute('data-glass-levels');
           if (payload.fontSmoothing) root.setAttribute('data-cmux-font-smoothing', payload.fontSmoothing);
           root.toggleAttribute('data-wallpaper-light', !!payload.wallpaperLight);
+          // appearance.officialAgentIcons: agent marks draw Claude Code's and Codex's own app marks.
+          if (payload.agentIcons === 'official') root.setAttribute('data-agent-icons', 'official');
+          else root.removeAttribute('data-agent-icons');
           // appearance.appFont: one :root rule over the page's own --font-ui (desktop.css), under its
           // inline styles (a chat Interface Font the person picked). Empty: the page's own.
           var appFont = typeof payload.appFont === 'string' ? payload.appFont : '';
@@ -600,6 +609,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     }
 
     /// The inputs of the page theme that no theme change pushes: `appearance.borders`, `appearance.fontSmoothing`, `appearance.appFont`,
+    /// `appearance.officialAgentIcons`,
     /// `appearance.liquidGlass`, `appearance.previousGlass`, the divider
     /// strength (`--cmux-chrome-divider`), the menu look (`appearance.menu.*`), the title area's tone and contrast and the chrome shade they
     /// make (`--cmux-sidebar-surface`, `--cmux-chrome-tone`, `--cmux-folder-fill`). The app repaints
@@ -607,7 +617,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     @MainActor
     public static var pushInputs: [String] {
         let design = DesignSettings.shared
-        return [Borders.current.mode.rawValue, design.fontSmoothing.rawValue, design.appFont ?? "", "\(design.liquidGlass)", "\(design.previousGlass)", "\(design.menuLook)", "\(ChromeTunables.dividerStrength.value)", design.effectiveTitleAreaTone.rawValue,
+        return [Borders.current.mode.rawValue, design.fontSmoothing.rawValue, design.appFont ?? "", "\(design.officialAgentIcons)", "\(design.liquidGlass)", "\(design.previousGlass)", "\(design.menuLook)", "\(ChromeTunables.dividerStrength.value)", design.effectiveTitleAreaTone.rawValue,
                 "\(design.titleAreaContrast)", CornerFlush.current.rawValue, TabLayoutStyle.current.rawValue,
                 "\(Metrics.mainPaneChromeShade(isDark: false, frosted: false))", "\(Metrics.mainPaneChromeShade(isDark: true, frosted: false))",
                 "\(Metrics.mainPaneChromeShade(isDark: false, frosted: true))", "\(Metrics.mainPaneChromeShade(isDark: true, frosted: true))"]

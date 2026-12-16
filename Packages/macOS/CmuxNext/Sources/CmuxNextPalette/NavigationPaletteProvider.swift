@@ -1,3 +1,4 @@
+import CmuxAgentBrands
 import CmuxNextActions
 import Foundation
 
@@ -115,7 +116,8 @@ public final class NavigationPaletteProvider: PaletteProvider {
                 id: entry.itemID, title: entry.title.isEmpty ? PaletteStrings.tabSearchUntitled : entry.title,
                 subtitle: parts.isEmpty ? nil : parts.joined(separator: " · "),
                 accessory: PaletteStrings.kindWithState(kindLabel(kind), state: entry.isCurrent ? PaletteStrings.current : nil),
-                symbol: symbol(kind), brand: entry.agent, section: TabPaletteProvider.section,
+                // The agent's mark as the catalog resolves it, so official agent icons switch it (an id is not a brand: `codex`).
+                symbol: symbol(kind), brand: entry.agent.flatMap { AgentBrandCatalog.brand(for: $0)?.rawValue }, section: TabPaletteProvider.section,
                 keywords: [PaletteStrings.tabKeyword, entry.url, entry.cwd, entry.agent].compactMap { $0 } + sessionWords(entry.sessionID)
                     + entry.keywords,
                 primary: open, secondary: copySession(entry.sessionID), frecencyKey: entry.itemID, rankBias: tabBias + recencyBoost)

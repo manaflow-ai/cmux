@@ -569,18 +569,18 @@ test("the picker uses the held family's setup action and withdraws the original 
   expect(setupConnect({ family: "gemini" }, false, run)).toBeUndefined();
   const waiting = setupConnect({ family: "claude" }, true, run, () => void cancelled++)!;
   expect(waiting.progress).toEqual({ phase: "signing_in", error: null });
-  await waiting.begin?.("claudecode");
+  await waiting.begin?.("claude");
   expect(ran).toEqual([]);
   waiting.cancel?.();
   expect(cancelled).toBe(1);
   const claude = setupConnect({ family: "claude" }, false, run)!;
-  expect(claude.brands).toEqual(["claudecode"]);
+  expect(claude.brands).toEqual(["claude"]);
   expect(claude.begin).toBeUndefined();
-  claude.open?.("claudecode");
+  claude.open?.("claude");
   const codex = setupConnect({ family: "codex" }, false, run)!;
-  expect(codex.brands).toEqual(["codex"]);
+  expect(codex.brands).toEqual(["openai"]);
   expect(codex.begin).toBeUndefined();
-  codex.open?.("codex");
+  codex.open?.("openai");
   expect(ran).toEqual(["openSettings", "openSettings"]);
 });
 

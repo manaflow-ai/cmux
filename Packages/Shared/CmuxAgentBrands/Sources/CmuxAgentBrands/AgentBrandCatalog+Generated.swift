@@ -684,18 +684,18 @@ extension AgentBrandCatalog {
         "campfire": nil,
         "cerebras": .cerebras,
         "chatgpt": .openai,
-        "claude": .claudecode,
-        "claude-code": .claudecode,
+        "claude": .claude,
+        "claude-code": .claude,
         "claude-model": .claude,
-        "claude-sr": .claudecode,
-        "claude_code": .claudecode,
-        "claudecode": .claudecode,
+        "claude-sr": .claude,
+        "claude_code": .claude,
+        "claudecode": .claude,
         "cloudflare": .cloudflare,
         "cmux": .cmux,
         "codebuddy": .codebuddy,
-        "codex": .codex,
-        "codex-acp": .codex,
-        "codex-cli": .codex,
+        "codex": .openai,
+        "codex-acp": .openai,
+        "codex-cli": .openai,
         "copilot": .copilot,
         "copilot-cli": .copilot,
         "cursor": .cursor,
@@ -764,10 +764,23 @@ extension AgentBrandCatalog {
         "zhipu": .zai,
     ]
 
+    /// Agent and alias ids, lowercased, to the official mark their agent draws while official agent
+    /// icons are on (``officialMarks``; the manifest's `officialBrand`).
+    static let officialLookup: [String: AgentBrandID] = [
+        "claude": .claudecode,
+        "claude-code": .claudecode,
+        "claude-sr": .claudecode,
+        "claude_code": .claudecode,
+        "claudecode": .claudecode,
+        "codex": .codex,
+        "codex-acp": .codex,
+        "codex-cli": .codex,
+    ]
+
     /// The agents and harnesses cmux supports, with their display names.
     public static let agents: [AgentDescriptor] = [
-        AgentDescriptor(id: "claude", name: "Claude Code", brand: .claudecode),
-        AgentDescriptor(id: "codex", name: "Codex", brand: .codex),
+        AgentDescriptor(id: "claude", name: "Claude Code", brand: .claude, officialBrand: .claudecode),
+        AgentDescriptor(id: "codex", name: "Codex", brand: .openai, officialBrand: .codex),
         AgentDescriptor(id: "chatgpt", name: "ChatGPT", brand: .openai),
         AgentDescriptor(id: "opencode", name: "OpenCode", brand: .opencode),
         AgentDescriptor(id: "pi", name: "Pi", brand: .pi),
@@ -798,11 +811,11 @@ extension AgentBrandCatalog {
 
     /// Inputs and the brand they must resolve to; shared with the TypeScript resolver's tests.
     public static let resolutionCases: [(input: String, brand: AgentBrandID?)] = [
-        ("Claude", .claudecode),
-        ("  claude-code ", .claudecode),
-        ("acp:claude", .claudecode),
-        ("/usr/local/bin/codex", .codex),
-        ("codex-acp", .codex),
+        ("Claude", .claude),
+        ("  claude-code ", .claude),
+        ("acp:claude", .claude),
+        ("/usr/local/bin/codex", .openai),
+        ("codex-acp", .openai),
         ("cursor-agent", .cursor),
         ("hermes-agent", .hermes),
         ("oh-my-pi", .omp),
@@ -828,5 +841,22 @@ extension AgentBrandCatalog {
         ("campfire", nil),
         ("piper", nil),
         ("", nil),
+    ]
+
+    /// Inputs and the brand they must resolve to while official agent icons are on; shared with the
+    /// TypeScript resolver's tests.
+    public static let officialResolutionCases: [(input: String, brand: AgentBrandID?)] = [
+        ("Claude", .claudecode),
+        ("  claude-code ", .claudecode),
+        ("acp:claude", .claudecode),
+        ("claudecode", .claudecode),
+        ("/usr/local/bin/codex", .codex),
+        ("codex-acp", .codex),
+        ("claude-model", .claude),
+        ("anthropic", .anthropic),
+        ("openai", .openai),
+        ("chatgpt", .openai),
+        ("cursor-agent", .cursor),
+        ("campfire", nil),
     ]
 }

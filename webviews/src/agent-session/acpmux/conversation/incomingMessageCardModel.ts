@@ -17,10 +17,11 @@ const MODEL_MAKERS: readonly (readonly [RegExp, string])[] = [
   [/^(gpt|o\d|chatgpt|codex)\b/, "openai"],
 ];
 
-/// A model draws its maker's mark, not an agent's: an id the catalog reads as Claude Code or Codex
-/// ("claude-opus-5-5", "codex-mini") is a Claude model (the spark, `claude-model`; the id `claude`
-/// is Claude Code's) or OpenAI's.
-const MAKER_OF_AGENT_MARK: Readonly<Record<string, string>> = { claudecode: "claude-model", codex: "openai" };
+/// A model draws its maker's mark, not an agent's: an id the catalog reads as Claude Code
+/// ("claude-opus-5-5") is a Claude model, drawn as `claude-model` (the spark), because the id `claude`
+/// is the agent, which draws Claude Code's mark while official agent icons are on. A Codex id
+/// ("codex-mini") already reads as OpenAI's.
+const MAKER_OF_AGENT_MARK: Readonly<Record<string, string>> = { claude: "claude-model" };
 
 /// The mark of the model a sender runs (the listed chat's, else the one the message names), for a
 /// sender whose harness has no mark: a model id ("claude-opus-5-5", "gpt-6.1-sol",

@@ -547,6 +547,17 @@
           ]
         },
         {
+          "id": "agent-icons",
+          "title": "Agent Icons",
+          "rows": [
+            {
+              "key": "appearance.officialAgentIcons",
+              "title": "Official agent icons",
+              "summary": "Show the Codex and Claude Code app icons for those agents."
+            }
+          ]
+        },
+        {
           "id": "motion-cut",
           "title": "Motion",
           "rows": [

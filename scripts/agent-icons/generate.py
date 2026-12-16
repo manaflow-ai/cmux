@@ -198,19 +198,35 @@ def load():
             raise SourceError(f"{where}: {key!r} maps to both {lookup[key]!r} and {brand!r}")
         lookup[key] = brand
 
+    # An agent's `officialBrand`: the mark its ids draw instead while official agent icons are on
+    # (the Mac's appearance.officialAgentIcons; the iPhone app always). Only the agent's own id and
+    # aliases switch, so a provider id that shares the default brand (`claude-model`, `openai`) keeps it.
+    official = {}
     agents = []
     for agent in manifest["agents"]:
         add(agent["id"], agent["brand"], f"agent {agent['id']}")
         for alias in agent["aliases"]:
             add(alias, agent["brand"], f"agent {agent['id']} alias")
-        agents.append({"id": agent["id"], "name": agent["name"], "brand": agent["brand"]})
+        official_brand = agent.get("officialBrand")
+        if official_brand is not None:
+            if official_brand not in seen:
+                raise SourceError(f"agent {agent['id']}: unknown officialBrand {official_brand!r}")
+            if official_brand == agent["brand"]:
+                raise SourceError(f"agent {agent['id']}: officialBrand is its brand; leave it out")
+            for key in [agent["id"], *agent["aliases"]]:
+                official[key.strip().lower()] = official_brand
+        agents.append({"id": agent["id"], "name": agent["name"], "brand": agent["brand"], "officialBrand": official_brand})
     for provider in manifest["providers"]:
         add(provider["id"], provider["brand"], f"provider {provider['id']}")
     for bid in seen:
         if bid not in lookup:
             add(bid, bid, f"brand {bid}")
     cases = [[c[0], c[1]] for c in manifest["resolutionCases"]]
-    return brands, agents, dict(sorted(lookup.items())), cases, sizes
+    official_cases = [[c[0], c[1]] for c in manifest.get("officialResolutionCases", [])]
+    for inp, brand in official_cases:
+        if brand is not None and brand not in seen:
+            raise SourceError(f"officialResolutionCases: unknown brand {brand!r} for {inp!r}")
+    return brands, agents, dict(sorted(lookup.items())), dict(sorted(official.items())), cases, official_cases, sizes
 
 
 # MARK: Swift
@@ -236,7 +252,7 @@ def swift_member(bid):
     return bid if bid.isidentifier() else "`" + bid + "`"
 
 
-def swift(brands, agents, lookup, cases):
+def swift(brands, agents, lookup, official, cases, official_cases):
     lines = [f"// {HEADER}", "// swiftlint:disable all", "", "extension AgentBrandID {"]
     lines.append("    /// Every brand with a mark, in manifest order.")
     lines.append("    public static let allCases: [AgentBrandID] = [" + ", ".join("." + swift_member(b["id"]) for b in brands) + "]")
@@ -292,13 +308,24 @@ def swift(brands, agents, lookup, cases):
               "    static let lookup: [String: AgentBrandID?] = ["]
     for key, brand in lookup.items():
         lines.append(f"        {swift_str(key)}: " + (f".{swift_member(brand)}" if brand else "nil") + ",")
+    lines += ["    ]", "", "    /// Agent and alias ids, lowercased, to the official mark their agent draws while official agent",
+              "    /// icons are on (``officialMarks``; the manifest's `officialBrand`).",
+              "    static let officialLookup: [String: AgentBrandID] = ["]
+    for key, brand in official.items():
+        lines.append(f"        {swift_str(key)}: .{swift_member(brand)},")
     lines += ["    ]", "", "    /// The agents and harnesses cmux supports, with their display names.",
               "    public static let agents: [AgentDescriptor] = ["]
     for a in agents:
-        lines.append(f"        AgentDescriptor(id: {swift_str(a['id'])}, name: {swift_str(a['name'])}, brand: " + (f".{swift_member(a['brand'])}" if a["brand"] else "nil") + "),")
+        extra = f", officialBrand: .{swift_member(a['officialBrand'])}" if a.get("officialBrand") else ""
+        lines.append(f"        AgentDescriptor(id: {swift_str(a['id'])}, name: {swift_str(a['name'])}, brand: " + (f".{swift_member(a['brand'])}" if a["brand"] else "nil") + extra + "),")
     lines += ["    ]", "", "    /// Inputs and the brand they must resolve to; shared with the TypeScript resolver's tests.",
               "    public static let resolutionCases: [(input: String, brand: AgentBrandID?)] = ["]
     for inp, brand in cases:
+        lines.append(f"        ({swift_str(inp)}, " + (f".{swift_member(brand)}" if brand else "nil") + "),")
+    lines += ["    ]", "", "    /// Inputs and the brand they must resolve to while official agent icons are on; shared with the",
+              "    /// TypeScript resolver's tests.",
+              "    public static let officialResolutionCases: [(input: String, brand: AgentBrandID?)] = ["]
+    for inp, brand in official_cases:
         lines.append(f"        ({swift_str(inp)}, " + (f".{swift_member(brand)}" if brand else "nil") + "),")
     lines += ["    ]", "}", ""]
     return "\n".join(lines)
@@ -307,7 +334,7 @@ def swift(brands, agents, lookup, cases):
 # MARK: TypeScript
 
 
-def ts(brands, agents, lookup, cases):
+def ts(brands, agents, lookup, official, cases, official_cases):
     def tone_ts(t):
         return json.dumps(t[0]) if t[0] == t[1] else f"[{json.dumps(t[0])}, {json.dumps(t[1])}]"
 
@@ -377,13 +404,25 @@ def ts(brands, agents, lookup, cases):
             "export const AGENT_BRAND_LOOKUP: Readonly<Record<string, AgentBrandId | null>> = {"]
     for key, brand in lookup.items():
         out.append(f"  {json.dumps(key)}: {json.dumps(brand)},")
+    out += ["};", "",
+            "/// Agent and alias ids, lowercased, to the official mark their agent draws while official agent icons",
+            "/// are on (the manifest's `officialBrand`; `agentBrand(agent, true)`).",
+            "export const AGENT_BRAND_OFFICIAL_LOOKUP: Readonly<Record<string, AgentBrandId>> = {"]
+    for key, brand in official.items():
+        out.append(f"  {json.dumps(key)}: {json.dumps(brand)},")
     out += ["};", "", "/// The agents and harnesses cmux supports, with their display names.",
-            "export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: AgentBrandId | null }[] = ["]
+            "export const SUPPORTED_AGENTS: readonly { id: string; name: string; brand: AgentBrandId | null; officialBrand?: AgentBrandId }[] = ["]
     for a in agents:
-        out.append(f"  {{ id: {json.dumps(a['id'])}, name: {json.dumps(a['name'])}, brand: {json.dumps(a['brand'])} }},")
+        extra = f", officialBrand: {json.dumps(a['officialBrand'])}" if a.get("officialBrand") else ""
+        out.append(f"  {{ id: {json.dumps(a['id'])}, name: {json.dumps(a['name'])}, brand: {json.dumps(a['brand'])}{extra} }},")
     out += ["];", "", "/// Inputs and the brand they must resolve to; shared with the Swift resolver's tests.",
             "export const AGENT_BRAND_RESOLUTION_CASES: readonly (readonly [input: string, brand: AgentBrandId | null])[] = ["]
     for inp, brand in cases:
+        out.append(f"  [{json.dumps(inp)}, {json.dumps(brand)}],")
+    out += ["];", "", "/// Inputs and the brand they must resolve to while official agent icons are on; shared with the Swift",
+            "/// resolver's tests.",
+            "export const AGENT_BRAND_OFFICIAL_RESOLUTION_CASES: readonly (readonly [input: string, brand: AgentBrandId | null])[] = ["]
+    for inp, brand in official_cases:
         out.append(f"  [{json.dumps(inp)}, {json.dumps(brand)}],")
     out += ["];", "", TS_RESOLVER]
     return "\n".join(out)
@@ -409,17 +448,20 @@ function candidates(raw: string): string[] {
 
 /// The brand for an agent, harness, alias, binary path or provider id ("claude-sr",
 /// "acp:claude", "/usr/local/bin/codex", "xai"), or undefined when it has no mark. The
-/// first candidate the catalog knows decides, including ids known to have no mark.
-export function agentBrand(agent: string | undefined): AgentBrandId | undefined {
+/// first candidate the catalog knows decides, including ids known to have no mark. With
+/// `official`, an agent with an official mark draws it (AGENT_BRAND_OFFICIAL_LOOKUP).
+export function agentBrand(agent: string | undefined, official = false): AgentBrandId | undefined {
   if (!agent) return undefined;
-  for (const candidate of candidates(agent))
+  for (const candidate of candidates(agent)) {
+    if (official && Object.hasOwn(AGENT_BRAND_OFFICIAL_LOOKUP, candidate)) return AGENT_BRAND_OFFICIAL_LOOKUP[candidate];
     if (Object.hasOwn(AGENT_BRAND_LOOKUP, candidate)) return AGENT_BRAND_LOOKUP[candidate] ?? undefined;
+  }
   return undefined;
 }
 
-/// The mark to draw for an agent id, or undefined for the generic glyph.
-export function agentBrandSpec(agent: string | undefined): AgentBrandSpec | undefined {
-  const brand = agentBrand(agent);
+/// The mark to draw for an agent id, or undefined for the generic glyph (`official` as agentBrand's).
+export function agentBrandSpec(agent: string | undefined, official = false): AgentBrandSpec | undefined {
+  const brand = agentBrand(agent, official);
   return brand ? AGENT_BRANDS[brand] : undefined;
 }
 """
@@ -428,7 +470,7 @@ export function agentBrandSpec(agent: string | undefined): AgentBrandSpec | unde
 # MARK: Rust
 
 
-def rust(lookup):
+def rust(lookup, official):
     def lit(value):
         # json.dumps escapes non-ASCII as \uXXXX, which Rust does not read: ids stay ASCII.
         if not value.isascii():
@@ -441,6 +483,12 @@ def rust(lookup):
              "pub(super) const LOOKUP: &[(&str, Option<&str>)] = &["]
     for key, brand in lookup.items():
         lines.append(f"    ({lit(key)}, {'None' if brand is None else f'Some({lit(brand)})'}),")
+    lines += ["];", "",
+              "/// Agent and alias ids (lowercase, sorted) and the official mark their agent draws while",
+              "/// official agent icons are on (the manifest's `officialBrand`).",
+              "pub(super) const OFFICIAL: &[(&str, &str)] = &["]
+    for key, brand in official.items():
+        lines.append(f"    ({lit(key)}, {lit(brand)}),")
     lines += ["];", ""]
     return "\n".join(lines)
 
@@ -451,13 +499,13 @@ def main():
     parser.add_argument("--sizes", action="store_true", help="print each mark's SVG size")
     args = parser.parse_args()
     try:
-        brands, agents, lookup, cases, sizes = load()
+        brands, agents, lookup, official, cases, official_cases, sizes = load()
     except (SourceError, KeyError, ValueError, ET.ParseError) as error:
         print(f"agent-icons: {error}", file=sys.stderr)
         return 1
-    module = ts(brands, agents, lookup, cases)
-    outputs = {SWIFT_OUT: swift(brands, agents, lookup, cases), TS_OUT: module, AGENT_CHAT_OUT: module,
-               RUST_OUT: rust(lookup)}
+    module = ts(brands, agents, lookup, official, cases, official_cases)
+    outputs = {SWIFT_OUT: swift(brands, agents, lookup, official, cases, official_cases), TS_OUT: module,
+               AGENT_CHAT_OUT: module, RUST_OUT: rust(lookup, official)}
     stale = []
     for path, text in outputs.items():
         if args.check:

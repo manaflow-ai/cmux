@@ -90,6 +90,8 @@ public final class SettingsApplier {
             design.liveWallpaperFrameRate = snapshot.liveWallpaperFrameRate
         }
         if design.agentSignature != snapshot.agentSignature { design.agentSignature = snapshot.agentSignature }
+        let officialAgentIcons = OfficialAgentIconsSetting().value(in: snapshot.root)
+        if design.officialAgentIcons != officialAgentIcons { design.officialAgentIcons = officialAgentIcons }
         if design.backgroundPlacements != snapshot.backgroundPlacements { design.backgroundPlacements = snapshot.backgroundPlacements }
         if design.agentGlowEnabled != snapshot.agentGlow { design.agentGlowEnabled = snapshot.agentGlow }
         if design.previousGlass != snapshot.previousGlass { design.previousGlass = snapshot.previousGlass }

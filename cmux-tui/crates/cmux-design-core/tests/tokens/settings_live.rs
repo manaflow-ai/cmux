@@ -318,6 +318,7 @@ fn painted_keys_repaint_all() {
     // DesignSettings.swift:215, :387, :392, :466, :471, :481, :486, :495.
     for key in [
         "agentSignature",
+        "officialAgentIcons",
         "terminalConfigFontFamilies",
         "themeSlots",
         "titleAreaContrast",

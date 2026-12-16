@@ -78,7 +78,7 @@ import Testing
         #expect(names.last == "Chief")
     }
 
-    @Test(arguments: [("Claude Code › 3fa9c1d2@mini", "claudecode"), ("Codex", "codex"), ("Grok bot", "grok"), ("Muse", "meta")])
+    @Test(arguments: [("Claude Code › 3fa9c1d2@mini", "claude"), ("Codex", "openai"), ("Grok bot", "grok"), ("Muse", "meta")])
     func knownAppsWearTheirBrandMark(label: String, brand: String) throws {
         let sender = try #require(HomeAgentSender(label: label))
         #expect(sender.avatar == .brand(brand))

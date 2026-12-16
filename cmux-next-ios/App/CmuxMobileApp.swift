@@ -44,6 +44,9 @@ struct CmuxMobileApp: App {
         _resources = State(initialValue: resources)
         // Latency, launch and usage windows follow the app in front (docs/OBSERVABILITY.md).
         ConnectTimeline.followApplicationState()
+        // Agents draw their own app marks (Claude Code's mascot, the Codex mark); the Mac keeps the spark and the
+        // OpenAI logo unless its Official Agent Icons setting is on (OfficialAgentMarks).
+        OfficialAgentMarks.enable()
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.

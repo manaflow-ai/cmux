@@ -42,8 +42,9 @@ export function providerMark(id: string | undefined): string | undefined {
 function markOf(raw: string): string | undefined {
   // "claude-opus-5-5[1m]", "opus[1m]": the bracket names a context size, not a model.
   const id = raw.replace(/\[[^\]]*\]$/, "");
+  // `claude-model`, the spark: the id `claude` is the agent Claude Code, whose mark official agent icons change.
   if (/^(?:anthropic|claude)(?:$|-)/.test(id) || /^(?:opus|sonnet|haiku|fable)(?:$|plan$|[-.\d])/.test(id))
-    return "claude";
+    return "claude-model";
   if (/^(?:openai|gpt|chatgpt|codex)(?:$|-)/.test(id) || /^o\d+(?:$|-)/.test(id)) return "openai";
   if (/^(?:google|gemini|gemma)(?:$|-)/.test(id)) return "gemini";
   if (/^deepseek(?:$|-)/.test(id)) return "deepseek";

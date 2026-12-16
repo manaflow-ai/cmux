@@ -34,8 +34,11 @@ fn an_unset_icon_is_the_mark_of_the_agent_the_harness_runs() {
         IconSpec::Brand { brand, source } => (brand, source),
         other => panic!("no brand: {other:?}"),
     };
-    assert_eq!(brand(auto("claude-sr2", &["claude"])), ("claudecode".into(), IconSource::Id));
-    assert_eq!(brand(auto("work", &["/opt/bin/codex-acp"])), ("codex".into(), IconSource::Command));
+    assert_eq!(brand(auto("claude-sr2", &["claude"])), ("claude".into(), IconSource::Id));
+    assert_eq!(
+        brand(auto("work", &["/opt/bin/codex-acp"])),
+        ("openai".into(), IconSource::Command)
+    );
     assert_eq!(
         brand(auto("g", &["npx", "-y", "@google/gemini-cli@0.9.0", "--experimental-acp"])),
         ("gemini".into(), IconSource::Command)
@@ -71,12 +74,12 @@ fn a_declared_icon_wins_and_a_broken_file_falls_back() {
     );
     assert_eq!(
         resolve("c", None, &p, "claude", Some(&declared(IconValue::Brand("codex".into())))),
-        IconSpec::Brand { brand: "codex".into(), source: IconSource::Profile }
+        IconSpec::Brand { brand: "openai".into(), source: IconSource::Profile }
     );
     // The file was missing: the profile still has an icon.
     assert_eq!(
         resolve("c", None, &p, "claude", Some(&declared(IconValue::File("gone.png".into())))),
-        IconSpec::Brand { brand: "claudecode".into(), source: IconSource::Command }
+        IconSpec::Brand { brand: "claude".into(), source: IconSource::Command }
     );
 }
 

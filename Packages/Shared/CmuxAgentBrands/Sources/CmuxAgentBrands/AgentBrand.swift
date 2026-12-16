@@ -1,8 +1,10 @@
 import Foundation
+import os
 
 /// A brand that has a mark in design/agent-icons, such as `.claude` or `.openai`.
 /// Codex and ChatGPT share `.openai`; `AgentBrandCatalog.brand(for:)` maps any agent,
-/// harness or provider id to its brand.
+/// harness or provider id to its brand. With ``AgentBrandCatalog/officialMarks`` on, Claude Code
+/// and Codex draw their own app marks (`.claudecode`, `.codex`) instead.
 public struct AgentBrandID: RawRepresentable, Hashable, Sendable, CustomStringConvertible {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -130,10 +132,14 @@ public struct AgentDescriptor: Hashable, Sendable {
     public let name: String
     /// nil when the agent publishes no mark; it draws the generic agent glyph.
     public let brand: AgentBrandID?
-    public init(id: String, name: String, brand: AgentBrandID?) {
+    /// The agent's own app mark, drawn instead of `brand` while ``AgentBrandCatalog/officialMarks``
+    /// is on (Claude Code's mascot, the Codex mark); nil when it has none.
+    public let officialBrand: AgentBrandID?
+    public init(id: String, name: String, brand: AgentBrandID?, officialBrand: AgentBrandID? = nil) {
         self.id = id
         self.name = name
         self.brand = brand
+        self.officialBrand = officialBrand
     }
 }
 
@@ -150,15 +156,32 @@ public struct AgentBrandCatalog {
     /// The mark for a brand.
     public static func spec(for brand: AgentBrandID) -> AgentBrandSpec? { specs[brand] }
 
+    private static let officialState = OSAllocatedUnfairLock(initialState: false)
+
+    /// Official agent icons: while on, an agent with its own app mark (the manifest's `officialBrand`:
+    /// Claude Code's mascot, the Codex mark) resolves to it in ``brand(for:)`` instead of its default
+    /// (the Claude spark, the OpenAI logo). Only the agent's own ids switch: a provider id that shares
+    /// the default brand (`claude-model`, `openai`, `chatgpt`) keeps it. The Mac app follows
+    /// `appearance.officialAgentIcons` (off by default, Austin 2026-12-15); the iPhone app turns it on
+    /// at launch.
+    public static var officialMarks: Bool {
+        get { officialState.withLock { $0 } }
+        set { officialState.withLock { $0 = newValue } }
+    }
+
     /// The brand for an agent, harness, alias, binary path or provider id, or nil when it has no mark.
     ///
     /// Matching ignores case and surrounding space, then tries, in order: the whole id; the part after
     /// the last `:` (`acp:claude`); the last path component (`/usr/local/bin/codex`); the first word
     /// (`gemini cli`); the first `-`, `_` or `.` separated part (`codex-acp`). The first candidate the
     /// catalog knows decides, including ids known to have no mark (`prime-agent`).
-    public static func brand(for agent: String?) -> AgentBrandID? {
+    /// While ``officialMarks`` is on (or `official` says so), an agent's official mark wins at its
+    /// candidate (``officialLookup``).
+    public static func brand(for agent: String?, official: Bool? = nil) -> AgentBrandID? {
         guard let agent else { return nil }
+        let official = official ?? officialMarks
         for candidate in candidates(agent) {
+            if official, let mark = officialLookup[candidate] { return mark }
             if let known = lookup[candidate] { return known }
         }
         return nil
