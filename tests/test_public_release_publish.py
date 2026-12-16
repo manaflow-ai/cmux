@@ -236,13 +236,14 @@ class Handoff(unittest.TestCase):
         self.assertEqual(fields["mode"]["default"], "check")
         job = workflow["jobs"]["finalize"]
         self.assertEqual(job["environment"], "release")
-        # Only one release VM, on every attempt. Check the resolved matrix label
-        # directly as well as the repository's routing tests.
-        self.assertEqual(job["runs-on"], "${{ matrix.runner }}")
-        self.assertEqual(job["strategy"]["matrix"], {"runner": ["cmux-need-secret"]})
-        runner, = job["strategy"]["matrix"]["runner"]
-        self.assertIn(runner, KEY_JIT_LABELS)
-        self.assertTrue(leads_with_jit(runner))
+        # Only one release VM, on every attempt, with no variable or matrix indirection.
+        self.assertEqual(
+            job["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}",
+        )
+        self.assertNotIn("strategy", job)
+        self.assertIn("cmux-need-secret", KEY_JIT_LABELS)
+        self.assertTrue(leads_with_jit(job["runs-on"]))
         self.assertEqual(set(job["env"]), {"CI_READ_POOL_TOKENS"})
         self.assertNotIn("CI_READ_POOL_TOKENS", workflow["env"])
         mint_step = next(s for s in job["steps"] if s.get("id") == "publish-app-token")

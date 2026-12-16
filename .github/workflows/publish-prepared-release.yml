@@ -31,11 +31,8 @@ jobs:
       github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha
     # One job on the approved ephemeral release VM. Neither a dispatch input
-    # nor a repository variable can redirect this matrix to a shared runner.
-    strategy:
-      matrix:
-        runner: [cmux-need-secret]
-    runs-on: ${{ matrix.runner }}
+    # nor a repository variable can redirect this job to a shared runner.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     environment: release
     timeout-minutes: 15
     permissions:
