@@ -6,6 +6,15 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      prepare_tag:
+        description: "Optional intended public tag (vX.Y.Z) for a signed, unpublished handoff"
+        type: string
+      prepare_sha:
+        description: "Required with prepare_tag. Full SHA of the protected RC or main branch"
+        type: string
+      prepare_draft_id:
+        description: "Optional existing private draft ID at that exact SHA for staging immutable assets"
+        type: string
       variants:
         description: "macOS variant(s): all (arm64 + x86_64 + universal in parallel), split (arm64 + x86_64), or single (arm64, x86_64, universal)."
         required: false
@@ -331,6 +340,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.resolve-variants.outputs.matrix) }}
     env: &build-sign-notarize-env
+      PREPARE_TAG: ${{ inputs.prepare_tag }}
+      PREPARE_SHA: ${{ inputs.prepare_sha }}
+      PREPARE_DRAFT: ${{ inputs.prepare_draft_id }}
       RELEASE_VARIANT: ${{ matrix.variant }}
       NIGHTLY_COMPILE_ARCHS: ${{ matrix.arch }}
     # Build the app on macOS 26 so SDK-gated SwiftUI Liquid Glass code compiles
@@ -397,13 +409,19 @@ jobs:
       - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
+      - name: Check the intended public tag before signing
+        if: inputs.prepare_tag || inputs.prepare_sha || inputs.prepare_draft_id
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/public_release_prepare.py check
+
       - name: Validate Sparkle build number is monotonic
         # A tag push is about to publish, so a stale build number must fail.
-        # A non-tag workflow_dispatch is the built-in dry run: it publishes
+        # An unpinned non-tag dispatch is the built-in dry run: it publishes
         # nothing and normally runs from a branch that has not been bumped yet,
         # so the same condition only warns there.
         env:
-          CMUX_SPARKLE_MONOTONIC_MODE: ${{ startsWith(github.ref, 'refs/tags/') && 'enforce' || 'warn' }}
+          CMUX_SPARKLE_MONOTONIC_MODE: ${{ (startsWith(github.ref, 'refs/tags/') || inputs.prepare_tag) && 'enforce' || 'warn' }}
         run: ./tests/test_ci_sparkle_build_monotonic.sh
 
       - name: Guard immutable release assets
@@ -543,6 +561,15 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           ./scripts/install-rust-ci.sh
+          # The notices generator fans out cargo tree for several products in
+          # parallel. Resolve cmux-tui's pinned toolchain and both release
+          # targets before that fan-out, otherwise a cold signing Mac lets
+          # rustup processes race while renaming the same downloads.
+          . scripts/lib/rust-targets.sh
+          CMUX_TUI_RUST_TOOLCHAIN="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/{print $2; exit}' cmux-tui/rust-toolchain.toml)"
+          test -n "$CMUX_TUI_RUST_TOOLCHAIN"
+          ensure_rust_toolchain "$CMUX_TUI_RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          ensure_rust_targets --toolchain "$CMUX_TUI_RUST_TOOLCHAIN" aarch64-apple-darwin x86_64-apple-darwin
           CMUX_NODE_BIN="$(command -v node)"
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
           mkdir -p "$npm_config_prefix"
@@ -862,8 +889,12 @@ jobs:
           set -euo pipefail
           app="build-universal/Build/Products/Release/cmux.app"
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          if [[ -n "$PREPARE_TAG" && "$PREPARE_TAG" != "v$version" ]]; then
+            echo "The intended public tag must match the built version" >&2
+            exit 1
+          fi
           ./scripts/build_remote_daemon_release_assets.sh \
-            --version "$version" --release-tag "$GITHUB_REF_NAME" \
+            --version "$version" --release-tag "${PREPARE_TAG:-$GITHUB_REF_NAME}" \
             --repo "$GITHUB_REPOSITORY" --output-dir remote-daemon-assets
           # No --verify-cli here: the cmux-tui client is installed below (the
           # Bundle cmux-tui phase bundled none). "Verify signed app SSH daemon
@@ -912,7 +943,7 @@ jobs:
           if [[ "$RELEASE_VARIANT" != arm64 ]]; then
             if ! curl -fsSL --retry 3 "$manifest_url" \
                 | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["binaries"].get("cmux-tui-x86_64-apple-darwin") else 1)'; then
-              if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+              if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$PREPARE_TAG" ]]; then
                 echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
                 exit 1
               fi
@@ -1265,7 +1296,9 @@ jobs:
           previous="${RUNNER_TEMP:-/tmp}/previous-stable-dmgs"
           rm -rf "$previous"
           bases=0
-          if bases="$(python3 scripts/ci/previous_stable_dmgs.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
+          if [ -n "$PREPARE_TAG" ]; then
+            echo "Preparing a full archive for $PREPARE_TAG"
+          elif bases="$(python3 scripts/ci/previous_stable_dmgs.py --repo "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" \
               --count "$STABLE_DELTA_BASES" --asset "$DMG_RELEASE" --out "$previous")"; then
             bash scripts/ci/drop-previous-nightlies-with-other-sparkle-key.sh "$previous" "$SPARKLE_PUBLIC_KEY" || true
             bases="$(find "$previous" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')"
@@ -1284,7 +1317,7 @@ jobs:
             fi
           fi
           if [ "$with_deltas" != true ]; then
-            ./scripts/sparkle_generate_appcast.sh "$DMG_RELEASE" "$GITHUB_REF_NAME" "$APPCAST_OUT"
+            ./scripts/sparkle_generate_appcast.sh "$DMG_RELEASE" "${PREPARE_TAG:-$GITHUB_REF_NAME}" "$APPCAST_OUT"
             if grep -q 'sparkle:deltas' "$APPCAST_OUT"; then
               echo "ERROR: a full-only appcast must contain the full archive only" >&2
               exit 1
@@ -1305,7 +1338,11 @@ jobs:
           grep -q "<sparkle:minimumSystemVersion>${SPARKLE_MINIMUM_SYSTEM_VERSION}</sparkle:minimumSystemVersion>" "$APPCAST_OUT"
           if [ "$RELEASE_VARIANT" = arm64 ] || [ -n "${CMUX_TUI_ARM64_ONLY:-}" ]; then
             python3 tests/test_appcast_require_arm64.py
-            python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT"
+            if [ -n "$PREPARE_TAG" ] && [ "$RELEASE_VARIANT" = arm64 ]; then
+              python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT" --thin
+            else
+              python3 scripts/cmux-next/appcast-require-arm64.py "$APPCAST_OUT"
+            fi
             grep -q '<sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>' "$APPCAST_OUT"
           fi
           mkdir -p release-handoff
@@ -1316,6 +1353,10 @@ jobs:
             mv "$delta" "release-handoff/$delta"
           done
           if [ "$RELEASE_VARIANT" = "${{ needs.resolve-variants.outputs.primary_variant }}" ]; then
+            if [ -n "$PREPARE_TAG" ]; then
+              cp docs/mdm/com.manaflow.cmux.* docs/mdm/cmux-example.mobileconfig \
+                docs/mdm/ddm-legacy-profile-declaration.json docs/mdm/managed-preferences.md release-handoff/
+            fi
             mkdir -p release-handoff/remote-daemon-assets
             cp -a remote-daemon-assets/cmuxd-remote-* release-handoff/remote-daemon-assets/
           fi
@@ -1336,6 +1377,7 @@ jobs:
           python3 scripts/verify_app_libintl.py "${args[@]}"
 
       - name: Upload signed variant bundle
+        id: package
         if: steps.guard_release_assets.outputs.skip_upload != 'true'
         env:
           ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32"
@@ -1348,6 +1390,24 @@ jobs:
           path: |
             release-handoff/*
             release-handoff/remote-daemon-assets/cmuxd-remote-*
+
+      - name: Record the prepared public release and stage only to the pinned draft
+        if: inputs.prepare_tag && steps.package.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIMARY: ${{ needs.resolve-variants.outputs.primary_variant }}
+          PACKAGE_ID: ${{ steps.package.outputs.artifact-id }}
+          PACKAGE_DIGEST: ${{ steps.package.outputs.artifact-digest }}
+        run: python3 -I .github/scripts/public_release_prepare.py record
+
+      - name: Retain the prepared public release receipt for ${{ matrix.variant }}
+        if: inputs.prepare_tag && steps.package.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-release-receipt-${{ matrix.variant }}-${{ github.run_attempt }}
+          path: release-receipt.json
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
 
       - name: Cleanup keychain
         if: always()
@@ -1450,11 +1510,12 @@ jobs:
           FEEDS: ${{ steps.compose.outputs.feeds }}
         run: |
           set -euo pipefail
-          args=()
+          # Starts with the one flag every run passes, so it is never empty (macOS bash 3.2 aborts on an empty
+          # "${args[@]}" under set -u; scripts/measure/tests/empty-array-bash32.test.py).
+          args=(--optional-immutable 'release-stage/cmux-macos-*.delta')
           for dmg in release-stage/cmux-macos.dmg release-stage/cmux-macos-arm64.dmg release-stage/cmux-macos-x86_64.dmg; do
             [ -f "$dmg" ] && args+=(--immutable "$dmg")
           done
-          args+=(--optional-immutable 'release-stage/cmux-macos-*.delta')
           if compgen -G 'release-stage/remote-daemon-assets/cmuxd-remote-*' >/dev/null; then
             args+=(--immutable 'release-stage/remote-daemon-assets/cmuxd-remote-*')
           fi

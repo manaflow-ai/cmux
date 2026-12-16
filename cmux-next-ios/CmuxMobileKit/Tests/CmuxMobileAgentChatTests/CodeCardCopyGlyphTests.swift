@@ -39,7 +39,8 @@ import UIKit
         #expect(try copyButton(card).bounds.size == CGSize(width: 44, height: 44), "the 44 pt target stays")
     }
 
-    @Test func copyingMorphsToACheckmarkAndBack() async throws {
+    // A morph that never comes back fails here in a minute, not at the job's timeout.
+    @Test(.timeLimit(.minutes(1))) func copyingMorphsToACheckmarkAndBack() async throws {
         let (window, card) = card()
         defer { window.isHidden = true }
         let pasteboard = try #require(UIPasteboard(name: UIPasteboard.Name("cmux.test.codeCopy.\(UUID().uuidString)"), create: true))
@@ -53,10 +54,11 @@ import UIKit
         let checked = try #require(card.copyGlyphImage)
         #expect(checked !== rest, "the glyph turned into the checkmark")
         #expect(checked.symbolConfiguration == rest.symbolConfiguration, "the checkmark is the glyph's size")
-        // The glyph comes back after the 1.5 s hold. Await the morph itself: a wall-clock deadline (10 s
-        // here before) ran out first when the loaded simulator held the main actor past it (CI, 2026-12-15).
-        let reset = try #require(card.copyGlyphReset, "the copy started the morph back")
-        await reset.value
+        // The glyph comes back after the 1.5 s hold. The test awaits the morph itself: polled against a
+        // 10 s clock, it failed in every full kit run of 2026-12-14; a late main actor now only waits longer.
+        let back = try #require(card.copyMorphBack, "copying started the morph back")
+        await back.value
+        #expect(card.copyMorphBack == nil, "the morph back ran to its end")
         #expect(card.copyGlyphImage !== checked, "the copy glyph came back")
         #expect(copy.accessibilityLabel == "Copy code")
     }

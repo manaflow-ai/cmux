@@ -291,7 +291,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const readOffsetRef = useRef<((offset: number) => void) | null>(null);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
-  const visibleGrowth = useRef(false);
+  const visibleSizeChange = useRef(false);
   const [, updatePlacement] = useState(0);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
@@ -343,18 +343,19 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         offsetReadRef.current = true;
         queueMicrotask(() => {
           offsetReadRef.current = false;
-          visibleGrowth.current = false;
+          visibleSizeChange.current = false;
         });
         readOffsetIn(instance, readOffsetRef.current);
       }
       const size = measureElement(element, entry, instance);
-      if (entry && !visibleGrowth.current && instance.range) {
+      if (entry && !visibleSizeChange.current && instance.range) {
         const index = instance.indexFromElement(element);
-        // Only growth with a visible successor can cover its text. Ignore ref measurements,
-        // unchanged boxes and overscan. TanStack sends one change after the whole batch.
+        // Only visible size changes need a placement render. Ignore ref measurements, unchanged
+        // boxes and overscan. TanStack sends one change after the whole batch.
         if (index >= instance.range.startIndex && index < instance.range.endIndex) {
           const item = instance.measurementsCache[index];
-          if (item && size > (instance.itemSizeCache.get(item.key) ?? item.size)) visibleGrowth.current = true;
+          const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
+          if (item && size !== cachedSize) visibleSizeChange.current = true;
         }
       }
       return size;
@@ -363,8 +364,8 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // React can defer its render past paint while the next line still sits inside the reply.
     // Supply the callback on every render, including renders that suspend before commit.
     onChange: (_instance, sync) => {
-      if (!visibleGrowth.current) return;
-      visibleGrowth.current = false;
+      if (!visibleSizeChange.current) return;
+      visibleSizeChange.current = false;
       if (!sync) flushSync(() => updatePlacement((revision) => revision + 1));
     },
     anchorTo: "end",
