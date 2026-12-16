@@ -2258,7 +2258,17 @@ jobs:
           github.repository == 'manaflow-ai/cmux'
         continue-on-error: true
         timeout-minutes: 8
-        env: *release-presign-env
+        env:
+          CHECKPOINT_KEY: ${{ secrets.RELEASE_DMG_CHECKPOINT_KEY || secrets.NIGHTLY_DMG_CHECKPOINT_KEY }}
+          RESUME_FROM: ${{ inputs.resume_from || 'auto' }}
+          RELEASE_TAG: ${{ inputs.prepare_tag || github.ref_name }}
+          CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-release-cmux-tui-client.outputs.commit }}
+          CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-release-cmux-tui-client.outputs.key }}
+          APPLE_RELEASE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_RELEASE_PROVISIONING_PROFILE_BASE64 }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.CF_R2_ACCOUNT_ID && format('https://{0}.r2.cloudflarestorage.com', secrets.CF_R2_ACCOUNT_ID) || '' }}
+          R2_BUCKET: cmux-binaries
         run: node scripts/nightly/release-presign-checkpoint.cjs save
 
       - name: Retain pre-sign unsigned release checkpoint artifact
@@ -2270,8 +2280,8 @@ jobs:
         timeout-minutes: 8
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: *release-presign-name
-          path: *release-presign-dir
+          name: release-presign-${{ matrix.variant }}-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/release-presign-ckpt-${{ matrix.variant }}-${{ github.run_attempt }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 2  # retention-class: rerun
