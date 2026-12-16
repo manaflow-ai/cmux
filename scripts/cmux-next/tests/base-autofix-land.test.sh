@@ -372,7 +372,10 @@ out="$(clippy_fix_run CLIPPY_FIX_DIR="$tmp/cf")" || fail "an empty clippy-fix pa
 [[ -e "$tmp/clippy" ]] && fail "clippy ran here though the clippy-fix job had nothing to fix"
 grep -qF "CLIPPY_FIX_DIR: \${{ runner.temp }}/clippy-fix" "$workflow" || fail "the Repair step does not hand in the clippy-fix job's result"
 grep -qF "needs: [window, push-preflight, action-areas, webviews-fmt, clippy-fix," "$workflow" || fail "the autofix job does not wait for the clippy-fix job"
-grep -qxF "    runs-on: cmux-linux" <(awk '/^  clippy-fix:/{f=1} f&&/runs-on:/{print; exit}' "$workflow") \
+# cmux-linux, or the Linux overflow switch in front of it (20f059ff: runs-on reads vars.CI_OVERFLOW_LINUX*, which moves
+# the pool and never off Linux); nothing else may pick the runner.
+grep -qxE "    runs-on: (cmux-linux|\\\$\\{\\{ (vars\.CI_OVERFLOW_LINUX(_L)? (&&|\\|\\|) )*'cmux-linux' \\}\\})" \
+  <(awk '/^  clippy-fix:/{f=1} f&&/runs-on:/{print; exit}' "$workflow") \
   || fail "the clippy-fix job does not run on cmux-linux, where the clippy base seed is keyed"
 
 # autofix-clippy.sh itself, with a fake cargo: fixes that break a crate's tests (a test-only import deleted)

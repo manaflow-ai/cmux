@@ -89,13 +89,23 @@ impl Hub {
     /// Whether the model probes may start harness `name`: never a capture
     /// fixture's (`harness_fixture.rs`), which names no installed program.
     pub(super) fn probes(&self, name: &str) -> bool {
+        self.probes_when(name, false)
+    }
+
+    /// [`Self::probes`], or for `asked` (a person's Refresh models, `refresh_models`) every
+    /// harness but a capture fixture's. The start-time list (`ACPMUX_PROBE_HARNESSES`) only
+    /// keeps a client's daemon from starting agents nobody asked for: a Chief daemon listed
+    /// Claude alone, so its picker's Antigravity tab read "No models yet" after every refresh
+    /// while `agy acp` listed 20 models (2026-12-16).
+    pub(super) fn probes_when(&self, name: &str, asked: bool) -> bool {
         !crate::harness_fixture::active().is_some_and(|fixture| fixture.names(name))
-            && self
-                .probe_only
+            && (asked
+                || self
+                    .probe_only
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
-                .is_none_or(|names| names.contains(name))
+                    .is_none_or(|names| names.contains(name)))
     }
 
     /// `ACPMUX_PROBE_HARNESSES`: comma-separated harness names; unset, every harness.
@@ -306,12 +316,11 @@ impl Hub {
         // launches are off (cx-9ettq).
         if crate::launch_policy::agent_launch_disabled() {
             tracing::info!("agent launch is disabled; live model probes skipped");
-            if let Some(token) = retry {
-                if let Some(only) = only.as_ref() {
-                    for name in only {
-                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token)
-                            .await;
-                    }
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
+                for name in only {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token).await;
                 }
             }
             return;
@@ -319,12 +328,11 @@ impl Hub {
         // Nor for a capture fixture (`harness_fixture.rs`): its harnesses run nothing,
         // and finding the CLIs would read this host's PATH.
         if crate::harness_fixture::active().is_some() {
-            if let Some(token) = retry {
-                if let Some(only) = only.as_ref() {
-                    for name in only {
-                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token)
-                            .await;
-                    }
+            if let Some(token) = retry
+                && let Some(only) = only.as_ref()
+            {
+                for name in only {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token).await;
                 }
             }
             return;
@@ -335,17 +343,19 @@ impl Hub {
             .harnesses
             .iter()
             .filter(|(name, _)| {
-                self.probes(name) && only.as_ref().is_none_or(|o| o.contains(*name))
+                // A refresh someone waits on (`refresh_models`: `wait`, every harness) lists
+                // every harness's models, not only the start-time list's (`probes_when`).
+                self.probes_when(name, wait && only.is_none())
+                    && only.as_ref().is_none_or(|o| o.contains(*name))
             })
             .filter_map(|(name, profile)| Some((name.clone(), live_cli(name, profile)?)))
             .collect::<Vec<_>>();
-        if let Some(token) = retry {
-            if let Some(only) = only.as_ref() {
-                for name in only {
-                    if !scheduled.iter().any(|(scheduled, _)| scheduled == name) {
-                        self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token)
-                            .await;
-                    }
+        if let Some(token) = retry
+            && let Some(only) = only.as_ref()
+        {
+            for name in only {
+                if !scheduled.iter().any(|(scheduled, _)| scheduled == name) {
+                    self.cancel_probe_retry(name, super::probe_retry::ProbeKind::Live, token).await;
                 }
             }
         }

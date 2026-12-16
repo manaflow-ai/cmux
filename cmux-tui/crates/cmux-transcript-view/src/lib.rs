@@ -67,20 +67,33 @@ struct Row {
     /// `messageId` of a reply, `toolCallId` of a tool call.
     key: Option<String>,
     text: String,
+    /// Classification of the current reply text, computed only when the row is laid out.
+    reply_style: Option<Style>,
     /// The wrap for `width_bits` (the width's `f32` bits): byte ranges of `text`'s laid-out tail.
     wrap: Option<(u32, Vec<(usize, usize)>)>,
 }
 
 impl Row {
     fn new(kind: Kind, key: Option<String>, text: String) -> Self {
-        Self { kind, key, text, wrap: None }
+        Self { kind, key, text, reply_style: None, wrap: None }
     }
 
-    fn style(&self) -> Style {
+    fn text_changed(&mut self) {
+        self.reply_style = None;
+        self.wrap = None;
+    }
+
+    fn style(&mut self) -> Style {
         match self.kind {
             Kind::User => Style::User,
-            Kind::Reply if is_work_narration(&self.text) => Style::Quiet,
-            Kind::Reply => Style::Reply,
+            Kind::Reply => {
+                if let Some(style) = self.reply_style {
+                    return style;
+                }
+                let style = if is_work_narration(&self.text) { Style::Quiet } else { Style::Reply };
+                self.reply_style = Some(style);
+                style
+            }
             Kind::Thought => Style::Thought,
             Kind::Tool => Style::Tool,
         }
@@ -89,7 +102,7 @@ impl Row {
 
 /// The page's glyph advances, in CSS px: printable ASCII measured once by the Worker's canvas, and one
 /// width for every other character.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Advance {
     ascii: [f32; 95],
     other: f32,
@@ -132,6 +145,8 @@ pub struct Line<'a> {
 #[derive(Debug, Default)]
 pub struct Transcript {
     rows: VecDeque<Row>,
+    /// Glyph metrics used by every cached wrap, including currently hidden rows.
+    wrap_advance: Option<Advance>,
 }
 
 impl Transcript {
@@ -213,7 +228,7 @@ impl Transcript {
                 return false;
             }
             last.text.push_str(chunk);
-            last.wrap = None;
+            last.text_changed();
             return true;
         }
         self.push(Row::new(kind, key.map(str::to_owned), chunk.to_owned()));
@@ -239,13 +254,20 @@ impl Transcript {
             return false;
         }
         row.text = text;
-        row.wrap = None;
+        row.text_changed();
         true
     }
 
     /// The lines the viewport shows, top to bottom: the newest row's last line sits `pad` above the
     /// bottom, each row `gap` below the one before it.
     pub fn layout(&mut self, view: &View, advance: &Advance) -> Vec<Line<'_>> {
+        // A new measurement can change wrapping without changing the viewport's width.
+        if self.wrap_advance.as_ref() != Some(advance) {
+            self.wrap_advance = Some(advance.clone());
+            for row in &mut self.rows {
+                row.wrap = None;
+            }
+        }
         let width = (view.width - 2.0 * view.pad).max(view.line_height);
         let bits = width.to_bits();
         let mut out = Vec::new();

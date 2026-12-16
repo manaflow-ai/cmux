@@ -126,7 +126,8 @@ def wait_color(tag, out, view, color, since, name, passive=False):
 
 
 def reload(tag, live, log):
-    args = [os.path.join(ROOT, "scripts/reload.sh"), "--tag", tag, "--launch"] + ([] if live else ["--no-live-code"])
+    args = [os.path.join(ROOT, "scripts/reload.sh"), "--tag", tag, "--launch", "--auth-profile", "agent"] \
+        + ([] if live else ["--no-live-code"])
     began = now()
     with open(log, "a") as f:
         done = subprocess.run(args, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT,

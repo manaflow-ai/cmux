@@ -84,7 +84,7 @@ private struct PaletteRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 14) {
-                Image(systemName: command.systemImage)
+                Image(symbol: command.systemImage)
                     .frame(width: 24)
                     .foregroundStyle(command.isDestructive ? Color.red : theme.colors.label2.color)
                 VStack(alignment: .leading, spacing: 2) {

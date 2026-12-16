@@ -1241,7 +1241,7 @@ fleet_start_sim; fleet_finish_sim || echo "SIM=$REPORT_SIM"''', {'CMUX_CI': str(
         self.assertIn('not on feat-cmux-next yet', r.stdout)
 
     def test_handoff_mode_takes_one_tag(self):
-        for args, want in ((['handoff'], 'handoff takes one argument, tag=TAG'),
+        for args, want in ((['handoff'], 'handoff takes tag=TAG and optionally nightly=latest|BUILD'),
                            # The shared tag rule (scripts/lib/mobile-attach.sh cmux_attach_validate_dev_tag).
                            (['handoff', 'tag=Bad_Tag'], "'Bad_Tag' is not a canonical tag"),
                            (['handoff', 'tag=bad--tag'], "'bad--tag' is not a canonical tag"),
@@ -1697,6 +1697,8 @@ class MacInstallTests(unittest.TestCase):
 source "{REVIEW}"
 HOME="{home}" SLUG={TAG} SHA={SHA} MAC_JOB=job2 STATE="{state}" TAG_STATE="{root / 'state'}"
 safe_unzip() {{ :; }}
+# ditto is macOS's; on Linux the same copy of one app bundle to a new path is cp -R.
+command -v ditto >/dev/null || ditto() {{ cp -R "$1" "$2"; }}
 mac_py() {{ case "$1" in socket) echo /tmp/s ;; space) echo dev:{TAG} ;; *) return 0 ;; esac; }}
 mac_quit_installed() {{ echo QUIT_CALLED; }}
 if mac_install; then echo OK; else echo "BLOCKED $REPORT_MAC"; fi

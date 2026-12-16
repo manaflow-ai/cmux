@@ -104,7 +104,8 @@ const acpmux = (fixture as unknown as { catalog: AcpmuxSnapshot["catalog"] }).ca
 
 /** The picker's harness entries as the composer makes them from `catalog` (ComposerPickers). */
 async function pickerEntries(catalog?: ModelCatalog) {
-  const { BUNDLED_MODEL_CATALOG, buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { buildPickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
   const picker = buildPickerCatalog({ catalog: catalog ?? BUNDLED_MODEL_CATALOG, acpmux });
   const snapshot = { catalog: acpmux, rows: [] } as unknown as AcpmuxSnapshot;
@@ -951,7 +952,7 @@ describe("a harness that is signed out or needs setup in search", () => {
 
 describe("search words delivered with the catalog", () => {
   test("a level spelling, a mode spelling and a model's name the delivered catalog adds change what the menu finds", async () => {
-    const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+    const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
     const { receiveModelCatalog, modelCatalogStateForTests, resetModelCatalogForTests } =
       await import("../src/agent-session/acpmux/modelCatalogHost");
     const { searchWords: _bundled, ...bundled } = BUNDLED_MODEL_CATALOG as ModelCatalog & { searchWords?: unknown };

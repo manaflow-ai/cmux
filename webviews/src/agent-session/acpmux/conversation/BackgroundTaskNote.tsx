@@ -44,6 +44,7 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
   const { state, reason } = task;
   const [open, setOpen] = useTranscriptDisclosure(`bgtask:${task.toolCallId}`);
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const { headerRef } = fold;
   const detailsId = useId();
   const { output: read, settled, request } = useBackgroundTaskOutput(task.toolCallId, true);
   // A click waiting on the read: its stop. A second click while it waits takes it back.
@@ -125,7 +126,7 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
         data-state={state}
         aria-expanded={open}
         aria-controls={open ? detailsId : undefined}
-        ref={fold.headerRef}
+        ref={headerRef}
         onClick={onToggle}
         onPointerEnter={request}
         onPointerDown={request}

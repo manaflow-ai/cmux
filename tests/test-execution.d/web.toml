@@ -3,7 +3,8 @@
 
 [[test]]
 path = "tests/test_web_build_generators.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_web_build_generators.py"
 
 [[test]]
 path = "tests/test_web_bundle_matrix.py"
@@ -59,14 +60,14 @@ path = "tests/test_web_overlay_manifest_commit.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_web_overlay_status_explains.py"
-lane = "manual"
-reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_web_overlay_status_explains.py"
-
-[[test]]
 path = "tests/test_web_overlay_server_apps.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_web_overlay_server_apps.py"
+
+[[test]]
+path = "tests/test_web_overlay_status_explains.py"
+lane = "manual"
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_web_overlay_status_explains.py"
 
 [[test]]
 path = "tests/test_web_perf_validation_boundary.py"

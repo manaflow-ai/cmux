@@ -237,6 +237,9 @@ export type PlaceResult = {
  * `cmux chat move --on local|cloud|auto` for Cloud v2. `target` is a local chat of the daemon,
  * or anything that names a moved chat (its id, its thread, the bridge chat that shows it).
  */
+/** How long `--on local` waits for another process's bring back that took its copy over (no_transfer) to land. */
+const HOME_RACE_WAIT_MS = 30_000;
+
 export async function place(d: MoveDeps, target: string, on: "local" | "cloud" | "auto", o: { force?: boolean; interrupt?: boolean } = {}): Promise<PlaceResult> {
   let entry = d.registry.find(target);
   // A Cloud chat named by the daemon's id: the bridge knows it by the id it gave the daemon.
@@ -275,9 +278,17 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
       return out("moved", back.entry, { backupRef: back.result.backupRef });
     } catch (e) {
       // AutoCloud brought it home between the policy call and the bring back: it is where it was asked to be.
-      // Chat move readback run 49103734711 failed "the chat does not run in Cloud" this way.
-      if (!(e instanceof CloudError && e.refusal?.code === "not_in_cloud")) throw e;
-      const now = (await getChat(d.client, entry.chatId)).chat;
+      // Chat move readback run 49103734711 failed "the chat does not run in Cloud" this way (its bring back ended
+      // first). Run 49257583997 failed "no such copy to finish" (no_transfer): AutoCloud's bring back began after
+      // ours, so Cloud kept its copy and dropped ours, and our commit found none; that one may still be finishing.
+      const code = e instanceof CloudError ? e.refusal?.code : undefined;
+      if (code !== "not_in_cloud" && code !== "no_transfer") throw e;
+      const until = Date.now() + (code === "no_transfer" ? HOME_RACE_WAIT_MS : 0);
+      let now = (await getChat(d.client, entry.chatId)).chat;
+      while (now.place !== "local" && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 500));
+        now = (await getChat(d.client, entry.chatId)).chat;
+      }
       if (now.place !== "local") throw e;
       return out("already", d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), place: "local", policy: now.policy }));
     }
