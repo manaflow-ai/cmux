@@ -26,7 +26,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
              linkScheme, sessionMustExist, revealTurn, subagentPane, subagentTone, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
-             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey
+             workspaceContext, sandboxState, inferenceModeRelay, tab, cloudMachineID, cloudAccount, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey
     }
 
     public var protocolVersion: Int
@@ -165,6 +165,9 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// This app answers `sandbox.state` (``AgentPaneSandboxRuns``, hq#3367): the page reads the tab's
     /// Sandboxed send only when it is set. Pages that predate it ignore it.
     public var sandboxState: Bool? = true
+    /// Only a relay that preserves the page's explicit inference choice may carry these requests.
+    /// Absent on older hosts, which may silently drop unknown metadata.
+    public var inferenceModeRelay: Bool? = true
     /// The tab the page is (``AgentPaneModel/tabKey``): the page keeps its Session Info by it, so two
     /// tabs of one chat keep their own. A page a tab adopts later hears it then (`acpmux-pane-tab`).
     /// Pages that predate it ignore it and keep it by chat.

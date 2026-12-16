@@ -51,6 +51,7 @@ async fn the_apps_pane_is_told_the_surfaces() {
     // The agent pane's connection (`Origin::LocalApp`) is the client the field is for.
     let none = initialize_meta(&hub_with(&[]), super::super::Origin::LocalApp).await;
     assert_eq!(none["v2Surfaces"], json!([]));
+    assert!(none["features"].as_array().is_some_and(|f| f.contains(&json!("inferenceMode"))));
     let chat = initialize_meta(&hub_with(&["chat"]), super::super::Origin::LocalApp).await;
     assert_eq!(chat["v2Surfaces"], json!(["books", "chat"]));
 }

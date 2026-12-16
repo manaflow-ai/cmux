@@ -385,8 +385,15 @@ fn the_page_sends_only_allowed_acpmux_meta() {
             new.extend(literal_keys(&dir, source, braced(body, at + "acpmux: ".len())));
         }
     }
-    assert!(new.contains("inferenceMode"), "missing the pinned inference route");
+    assert!(launch.contains("this.request(\"chat.inference.new\""));
+    assert!(new.remove("inferenceMode"), "missing the pinned inference route");
     assert_eq!(new, policy().known_params["session/new"].acpmux, "session/new _meta.acpmux keys");
+    // The dedicated start never borrows a billing choice for an adopted or peer chat.
+    for key in ["peer", "cloudRegistryId", "adopt"] {
+        assert!(new.remove(key));
+    }
+    new.insert("inferenceMode".into());
+    assert_eq!(new, policy().known_params["chat.inference.new"].acpmux);
 }
 
 /// The top-level params of every `this.request("method", { ... })` and

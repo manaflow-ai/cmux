@@ -4,7 +4,7 @@
   "frame": {
    "jsonrpc": "2.0",
    "id": 1,
-   "method": "session/new",
+   "method": "chat.inference.new",
    "params": {
     "_meta": {
      "acpmux": {
@@ -22,7 +22,7 @@
   "frame": {
    "jsonrpc": "2.0",
    "id": 1,
-   "method": "session/new",
+   "method": "chat.inference.new",
    "params": {
     "_meta": {
      "acpmux": {
@@ -40,7 +40,7 @@
   "frame": {
    "jsonrpc": "2.0",
    "id": 1,
-   "method": "session/new",
+   "method": "chat.inference.new",
    "params": {
     "_meta": {
      "acpmux": {
@@ -58,7 +58,7 @@
   "frame": {
    "jsonrpc": "2.0",
    "id": 1,
-   "method": "session/new",
+   "method": "chat.inference.new",
    "params": {
     "_meta": {
      "acpmux": {
@@ -76,7 +76,7 @@
   "frame": {
    "jsonrpc": "2.0",
    "id": 1,
-   "method": "session/new",
+   "method": "chat.inference.new",
    "params": {
     "_meta": {
      "acpmux": {

@@ -29,6 +29,7 @@ test("a refused open, start, send or setting says which", () => {
   const cases: [string, Parameters<typeof translate>[0]][] = [
     ["_acpmux/attach", "transport.intentInvalidOpen"],
     ["session/new", "transport.intentInvalidStart"],
+    ["chat.inference.new", "transport.intentInvalidStart"],
     ["session/prompt", "transport.intentInvalidSend"],
     ["session/set_config_option", "transport.intentInvalidSetting"],
   ];

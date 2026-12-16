@@ -480,7 +480,7 @@ export {
   textFromContent,
   appendThought,
 } from "./direct/toolItems";
-import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { canRelayInference, hasInferenceMode, unknownParamRefused, withoutParam } from "./relaySkew";
 import { askNextPick, type RouteOffer, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
@@ -6364,12 +6364,17 @@ export class AcpmuxDirectClient {
   }
 
   private request(
-    method: string,
+    intent: string,
     params: Record<string, unknown>,
     deadline?: number,
     maySend?: () => boolean,
   ): Promise<any> {
+    // Only the native relay needs a separate start. Raw sockets speak ACP to the daemon.
+    const method =
+      intent === "chat.inference.new" && this.host.transport === "acpmux-websocket" ? "session/new" : intent;
     if (!this.browserMaySend(method)) return Promise.reject(browserDeviceError());
+    if (hasInferenceMode(params) && !canRelayInference(this.host, this.features))
+      return Promise.reject(new Error(translate("error.versionMismatch")));
     if (this.socket?.readyState !== WebSocket.OPEN)
       return Promise.reject(
         Object.assign(new Error(translate("error.notOpen")), {
@@ -15646,7 +15651,7 @@ export class AcpmuxDirectClient {
   }
   /// `session/new` for every caller: a trust refusal goes to the route, then rejects.
   private async newSession(
-    params: Record<string, unknown>,
+    params: ReturnType<typeof newSessionParams>,
     again?: () => void,
     current: () => boolean = () => true,
     failed?: (error: unknown) => void,
@@ -15657,31 +15662,26 @@ export class AcpmuxDirectClient {
     const trustCancellation = this.trustCancellation;
     // The new chat's trace: the request carries its id, so acpmux's start lands beside it.
     const trace = actionTrace.begin("new_chat");
-    const meta = (params._meta as Record<string, unknown> | undefined) ?? {};
-    const start = meta.acpmux as { harness?: string; model?: string; peer?: string; adopt?: unknown } | undefined;
+    const { peer, adopt, cloudRegistryId, ...start } = params._meta.acpmux;
+    const here = !peer && !adopt && !cloudRegistryId;
     const local =
-      start?.harness &&
-      !start.peer &&
-      !start.adopt &&
+      here &&
+      start.harness &&
       isLocalCmuxId(start.harness) &&
       (await this.localInferenceRoute(start.harness, params.cwd));
-    const place = local ? "local" : start?.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
+    const place = local ? "local" : here && start.harness === CLOUD_V2_HARNESS ? "cloud" : undefined;
     // A restored local pick may reach Send before the initial status read. Only that endpoint waits.
     if (local && !cloudInference.known()) await cloudInference.refresh(true);
-    const inferenceMode = place && cloudInference.modeFor(place, start?.model);
-    const traced =
-      trace || inferenceMode
-        ? {
-            ...params,
-            _meta: {
-              ...meta,
-              ...(inferenceMode ? { acpmux: { ...start, inferenceMode } } : {}),
-              ...(trace ? { traceparent: traceparentOf(trace.traceId) } : {}),
-            },
-          }
-        : params;
+    const inferenceMode = place && cloudInference.modeFor(place, start.model);
+    const tracing = trace ? { traceparent: traceparentOf(trace.traceId) } : {};
     try {
-      const result = await this.request("session/new", traced);
+      // An older relay can refuse or silently strip new session/new metadata.
+      const result = inferenceMode
+        ? await this.request("chat.inference.new", {
+            ...params,
+            _meta: { acpmux: { ...start, inferenceMode }, ...tracing },
+          })
+        : await this.request("session/new", { ...params, _meta: { ...params._meta, ...tracing } });
       actionTrace.step(trace, "request_to_session", LOCAL_ROUND_TRIP_FLOOR_US);
       actionTrace.stepAtPaint(trace, "request_to_paint", FRAME_FLOOR_US);
       // A canceled start owns neither the next Trust question nor one-shot startup defaults. A start
@@ -15690,8 +15690,7 @@ export class AcpmuxDirectClient {
       if ((fenced && generation !== this.selectionGeneration) || trustCancellation !== this.trustCancellation) {
         // Only a start this request made fresh is ours to end. An adopt resumes the person's own
         // conversation, which acpmux may have bound to another pane: never killed here.
-        const adopting = Boolean((params._meta as { acpmux?: { adopt?: unknown } } | undefined)?.acpmux?.adopt);
-        if (result?.sessionId && !this.closed && !adopting) this.discard(String(result.sessionId));
+        if (result?.sessionId && !this.closed && !adopt) this.discard(String(result.sessionId));
         return undefined;
       }
       return result;
