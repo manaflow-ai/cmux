@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import CmuxNextApp
+@testable import CmuxNextAgentPane
 
 @MainActor
 @Suite

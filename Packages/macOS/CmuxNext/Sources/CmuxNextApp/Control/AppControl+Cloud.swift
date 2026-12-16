@@ -42,21 +42,11 @@ extension AppControl {
         registerCloudEnvironmentMethods(services)
         registerVMAgentKeyMethods(services)
         // `cmux auth token` (cmux-platform#111) and `cmux auth handoff`: methods in CmuxNextControl, Cloud calls in CmuxNextCloud and cmux-tui.
-        let cloud = services.cloud, identity = cloud.installIdentity, origin = cloud.configuration.ownerAPIBaseURL(), auth = cloud.auth
+        let cloud = services.cloud, origin = cloud.configuration.ownerAPIBaseURL()
         service?.router.register([ControlMethod.authToken(
-            disabledFeatures: { services.registry.disabledFeatures }, isSignedIn: { services.cloud.isSignedIn },
-            mint: { asked in
-                do {
-                    let token: CloudAccessToken
-                    switch asked.purpose {
-                    case .machineRoutes: token = try await auth.machineRoutesAccessToken(identity: identity)
-                    case .inference: token = try await cloud.inferenceAccessToken()
-                    case nil: token = try await auth.accessToken(requested: asked.team, identity: identity)
-                    }
-                    return AuthTokenGrant(accessToken: token.accessToken, team: token.team, user: token.user, expiresAt: token.expiresAt, apiOrigin: origin)
-                } catch let refused as CloudAccessToken.Refusal { throw AuthTokenRefusal(code: refused.failure.code, detail: refused.failure.detail, team: refused.team) }
-            }),
-        ] + ControlMethod.authHandoff(disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).authHandoffRelay(signedIn: auth)))
+            disabledFeatures: { services.registry.disabledFeatures }, isSignedIn: { cloud.isSignedIn },
+            mint: { try await cloud.inference.grant($0, apiOrigin: origin) }),
+        ] + ControlMethod.authHandoff(disabledFeatures: { services.registry.disabledFeatures }, relay: CloudCLICall(cli: services.bundledCLI).authHandoffRelay(signedIn: cloud.auth)))
         // Tagged DEV builds only (debug.* methods; a release build registers
         // none, and ControlRouter drops them too).
         #if DEBUG || CMUX_BENCH_HOOKS

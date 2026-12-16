@@ -4,6 +4,7 @@ import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
@@ -132,7 +133,8 @@ final class AgentPageChats {
             guard let services, !services.registry.disabledFeatures.contains(.cloud) else {
                 return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled")
             }
-            return await services.cloud.inferenceReply(action)
+            let cloud = services.cloud
+            return await cloud.inference.reply(action) { try await cloud.includedInference.status() }
         }
         tabs.pageChats.cloudEnvironment = { [weak services] request in
             guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }

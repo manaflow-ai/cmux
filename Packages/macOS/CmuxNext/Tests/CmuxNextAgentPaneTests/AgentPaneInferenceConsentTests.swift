@@ -45,7 +45,8 @@ struct AgentPaneInferenceConsentTests {
             #expect(reply["ok"] as? Bool == true)
             #expect((reply["value"] as? [String: Bool])?["verified"] == (action == .verify))
             #expect(!model.transport.gestures.isAvailable)
-            let invalid: [Any] = [["consent": true], ["challenge": "from-page"], ["team": "other"], "not an object"]
+            #expect(AgentPaneRequest(body: ["method": action.rawValue]) == .cloudInference(action))
+            let invalid: [Any] = [["consent": true], ["challenge": "from-page"], ["team": "other"], "not an object", NSNull(), [Any]()]
             for input in invalid {
                 let bad = AgentPaneRequest(body: ["method": action.rawValue, "params": input])
                 if case .unsupported = bad {} else { Issue.record("Accepted input on a parameterless method") }
