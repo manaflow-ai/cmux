@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "5c072a134dd7c7598d8ccee8b61f3c724ed92fc7b4ff6868f93f6b3107a66c6e";
+pub const ir_sha256 = "fedf25a37427cbebec0885466d06790896f4fe40f0dbbace1242018be900fa77";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1563,6 +1563,11 @@ pub const ListTerminalsResult = struct {
     terminals: []const TerminalRecord,
 };
 
+pub const ListWorkspacesHave = struct {
+    digests: []const u8,
+    ids: []const Id,
+};
+
 pub const ListWorkspacesKnown = struct {
     generation: wire.Field([]const u8) = .absent,
     pane_revision: wire.Field(u64) = .absent,
@@ -2116,6 +2121,7 @@ pub const ResolveTerminalResult = struct {
     screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
     tab_id: ?[]const u8 = null,
+    tabs: ?[]const []const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
     terminal_resource_id: ?[]const u8 = null,
@@ -2127,6 +2133,7 @@ pub const ResolveTerminalResult = struct {
         "pane_id",
         "screen_id",
         "tab_id",
+        "tabs",
         "terminal_resource_id",
         "workspace_id",
     };
@@ -3906,6 +3913,7 @@ pub const Tree = struct {
     generation: ?[]const u8 = null,
     /// The sidebar workspace groups.
     groups: ?[]const WorkspaceGroup = null,
+    held: ?bool = null,
     /// How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
@@ -3914,6 +3922,8 @@ pub const Tree = struct {
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
+    renumbered: ?[]const []const Id = null,
+    renumbered_h: ?[]const u8 = null,
     seq: ?u64 = null,
     since_stale: ?bool = null,
     snapshot: ?[]const u8 = null,
@@ -3932,6 +3942,7 @@ pub const Tree = struct {
         "epoch",
         "generation",
         "groups",
+        "held",
         "lines_written_before_read",
         "next",
         "order",
@@ -3939,6 +3950,8 @@ pub const Tree = struct {
         "pane_revision",
         "registry_id",
         "removed",
+        "renumbered",
+        "renumbered_h",
         "seq",
         "since_stale",
         "snapshot",
@@ -4030,6 +4043,8 @@ pub const Workspace = struct {
     color: wire.Field([]const u8) = .absent,
     /// The sidebar group the workspace is in.
     group: wire.Field([]const u8) = .absent,
+    /// The row's digest, for a connection that declared list-workspaces-row-digest-v1: sent back in have.
+    h: ?[]const u8 = null,
     /// The workspace icon.
     icon: wire.Field([]const u8) = .absent,
     id: Id,
@@ -4059,6 +4074,7 @@ pub const Workspace = struct {
     unread_count: ?u64 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "h",
         "keep_awake",
         "key",
         "kind",
@@ -5033,7 +5049,8 @@ pub const CloseTerminalRequest = struct {
     expected_revision: wire.Field(u64) = .absent,
     mutation_id: wire.Field([]const u8) = .absent,
     origin: wire.Field([]const u8) = .absent,
-    terminal_id: []const u8,
+    tab: wire.Field([]const u8) = .absent,
+    terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
 };
 
@@ -5045,6 +5062,9 @@ pub fn closeTerminal(client: anytype, request: CloseTerminalRequest) !wire.Decod
             .authority = "control",
             .since = 9,
             .capability = null,
+            .fields = &.{
+                .{ .name = "tab", .since = 12, .capability = "terminal-by-tab-v1" },
+            },
         },
         request,
     );
@@ -7835,6 +7855,7 @@ pub fn listWorkspaceGroups(client: anytype, request: ListWorkspaceGroupsRequest)
 
 pub const ListWorkspacesRequest = struct {
     after: wire.Field(u64) = .absent,
+    have: wire.Field(ListWorkspacesHave) = .absent,
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
@@ -7853,6 +7874,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
             .capability = null,
             .fields = &.{
                 .{ .name = "after", .since = 12, .capability = "list-workspaces-page-v1" },
+                .{ .name = "have", .since = 12, .capability = "list-workspaces-have-v1" },
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
@@ -9786,7 +9808,8 @@ pub fn resizeSurface(client: anytype, request: ResizeSurfaceRequest) !wire.Decod
 }
 
 pub const ResolveTerminalRequest = struct {
-    terminal_id: []const u8,
+    tab: wire.Field([]const u8) = .absent,
+    terminal_id: wire.Field([]const u8) = .absent,
 };
 
 pub fn resolveTerminal(client: anytype, request: ResolveTerminalRequest) !wire.Decoded(ResolveTerminalResult) {
@@ -9797,6 +9820,9 @@ pub fn resolveTerminal(client: anytype, request: ResolveTerminalRequest) !wire.D
             .authority = "control",
             .since = 9,
             .capability = null,
+            .fields = &.{
+                .{ .name = "tab", .since = 12, .capability = "terminal-by-tab-v1" },
+            },
         },
         request,
     );
@@ -12569,6 +12595,15 @@ pub const ParticipantAvatarChangedEvent = struct {
 pub const PersonalChangedEvent = struct {
     event: []const u8,
     personal_revision: u64,
+    pins: ?JsonValue = null,
+    previous_revision: ?u64 = null,
+    workspaces: ?JsonValue = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pins",
+        "previous_revision",
+        "workspaces",
+    };
 };
 
 pub const PhoneOpenLinkEvent = struct {

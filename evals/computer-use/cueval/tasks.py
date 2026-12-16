@@ -23,6 +23,23 @@ from . import platform_env as penv
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TASK_DIR = os.path.join(ROOT, "tasks")
+# More task folders, os.pathsep-separated: private packs kept outside this public repo (cmuxterm-hq
+# evals/computer-use/tasks, the browser chores). A pack's multi-page sites live in its sites/NAME/ (fixture "site").
+TASK_DIRS_ENV = "CUEVAL_TASK_DIRS"
+TASK_SOURCES: dict[str, str] = {}  # task id: the folder it was loaded from
+
+
+def task_dirs() -> list[str]:
+    return [TASK_DIR] + [d for d in os.environ.get(TASK_DIRS_ENV, "").split(os.pathsep) if d]
+
+
+def site_root(task: dict, site: str) -> str:
+    """The folder a "site" fixture serves: SITE under the task's pack's sites/ (never outside it)."""
+    base = os.path.join(TASK_SOURCES.get(task.get("id"), TASK_DIR), "sites")
+    root = os.path.realpath(os.path.join(base, site))
+    if not root.startswith(os.path.realpath(base) + os.sep):
+        raise SystemExit(f"task {task.get('id')}: site {site!r} is outside its pack's sites/")
+    return root
 
 ACTING_TOOLS = {"click", "type_text", "press_key", "hotkey", "scroll", "drag", "set_value",
                 "perform_action", "invoke_menu", "move_cursor", "launch_app", "set_window_frame", "batch"}
@@ -34,11 +51,17 @@ POLICY_ERROR_RE = re.compile(r"(denied|not allowed|target_not_allowed|computer_u
 
 
 def load_tasks(ids: list[str] | None = None, split: str | None = None, platform: str | None = None) -> list[dict]:
-    tasks = []
-    for name in sorted(os.listdir(TASK_DIR)):
-        if name.endswith(".json"):
-            with open(os.path.join(TASK_DIR, name)) as f:
-                tasks.append(json.load(f))
+    tasks, seen = [], {}
+    for folder in task_dirs():
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".json"):
+                with open(os.path.join(folder, name)) as f:
+                    task = json.load(f)
+                if task["id"] in seen:
+                    raise SystemExit(f"task id {task['id']} is in both {seen[task['id']]} and {folder}")
+                seen[task["id"]] = folder
+                tasks.append(task)
+    TASK_SOURCES.update(seen)
     if ids:
         known = {t["id"] for t in tasks}
         missing = [i for i in ids if i not in known]
@@ -305,11 +328,14 @@ class TaskEnv:
         shutil.rmtree(self.work, ignore_errors=True)
         os.makedirs(self.work)
         self._random_vars()
+        for k, v in (self.task.get("vars") or {}).items():  # a task's own values, built from the random ones
+            self.vars[k] = self.render(v)
         self.notes: list[str] = []
         self.handles: dict[str, dict] = {}  # fixture name: the browser handle that shows it (web-app pages)
         if any(s.get("fixture") == "web" for s in self.task["setup"]):
             self.vars["web_port"] = str(_free_port())
             self.vars["web_url"] = f"http://127.0.0.1:{self.vars['web_port']}/"
+        own_browser_windows: set[str] = set()  # the browser windows this trial's web fixtures opened
         for step in self.task["setup"]:
             step = self.render(step)
             if "dir" in step:
@@ -325,6 +351,9 @@ class TaskEnv:
                 if start_processes:
                     opts = {k: step.get(k) for k in ("geometry", "code", "title", "wm_class", "item", "price",
                                                      "position", "seed")}
+                    if step["fixture"] == "site":
+                        opts["root"] = site_root(self.task, step["site"])
+                        opts["vars"] = json.dumps({k: str(v) for k, v in self.vars.items()})
                     if step.get("cover") and penv.platform_name() == "macos":
                         self._wait_for_states(skip={step["name"]})
                         geo = self._cover_geometry(step["cover"])
@@ -339,13 +368,21 @@ class TaskEnv:
                     self.procs.append(penv.start_fixture(step["fixture"], state, self.work, **opts))
                     if web_app:  # the fixture state and browser window are the ready signals
                         _wait_port(opts["port"])
-                        h = penv.start_app("browser", f"http://127.0.0.1:{opts['port']}/", self.work)
+                        h = penv.start_app("browser", f"http://127.0.0.1:{opts['port']}/", self.work,
+                                           own=own_browser_windows)
                         self.apps.append(h)
                         self.handles[step["name"]] = h
                         if penv.platform_name() == "macos":
                             # A cold browser launch shows its window seconds after `open` returns; a fixture
                             # started meanwhile (the person) would take focus and then lose it to that window.
-                            penv.mac_new_windows(h, timeout=15.0)
+                            new_windows = penv.mac_new_windows(h, timeout=15.0)
+                            if h["windows_before"] and not new_windows:
+                                # two web fixtures (multi-agent's two forms) need two windows, never two tabs
+                                raise RuntimeError(
+                                    f"the browser opened {step['name']}'s page as a tab of this trial's window "
+                                    f"{sorted(h['windows_before'])}, not a window of its own: set it to open "
+                                    "pages in windows (cueval-guest.sh sets Safari's TabCreationPolicy)")
+                            own_browser_windows |= {str(w.get("window_id")) for w in new_windows}
             elif "snapshot" in step:
                 self.snapshots[step["snapshot"]] = "fake" if self.fake else penv.snapshot(step["snapshot"])
         if start_processes:

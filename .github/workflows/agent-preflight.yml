@@ -113,6 +113,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/ci-infra-lay
+            /.gitmodules
             scripts/cmux-next/agent_preflight.py
             scripts/cmux-next/arch-ratchet.py
             scripts/cmux-next/arch_counts.py
@@ -249,6 +250,15 @@ jobs:
             # and every tests/test_*.py. Same paths as agent_preflight.py's check_test_registry.
             if grep -qE '^(tests/test_[^/]+\.py|tests/test-execution\.d/|\.github/workflows/)' "$RUNNER_TEMP/changed-paths.txt"; then
               printf '%s/\n' .github ci tests scripts
+            fi
+            # acpmux-protocol (check-swift-acpmux-protocol.py) scans every Swift source of the app and renders
+            # the pane policy: without them it finds no names, so each allowlist entry reads as unused and the
+            # check fails. Same trigger paths as agent_preflight.py's check_acpmux_protocol.
+            if grep -qE '^(cmux-tui/crates/acpmux/spec/acpmux-protocol\.json|cmux-tui/crates/cmux-agent-pane-policy/policy\.json|scripts/ci/swift-acpmux-protocol-allowlist\.txt|Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/)' "$RUNNER_TEMP/changed-paths.txt"; then
+              printf '%s\n' \
+                "Packages/macOS/CmuxNext/Sources/" \
+                "cmux-tui/crates/cmux-agent-pane-policy/policy.json" \
+                "scripts/cmux-next/gen-agent-pane-policy-swift.py"
             fi
             # no-godfiles sums a Swift type over every file of its module: a changed Sources file brings its module.
             sed -nE 's#^(Packages/macOS/CmuxNext/Sources/[^/]+)/.+\.swift$#\1/#p' "$RUNNER_TEMP/changed-paths.txt"
