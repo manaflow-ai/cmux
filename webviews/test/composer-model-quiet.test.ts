@@ -2,7 +2,9 @@
 // The quiet row's model button (Leo 2026-10-21, of #23742's capture: "What is this ugly nonsense. We
 // ALREADY FIXED THE FONTS. THE BOLT DOESN'T GO THERE"), measured on the real composer in Chromium
 // (the bolt's move into the model button is its own change, with its own tests):
-//   - the button is quiet text: no edge, ring or fill at rest; the effort one step back of the name;
+//   - the button is quiet text: no edge, ring or fill at rest; the effort, its own chip after the
+//     model since Aziz, 2026-12-15 (match the iPhone composer's model and effort pickers), one step
+//     back of the name;
 //     keyboard focus (a real Tab: a click, code focus or Esc draws none, FOCUS-RING,
 //     src/ui/focusModality.ts) draws the soft pill, never the bright ring
 //     the capture showed. The gallery stage loads no pages/shared/desktop.css, so that sheet is put in
@@ -12,7 +14,7 @@
 //     its glyph just before the button;
 //   - the button, its labels and the mode use the composer's own font, the prompt's (the app's UI
 //     font), so a fallback can never come from the row itself;
-//   - the row keeps "Opus 5.5  Medium" while it fits (a 410 px composer: live-qa read "Opus Med" with
+//   - the row keeps "Opus 5.5" and "Medium" while they fit (a 410 px composer: live-qa read "Opus Med" with
 //     about 250 px free) and shortens only when the row runs out, with nothing cut or overlapping.
 //
 // CI fails the file when it cannot launch (requireBrowserLane). Locally:
@@ -100,6 +102,8 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
     return page;
   };
   const BUTTON = ".acpmux-composer-foot .acpmux-model .acpmux-picker-button";
+  /** The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers). */
+  const EFFORT = ".acpmux-composer-foot .acpmux-effort .acpmux-picker-button";
   const SHEETS = path.resolve(import.meta.dir, "../src/agent-session/acpmux");
 
   const look = (page: Page) =>
@@ -150,7 +154,7 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
       outlineAlpha: 0,
     });
     const name = await ink(page, `${BUTTON} .acpmux-model-name`);
-    const effort = await ink(page, `${BUTTON} .acpmux-model-detail:not(.acpmux-fit-label)`);
+    const effort = await ink(page, `${EFFORT} > span:not(.acpmux-fit-label)`);
     expect(effort, "the effort sits one step back of the model's name").toBeLessThan(name - 8);
 
     // Keyboard focus, earned by a real Tab: the soft pill, never the bright ring the shot showed. The gallery stage loads no pages/shared/desktop.css (the app's pane does, from its
@@ -237,7 +241,7 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
           prompt: family(COMPOSER_MD),
           button: family(".acpmux-composer-foot .acpmux-model .acpmux-picker-button"),
           name: family(".acpmux-composer-foot .acpmux-model-name"),
-          effort: family(".acpmux-composer-foot .acpmux-model-detail"),
+          effort: family(".acpmux-composer-foot .acpmux-effort .acpmux-picker-button"),
           mode: family(".acpmux-composer-foot .acpmux-access .acpmux-picker-button"),
         };
       },
@@ -270,17 +274,23 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
             .filter(visible)
             .map((part) => part.dataset.label ?? part.textContent?.trim() ?? "")
             .join(" ");
-        // In the row's order: the mode, the context ring, then the model (the ring stands left of it).
+        // In the row's order: the mode, the context ring, the model (the ring stands left of it), then
+        // its effort chip, whose leading pill padding tucks up to 8 px under the model's (composerLocation.css).
         const boxes = [
           foot.querySelector(".acpmux-access .acpmux-picker-button"),
           foot.querySelector(".acpmux-context-ring"),
           foot.querySelector(MODEL_PICKER),
+          foot.querySelector(".acpmux-effort .acpmux-picker-button"),
         ]
           .filter((element): element is Element => element !== null)
-          .map((element) => element.getBoundingClientRect());
+          .map((element) => ({ element, box: element.getBoundingClientRect() }));
         const edge = foot.getBoundingClientRect();
-        const overlap = boxes.some((box, index) => index > 0 && box.left < boxes[index - 1]!.right - 0.5);
-        const outside = boxes.some((box) => box.left < edge.left - 0.5 || box.right > edge.right + 0.5);
+        const overlap = boxes.some(({ element, box }, index) => {
+          if (index === 0) return false;
+          const tuck = element.closest(".acpmux-effort") ? 8 : 0;
+          return box.left < boxes[index - 1]!.box.right - 0.5 - tuck;
+        });
+        const outside = boxes.some(({ box }) => box.left < edge.left - 0.5 || box.right > edge.right + 0.5);
         const composer = document.querySelector<HTMLElement>(".acpmux-composer")!;
         const style = getComputedStyle(composer);
         return {
@@ -289,8 +299,12 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
           effort: label("effort"),
           access: label("access"),
           steps: [...foot.attributes].filter((attribute) => attribute.name.startsWith("data-fit-")).map((a) => a.name),
-          // What the model button shows: its visible text and drawn labels, in order.
-          button: [...foot.querySelectorAll<HTMLElement>(".acpmux-model .acpmux-picker-button *")]
+          // What the model button and then the effort chip show: their visible text and drawn labels, in order.
+          button: [
+            ...foot.querySelectorAll<HTMLElement>(
+              ".acpmux-model .acpmux-picker-button *, .acpmux-effort .acpmux-picker-button *",
+            ),
+          ]
             .filter((element) => visible(element) && element.getBoundingClientRect().width > 0)
             .map(
               (element) =>
@@ -319,7 +333,7 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
   // whole label still fits a 308 px composer and the row has run out by 208 px; the widths between
   // sit near that boundary, where the fonts decide it, and are left out.
   for (const width of [520, 446, 340])
-    test(`a ${width - SIDES} px composer keeps "Opus 5.5  Medium" and the mode's name: the row has room`, async () => {
+    test(`a ${width - SIDES} px composer keeps "Opus 5.5", "Medium" and the mode's name: the row has room`, async () => {
       const page = await open("quiet-chips", width);
       const shown = await row(page);
       await page.close();
@@ -330,7 +344,7 @@ await requireBrowserLane("composer-model-quiet.test.ts", async () => {
         steps: [],
       });
       expect(shown.access.length, "the mode keeps its name").toBeGreaterThan(2);
-      expect(shown.button, "the model, then its effort, nothing between").toBe("Opus 5.5 Medium");
+      expect(shown.button, "the model, then its effort chip, nothing between").toBe("Opus 5.5 Medium");
       expect([shown.overlap, shown.outside, shown.overflow]).toEqual([false, false, false]);
     });
 

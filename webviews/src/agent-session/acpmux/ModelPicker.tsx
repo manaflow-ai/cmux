@@ -2339,7 +2339,8 @@ export function ModelPicker(given: ModelPickerProps) {
               {chipFace}
               {reasoningMenu && effortFace}
               {forkGlyph}
-              <ChevronIcon />
+              {/* No chevron: the model chip is its mark and name, its press highlight the cue (Aziz, 2026-12-15:
+                  match the iPhone composer's model and effort pickers), as the compact menu's chip always was. */}
             </PickerButton>
           </>
         )}

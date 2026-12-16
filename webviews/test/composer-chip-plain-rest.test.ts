@@ -101,18 +101,23 @@ await requireBrowserLane("composer-chip-plain-rest.test.ts", async () => {
     { entry: "agent-pane.composer", variant: "new-chat-reasoning" },
     { entry: "agent-pane.new-tab", variant: "reasoning-chip" },
   ];
-  const CHIPS = [MODEL_PICKER];
+  const CHIPS = [MODEL_PICKER, ".acpmux-effort .acpmux-picker-button"];
 
   for (const stage of STAGES)
-    test(`${stage.entry} ${stage.variant}: the effort is the model button's label, not a chip of its own`, async () => {
+    test(`${stage.entry} ${stage.variant}: the effort is its own chip after the model, not the model button's label`, async () => {
+      // Aziz, 2026-12-15: match the iPhone composer's model and effort pickers.
       const page = await open(stage.entry, stage.variant);
-      const drawn = await page.evaluate(() => ({
-        chip: document.querySelectorAll(".acpmux-effort").length,
-        detail: document.querySelectorAll(".acpmux-model .acpmux-picker-button .acpmux-model-detail").length,
-      }));
+      const drawn = await page.evaluate(() => {
+        const shown = (element: Element) => element.getClientRects().length > 0;
+        return {
+          chip: [...document.querySelectorAll(".acpmux-effort .acpmux-picker-button")].filter(shown).length,
+          detail: [...document.querySelectorAll(".acpmux-model .acpmux-picker-button .acpmux-model-detail")].filter(shown)
+            .length,
+        };
+      });
       await page.close();
-      expect(drawn.chip, "no effort chip").toBe(0);
-      expect(drawn.detail, "the model button names its effort").toBeGreaterThan(0);
+      expect(drawn.chip, "one effort chip").toBe(1);
+      expect(drawn.detail, "the model button names no level").toBe(0);
     });
 
   for (const stage of STAGES)

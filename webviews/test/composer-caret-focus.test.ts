@@ -314,7 +314,11 @@ await requireBrowserLane("composer-caret-focus.test.ts", async () => {
             // the button's muted ink and the effort one step back of it (#24151: secondary ink). The New
             // Tab card's bar has the lab's inks (#57406): the name in the soft one, the effort the muted.
             const name = model.querySelector<HTMLElement>(".acpmux-model-name") ?? model;
-            const effort = model.querySelector<HTMLElement>(".acpmux-model-detail");
+            // The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and
+            // effort pickers): its label carries the effort's ink; else the model button's detail.
+            const effort =
+              bar.querySelector<HTMLElement>(".acpmux-effort .acpmux-picker-button > span") ??
+              model.querySelector<HTMLElement>(".acpmux-model-detail");
             const nameColor = getComputedStyle(name).color;
             const quietRow = bar.classList.contains("acpmux-composer-foot");
             return {

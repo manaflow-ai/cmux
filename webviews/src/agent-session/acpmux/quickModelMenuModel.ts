@@ -37,6 +37,10 @@ export type QuickMenu = {
     slider?: boolean;
     sliderStyle?: ReasoningSliderStyle;
   };
+  /// The composer draws effort as its own chip beside the model's (Aziz, 2026-12-15: match the iPhone
+  /// composer's model and effort pickers): the menu shows no Effort row of its own, while `effort` still
+  /// gives the running model's row its levels and the level a model switch carries.
+  effortChip?: boolean;
   /// The chat's or family's accounts (acpmux routes); absent off this Mac or on Cloud.
   account?: { sessionId?: string; family?: string; accounts: ChatAccounts };
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`

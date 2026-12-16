@@ -208,6 +208,14 @@ async function mount(chat: Chat) {
 const doc = () => dom.window.document;
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
 const modelButton = () => host.querySelector<HTMLButtonElement>(MODEL_PICKER)!;
+/// The level the row names: the effort chip after the model's (Aziz, 2026-12-15: match the iPhone
+/// composer's model and effort pickers), else the model button's own detail; undefined when neither.
+const level = () =>
+  (
+    host.querySelector('.acpmux-effort .acpmux-picker-button [data-fit-forms~="full"]') ??
+    host.querySelector(".acpmux-effort .acpmux-picker-button") ??
+    host.querySelector(".acpmux-model-detail")
+  )?.textContent ?? undefined;
 // Every chat's model chip opens the one shared columns picker (cmux#55750); its Reasoning column
 // lists the shown model's levels, the running model's when the menu opens.
 const menu = () => doc().querySelector<HTMLElement>(".acpmux-cols");
@@ -232,12 +240,13 @@ const shownEffort = (popup: HTMLElement) => checked(popup)[0];
 
 // The profile's probed Opus 5.5 row names no default level; the catalog's Opus 5.5 does (Medium).
 // Inline effort controls use the catalogued level when the model is resolved.
-test("a profile chat on the agent's default effort names the model's own level on the button", async () => {
+test("a profile chat on the agent's default effort names the model's own level in its effort chip", async () => {
   await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default" });
   const face = modelButton().textContent ?? "";
   expect(face).toContain("Opus 5.5");
-  expect(face).toContain("Medium");
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
+  // The model chip names the model alone; the level is the chip after it.
+  expect(face).not.toContain("Medium");
+  expect(level()).toBe("Medium");
 });
 
 test("its inline effort control names that level and checks it", async () => {
@@ -257,14 +266,14 @@ test("a level the chat picked wins over the model's default", async () => {
   await act(async () => high.click());
   await settle();
   expect(sent).toEqual(["high"]);
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("High");
+  expect(level()).toBe("High");
   const again = await openEffort();
   expect(checked(again)).toEqual(["High"]);
 });
 
 test("a catalogued Claude chat on its default effort still names Medium", async () => {
   await mount({ harness: "claude", family: "claude", effort: "default" });
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
+  expect(level()).toBe("Medium");
   const levels = await openEffort();
   expect(checked(levels)).toEqual(["Medium"]);
 });
@@ -280,7 +289,7 @@ test("a profile chat on the alias opus, which runs Opus 5.5, names Medium and ch
     model: "opus",
     running: "claude-opus-5-5",
   });
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
+  expect(level()).toBe("Medium");
   const levels = await openEffort();
   expect(shownEffort(levels)).toBe("Medium");
   expect(checked(levels)).toEqual(["Medium"]);
@@ -298,14 +307,14 @@ test("an alias row that names its release resolves the same way", async () => {
       { id: "claude-fable-5-1", name: "Fable 5.1" },
     ],
   });
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
+  expect(level()).toBe("Medium");
   const levels = await openEffort();
   expect(checked(levels)).toEqual(["Medium"]);
 });
 
 test("an alias whose release is unknown still names no level, never a guess", async () => {
   await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default", model: "opus" });
-  expect(host.querySelector(".acpmux-model-detail")).toBeNull();
+  expect(level()).toBeUndefined();
 });
 
 // Codex review of #24376 at 03c55364: another profile's alias is not this chat's. The catalogued
@@ -322,7 +331,7 @@ for (const running of ["opus", "claude-opus-9-9"]) {
       running,
       claudeOpus: true,
     });
-    expect(host.querySelector(".acpmux-model-detail")?.textContent).toBeUndefined();
+    expect(level()).toBeUndefined();
     const levels = await openEffort();
     // The column lists the levels; none is checked.
     expect(levelRows(levels).length).toBeGreaterThan(0);
@@ -340,12 +349,12 @@ test("with that fold in place, the chat's own resolved release still names its l
     running: "claude-opus-5-5",
     claudeOpus: true,
   });
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
+  expect(level()).toBe("Medium");
   const levels = await openEffort();
   expect(checked(levels)).toEqual(["Medium"]);
 });
 
 test("with that fold in place, a profile chat on the release itself names its level", async () => {
   await mount({ harness: "claude-sr2", family: "claude-sr2", effort: "default", claudeOpus: true });
-  expect(host.querySelector(".acpmux-model-detail")?.textContent).toBe("Medium");
+  expect(level()).toBe("Medium");
 });

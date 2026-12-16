@@ -1,5 +1,6 @@
-// The effort the model button names after the model (Leo 2026-10-20: one "Opus 5.5  Medium" button,
-// no Reasoning chip), held before a session reports (#20946: the New Tab composer, a new chat) or
+// The effort chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort
+// pickers; Leo 2026-10-20 had one "Opus 5.5  Medium" button), or the model button's detail where no
+// chip draws the level (a held pick of another harness, a level known before its list), held before a session reports (#20946: the New Tab composer, a new chat) or
 // reported, steps down as the row narrows (composerRowFit.ts effortShort): a narrow composer names
 // the level's short form whole ("Med"), never a cut one ("M…" at 300 px, cg-ui-coord 2026-10-15). A
 // wide one names it in full.
@@ -65,7 +66,10 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 120_000,
     });
-    await page.locator(".acpmux-chips .acpmux-model .acpmux-model-detail").first().waitFor({ state: "attached" });
+    await page
+      .locator(".acpmux-chips :is(.acpmux-effort .acpmux-picker-button, .acpmux-model .acpmux-model-detail)")
+      .first()
+      .waitFor({ state: "attached" });
     await page.evaluate(() => document.fonts.ready);
     // The row lays out again with the loaded fonts: two painted frames later it has.
     await installPaintedFrames(page);
@@ -73,16 +77,20 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
     return page;
   };
 
-  /** Runs in the page: the model button's drawn effort labels (text and ::before) and any it cuts. */
+  /** Runs in the page: the effort chip's (else the model button's) drawn effort labels (text and ::before) and any
+   *  it cuts. */
   function effortChip() {
-    const button = document.querySelector<HTMLElement>(".acpmux-chips .acpmux-model .acpmux-picker-button")!;
+    const onScreen = (selector: string) =>
+      [...document.querySelectorAll<HTMLElement>(selector)].find((element) => element.getClientRects().length > 0);
+    const own = onScreen(".acpmux-chips .acpmux-effort .acpmux-picker-button");
+    const button = own ?? onScreen(".acpmux-chips .acpmux-model .acpmux-picker-button")!;
     const shown = (element: Element) =>
       element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
     const box = button.getBoundingClientRect();
     const labels: string[] = [];
     const cut: string[] = [];
     const parts: Element[] = [];
-    const details = [...button.querySelectorAll(".acpmux-model-detail")];
+    const details = [...button.querySelectorAll(own ? ":scope > span" : ".acpmux-model-detail")];
     for (const element of details)
       if (element.textContent?.trim() && shown(element)) {
         labels.push(element.textContent.trim());
@@ -136,7 +144,7 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
     for (const width of Object.keys(expected)
       .map(Number)
       .sort((a, b) => b - a))
-      test(`${where} at ${width} px: the model button's effort reads ${title(expected[width]!)} whole`, async () => {
+      test(`${where} at ${width} px: the effort reads ${title(expected[width]!)} whole`, async () => {
         const page = await open(entry, variant, width);
         const chip = await page.evaluate(effortChip);
         expect(chip.cut, "no label cut").toEqual([]);
@@ -151,8 +159,12 @@ await requireBrowserLane("reasoning-chip-steps.test.ts", async () => {
           );
           expect(chip.labels, "the form the row's fit chose, whole").toEqual([short ? label[1] : label[0]]);
         }
-        // One model control: no separate Reasoning chip beside it.
-        expect(await page.locator(".acpmux-chips .acpmux-effort").count()).toBe(0);
+        // The level shows once: its own chip after the model, or the model button's detail, never both.
+        // New Tab keeps a premounted chat view laid out of the page (an <Activity mode="hidden">): only the
+        // composer on screen counts.
+        const chips = await page.locator(".acpmux-chips .acpmux-effort:visible").count();
+        expect(chips).toBeLessThanOrEqual(1);
+        if (chips) expect(await page.locator(".acpmux-chips .acpmux-model .acpmux-model-detail:visible").count()).toBe(0);
         await page.close();
       });
 });

@@ -204,7 +204,14 @@ function chip() {
   return {
     mark: button?.querySelector(".agent-mark")?.getAttribute("data-agent") ?? undefined,
     name: (button?.querySelector(".acpmux-model-name")?.textContent ?? "").trim(),
-    effort: (button?.querySelector(".acpmux-model-detail")?.textContent ?? "").trim(),
+    // The level is the effort chip after the model's (Aziz, 2026-12-15: match the iPhone composer's model
+    // and effort pickers), else the button's own detail where no chip draws one.
+    effort: (
+      host.querySelector('.acpmux-effort .acpmux-picker-button [data-fit-forms~="full"]')?.textContent ??
+      host.querySelector(".acpmux-effort .acpmux-picker-button")?.textContent ??
+      button?.querySelector(".acpmux-model-detail")?.textContent ??
+      ""
+    ).trim(),
   };
 }
 

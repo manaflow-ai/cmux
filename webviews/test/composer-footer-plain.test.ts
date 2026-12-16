@@ -2,13 +2,15 @@
 // `composer` event `plainFooter`, composerSettings.ts): the Claude Code desktop footer, text at rest.
 // Neither look draws a pill at rest (Leo 2026-10-19: the Claude app's chips). The plain look takes
 // the rest of the difference away:
-//   - the model's name is muted like its effort and the permission mode (the model button names
-//     both, "Opus 5.5  Medium": Leo 2026-10-20, one button, no effort chip of its own);
+//   - the model's name is muted like its effort and the permission mode (the effort is its own chip
+//     after the model, the level alone with no chevron, one step back of the model's name: Aziz,
+//     2026-12-15, match the iPhone composer's model and effort pickers; Leo 2026-10-20 had one
+//     button name both, "Opus 5.5  Medium");
 //   - the model keeps its provider's logo left of its name (cmux#38053), in its brand colors, and
 //     the logo alone when the row's fit steps take the name away, so no chip is a bare chevron; the
 //     mode keeps its symbol beside its label, as Codex's "(!) Full access" (Leo 2026-10-21: "symbol
 //     plus its label").
-//     The mode's chevron stays; the model button, as Claude Code's, draws none.
+//     The mode's chevron stays; the model and effort chips, as the iPhone's, draw none.
 // No chip draws a fill, ring or border at rest; hover, keyboard focus and an open menu draw the
 // row's wash. Labels and keyboard behavior are the same, and the row's controls never overlap.
 //
@@ -113,7 +115,11 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
     const boxRect = bar.closest(".acpmux-composer")?.querySelector(".acpmux-composer-box")?.getBoundingClientRect();
     const access = bar.querySelector<HTMLElement>(".acpmux-access");
     const modeStart = parseFloat(access ? getComputedStyle(access).marginInlineStart : "0") || 0;
-    const chips = [...read("model", MODEL_PICKER, false), ...read("mode", ".acpmux-access-trigger")];
+    const chips = [
+      ...read("model", MODEL_PICKER, false),
+      ...read("effort", ".acpmux-effort .acpmux-picker-button", false),
+      ...read("mode", ".acpmux-access-trigger"),
+    ];
     const boxes = [
       ...read("plus", PLUS_PICKER),
       ...chips,
@@ -186,7 +192,8 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
     const page = await browser!.newPage({ viewport: { width, height: 300 }, reducedMotion: "reduce" });
     await page.goto(stageURL(scheme));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-    await page.locator(".acpmux-model .acpmux-model-detail:visible").first().waitFor();
+    // The level's own chip after the model (Aziz, 2026-12-15: match the iPhone composer's model and effort pickers).
+    await page.locator(".acpmux-effort .acpmux-picker-button:visible").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     await settle(page);
     return page;
@@ -204,7 +211,10 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
     const problems: string[] = [];
     row.boxes.forEach((box, index) => {
       const next = row.boxes[index + 1];
-      if (next && box.right > next.left + 0.5)
+      // The effort chip tucks its leading pill padding under the model's (composerLocation.css, the
+      // neighbouring-chips rule), so their labels stay 9 px apart: the pills may share up to 8 px.
+      const tuck = box.name === "model" && next?.name === "effort" ? 8 : 0;
+      if (next && box.right > next.left + 0.5 + tuck)
         problems.push(`${box.name} overlaps ${next.name} by ${(box.right - next.left).toFixed(1)} px`);
       if (box.left < row.content.left - 0.5 || box.right > row.content.right + 0.5)
         problems.push(`${box.name} leaves the composer card`);
@@ -287,11 +297,13 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
           expect({ name: each.name, background: each.background }).toEqual({ name: each.name, background: CLEAR });
           expect({ name: each.name, chevron: each.chevron }).toEqual({
             name: each.name,
-            chevron: each.name !== "model",
+            chevron: each.name === "mode",
           });
         }
-        // The effort is the model button's own label, never a chip of its own (Leo 2026-10-20).
-        expect(model.label).toContain("Medium");
+        // The effort is its own chip after the model, naming the level; the model chip names no level.
+        expect(chip(row, "effort")?.label).toContain("Medium");
+        expect(model.label).not.toContain("Medium");
+        expect(chip(row, "effort")!.left).toBeGreaterThanOrEqual(model.right - 8);
         expect(overlaps(row)).toEqual([]);
       });
 
@@ -323,15 +335,18 @@ await requireBrowserLane("composer-footer-plain.test.ts", async () => {
           const was = chip(before, each.name);
           if (was?.label !== each.label) problems.push(`${each.name}'s label changed: ${was?.label} → ${each.label}`);
           if (was && Math.abs(was.height - each.height) > 0.5) problems.push(`${each.name}'s height changed`);
-          if (each.name !== "model" && !each.chevron) problems.push(`${each.name} lost its chevron`);
+          if (each.name === "mode" && !each.chevron) problems.push(`${each.name} lost its chevron`);
+          if (each.name !== "mode" && each.chevron) problems.push(`${each.name} draws a chevron`);
         }
         // Muted: the name draws in the button's own quiet ink, and its effort one step back of it
         // (#24151, Leo 2026-10-21: "Opus 5.5 Medium", the effort in secondary ink).
         const model = chip(row, "model");
         const muted = model?.color;
         if (model?.nameColor !== muted) problems.push(`the model name ${model?.nameColor} is not muted (${muted})`);
-        if (model?.detailColor !== undefined && model.detailColor === model.nameColor)
-          problems.push(`the effort ${model.detailColor} is not one step back of the model name`);
+        const effort = chip(row, "effort");
+        if (!effort) problems.push("no effort chip after the model");
+        if (effort && effort.color === model?.nameColor)
+          problems.push(`the effort ${effort.color} is not one step back of the model name`);
         // The provider's logo left of the model's name (cmux#38053): the fixture is Claude Opus 5.5, so
         // Claude's logo, in its brand color (not the chip's grey ink), before the name, at every width.
         if (!model?.leadingIcon) problems.push("the model chip draws no provider logo");
