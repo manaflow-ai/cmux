@@ -941,11 +941,17 @@ jobs:
           path: &same-path-59 ~/Library/Caches/cmux/ghostty-cli-helper
           key: ${{ steps.helper-cache-key.outputs.key }}
       - name: Build Ghostty CLI helper
+        id: rc-helper
         if: *same-if-9
         env: &helper-cache-env
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/helper-build.sh
+      - name: Stage the unstripped RC helper
+        if: steps.rc-helper.outputs.fresh_universal == 'true' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/rc/') && needs.resolve-nightly-cmux-tui-client.outputs.build_sha == github.sha
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/stage-rc-ghostty
       - name: Strip the Ghostty CLI helper
         if: inputs.nightly_next_unsigned_run == '' && env.NIGHTLY_FAST_BUILD != 'true' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
         run: strip -S -x nightly-helper/ghostty
@@ -3209,7 +3215,6 @@ jobs:
             /scripts/ci/ci_process_tree.py
             /scripts/ci/ensure-setup-node.sh
           sparse-checkout-cone-mode: false
-      # Why: docs/ci/nightly-workflow-notes.md#note-55
       - &restore-pinned-node-22
         name: Restore pinned Node 22 from the CI cache bucket
         if: ${{ !env.LEFT_SLOT }}
@@ -5792,7 +5797,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [published-build, nightly-next-variant-from-r2]
+    needs: [decide, published-build, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
     permissions:
       contents: read
@@ -5897,7 +5902,7 @@ jobs:
   # Why: jobs/generate-nightly-deltas.md
   generate-nightly-deltas:
     environment: *release-environment
-    needs: [resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
+    needs: [decide, resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas, nightly-next-variant-from-r2]
     if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true' && needs.build-nightly-deltas.outputs.skip != 'true'
     permissions:
       contents: read
@@ -6813,7 +6818,6 @@ jobs:
       - *x57
       - *x58
       - *x59
-      # Why: docs/ci/nightly-workflow-notes.md#note-55
       - name: Package unsigned app for signer shadow
         if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
         run: |
