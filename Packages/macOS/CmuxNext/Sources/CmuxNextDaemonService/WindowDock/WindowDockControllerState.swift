@@ -75,6 +75,13 @@ public struct WindowDockControllerState {
         }
     }
 
+    /// Returns true once whenever the window's docked workspace ID set changed since the last sidebar sync.
+    public mutating func takeDockedChange(_ ids: Set<String>) -> Bool {
+        guard lastSyncedDockedIDs != ids else { return false }
+        lastSyncedDockedIDs = ids
+        return true
+    }
+
     /// Applies W4 (`docks.reveal(shown)`) only when `shown` changed since the last arrangement, so hiding a focused
     /// dock never immediately re-opens it in the same turn.
     public mutating func revealIfSelectionChanged(_ shown: String, in docks: inout WindowDocks) {

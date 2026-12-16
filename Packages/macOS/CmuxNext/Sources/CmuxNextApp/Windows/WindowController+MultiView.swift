@@ -52,9 +52,7 @@ extension WindowController {
             state.docks = docks; state.stageWorkspaceID = docks.isEmpty ? nil : stage
             services.windows.recordSaver.stateDidChange(state)
         }
-        let dockedChanged = nextDockState.lastSyncedDockedIDs != state.trackedDockedIDs
-        if dockedChanged { nextDockState.lastSyncedDockedIDs = state.trackedDockedIDs }
-        dockState = nextDockState
+        let dockedChanged = nextDockState.takeDockedChange(state.trackedDockedIDs); dockState = nextDockState
         if dockedChanged { sidebar.sameTurn.syncNow(rows: true) }
         let set = multi ? state.viewSet.flatMap { stage.map($0.contains) == true ? $0 : nil }?
             .pruned { $0 == stage || alive($0) }
@@ -131,14 +129,7 @@ extension WindowController {
     func besideEdge(at screenPoint: CGPoint, dragging ids: [String], group: String?) -> TabDropEdge? {
         guard SidebarTunables.multiViewOn, group == nil, ids.count == 1, let target = content(atScreen: screenPoint),
               ids.first != target.workspace.id, let window = target.contentView.window else { return nil }
-        let view = target.contentView
-        let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-        guard rect.width > 0, rect.height > 0, rect.contains(screenPoint) else { return nil }
-        // Screen y runs up.
-        let x = (screenPoint.x - rect.minX) / rect.width, y = (screenPoint.y - rect.minY) / rect.height
-        let distances: [(edge: TabDropEdge, distance: CGFloat)] = [(.left, x), (.right, 1 - x), (.bottom, y), (.top, 1 - y)]
-        guard let nearest = distances.min(by: { $0.distance < $1.distance }), nearest.distance <= Self.besideEdgeBand else { return nil }
-        return nearest.edge
+        return WorkspaceViewSet.edge(at: screenPoint, in: window.convertToScreen(target.contentView.convert(target.contentView.bounds, to: nil)), band: Self.besideEdgeBand)
     }
 
     /// How far in from an edge of the shown workspace (a fraction of its size) a drop still goes beside it there.

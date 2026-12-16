@@ -456,6 +456,15 @@ struct RightDockToggleTests {
             // Undocking k0 returns it to `there`'s shared guests.
             #expect(here.undockWorkspace("k0", show: false))
             #expect(services.windows.registry.value.isGuest("k0", in: there.state.id), "undocked workspace did not return to shared space")
+
+            // If a window's only surviving workspace is a docked workspace in another space (room0),
+            // removing its last free workspace in room1 falls back to room0 and selects k0 rather than nil.
+            here.dockWorkspace("k0", at: .right)
+            services.windows.select("k2", in: here.state)
+            #expect(here.state.profileID == GatherWindowsTests.rooms[1] && here.state.workspaceID == "k2")
+            services.windows.transition { $0.reconcile(live: ["k0"], dead: ["k1", "k2", "k3"], fallbackWindow: here.state.id) }
+            #expect(here.state.profileID == GatherWindowsTests.rooms[0], "lone surviving dock in another space should trigger space fallback")
+            #expect(here.state.workspaceID == "k0", "lone surviving dock should be selected instead of nil")
         }
     }
 }

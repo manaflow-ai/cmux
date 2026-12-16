@@ -88,6 +88,15 @@ public nonisolated indirect enum WorkspaceViewSet: Hashable, Sendable {
         case .bottom: return CGRect(x: rect.minX, y: yDown ? rect.midY : rect.minY, width: rect.width, height: h)
         }
     }
+
+    /// Nearest edge of `rect` (screen coordinates, y up) when `point` lies within fraction `band` of that edge.
+    public static func edge(at point: CGPoint, in rect: CGRect, band: CGFloat) -> TabDropEdge? {
+        guard rect.width > 0, rect.height > 0, rect.contains(point) else { return nil }
+        let x = (point.x - rect.minX) / rect.width, y = (point.y - rect.minY) / rect.height
+        let distances: [(edge: TabDropEdge, distance: CGFloat)] = [(.left, x), (.right, 1 - x), (.bottom, y), (.top, 1 - y)]
+        guard let nearest = distances.min(by: { $0.distance < $1.distance }), nearest.distance <= band else { return nil }
+        return nearest.edge
+    }
 }
 
 extension WorkspaceViewSet {
