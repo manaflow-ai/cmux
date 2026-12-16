@@ -1,4 +1,8 @@
 #![cfg(acpmux_tests_hub)]
+
+#[path = "hosts_checkpoint_tests.rs"]
+mod hosts_checkpoint_tests;
+
 //! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
 //! remote env check, the process table). Those reads parse only the records they fold: a long
 //! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of
@@ -14,7 +18,7 @@ const SESSIONS: usize = 4;
 const TURNS: u64 = 50;
 const UPDATES: u64 = 200;
 
-struct Log {
+pub(super) struct Log {
     records: Vec<EventRecord>,
     host_seq: u64,
 }
@@ -96,7 +100,7 @@ fn hosted_log() -> Log {
 }
 
 /// `hosted_log` with `turns` closed turns of `updates` updates each.
-fn hosted_log_of(turns: u64, updates: u64) -> Log {
+pub(super) fn hosted_log_of(turns: u64, updates: u64) -> Log {
     let mut log = Log { records: Vec::new(), host_seq: 0 };
     log.push("mux", "host_started", json!({"incarnation": "old"}), false);
     log.turn(9_000, 3);
@@ -140,7 +144,7 @@ fn hosted_log_of(turns: u64, updates: u64) -> Log {
 
 /// A hub over `sessions` chats that each hold `log`, written after the hub loaded so its start
 /// settles nothing in them: the log is as the previous daemon left it.
-async fn hub_with(sessions: usize, log: &Log) -> (Arc<Hub>, std::path::PathBuf) {
+pub(super) async fn hub_with(sessions: usize, log: &Log) -> (Arc<Hub>, std::path::PathBuf) {
     hub_with_meta(sessions, log, json!({})).await
 }
 
@@ -1260,31 +1264,6 @@ async fn a_resumed_checkpoint_save_reads_only_the_records_since() {
     let (point, read) = hub.fold_checkpoint_reading(&session, "inc", settled);
     assert!(point.is_some());
     assert_eq!(read, (log.records.len() - split) as u64, "a resumed save reads what followed");
-    hub.shutdown_all().await;
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// A long background checkpoint fold stops at a bounded interval when its shutdown signal fires,
-/// rather than holding the daemon's handoff persistence open until the whole chat is read.
-#[tokio::test]
-async fn a_checkpoint_fold_cancels_without_saving_after_shutdown() {
-    let log = hosted_log_of(500, 2);
-    let (hub, root) = hub_with(1, &log).await;
-    let session = hub.resolve("chat0").unwrap();
-    hub.catch_up(&session);
-    let settled = hub.settled_seq(&session);
-    let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let signal = checks.clone();
-    let (point, read) = hub.fold_checkpoint_reading_until(&session, "inc", settled, move || {
-        signal.fetch_add(1, Ordering::SeqCst) > 0
-    });
-    assert!(point.is_none(), "a cancelled fold must not produce a checkpoint");
-    assert_eq!(read, 0, "a cancelled fold must report no completed read");
-    assert!(
-        checks.load(Ordering::SeqCst) >= 2,
-        "the fold should check again after starting: {}",
-        checks.load(Ordering::SeqCst)
-    );
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
