@@ -390,11 +390,20 @@
   background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
   color: var(--agent-text);
 }
+/* What was refused, under the chips: it wraps inside the editor (four lines at most) and never runs off its edge. */
 .cv-annotation-editor__file-note {
+  box-sizing: border-box;
   flex-shrink: 0;
+  padding: 0 16px 8px;
+  overflow: hidden;
   color: var(--agent-muted);
   font-size: var(--text-caption);
-  white-space: nowrap;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 /* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */

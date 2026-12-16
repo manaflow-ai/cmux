@@ -2687,8 +2687,9 @@ function ComposerFrame({
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
         takesImages: () => allowImages,
+        ...(localPaths ? { localPaths: (files: File[]) => localPaths("choose", files, Date.now()) } : {}),
       }),
-    [sessionId, allowImages],
+    [sessionId, allowImages, localPaths],
   );
   const returnHolds = returnQueues(followUpMode, followUp);
   // Mid-turn an agent that steers keeps Claude desktop's "Type / for commands" (Leo 2026-11-03: "well the enter/cmd enter used to be claude code's placeholder... now they have this"); the Send tooltip names ↵ steer and ⌘↵ queue. In the Quick Composer ⌘Return opens the window, so it says Return steers; an agent that cannot steer says it queues.

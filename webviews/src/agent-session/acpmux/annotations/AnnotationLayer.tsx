@@ -4,6 +4,7 @@
 // marker for them, since their words are not in it.
 import { useT, type StringKey } from "../i18n";
 import { readAttachments } from "../attachments";
+import { videoLinks } from "./annotationVideos";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import {
@@ -113,8 +114,12 @@ async function readAnnotationFiles(
   // The composer's send waits for this read: a send in between would go without the files.
   const done = beginAnnotationRead(session);
   try {
-    const { attachments, errors } = await readAttachments(files, annotationComposer(session)?.takesImages?.() ?? true);
-    const { added, refused, reasons, saved } = addAnnotationAttachments(session, id, attachments);
+    const composer = annotationComposer(session);
+    // Videos are kept by their path, as in the composer; everything else is read as the composer reads it.
+    const { links, rest } = await videoLinks(files, composer?.localPaths);
+    const read = await readAttachments(rest, composer?.takesImages?.() ?? true);
+    const errors = read.errors;
+    const { added, refused, reasons, saved } = addAnnotationAttachments(session, id, [...links, ...read.attachments]);
     // Each cause says itself: the ten-file limit, the same file twice, the annotation deleted while the
     // file was read, a file too large for the draft's cap, a kind a comment does not keep.
     const why: Record<AttachmentRefusal, StringKey> = {

@@ -11,7 +11,8 @@
 import { useSyncExternalStore } from "react";
 import type { PasteRange } from "../conversation/promptCollapse";
 import { MAX_ANNOTATION_ATTACHMENTS } from "../../../annotations/attachmentLimits";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment, KnownPaths } from "../attachments";
+import { isVideoName } from "../composer/videoAttachments";
 
 /** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
@@ -53,8 +54,14 @@ export type ResponseAnnotation = {
 };
 
 /** A file on an annotation's comment: the composer attachment's own fields for an image, PDF or text. */
-export type AnnotationAttachment = Pick<ComposerAttachment, "id" | "name" | "mimeType" | "size" | "data" | "text"> & {
-  kind: "image" | "document" | "text";
+export type AnnotationAttachment = Pick<
+  ComposerAttachment,
+  "id" | "name" | "mimeType" | "size" | "data" | "text" | "path"
+> & {
+  /** A `link` is a video on this Mac, kept by its path as the composer keeps it (annotationVideos.ts);
+   *  `poster` is its first frame, a small JPEG `data:` URL, for the thumbnail. */
+  kind: "image" | "document" | "text" | "link";
+  poster?: string;
 };
 
 export { MAX_ANNOTATION_ATTACHMENTS };
@@ -68,8 +75,8 @@ export const MAX_ANNOTATION_ATTACHMENT_CHARS = 20 * 1024 * 1024;
 export type AttachmentRefusal = "limit" | "duplicate" | "size" | "unsupported" | "gone";
 
 /** The characters one file carries (its base64 bytes, or its text). */
-export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text">): number {
-  return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0);
+export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text" | "poster">): number {
+  return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0) + (attachment.poster?.length ?? 0);
 }
 
 /** `attachments` as an annotation keeps them: image, PDF and text files with their content, at most
@@ -699,6 +706,8 @@ export type AnnotationComposer = {
   send(annotations: readonly ResponseAnnotation[], taken: () => void): boolean;
   /** Puts focus back in the prompt. */
   focusPrompt(): void;
+  /** Where on this Mac the picked files are (the composer's own lookup), for a video kept by its path. */
+  localPaths?(files: File[]): Promise<KnownPaths | undefined>;
   /** Whether the chat's agent takes images (`promptCapabilities.image`); a comment's picture is refused otherwise. */
   takesImages?(): boolean;
 };
@@ -806,7 +815,9 @@ function attachmentsOf(value: unknown): { attachments?: AnnotationAttachment[] }
  *  text file with its text; a name, a type and a size. */
 function attachmentOf(value: unknown): AnnotationAttachment | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { id, kind, name, mimeType, size, data, text } = value as Record<string, unknown>;
+  const { id, kind, name, mimeType, size, data, text, path, video } = value as Record<string, unknown>;
+  // A video chip carries its host answer (`video.poster`); one stored by an annotation, `poster`.
+  const poster = (value as { poster?: unknown }).poster ?? (video as { poster?: unknown } | undefined)?.poster;
   if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof mimeType !== "string")
     return undefined;
   const bytes = typeof size === "number" && Number.isFinite(size) && size >= 0 ? size : 0;
@@ -817,6 +828,12 @@ function attachmentOf(value: unknown): AnnotationAttachment | undefined {
   if (kind === "text") {
     if (typeof text !== "string") return undefined;
     return { id, kind, name, mimeType, size: bytes, text };
+  }
+  if (kind === "link") {
+    // A video kept where it is on this Mac: its absolute path, and its poster when the host made one.
+    if (typeof path !== "string" || !path.startsWith("/") || !isVideoName(path)) return undefined;
+    const still = typeof poster === "string" && poster.startsWith("data:image/") ? { poster } : {};
+    return { id, kind, name, mimeType, size: bytes, path, ...still };
   }
   return undefined;
 }
