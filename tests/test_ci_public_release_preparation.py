@@ -158,7 +158,7 @@ class TagRoute(unittest.TestCase):
         self.fail(path)
 
     def route(self):
-        return self.select(self.env, self.event, self.read, self.zips.__getitem__, lambda name: name.encode())
+        return self.select(self.env, self.event, self.read, self.zips.__getitem__)
 
     def test_normal_build_only_without_a_matching_preparation(self):
         self.runs = []
@@ -187,7 +187,7 @@ class TagRoute(unittest.TestCase):
         with patch.object(sys, "argv", ["tag", "--run", "23", "--attempt", "2"]), \
                 patch.object(router, "get", side_effect=lambda p: self.run if p == "actions/runs/23/attempts/2"
                              else self.read(p)), patch.object(router, "receipt_zip", self.zips.__getitem__), \
-                patch.object(router, "public_feed", lambda n: n.encode()), patch.object(sys, "stdout", io.StringIO()) as buf:
+                patch.object(sys, "stdout", io.StringIO()) as buf:
             router.main()
             self.assertEqual(json.loads(buf.getvalue()), expected)
         with tempfile.TemporaryDirectory() as tmp:

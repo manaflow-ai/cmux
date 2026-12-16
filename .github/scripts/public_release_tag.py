@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import urllib.request
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,14 +28,20 @@ def receipt_zip(ident):
                                    timeout=30)
 
 
-def public_feed(name):
-    request = urllib.request.Request("https://files.cmux.com/stable/" + name, headers={"Cache-Control": "no-cache"})
-    with urllib.request.urlopen(request, timeout=12) as response:
-        require(response.status == 200, "cannot read previous feed")
-        return response.read()
+def previous_pins(read):
+    # The publisher independently compares each pin with R2 before writing.
+    latest = read("releases/latest")
+    require(latest["draft"] is False and latest["prerelease"] is False, "unexpected public release")
+    previous = {}
+    for name in FEEDS:
+        asset, = [entry for entry in latest["assets"] if entry["name"] == name]
+        require(asset["state"] == "uploaded" and asset["size"] > 0
+                and re.fullmatch("sha256:[0-9a-f]{64}", asset.get("digest") or ""), "unverified " + name)
+        previous[name] = asset["digest"].removeprefix("sha256:")
+    return previous
 
 
-def candidate(run, read, download, feed):
+def candidate(run, read, download):
     """Turn one completed set of staged receipts into input for the independent main verifier."""
     match = TITLE.fullmatch(run["display_title"])
     require(match and run["event"] == "workflow_dispatch" and run["workflow_id"] == 227907677
@@ -82,10 +87,10 @@ def candidate(run, read, download, feed):
                 "different package")
         receipts[arch] = dict(id=str(meta["id"]), digest=meta["digest"])
     require(len(manifests) == 1 and re.fullmatch("[0-9a-f]{64}", manifests.pop()), "different daemon manifests")
-    return dict(**pins, receipts=receipts, previous={n: hashlib.sha256(feed(n)).hexdigest() for n in FEEDS})
+    return dict(**pins, receipts=receipts, previous=previous_pins(read))
 
 
-def select(env, event, read=get, download=receipt_zip, feed=public_feed):
+def select(env, event, read=get, download=receipt_zip):
     ref, sha = env["GITHUB_REF"], env["GITHUB_SHA"]
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "push"
             and ref == event["ref"] and ref.startswith("refs/tags/v")
@@ -108,7 +113,7 @@ def select(env, event, read=get, download=receipt_zip, feed=public_feed):
     if not staged:
         return None
     require(len(staged) == 1 and staged[0]["head_sha"] == sha, "ambiguous or mismatched staging")
-    return candidate(staged[0], read, download, feed)
+    return candidate(staged[0], read, download)
 
 
 def main():
@@ -120,7 +125,7 @@ def main():
         require(args.run and args.attempt and min(args.run, args.attempt) > 0, "specify both run and attempt")
         run = get(f"actions/runs/{args.run}/attempts/{args.attempt}")
         require(run["id"] == args.run and run["run_attempt"] == args.attempt, "wrong attempt")
-        print(json.dumps(candidate(run, get, receipt_zip, public_feed), sort_keys=True))
+        print(json.dumps(candidate(run, get, receipt_zip), sort_keys=True))
         return
     result = select(os.environ, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()))
     if result:
