@@ -28,7 +28,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 
 use crate::iphone_bluetooth::{
-    Backend, StartError, WriteError, authorization_gate, control_reply, should_ask,
+    Backend, StartError, WriteError, authorization_gate, control_reply, may_be_phone, should_ask,
 };
 
 const CORE_BLUETOOTH: &CStr = c"/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth";
