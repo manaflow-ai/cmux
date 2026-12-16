@@ -242,6 +242,9 @@ FOLDED: dict[str, tuple[str, ...]] = {
     # feat-cmux-next pull requests run these through ci/steps.d/; branches-ignore excludes feat-cmux-next at trigger time.
     "helm-chart.yml": ("helm-chart",),
     "shotdiff.yml": ("shotdiff",),
+    # feat-cmux-next pull requests run these through ci/steps.toml; branches-ignore excludes feat-cmux-next at trigger time.
+    "cmux-next-crash-class.yml": ("cmux-next-crash-class",),
+    "cmux-vm-clients.yml": ("cmux-vm-clients-rust", "cmux-vm-sdk"),
 }
 # ios-reliability-matrix.yml has no push left (its phone and protocol cells run in the post-merge batch, suites
 # pr-pipeline-ios and pr-pipeline-linux); cmux-next-ios-kit.yml's push names only its own file (registration).

@@ -183,6 +183,9 @@ final class ChatTranscriptBuilder {
         var rows: [ChatRow]
     }
     private var generation = 0
+    /// Turns whose rows stay memoized though a build leaves them out (the list's newest turns kept warm
+    /// below the reader's window, `ChatTranscriptList.warmNewest`, and that window while they are built).
+    var alsoKeeps: Set<String> = []
     /// The chat's senders' tones: each session that sent a message, from when the chat first heard
     /// from it (`AgentTones`, as the Mac tones a chat's agents).
     private var tones = AgentTones()
@@ -241,8 +244,8 @@ final class ChatTranscriptBuilder {
             followsActions = rows.rows.last?.isActions ?? false
             out.append(rows)
         }
-        if memos.count > turns.count + 8 {
-            let live = Set(turns.map(\.id))
+        if memos.count > turns.count + alsoKeeps.count + 8 {
+            let live = Set(turns.map(\.id)).union(alsoKeeps)
             memos = memos.filter { live.contains($0.key) }
             blockRows = blockRows.filter { live.contains($0.value.turnID) }
         }

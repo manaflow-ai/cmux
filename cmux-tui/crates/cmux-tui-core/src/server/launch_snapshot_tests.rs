@@ -672,3 +672,40 @@ fn run_command_as(mux: &Arc<Mux>, client: u64, request: Value) -> Value {
     });
     handle_command(mux, mux.local_test_client(client), command, &writer).unwrap()
 }
+
+/// A flush's answer comes after the writer counted what it wrote: a test (or
+/// a diagnostic) that reads `bytes_written` the moment the answer lands sees
+/// that write, not the one before it. The count used to be added after the
+/// answer, so a second read could differ from the first with nothing written
+/// in between (launch_snapshot_tests.rs:585 red on feat-cmux-next).
+#[test]
+fn cmux_next_launch_snapshot_flush_answer_comes_after_the_write_is_counted() {
+    let root = temp_root("flush-counted");
+    let mux =
+        Mux::open_persistent("launch-snapshot-flush-counted", SurfaceOptions::default(), &root)
+            .unwrap();
+    let writer = start_launch_snapshot_writer_with(
+        &mux,
+        LaunchSnapshotTiming {
+            settle: Duration::from_secs(3600),
+            max_delay: Duration::from_secs(7200),
+            max_bytes_per_second: 1,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(mux.flush_launch_snapshot_answered(), "the start write");
+    for index in 0..300 {
+        mux.create_empty_workspace(Some(format!("counted-{index}")), None, None).unwrap();
+        let before = writer.bytes_written();
+        assert!(mux.flush_launch_snapshot_answered(), "write {index}");
+        assert!(
+            writer.bytes_written() > before,
+            "write {index}: the answer came before the bytes were counted"
+        );
+    }
+    drop(writer);
+    mux.shutdown();
+    drop(mux);
+    std::fs::remove_dir_all(root).unwrap();
+}

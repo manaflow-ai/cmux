@@ -1,6 +1,6 @@
 import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
-import { registerViewBridge } from "./viewBridges";
+import { registerViewBridge, takePendingReveal } from "./viewBridges";
 import { startDevMotionAudit } from "../devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
 import React from "react";
@@ -629,6 +629,7 @@ export function paneSnapshotEffect({
     },
   };
   let onboardingPinned = false;
+  let hostSessionId: string | undefined;
   window.cmuxAcpmuxBridge = {
     toggleInspector,
     perfCapture: (options) =>
@@ -874,10 +875,10 @@ export function paneSnapshotEffect({
     applyLinkPlacesChanged(places) {
       updateLinkPlaces(places);
     },
-    revealTurn(turnId, subagentTone) {
+    revealTurn(turnId, subagentTone, sessionId) {
       const agent = revealedSubagent(turnId);
       if (agent !== undefined && typeof subagentTone === "number") pinAgentTone(agent, subagentTone);
-      revealRef.current(turnId);
+      revealRef.current(turnId, sessionId || hostSessionId || directClient.current?.boundSession || undefined);
     },
     togglePlace() {
       return togglePlace(counted.current.transcriptRows, transcriptAnchor.current?.());
@@ -925,6 +926,10 @@ export function paneSnapshotEffect({
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
     paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
+  const queuedReveal = takePendingReveal(paneView);
+  if (queuedReveal && typeof queuedReveal.turn === "string" && queuedReveal.turn.length > 0) {
+    window.cmuxAcpmuxBridge?.revealTurn?.(queuedReveal.turn, queuedReveal.tone, queuedReveal.session);
+  }
   const unsubscribeSuggestedTasks = subscribeSuggestedTasks(() => directClient.current?.suggestedTasksChanged());
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
@@ -1326,6 +1331,7 @@ export function paneSnapshotEffect({
       const received = receiveHandedCloudStart(answered, reconnect, handoffStore(), Date.now());
       const host = received.host;
       requestedSession = host.sessionId;
+      hostSessionId = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's agent pick: this chat's Cloud send starts on it (cloudAgentPick.ts); this Mac's own remembered pick is unchanged (cmux#51731).
       if (received.agent) {
@@ -3409,7 +3415,9 @@ export function paneSnapshotEffect({
       // A tab opened by a chat's name or harness session id is rebound to the chat it named.
       else if (client.rebound) void persistSession(client.rebound);
       // A `#turn-<turnId>` link that opened this tab: scroll once the turn's row renders.
-      if (typeof host.revealTurn === "string") revealRef.current(host.revealTurn);
+      if (typeof host.revealTurn === "string") {
+        revealRef.current(host.revealTurn, client.rebound ?? (host.sessionId || undefined));
+      }
       await startSeeded(host);
     } catch (error) {
       if (!cancelled && !onboardingPinned) {

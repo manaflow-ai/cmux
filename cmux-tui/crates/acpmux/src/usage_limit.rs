@@ -161,6 +161,7 @@ fn reset_words(message: &str, lower: &str) -> Option<String> {
         "resets ",
         "reset at ",
         "will reset ",
+        // retry-prompt-ok: needles that find the reset time in the provider's own error text; nothing shows them
         "try again at ",
         "try again in ",
         "try again after ",

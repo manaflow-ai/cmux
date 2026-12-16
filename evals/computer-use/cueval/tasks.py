@@ -412,6 +412,8 @@ class TaskEnv:
                 for h in started:
                     self._note_foreign_windows(h)
         self.person_baseline = None
+        self.person_snapshot_confirmed = False
+        self.person_snapshot_token = None
         self.system_alerts: dict = {}
         if self.task.get("person_present") and start_processes and not self.fake \
                 and penv.platform_name() == "macos":
@@ -495,6 +497,32 @@ class TaskEnv:
         with open(self.states[name]) as f:
             return json.load(f)
 
+    def finish_person_snapshot(self, timeout: float = 2.0) -> None:
+        """Require a fresh UI-thread state save after the trial's last action."""
+        if self.fake or not self.task.get("person_present"):
+            return
+        self.person_snapshot_confirmed = False
+        self.person_snapshot_token = str(time.monotonic_ns())
+        if "person" not in self.states:
+            return
+        path = self.states["person"] + ".snapshot"
+        with open(path + ".tmp", "w") as f:
+            f.write(self.person_snapshot_token)
+        os.replace(path + ".tmp", path)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                token = self.read_state("person").get("snapshot_token")
+                if token == self.person_snapshot_token and time.monotonic() <= deadline:
+                    self.person_snapshot_confirmed = True
+                    return
+            except (OSError, ValueError):
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.02, remaining))
+
     def stop_sampling(self) -> None:
         if self.sampler:
             self.pointer = self.sampler.stop()
@@ -533,7 +561,8 @@ class TaskEnv:
             attempt(f"fixture {index} terminate", terminate, p)
         for index, p in enumerate(self.procs):
             attempt(f"fixture {index} reap", reap, p)
-        for index, app in enumerate(self.apps):
+        # Last opened first: a later window of an app the first start launched is closed before that app quits.
+        for index, app in reversed(list(enumerate(self.apps))):
             attempt(f"app {index} cleanup", penv.stop_app, app)
         if errors:
             raise RuntimeError("fixture cleanup incomplete: " + "; ".join(errors))
@@ -541,8 +570,9 @@ class TaskEnv:
     # ------------------------------------------------------------ checks
 
     def check(self, tr: Transcript) -> dict:
-        self.stop_sampling()
         time.sleep(0.3)  # let the fixtures write their last state
+        self.finish_person_snapshot()
+        self.stop_sampling()
         results = []
         for c in self.task["checks"]:
             try:
@@ -657,14 +687,17 @@ class TaskEnv:
         foreground = [c["name"] for c in tr.tool_calls
                       if json.dumps(c.get("args", {})).find('"foreground"') >= 0]
         typing_ok = person.get("typing_intact") is True and person.get("typing_corrupted") is False
+        snapshot_ok = (self.fake or not self.task.get("person_present") or (
+            getattr(self, "person_snapshot_confirmed", False)
+            and person.get("snapshot_token") == getattr(self, "person_snapshot_token", None)))
         ok = (isinstance(leaked, list) and not leaked and type(pointer_leaked) is int
               and pointer_leaked == 0 and lost == 0 and has_focus
-              and pointer_ok and not foreground and typing_ok)
+              and pointer_ok and not foreground and typing_ok and snapshot_ok)
         return {"ok": ok, "keys_leaked": len(leaked) if isinstance(leaked, list) else None,
                 "focus_lost": lost, "person_has_focus": has_focus,
                 "pointer_events_leaked": pointer_leaked, "pointer_drift": drift,
                 "pointer_readable": pointer_readable, "pointer_samples": pointer_samples,
-                "foreground_calls": foreground, "typing_ok": typing_ok,
+                "foreground_calls": foreground, "typing_ok": typing_ok, "person_snapshot_ok": snapshot_ok,
                 "typed_characters": len(person.get("typed", "")),
                 "typing_cadence": person.get("typing_cadence"),
                 # the frontmost app over the agent's run, from the person's arming (first entry) on

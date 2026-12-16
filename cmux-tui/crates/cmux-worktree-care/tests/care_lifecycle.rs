@@ -45,6 +45,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
         .args(["-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null"])
         .args(args)
@@ -689,6 +690,7 @@ fn pr_archive_preserves_late_writes_and_restores_the_linked_checkout() {
 fn git_ago(dir: &Path, hours: u64, args: &[&str]) {
     let then = inventory::now_ms() / 1000 - hours * 3600;
     let out = Command::new("git")
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false"])
         .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
