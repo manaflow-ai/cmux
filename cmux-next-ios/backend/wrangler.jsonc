@@ -14,7 +14,12 @@
   "observability": { "enabled": true },
   "vars": {
     "ENVIRONMENT": "local",
-    "API_VERSION": "0.21.0",
+    "API_VERSION": "0.22.0",
+    // Chief phone (PROTOCOL.md "Chief phone"): the local Worker runs on the carrier simulator
+    // (scripts/chief-phone-sim), whose webhooks are signed with this key. Not a secret: nothing deployed uses it.
+    // Deployed environments leave CHIEF_PHONE_PROVIDER unset (calls aren't set up) until a carrier is approved.
+    "CHIEF_PHONE_PROVIDER": "sim",
+    "CHIEF_PHONE_SIM_KEY": "local-chief-phone-sim-key",
     // Telemetry (PROTOCOL.md "Telemetry"): the Axiom dataset follows the backend environment, not the app channel; the
     // token is the Worker secret AXIOM_TOKEN. TELEMETRY_ENABLED=false is the remote kill switch (shown in /v1/health).
     "AXIOM_DATASET": "cmux-ios-telemetry-preview",
@@ -25,8 +30,8 @@
     // Stack projects whose users are accepted, primary first (src/auth.ts StackProject).
     "STACK_PROJECTS": "[{\"id\":\"454ecd03-1db2-4050-845e-4ce5b0cd9895\",\"label\":\"dev\",\"publishableClientKey\":\"pck_xb63160bwe9699vtxfzfj6emmxpafg5mkjrtp6ehzxv5g\",\"inviteCallbackUrl\":\"http://localhost:8102/handler/team-invitation\"},{\"id\":\"9790718f-14cd-4f7e-824d-eaf527a82b82\",\"label\":\"prod\",\"publishableClientKey\":\"\",\"inviteCallbackUrl\":\"https://cmux.com/handler/team-invitation\"}]"
   },
-  "durable_objects": { "bindings": [{ "name": "TEAM_HUB", "class_name": "TeamHub" }, { "name": "CONNECTIVITY_ALERT_DESK", "class_name": "ConnectivityAlertDesk" }, { "name": "LINK_RELAY", "class_name": "LinkRelay" }, { "name": "HUB_RELAY", "class_name": "HubRelay" }, { "name": "CHUNK_CACHE", "class_name": "ChunkCache" }, { "name": "TELEMETRY_DEDUPE", "class_name": "TelemetryDedupe" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamHub"] }, { "tag": "v2", "new_sqlite_classes": ["ConnectivityAlertDesk"] }, { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }, { "tag": "v4", "new_sqlite_classes": ["HubRelay"] }, { "tag": "v5", "new_sqlite_classes": ["ChunkCache"] }, { "tag": "v6", "new_sqlite_classes": ["TelemetryDedupe"] }],
+  "durable_objects": { "bindings": [{ "name": "TEAM_HUB", "class_name": "TeamHub" }, { "name": "CONNECTIVITY_ALERT_DESK", "class_name": "ConnectivityAlertDesk" }, { "name": "LINK_RELAY", "class_name": "LinkRelay" }, { "name": "HUB_RELAY", "class_name": "HubRelay" }, { "name": "CHUNK_CACHE", "class_name": "ChunkCache" }, { "name": "TELEMETRY_DEDUPE", "class_name": "TelemetryDedupe" }, { "name": "CHIEF_PHONE_LINE", "class_name": "ChiefPhoneLine" }, { "name": "CHIEF_CALL_ROOM", "class_name": "ChiefCallRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamHub"] }, { "tag": "v2", "new_sqlite_classes": ["ConnectivityAlertDesk"] }, { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }, { "tag": "v4", "new_sqlite_classes": ["HubRelay"] }, { "tag": "v5", "new_sqlite_classes": ["ChunkCache"] }, { "tag": "v6", "new_sqlite_classes": ["TelemetryDedupe"] }, { "tag": "v7", "new_sqlite_classes": ["ChiefPhoneLine", "ChiefCallRoom"] }],
   "env": {
     "dev": {
       "name": "cmux-mobile-api-dev",
@@ -36,7 +41,7 @@
       "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
       "vars": {
         "ENVIRONMENT": "dev",
-        "API_VERSION": "0.21.0",
+        "API_VERSION": "0.22.0",
         // Telemetry (PROTOCOL.md "Telemetry"): the Axiom dataset follows the backend environment, not the app channel; the
         // token is the Worker secret AXIOM_TOKEN. TELEMETRY_ENABLED=false is the remote kill switch (shown in /v1/health).
         "AXIOM_DATASET": "cmux-ios-telemetry-preview",
@@ -53,8 +58,8 @@
         // Dev (primary) and production Stack users: production mobile builds use this dev Worker too.
         "STACK_PROJECTS": "[{\"id\":\"454ecd03-1db2-4050-845e-4ce5b0cd9895\",\"label\":\"dev\",\"publishableClientKey\":\"pck_xb63160bwe9699vtxfzfj6emmxpafg5mkjrtp6ehzxv5g\",\"inviteCallbackUrl\":\"http://localhost:8102/handler/team-invitation\"},{\"id\":\"9790718f-14cd-4f7e-824d-eaf527a82b82\",\"label\":\"prod\",\"publishableClientKey\":\"\",\"inviteCallbackUrl\":\"https://cmux.com/handler/team-invitation\"}]"
       },
-      "durable_objects": { "bindings": [{ "name": "TEAM_HUB", "class_name": "TeamHub" }, { "name": "CONNECTIVITY_ALERT_DESK", "class_name": "ConnectivityAlertDesk" }, { "name": "LINK_RELAY", "class_name": "LinkRelay" }, { "name": "HUB_RELAY", "class_name": "HubRelay" }, { "name": "CHUNK_CACHE", "class_name": "ChunkCache" }, { "name": "TELEMETRY_DEDUPE", "class_name": "TelemetryDedupe" }] },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamHub"] }, { "tag": "v2", "new_sqlite_classes": ["ConnectivityAlertDesk"] }, { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }, { "tag": "v4", "new_sqlite_classes": ["HubRelay"] }, { "tag": "v5", "new_sqlite_classes": ["ChunkCache"] }, { "tag": "v6", "new_sqlite_classes": ["TelemetryDedupe"] }],
+      "durable_objects": { "bindings": [{ "name": "TEAM_HUB", "class_name": "TeamHub" }, { "name": "CONNECTIVITY_ALERT_DESK", "class_name": "ConnectivityAlertDesk" }, { "name": "LINK_RELAY", "class_name": "LinkRelay" }, { "name": "HUB_RELAY", "class_name": "HubRelay" }, { "name": "CHUNK_CACHE", "class_name": "ChunkCache" }, { "name": "TELEMETRY_DEDUPE", "class_name": "TelemetryDedupe" }, { "name": "CHIEF_PHONE_LINE", "class_name": "ChiefPhoneLine" }, { "name": "CHIEF_CALL_ROOM", "class_name": "ChiefCallRoom" }] },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamHub"] }, { "tag": "v2", "new_sqlite_classes": ["ConnectivityAlertDesk"] }, { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }, { "tag": "v4", "new_sqlite_classes": ["HubRelay"] }, { "tag": "v5", "new_sqlite_classes": ["ChunkCache"] }, { "tag": "v6", "new_sqlite_classes": ["TelemetryDedupe"] }, { "tag": "v7", "new_sqlite_classes": ["ChiefPhoneLine", "ChiefCallRoom"] }],
       // Retires the old per-team hubs every minute (src/index.ts retireAllTeamHubs, the 0.10.0 migration).
       "triggers": { "crons": ["* * * * *"] },
       // Hyperdrive configs here have
@@ -87,7 +92,7 @@
       "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
       "vars": {
         "ENVIRONMENT": "prod",
-        "API_VERSION": "0.21.0",
+        "API_VERSION": "0.22.0",
         // Telemetry (PROTOCOL.md "Telemetry"): the Axiom dataset follows the backend environment, not the app channel; the
         // token is the Worker secret AXIOM_TOKEN. TELEMETRY_ENABLED=false is the remote kill switch (shown in /v1/health).
         "AXIOM_DATASET": "cmux-ios-telemetry-prod",
@@ -104,8 +109,8 @@
         "CONNECTIVITY_ALERT_TEST_CHANNEL": "C0CHDSZJYU9",
         "STACK_PROJECTS": "[{\"id\":\"9790718f-14cd-4f7e-824d-eaf527a82b82\",\"label\":\"prod\",\"publishableClientKey\":\"\",\"inviteCallbackUrl\":\"https://cmux.com/handler/team-invitation\"}]"
       },
-      "durable_objects": { "bindings": [{ "name": "TEAM_HUB", "class_name": "TeamHub" }, { "name": "CONNECTIVITY_ALERT_DESK", "class_name": "ConnectivityAlertDesk" }, { "name": "LINK_RELAY", "class_name": "LinkRelay" }, { "name": "HUB_RELAY", "class_name": "HubRelay" }, { "name": "CHUNK_CACHE", "class_name": "ChunkCache" }, { "name": "TELEMETRY_DEDUPE", "class_name": "TelemetryDedupe" }] },
-      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamHub"] }, { "tag": "v2", "new_sqlite_classes": ["ConnectivityAlertDesk"] }, { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }, { "tag": "v4", "new_sqlite_classes": ["HubRelay"] }, { "tag": "v5", "new_sqlite_classes": ["ChunkCache"] }, { "tag": "v6", "new_sqlite_classes": ["TelemetryDedupe"] }],
+      "durable_objects": { "bindings": [{ "name": "TEAM_HUB", "class_name": "TeamHub" }, { "name": "CONNECTIVITY_ALERT_DESK", "class_name": "ConnectivityAlertDesk" }, { "name": "LINK_RELAY", "class_name": "LinkRelay" }, { "name": "HUB_RELAY", "class_name": "HubRelay" }, { "name": "CHUNK_CACHE", "class_name": "ChunkCache" }, { "name": "TELEMETRY_DEDUPE", "class_name": "TelemetryDedupe" }, { "name": "CHIEF_PHONE_LINE", "class_name": "ChiefPhoneLine" }, { "name": "CHIEF_CALL_ROOM", "class_name": "ChiefCallRoom" }] },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamHub"] }, { "tag": "v2", "new_sqlite_classes": ["ConnectivityAlertDesk"] }, { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }, { "tag": "v4", "new_sqlite_classes": ["HubRelay"] }, { "tag": "v5", "new_sqlite_classes": ["ChunkCache"] }, { "tag": "v6", "new_sqlite_classes": ["TelemetryDedupe"] }, { "tag": "v7", "new_sqlite_classes": ["ChiefPhoneLine", "ChiefCallRoom"] }],
       // Retires the old per-team hubs every minute (src/index.ts retireAllTeamHubs, the 0.10.0 migration).
       "triggers": { "crons": ["* * * * *"] },
       "ratelimits": [
