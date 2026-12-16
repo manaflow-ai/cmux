@@ -2282,7 +2282,7 @@ struct WorkspaceRow: View {
 
     private var spoken: String {
         var parts = [workspace.title]
-        if workspace.isPinned { parts.append("pinned") }
+        if workspace.isPinned { parts.append(String(localized: "mobile.workspaces.spoken.pinned", defaultValue: "pinned", bundle: .module)) }
         if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)
@@ -2391,7 +2391,7 @@ struct StatusLine: View {
         case .idle:
             let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
             return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
-        case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
+        case .offline: return [String(localized: "mobile.workspaces.offline", defaultValue: "offline", bundle: .module), place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
     }
 }
