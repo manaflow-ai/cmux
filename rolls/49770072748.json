@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/49770072748",
+  "recorded_at": "2026-12-16T10:18:57Z",
+  "reason": "cmux-tui 03e13fae6590 changes the image's cmux-tui (pinned 9f772e378888)",
+  "dry_run": false,
+  "cmux_tui": "03e13fae65902979f677815964478d7cb6770a40",
+  "fixes": [
+    {
+      "sha": "7dca9c6e977e22d8938ccf0c7b6a9009cf38db4c",
+      "mergedAt": "2026-12-16T01:29:45-08:00",
+      "subject": "fix(acpmux): construct SessionMeta via serde_json in family_trim_tests (#85514)"
+    },
+    {
+      "sha": "e1142f88e7fac82594af071b95d7ef799d8a7cd2",
+      "mergedAt": "2026-12-16T01:28:35-08:00",
+      "subject": "Recognize Antigravity OAuth stored only in the account’s private macOS Keychain (#85519)"
+    },
+    {
+      "sha": "76e61c79936e0b498d9a3c4d4cbcab68568b8928",
+      "mergedAt": "2026-12-16T01:25:49-08:00",
+      "subject": "acpmux: bound the security calls that make an Antigravity private keychain (#85511)"
+    },
+    {
+      "sha": "1acec7d9f9e08907021bec978629c1f0252cfa28",
+      "mergedAt": "2026-12-16T01:11:12-08:00",
+      "subject": "App pane: This Mac's windows in a pane, and `cmux app-pane open` (#84082)"
+    },
+    {
+      "sha": "abf322bde1a8a21b865900bbd17ace7c0ed83fed",
+      "mergedAt": "2026-12-16T01:08:06-08:00",
+      "subject": "acpmux: a message sent mid-turn reaches the running turn of every agent that can take one (#85502)"
+    },
+    {
+      "sha": "bfabc022d47f30e96e4a5c5982ce3c6dcac269e3",
+      "mergedAt": "2026-12-16T01:07:43-08:00",
+      "subject": "acpmux,cmux-tui: reactive sub-session reports, Gemini-compatible schemas, and code-mode parallel helper steer (#85338)"
+    },
+    {
+      "sha": "ef84226eec8ee51046d26ebcce09a98c51c4e711",
+      "mergedAt": "2026-12-16T01:07:21-08:00",
+      "subject": "acpmux: keep cmux-chat in Claude's plugin; Computer Use instructions say what the tools are (#85491)"
+    },
+    {
+      "sha": "54e9bb6418615be8e77580b723e21c633e32c5c8",
+      "mergedAt": "2026-12-16T01:07:03-08:00",
+      "subject": "acpmux: isolate Antigravity login home and inherit Gemini/Antigravity sub-session model and route (#85330)"
+    },
+    {
+      "sha": "a8da50078d6b3e5282d3e1eee6ced603bed2b059",
+      "mergedAt": "2026-12-16T01:04:34-08:00",
+      "subject": "feat(acpmux): live Antigravity subagent transcripts, send_message, and manage_subagents tracking (#85484)"
+    },
+    {
+      "sha": "1db676ac2b9ef7b636886623a3611a54a8d0c453",
+      "mergedAt": "2026-12-16T01:02:06-08:00",
+      "subject": "fix(acpmux): trim overlapping subsession/offer MCP servers for Antigravity (#85494)"
+    },
+    {
+      "sha": "edce8d04314dceb7512f53e51f66eba4ed21fc20",
+      "mergedAt": "2026-12-16T01:01:01-08:00",
+      "subject": "feat(acpmux): map Antigravity run_workflow tool calls into workflow subagent UI (#85495)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-16T10:18:57Z",
+    "snapshot_id": "sh-a2bcae839ecb48a5abd45923affbeac0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 49770072748): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2ac8a7dcdf37b2a6ab245db411e3becc5b01fc3c",
+    "image": "cloud-native-auto-03e13fae-49770072748-1",
+    "revision": "ci-49770072748-1",
+    "at": "2026-12-16T10:18:57Z"
+  },
+  "rolled_back": false
+}
