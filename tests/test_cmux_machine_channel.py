@@ -1974,14 +1974,19 @@ class CloudMachinePoint(unittest.TestCase):
         self.assertEqual(self.published(), (self.D, OTHER))
 
     def test_a_pair_with_no_result_warns_and_moves(self):
+        # The 2026-12-16 live receipt's shape (cmux-ci job 44e6489d): linked pairs plus unjudged builds that have no
+        # published Linux binary. Unjudged warns and never holds; it is not counted as red.
         self.point(self.payload(self.B, COMMITTED_AT, THIN))
         env = self.pairs_verdict(
-            self.D, "red forward: Mac stable d3ca427493b -> Cloud HEAD ddddddddddd: the Mac build stable d3ca427493b "
+            self.D, "pass forward: Mac stable 8eb19d9fa5b -> Cloud HEAD ddddddddddd (connected in 55 ms, remote build x)",
+            "unjudged forward: Mac stable d3ca427493b -> Cloud HEAD ddddddddddd: the Mac build stable d3ca427493b "
             "has no result: cmux-tui/d3ca427493b/manifest.json is not published",
-            "red window: no stable build could be read from S")
+            "unjudged window: no stable build could be read from S",
+            "mac-cloud pairs: 0 red, 2 unjudged, 1 pass of 3 cell(s) in 9.9 s", rc=3)
         result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", env_extra=env)
-        self.assertIn("::warning::Mac<->cloud pair not judged: red forward: Mac stable d3ca427493b", result.stdout)
-        self.assertIn("::warning::Mac<->cloud pair not judged: red window:", result.stdout)
+        self.assertIn("::warning::Mac<->cloud pair not judged: unjudged forward: Mac stable d3ca427493b", result.stdout)
+        self.assertIn("::warning::Mac<->cloud pair not judged: unjudged window:", result.stdout)
+        self.assertNotIn("does not link with a shipped Mac app", result.stdout)
         self.assertEqual(self.published(), (self.D, OTHER))
 
     def test_a_pairs_verdict_for_another_commit_or_none_warns_and_moves(self):
@@ -1996,8 +2001,10 @@ class CloudMachinePoint(unittest.TestCase):
         shutil.copy(ROOT / "scripts/ci/timeout.sh", self.repo / "scripts/ci/")
         for lines, rc, expect in (
                 (["pass forward: Mac nightly 1 -> Cloud HEAD 2 (connected in 9 ms, remote build x)"], 0, "**Pass.**"),
-                (["red forward: Mac stable 1 -> Cloud HEAD 2: the Mac build stable 1 has no result: y"], 1,
+                (["unjudged forward: Mac stable 1 -> Cloud HEAD 2: the Mac build stable 1 has no result: y"], 3,
                  "**Not judged in full.**"),
+                (["unjudged forward: Mac stable 1 -> Cloud HEAD 2: the Mac build stable 1 has no result: y",
+                  "red reverse: Mac HEAD 2 -> Cloud channel 3: the link was not connected in 30 s"], 1, "**Held.** 1 pair"),
                 (["red reverse: Mac HEAD 2 -> Cloud channel 3: the link was not connected in 30 s"], 1, "**Held.**")):
             body = "\n".join(lines)
             republish.Sandbox._exe(self.repo / "scripts/ci/mac_cloud_pairs.py", (
@@ -2024,7 +2031,7 @@ class CloudMachinePoint(unittest.TestCase):
                        text=True, capture_output=True, env={k: v for k, v in os.environ.items()
                                                              if k != "GITHUB_STEP_SUMMARY"}, check=True)
         self.assertEqual(verdict.read_text().splitlines(),
-                         [f"commit {self.D} rc 9", "red window: the runner did not finish (exit 9)"])
+                         [f"commit {self.D} rc 9", "unjudged window: the runner did not finish (exit 9)"])
 
     def moves(self):
         log = self.tmp / "uploads.log"

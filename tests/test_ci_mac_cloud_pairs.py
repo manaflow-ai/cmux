@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/ci/mac_cloud_pairs.py without binaries or network: every cell is planned (each shipped Mac build against
-HEAD, HEAD against the channel), a build that cannot resolve is red and named (RFD 0247 goal 6), the verdict file
+HEAD, HEAD against the channel), a build that cannot resolve is unjudged and named, apart from red (RFD 0247 goal 6), the verdict file
 leads with the line cmux-machine-channel-point.sh reads, and `machine ls --json` is read in any shape."""
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def channel_file(commit: str) -> bytes:
 
 
 class Plan(unittest.TestCase):
-    def run_main(self, builds, channel=channel_file(CHANNEL), published=lambda commit, name: True, raises=None):
+    def run_main(self, builds, channel=channel_file(CHANNEL), published=lambda commit, name: True, raises=None, link=None):
         """main() with the feeds, channel and downloads faked; every cell that can run passes."""
         ran = []
 
@@ -40,6 +40,8 @@ class Plan(unittest.TestCase):
             if raises:
                 raise raises
             if not cell.client.problem and not cell.server.problem:
+                if link:
+                    return link(cell, work, index)
                 cell.ok, cell.link_ms, cell.remote_build = True, 5, "x"
             else:
                 RUN_CELL(cell, work, index)
@@ -82,46 +84,72 @@ class Plan(unittest.TestCase):
         rc, ran, _, _ = self.run_main({"N": [(2, NIGHTLY)], "S": [(1, NIGHTLY)]})
         self.assertEqual((rc, len(ran)), (0, 2))
 
-    def test_a_build_with_no_binary_is_red_and_named(self):
+    def test_a_build_with_no_binary_is_unjudged_and_named(self):
         rc, _, out, receipt = self.run_main({"N": [(2, NIGHTLY)], "S": [(1, STABLE)]},
                                             published=lambda commit, name: commit != STABLE)
-        self.assertEqual(rc, 1)
-        self.assertEqual(out.splitlines()[0], f"commit {HEAD} rc 1")
-        red = [cell for cell in receipt["cells"] if not cell["ok"]]
-        self.assertEqual([cell["client"] for cell in red], [f"stable {STABLE[:11]}"])
-        self.assertIn("names no", red[0]["reason"])
-        self.assertIn(f"red forward: Mac stable {STABLE[:11]}", out)
+        self.assertEqual(rc, 3)
+        self.assertEqual(out.splitlines()[0], f"commit {HEAD} rc 3")
+        missing = [cell for cell in receipt["cells"] if not cell["ok"]]
+        self.assertEqual([(cell["client"], cell["unjudged"]) for cell in missing], [(f"stable {STABLE[:11]}", True)])
+        self.assertIn("names no", missing[0]["reason"])
+        self.assertIn(f"unjudged forward: Mac stable {STABLE[:11]}", out)
+        self.assertNotIn("\nred ", out)
 
-    def test_an_unresolved_commit_is_red(self):
-        rc, _, out, _ = self.run_main({"N": [(2, NIGHTLY)], "S": [(7, None)]})
+    def test_unpublished_builds_are_unjudged_apart_from_a_pair_that_did_not_link(self):
+        # The 2026-12-16 live receipt (cmux-ci job 44e6489d, three rounds): 3 pairs linked, and 3 shipped builds had
+        # no published Linux binary. Those 3 are not a pass and not a link failure: unjudged, counted apart, rc 3.
+        # A pair that ran and did not link stays red and wins: rc 1.
+        unpublished = {STABLE}
+        rc, _, out, receipt = self.run_main({"N": [(2, NIGHTLY)], "S": [(1, STABLE)]},
+                                            published=lambda commit, name: commit not in unpublished)
+        self.assertEqual(rc, 3)
+        self.assertEqual([(c["ok"], c["unjudged"]) for c in receipt["cells"]], [(True, False), (False, True), (True, False)])
+        self.assertRegex(out, r"mac-cloud pairs: 0 red, 1 unjudged, 2 pass of 3 cell\(s\)")
+
+        def link(cell, work, index):
+            cell.ok = cell.client.label.startswith("HEAD")
+            if not cell.ok:
+                cell.reason = "the link was not connected in 30 s (last state idle)"
+            else:
+                cell.link_ms, cell.remote_build = 9, "x"
+            return cell
+        rc, _, out, receipt = self.run_main({"N": [(2, NIGHTLY)], "S": [(1, STABLE)]},
+                                            published=lambda commit, name: commit not in unpublished, link=link)
         self.assertEqual(rc, 1)
+        self.assertIn(f"red forward: Mac nightly {NIGHTLY[:11]}", out)
+        self.assertIn(f"unjudged forward: Mac stable {STABLE[:11]}", out)
+        self.assertRegex(out, r"mac-cloud pairs: 1 red, 1 unjudged, 1 pass of 3 cell\(s\)")
+
+    def test_an_unresolved_commit_is_unjudged(self):
+        rc, _, out, _ = self.run_main({"N": [(2, NIGHTLY)], "S": [(7, None)]})
+        self.assertEqual(rc, 3)
         self.assertIn("stable build 7", out)
         self.assertIn("no sourceCommit", out)
 
-    def test_an_unreadable_feed_is_red_not_skipped(self):
+    def test_an_unreadable_feed_is_unjudged_not_skipped(self):
         rc, _, out, receipt = self.run_main({"N": [(2, NIGHTLY)], "S": None})
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 3)
         self.assertEqual(receipt["unread"], ["no stable build could be read from S"])
-        self.assertIn("red window: no stable build could be read from S", out)
+        self.assertIn("unjudged window: no stable build could be read from S", out)
 
-    def test_an_unreadable_channel_reds_the_reverse_cell(self):
+    def test_an_unreadable_channel_leaves_the_reverse_cell_unjudged(self):
         rc, _, out, _ = self.run_main({"N": [(2, NIGHTLY)], "S": [(1, STABLE)]}, channel=b"not json")
-        self.assertEqual(rc, 1)
-        self.assertIn("red reverse: Mac HEAD", out)
+        self.assertEqual(rc, 3)
+        self.assertIn("unjudged reverse: Mac HEAD", out)
 
-    def test_head_without_a_published_build_reds_every_cell(self):
+    def test_head_without_a_published_build_leaves_every_cell_unjudged(self):
         rc, _, _, receipt = self.run_main({"N": [(2, NIGHTLY)], "S": [(1, STABLE)]},
                                           published=lambda commit, name: commit != HEAD)
-        self.assertEqual(rc, 1)
-        self.assertFalse(any(cell["ok"] for cell in receipt["cells"]))
+        self.assertEqual(rc, 3)
+        self.assertTrue(all(cell["unjudged"] and not cell["ok"] for cell in receipt["cells"]))
 
 
-    def test_a_pair_the_runner_breaks_on_is_red_with_no_result_not_a_lost_verdict(self):
+    def test_a_pair_the_runner_breaks_on_is_unjudged_not_a_lost_verdict(self):
         # 2026-12-16, the first live run (cmux-ci job 02fc8e1a): one cell's TypeError ended the runner with no
-        # verdict at all. Now that cell is red as "has no result" (the point step warns) and the rest still run.
+        # verdict at all. Now that cell is unjudged with its reason (the point step warns) and the rest still run.
         rc, ran, out, receipt = self.run_main({"N": [(2, NIGHTLY)]}, raises=TypeError("boom"))
-        self.assertEqual((rc, len(ran)), (1, 2))
-        self.assertEqual(out.splitlines()[0], f"commit {HEAD} rc 1")
+        self.assertEqual((rc, len(ran)), (3, 2))
+        self.assertEqual(out.splitlines()[0], f"commit {HEAD} rc 3")
         self.assertTrue(all(" has no result: " in cell["reason"] and "TypeError: boom" in cell["reason"]
                             for cell in receipt["cells"]))
 
