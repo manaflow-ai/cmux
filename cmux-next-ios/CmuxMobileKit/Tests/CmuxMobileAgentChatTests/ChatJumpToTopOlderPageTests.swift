@@ -236,7 +236,7 @@ import UIKit
 
     /// Aziz, 2026-12-15: "hitting jump to top in consecutive fashion in chief makes the app hang and crash".
     /// Ten asks a frame or two apart (a status bar tapped again and again), while the first is still moving
-    /// the oldest page held off disk and after: each ask takes over from the one before, none piles work on
+    /// the oldest page held off disk and after: an ask while a jump lands joins it, and none piles work on
     /// it. Every ask returns at once, the reader ends on the oldest turn held, every turn read is still held
     /// once, in order, and nothing waits after.
     @Test(arguments: [ChatJumpTop.Route.pages, .swap])

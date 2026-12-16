@@ -1,8 +1,8 @@
 import XCTest
 
 /// Aziz, 2026-12-15: "hitting jump to top in consecutive fashion in chief makes the app hang and crash".
-/// Jump to top is a tap on the status bar over a chat. Tapped again and again, each tap must take over from the
-/// one before it, never pile work on it: the app stays responsive and the reader ends on the oldest turn this
+/// Jump to top is a tap on the status bar over a chat. Tapped again and again, a tap while a jump lands joins it and
+/// piles no work on it: the app stays responsive and the reader ends on the oldest turn this
 /// phone holds.
 ///
 /// `testBurstsOfTapsLandAndStayResponsive`: the chat's own bench (`ChatScrollBench`, the `jumprapid` pass) taps
@@ -18,8 +18,24 @@ final class ChatJumpTopRapidUITests: XCTestCase {
     /// The longest a frame may take during a burst (a hang is a main thread held for 250 ms or more).
     private static let worstFrameLimitMs = 250
 
+    /// The app's own record of main-thread stalls (`ChatFrameSampler.stallDump`): what it ran while it did
+    /// not answer, added up from a millisecond sampler. The app writes it into this runner's temporary
+    /// directory, which a simulator app can reach; on a device the file stays empty.
+    private var stallPath = ""
+
+    override func tearDown() {
+        let text = (try? String(contentsOfFile: stallPath, encoding: .utf8)) ?? "no stall over 1 s"
+        let stalls = XCTAttachment(string: text)
+        stalls.name = "main-thread-stalls"
+        stalls.lifetime = .keepAlways
+        add(stalls)
+        print("JUMPTOP-RAPID stalls:\n\(text)")
+    }
+
     @MainActor
     private func launch(passes: String, edgeSeconds: Int = 5) -> XCUIApplication {
+        stallPath = NSTemporaryDirectory() + "jump-top-stalls-\(UUID().uuidString).txt"
+        try? FileManager.default.removeItem(atPath: stallPath)
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -31,6 +47,7 @@ final class ChatJumpTopRapidUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_CHAT_BENCH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CHAT_BENCH_PASSES"] = passes
         app.launchEnvironment["CMUX_MOBILE_CHAT_BENCH_EDGE_S"] = "\(edgeSeconds)"
+        app.launchEnvironment["CMUX_MOBILE_STALL_DUMP"] = stallPath
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES"]
         app.launch()
         return app
@@ -69,42 +86,67 @@ final class ChatJumpTopRapidUITests: XCTestCase {
         // The bench only opens the chat here and rests (`openstill`) while the test taps.
         let app = launch(passes: "openstill", edgeSeconds: 600)
         defer { app.terminate() }
-        let field = app.textViews["chat.composer.field"].firstMatch
+        // The composer, as its field or (folded, as iOS 26 shows it at first) as its collapsed button.
+        let field = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", ["chat.composer.field", "agentChat.composer.collapsed"])).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 90), "the chat never opened\n\(app.debugDescription)")
         Thread.sleep(forTimeInterval: 2)
-        // Up through a few older pages, then back to the newest row: pages go to this phone's disk.
-        for _ in 0..<12 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-                .press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)),
-                       withVelocity: .fast, thenHoldForDuration: 0)
-        }
-        Thread.sleep(forTimeInterval: 1)
-        let toBottom = app.buttons["Jump to bottom"].firstMatch
-        if toBottom.waitForExistence(timeout: 3) { toBottom.tap() }
-        Thread.sleep(forTimeInterval: 1.5)
-        shot(app, "jump-top-taps-before")
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let bar = springboard.statusBars.firstMatch
-        let viaBar = bar.waitForExistence(timeout: 2)
-        let began = Date()
-        for _ in 0..<12 {
-            if viaBar { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.02)).tap() }
+        let toBottom = app.buttons["Jump to bottom"].firstMatch
+        // How a tap on the status bar reaches the app differs by system: the system's status bar element (iOS
+        // 27), or the app's own top edge under the clock (iOS 26). The first tap of the first round finds which
+        // one moves the list (Jump to bottom shows once it is up the chat).
+        var route: String?
+        func tapStatusBar(_ way: String) {
+            if way == "bar" { bar.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.012)).tap() }
         }
-        let tapsSeconds = Date().timeIntervalSince(began)
-        // The app answers: a query of its tree within a few seconds, and the composer still there.
-        let asked = Date()
-        let answers = field.waitForExistence(timeout: 10)
-        let answerSeconds = Date().timeIntervalSince(asked)
-        Thread.sleep(forTimeInterval: 2)
-        shot(app, "jump-top-taps-after")
-        let note = String(format: "12 taps in %.2f s; the app answered in %.2f s", tapsSeconds, answerSeconds)
-        XCTContext.runActivity(named: note) { _ in }
-        print("JUMPTOP-RAPID \(note)")
-        XCTAssertEqual(app.state, .runningForeground, "the app stopped during the taps (\(note))")
-        XCTAssertTrue(answers, "the app stopped answering after the taps (\(note))")
-        XCTAssertLessThan(answerSeconds, 3, note)
-        XCTAssertLessThan(tapsSeconds, 30, "each tap waited on a busy app (\(note))")
-        // Still in the chat, and it still scrolls: Jump to bottom is offered from the top and goes.
-        XCTAssertTrue(toBottom.waitForExistence(timeout: 5), "no Jump to bottom after the taps: not at the top (\(note))")
+        // Three rounds: up through older pages (they go to this phone's disk), back to the newest row, then
+        // the status bar tapped twenty times as fast as XCUITest taps.
+        var notes: [String] = []
+        for round in 1...3 {
+            for _ in 0..<12 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                    .press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)),
+                           withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            Thread.sleep(forTimeInterval: 1)
+            if toBottom.waitForExistence(timeout: 3) { toBottom.tap() }
+            Thread.sleep(forTimeInterval: 1.5)
+            if round == 1 { shot(app, "jump-top-taps-before") }
+            if route == nil {
+                for way in (bar.waitForExistence(timeout: 2) ? ["bar", "edge"] : ["edge"]) {
+                    tapStatusBar(way)
+                    if toBottom.waitForExistence(timeout: 3) { route = way; break }
+                }
+                guard let route else { return XCTFail("no tap on the status bar moved the list up the chat") }
+                XCTContext.runActivity(named: "status bar taps go by \(route)") { _ in }
+                toBottom.tap()
+                Thread.sleep(forTimeInterval: 1.5)
+            }
+            let began = Date()
+            for _ in 0..<20 { tapStatusBar(route ?? "edge") }
+            let tapsSeconds = Date().timeIntervalSince(began)
+            // The app answers: a query of its tree within a few seconds, and the composer still there.
+            let asked = Date()
+            let answers = field.waitForExistence(timeout: 10)
+            let answerSeconds = Date().timeIntervalSince(asked)
+            let note = String(format: "round %d: 20 taps (%@) in %.2f s; the app answered in %.2f s", round, route ?? "-", tapsSeconds, answerSeconds)
+            notes.append(note)
+            XCTContext.runActivity(named: note) { _ in }
+            print("JUMPTOP-RAPID \(note)")
+            Thread.sleep(forTimeInterval: 2)
+            shot(app, "jump-top-taps-after-round-\(round)")
+            XCTAssertEqual(app.state, .runningForeground, "the app stopped during the taps (\(note))")
+            XCTAssertTrue(answers, "the app stopped answering after the taps (\(note))")
+            XCTAssertLessThan(answerSeconds, 3, note)
+            XCTAssertLessThan(tapsSeconds, 40, "each tap waited on a busy app (\(note))")
+        }
+        let summary = XCTAttachment(string: notes.joined(separator: "\n"))
+        summary.name = "jump-top-taps-timings"
+        summary.lifetime = .keepAlways
+        add(summary)
+        // The taps took the reader up the chat: Jump to bottom is offered there.
+        XCTAssertTrue(toBottom.waitForExistence(timeout: 5), "no Jump to bottom after the taps: the reader is not up the chat")
     }
 }
