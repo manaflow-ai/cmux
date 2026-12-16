@@ -3411,7 +3411,10 @@ jobs:
           CMUX_CHANNEL: &sign-channel ${{ needs.decide.outputs.sign_channel }}
           CMUX_DEFER_LAUNCH_SMOKES: "true"
           CMUX_DEFER_DMG_VERIFY: "true"
-        run: &nightly-notarize-dmg s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s; python3 -I "$s" notarize-dmg --with-dmg-kit --script ./scripts/ci/notarize-nightly-dmg.sh
+        run: &nightly-notarize-dmg |
+          s=.github/scripts/nightly/nightly_state_machine.py; [ -f "$s" ] || s=.nightly-signing-control/$s
+          python3 -I "$s" notarize-dmg --script ./scripts/ci/notarize-nightly-dmg.sh \
+            --with-dmg-kit
       - &x68
         name: Finish the signed-app checks
         id: signed-app-checks
