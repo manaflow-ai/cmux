@@ -305,6 +305,15 @@ class ReleaseWorkflowGhosttyFastPathTests(unittest.TestCase):
     def setUp(self):
         self.jobs = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
+    def test_probe_checkout_accepts_individual_helper_files(self):
+        probe = self.jobs["resolve-release-ghostty-cli-helper"]
+        checkout = next(step for step in probe["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        options = checkout["with"]
+        # Git rejects file paths in a cone-mode sparse checkout on a populated runner.
+        self.assertIs(options.get("sparse-checkout-cone-mode"), False)
+        paths = {path.strip("/") for path in options["sparse-checkout"].splitlines()}
+        self.assertTrue({"scripts/cmux-next", *_load_module().INPUT_FILES}.issubset(paths))
+
     def test_probe_job_runs_on_fast_linux_and_is_secretless(self):
         probe = self.jobs["resolve-release-ghostty-cli-helper"]
         self.assertEqual(probe["permissions"], {"contents": "read"})
