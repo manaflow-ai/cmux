@@ -613,7 +613,9 @@ struct TransportPage: View {
                 Picker(selection: $settings.ultra) {
                     ForEach(UltraConnection.allCases) { Text($0.title).tag($0) }
                 } label: {
-                    SettingsLabel("Ultra mode", detail: "Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data.")
+                    // One short line: a menu picker whose label runs to several lines drops its value under
+                    // the label. The full explanation is the card's footer.
+                    SettingsLabel("Ultra mode", detail: "Repairs lost packets in milliseconds.")
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.transport.ultra")
@@ -628,7 +630,7 @@ struct TransportPage: View {
             } header: {
                 Text("Performance")
             } footer: {
-                Text("Changes apply at the next connection.")
+                Text("Ultra mode on Auto sends repair data only once a packet is lost, so a drop costs milliseconds instead of seconds; on cellular it stays within the data it protects. Always sends it on every network, at about 2 to 3 times the data. Changes apply at the next connection.")
             }
             #if !DEBUG
             Section {

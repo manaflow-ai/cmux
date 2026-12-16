@@ -240,6 +240,10 @@ struct WorkspacesScreen: View {
         .onChange(of: open == nil, initial: UIDevice.current.userInterfaceIdiom == .pad) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
         }
+        // The bar's Search tab opens the list's search: a hidden list shows for it.
+        .onChange(of: shell.workspacesSearchRequest) { _, _ in
+            if columns == .detailOnly { columns = .all }
+        }
     }
 
     /// One toast over the list, in both containers: what closed under the person (the workspace
@@ -275,6 +279,7 @@ struct WorkspacesScreen: View {
             filter: shell.macFilter,
             selectedWorkspaceID: selected,
             updating: $listUpdating,
+            searchRequest: shell.workspacesSearchRequest,
             open: open
         )
             .background(theme.colors.bg.color.ignoresSafeArea())

@@ -491,7 +491,7 @@ if ! awk '
   /^  republish-nightly-deltas:/ { job="republish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   # The tail jobs read the published build from published-build (in the dispatched run on nightly-next).
-  job == "delta" && /needs: \[resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
+  job == "delta" && /needs: \[(decide, )?resolve-nightly-cmux-tui-client, published-build, build-nightly-deltas(, nightly-next-variant-from-r2)?\]/ { saw_publish_need=1 }
   job == "delta" && /fail-fast: false/ { saw_matrix=1 }
   job == "republish" && /needs: \[published-build, generate-nightly-deltas\]/ { saw_delta_need=1 }
   # The tag itself: commits/<name> resolves a same-named branch (cx-urd.67).
@@ -704,6 +704,7 @@ for step in "Gate distribution with syspolicy_check" "Generate Sparkle appcasts 
   step_if="$(awk -v name="      - name: $step" '$0 == name { found=1; next } found && /^        if: / { sub(/^        if: /, ""); print; exit }' "$WORKFLOW_FILE")"
   expected="$ACCEPTED_ONLY"
   [ "$step" = "Gate distribution with syspolicy_check" ] || expected="$NOT_NOTARY_TEST"
+  [ "$step" != "Generate Sparkle appcasts (nightly)" ] || expected="inputs.rc_dry == '' && $expected"
   # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
   step_if="${step_if% && !env.LEFT_SLOT}"
   if [ "$step_if" != "$expected" ]; then

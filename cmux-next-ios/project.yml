@@ -259,6 +259,9 @@ targets:
       - App
       - path: ../AppIcon.icon
         buildPhase: resources
+      # cmux's own symbols (cmux.buddy, the agent's mark): CmuxSymbol in CmuxMobileDesign.
+      - path: Symbols/Symbols.xcassets
+        buildPhase: resources
     dependencies:
       - package: CmuxMobileKit
         product: CmuxMobileShell

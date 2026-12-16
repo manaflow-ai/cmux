@@ -225,6 +225,10 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
               }
             }
             .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
+            // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
+            .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
+                            for: .scrollContent)
             .onChange(of: scrollRequest) { _, target in
                 guard let target else { return }
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
@@ -506,6 +510,15 @@ struct SettingsIcon: View {
             .frame(width: box, height: box)
             .frame(width: CmuxMobileListColumn.grouped(typeSize).mark)
     }
+}
+
+/// The Settings root's own spacing.
+enum SettingsRootMetrics {
+    /// From the search field's bottom to the first card's top.
+    static let searchToFirstCard: CGFloat = 20
+    /// The inset-grouped list's own gap under the search field, measured on iOS 27.2 (11 pt with no
+    /// margin; a 20 pt `contentMargins(.top:)` gave 30).
+    static let listTopInset: CGFloat = 11
 }
 
 /// A row label on a pushed Settings page, in the pages' plain style: the title at the row's edge, an

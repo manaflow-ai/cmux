@@ -191,7 +191,7 @@ struct RightDockToggleTests {
             f.services.windows.show(workspaceID: "k1", in: f.state, from: .thisWindow)
             f.frame()
 
-            func listed() -> Set<String> {
+            @MainActor func listed() -> Set<String> {
                 SidebarRowSection.listed(["k0", "k1"], in: SidebarBridge.passSections(f.services, window: f.state).0)
             }
             #expect(listed() == ["k0", "k1"])
