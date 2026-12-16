@@ -687,6 +687,25 @@ axe_set() {
   ensure_axe_set
   AXE_DEVICE_SET="$sims" DYLD_INSERT_LIBRARIES="$axe_set_dir/devset.dylib" "$axe_set_dir/axe" "$@"
 }
+# axe_shim FILE PLAIN SET: FILE runs AXe for a step whose phone is in a device set of its own. The set is SET when it
+# holds the --udid device, else the step's set under its TMPDIR (cmux-next-ios-sim.sh sim_set_dir); with neither, or
+# no --udid, PLAIN runs as it is.
+axe_shim() {
+  cat >"$1" <<AXE_SHIM
+#!/bin/bash
+udid=""; prev=""
+for a in "\$@"; do [[ "\$prev" != --udid ]] || udid="\$a"; prev="\$a"; done
+set_dir=""
+if [[ -n "\$udid" ]]; then
+  for d in $(printf %q "$3") "\${CMUX_CI_SIM_SET_ROOT:-\${TMPDIR:-/tmp}}"/cmux-ios-sim-sims.*; do
+    [[ -d "\$d/\$udid" ]] && { set_dir="\$d"; break; }
+  done
+fi
+[[ -n "\$set_dir" ]] || exec $(printf %q "$2") "\$@"
+AXE_DEVICE_SET="\$set_dir" DYLD_INSERT_LIBRARIES=$(printf %q "$axe_set_dir/devset.dylib") exec $(printf %q "$axe_set_dir/axe") "\$@"
+AXE_SHIM
+  chmod +x "$1"
+}
 ensure_xcodegen() {
   local d="$tools_root/xcodegen-$xcodegen_version"
   xcodegen="$d/xcodegen/bin/xcodegen"
@@ -2014,6 +2033,22 @@ def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its t
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
+def warm_build(i, s):
+    # A cap-held slot has no caller waiting for its warm app. Once the host is below its Data
+    # floor, the app DerivedData is regenerable and may be the only reclaimable tree left. Do
+    # not remove it while its simulator is alive. The next supervisor pass shuts down idle
+    # cap-held simulators, then this phase removes the highest slot first.
+    cur = holder(i)
+    if not cur or cur.get("owner") != cap or not under_floor(): return
+    try:
+        sim = subprocess.run(["pgrep", "-f", os.path.join(s, "sims")], capture_output=True, text=True,
+                             timeout=10).stdout.split()
+    except Exception:
+        sim = ["unknown"]
+    if sim:
+        say("slot %d: kept dd (cap-held under floor; simulator still running)" % i)
+        return
+    if not done(): remove(i, os.path.join(s, "dd"), "dd (cap-held under floor)")
 def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so nothing in it is warm for anyone
     cur = holder(i)
     if not cur or cur.get("owner") != cap or now - cur.get("since", now) < PARKED_S: return
@@ -2108,7 +2143,7 @@ def pair_floor(p, d):
         premove(p, os.path.join(d, rel), rel)
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
-for phase in (old_runs, parked, leftovers, builds):
+for phase in (old_runs, parked, leftovers, builds, warm_build):
     for i in sorted(slot_nums(), reverse=True):
         if done(): break
         in_slot(i, phase)
@@ -2689,9 +2724,16 @@ p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    # pair-e2e's terminal leg and its scanner shot drive the phone with AXe, and a host that has only the pinned copy
+    # under tools_root failed the leg with "axe is not installed on this host" (cmux27, 2026-12-11).
+    # And the step's phone lives in the step's own device set, which plain AXe never reads (axe_set above): its
+    # describe-ui answered nothing, so the leg said "the phone shows no screen rows" beside a screenshot that showed
+    # them (cmux27, run 20261211T125208Z-57512). TDIR/bin/axe finds the set that holds --udid and runs the device-set AXe.
+    pair_axe=0; [[ "${1:-}" != pair-e2e ]] || { ensure_axe; ensure_axe_set; pair_axe=1; }
     # The runtime test-start took (TDIR/runtime), and no other: ios_sim_runtime.py picks only that build.
     if [[ -s "$tdir/runtime" ]]; then export CMUX_CI_IOS_SIM_RUNTIME="$(cat "$tdir/runtime")"; else unset CMUX_CI_IOS_SIM_RUNTIME; fi
     ffi_cache_env; build_shims "$tdir"
+    [[ "$pair_axe" == 0 ]] || axe_shim "$tdir/bin/axe" "$(command -v axe)" "$src/.build/ios-sim/sims"
     rm -rf "$src/cmux-next-ios/rust/target"  # the FFI builds in the cache's warm cargo targets (ffi_cache_env)
     (cd "$src" && env PATH="$tdir/bin:$PATH" ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?

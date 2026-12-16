@@ -99,7 +99,7 @@ pub(super) fn apply_openrouter_route_env(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use serde_json::json;

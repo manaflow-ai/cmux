@@ -176,7 +176,9 @@ impl Hub {
             efforts.entry(model).or_insert(levels);
         }
         let mut fast = super::meta_fast::catalog_fast(models);
-        walked_fast.into_iter().for_each(|(m, h)| { fast.entry(m).or_insert(h); });
+        walked_fast.into_iter().for_each(|(m, h)| {
+            fast.entry(m).or_insert(h);
+        });
         // A resumed chat can omit availableModels. Keep the levels it did not report.
         let update = self.model_lists.put_acp_with(
             agent,
@@ -652,13 +654,14 @@ impl Hub {
         let probed_family = family.clone();
         let walks = efforts::probe_walks(name, profile);
         let env = profile.env.clone();
-        let (binary, auth, owed) = tokio::task::spawn_blocking(move || {
+        let (binary, auth, owed, signed_in_on_file) = tokio::task::spawn_blocking(move || {
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
-            (binary, auth, efforts::setup_owed_refusal(&family, program.as_deref(), &env))
+            let owed = efforts::setup_owed_refusal(&family, program.as_deref(), &env);
+            (binary, auth, owed, efforts::signed_in_on_file(&family, program.as_deref(), &env))
         })
         .await
-        .unwrap_or((None, None, None));
+        .unwrap_or((None, None, None, None));
         self.remember_probe_stamps(name, binary.as_ref(), auth.as_ref());
         // Watched above: once its setup writes the file, the next read probes it again.
         if let Some(refusal) = owed {
@@ -695,10 +698,20 @@ impl Hub {
             let res = child
                 .request(method::SESSION_NEW, json!({"cwd": cwd, "mcpServers": []}))
                 .await
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+                .map_err(|e| {
+                    let message = e.to_string();
+                    // Gemini CLI signed out names a key; its own Google sign-in clears it.
+                    anyhow::anyhow!(
+                        efforts::signed_out_refusal(&probed_family, &message, signed_in_on_file)
+                            .unwrap_or(message)
+                    )
+                })?;
             let res = early.into_answer(res);
-            // oh-my-pi with no model provider signed in lists no model at all: a sign-in owed.
-            if let Some(refusal) = efforts::no_provider_refusal(&probed_family, &res) {
+            // oh-my-pi or Hermes with no model provider lists no model at all, Prime Agent only Prime
+            // Inference's default: a sign-in owed.
+            if let Some(refusal) =
+                efforts::no_provider_refusal(&probed_family, &res, signed_in_on_file)
+            {
                 anyhow::bail!(refusal);
             }
             // MDM forces full access off (#23322, review 32): a session that came up in it (its
@@ -979,10 +992,10 @@ pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
-#[path = "model_probe_efforts.rs"]
-mod efforts;
 #[path = "probe_early_options.rs"]
 mod early_options;
+#[path = "model_probe_efforts.rs"]
+mod efforts;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
 
