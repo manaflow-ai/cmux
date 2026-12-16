@@ -1,0 +1,368 @@
+# cmux NEXT for Intel Macs, ON DEMAND ONLY: a person dispatches it (Actions > "cmux NEXT Intel build" >
+# Run workflow, or `gh workflow run cmux-next-intel-build.yml --ref BRANCH`). It has no pull_request,
+# schedule or workflow_run trigger, and no other workflow calls it. Its one push trigger fires only when this
+# file changes on feat-cmux-next, so GitHub registers it (a dispatch of a never-run workflow answers 404,
+# tests/test_ci_workflows_registered.py); every job is gated to workflow_dispatch, so that push run builds nothing.
+#
+# Leo, 2026-12-04: "we can EVENTUALLY look into getting intel stuff to work. i just dont want it to be a
+# regular build job" and "i think we should have it built in time and such for dec 7 so let's see if there
+# are things to fix for that architecture".
+#
+# Every regular path builds arm64 alone (app-ffi-release.yml publishes an arm64-only CCmuxAppFFI since
+# 2026-11-25; nightly-next, the PR Release check and the nightly PR build compile arm64). This job builds
+# what an Intel app needs in one place, from the dispatched commit:
+#   1. CCmuxAppFFI.xcframework for arm64 + x86_64 (scripts/cmux-next/build-app-ffi.sh), and points the
+#      CmuxNext package at it in this job's checkout only (the committed pin stays the arm64 release);
+#   2. the in-tree acpmux, OptChat Chief, iPhone host and Screen Sharing helper for arm64 + x86_64;
+#   3. the universal app (xcodebuild ARCHS="arm64 x86_64", unsigned, as release.yml builds it), then an
+#      ad-hoc signature so it launches;
+#   4. a report of every Mach-O in the bundle with its architectures, naming each one without x86_64;
+#   5. a launch of the x86_64 slice under Rosetta when the runner has it, reading back the version.
+# The app is uploaded as this run's artifact (3 days), and a second job launches it on a hosted Intel Mac. Nothing is signed with Developer ID, notarized,
+# published or pinned: a release that ships Intel signs this build's output the release way.
+name: cmux NEXT Intel build
+
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-next-intel-build.yml]
+  workflow_dispatch:
+    inputs:
+      launch_seconds:
+        description: "How long the Rosetta launch check keeps the x86_64 app running before it passes"
+        type: string
+        default: "30"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmux-next-intel-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: universal app (arm64 + x86_64), on demand
+    # The push trigger only registers this workflow; a build runs on a dispatch alone.
+    if: github.event_name == 'workflow_dispatch'
+    # A hosted macOS 26 VM: an on-demand run takes no owned fleet Mac from the regular jobs.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    timeout-minutes: 180
+    env:
+      ARCHS_BOTH: arm64 x86_64
+      APP: build-universal/Build/Products/Release/cmux.app
+    steps:
+      - name: Clear stale git locks (self-hosted reused workspace)
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:-$PWD}"
+          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+          if [ -d "$ws/.git/modules" ]; then
+            find "$ws/.git/modules" -type f -name "*.lock" -delete 2>/dev/null || true
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Select Xcode
+        run: ./scripts/select-ci-xcode.sh
+
+      - name: Set up pinned Rust
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Install the Apple Rust targets (arm64 and x86_64)
+        working-directory: cmux-tui
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version-22)" || true
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version-22
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          no-cache: true
+          bun-version: "1.4.4"
+
+      - name: Install Zig (default and ghostty-next)
+        run: |
+          set -euo pipefail
+          ./scripts/install-zig-ci.sh
+          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
+
+      # 1. The app FFI for both architectures, then the package reads it from this checkout. The committed pin
+      # (app-ffi-pin.json, an arm64-only release) is not changed in any commit.
+      - name: Build CCmuxAppFFI.xcframework (arm64 + x86_64)
+        working-directory: cmux-tui
+        env:
+          CMUX_APP_FFI_ARCHS: arm64,x86_64
+          CMUX_APP_FFI_OUT: ${{ runner.temp }}/app-ffi
+        run: ../scripts/cmux-next/build-app-ffi.sh
+
+      - name: Point CmuxNext at the universal FFI (this checkout only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcf="$RUNNER_TEMP/app-ffi/CCmuxAppFFI.xcframework"
+          lib="$(find "$xcf" -path '*/macos-*/libcmux_app_ffi.dylib' | head -n 1)"
+          [[ -n "$lib" ]] || { echo "no libcmux_app_ffi.dylib in $xcf" >&2; exit 1; }
+          echo "libcmux_app_ffi.dylib: $(lipo -archs "$lib")"
+          # lipo -verify_arch takes one arch per call on Xcode 27 ("requires exactly one input file" with two).
+          for arch in arm64 x86_64; do lipo "$lib" -verify_arch "$arch"; done
+          bash scripts/cmux-next/use-local-app-ffi.sh "$xcf"
+
+      # 2. The bundled Rust and Swift helpers for both architectures.
+      - name: Build in-tree acpmux (arm64 + x86_64)
+        env:
+          CMUX_NEXT_ACPMUX_ARCHS: arm64,x86_64
+        run: |
+          set -euo pipefail
+          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
+          scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
+          echo "acpmux: $(lipo -archs "$acpmux_bin")"
+          echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
+
+      - name: Download pre-built GhosttyKit.xcframework
+        run: ./scripts/download-prebuilt-ghosttykit.sh
+
+      - name: Provide the cmux-next web bundles
+        run: |
+          set -euo pipefail
+          status=0
+          scripts/cmux-next/fetch-web-bundles.sh --install || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "No published web bundles for this source key (exit $status); building them"
+            scripts/cmux-next/build-web-bundles.sh --force
+          fi
+          scripts/cmux-next/build-web-bundles.sh --verify
+
+      - name: Start the OptChat Chief, iPhone host and Screen Sharing helper builds
+        env:
+          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+        run: |
+          set -euo pipefail
+          # The helper builds run `cargo +<toolchain>`, which only rustup's cargo shim understands; a
+          # hosted image can put a plain cargo first on PATH ("no such command: `+1.95.0`"). Put the
+          # shim first for these builds only, not in GITHUB_PATH, so it never hides setup-zig's zig.
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "cargo: $(command -v cargo)"
+          bash scripts/ci/nightly-steps/chief-build.sh
+          bash scripts/ci/nightly-steps/app-build-mobile-host.sh
+
+      # 3. The universal app, the way release.yml builds it (no Chromium engine: the CEF artifact needs the
+      # release secrets, so the browser shows as unavailable in this build).
+      - name: Build universal app (Release)
+        run: |
+          CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath build-universal \
+            -destination 'generic/platform=macOS' \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Bundle the OptChat Chief, the iPhone host and the Screen Sharing helper
+        env:
+          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+        run: bash scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
+
+      # The build above is "deferred": it bundles no cmux-tui client, so Contents/Resources/bin had no cmux, cmux-tui,
+      # acpmux, cmux-tui-host, cmux-holder and the other helpers (run 47302760603: no bin/acpmux). NIGHTLY runs
+      # `Contents/Resources/bin/acpmux daemon run`, so an Intel app without it has no chat daemon. Install the
+      # published universal client of the newest published tree the way nightly does (app-bundle-cmux-tui-client.sh):
+      # install-cmux-tui-client.sh lipos both slices and makes bin/cmux, with cmux-tui and acpmux as links to it.
+      - name: Install the universal cmux-tui client (bin/cmux, cmux-tui, acpmux and its companions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The published cmux-tui manifest has no x86_64 slice (run 47315898666: "manifest lacks
+          # cmux-tui-x86_64-apple-darwin"), so this job builds the client set for both targets from this
+          # checkout, lipos each program, and places them with the same phase script Xcode runs
+          # (bundle-cmux-tui.sh with CMUX_NEXT_TUI_BIN: a local build, no download).
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+          sha="$(git rev-parse HEAD)"
+          ghostty_dir=ghostty; [[ -d ghostty-next && -n "$(ls -A ghostty-next 2>/dev/null)" ]] && ghostty_dir=ghostty-next
+          ghostty_commit="$(git -C "$ghostty_dir" rev-parse HEAD 2>/dev/null || true)"
+          tgt="$RUNNER_TEMP/tui-target"
+          stage="$RUNNER_TEMP/tui-client"
+          rm -rf "$stage"; mkdir -p "$stage" "$tgt"
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            echo "==> cmux-tui and cmux-tui-host for $t"
+            (cd cmux-tui && env CMUX_TUI_BUILD_COMMIT="$sha" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" CARGO_TARGET_DIR="$tgt" \
+              cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked --target "$t")
+            for name in cmux-holder cmux-launch-preread; do
+              [[ -f "cmux-tui/crates/$name/Cargo.toml" ]] || { echo "no $name in this checkout"; continue; }
+              echo "==> $name for $t"
+              (cd cmux-tui && env CMUX_TUI_BUILD_COMMIT="$sha" CARGO_TARGET_DIR="$tgt" \
+                cargo build -p "$name" --bin "$name" --release --locked --target "$t")
+            done
+            if [[ -f cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.toml ]]; then
+              echo "==> cmux-agent-screen-detection for $t"
+              (cd cmux-tui/bindings/examples/rust-agent-screen-detection && env CARGO_TARGET_DIR="$tgt" \
+                cargo build --bin cmux-agent-screen-detection --release --locked --target "$t")
+            fi
+            if [[ -f first-party-apps/cloud/server/Cargo.toml ]]; then
+              echo "==> cmux-cloud for $t"
+              (cd first-party-apps/cloud/server && env CARGO_TARGET_DIR="$tgt" \
+                cargo build --bin cmux-cloud --release --locked --target "$t")
+            fi
+          done
+          # One universal file per program: lipo the two targets' builds (each program only when both exist).
+          for pair in cmux-tui:cmux-tui cmux-tui-host:cmux-tui-host cmux-holder:cmux-holder cmux-launch-preread:cmux-launch-preread cmux-agent-screen-detection:cmux-agent-screen-detection cmux-cloud:cmux-cloud-plugin; do
+            built="${pair%%:*}" placed="${pair##*:}"
+            a="$tgt/aarch64-apple-darwin/release/$built" x="$tgt/x86_64-apple-darwin/release/$built"
+            if [[ -f "$a" && -f "$x" ]]; then
+              lipo -create "$a" "$x" -output "$stage/$placed"
+              chmod 755 "$stage/$placed"
+              echo "$placed: $(lipo -archs "$stage/$placed")"
+            else
+              echo "::warning title=cmux-tui client::$built was not built for both targets; the bundle has no $placed"
+            fi
+          done
+          [[ -f "$stage/cmux-tui" ]] || { echo "::error::no universal cmux-tui was built" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/tui-phase"
+          env SRCROOT="$PWD" CONFIGURATION=Release ARCHS="arm64 x86_64" \
+            TARGET_BUILD_DIR="$PWD/build-universal/Build/Products/Release" \
+            UNLOCALIZED_RESOURCES_FOLDER_PATH=cmux.app/Contents/Resources \
+            TARGET_TEMP_DIR="$RUNNER_TEMP/tui-phase" CMUX_NEXT_TUI_MODE=tree \
+            CMUX_NEXT_TUI_BIN="$stage/cmux-tui" \
+            scripts/cmux-next/bundle-cmux-tui.sh
+          ls -l "$APP/Contents/Resources/bin"
+          for arch in arm64 x86_64; do lipo "$APP/Contents/Resources/bin/cmux" -verify_arch "$arch"; done
+          [[ -e "$APP/Contents/Resources/bin/acpmux" ]] || { echo "::error::no bin/acpmux in the bundle" >&2; exit 1; }
+
+      # 4. Every Mach-O and its architectures; the ones without x86_64 are what an Intel Mac cannot run.
+      - name: Report the bundle's architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I scripts/cmux-next/report-bundle-archs.py "$APP" --want x86_64 --summary "$GITHUB_STEP_SUMMARY"
+          for arch in arm64 x86_64; do lipo "$APP/Contents/MacOS/cmux" -verify_arch "$arch"; done
+
+      - name: Ad-hoc sign
+        run: |
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      # 5. The x86_64 slice under Rosetta, when this Mac has it. The version comes from the bundle; the
+      # launch passes when the x86_64 process is still alive after launch_seconds.
+      - name: Launch the x86_64 slice under Rosetta
+        shell: bash
+        env:
+          LAUNCH_SECONDS: ${{ inputs.launch_seconds || '30' }}
+        run: |
+          set -euo pipefail
+          plist="$APP/Contents/Info.plist"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          echo "version $version ($build)"
+          echo "### cmux NEXT Intel build: $version ($build)" >> "$GITHUB_STEP_SUMMARY"
+          if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::warning title=No Rosetta::this runner cannot run x86_64 code; the launch was not checked"
+            exit 0
+          fi
+          [[ "$LAUNCH_SECONDS" =~ ^[0-9]+$ ]] || { echo "launch_seconds must be a number" >&2; exit 2; }
+          home="$RUNNER_TEMP/intel-launch-home"
+          mkdir -p "$home"
+          log="$RUNNER_TEMP/intel-launch.log"
+          HOME="$home" /usr/bin/arch -x86_64 "$APP/Contents/MacOS/cmux" >"$log" 2>&1 &
+          pid=$!
+          sleep "$LAUNCH_SECONDS"
+          if kill -0 "$pid" 2>/dev/null; then
+            arch_now="$(ps -o arch= -p "$pid" 2>/dev/null || true)"
+            echo "x86_64 launch: alive after ${LAUNCH_SECONDS}s (process arch: ${arch_now:-unknown})"
+            echo "x86_64 launch under Rosetta: alive after ${LAUNCH_SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+          else
+            wait "$pid" && rc=0 || rc=$?
+            echo "::error title=x86_64 launch::the x86_64 app exited with $rc within ${LAUNCH_SECONDS}s"
+            tail -n 80 "$log" || true
+            exit 1
+          fi
+
+      - name: Zip the app
+        run: ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/cmux-next-universal.zip"
+
+      - name: Upload the app
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-next-universal-${{ github.sha }}
+          path: ${{ runner.temp }}/cmux-next-universal.zip
+          retention-days: 3
+          if-no-files-found: error
+
+  # The same app on a real Intel Mac (GitHub's hosted macos-15-intel image): the x86_64 slice, no Rosetta.
+  launch-on-intel:
+    name: launch on an Intel Mac
+    needs: build
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15-intel' || fromJSON(vars.RUNNER_POOLS).macos_intel }}
+    timeout-minutes: 20
+    steps:
+      - name: Download the app
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-next-universal-${{ github.sha }}
+          path: ${{ runner.temp }}/app
+
+      - name: Launch it and read back the version
+        shell: bash
+        env:
+          LAUNCH_SECONDS: ${{ inputs.launch_seconds || '30' }}
+        run: |
+          set -euo pipefail
+          [[ "$LAUNCH_SECONDS" =~ ^[0-9]+$ ]] || { echo "launch_seconds must be a number" >&2; exit 2; }
+          echo "host: $(uname -m), macOS $(sw_vers -productVersion)"
+          [[ "$(uname -m)" == x86_64 ]] || { echo "::error::this runner is not an Intel Mac ($(uname -m))"; exit 1; }
+          cd "$RUNNER_TEMP/app"
+          ditto -x -k cmux-next-universal.zip .
+          app="$PWD/cmux.app"
+          plist="$app/Contents/Info.plist"
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
+          [[ -f "$plist" ]] || { echo "::error::no Info.plist in the downloaded app" >&2; exit 1; }
+          minos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist" 2>/dev/null || echo unknown)"
+          echo "version $version ($build), minimum macOS $minos"
+          xattr -cr "$app" || true
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # The chat daemon NIGHTLY runs is bin/acpmux (a link to bin/cmux): it must run on this x86_64 Mac.
+          acpmux="$app/Contents/Resources/bin/acpmux"
+          [[ -e "$acpmux" ]] || { echo "::error::no Contents/Resources/bin/acpmux in the app" >&2; exit 1; }
+          echo "acpmux archs: $(lipo -archs "$(cd "$(dirname "$acpmux")" && pwd -P)/$(readlink "$acpmux" || basename "$acpmux")")"
+          "$acpmux" --version | tee -a "$GITHUB_STEP_SUMMARY"
+          home="$RUNNER_TEMP/intel-home"
+          mkdir -p "$home"
+          log="$RUNNER_TEMP/intel-launch.log"
+          HOME="$home" "$app/Contents/MacOS/cmux" >"$log" 2>&1 &
+          pid=$!
+          sleep "$LAUNCH_SECONDS"
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "Intel Mac launch: $version ($build) alive after ${LAUNCH_SECONDS}s" | tee -a "$GITHUB_STEP_SUMMARY"
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            tail -n 40 "$log" || true
+          else
+            wait "$pid" && rc=0 || rc=$?
+            echo "::error title=Intel launch::cmux $version exited with $rc within ${LAUNCH_SECONDS}s on an Intel Mac"
+            tail -n 120 "$log" || true
+            ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -n 3 | while read -r f; do head -n 60 ~/Library/Logs/DiagnosticReports/"$f"; done
+            exit 1
+          fi
