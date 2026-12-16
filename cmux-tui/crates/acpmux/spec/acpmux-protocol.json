@@ -2973,6 +2973,24 @@
     },
     {
       "kind": "request",
+      "name": "api.list",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "api.describe",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "api.llms",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/protocol",
       "params": {
         "$ref": "#/types/ProtocolParams"
