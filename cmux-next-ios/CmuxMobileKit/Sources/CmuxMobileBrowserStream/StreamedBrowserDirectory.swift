@@ -261,7 +261,7 @@ public final class StreamedBrowserDirectory {
         tabsRetained?(tabs)
         lastRetainedByMac = nil
         lastRetained = tabs
-        retainModels(tabs: tabs)
+        retainModels(tabs: tabs, tabsByMac: nil)
     }
 
     /// Retains native pages using the Mac that owns each surface id.
@@ -270,17 +270,23 @@ public final class StreamedBrowserDirectory {
         lastRetainedByMac = tabsByMac
         let tabs = tabsByMac.values.reduce(into: Set<String>()) { $0.formUnion($1) }
         lastRetained = tabs
-        retainModels(tabs: tabs)
+        retainModels(tabs: tabs, tabsByMac: tabsByMac)
     }
 
-    private func retainModels(tabs: Set<String>) {
+    private func retainModels(tabs: Set<String>, tabsByMac: [String: Set<String>]?) {
         // A reconnect can publish a workspace with tabs missing for a few seconds (the Mac's
         // list comes back in pieces): closing the model then drops its select-menu sheet and JS
         // alert. A tab goes only once it stays missing for ``missingGrace``.
         let now = ContinuousClock.now
         var held = false
         for key in models.keys {
-            if tabs.contains(Self.parts(key).tab) {
+            let parts = Self.parts(key)
+            let retained = if let tabsByMac, let macID = parts.macID {
+                tabsByMac[macID]?.contains(parts.tab) == true
+            } else {
+                tabs.contains(parts.tab)
+            }
+            if retained {
                 missingSince[key] = nil
                 continue
             }
@@ -305,7 +311,15 @@ public final class StreamedBrowserDirectory {
             if let lastRetainedByMac { retain(tabsByMac: lastRetainedByMac) }
             else { retain(tabs: lastRetained) }
         }
-        for key in stills.keys where !tabs.contains(Self.parts(key).tab) { stills.removeValue(forKey: key) }
+        for key in stills.keys {
+            let parts = Self.parts(key)
+            let retained = if let tabsByMac, let macID = parts.macID {
+                tabsByMac[macID]?.contains(parts.tab) == true
+            } else {
+                tabs.contains(parts.tab)
+            }
+            if !retained { stills.removeValue(forKey: key) }
+        }
     }
 
     /// A new link (`macID`: that Mac's; nil: any): the shown tab's stream
