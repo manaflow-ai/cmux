@@ -1,0 +1,159 @@
+package dev.cmux.android
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+
+@Composable
+internal fun BoxScope.ChiefThreadHeader(
+    ui: ChiefThreadState, title: String, leading: () -> Unit, open: (String) -> Unit,
+    primary: Boolean, offlineMac: WorkspaceMacMessage?,
+) {
+    val session = ui.session
+    val colors = MaterialTheme.colorScheme
+    val shade = colors.background
+    Box(Modifier.fillMaxWidth().height(94.dp).background(
+        Brush.verticalGradient(listOf(shade.copy(alpha = .9f), shade.copy(alpha = .48f), Color.Transparent))))
+    Box(Modifier.fillMaxWidth().height(6.dp).testTag("chief.loadedTop")
+        .clickable(onClickLabel = "Scroll to first loaded message", onClick = ui::jumpToTop))
+    Row(Modifier.fillMaxWidth().testTag("chief.header").padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        if (primary) ChiefCircle("Open teams", Icons.Default.Menu, leading)
+        else ChiefCircle("Conversations", Icons.Default.ChevronLeft, leading)
+        ChiefThreadMenu(ui, open)
+    }
+    Column(Modifier.align(Alignment.TopCenter).padding(top = 6.dp).clickable { ui.settings = true },
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(60.dp).clip(CircleShape).background(Brush.verticalGradient(
+            if (chiefDarkMode) listOf(Color(0xff585369), Color(0xff302747)) else listOf(Color(0xffb9c9e7), Color(0xff7486c2))
+        )), contentAlignment = Alignment.Center) {
+            Text(session.engine.avatar, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
+        }
+        Row(Modifier.offset(y = (-4).dp).clip(CircleShape).background(chiefCapsule.copy(alpha = .9f))
+            .padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+            Icon(Icons.Default.ChevronRight, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
+        }
+        if (session.rows.isNotEmpty() && !session.canSend) Text(offlineMac?.title ?: "Reconnecting…",
+            color = colors.onSurfaceVariant, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ChiefThreadMenu(ui: ChiefThreadState, open: (String) -> Unit) {
+    val session = ui.session
+    val demo = session.demo
+    val workspaces = workspaceSource()
+    val context = LocalContext.current
+    fun share(text: String) {
+        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        runCatching { context.startActivity(Intent.createChooser(share, null)) }
+            .onFailure { session.notice = "No sharing app is available." }
+    }
+    Box {
+        ChiefCircle("More", Icons.Default.MoreHoriz, { ui.more = true })
+        DropdownMenu(expanded = ui.more, onDismissRequest = { ui.more = false }) {
+            @Composable fun action(label: String, click: () -> Unit) {
+                DropdownMenuItem(text = { Text(label) }, onClick = { ui.more = false; click() })
+            }
+            action("New Message") { open("chief-compose") }
+            action("Conversations") { open("chief-home") }
+            if (session.primary && workspaces.macs.size > 1) action("Chief on Another Mac") { ui.macPicker = true }
+            action("Chief Info") { ui.settings = true }
+            action("Invite to cmux") { share("I’m using cmux to run my coding agents from my phone. Try it: https://cmux.com") }
+            if (demo || session.conversationId != null) action("Chat Colors…") { ui.palette = true }
+            HorizontalDivider()
+            action("Zoom In") { ui.zoom = (ui.zoom + .1f).coerceAtMost(2f) }
+            action("Zoom Out") { ui.zoom = (ui.zoom - .1f).coerceAtLeast(.75f) }
+            action("Actual Size") { ui.zoom = 1f }
+            HorizontalDivider()
+            action("Report a Response…") {
+                val report = Uri.parse("mailto:founders@cmux.com?subject=Report%20a%20Chief%20response")
+                runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, report)) }
+                    .onFailure { session.notice = "Contact support at cmux.com/support." }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BoxScope.ChiefFailureBanner(ui: ChiefThreadState) {
+    val session = ui.session
+    val newest = session.rows.lastOrNull()
+    val retryTurn = ui.retryTurn
+    val failureId = newest?.id?.takeIf { session.canSend && retryTurn != null }
+    var dismissed by remember(failureId) { mutableStateOf(false) }
+    LaunchedEffect(failureId) {
+        if (failureId != null) {
+            // Same lifetime as CmuxMobileToast with an action.
+            kotlinx.coroutines.delay(8_000)
+            dismissed = true
+        }
+    }
+    if (failureId != null && retryTurn != null && !dismissed) {
+        // Float the failure over history. Inserting a row above the
+        // composer would move the latest reply when the failure clears.
+        val shape = RoundedCornerShape(21.dp)
+        val ink = if (chiefDarkMode) Color.White else Color.Black
+        val glass = if (chiefDarkMode) Color(0xff343438) else Color(0xfff9f9fa)
+        Row(Modifier.align(Alignment.TopCenter).padding(start = 16.dp, end = 16.dp, top = 106.dp)
+            .fillMaxWidth().testTag("chief.failure").clip(shape)
+            .background(glass.copy(alpha = .92f))
+            .border(.75.dp, ink.copy(alpha = .13f), shape)
+            .pointerInput(failureId) {
+                var dx = 0f
+                var dy = 0f
+                detectDragGestures(
+                    onDragStart = { dx = 0f; dy = 0f },
+                    onDragEnd = { if (dy <= -40.dp.toPx() || kotlin.math.abs(dx) >= 60.dp.toPx()) dismissed = true },
+                ) { _, delta -> dx += delta.x; dy += delta.y }
+            }
+            .clickable(onClickLabel = "Dismiss") { dismissed = true }
+            .padding(start = 15.dp, end = 5.dp), verticalAlignment = Alignment.Top) {
+            Icon(Icons.Outlined.WarningAmber, null, Modifier.padding(top = 8.dp).size(16.dp), tint = ink)
+            Column(Modifier.weight(1f).padding(start = 8.dp, top = 7.dp, bottom = 7.dp)) {
+                val titleId = when (newest?.failedTurn) {
+                    "Chief’s model is busy." -> R.string.ios_chief_mobile_chief_failure_busytitle
+                    "Chief couldn’t reach its model." -> R.string.ios_chief_mobile_chief_failure_unreachabletitle
+                    "Sign in to Chief’s model on your Mac." -> R.string.ios_chief_mobile_chief_failure_signintitle
+                    else -> R.string.ios_chief_mobile_chief_failure_othertitle
+                }
+                Text(stringResource(titleId), color = ink, fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp, lineHeight = 17.sp)
+                Text(stringResource(R.string.ios_chief_mobile_chief_failure_detail),
+                    color = if (chiefDarkMode) Color(0xffb1b1b8) else Color(0xff626268),
+                    fontSize = 13.sp, lineHeight = 17.sp)
+            }
+            Box(Modifier.clip(CircleShape).clickable {
+                if (session.agreed) {
+                    session.send(retryTurn)
+                    ui.jumpToEnd()
+                } else ui.retryFor = failureId
+            }.heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 7.dp)) {
+                Text("Try Again", color = ink, fontSize = 13.sp, lineHeight = 17.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}

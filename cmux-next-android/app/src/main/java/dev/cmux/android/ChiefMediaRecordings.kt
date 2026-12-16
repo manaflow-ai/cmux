@@ -8,7 +8,9 @@ import java.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val movieLink = Regex("""!?\[[^\[\]]*\]\((.*)\)""")
+private val movieLink = Regex(
+    """!?\[[^\[\]]*\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+[\"'][^)]*[\"'])?\s*\)""",
+)
 private val privateFolders = listOf("/.ssh/", "/.gnupg/", "/.aws/", "/library/keychains/", "/.config/gh/")
 
 /** Recognize only a recording on a line by itself. A transcript is never

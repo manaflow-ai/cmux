@@ -138,6 +138,7 @@ internal object LinkTransport {
 internal class MacLink(private val handle: LinkHandle) {
     private val closed = AtomicBoolean()
     val isClosed: Boolean get() = synchronized(closed) { closed.get() || handle.isClosed() }
+    val hasChatLane: Boolean get() = synchronized(closed) { !closed.get() && handle.hasChatLane() }
     val path: String get() = synchronized(closed) { if (closed.get()) "NO_PATH" else handle.path().name }
 
     fun report(): LinkReport? = synchronized(closed) { if (isClosed) null else handle.report() }

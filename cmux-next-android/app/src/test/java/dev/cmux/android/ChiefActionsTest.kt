@@ -15,5 +15,7 @@ class ChiefActionsTest {
         assertNull(chiefWorkspaceTarget("workspace:../secrets"))
         assertNull(chiefWorkspaceTarget("cmux://workspace/../../secrets"))
         assertNull(chiefWorkspaceTarget("workspace:foo/bar"))
+        assertNull(chiefWorkspaceTarget("workspace:foo?path=bar"))
+        assertNull(chiefWorkspaceTarget("cmux://workspace/foo#fragment"))
     }
 }

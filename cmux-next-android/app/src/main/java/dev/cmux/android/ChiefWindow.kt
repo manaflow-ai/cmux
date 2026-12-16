@@ -46,3 +46,30 @@ internal fun chiefQuote(selection: String, typed: String): String {
     if (words.isEmpty()) return typed
     return words.lineSequence().joinToString("\n") { "> $it" } + "\n\n" + typed
 }
+
+/** A partial cache page must fall back to the Mac. Attachments and questions
+ * can leave holes in an older encrypted archive. Never jump over such a row. */
+internal fun chiefCachedOlder(rows: List<ChiefBubble>, before: Long): List<ChiefBubble>? {
+    if (before <= 1L) return emptyList()
+    val first = max(1L, before - CHIEF_PAGE_ROWS)
+    val page = rows.filter { row -> row.seq?.let { it in first until before } == true }
+    if (page.size.toLong() != before - first || page.withIndex().any { (i, row) -> row.seq != first + i }) return null
+    return page
+}
+
+/** Place a fresh snapshot next to the retained transcript only if the two
+ * overlap or touch. A long offline stretch is a page boundary, not a seam. */
+internal fun chiefSnapshotRows(previous: List<ChiefBubble>, incoming: List<ChiefBubble>): List<ChiefBubble> {
+    val first = incoming.firstOrNull()?.seq ?: return previous.filter { it.seq == null }
+    val keepOld = previous.asReversed().firstNotNullOfOrNull { it.seq }?.let { it >= first - 1 } == true
+    return previous.filter { it.seq == null || keepOld && it.seq < first }
+}
+
+/** ConversationReplyMotion's straight pull, post-threshold resistance, and
+ * short pull for rows that don't accept replies. Values are in dp. */
+internal fun chiefReplyOffset(distance: Float, eligible: Boolean): Float {
+    val t = distance.coerceAtLeast(0f)
+    if (!eligible) return 14f * (1f - kotlin.math.exp(-t / 80f))
+    if (t <= 40f) return t
+    return 40f * (1f + .7f * kotlin.math.log10(t / 40f))
+}

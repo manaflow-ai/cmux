@@ -103,12 +103,18 @@ internal class ChiefHistory(
                 val owner = identity.loadChief(account) ?: JSONObject()
                 val pages = owner.optJSONArray(key).chiefObjects().mapNotNull(::chiefHistoryPageDecode)
                     .toMutableList()
+                // Preserve earlier pages without resurrecting a changed row
+                // that now has an attachment, question or retraction.
+                val previous = pages.firstOrNull { it.id == id }?.rows.orEmpty()
+                val committed = rows.filter { it.seq != null }
+                val first = committed.firstOrNull()?.seq
+                val prefix = if (first == null) emptyList() else previous.filter { (it.seq ?: first) < first }
                 pages.removeAll { it.id == id }
                 pages += ChiefHistoryPage(
                     id = id,
                     primary = primary,
                     updated = System.currentTimeMillis(),
-                    rows = rows.takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE),
+                    rows = (prefix + committed).takeLast(CHIEF_HISTORY_MAX_ROWS_PER_PAGE),
                 )
                 val compacted = chiefHistoryCompact(owner, key, pages)
                 if (compacted.isEmpty()) owner.remove(key)

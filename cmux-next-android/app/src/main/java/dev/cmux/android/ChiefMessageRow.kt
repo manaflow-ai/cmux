@@ -1,12 +1,18 @@
 package dev.cmux.android
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,20 +57,44 @@ internal fun ChiefMessageRow(
     val messageText = chiefColors.text(row.mine, shade, if (row.mine) Color.White else colors.onBackground)
     val dragReply by rememberUpdatedState(reply)
     val dragTimes by rememberUpdatedState(move)
-    val swipe = Modifier.pointerInput(row.id) {
+    var replyOffset by remember(row.id) { mutableFloatStateOf(0f) }
+    val view = LocalView.current
+    val acceptsReply = !row.retracted && (session.demo || row.seq != null)
+    val swipe = Modifier.pointerInput(row.id, acceptsReply) {
         var total = 0f
         detectHorizontalDragGestures(
-            onDragStart = { total = 0f },
-            onDragCancel = { dragTimes(0f) },
+            onDragStart = { total = 0f; replyOffset = 0f },
+            onDragCancel = {
+                if (total < 0f) dragTimes(0f)
+                replyOffset = 0f
+            },
             onDragEnd = {
-                if (total > 62.dp.toPx()) dragReply()
-                dragTimes(0f)
+                val threshold = 40.dp.toPx()
+                if (acceptsReply && total > threshold) dragReply()
+                if (total < 0f) dragTimes(0f)
+                replyOffset = 0f
             },
         ) { _, delta ->
+            val wasReady = total > 40.dp.toPx()
+            val wasRevealing = total < 0f
             total += delta
-            dragTimes((total / density).coerceIn(-76f, 55f))
+            if (acceptsReply && (total > 40.dp.toPx()) != wasReady) {
+                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+            if (total < 0f) {
+                // Timestamp reveal belongs to the shared transcript offset. A
+                // rightward reply swipe stays local to this row.
+                replyOffset = 0f
+                dragTimes((total / density).coerceIn(-76f, 0f))
+            } else {
+                if (wasRevealing) dragTimes(0f)
+                replyOffset = chiefReplyOffset(total / density, acceptsReply)
+            }
         }
     }
+    val returning by animateFloatAsState(replyOffset, tween(250, easing = FastOutSlowInEasing), label = "Return reply")
+    val displacement = if (replyOffset > 0f) replyOffset else returning
+    val rowTranslation = offset + displacement
     val side = if (row.mine) Alignment.End else Alignment.Start
     val body = remember(row.body) { chiefText(row.body) }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -88,15 +118,25 @@ internal fun ChiefMessageRow(
             if (offset < -36f) Text(row.time, Modifier.align(Alignment.CenterEnd),
                 fontSize = 12.sp, color = colors.onSurfaceVariant)
             val width = minOf(maxWidth * .76f, 460.dp)
-            Column(Modifier.fillMaxWidth().graphicsLayer { translationX = offset.dp.toPx() },
+            if (acceptsReply && displacement > 22f) {
+                val progress = ((displacement - 22f) / 18f).coerceIn(0f, 1f)
+                Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.align(Alignment.CenterStart)
+                    .offset(x = if (row.mine) maxWidth - width - (12 * progress).dp else 4.dp)
+                    .size(24.dp).graphicsLayer {
+                        scaleX = .4f + .6f * progress
+                        scaleY = scaleX
+                        alpha = progress
+                    }, tint = colors.onSurfaceVariant)
+            }
+            Column(Modifier.fillMaxWidth().graphicsLayer { translationX = rowTranslation.dp.toPx() },
                 horizontalAlignment = side) {
-                if (quote != null) Text(quote, Modifier.widthIn(max = width).padding(horizontal = 8.dp, vertical = 4.dp),
+                if (quote != null) Text(quote, Modifier.graphicsLayer { translationX = -displacement.dp.toPx() }.widthIn(max = width).padding(horizontal = 8.dp, vertical = 4.dp),
                     color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (row.body.isNotEmpty()) Box(
                     Modifier.widthIn(max = width).testTag("chief.message.${row.id}")
                         .then(swipe)
                         .combinedClickable(onClick = {}, onLongClick = options,
-                            onDoubleClick = { session.react(row, "love") }, onLongClickLabel = "Message actions")
+                            onDoubleClick = { if (!row.retracted) session.react(row, "love") }, onLongClickLabel = "Message actions")
                         .semantics {
                             val owner = if (row.mine) "You" else "Chief"
                             contentDescription = buildString {
@@ -127,10 +167,22 @@ internal fun ChiefMessageRow(
                             fontSize = (17 * zoom).sp, lineHeight = (21 * zoom).sp, letterSpacing = (-.23).sp)
                     }
                 }
-                if (row.attachment != null) Box(swipe) { ChiefMediaPreview(row.attachment, onClear = null) }
+                if (row.attachment != null) Box(
+                    swipe.combinedClickable(onClick = {}, onLongClick = options,
+                        onDoubleClick = { if (!row.retracted) session.react(row, "love") },
+                        onLongClickLabel = "Message actions")
+                        .testTag("chief.message.${row.id}.media")
+                        .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
+                ) { ChiefMediaPreview(row.attachment, onClear = null) }
                 if (!row.mine) ChiefMacRecordings(session, row.body)
                 row.files.forEach { file ->
-                    Box(swipe) { ChiefRemoteAttachment(session, file) }
+                    Box(
+                        swipe.combinedClickable(onClick = {}, onLongClick = options,
+                            onDoubleClick = { if (!row.retracted) session.react(row, "love") },
+                            onLongClickLabel = "Message actions")
+                            .testTag("chief.message.${row.id}.file")
+                            .semantics { contentDescription = "${if (row.mine) "You" else "Chief"} attachment" },
+                    ) { ChiefRemoteAttachment(session, file) }
                 }
                 row.tapback?.let { Text(it, Modifier.padding(top = 3.dp), fontSize = 17.sp) }
                 if (showRead) Text("Read", Modifier.padding(top = 5.dp), fontSize = 12.sp, color = colors.onSurfaceVariant)

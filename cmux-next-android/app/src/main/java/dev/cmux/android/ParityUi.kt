@@ -91,6 +91,10 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
         }
     }
     val showDesktop = !demo && route == "screen-sharing"
+    // The direct chat fixture uses the conversation header. The tabs fixture
+    // and agents entered through a workspace keep the workspace toolbar.
+    val standaloneAgent = demo && start == "agent" && route == "agent"
+    val fullScreen = showDesktop || standaloneAgent
     val open: (String) -> Unit = { next ->
         if (next == "signout" || isOnboarding(next)) exit(next)
         else {
@@ -112,10 +116,10 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
         if (!feed && route.startsWith("feed")) route = "chief"
     }
     BackHandler(tab != RootTab.CHIEF && !immersive) { open("chief") }
-    BackHandler(tab == RootTab.FEED && !feed || showDesktop) { open("workspaces") }
+    BackHandler(tab == RootTab.FEED && !feed || fullScreen) { open("workspaces") }
     FeedProvider(feed, teamKey) {
         TeamContainer(
-            opened = showTeams, enabled = drawerEnabled && !immersive && !showDesktop,
+            opened = showTeams, enabled = drawerEnabled && !immersive && !fullScreen,
             change = { showTeams = it },
             select = { id ->
                 if (demo) demoTeam = id
@@ -139,6 +143,10 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                                         Box(Modifier.fillMaxSize().statusBarsPadding()) {
                                             DesktopViewer(route, open)
                                         }
+                                    } else if (standaloneAgent) {
+                                        Box(Modifier.fillMaxSize().systemBarsPadding()) {
+                                            AgentRoute("agent", "agent", open, standalone = true)
+                                        }
                                     } else WorkspacesRoute(route, menu, setImmersive, open = open) { kind, tabId ->
                                         key(tabId) {
                                             TelemetryUsage(kind)
@@ -159,7 +167,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                         }
                     }
                 }
-                if (pressing || settling || (!immersive && !showDesktop && (feed || tab != RootTab.FEED))) {
+                if (pressing || settling || (!immersive && !fullScreen && (feed || tab != RootTab.FEED))) {
                     RootBar(
                         tab, feed,
                         needsYou = workspaceBadge(),
@@ -175,7 +183,7 @@ private fun ShellContent(start: String, linkSequence: Int, exit: (String) -> Uni
                         },
                         choose = { target ->
                             val openedUnderPress = pressedTab == target &&
-                                (pressedRoute != route || pressedLink != linkSequence || immersive || showDesktop)
+                                (pressedRoute != route || pressedLink != linkSequence || immersive || fullScreen)
                             if (!openedUnderPress) {
                                 if (target != tab) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                                 open(target.route)

@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit) {
+internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit, standalone: Boolean = false) {
     val demo = LocalDemo.current
     val activeMac by LocalLive.current.macId.collectAsState()
     val workspaceMac = LocalWorkspaceMac.current
@@ -68,11 +68,12 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit) {
         )
         return
     }
+    BackHandler(enabled = standalone) { open("workspaces") }
     val sessionKey = "$demo/$mac/$selected/$scene"
     key(sessionKey) {
         sessions.SaveableStateProvider(sessionKey) {
             AgentConversation(
-                scene, selected, mac, open, chats = { directory = true },
+                scene, selected, mac, open, chats = { directory = true }, standalone = standalone,
                 newTab = selected == tabId && tabId.startsWith("new-"),
                 seed = forks[selected],
                 forkDemo = { rows, config ->
@@ -92,7 +93,7 @@ internal fun AgentRoute(start: String, tabId: String, open: (String) -> Unit) {
 
 @Composable
 private fun AgentConversation(
-    start: String, tabId: String, mac: String?, open: (String) -> Unit, chats: () -> Unit, newTab: Boolean,
+    start: String, tabId: String, mac: String?, open: (String) -> Unit, chats: () -> Unit, newTab: Boolean, standalone: Boolean,
     seed: Pair<List<AgentRow>, AgentConfig>?,
     forkDemo: (List<AgentRow>, AgentConfig) -> Unit,
 ) {
@@ -393,9 +394,35 @@ private fun AgentConversation(
         "Find in Chat…" to ::findInChat,
         "Jump to Top" to { jumping = true },
     )
+    var choosingFork by remember { mutableStateOf(false) }
+    val host = if (tab == null || demo) null else source.rows.singleOrNull { it.id == workspace && it.macId == mac }
+    val forkTab = host?.tabs?.singleOrNull {
+        it.id == tab?.id && it.agentSession != null && it.agentSession == remote?.sessionId
+    }
+    if (choosingFork && host != null && forkTab != null && remote != null) {
+        AlertDialog(
+            onDismissRequest = { choosingFork = false },
+            title = { Text("Fork Conversation") },
+            text = {
+                LazyColumn {
+                    items(listOf("right" to "To the Right", "left" to "To the Left", "up" to "Above",
+                        "down" to "Below", "column" to "In a New Column", "tab" to "In a New Tab",
+                        "workspace" to "In a New Workspace")) { (destination, label) ->
+                        TextButton(onClick = {
+                            choosingFork = false
+                            remote.fork(host, forkTab, destination, open)
+                        }, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ choosingFork = false }) { Text("Cancel") } },
+        )
+    }
     if (showConfig) {
         AgentPicker(
-            config = config,
+            config = if (newChat == null && rows.isNotEmpty() && demo && config.harness.isBlank()) config.copy(harness = "claude") else config,
+            canSwitchAgent = newChat != null || (rows.isEmpty() && (demo || remote?.sessionId == null)),
             commit = { choice ->
                 val current = config.harness.ifBlank { if (demo) "claude" else "" }
                 val switchAgent = rows.isNotEmpty() && current.isNotBlank() && current != choice.harness
@@ -411,10 +438,11 @@ private fun AgentConversation(
                 showConfig = false
             },
             dismiss = { showConfig = false },
-            fork = if (rows.isEmpty()) null else { choice ->
+            // A pushed standalone chat has no workspace tab action that can host a fork.
+            fork = if (rows.isEmpty() || newChat == null || (!demo && forkTab == null)) null else { choice ->
                 showConfig = false
                 if (demo) forkDemo(rows, choice)
-                else remote?.fork(pane, choice) { open("agent:$it") }
+                else choosingFork = true
             },
         )
     }
@@ -499,6 +527,53 @@ private fun AgentConversation(
     }
 
     Column(Modifier.fillMaxSize().background(palette.background)) {
+        if (standalone) {
+            var menu by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+                .testTag("agent.standalone.header"), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { open("workspaces") }) { Icon(Icons.Outlined.ArrowBack, "Back to Workspaces") }
+                TextButton(onClick = { selected = null; showMenu = true }, modifier = Modifier.weight(1f)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(title.ifBlank { "New chat" }, style = MaterialTheme.typography.titleMedium,
+                            color = palette.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val waiting = rows.any { it.resolved == null && it.kind in setOf(AgentRowKind.QUESTION, AgentRowKind.PERMISSION) }
+                            val dot = when {
+                                offline -> palette.outline
+                                busy || waiting -> androidx.compose.ui.graphics.Color(0xffe99a25)
+                                else -> androidx.compose.ui.graphics.Color(0xff36ad62)
+                            }
+                            Box(Modifier.size(6.dp).background(dot, CircleShape))
+                            val agent = when (config.harness) {
+                                "", "claude" -> "Claude Code"
+                                "codex" -> "Codex"
+                                else -> config.harness
+                            }
+                            Text(listOfNotNull(agent, host?.name ?: if (demo) "cmux" else null).joinToString(" · "),
+                                color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        }
+                    }
+                }
+                Box {
+                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreHoriz, "More") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem({ Text("Files and Artifacts") }, onClick = {
+                            menu = false
+                            artifacts(rows.flatMap { it.attachmentPaths + it.text }.joinToString("\n"), remote?.cwd)
+                        })
+                        DropdownMenuItem({ Text("Share Transcript") }, onClick = {
+                            menu = false
+                            runCatching { context.startActivity(agentShare(rows.joinToString("\n\n") { it.text })) }
+                                .onFailure { error = "Unable to open sharing." }
+                        }, enabled = rows.isNotEmpty())
+                        DropdownMenuItem({ Text("Stop Agent") }, onClick = {
+                            menu = false
+                            if (sample != null) sample.stop() else remote?.stop()
+                        }, enabled = busy)
+                    }
+                }
+            }
+        }
         if (deciding) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (find) AgentFind(visible, list, query, { query = it }, ::closeFind)
         if (offline) {

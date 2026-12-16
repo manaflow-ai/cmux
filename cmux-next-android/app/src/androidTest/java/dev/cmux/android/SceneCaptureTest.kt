@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Build
 import android.os.FileObserver
 import android.os.SystemClock
 import android.provider.Settings
@@ -77,7 +78,12 @@ class SceneCaptureTest {
                 // Verify the first real frame before the recorder can see the display.
                 // Replay this route so its entrance animation is in the clip.
                 capture(scenario, scenes.first(), variant).recycle()
-                record(destination) { collect(it) }
+                record(destination) {
+                    collect(it)
+                    // Flush the last submitted image after PNG encoding. screenrecord
+                    // emits changes, so a long static tail can otherwise be lost.
+                    awaitCommit(scenario)
+                }
             } else {
                 collect()
             }
@@ -136,7 +142,7 @@ class SceneCaptureTest {
         observer.startWatching()
         try {
             runner.sendStatus(2, Bundle().apply { putString("capture", "${directory.name}-$action") })
-            check(ack.await(12, TimeUnit.SECONDS)) { "Recorder did not acknowledge $action" }
+            check(ack.await(30, TimeUnit.SECONDS)) { "Recorder did not acknowledge $action" }
         } finally {
             observer.stopWatching()
         }
@@ -151,17 +157,32 @@ class SceneCaptureTest {
         val wantsIme = scene.startsWith("email") || scene.startsWith("search") ||
             scene in setOf("chief-keyboard", "chief-typing", "chief-turn-failed", "feed-reply", "agent-find",
                 "browser-address", "browser-find", "terminal-find")
-        // Wait through the real welcome animation, sheet transitions and keyboard insets.
+        // Wait for Compose to consume the new intent before timing animations.
+        // A traversal alone does not guarantee the render thread has submitted
+        // this window's frame to the compositor.
+        awaitCommit(scenario)
         val animationMs = when {
             // The updating status is intentionally silent for the first ten seconds.
             scene == "agent-list-refreshing" -> 10_500L
             scene.startsWith("welcome") -> 2600L
+            scene == "setup" || scene.startsWith("setup-") -> 1150L
             scene.startsWith("terminal") || scene.startsWith("browser") -> 1000L
             wantsIme -> 750L
             else -> 450L
         }
-        val requiresTerminal = scene == "terminal" || scene.startsWith("terminal-theme-")
-        repeat(if (requiresTerminal) 48 else 6) { attempt ->
+        val requiresTerminal = scene == "terminal" || scene.startsWith("terminal-theme-") ||
+            scene in setOf("terminal-long", "terminal-vim", "terminal-alt", "terminal-claude",
+                "terminal-claude-stream", "terminal-links", "terminal-streaming")
+        val expectedLabel = when (scene) {
+            "workspaces" -> "2 need you" // The list plan returns asynchronously from shared Rust.
+            "settings" -> "Search Settings"
+            "appearance" -> "Appearance"
+            "pair" -> "Connect your Mac"
+            "search" -> "Search workspaces"
+            "welcome" -> "Continue with email"
+            else -> null
+        }
+        repeat(if (requiresTerminal) 48 else 16) { attempt ->
             waitForFrame(if (attempt == 0) animationMs else 250L)
             var ready = false
             scenario.onActivity { activity ->
@@ -182,18 +203,40 @@ class SceneCaptureTest {
             }
             val root = automation.rootInActiveWindow
             if (!ready || root == null || root.packageName != app.packageName) return@repeat
+            if (expectedLabel != null && !root.hasLabel(expectedLabel)) return@repeat
             if (requiresTerminal && !root.hasTerminalKeyboard()) return@repeat
+            if ((scene == "setup" || scene.startsWith("setup-")) &&
+                !root.hasLabel("Continue") && !root.hasLabel("Skip")) return@repeat
             if (scene == "agent-list-refreshing" && !root.hasUpdatingStatus()) return@repeat
             val raw = automation.takeScreenshot() ?: return@repeat
             val image = if (raw.config == Bitmap.Config.HARDWARE) {
                 raw.copy(Bitmap.Config.ARGB_8888, false).also { raw.recycle() } ?: return@repeat
             } else raw
-            if (automation.rootInActiveWindow?.packageName == app.packageName && hasContent(image)) {
+            if (automation.rootInActiveWindow?.packageName == app.packageName && hasContent(image, requiresTerminal)) {
                 return image
             }
             image.recycle()
         }
         error("No visible app frame for $scene ($variant)")
+    }
+
+    private fun awaitCommit(scenario: ActivityScenario<MainActivity>) {
+        val commit = CountDownLatch(1)
+        scenario.onActivity { activity ->
+            val view = activity.window.decorView
+            if (Build.VERSION.SDK_INT >= 29 && view.isHardwareAccelerated) {
+                view.viewTreeObserver.registerFrameCommitCallback { commit.countDown() }
+                view.invalidate()
+            } else {
+                view.postOnAnimation { view.postOnAnimation { commit.countDown() } }
+            }
+        }
+        check(commit.await(30, TimeUnit.SECONDS)) { "App frame was not submitted" }
+    }
+
+    private fun AccessibilityNodeInfo.hasLabel(label: String): Boolean {
+        if (isVisibleToUser && (text?.contains(label) == true || contentDescription?.contains(label) == true)) return true
+        return (0 until childCount).any { getChild(it)?.hasLabel(label) == true }
     }
 
     // Compose provides virtual accessibility nodes. Text search on the host
@@ -217,13 +260,15 @@ class SceneCaptureTest {
                 clock.postFrameCallback { frame.countDown() }
             }, delayMs)
         }
-        check(frame.await(15, TimeUnit.SECONDS)) { "Frame timed out" }
+        check(frame.await(30, TimeUnit.SECONDS)) { "Frame timed out" }
     }
 
     // Exclude system bars when checking for blank or FLAG_SECURE frames.
-    private fun hasContent(image: Bitmap): Boolean {
+    private fun hasContent(image: Bitmap, terminal: Boolean): Boolean {
         val left = image.width / 16
-        val top = image.height / 10
+        // An enabled terminal toolbar can precede the WebView's rendered
+        // glyphs. Check inside the grid so a blank first paint never qualifies.
+        val top = if (terminal) image.height / 4 else image.height / 10
         val base = image.getPixel(left, top)
         var contrast = 0
         for (y in top until image.height - top step 4) {
@@ -233,7 +278,7 @@ class SceneCaptureTest {
                     kotlin.math.abs(Color.green(pixel) - Color.green(base)) > 30 ||
                     kotlin.math.abs(Color.blue(pixel) - Color.blue(base)) > 30
                 ) {
-                    if (++contrast >= 8) return true
+                    if (++contrast >= (if (terminal) 40 else 8)) return true
                 }
             }
         }

@@ -28,6 +28,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import java.lang.ref.WeakReference
 import java.util.UUID
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 private const val REMOTE_TEXT = "dev.cmux.android.REPLY_TEXT"
@@ -59,35 +60,69 @@ private class NoticeOwner(
     val live: LiveSession, val identity: IdentityService, val prefs: SharedPreferences,
 )
 
+private enum class ReplyRoute { LIVE, MAILBOX, STATUS }
+
 private class ReplyOffer(
     val owner: NoticeOwner, session: ChiefSession, val mac: String, val team: String,
     val thread: String, val message: String, val tag: String, val id: Int, val body: String,
     val issued: Long = SystemClock.elapsedRealtime(),
 ) {
     private val source = WeakReference(session)
-    fun current(context: Context): ChiefSession? {
+    private val provider = session.engine.consentKey
+    private val original = session.rows.lastOrNull()?.body
+    val binding = owner.identity.chiefMailboxBinding(mac)
+
+    fun route(context: Context) = when {
+        current(context) != null -> ReplyRoute.LIVE
+        current(context, ReplyRoute.MAILBOX) != null -> ReplyRoute.MAILBOX
+        else -> null
+    }
+
+    fun current(context: Context, route: ReplyRoute = ReplyRoute.LIVE): ChiefSession? {
         val chat = source.get() ?: return null
         val prefs = owner.prefs
         val now = SystemClock.elapsedRealtime()
         if (owner !== currentOwner || now < issued || now - issued > WINDOW ||
-            owner.identity.sessionExpired.value || !owner.identity.isPaired(mac) ||
-            !NoticeTarget(team, mac).matches(owner.live.teamId.value, owner.live.macId.value, owner.live.status.value) ||
-            chat.demo || chat.macId != mac || chat.conversationId != thread || !chat.canSend || !chat.agreed ||
+            owner.identity.sessionExpired.value || owner.live.teamId.value != team || owner.live.macId.value != mac ||
+            chat.demo || chat.macId != mac || chat.conversationId != thread || !chat.agreed ||
+            chat.engine.consentKey != provider ||
+            !prefs.getStringSet("chief.agreements", emptySet()).orEmpty().containsAll(chat.engine.consentScope) ||
             prefs.getBoolean("lock", false) || !prefs.getBoolean("notifications", true) ||
             !prefs.getBoolean(noticeMacKey(mac), true) || prefs.getBoolean(chat.muteKey, false) ||
             !allowsFeedNotices(context) ||
             context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked != false
         ) return null
-        // A newer message or a retraction supersedes the question on the banner.
+        when (route) {
+            ReplyRoute.LIVE -> if (!owner.identity.isPaired(mac) || !chat.canSend ||
+                !NoticeTarget(team, mac).matches(owner.live.teamId.value, owner.live.macId.value, owner.live.status.value)
+            ) return null
+            ReplyRoute.MAILBOX -> {
+                // Only a roster-confirmed offline Mac. A refusal, an unpaired Mac,
+                // a failed connection, or a full Chief outbox never authorizes this route.
+                val device = owner.live.macs.value.singleOrNull { it.id == mac && it.teamId == team }
+                if (binding == null || !canOfferChiefMailbox(device?.online, owner.live.status.value[mac],
+                        chat.state, chat.canQueue)) return null
+            }
+            // A later message may be our own successfully delivered reply. Status reads
+            // still recheck this account and these keys but need no unchanged transcript.
+            ReplyRoute.STATUS -> return chat.takeIf {
+                binding != null && owner.live.macs.value.any { it.id == mac && it.teamId == team }
+            }
+        }
         val row = chat.rows.lastOrNull() ?: return null
         return chat.takeIf {
-            row.id == message && !row.mine && !row.retracted &&
+            row.id == message && !row.mine && !row.retracted && row.body == original &&
                 noticeBody(row.body, prefs.getBoolean(NOTICE_PREVIEWS, false), false) == body
         }
     }
 }
 
-private class ReplyDraft(val offer: ReplyOffer, val text: String)
+private class ReplyDraft(val offer: ReplyOffer, val text: String) {
+    val createdAt = System.currentTimeMillis() / 1000
+    val entered = SystemClock.elapsedRealtime()
+    var attempt by mutableStateOf<ChiefMailboxAttempt?>(null)
+    var result by mutableStateOf<ChiefMailboxStatus?>(null)
+}
 
 private var currentOwner: NoticeOwner? = null
 private val offers = linkedMapOf<Uri, ReplyOffer>()
@@ -126,7 +161,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != DRAFT || pending != null) return
         val offer = offers.remove(intent.data ?: return) ?: return
-        if (offer.current(context) == null) return
+        if (offer.route(context) == null) return
         val text = try {
             noticeReplyText(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(REMOTE_TEXT))
         } catch (_: RuntimeException) {
@@ -177,6 +212,14 @@ internal fun NotificationReplyHost(
             }
         }
     }
+    LaunchedEffect(owner) {
+        combine(live.teamId, live.macId) { team, mac -> team to mac }.collect { (team, mac) ->
+            if (currentOwner !== owner) return@collect
+            fun stale(offer: ReplyOffer) = team != offer.team || mac != offer.mac
+            offers.entries.removeAll { stale(it.value) }
+            if (pending?.offer?.let(::stale) == true) pending = null
+        }
+    }
     val draft = pending ?: return
     val offer = draft.offer
     fun discard() {
@@ -189,44 +232,108 @@ internal fun NotificationReplyHost(
         discard()
     }
     if (!resumed) return
-    if (owner !== offer.owner || offer.current(context) == null) {
+    val statuses by live.status.collectAsState()
+    val devices by live.macs.collectAsState()
+    val team by live.teamId.collectAsState()
+    val mac by live.macId.collectAsState()
+    val reviewing = draft.attempt != null
+    val route = when {
+        owner !== offer.owner || team != offer.team || mac != offer.mac -> null
+        reviewing -> ReplyRoute.STATUS.takeIf { offer.current(context, it) != null }
+        statuses[offer.mac] == LiveStatus.OFFLINE && devices.none { it.id == offer.mac } -> null
+        else -> offer.route(context)
+    }
+    if (route == null) {
         SideEffect { discard() }
         return
     }
     val scope = rememberCoroutineScope()
     var sending by remember(draft) { mutableStateOf(false) }
     var failed by remember(draft) { mutableStateOf(false) }
+    val result = draft.result ?: if (reviewing && !sending) {
+        if (draft.attempt?.attempted == true) ChiefMailboxStatus.UNCONFIRMED else ChiefMailboxStatus.UNAVAILABLE
+    } else null
+    val terminal = result != null && result != ChiefMailboxStatus.UNCONFIRMED
+    fun active() = pending === draft && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    fun send() {
+        if (sending || !active()) return
+        if (terminal) {
+            discard()
+            return
+        }
+        sending = true
+        scope.launch {
+            try {
+                if (route != ReplyRoute.LIVE) {
+                    val binding = offer.binding ?: return@launch discard()
+                    val attempt = draft.attempt ?: ChiefMailboxAttempt(binding, offer.thread, draft.text, draft.createdAt)
+                        .also { draft.attempt = it }
+                    draft.result = try {
+                        attempt.submit(identity) { write ->
+                            val path = if (write) ReplyRoute.MAILBOX else ReplyRoute.STATUS
+                            active() && offer.current(context, path) != null &&
+                                (!write || SystemClock.elapsedRealtime() - draft.entered in 0L..535_000L)
+                        }
+                    } catch (_: IdentityError) {
+                        if (attempt.attempted) ChiefMailboxStatus.UNCONFIRMED else ChiefMailboxStatus.UNAVAILABLE
+                    }
+                    if (draft.result == ChiefMailboxStatus.INVALID) discard()
+                    return@launch
+                }
+                val account = try { identity.cachedSession() } catch (_: IdentityError) { null }
+                val session = account?.text("sessionId")
+                val binding = offer.binding
+                if (active() && draft.attempt == null && session != null && identity.isPairedSession(offer.mac, session) &&
+                    (binding == null || binding.unchanged(identity.chiefMailboxBinding(offer.mac)))
+                ) {
+                    val chat = offer.current(context)
+                    if (chat == null && offer.route(context) == ReplyRoute.MAILBOX) return@launch
+                    if (chat != null && !chat.send(ChiefDraft(draft.text, null, offer.message))) {
+                        failed = true
+                        return@launch
+                    }
+                }
+                discard()
+            } finally {
+                sending = false
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = ::discard,
-        title = { Text("Send this reply to Chief?") },
+        title = { Text(when {
+            reviewing -> "Encrypted reply"
+            route == ReplyRoute.MAILBOX -> "Send to Chief when your Mac reconnects?"
+            else -> "Send this reply to Chief?"
+        }) },
         text = {
             Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                 Text(draft.text)
-                if (failed) Text("Couldn’t queue your reply. Try again or cancel.")
+                when {
+                    sending && reviewing -> Text("Checking with your Mac…")
+                    result == ChiefMailboxStatus.APPLIED -> Text("Your Mac confirmed this reply.")
+                    result == ChiefMailboxStatus.REJECTED -> Text("Your Mac declined this reply. Open Chief to review the conversation.")
+                    result == ChiefMailboxStatus.UNCONFIRMED -> Text("Your Mac hasn’t confirmed the reply. Check its status before sending another message.")
+                    result == ChiefMailboxStatus.EXPIRED -> Text("The reply expired without confirmation. Check Chief before sending another message.")
+                    result == ChiefMailboxStatus.UNAVAILABLE -> Text("Couldn’t send this reply. Open Chief to continue.")
+                    route == ReplyRoute.MAILBOX -> Text("Your Mac is offline. cmux can hold this encrypted text for up to nine minutes after you drafted it.")
+                    failed -> Text("Couldn’t queue your reply. Try again or cancel.")
+                    else -> Unit
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = !sending, onClick = {
-                sending = true
-                scope.launch {
-                    val account = try { identity.cachedSession() } catch (_: IdentityError) { null }
-                    val session = account?.text("sessionId")
-                    if (pending === draft && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        session != null && identity.isPairedSession(offer.mac, session)
-                    ) {
-                        // Pass a text-only draft to the existing Rust outbox. No notification
-                        // data can select another conversation or supply attachments or tools.
-                        val chat = offer.current(context)
-                        if (chat != null && !chat.send(ChiefDraft(draft.text, null, offer.message))) {
-                            failed = true
-                            sending = false
-                            return@launch
-                        }
-                    }
-                    discard()
-                }
-            }) { Text("Send") }
+            TextButton(enabled = !sending, onClick = ::send) {
+                Text(when {
+                    terminal -> "Done"
+                    reviewing -> "Check status"
+                    route == ReplyRoute.MAILBOX -> "Send encrypted reply"
+                    else -> "Send"
+                })
+            }
         },
-        dismissButton = { TextButton(onClick = ::discard) { Text("Cancel") } },
+        dismissButton = {
+            if (!terminal) TextButton(onClick = ::discard) { Text(if (reviewing) "Close" else "Cancel") }
+        },
     )
 }

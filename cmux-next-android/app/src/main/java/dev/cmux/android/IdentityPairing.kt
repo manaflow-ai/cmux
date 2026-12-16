@@ -35,7 +35,10 @@ private data class DialSettings(
 
 /** One authenticated Rust link per Mac across activity recreation. Only auth sees an unapproved link. */
 private object PairedLinks {
-    data class Entry(val sessionId: String, val settings: DialSettings, val link: MacLink)
+    data class Entry(
+        val sessionId: String, val settings: DialSettings, val link: MacLink,
+        val mailbox: ChiefMailboxBinding?,
+    )
 
     private val entries = mutableMapOf<String, Entry>()
     private val attempts = mutableMapOf<Job, String>()
@@ -101,6 +104,8 @@ internal suspend fun IdentityService.closeLinks(except: String? = null) {
 }
 
 internal fun IdentityService.isPaired(macId: String) = PairedLinks.active(macId) != null
+
+internal fun IdentityService.chiefMailboxBinding(macId: String) = PairedLinks.active(macId)?.mailbox
 
 internal fun IdentityService.linkPath(macId: String): String? = PairedLinks.active(macId)?.link?.path
 
@@ -237,7 +242,10 @@ private suspend fun IdentityService.connectOnce(macId: String, job: Job, onWaiti
     try {
         val keys = IdentityProof(app, account.getString("id"), phone, mac.id)
         keys.authenticate(onWaiting) { args -> link.authChannel(args) }
-        PairedLinks.save(job, macId, PairedLinks.Entry(sessionId, options, link))
+        // Capture public key identities only while the link is authenticated. A missing
+        // box or unavailable hardware must never prevent use of the ordinary link.
+        val mailbox = try { keys.chiefMailboxBinding(sessionId) } catch (_: Exception) { null }
+        PairedLinks.save(job, macId, PairedLinks.Entry(sessionId, options, link, mailbox))
         admitted = true
         return link
     } finally {

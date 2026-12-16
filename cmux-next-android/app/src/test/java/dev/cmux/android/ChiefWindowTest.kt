@@ -54,4 +54,31 @@ class ChiefWindowTest {
         assertEquals("> First line\n> Next\n\nMy draft", chiefQuote(" First line\nNext ", "My draft"))
         assertEquals("Keep this", chiefQuote("   ", "Keep this"))
     }
+
+    @Test fun cachedPagesCountOnlyTheContiguousRowsImmediatelyAboveTheReader() {
+        val prior = rows(1, 127)
+        assertEquals(rows(66, 115), chiefCachedOlder(prior, 116L))
+        assertEquals(rows(1, 6), chiefCachedOlder(prior, 7L))
+        assertEquals(emptyList<ChiefBubble>(), chiefCachedOlder(prior, 1L))
+        assertNull(chiefCachedOlder(prior.filterNot { it.seq == 93L }, 116L))
+        assertNull(chiefCachedOlder(prior.drop(75), 116L))
+        assertNull(chiefCachedOlder(prior.reversed(), 116L))
+    }
+
+    @Test fun reconnectPreservesAdjacentHistoryButNeverBridgesAnOfflineGap() {
+        val waiting = ChiefBubble("pending", "draft", mine = true)
+        val previous = rows(1, 50) + waiting
+        assertEquals(previous, chiefSnapshotRows(previous, rows(51, 100)))
+        assertEquals(rows(1, 40) + waiting, chiefSnapshotRows(previous, rows(41, 90)))
+        assertEquals(listOf(waiting), chiefSnapshotRows(previous, rows(72, 121)))
+        assertEquals(listOf(waiting), chiefSnapshotRows(previous, emptyList()))
+    }
+
+    @Test fun replyMotionOnlyCrossesTheCommitThresholdForDeliveredMessages() {
+        assertEquals(0f, chiefReplyOffset(-40f, true), .001f)
+        assertEquals(22f, chiefReplyOffset(22f, true), .001f)
+        assertEquals(40f, chiefReplyOffset(40f, true), .001f)
+        assertEquals(68f, chiefReplyOffset(400f, true), .001f)
+        assertTrue(chiefReplyOffset(400f, false) in 0f..14f)
+    }
 }

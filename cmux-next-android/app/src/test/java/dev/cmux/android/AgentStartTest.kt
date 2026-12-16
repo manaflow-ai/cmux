@@ -50,4 +50,28 @@ class AgentStartTest {
         assertThrows(IllegalArgumentException::class.java) { AppTabFirstMessage("p", "", emptyList()) }
         assertThrows(IllegalArgumentException::class.java) { AppTabFirstMessage("p", "x", listOf("relative")) }
     }
+
+    @Test fun daemonCodesSeparateFolderConfirmationFromHostAccess() {
+        fun reply(code: String, data: JSONObject = JSONObject()) = appTabStartResult(
+            JSONObject().put("ok", false).put("error_code", code).put("data", data), "/work",
+        )
+        assertEquals(AppTabStartResult.Untrusted("/work"), reply("agent_session.untrusted_folder"))
+        assertEquals(AppTabStartResult.HomeUnconfirmed("/home/person"),
+            reply("agent_session.home_unconfirmed", JSONObject().put("cwd", "/home/person")))
+        assertEquals(AppTabStartResult.Bound("session"), reply("agent_session.bound", JSONObject().put("session", "session")))
+        assertTrue(reply("agent_session.bound") is AppTabStartResult.Refused)
+        assertEquals(AppTabStartResult.Unsupported, reply("unknown_command"))
+        for (code in listOf("not_trusted", "agent_session.not_trusted", "agent_session.above_home")) {
+            assertNull(agentFolderTrust(reply(code)))
+        }
+        assertNull(agentFolderTrust(reply("agent_session.untrusted_folder", JSONObject().put("reason", "device.revoked"))))
+        assertNull(agentFolderTrust(AppTabStartResult.Untrusted("//")))
+    }
+
+    @Test fun partialCatalogPreservesCurrentPicksWithinSameAgent() {
+        val picks = AgentConfig("codex", "gpt", "high", "ask", mapOf("fast" to "on"), "reasoning_effort")
+        val sparse = AgentHarnessMenu(AgentMenuItem("codex", "Codex"), emptyList(), "", emptyList())
+        assertEquals(picks, sparse.normalize(picks))
+        assertEquals(AgentConfig("codex"), sparse.normalize(picks.copy(harness = "other")))
+    }
 }

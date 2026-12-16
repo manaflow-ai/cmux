@@ -148,4 +148,24 @@ class ChiefGestureDeviceTest {
             ui.onAllNodesWithText(prompt).assertCountEquals(2)
         }
     }
+
+    @Test fun emptySideOfAnOutgoingRowRevealsTimesWithoutStartingAReply() = launch {
+        val transcript = ui.onNodeWithTag("chief.transcript")
+        val bounds = transcript.fetchSemanticsNode().boundsInRoot
+        val outgoing = ui.onNodeWithTag("chief.message.thanks", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val y = outgoing.center.y - bounds.top
+        val start = (outgoing.left - bounds.left) * .92f
+        transcript.performTouchInput {
+            down(Offset(start, y))
+            moveBy(Offset(-start * .76f, 0f))
+        }
+        try {
+            ui.onNodeWithText("5:55 AM").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Cancel reply").assertDoesNotExist()
+        } finally {
+            transcript.performTouchInput { up() }
+        }
+        ui.onNodeWithText("5:55 AM").assertDoesNotExist()
+    }
 }

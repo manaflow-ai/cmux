@@ -20,7 +20,7 @@ private fun forkHarness(ws: WsItem, tab: WsTab, rows: List<JSONObject>): String 
     val pane = tab.pane ?: throw LiveError("missing_pane")
     val surface = tab.surface ?: throw LiveError("missing_surface")
     val record = PaneTargets(ws, rows).pane(pane).second.workspaceEntries("tabs")
-        .singleOrNull { it.opt("surface").toString() == surface } ?: throw LiveError("stale_tab")
+        .singleOrNull { it.opt("surface")?.toString() == surface } ?: throw LiveError("stale_tab")
     val binding = record.optJSONObject("conversation")?.optJSONObject("agent_session")
         ?: throw LiveError("missing_session")
     if (record.text("kind") != "conversation" || record.optBoolean("dead") ||
@@ -57,7 +57,7 @@ internal suspend fun forkPaneConversation(
     val binding = JSONObject().put("session", copy).put("harness", harness)
     val reply = request("new-conversation-tab", JSONObject().put("pane", pane.toLong()).put("agent_session", binding))
     val surface = reply.createdSurface()
-    if (reply.opt("surface").toString() != surface.toString() || ws.tabs.any { it.surface == surface.toString() }) {
+    if (reply.opt("surface")?.toString() != surface.toString() || ws.tabs.any { it.surface == surface.toString() }) {
         throw LiveError("invalid_reply")
     }
 

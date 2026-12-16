@@ -38,3 +38,23 @@ Run `./gradlew :app:connectedDebugAndroidTest` with only the intended test emula
 - [Android platform and test dimensions](../docs/android-parity/android-platform.md)
 - [iOS comparison plan](docs/ios-verification-plan.md)
 - [Matrix checks](parity/README.md) and [offline comparison report](../docs/android-parity/README.md)
+
+### Exercise the packaged Rust link
+
+The optional [host check](scripts/verify-local-link.py) creates a temporary Rust signaling server, host and stub terminal daemon. It checks an encrypted WireGuard relay, a 100,000-byte round trip and an Android daemon request. Its synthetic account is isolated from the installed user's session. The relay runs on loopback. Production TLS, account authorization, pairing, direct routes and video still need separate checks.
+
+Build the three command-line binaries on a compatible build host using the same revision. Run the following from `cmux-next-ios/rust`.
+
+```sh
+cargo build --locked -p cmux-mobile-host --features fake-backend \
+  --bin cmux-mobile-host --bin cmux-mobile-fake-backend --bin cmux-mobile-stub-tui
+```
+
+Install both debug APKs on a dedicated emulator. From `cmux-next-android`, supply the directory holding the three binaries and the emulator's exact serial and AVD name.
+
+```sh
+python3 -IB scripts/verify-local-link.py --bin-dir /path/to/host-binaries \
+  --serial emulator-5554 --avd YOUR_TEST_AVD
+```
+
+The script checks the device identity before starting the fixture. It allocates a temporary port with `adb reverse` and removes that mapping on exit. The test skips ordinary instrumentation runs without fixture arguments.

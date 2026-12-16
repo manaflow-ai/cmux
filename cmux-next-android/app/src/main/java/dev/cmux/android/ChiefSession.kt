@@ -60,6 +60,10 @@ internal class ChiefSession(
     private var cursor: ULong = 0uL
     private var outbox: SendOutbox? = null
     private var order: ChiefOrder? = null
+    private val held = mutableMapOf<ULong, JSONObject>()
+    private var typingExpiry: Job? = null
+    private var editingExpiry: Job? = null
+    private var editing = false
     private var wake: Job? = null
     private val drafts = mutableMapOf<String, ChiefDraft>()
     private val providers = mutableMapOf<String, String>()
@@ -68,6 +72,17 @@ internal class ChiefSession(
     private val listener = Mutex()
     private var history: ChiefHistory? = null
     private var historyWrite: Job? = null
+    private class PreparedPage(
+        val before: Long,
+        val read: Deferred<Pair<List<ChiefBubble>, Boolean>?>,
+    )
+    private var prepared: PreparedPage? = null
+    private var generation = 0
+    private fun resetPaging() {
+        generation++
+        prepared?.read?.cancel()
+        prepared = null
+    }
     private var storage: ChiefPendingStore? = null
     private var previouslyLinked by mutableStateOf(false)
     var visible by mutableStateOf(false)
@@ -104,9 +119,7 @@ internal class ChiefSession(
 
     private suspend fun follow(macId: String) {
         val box = SendOutbox()
-        val sequence = ChiefOrder()
         outbox = box
-        order = sequence
         var failures = 0u
         try {
             try {
@@ -114,7 +127,10 @@ internal class ChiefSession(
                 history = archive
                 if (rows.isEmpty()) archive.load(id)?.let { page ->
                     id = page.id
-                    rows = chiefWindow(page.rows, null)
+                    // Only count the opened page in the scroll bar. Cached
+                    // pages enter its range when the reader reaches them.
+                    rows = page.rows.takeLast(CHIEF_PAGE_ROWS)
+                    hasOlder = (rows.firstOrNull()?.seq ?: 0L) > 1
                     extent = extent.include(rows)
                 }
                 id?.let { target ->
@@ -129,6 +145,7 @@ internal class ChiefSession(
             }
             while (currentCoroutineContext().isActive) {
                 try {
+                    order = ChiefOrder()
                     client.run(live, macId, ready = {
                         val cells = client.request("conversation-list").optJSONArray("conversations")
                         val expected = id
@@ -145,7 +162,8 @@ internal class ChiefSession(
                         previouslyLinked = true
                         failures = 0u
                         apply(box.connected(true, now()))
-                    }, event = ::event)
+                    }, event = { event(it, shown = false) },
+                        visible = { visible }, onShown = { event(it, shown = true) }, onHeldCheck = ::checkHeld)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: ChiefRefusal) {
@@ -154,7 +172,14 @@ internal class ChiefSession(
                 } catch (_: Exception) {
                     state = ChiefState.OFFLINE
                 } finally {
+                    resetPaging()
+                    typingExpiry?.cancel()
+                    editingExpiry?.cancel()
+                    editing = false
                     typing = false
+                    held.clear()
+                    order?.close()
+                    order = null
                     attempts.values.toList().forEach { it.cancel() }
                     attempts.clear()
                     apply(box.connected(false, now()))
@@ -166,9 +191,7 @@ internal class ChiefSession(
         } finally {
             wake?.cancel()
             outbox = null
-            order = null
             box.close()
-            sequence.close()
         }
     }
 
@@ -179,8 +202,8 @@ internal class ChiefSession(
         cursor = summary.optLong("rev").coerceAtLeast(0).toULong()
         peerRead = summary.optJSONObject("read_cursors")?.optLong("agent_mux") ?: 0
         val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
-        val start = items.minOfOrNull { it.seq ?: Long.MAX_VALUE }
-        rows = rows.filter { it.seq == null || start != null && it.seq < start }
+        resetPaging()
+        rows = chiefSnapshotRows(rows, items)
         merge(items)
         hasOlder = (rows.firstOrNull()?.seq ?: 0) > 1
         state = if (rows.isEmpty()) ChiefState.EMPTY else ChiefState.READY
@@ -194,42 +217,85 @@ internal class ChiefSession(
         }
     }
 
-    private suspend fun event(line: JSONObject) {
+    private suspend fun event(line: JSONObject, shown: Boolean) {
         val event = line.text("event")
         if (event == "chief-profile-changed" && line.has("avatar")) {
             engine = engine.copy(avatar = chiefAvatar(line.text("avatar")))
         }
         if (line.text("conversation") != id) return
         when (event) {
-            "conversation-typing" -> if (line.text("participant") != "user_local") typing = line.optBoolean("on")
+            "conversation-typing" -> if (line.text("participant") == "agent_mux") {
+                typingExpiry?.cancel()
+                val on = line.optBoolean("on")
+                if (on) typing = true
+                // A lost typing-off signal expires. A normal stop leaves enough
+                // time for the incoming reply to replace the dots in one frame.
+                typingExpiry = scope.launch {
+                    delay(if (on) 15_000L else 700L)
+                    typing = false
+                }
+            }
             "conversation-changed" -> {
+                val sequence = order ?: return
                 val rev = line.optLong("rev").coerceAtLeast(0).toULong()
-                when (order?.offer(cursor, false, rev, now())) {
+                when (sequence.offer(cursor, shown, rev, now())) {
+                    Step.DROP -> return
                     Step.RESYNC -> snapshot()
+                    Step.HOLD -> {
+                        // Keep only the JSON bodies here. Rust alone decides
+                        // which revision can be shown, and when a gap expires.
+                        held[rev] = line.getJSONObject("change")
+                        if (held.size == 1) client.checkHeldLater()
+                        if (held.size > 256) throw IOException("Chief needs a new snapshot")
+                        return
+                    }
                     Step.APPLY -> {
-                        val change = line.getJSONObject("change")
-                        when (change.optString("kind")) {
-                            "message", "message-updated" -> chiefBubble(change.getJSONObject("message"))?.let {
-                                merge(listOf(it))
-                                state = ChiefState.READY
-                                if (!it.mine) {
-                                    typing = false
-                                    val mac = macId
-                                    val thread = id
-                                    if (!visible && mac != null && thread != null &&
-                                        change.optString("kind") == "message" && !prefs.getBoolean(muteKey, false)) {
-                                        postChiefNotification(identity.app, prefs, mac, thread, it.id, it.body, ChiefNoticeSource(this, live, it.id))
-                                    }
-                                }
-                            }
-                            "read-cursor" -> if (change.text("participant") == "agent_mux") {
-                                peerRead = maxOf(peerRead, change.optLong("seq"))
-                            }
-                        }
+                        applyChange(line.getJSONObject("change"))
                         cursor = rev
                     }
-                    else -> Unit
                 }
+                drainHeld(sequence)
+            }
+        }
+    }
+
+    private suspend fun checkHeld() {
+        val sequence = order ?: return
+        if (held.isEmpty()) return
+        if (sequence.overdue(cursor, now())) {
+            snapshot()
+            drainHeld(sequence)
+        } else client.checkHeldLater()
+    }
+
+    private fun drainHeld(sequence: ChiefOrder) {
+        while (true) {
+            val rev = sequence.next(cursor, now()) ?: break
+            val change = held.remove(rev) ?: throw IOException("Chief revision unavailable")
+            applyChange(change)
+            cursor = rev
+        }
+        held.keys.removeAll { it <= cursor }
+        if (held.isNotEmpty()) client.checkHeldLater()
+    }
+
+    private fun applyChange(change: JSONObject) {
+        when (change.optString("kind")) {
+            "message", "message-updated" -> chiefBubble(change.getJSONObject("message"))?.let {
+                merge(listOf(it))
+                state = ChiefState.READY
+                if (!it.mine && change.optString("kind") == "message") {
+                    typingExpiry?.cancel()
+                    typing = false
+                    val mac = macId
+                    val thread = id
+                    if (!visible && mac != null && thread != null && !prefs.getBoolean(muteKey, false)) {
+                        postChiefNotification(identity.app, prefs, mac, thread, it.id, it.body, ChiefNoticeSource(this, live, it.id))
+                    }
+                }
+            }
+            "read-cursor" -> if (change.text("participant") == "agent_mux") {
+                peerRead = maxOf(peerRead, change.optLong("seq"))
             }
         }
     }
@@ -282,19 +348,73 @@ internal class ChiefSession(
         }
     }
 
+    private suspend fun olderFromMac(before: Long): List<ChiefBubble> {
+        val response = client.request("conversation-history", JSONObject().put("conversation", id)
+            .put("before_seq", before).put("limit", CHIEF_PAGE_ROWS))
+        return response.getJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
+            .filter { (it.seq ?: before) < before }
+    }
+
+    // One read per boundary. Starting it early never moves the reader or
+    // changes the indicator. A failed speculative read retries only at the top.
+    fun prepareOlder() {
+        val before = rows.firstOrNull()?.seq ?: return
+        if (demo || !hasOlder || busy || prepared?.before == before) return
+        prepared?.read?.cancel()
+        prepared = PreparedPage(before, scope.async {
+            try {
+                val cached = history?.load(id)?.rows?.let { chiefCachedOlder(it, before) }
+                if (cached != null) cached to true
+                else if (canSend) olderFromMac(before) to false else null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        })
+    }
+
     fun older() {
         val before = rows.firstOrNull()?.seq ?: return
         if (demo || !hasOlder || busy) return
+        prepareOlder()
+        val pendingPage = prepared ?: return
+        val active = generation
         busy = true
         action {
             try {
-                val page = client.request("conversation-history",
-                    JSONObject().put("conversation", id).put("before_seq", before).put("limit", 50))
-                val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
+                val page = pendingPage.read.await()
+                if (active != generation || rows.firstOrNull()?.seq != before) return@action
+                if (prepared === pendingPage) prepared = null
+                val items = page?.first ?: olderFromMac(before)
+                if (active != generation || rows.firstOrNull()?.seq != before) return@action
                 merge(items, older = true)
-                hasOlder = items.isNotEmpty() && (rows.firstOrNull()?.seq ?: 0) > 1
+                hasOlder = items.isNotEmpty() && (rows.firstOrNull()?.seq ?: 0L) > 1
+                if (page?.second == true && canSend) refreshOlder(items, before, active)
             } finally {
                 busy = false
+            }
+        }
+    }
+
+    private fun refreshOlder(cached: List<ChiefBubble>, before: Long, active: Int) {
+        scope.launch {
+            try {
+                val actual = olderFromMac(before)
+                if (generation != active) return@launch
+                // A live edit or unsend that landed while this read was in
+                // flight always wins over its earlier server copy.
+                val kept = cached.associateBy { it.id }
+                val current = rows.associateBy { it.id }
+                val changes = actual.filter { item ->
+                    val previous = kept[item.id]
+                    previous != null && current[item.id] === previous && item != previous
+                }
+                if (changes.isNotEmpty()) merge(changes)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // The reader can keep using the page from this device.
             }
         }
     }
@@ -302,6 +422,7 @@ internal class ChiefSession(
     fun newer(latest: Boolean = false) {
         val after = rows.asReversed().firstNotNullOfOrNull { it.seq } ?: return
         if (demo || !hasNewer || busy || !canSend) return
+        val active = generation
         busy = true
         action {
             try {
@@ -309,6 +430,7 @@ internal class ChiefSession(
                 val page = client.request("conversation-history",
                     JSONObject().put("conversation", id).put("before_seq", end + 1).put("limit", CHIEF_PAGE_ROWS))
                 val items = page.optJSONArray("messages").chiefObjects().mapNotNull(::chiefBubble)
+                if (generation != active || items.isEmpty()) return@action
                 if (latest) rows = rows.filter { it.seq == null }
                 anchor = null
                 merge(items)
@@ -413,7 +535,10 @@ internal class ChiefSession(
         for (change in plan.changes) {
             val label = when (change.row) {
                 is OutboxRow.Sending -> null
-                is OutboxRow.Waiting -> "Waiting for Mac…"
+                is OutboxRow.Waiting -> {
+                    val name = live.macs.value.firstOrNull { it.id == macId }?.name ?: "Mac"
+                    "Waiting for $name…"
+                }
                 else -> "Not Delivered"
             }
             if (label == "Not Delivered") {
@@ -461,7 +586,19 @@ internal class ChiefSession(
         action { mutate(JSONObject().put("kind", "read_cursor.set").put("seq", seq)) }
     }
 
-    suspend fun signalTyping(on: Boolean) {
+    fun noteEditing(on: Boolean) {
+        if (demo) return
+        editingExpiry?.cancel()
+        editingExpiry = if (on) scope.launch {
+            delay(5_000L)
+            noteEditing(false)
+        } else null
+        if (editing == on) return
+        editing = on
+        scope.launch { signalTyping(on) }
+    }
+
+    private suspend fun signalTyping(on: Boolean) {
         if (demo || !canSend) return
         try {
             client.request("conversation-typing", JSONObject().put("conversation", id).put("on", on))

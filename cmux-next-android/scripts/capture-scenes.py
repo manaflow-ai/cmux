@@ -127,8 +127,9 @@ def publish_movie(video: Path, data: bytes, timeline: str, frames: dict[str, Pat
         # The first route is visible throughout the recorder's initial handoff.
         # Subsequent marks are elapsed device time at each onNewIntent delivery.
         # Do not stretch the timeline to conceal a truncated last scene.
-        if abs(duration - (marks[-1] - marks[0]) / 1000) > 1.5:
-            raise ValueError("Recording duration does not match the app timeline")
+        elapsed = (marks[-1] - marks[0]) / 1000
+        if abs(duration - elapsed) > 1.5:
+            raise ValueError(f"Recording duration {duration:.2f}s does not match the app timeline {elapsed:.2f}s")
         boundaries = [0, *((t - marks[0]) / 1000 for t in marks[2:-1]), duration]
         evidence = {}
         for frame, start, stop in zip(frames.values(), boundaries, boundaries[1:]):
@@ -145,9 +146,25 @@ def publish_movie(video: Path, data: bytes, timeline: str, frames: dict[str, Pat
         meta.unlink(missing_ok=True)
 
 
+def failure_kind(output: bytes) -> str:
+    """Keep diagnostics useful without echoing device logs, UI text or Intent data."""
+    for token, label in (
+        (b"java.lang.VerifyError", "Android bytecode verification failed"),
+        (b"Process crashed", "App crashed"),
+        (b"No visible app frame", "Requested app frame did not appear"),
+        (b"App frame was not submitted", "Render thread did not submit a frame"),
+        (b"Frame timed out", "Frame timed out"),
+        (b"Recorder did not acknowledge", "Recorder did not acknowledge the request"),
+        (b"Unexpected window during recording", "Recording interrupted by a window"),
+    ):
+        if token in output:
+            return label
+    return "Capture test failed"
+
+
 class PartialCapture(RuntimeError):
-    def __init__(self, missing: list[Path]):
-        super().__init__("Capture test failed. Missing frames: " + ", ".join(p.stem for p in missing))
+    def __init__(self, missing: list[Path], output: bytes = b""):
+        super().__init__(failure_kind(output) + ". Missing frames: " + ", ".join(p.stem for p in missing))
         self.missing = missing
 
 
@@ -249,7 +266,7 @@ class Emulator:
             success = b"OK (1 test)" in result and b"INSTRUMENTATION_CODE: -1" in result
             data = self.run("exec-out", "run-as", APP, "tar", "-cf", "-", directory, timeout=90)
             if not data or (not success and len(data) < 1024):
-                raise RuntimeError("Capture test did not run. Check the installed androidTest APK.")
+                raise RuntimeError(f"{failure_kind(result)}. No frames. Check the installed androidTest APK.")
             timeline = ""
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
                 for member in archive:
@@ -270,7 +287,7 @@ class Emulator:
                     temp.replace(path)
                     del expected[member.name]
             if expected:
-                raise PartialCapture(list(expected.values()))
+                raise PartialCapture(list(expected.values()), result)
             if not success:
                 raise RuntimeError("Instrumentation failed after saving the frames. No clip was published.")
             if video:

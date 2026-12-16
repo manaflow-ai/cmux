@@ -2555,6 +2555,7 @@ class PipelineTest(unittest.TestCase):
             "jobs": "${{ needs.route.outputs.table || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
             "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}",
+            "android": "${{ needs.route.outputs.android == 'true' }}",
             "kit": "${{ needs.route.outputs.kit == 'true' }}"})
 
     def test_browser_suites_run_on_a_pr_only_with_full_ci(self) -> None:
@@ -2611,6 +2612,12 @@ class PipelineTest(unittest.TestCase):
         # No gateway head start for the ios job: its request key is per runner, so it never shared a build.
         self.assertNotIn("ios-ffi-fleet", wf["jobs"])
         for name, job in wf["jobs"].items():
+            if name == "android":
+                self.assertEqual(job["if"], "${{ inputs.android && !inputs.web_browser_only }}")
+                self.assertEqual(job["uses"], "./.github/workflows/cmux-android-parity.yml")
+                self.assertEqual(job["permissions"], {"contents": "read"})
+                self.assertFalse(on["workflow_call"]["inputs"]["android"]["default"])
+                continue
             if name == "mac-fallback":
                 continue  # MacFallbackTest: it runs on a linux step's request, not on the router's
             if name in ("ios-fast-runner", "ios-fast"):

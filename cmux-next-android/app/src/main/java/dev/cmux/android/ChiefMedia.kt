@@ -27,6 +27,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.platform.LocalContext
@@ -46,16 +48,21 @@ private fun Uri?.pickedDocument(): String? =
 
 @Composable
 internal fun ChiefMediaPicker(pick: Boolean, onPick: (String?) -> Unit) {
-    val picker = rememberFeedMediaPicker(limit = 1, failure = { onPick(null) }) { uris ->
-        onPick(uris.firstOrNull().pickedDocument())
+    // Activity-result callbacks can outlive the composition that launched them.
+    // Keep the latest consumer so a rotation or a fast reopen never delivers to
+    // the old draft state.
+    val deliver by rememberUpdatedState(onPick)
+    val picker = rememberFeedMediaPicker(limit = 1, failure = { deliver(null) }) { uris ->
+        deliver(uris.firstOrNull().pickedDocument())
     }
     LaunchedEffect(pick) { if (pick) picker() }
 }
 
 @Composable
 internal fun ChiefFilePicker(pick: Boolean, onPick: (String?) -> Unit) {
+    val deliver by rememberUpdatedState(onPick)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        onPick(it.pickedDocument())
+        deliver(it.pickedDocument())
     }
     LaunchedEffect(pick) {
         if (pick) runCatching { picker.launch(arrayOf("*/*")) }.onFailure { onPick(null) }
@@ -121,6 +128,8 @@ internal fun ChiefAttachmentCard(
     if (!image && !video) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(max = 235.dp)
             .clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surface)
+            .testTag("chief.media.file")
+            .semantics { contentDescription = file.name }
             .clickable(onClick = open).padding(11.dp)) {
             Icon(Icons.Outlined.InsertDriveFile, null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(8.dp))

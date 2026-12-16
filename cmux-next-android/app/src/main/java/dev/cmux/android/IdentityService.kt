@@ -427,7 +427,7 @@ internal class IdentityService(context: Context) {
             clearFeedArtifactCopies(app)
             clearFeedNotifications(app)
         }
-        app.getSharedPreferences("cmux", Context.MODE_PRIVATE).edit().clear().apply()
+        removeAccountPreferences(app.getSharedPreferences("cmux", Context.MODE_PRIVATE))
         if (previous?.optBoolean("demo") == true) {
             app.getSharedPreferences("cmux.demo", Context.MODE_PRIVATE).edit().clear().apply()
         }

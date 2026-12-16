@@ -674,11 +674,11 @@ internal data class AgentHarnessMenu(
         val effort = listOf(picks.effort, preferredEffort, model?.preferredEffort.orEmpty())
             .firstOrNull { candidate -> levels.any { it.id == candidate } }.orEmpty()
         return picks.copy(
-            model = model?.choice?.id.orEmpty(),
-            effort = effort,
-            effortOptionId = effortOptionId,
-            mode = picks.mode.takeIf { value -> modes.any { it.id == value } }.orEmpty(),
-            options = picks.options.filter { (id, value) -> extras.any { menu ->
+            model = model?.choice?.id ?: picks.model.takeIf { models.isEmpty() }.orEmpty(),
+            effort = if (levels.isEmpty() && models.isEmpty()) picks.effort else effort,
+            effortOptionId = if (levels.isEmpty() && models.isEmpty()) picks.effortOptionId else effortOptionId,
+            mode = picks.mode.takeIf { value -> modes.isEmpty() || modes.any { it.id == value } }.orEmpty(),
+            options = picks.options.filter { (id, value) -> extras.isEmpty() || extras.any { menu ->
                 menu.id == id && menu.choices.any { it.id == value }
             } },
         )
@@ -777,6 +777,7 @@ private fun exampleCatalog(): List<AgentHarnessMenu> {
 internal fun AgentPicker(
     config: AgentConfig, commit: (AgentConfig) -> Unit, dismiss: () -> Unit,
     fork: ((AgentConfig) -> Unit)? = null,
+    canSwitchAgent: Boolean = true,
 ) {
     val demo = LocalDemo.current
     val live = LocalLive.current
@@ -808,9 +809,10 @@ internal fun AgentPicker(
                 failed = true
             }
         }
-        val options = menus.orEmpty().sortedBy { it.choice.id != config.harness }
+        val options = menus.orEmpty().filter { canSwitchAgent || it.choice.id == config.harness }
+            .sortedBy { it.choice.id != config.harness }
         val harness = options.firstOrNull { it.choice.id == picks.harness && !it.choice.unavailable }
-            ?: options.firstOrNull { !it.choice.unavailable }
+            ?: options.firstOrNull { picks.harness.isBlank() && !it.choice.unavailable }
         val current = harness?.normalize(picks)
         AlertDialog(
             onDismissRequest = dismiss,

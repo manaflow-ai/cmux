@@ -9,9 +9,22 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-Emulator = runpy.run_path(str(Path(__file__).with_name("capture-scenes.py")))["Emulator"]
+capture = runpy.run_path(str(Path(__file__).with_name("capture-scenes.py")))
+Emulator = capture["Emulator"]
 ADB = "/fake/adb"
 SERIAL = "emulator-5578"
+
+
+class CaptureDiagnosticsTests(unittest.TestCase):
+    def test_reports_verifier_failures_without_repeating_device_data(self):
+        output = b"java.lang.VerifyError: private fixture data\nProcess crashed"
+        error = capture["PartialCapture"]([Path("chief-dark.png")], output)
+        self.assertIn("bytecode verification failed", str(error))
+        self.assertIn("chief-dark", str(error))
+        self.assertNotIn("private", str(error))
+
+    def test_unknown_failure_is_redacted(self):
+        self.assertEqual(capture["failure_kind"](b"private screen text"), "Capture test failed")
 
 
 class CaptureIsolationTests(unittest.TestCase):

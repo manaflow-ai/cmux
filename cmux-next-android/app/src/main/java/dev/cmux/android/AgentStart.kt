@@ -83,8 +83,25 @@ internal fun appTabStartResult(reply: JSONObject, fallbackCwd: String? = null): 
     }
     val data = reply.optJSONObject("data")
     val reason = data?.text("reason") ?: reply.optString("reason").takeIf { it.isNotBlank() }
+    // A host refusal is distinct from a folder decision. Only folder-specific
+    // codes may lead to a trust prompt on a modern Mac.
+    val code = reply.text("error_code")
+    val folder = data?.text("cwd") ?: fallbackCwd
+    if (reason.orEmpty() in unsupportedReasons) return AppTabStartResult.Unsupported
+    if (reason.orEmpty() in setOf("device.revoked", "device.pending", "chief.separate_agent_service",
+            "chief.owner_outdated", "chief.access_unconfirmed", "remote.cwd_outside_roots")) {
+        return AppTabStartResult.Refused(reason)
+    }
+    when (code) {
+        "agent_session.bound" -> return data?.text("session")?.takeIf { it.isNotBlank() }
+            ?.let { AppTabStartResult.Bound(it) } ?: AppTabStartResult.Refused(code)
+        "agent_session.home_unconfirmed" -> return AppTabStartResult.HomeUnconfirmed(folder)
+        "agent_session.untrusted_folder" -> return AppTabStartResult.Untrusted(folder)
+        "agent_session.above_home", "agent_session.not_trusted", "not_trusted" ->
+            return AppTabStartResult.Refused(reason ?: code)
+        "forbidden", "unknown_command", "unknown_cmd" -> return AppTabStartResult.Unsupported
+    }
     return when (reason.orEmpty()) {
-        in unsupportedReasons -> AppTabStartResult.Unsupported
         "agent_session.not_trusted", "not_trusted", "trust.untrusted", "trust.pending" ->
             AppTabStartResult.Untrusted(data?.text("cwd") ?: fallbackCwd)
         "trust.home_unconfirmed", "home_unconfirmed" ->
@@ -122,7 +139,7 @@ internal fun agentFolderTrust(result: AppTabStartResult): AgentFolderTrust? {
         is AppTabStartResult.Untrusted -> result.cwd
         else -> null
     } ?: return null
-    if (!path.startsWith('/') || path == "/" || path.trim() != path ||
+    if (!path.startsWith('/') || path.startsWith("//") || path == "/" || path.trim() != path ||
         path.split('/').any { it == ".." || it == "." } ||
         path.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return null
     return AgentFolderTrust(path, result is AppTabStartResult.HomeUnconfirmed)

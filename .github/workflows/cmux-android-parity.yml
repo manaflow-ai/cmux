@@ -1,7 +1,7 @@
 name: cmux Android parity
 
-# Reusable and manual native build. The PR pipeline runs the lightweight
-# matrix, report and capture checks in ci/steps.d/android-parity.toml.
+# The PR pipeline calls this build when ci/android_route.py selects the
+# app or a shared dependency. The lightweight inventory checks run separately.
 on:
   workflow_call:
   workflow_dispatch:
@@ -110,6 +110,24 @@ jobs:
             :app:testDebugUnitTest \
             :app:assembleDebug \
             :app:assembleDebugAndroidTest
+
+      # Each Rust build checks ELF load segments. Separately check the final
+      # APK offsets for 16 KiB devices and verify both APKs can install together.
+      - name: Verify APK signatures and 16 KiB alignment
+        working-directory: cmux-next-android/app/build/outputs/apk
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          signer=""
+          for apk in debug/app-debug.apk androidTest/debug/app-debug-androidTest.apk; do
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            verification="$("$tools/apksigner" verify --verbose --print-certs --min-sdk-version 28 "$apk")"
+            grep -Eq '^Verified using v(2|3) scheme .*: true$' <<< "$verification"
+            digest="$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' <<< "$verification")"
+            [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Missing signing certificate for $apk"; exit 1; }
+            [[ -z "$signer" || "$signer" == "$digest" ]] || { echo "APK signatures differ"; exit 1; }
+            signer="$digest"
+          done
 
       - name: Verify packaged libraries, assets and test results
         run: |

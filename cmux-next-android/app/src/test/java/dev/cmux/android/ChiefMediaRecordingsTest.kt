@@ -8,10 +8,13 @@ class ChiefMediaRecordingsTest {
         val sources = listOf(
             "/tmp/clip.mp4", "file:///tmp/clip.mp4", "file://localhost/tmp/clip.mp4",
             "</tmp/clip.mp4>", "`/tmp/clip.mp4`", "[clip](/tmp/clip.mp4)", "![clip](</tmp/clip.mp4>)",
-            "[clip](/Users/me/Demo%20Take%202.MOV)", "/private/tmp/a/../b.m4v",
+            "[clip](/Users/me/Demo%20Take%202.MOV)",
+            "[clip](/tmp/with-title.mov \"recorded on Mac\")",
+            "![clip](</tmp/angle-title.m4v> 'recorded')", "/private/tmp/a/../b.m4v",
         )
         assertEquals(
-            listOf("/tmp/clip.mp4", "/Users/me/Demo Take 2.MOV", "/private/tmp/b.m4v"),
+            listOf("/tmp/clip.mp4", "/Users/me/Demo Take 2.MOV", "/tmp/with-title.mov",
+                "/tmp/angle-title.m4v", "/private/tmp/b.m4v"),
             chiefRecordings(sources.joinToString("\n")),
         )
     }

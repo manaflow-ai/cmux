@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.cmux_mobile_link_ffi.ChiefOrder
+import uniffi.cmux_mobile_link_ffi.chiefHoldLimitMs
 import uniffi.cmux_mobile_link_ffi.OutboxRow
 import uniffi.cmux_mobile_link_ffi.SendOutbox
 import uniffi.cmux_mobile_link_ffi.SendFailure
@@ -46,6 +47,24 @@ class ChiefOutboxDeviceTest {
             assertEquals(Step.APPLY, order.offer(8uL, false, 9uL, 3uL))
             assertEquals(10uL, order.next(9uL, 4uL))
             assertNull(order.next(10uL, 5uL))
+        } finally {
+            order.close()
+        }
+    }
+
+    @Test fun missingShownRevisionExpiresAtTheRustDeadlineAndIsClearedBySnapshot() {
+        val order = ChiefOrder()
+        try {
+            val due = 40uL + chiefHoldLimitMs()
+            assertEquals(Step.HOLD, order.offer(7uL, true, 9uL, 40uL))
+            assertEquals(Step.HOLD, order.offer(7uL, true, 9uL, 100uL))
+            assertEquals(1u, order.held())
+            assertFalse(order.overdue(7uL, due - 1uL))
+            assertTrue(order.overdue(7uL, due))
+            assertNull(order.next(10uL, due))
+            assertEquals(0u, order.held())
+            assertFalse(order.overdue(10uL, due + 1uL))
+            assertEquals(Step.DROP, order.offer(10uL, false, 9uL, due + 2uL))
         } finally {
             order.close()
         }

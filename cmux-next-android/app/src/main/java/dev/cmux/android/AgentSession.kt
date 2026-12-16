@@ -29,6 +29,9 @@ internal class AgentSession(
     var trust by mutableStateOf<AgentFolderTrust?>(null)
         private set
     private var acceptedFolder: AgentFolderTrust? = null
+    private var confirmedHome: String? = null
+    private var trusting = false
+    private var trustViaDaemon: Boolean? = null
     private val paging = Mutex()
     var through by mutableLongStateOf(-1L)
         private set
@@ -209,20 +212,28 @@ internal class AgentSession(
         }
     }
 
-    fun fork(pane: Long?, choice: AgentConfig, open: (String) -> Unit) {
-        val source = sessionId ?: return
-        if (!online || mac != live.macId.value || pane == null) {
+    private var forking = false
+
+    fun fork(row: WsItem, tab: WsTab, destination: String, open: (String) -> Unit) {
+        if (forking) return
+        if (!online || mac != live.macId.value || row.macId != mac || row.id != workspace ||
+            sessionId == null || tab.agentSession != sessionId) {
             error = "Open this chat in a connected workspace to fork it."
             return
         }
+        forking = true
         perform("Couldn’t open the fork. Check Agent chats on your Mac.") {
-            val fork = live.agentRequest("session/fork", JSONObject().put("sessionId", source), mac)
-            val id = requireNotNull(fork.text("sessionId"))
-            val binding = JSONObject().put("session", id)
-                .put("harness", settings?.harness?.takeIf { it.isNotBlank() } ?: choice.harness)
-            live.request("new-conversation-tab", JSONObject().put("pane", pane).put("agent_session", binding), mac)
-            live.refresh()
-            open(id)
+            try {
+                // The same path as the pane menu revalidates the tab and harness before binding.
+                val opened = live.forkToPane(row, tab, destination)
+                if (mac == live.macId.value) {
+                    live.refresh()
+                    if (opened != null) open("agent:$opened")
+                    else open("workspaces")
+                }
+            } finally {
+                forking = false
+            }
         }
     }
 
@@ -244,7 +255,11 @@ internal class AgentSession(
         val pending = pendingWorkspaceStart(mac, workspaceId)
         val picks = mergedAppTabConfig(config, pending?.second)
         val result = live.withDaemon(mac) { daemon ->
-            val capabilities = daemonCapabilities(daemon.request("identify"))
+            val identify = daemon.request("identify")
+            val capabilities = daemonCapabilities(identify)
+            trustViaDaemon = identify.optJSONArray("capabilities")?.let {
+                "agent-session-trust-app-tab-v1" in capabilities
+            }
             if (!mayStartAppTab(capabilities)) return@withDaemon AppTabStartResult.Unsupported
             val target = surface ?: run {
                 val params = JSONObject().put("pane", requireNotNull(pane)).put("agent_session", JSONObject())
@@ -254,22 +269,37 @@ internal class AgentSession(
             }
             val confirmed = acceptedFolder
             val params = appTabStartParams(target, picks.harness, picks.model,
-                confirmed?.path ?: pending?.first, homeConfirmed = confirmed?.home == true)
+                confirmed?.path ?: pending?.first, homeConfirmed = confirmed != null && confirmed.path == confirmedHome)
             daemon.agentStart(params)
         }
         if (result !is AppTabStartResult.Bound) {
-            trust = agentFolderTrust(result)
+            val question = agentFolderTrust(result)
+            if (question != null && question == acceptedFolder) {
+                error = "The Mac still can’t start a chat here. Check the folder on your Mac."
+                acceptedFolder = null
+                confirmedHome = null
+                return null
+            }
+            trust = question
             if (trust != null) return null
             error = when (result) {
                 AppTabStartResult.Unsupported -> "Update cmux on your Mac to start a chat in this tab."
                 AppTabStartResult.Offline -> "Connect to the Mac to start a chat."
                 is AppTabStartResult.Untrusted -> "Review this folder’s trust settings on your Mac."
                 is AppTabStartResult.HomeUnconfirmed -> "Confirm the home folder on your Mac."
+                is AppTabStartResult.Refused -> when (result.reason) {
+                    "remote.cwd_outside_roots", "agent_session.above_home" ->
+                        "Choose another folder. This Mac doesn’t allow chats here."
+                    "device.revoked" -> "This phone was removed from the Mac. Pair it again to start a chat."
+                    "device.pending" -> "The Mac is still setting up access for this phone. Try again shortly."
+                    else -> "The Mac couldn’t start a chat in this tab."
+                }
                 else -> "The Mac couldn’t start a chat in this tab."
             }
             return null
         }
         acceptedFolder = null
+        confirmedHome = null
         clearPendingWorkspaceStart(mac, workspaceId)
         sessionId = result.sessionId
         if (picks.mode.isNotBlank() || picks.effort.isNotBlank() || picks.options.isNotEmpty()) {
@@ -281,15 +311,44 @@ internal class AgentSession(
     fun trustFolder(ask: AgentFolderTrust, accept: Boolean, retry: () -> Unit) {
         if (ask !== trust || mac != live.macId.value) return
         trust = null
-        if (!accept) return
+        if (!accept) {
+            confirmedHome = null
+            acceptedFolder = null
+            error = "Message not sent. Your draft is still here."
+            return
+        }
+        trusting = true
         perform("The Mac couldn’t confirm this folder. Check its trust settings.") {
-            val params = JSONObject().put("cwd", ask.path)
-            if (!ask.home) {
-                val resolved = live.agentRequest("acp.trust.get", params, mac)
-                check(resolved.text("cwd") == ask.path && mac == live.macId.value)
-                live.agentRequest("acp.trust.set", params.put("level", "trusted"), mac)
+            try {
+                val target = requireNotNull(surface)
+                if (ask.home) confirmedHome = ask.path
+                else {
+                    val home = confirmedHome == ask.path
+                    val params = JSONObject().put("cwd", ask.path)
+                    // Use the same service the selected app tab used to check its folder.
+                    // A missing identify result never authorizes guessing the fallback.
+                    if (requireNotNull(trustViaDaemon)) {
+                        live.withDaemon(mac) { daemon ->
+                            val features = daemonCapabilities(daemon.request("identify"))
+                            check("agent-session-trust-app-tab-v1" in features)
+                            params.put("surface", target)
+                            val resolved = daemon.request("agent-session-trust", params)
+                            check(resolved.text("cwd") == ask.path && mac == live.macId.value && surface == target)
+                            if (home) params.put("home_confirmed", true)
+                            daemon.request("agent-session-trust", params.put("level", "trusted"))
+                        }
+                    } else {
+                        val resolved = live.agentRequest("acp.trust.get", params, mac)
+                        check(resolved.text("cwd") == ask.path && mac == live.macId.value && surface == target)
+                        if (home) params.put("homeConfirmed", true)
+                        live.agentRequest("acp.trust.set", params.put("level", "trusted"), mac)
+                    }
+                }
+                check(mac == live.macId.value && surface == target && sessionId == null)
+                acceptedFolder = ask
+            } finally {
+                trusting = false
             }
-            acceptedFolder = ask
             retry()
         }
     }
@@ -302,7 +361,7 @@ internal class AgentSession(
         decline: AgentRow? = null,
         accepted: () -> Unit,
     ) {
-        if (starting || !online || mac != live.macId.value) {
+        if (starting || trusting || trust != null || !online || mac != live.macId.value) {
             error = "Wait for the Mac to reconnect."
             return
         }

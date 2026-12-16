@@ -45,13 +45,33 @@ internal class IdentityProof(context: Context, userId: String, private val phone
         notificationKeys.current(macId, phoneId, pinned)
     }
 
+    fun chiefMailboxBinding(login: String): ChiefMailboxBinding? = synchronized(lock) {
+        val trust = notificationTrust() ?: return@synchronized null
+        ChiefMailboxBinding(login, macId, phoneId, trust.identity, trust.box.key, PairProof.point(key("identity", create = false)))
+    }
+
+    /** Construct the typed message here. No caller can supply a signing function, approval
+     * bytes, an alternate digest implementation, a terminal target or a permission. */
+    fun sealChiefMailbox(
+        expected: ChiefMailboxBinding, thread: String, text: String, createdAt: Long,
+    ): ChiefMailboxDelivery = synchronized(lock) {
+        val trust = checkNotNull(notificationTrust())
+        val signer = key("identity", create = false)
+        check(expected.matches(macId, phoneId, trust.identity, trust.box.key, PairProof.point(signer)))
+        require(noticeReplyText(text) == text)
+        val reply = NotificationMailbox(macId, phoneId, "chief", text, conversationId = thread, createdAt = createdAt)
+        val sealed = reply.sealed(trust.box, trust.identity, sign = { PairProof.sign(signer, it) })
+        ChiefMailboxDelivery(reply, trust.identity, sealed)
+    }
+
     private fun store() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
     @Suppress("DEPRECATION")
-    private fun key(kind: String): KeyPair = synchronized(lock) {
+    private fun key(kind: String, create: Boolean = true): KeyPair = synchronized(lock) {
         val alias = "$prefix.$kind"
         val entry = store().getEntry(alias, null)
         val pair = if (entry == null) {
+            check(create)
             KeyPairGenerator.getInstance("EC", PROVIDER).run {
                 initialize(
                     KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
