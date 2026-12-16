@@ -87,6 +87,7 @@ public struct MacScreenActions {
             return .done
         })
         bindViewerControls(into: registry)
+        bindAppPane(into: registry)
     }
 
     /// Stop Sharing This Mac ends this Mac's session wherever it is hosted: in the app's own host while a device
@@ -267,7 +268,7 @@ public struct MacScreenActions {
         return pages.tab(key)?.pane
     }
 
-    private static func isPerson(_ invocation: ActionInvocation) -> Bool {
+    static func isPerson(_ invocation: ActionInvocation) -> Bool {
         invocation.origin == .user && !invocation.viaControlSocket && ActionRunScope.isPersonsAction()
     }
 
@@ -288,7 +289,7 @@ public struct MacScreenActions {
         guard let value = invocation["autoconnect"] else { return NSNull() }
         return value.boolValue ?? value.stringValue ?? NSNull()
     }
-    private static var noPane: String { L.t("macScreen.actions.noPane", "Choose a pane or tab to open Screen Sharing.") }
+    static var noPane: String { L.t("macScreen.actions.noPane", "Choose a pane or tab to open Screen Sharing.") }
     private static var noViewer: String { L.t("macScreen.actions.noViewer", "Choose a Screen Sharing tab to stop viewing.") }
 }
 

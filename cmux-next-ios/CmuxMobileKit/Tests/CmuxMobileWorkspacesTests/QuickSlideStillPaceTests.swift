@@ -41,7 +41,7 @@ import UIKit
                    "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func aCardThatKeepsChangingIsDrawnLessAndLessOften() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         store.sync([tab], active: tab.id, layout: Self.layout) { _ in AnyView(Card(counter: counter)) }
         try await until(10) { store.renders >= 1 }
@@ -59,8 +59,8 @@ import UIKit
         // The person leaves the tab: its still is drawn at once, not after the wait it had grown to.
         let before = store.renders
         store.refresh(tab.id)
-        try await until(1.5) { store.renders > before }
-        #expect(store.renders > before, "a tab that is left is drawn within 1.5 s")
+        try await until(2) { store.renders > before }
+        #expect(store.renders > before, "a tab that is left is drawn within 2 s (after the slide to the next one)")
     }
 
     /// A streaming chat in a tab beside the one on screen: its title changes with each turn of the
@@ -73,13 +73,14 @@ import UIKit
         // The kept wait is behind the developer switch `tabs.hiddenPause` (off by default).
         UserDefaults.standard.set(TabsKitDevSwitch.on, forKey: TabsKitDevSwitch.hiddenPauseKey)
         defer { UserDefaults.standard.removeObject(forKey: TabsKitDevSwitch.hiddenPauseKey) }
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let onScreen = TabsKitTab(id: "reading", kind: "agent", title: "Reading", address: .placeholder("Reading"))
         var streaming = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         let make: @MainActor (TabsKitTab) -> AnyView = { _ in AnyView(Card(counter: Counter())) }
         store.sync([onScreen, streaming], active: onScreen.id, layout: Self.layout, capturable: { _ in true }, make: make)
-        try await until(10) { store.stills.count == 2 }
-        try #require(store.stills.count == 2, "both stills are drawn when their tabs join the pane")
+        try await until(10) { store.stills[streaming.id] != nil }
+        try #require(store.stills[streaming.id] != nil, "the tab beside the one on screen is drawn when it joins the pane")
+        #expect(store.stills[onScreen.id] == nil, "the tab on screen is never drawn while it is on screen")
         let first = store.renders
         // A turn every 0.3 s for four seconds, each with its own title.
         let end = ContinuousClock.now + .seconds(4)
@@ -95,8 +96,8 @@ import UIKit
         #expect(streamed <= 4, "a tab whose title changed for 4 s was drawn \(streamed) times")
         let before = store.renders
         store.refresh(streaming.id)
-        try await until(1.5) { store.renders > before }
-        #expect(store.renders > before, "a tab that is left is drawn within 1.5 s")
+        try await until(2) { store.renders > before }
+        #expect(store.renders > before, "a tab that is left is drawn within 2 s (after the slide to the next one)")
     }
 
     /// The tab on screen, where its page can be copied from the screen (a chat): its card's changes
@@ -104,15 +105,17 @@ import UIKit
     /// after the tab is left.
     @Test func theTabOnScreenIsNeverDrawnAgainBecauseItsCardChanged() async throws {
         let counter = Counter()
-        let store = QuickSlidePreviewStore()
+        let store = QuickSlidePreviewStore(notifications: NotificationCenter())
         let tab = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
         let other = TabsKitTab(id: "other", kind: "agent", title: "Other", address: .placeholder("Other"))
         let make: @MainActor (TabsKitTab) -> AnyView = { tab in
             tab.id == "streaming" ? AnyView(Card(counter: counter)) : AnyView(Card(counter: Counter()))
         }
         store.sync([tab, other], active: tab.id, layout: Self.layout, capturable: { _ in true }, make: make)
-        try await until(10) { store.stills.count == 2 }
-        try #require(store.stills.count == 2, "both stills are drawn when their tabs join the pane")
+        try await until(10) { store.stills[other.id] != nil }
+        try #require(store.stills[other.id] != nil, "the other tab's still is drawn when it joins the pane")
+        // Not the tab on screen, not even its first still: drawn as the chat opened, it stalled the open.
+        #expect(store.stills[tab.id] == nil)
         let first = store.renders
         let end = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < end {

@@ -476,19 +476,18 @@ impl Hub {
             .map(|(id, _)| id.clone())
             .or_else(super::fork_request::reserved_id)
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let (turn_cut, codex_fork, opencode_fork) = {
+        let (turn_cut, codex_fork, opencode_fork, fork_family) = {
             let cfg = self.config.read().await;
             let profile = cfg.profile(&parent_meta.harness);
-            let family = parent_meta
-                .family
-                .clone()
-                .or_else(|| profile.map(|p| crate::config::derive_family(&parent_meta.harness, p)));
+            let family = crate::agent_tools::harness_family(&parent_meta, profile);
+            let opencode = family.as_deref() == Some("opencode");
             (
                 profile.and_then(|p| crate::config::turn_cut(&parent_meta.harness, p)),
                 // A Codex parent's profile argv, for the HTTP `cmux` entry check.
                 crate::agent_tools::is_codex(&parent_meta, profile)
                     .then(|| profile.map(|p| p.argv.clone()).unwrap_or_default()),
-                family.as_deref() == Some("opencode"),
+                opencode,
+                family,
             )
         };
         if before.is_some() && turn_cut.is_none() {
@@ -788,6 +787,7 @@ impl Hub {
                 ),
                 std::path::Path::new(&cwd),
                 codex,
+                fork_family.as_deref(),
             );
             // The person's own stdio `cmux` entry learns which chat starts it, where cmux gives none.
             // With the parent's answer, for a chat another Mac started (`cmux_tools_answer.rs`).
