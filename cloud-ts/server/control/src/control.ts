@@ -1745,6 +1745,8 @@ export class Control {
     if (patch.inferenceMode !== undefined && (!isInferenceMode(patch.inferenceMode) || !patch.model)) throw new Error("An inference mode requires a model selection");
     if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || (t.inferenceMode && patch.model !== undefined)))
       throw new Error("Only the chat owner can change its inference route");
+    // Reject an incompatible change before waking a paused machine and using its minutes.
+    if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
     const link = await this.threadLink(t);
     const resume = this.resumeOf(t);
     const next: Partial<ThreadInfo> = {};

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
@@ -42,6 +42,12 @@ async function jwt(claims: Record<string, unknown>) {
 type Seen = { path: string; auth: string | null; body: Record<string, unknown>; effort: string | null; mode: string | null };
 const seen: Seen[] = [];
 const plan = { used: 0, monthly: 1_000, byDefault: undefined as string | undefined, sharedOnly: false };
+beforeEach(() => {
+  plan.used = 0;
+  plan.byDefault = undefined;
+  plan.sharedOnly = false;
+  seen.length = 0;
+});
 const included = (): IncludedModels => ({
   state: "included",
   plan: "next_pro",
@@ -155,6 +161,20 @@ async function until<T>(f: () => T | undefined | false | null | Promise<T | unde
 }
 const as = (token: string) => ({ authorization: `Bearer ${token}` });
 const threadsOf = async (token: string) => ((await (await fetch(`${app.url}/v1/threads`, { headers: as(token) })).json()) as { threads: ThreadInfo[] }).threads;
+/** Call the real HTTP route without depending on a second machine command during a reconnect. */
+const messageWithRouteToken = (routeToken: string, id: string | null, model = "claude-opus-5-5") =>
+  fetch(`${app.url}/v1/model/anthropic/v1/messages`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${routeToken}`,
+      "content-type": "application/json",
+      "x-cmux-inference-mode": "credits",
+      ...(id === null ? {} : { [MODEL_ROUTE_THREAD_HEADER]: id }),
+    },
+    body: JSON.stringify({ model, max_tokens: 64, messages: [{ role: "user", content: "hi" }] }),
+    signal: AbortSignal.timeout(5000),
+  });
+
 /** A Claude Code call from the thread's machine, with the route env the machine got (never a token of the person's). */
 const fromMachine = (thread: ThreadInfo, model: string, threadId: string | null = thread.id) =>
   app.control.exec(thread.machineId!, [
@@ -227,33 +247,37 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     expect((await fromMachine(thread!, "claude-haiku-4-5")).stdout).toContain('"model":"particle-ai/particle-1"');
     plan.byDefault = undefined;
 
+    // The month's credits used up: the router's 402 reaches the harness as it is, with its words.
+    plan.used = plan.monthly;
+    const over = await fromMachine(thread!, "claude-opus-5-5");
+    expect(over.stdout.trim().endsWith("402")).toBe(true);
+    expect(over.stdout).toContain("inference.included.reached");
+    plan.used = 0;
+
     // Changing the account's offer cannot share this unmarked chat's earlier paid ZDR turns.
     plan.sharedOnly = true;
     try {
       const shared = await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json();
       expect(shared).toMatchObject({ default: { model: "particle-ai/particle-1", tier: "retained", consent_needed: false } });
       const before = seen.length;
+      const bootToken = /^ANTHROPIC_AUTH_TOKEN=(cmr_\S+)$/m.exec(machineEnv)?.[1];
+      expect(bootToken).toBeDefined();
       for (const alias of ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-4-5"]) {
-        const refused = await fromMachine(thread!, alias);
-        expect(refused.stdout).toContain("Start a new chat");
-        expect(refused.stdout.trim().endsWith("400")).toBe(true);
+        const refused = await messageWithRouteToken(bootToken!, thread!.id, alias);
+        expect(refused.status).toBe(400);
+        expect(await refused.text()).toContain("Start a new chat");
       }
       const client = new CloudClient({ baseUrl: app.url, token });
       const change = { model: "particle-ai/particle-1", inferenceMode: "free" as const };
+      await app.control.pauseMachine(thread!.machineId!);
       await expect(client.configure(thread!.id, change)).rejects.toThrow("Start a new chat");
       await expect(client.createThread({ agent: "echo", forkSourceThreadId: thread!.id, ...change })).rejects.toThrow("Start a new chat");
+      expect(app.control.getMachine(thread!.machineId!)?.state).toBe("paused");
       expect(seen).toHaveLength(before);
       expect((await client.thread(thread!.id)).inferenceMode).toBeUndefined();
     } finally {
       plan.sharedOnly = false;
-      await (await fetch(`${app.url}/v1/model-route/inference`, { headers: as(token) })).json();
     }
-
-    // The month's credits used up: the router's 402 reaches the harness as it is, with its words.
-    plan.used = plan.monthly;
-    const over = await fromMachine(thread!, "claude-opus-5-5");
-    expect(over.stdout.trim().endsWith("402")).toBe(true);
-    expect(over.stdout).toContain("inference.included.reached");
   } finally {
     b.stop();
     plan.used = 0;
@@ -277,18 +301,7 @@ test("the owner's Cloud route survives a settings change and machine headers nev
   // machine's command socket can reconnect without losing a one-shot exec. The full-flow test
   // above independently checks the actual boot environment and calls from the machine.
   const routeToken = modelRouteFeature.of(app.control.ctx).mint(ready.machineId!);
-  const callRoute = (id: string | null) =>
-    fetch(`${app.url}/v1/model/anthropic/v1/messages`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${routeToken}`,
-        "content-type": "application/json",
-        "x-cmux-inference-mode": "credits",
-        ...(id === null ? {} : { [MODEL_ROUTE_THREAD_HEADER]: id }),
-      },
-      body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 64, messages: [{ role: "user", content: "hi" }] }),
-      signal: AbortSignal.timeout(5000),
-    });
+  const callRoute = (id: string | null) => messageWithRouteToken(routeToken, id);
   try {
     const check = async (mode: string, thread = ready) => {
       const before = seen.length;

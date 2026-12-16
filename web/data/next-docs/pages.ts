@@ -247,6 +247,7 @@ export const nextDocPages: NextDocPage[] = [
       { p: "For Cloud, keep --on here to open the chat on your Mac. The cloud-v2 harness runs the agent in Cloud. Direct launches with --on cloud, --on vm or an SSH workspace cannot carry --inference-mode." },
       { code: "cmux chat --on here --harness cloud-v2 --model claude/particle-ai/particle-1 --inference-mode free -- 'Hello'", lang: "bash" },
       { p: "To keep prompts and replies out of inference transcripts, leave ZDR on. For --inference-mode, use free_zdr for a limited trial if offered, or zdr to use an eligible plan or prepaid credits. ZDR leaves your regular chat history intact. Start a new chat whenever you change modes." },
+      { p: "Older Cloud chats may have no saved privacy choice. To use Free · Non-ZDR, start a new chat without copying the old conversation. Changing the setting won’t share that history." },
       { h2: "Fork a conversation" },
       { p: "A fork copies the conversation so you can try another path. Fork to the right, left, above, below, a new column on either side, a new row, a new tab, a new workspace, or a new window." },
       { code: "cmux agent fork-conversation-to-right\ncmux agent fork-conversation-to-new-column-right\ncmux agent fork-conversation-to-new-workspace", lang: "bash" },
