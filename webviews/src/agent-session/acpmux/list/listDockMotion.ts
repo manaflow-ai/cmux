@@ -346,10 +346,6 @@ export function watchDockMotion(
     // `clear draft`). The render then reads the rows' real move, which is none.
     if ((list.floor?.() ?? 0) > 0) return false;
     if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
-    // Even a short overflow can absorb the full rise once the room is added. Requiring the
-    // existing overflow to be at least the growth made the first few lines of a chat take the
-    // synchronous render fallback, which put transcript work back in the field-growth frame.
-    if (view.scrollHeight - view.clientHeight < 1) return false;
     const stack = dock.getBoundingClientRect();
     const box = view.getBoundingClientRect();
     return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;

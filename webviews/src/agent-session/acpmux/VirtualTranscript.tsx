@@ -2195,9 +2195,6 @@ function TranscriptView({
       const view = ref.current;
       if (!view || !followingRef.current || jumpTarget.current !== undefined || Math.abs(rise) < 0.5) return false;
       if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
-      // A short existing overflow still absorbs the full rise when the room is added. The old
-      // threshold forced the synchronous render fallback for the first lines of a chat.
-      if (view.scrollHeight - view.clientHeight < 1) return false;
       const stack = dock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
