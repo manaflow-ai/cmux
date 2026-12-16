@@ -67,12 +67,13 @@ class Handoff(unittest.TestCase):
         for i, arch in enumerate(arches):
             dmg = p.DMGS[arch]
             entries = {dmg: b"signed"}
-            steps = list(p.STEPS)
+            steps = [*p.STEPS, p.RECEIPT_STEP + arch]
             if i == 0:
                 entries.update({name: name.encode() for name in p.COMMON})
                 steps.append("Attest SSH daemon release assets")
             cpu = "arm64 x86_64" if arch == "universal" else arch
-            job = dict(name=f"build-sign-notarize ({arch}, {cpu})", status="completed", conclusion="success",
+            name = "build-sign-notarize" + (f" ({arch}, {cpu})" if len(arches) > 1 else "")
+            job = dict(name=name, status="completed", conclusion="success",
                        run_id=24, run_attempt=2, head_sha="a"*40, steps=[dict(name=s, conclusion="success") for s in steps])
             self.jobs.append(job)
             assets = {k: pin(v) for k, v in entries.items()}
@@ -166,6 +167,8 @@ class Handoff(unittest.TestCase):
             (self.latest, "tag_name", "v2.0.2"), (self.release, "target_commitish", "main"),
             (self.release, "draft", False), (self.run_data, "head_branch", "topic"),
             (self.run_data, "run_attempt", 3), (self.jobs[0]["steps"][0], "conclusion", "skipped"),
+            (self.jobs[0]["steps"][-2], "name", p.RECEIPT_STEP + "arm64"),
+            (self.api[f"contents/{p.PRODUCER}?ref={'a'*40}"], "sha", "e"*40),
             (self.files["cmux-macos.dmg"], "digest", "sha256:"+"0"*64),
             (self.api["actions/artifacts/100"], "expired", True), (self.api, "actions/artifacts/200/zip", b"bad"),
         ):

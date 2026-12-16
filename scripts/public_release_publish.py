@@ -31,7 +31,8 @@ REPO = "manaflow-ai/cmux"
 REF = "refs/heads/main"
 PRODUCER = ".github/workflows/release.yml"
 # Reviewed file blobs, never fetched as executable code.
-BLOBS = {PRODUCER: "9d982eaa6281c85c57519378b904a7205a141fb0",
+BLOBS = {PRODUCER: "50cb2538fa3fab8a5e78e0d44a660cec37b7d3c4",
+         "scripts/cmux-next/appcast-require-arm64.py": "b6bf0af078175b9f1e257ce20780935b4a4e7ebd",
          ".github/scripts/public_release_prepare.py": "a4d2604cd1c071804f9038ab1edb4bf49e106961"}
 DMGS = {"arm64": "cmux-macos-arm64.dmg", "x86_64": "cmux-macos-x86_64.dmg", "universal": "cmux-macos.dmg"}
 COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64",
@@ -41,8 +42,8 @@ COMMON = {"cmuxd-remote-" + name for name in ("darwin-arm64", "darwin-amd64", "l
 STEPS = ("Check the intended public tag before signing", "Validate Sparkle build number is monotonic",
          "Verify binary architectures", "Codesign app", "Verify signed app SSH daemon contract", "Notarize app",
          "Gate distribution with syspolicy_check", "Generate Sparkle appcast", "Verify shipped libintl has its source",
-         "Upload signed variant bundle", "Record the prepared public release and stage only to the pinned draft",
-         "Retain the prepared public release receipt")
+         "Upload signed variant bundle", "Record the prepared public release and stage only to the pinned draft")
+RECEIPT_STEP = "Retain the prepared public release receipt for "
 
 
 def dispatch(env, c):
@@ -83,13 +84,15 @@ def producer(c, read):
     page = read(path + "/jobs?per_page=100")
     require(len(page["jobs"]) == page["total_count"] <= 100, "incomplete jobs")
     for arch in c["receipts"]:
-        cpu = "arm64 x86_64" if arch == "universal" else arch
-        pattern = rf"build-sign-notarize(?:-blacksmith)? \((?:{arch}|{arch}, {cpu}|{cpu}, {arch})\)"
+        # GitHub may omit the matrix suffix on single-variant jobs. The trusted
+        # receipt step itself always names the architecture.
+        pattern = r"build-sign-notarize(?:-blacksmith)?(?: \([a-z0-9_, ]+\))?"
+        receipt_step = RECEIPT_STEP + arch
         job, = [j for j in page["jobs"] if re.fullmatch(pattern, j["name"]) and j["conclusion"] == "success"
-                and any(s["name"] == STEPS[-1] and s["conclusion"] == "success" for s in j["steps"])]
+                and any(s["name"] == receipt_step and s["conclusion"] == "success" for s in j["steps"])]
         require(job["run_id"] == run["id"] and job["run_attempt"] == run["run_attempt"]
                 and job["head_sha"] == c["source"] and job["status"] == "completed", "wrong signing job")
-        required = list(STEPS)
+        required = [*STEPS, receipt_step]
         if arch == ("arm64" if "arm64" in c["receipts"] else "universal"):
             required.append("Attest SSH daemon release assets")
         for step in required:
